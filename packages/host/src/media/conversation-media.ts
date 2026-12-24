@@ -8,6 +8,12 @@ import type { TurnMedia } from "./turn-media.js"
 /** A conversation's history as its host holds it: the harness it ran on, and every entry, base and live. */
 export type ConversationHistory = { harness: string; entries: readonly Entry[] }
 
+/**
+ * An answer of an earlier page this host served another device (`LiveHistoryReader.servedAnswers`): its id, when it
+ * landed, and the media it embeds or links, read from the host's own records as the page was built.
+ */
+export type ServedAnswer = { id: string; at?: number; paths: readonly string[] }
+
 /** Said of a check that names no file of this conversation's records. */
 export const NOT_THIS_CONVERSATIONS = "This conversation's records don't name that file"
 
@@ -28,10 +34,17 @@ const EMBED_CALL = "embedded"
 export class ConversationMedia {
   readonly #media: TurnMedia
   readonly #history: (conversation: string) => Promise<ConversationHistory | null>
+  readonly #served: (conversation: string) => Iterable<ServedAnswer>
 
-  constructor(media: TurnMedia, history: (conversation: string) => Promise<ConversationHistory | null>) {
+  /**
+   * `served` is the answers of earlier pages a device scrolled back to, which the history in memory (only its newest
+   * page of a long conversation) no longer holds: named as the page was read, so nothing is looked up ahead of it.
+   */
+  constructor(media: TurnMedia, history: (conversation: string) => Promise<ConversationHistory | null>,
+    served: (conversation: string) => Iterable<ServedAnswer> = () => []) {
     this.#media = media
     this.#history = history
+    this.#served = served
   }
 
   /** Each asked check's answer, in order: a file the conversation's records name, confirmed as they state it. */
@@ -57,6 +70,9 @@ export class ConversationMedia {
     const history = await this.#history(conversation)
     const named = new Map<string, MediaCheck>()
     if (!history) return named
+    // An earlier page's answers first, so the history in memory, newer, says when an answer both name embedded it.
+    for (const answer of this.#served(conversation))
+      for (const path of answer.paths) named.set(`${EMBED_CALL}\0${embedKey(path)}`, embeddedBy(answer.id, path, answer.at))
     for (const candidate of turnMedia(history.entries, history.harness)) {
       const check = recordCheck(candidate)
       if (check) named.set(`${check.callId}\0${check.path}`, check)
@@ -65,13 +81,15 @@ export class ConversationMedia {
     // the newest answer that embeds it saying when (as `runArtifacts` keeps it), never as a window names it.
     for (const entry of history.entries) {
       if (entry.type !== "text") continue
-      for (const path of answerMedia(entry.text)) {
-        const check: MediaCheck = { callId: `embedded:${entry.id}`, path, evidence: "embedded", ...(entry.at !== undefined && { endedAt: Math.round(entry.at) }) }
-        named.set(`${EMBED_CALL}\0${embedKey(path)}`, check)
-      }
+      for (const path of answerMedia(entry.text)) named.set(`${EMBED_CALL}\0${embedKey(path)}`, embeddedBy(entry.id, path, entry.at))
     }
     return named
   }
+}
+
+/** The check an answer's embed or link of `path` is kept by: the answer's, as it landed. */
+function embeddedBy(answer: string | undefined, path: string, at: number | undefined): MediaCheck {
+  return { callId: `embedded:${answer}`, path, evidence: "embedded", ...(at !== undefined && { endedAt: Math.round(at) }) }
 }
 
 /** One spelling of a drive path, as a window writes it (`markdownFileTarget`) and an answer may not: `C:/a` is `C:\a`. */
@@ -86,7 +104,7 @@ const LINKED = /\]\(((?:\/|[A-Za-z]:[\\/])[^)\s]+)\)|(?:^|[\s`'"(])((?:\/|[A-Za-
  * The pictures, PDFs, recordings and pages an answer embeds, links or names by absolute path: what a window draws in
  * it. Never a hidden or sensitive file: a name in prose is how an answer shows its work, not a way to reach a key.
  */
-function answerMedia(text: string): Set<string> {
+export function answerMedia(text: string): Set<string> {
   const found = new Set<string>()
   for (const match of text.matchAll(LINKED)) {
     const path = (match[1] ?? match[2])?.replace(/[.,;:!?]+$/, "")

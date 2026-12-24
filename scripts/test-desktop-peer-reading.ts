@@ -27,7 +27,7 @@ import { MediaRenditions } from "@mako/host/workspaces/media-renditions"
 import { AgentHost } from "@mako/host/workspaces/agent-host"
 import { childBackend } from "@mako/host/workspaces/watch-backend"
 import { ArtifactPreviews, ConversationFiles, OwnedFiles } from "@mako/host/workspaces/index"
-import { TurnMedia } from "@mako/host/media/index"
+import { ConversationMedia, NOT_THIS_CONVERSATIONS, TurnMedia } from "@mako/host/media/index"
 import { mergedBase } from "@mako/host/conversations/stream-merging"
 import { turnMedia } from "@mako/sessions/turn-media"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
@@ -946,6 +946,51 @@ test("a previously paged tool image rechecks one old journal row, never treating
     assert.equal(index, 0)
     assert.ok((await lookup()).previewUrl)
     assert.equal(toolImageMime(folder, id, path, index, [{ type: "text", text: path }]), undefined)
+  } finally {
+    reader.released(id)
+  }
+})
+
+test("a picture an earlier page's answer links is named once a peer reads that page, and is kept for it then", async t => {
+  const d = await pair(t)
+  const { root, snapshot } = await d.output()
+  const id = d.row.conversation
+  const folder = join(root, "conversations")
+  const shot = join(root, "shots", "old.png")
+  await mkdir(dirname(shot), { recursive: true })
+  await writeFile(shot, await sharp({ create: { width: 64, height: 48, channels: 3, background: "#3366aa" } }).png().toBuffer())
+  const linked = shot.replaceAll("\\", "/")
+  const answer = { type: "text" as const, id: "old-answer", text: `The close-up is at ${linked}, as before.`, at: Date.now() }
+  snapshot.blocks = [answer, ...Array.from({ length: 160 }, (_, i) => ({ type: "text" as const, text: String(i) }))]
+  const writer = new LiveJournal(folder, id)
+  try { writer.commit(snapshot) } finally { writer.close() }
+  const journal = ColdJournal.open(folder, id)
+  assert.ok(journal)
+  const reader = d.reader
+  reader.released(id)
+  const media = new TurnMedia(join(root, "answer-media"), () => Date.now())
+  t.after(() => media.close())
+  // The history in memory holds only the newest page: the answer is there only as a peer reads its page.
+  const conversations = new ConversationMedia(media, async () => ({ harness: "claude", entries: snapshot.blocks.slice(100) }), (conversation) => reader.servedAnswers(conversation))
+  const asked = [{ callId: "answer:old-answer", path: shot }]
+  try {
+    const first = withHostClient("gateway:desktop:fixture", () =>
+      reader.capture(journal.snapshot, undefined, { journal, snapshot: journal.snapshot, still: () => true }))
+    assert.ok(first.history)
+    const token = first.history.token
+    assert.deepEqual(reader.servedAnswers(id), [], "nothing is named ahead of the page")
+    assert.deepEqual(await conversations.confirm(id, asked), [{ kind: "dropped", reason: NOT_THIS_CONVERSATIONS }])
+    // This Mac's own window reading the page names nothing for another device.
+    await withHostClient("window", () => reader.read(id, { kind: "range", token, from: { blocks: 0, base: 0 }, to: { blocks: 1, base: 0 } }, unexpected))
+    assert.deepEqual(reader.servedAnswers(id), [])
+    await withHostClient("gateway:desktop:fixture", () => reader.read(id, {
+      kind: "range", token, from: { blocks: 0, base: 0 }, to: { blocks: 1, base: 0 },
+    }, unexpected))
+    assert.deepEqual(reader.servedAnswers(id).map(({ id, paths }) => ({ id, paths })), [{ id: "old-answer", paths: [linked] }])
+    const [kept] = await conversations.confirm(id, asked)
+    assert.ok(kept?.kind === "kept" && kept.media.file !== shot, "kept as Mako's copy once its page is read")
+    assert.equal(await conversations.kept(id, kept.media.file), true, "and that copy is the conversation's to read")
+    assert.deepEqual(await conversations.confirm("another", asked), [{ kind: "dropped", reason: NOT_THIS_CONVERSATIONS }], "never another conversation's")
   } finally {
     reader.released(id)
   }

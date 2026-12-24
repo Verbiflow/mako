@@ -6,7 +6,7 @@ import type { RunArtifacts } from "./run-artifacts.js"
 
 export { evidenceStat, localEvidencePath } from "./evidence-file.js"
 export { TurnMedia } from "./turn-media.js"
-export { ConversationMedia, NOT_THIS_CONVERSATIONS, type ConversationHistory } from "./conversation-media.js"
+export { ConversationMedia, NOT_THIS_CONVERSATIONS, answerMedia, type ConversationHistory, type ServedAnswer } from "./conversation-media.js"
 export { registerShowTool, type ShowToolDeps } from "./show-tool.js"
 export { RunArtifacts, ARTIFACTS_WORK, turnOf, type ArtifactAccount, type RunArtifactSources } from "./run-artifacts.js"
 export { machineArtifactAccount, deviceArtifactAccount } from "./artifact-accounts.js"
