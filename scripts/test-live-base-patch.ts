@@ -167,7 +167,11 @@ async function windows(form: "whole" | "patched") {
   assert.equal(read.next, null)
   const whole: LiveSnapshot = JSON.parse(read.data)
   assert.ok(whole.base && whole.history && whole.base.start <= held.base.start)
-  const reread = { ...whole, base: { ...whole.base, entries: whole.base.entries.slice(held.base.start - whole.base.start), start: held.base.start, hasEarlier: true } }
+  // Cut to where the window's page begins, the read begins inside the reply the window's first read said it does.
+  assert.deepEqual(held.history.baseReplyOpened, opened.history.baseReplyOpened, "the window keeps where its page's first reply opened")
+  const { baseReplyOpened: _wider, ...cut } = whole.history
+  const reread = { ...whole, base: { ...whole.base, entries: whole.base.entries.slice(held.base.start - whole.base.start), start: held.base.start, hasEarlier: true },
+    history: { ...cut, ...held.history.baseReplyOpened && { baseReplyOpened: held.history.baseReplyOpened } } }
   assert.deepEqual(held.base.entries, reread.base.entries, "the window's page is the read's")
   assert.equal(held.base.entries.length, opened.base.entries.length + 3, "with the turn's entries added")
   assert.equal(held.baseCoveredBlocks, reread.baseCoveredBlocks)
