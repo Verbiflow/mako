@@ -598,16 +598,15 @@ async function device(): Promise<void> {
    * it (on Windows, Node's job lets a child's own children break away), and a folder stays while any of that does, named.
    * Not this device itself, nor the tsx CLI that started it, whose command lines name its folder.
    */
-  const removeFolders = async (deadline: number, folders: OwnFolder[]) => {
-    await removeUnnamed({ folders, list: listProcessesHere, besides: [process.pid, process.ppid], remove: (path) => rmSync(path, { recursive: true, force: true, maxRetries: 5 }), stays, sleep, now: Date.now, deadline })
-  }
+  const removeFolders = (deadline: number, folders: OwnFolder[]) =>
+    removeUnnamed({ folders, list: listProcessesHere, besides: [process.pid, process.ppid], remove: (path) => rmSync(path, { recursive: true, force: true, maxRetries: 5 }), stays, sleep, now: Date.now, deadline })
   let finished: Promise<void> | undefined
   /**
    * Stops the host, then removes this device's folders once nothing it started is left to write into them. Once, and
    * within `DEVICE_STOP_MS`, which its driver waits for.
    */
   const finish = () => (finished ??= stopDevice({
-    ...deviceFolders({ root, hostFolder, remote: Boolean(values.listen), run: values.run }),
+    folders: () => deviceFolders({ root, hostFolder, remote: Boolean(values.listen), run: values.run }),
     quit: async () => {
       await quitHost(child, socket, client, stays)
       await release?.()

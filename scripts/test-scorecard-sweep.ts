@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PortTaken } from "./lib/scorecard-command.ts"
 import { askStop, DEVICE_STOP_MS, FOLDERS_MS, HOST_STOP_MS, stopDevice } from "./lib/scorecard-peer.ts"
-import { cleanUpDevice, commandLine, deviceFolders, FOLDER_MARK, folderMark, makeDeviceRoot, PORTS, readEarlierRuns, readRemoteRuns, remotePorts, removeUnnamed, deviceCommand, deviceRoots, drawPort, END_PROCESSES, endDevice, endProcessesInput, forwardPort, LIST_RUNS, lingering, listProcessesHere, outlasting, portShared, runnerScript, shellProblem, START_SKEW_US, strayListeners, sweep, type PortOwners, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
+import { cleanUpDevice, commandLine, deviceFolders, FOLDER_MARK, folderMark, makeDeviceRoot, PORTS, readEarlierRuns, readRemoteRuns, remotePorts, removeUnnamed, deviceCommand, deviceRoots, drawPort, END_PROCESSES, endDevice, endProcessesInput, forwardPort, LIST_RUNS, lingering, listProcessesHere, outlasting, portShared, runnerScript, shellProblem, START_SKEW_US, strayListeners, sweep, type OwnFolder, type PortOwners, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
 
 // What the scorecard's sweep takes on a remote Windows computer (scripts/scorecard-sync.ts): only what a scorecard
 // run provably made and ended without its cleanup, never another tool's task or file, nor a live run's.
@@ -401,7 +401,7 @@ assert.deepEqual(deviceFolders({ root: "/tmp/mako-scorecard-x", hostFolder: "/tm
     const removed: string[] = []
     const said: string[] = []
     const looks: { at: number; by: number }[] = []
-    await removeUnnamed({
+    returned = await removeUnnamed({
       folders, besides: [10, 11], deadline, sleep: async (ms) => void (clock += ms), now: () => clock,
       list: async (withinMs) => {
         looks.push({ at: clock, by: clock + withinMs })
@@ -420,6 +420,7 @@ assert.deepEqual(deviceFolders({ root: "/tmp/mako-scorecard-x", hostFolder: "/tm
     return { removed, said }
   }
   let lastLooks: { at: number; by: number }[] = []
+  let returned: OwnFolder[] = []
   const long = at(500, 5000, "codex.exe", "codex.exe mcp-server", "C:\\Users\\someone\\AppData\\Local\\Temp\\MakoScorecard-0a1b2c3d-owner\\data\\codex.exe")
   const itself = at(10, 1000, "node.exe", `node.exe scripts/scorecard-sync.ts --role device --root ${shortHome}`)
   // While it stops, its task's console and its runner's cmd.exe are there, naming its runner, which is named as its folder is.
@@ -427,7 +428,9 @@ assert.deepEqual(deviceFolders({ root: "/tmp/mako-scorecard-x", hostFolder: "/tm
   const runnerItself = [at(8, 998, "conhost.exe", `conhost.exe --headless "${runnerAt}"`, "C:\\Windows\\System32\\conhost.exe"), at(9, 999, "cmd.exe", `C:\\Windows\\system32\\cmd.exe /c ""${runnerAt}""`, "C:\\Windows\\System32\\cmd.exe")]
   assert.deepEqual(await run([listing([...runnerItself, itself, at(11, 1001, "node.exe", `node.exe cli.mjs --root ${shortHome}`)])]), { removed: [shortHome], said: [] }, "removed once nothing but the device, and its runner, names it")
   assert.equal(clock, 0, "at once")
+  assert.deepEqual(returned.map((folder) => folder.path), [shortHome], "and returned as removed")
   assert.deepEqual(await run([listing([long])]), { removed: [], said: [`its folder ${shortHome} stays: codex.exe 500 outlived its host and still name it`] }, "kept while something names it, however its path is spelled")
+  assert.deepEqual(returned, [], "and not returned")
   assert.deepEqual(await run([listing([long]), listing([])]), { removed: [shortHome], said: [] }, "and removed once that ends, within its time")
   assert.deepEqual(await run([new Error("listing this computer's processes didn't answer in 10 s")]), { removed: [], said: [`its folder ${shortHome} stays: what its host started couldn't be listed`] }, "kept when that can't be told")
   assert.deepEqual(await run([listing([])], { deadline: 0 }), { removed: [], said: [`its folder ${shortHome} stays: no time was left to look for what still names it`] }, "kept when no time is left to look")
@@ -443,19 +446,22 @@ assert.deepEqual(deviceFolders({ root: "/tmp/mako-scorecard-x", hostFolder: "/tm
 // A device's stop keeps to its bound, whatever its host's stop takes: its folders get at least their own time, and a
 // second look its own, within that bound; and its driver waits for that bound and more.
 {
-  const timeline = async ({ hostMs = HOST_STOP_MS.asked + HOST_STOP_MS.signalled + HOST_STOP_MS.killed, keep = false, comesBack = true } = {}) => {
+  const timeline = async ({ hostMs = HOST_STOP_MS.asked + HOST_STOP_MS.signalled + HOST_STOP_MS.killed, keep = false, comesBack = true, stillNamed = false } = {}) => {
     let clock = 1_000_000
     const removals: { from: number; by: number; paths: string[] }[] = []
     const said: string[] = []
     let looked = 0
+    // The host's runtime folder is known only once its host has started, as a stop that came early finds it.
+    let hostFolder: string | undefined
     await stopDevice({
-      quit: async () => void (clock += hostMs), keep,
-      folders: [{ path: "/tmp/mako-scorecard-x", mark: "/tmp/mako-scorecard-x" }, { path: "/tmp/mako-runtime-y", mark: "/tmp/mako-runtime-y" }], refused: ["its folder Z stays: it isn't named as run 0a1b2c3d's"],
+      quit: async () => void ((clock += hostMs), (hostFolder = "/tmp/mako-runtime-y")), keep,
+      folders: () => ({ folders: [{ path: "/tmp/mako-scorecard-x", mark: "/tmp/mako-scorecard-x" }, ...(hostFolder ? [{ path: hostFolder, mark: hostFolder }] : [])], refused: ["its folder Z stays: it isn't named as run 0a1b2c3d's"] }),
       removeFolders: async (by, folders) => {
         removals.push({ from: clock, by, paths: folders.map((folder) => folder.path) })
         clock = by
+        return folders.filter((folder) => !(stillNamed && folder.path === "/tmp/mako-scorecard-x"))
       },
-      exists: (path) => comesBack && path === "/tmp/mako-runtime-y" && looked++ === 0, contents: () => ["state.json"],
+      exists: (path) => (stillNamed && path === "/tmp/mako-scorecard-x") || (comesBack && path === "/tmp/mako-runtime-y" && looked++ === 0), contents: () => ["state.json"],
       stays: (what) => void said.push(what), sleep: async (ms) => void (clock += ms), now: () => clock,
     })
     return { removals: removals.map(({ from, by, paths }) => ({ from: from - 1_000_000, by: by - 1_000_000, paths })), said, took: clock - 1_000_000 }
@@ -463,12 +469,14 @@ assert.deepEqual(deviceFolders({ root: "/tmp/mako-scorecard-x", hostFolder: "/tm
   const worst = await timeline()
   const [first, second] = worst.removals
   assert.ok(first && second && first.by - first.from >= FOLDERS_MS, `its folders get their own time after the longest host stop: ${JSON.stringify(worst.removals)}`)
-  assert.deepEqual(first.paths, ["/tmp/mako-scorecard-x", "/tmp/mako-runtime-y"], "both")
-  assert.ok(second.from >= first.by + 1_000 && second.by - second.from >= 1_000 && second.by === DEVICE_STOP_MS, "a second look a second later, with time of its own, by its bound")
+  assert.deepEqual(first.paths, ["/tmp/mako-scorecard-x", "/tmp/mako-runtime-y"], "both, its host's read once its host has stopped")
+  assert.ok(second.from >= first.by + 1_000 && second.by - second.from >= 10_000 && second.by === DEVICE_STOP_MS, `a second look a second later, given a whole listing's 10 s, by its bound: ${JSON.stringify(second)}`)
   assert.deepEqual(second.paths, ["/tmp/mako-runtime-y"], "for the one that came back")
   assert.deepEqual(worst.said, ["its folder Z stays: it isn't named as run 0a1b2c3d's", "its folder /tmp/mako-runtime-y came back after its removal: state.json"], "said")
   assert.ok(worst.took <= DEVICE_STOP_MS, "within its bound")
   assert.deepEqual((await timeline({ comesBack: false })).removals.length, 1, "no second removal when none came back")
+  const stayed = await timeline({ comesBack: false, stillNamed: true })
+  assert.deepEqual([stayed.removals.length, stayed.said], [1, ["its folder Z stays: it isn't named as run 0a1b2c3d's"]], "nor for one that stayed, which isn't said to have come back")
   assert.deepEqual(await timeline({ keep: true }), { removals: [], said: [], took: HOST_STOP_MS.asked + HOST_STOP_MS.signalled + HOST_STOP_MS.killed }, "and none of it when kept")
   const waited: number[] = []
   assert.equal(await askStop(async () => "stopped", async (ms) => void waited.push(ms)), "stopped", "its driver hears its answer")

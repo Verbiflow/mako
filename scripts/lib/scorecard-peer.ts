@@ -22,31 +22,40 @@ export const HOST_STOP_MS = { asked: 30_000, signalled: 10_000, killed: 10_000 }
 /** How long a device's stop gives its folders once its host has stopped: for what that started to end, and each look. */
 export const FOLDERS_MS = 20_000
 /**
- * The longest a device's stop takes before it answers: its host's stop, its folders, and a second look for one that
- * came back. It keeps to this however its parts go, and its driver waits for this, so what it says stayed is heard.
+ * What a device's stop keeps for a second look at its folders, after its first removal: a second's pause, then a look
+ * of its own, as long as one listing of its computer's processes is given (`Get-CimInstance` on a loaded PC is slow).
  */
-export const DEVICE_STOP_MS = HOST_STOP_MS.asked + HOST_STOP_MS.signalled + HOST_STOP_MS.killed + FOLDERS_MS + 5_000
-/** What a device's folders leave of its stop's bound: 1 s before a second look, and 2 s for it. */
-const SECOND_LOOK_MS = 3_000
+const SECOND_LOOK_MS = { pause: 1_000, look: 10_000 }
+/**
+ * The longest a device's stop takes before it answers: its host's stop, its folders, a second look for one that came
+ * back, and 2 s to spare. It keeps to this however its parts go, and its driver waits for this, so what it says stayed
+ * is heard.
+ */
+export const DEVICE_STOP_MS = HOST_STOP_MS.asked + HOST_STOP_MS.signalled + HOST_STOP_MS.killed + FOLDERS_MS + SECOND_LOOK_MS.pause + SECOND_LOOK_MS.look + 2_000
 
 /**
- * A device's stop, within `DEVICE_STOP_MS`: its host's (`quit`), then its folders, each once nothing names it
- * (`removeFolders`), given the time left but `SECOND_LOOK_MS`. A second later, a folder that came back (a process the
- * host's stop didn't end, or a call under way as it started, that wrote into it) is said, and removed again by the bound.
+ * A device's stop, within `DEVICE_STOP_MS`: its host's (`quit`), then its folders, read once its host has stopped (a
+ * host's runtime folder is known only once it has started, which a stop may have cut short), each removed once nothing
+ * names it (`removeFolders`), given the time left but the second look's. After a pause, a folder that came back (a
+ * process the host's stop didn't end, or a call under way as it started, that wrote into it) is said, and removed again
+ * by the bound.
  */
-export async function stopDevice<F extends { path: string }>({ quit, keep, folders, refused, removeFolders, exists, contents, stays, sleep, now }: {
-  quit: () => Promise<void>; keep: boolean; folders: F[]; refused: string[]
-  removeFolders: (deadline: number, folders: F[]) => Promise<void>
+export async function stopDevice<F extends { path: string }>({ quit, keep, folders: ownFolders, removeFolders, exists, contents, stays, sleep, now }: {
+  quit: () => Promise<void>; keep: boolean; folders: () => { folders: F[]; refused: string[] }
+  /** Removes what it can of `folders` by `deadline`, and returns what it removed. */
+  removeFolders: (deadline: number, folders: F[]) => Promise<F[]>
   exists: (path: string) => boolean; contents: (path: string) => string[]
   stays: (what: string) => void; sleep: (ms: number) => Promise<void>; now: () => number
 }): Promise<void> {
   const stopBy = now() + DEVICE_STOP_MS
   await quit()
   if (keep) return
+  const { folders, refused } = ownFolders()
   for (const why of refused) stays(why)
-  await removeFolders(stopBy - SECOND_LOOK_MS, folders)
-  await sleep(1_000)
-  const back = folders.filter((folder) => exists(folder.path))
+  const removed = await removeFolders(stopBy - SECOND_LOOK_MS.pause - SECOND_LOOK_MS.look, folders)
+  await sleep(SECOND_LOOK_MS.pause)
+  // Only one it removed came back: one that stayed has been said already.
+  const back = removed.filter((folder) => exists(folder.path))
   for (const { path } of back) stays(`its folder ${path} came back after its removal: ${contents(path).slice(0, 20).join(", ")}`)
   if (back.length) await removeFolders(stopBy, back)
 }

@@ -464,14 +464,17 @@ export function deviceFolders({ root, hostFolder, remote, run }: { root: string;
 /**
  * Removes each of `folders` once nothing but `besides` names it (`outlasting`), every look started by 1 s before
  * `deadline` and bounded by it, and says why each that stays does: something still names it, what's there couldn't be
- * listed, or no time was left to look. Its removal itself has no bound: its caller leaves room for it.
+ * listed, or no time was left to look. Its removal itself has no bound: its caller leaves room for it. It returns those
+ * it removed.
  */
-export async function removeUnnamed({ folders, list, besides = [], remove, stays, sleep, now, deadline }: {
-  folders: OwnFolder[]; list: (withinMs: number) => Promise<RemoteProcesses>; besides?: number[]
+export async function removeUnnamed<F extends OwnFolder>({ folders, list, besides = [], remove, stays, sleep, now, deadline }: {
+  folders: F[]; list: (withinMs: number) => Promise<RemoteProcesses>; besides?: number[]
   remove: (path: string) => void; stays: (what: string) => void
   sleep: (ms: number) => Promise<void>; now: () => number; deadline: number
-}): Promise<void> {
-  for (const { path, mark } of folders) {
+}): Promise<F[]> {
+  const removed: F[] = []
+  for (const folder of folders) {
+    const { path, mark } = folder
     const left = deadline - now()
     if (left < 1_000) {
       stays(`its folder ${path} stays: no time was left to look for what still names it`)
@@ -483,10 +486,12 @@ export async function removeUnnamed({ folders, list, besides = [], remove, stays
     else
       try {
         remove(path)
+        removed.push(folder)
       } catch (error) {
         stays(`its folder ${path} stays: ${error instanceof Error ? error.message : String(error)}`)
       }
   }
+  return removed
 }
 
 /** What a remote device's cleanup works through: the remote computer, the device's own stop, and time. */
