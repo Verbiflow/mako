@@ -7,7 +7,7 @@ import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import type { LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 
 /**
- * What `thread_history` costs an agent's call on conversations shaped like
+ * What `thread_search` and `thread_read` (`thread_history` before them) cost an agent's call on conversations shaped like
  * long agent work: a prompt, then thinking, replies and tool calls, about
  * 25 entries a turn, outputs mostly short with a tail of long ones (as
  * Codex and Claude sessions measure: most of a large session is tool
@@ -117,7 +117,7 @@ for (const total of sizes) {
     ["search regex", { action: "search", query: "retry\\s+timeout\\s+\\w+", regex: true }],
     ["search no match", { action: "search", query: "nothing-matches-this" }],
   ]
-  const ref = (await tools.answer(id, { action: "read", turns: String(bigTurn) })).match(/payload ref="([^"]+)"/)?.[1]
+  const ref = (await tools.answer(id, { action: "read", turns: String(bigTurn) })).match(/thread_read ref="([^"]+)"/)?.[1]
   if (ref) cases.push(["payload page of a 100k+ output", { action: "payload", ref }])
   console.log(`\n${total.toLocaleString("en-US")} entries, ${turns.toLocaleString("en-US")} turns, ${(chars / 1024 / 1024).toFixed(1)} M chars`)
   for (const [name, input] of cases) {
@@ -137,11 +137,15 @@ for (const total of sizes) {
   const grant = servers.mint("binding", id)
   const agent = new Client({ name: "bench", version: "1" })
   await agent.connect(new StreamableHTTPClientTransport(new URL(grant.makoUrl!), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
+  // As an agent calls each now: a search is thread_search, the index thread_read alone; the newest turn, which only
+  // thread_history reads without its number, through it.
+  const asCalled = ({ action, ...args }: ThreadHistoryInput) =>
+    action === "search" ? { name: "thread_search", arguments: args } : action === "turns" && !args.turns ? { name: "thread_read", arguments: args } : { name: "thread_history", arguments: { action, ...args } }
   for (const [name, input] of [cases[0]!, cases[2]!, cases[4]!]) {
     const times: number[] = []
     for (let run = 0; run < RUNS; run++) {
       const start = performance.now()
-      await agent.callTool({ name: "thread_history", arguments: { ...input } })
+      await agent.callTool(asCalled(input))
       times.push(performance.now() - start)
     }
     console.log(`  over HTTP: ${name.padEnd(23)} ${median(times).toFixed(1).padStart(7)} ms`)

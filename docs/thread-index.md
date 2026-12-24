@@ -4,7 +4,7 @@ Every search surface finds a Thread of any age as fast as one from this morning.
 Threads (the rail draws 600), and the journals, the Thread store and the catalog each know part of the rest. The
 Thread index is one small SQLite file per profile, `<dataRoot>/thread-index.sqlite`, with a row for every Thread this
 device has heard of and a capped excerpt of what was said in it. The rail's search, ⌘K, ⌘⇧F, the @ menu and
-`thread_history`'s project search ask it. None of them walks journals or the window's rows to find an old Thread.
+`thread_search`'s project search ask it. None of them walks journals or the window's rows to find an old Thread.
 
 ## What a row holds
 
@@ -76,7 +76,7 @@ waits for it. What it finds of other devices' Threads goes into this file, so th
 - **⌘⇧F.** Conversations the index finds join Search's list with their snippet.
 - **The @ menu.** Two typed characters add up to six older Threads; each inserts the same `@thread:` token a listed
   Thread does, from the session the catalog lists for it.
-- **`thread_history` with `thread: "project"`.** The Threads the index ranks for the words are read first, so the
+- **`thread_search` with `thread: "project"`.** The Threads the index ranks for the words are read first, so the
   search's budget goes to them. Ranked Threads the budget didn't reach are named under "Also matching, by the Thread
   index" with their date and snippet. The list of Threads that couldn't be read is left out of a project's answer.
 

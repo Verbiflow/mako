@@ -154,6 +154,16 @@ function fin(given: string | undefined, answer: Fields | undefined): string {
   return named ? `fin:${named}` : "a Fin"
 }
 
+/** A history call, as `action` names it: `thread_search`'s search, `thread_read`'s export or read, or `thread_history`'s any. */
+function historySaid(action: string | undefined, args: Fields): Said {
+  const other = text(args["thread"]) === "tree" ? "the whole tree" : text(args["thread"]) ? "a referenced thread" : undefined
+  const turns = text(args["turns"])
+  const query = text(args["query"])
+  if (action === "export") return { verb: verb("Export", "Exporting", "Exported"), what: other ?? "this Thread" }
+  if (action === "search") return { verb: verb("Search", "Searching", "Searched"), what: `${other ?? "earlier turns"}${query ? ` for ${query}` : ""}` }
+  return { verb: READ, what: other ?? (turns ? `turns ${turns}` : "earlier turns") }
+}
+
 /** A wait held in the call for the named Fins' reports, all of them when it names none. */
 function heldWait(children: readonly string[]): Said {
   const what = children.length === 1 ? fin(children[0], undefined) : children.length ? count(children.length, "Fin", "Fins") : "all Fins"
@@ -345,17 +355,9 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
       ? { verb: verb("Rerun", "Rerunning", "Found no failed"), what: `checks${inRepository(args)}` }
       : { verb: verb("Rerun", "Rerunning", "Reran"), what: `checks${inRepository(args)}` },
   }],
-  ["thread_history", {
-    group: "history",
-    say: ({ args }) => {
-      const other = text(args["thread"]) === "tree" ? "the whole tree" : text(args["thread"]) ? "a referenced thread" : undefined
-      const turns = text(args["turns"])
-      const query = text(args["query"])
-      if (text(args["action"]) === "export") return { verb: verb("Export", "Exporting", "Exported"), what: other ?? "this Thread" }
-      if (text(args["action"]) === "search") return { verb: verb("Search", "Searching", "Searched"), what: `${other ?? "earlier turns"}${query ? ` for ${query}` : ""}` }
-      return { verb: READ, what: other ?? (turns ? `turns ${turns}` : "earlier turns") }
-    },
-  }],
+  ["thread_history", { group: "history", say: ({ args }) => historySaid(text(args["action"]), args) }],
+  ["thread_search", { group: "history", say: ({ args }) => historySaid("search", args) }],
+  ["thread_read", { group: "history", say: ({ args }) => historySaid(args["export"] === true ? "export" : undefined, args) }],
   ["show", {
     group: "media",
     say: ({ args }) => {

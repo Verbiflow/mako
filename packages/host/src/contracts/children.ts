@@ -319,7 +319,7 @@ export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: 
     if (brief.packet.decisions?.length) packetLines.push("Decisions & why:", ...brief.packet.decisions.map((item) => `- ${item}`))
     if (brief.packet.rejected?.length) packetLines.push("Rejected alternatives (do not re-introduce):", ...brief.packet.rejected.map((item) => `- ${item}`))
     if (brief.packet.patterns?.length) packetLines.push("Reference patterns / non-goals:", ...brief.packet.patterns.map((item) => `- ${item}`))
-    if (brief.packet.sourceRef) packetLines.push(`Source context (pull via thread_history only if needed): ${brief.packet.sourceRef}`)
+    if (brief.packet.sourceRef) packetLines.push(`Source context (pull via thread_search or thread_read only if needed): ${brief.packet.sourceRef}`)
     if (packetLines.length) lines.push("", "Decision Packet (inherited verbatim):", ...packetLines)
   }
   if (brief.doneWhen?.length) lines.push("", "Done when:", ...brief.doneWhen.map((item) => `- ${item}`))

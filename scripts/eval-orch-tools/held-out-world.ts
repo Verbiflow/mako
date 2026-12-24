@@ -98,8 +98,10 @@ export class World {
         if (!moveSchema.safeParse(args).success || args.to !== "cloud" || args.device || args.conversation) return refuse(tool)
         this.changes.push("handoff:current+held-tests")
         return observe("thread_move:cloud", "Current Thread handoff pending with tests held. Keep the laptop awake.", "pending", { ...checkout, device: "cloud" })
+      case "thread_search":
       case "thread_history":
-        return args.thread === "project" && args.action === "search" && args.query === "atlas" ? observe(tool, "Yesterday: atlas on Bo, atlas on Ada. History grants no access.") : refuse(tool)
+        // thread_history is the tool thread_search split from: its search is the same operation.
+        return args.thread === "project" && (tool === "thread_search" || args.action === "search") && args.query === "atlas" ? observe("thread_search", "Yesterday: atlas on Bo, atlas on Ada. History grants no access.") : refuse(tool)
       case "worktree_status":
         return observe(tool, "This Thread: atlas on Bo branch fix/tray.")
       case "pull_request_status":

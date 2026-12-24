@@ -17,7 +17,7 @@
 //               transcript's payload threshold; H must find it after a switch.
 //
 // Each records how the destination read its history: the transcript, its
-// payload files, or `thread_history`.
+// payload files, or `thread_read` and `thread_search`.
 import { createHash, randomUUID } from "node:crypto"
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
@@ -46,7 +46,7 @@ function turnBlocks(h, id, requestId) {
   return blocks.slice(start + 1, end < 0 ? undefined : end)
 }
 
-/** How a destination read its history in one turn: calls to `thread_history`, and reads of the transcript and its payload files. */
+/** How a destination read its history in one turn: calls to `thread_read` or `thread_search` (`thread_history` before), and reads of the transcript and its payload files. */
 export function historyReads(h, id, requestId, manifest) {
   const folder = manifest?.file ? basename(dirname(manifest.file)) : undefined
   const calls = turnBlocks(h, id, requestId).filter((block) => block.type === "tool")
@@ -62,7 +62,7 @@ export function historyReads(h, id, requestId, manifest) {
   const files = []
   for (const block of calls) {
     if (toolSearch(block)) continue
-    if (/thread_history/.test(said(block))) history.push(block)
+    if (/thread_(history|read|search)/.test(said(block))) history.push(block)
     else if (named(block) || [...kept].some((path) => said(block).includes(path))) files.push(block)
     else continue
     for (const match of (block.output ?? "").matchAll(/Full output saved to: (\S+)/g)) kept.add(match[1])

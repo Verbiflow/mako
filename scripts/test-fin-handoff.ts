@@ -29,7 +29,7 @@ const facts = (more: Partial<HandoffFacts> = {}): HandoffFacts => ({
 assert.deepEqual(handoffLines(facts(), now), [
   "- fin:parser did the work before yours. Go on from what it found and settled: don't redo it. It was asked: Port the parser",
   "- It reported done 1h ago: Ported.",
-  "- For more, thread_history with thread \"fin:parser\" searches what it read, did and said: search for what you need, never read it whole.",
+  "- For more, thread_search with thread \"fin:parser\" finds what it read, did and said: search for what you need, never read it whole.",
 ])
 // Its answered questions, its brief's decisions and what it noted are settled; the change that hasn't landed is named.
 const whole = handoffLines(facts({
@@ -70,7 +70,7 @@ assert.match(at({ worktree: here() }).join("\n"), /couldn't read its worktree, \
 const asks = facts({ reports: [report("r1", "done", "Found two faults.", { question: "Fix them?", options: [{ label: "Yes", detail: "both, in lex.ts" }, { label: "No" }], action: "Merge it" })] })
 assert.match(handoffLines(asks, now).join("\n"), /- It left open: Fix them\? · Yes \(both, in lex\.ts\) · No\n- It left to do: Merge it/)
 assert.ok(!handoffLines({ ...asks, answerOf: () => ({ answer: "Yes" }) }, now).join("\n").includes("left open"))
-assert.match(handoffLines(facts({ reports: [report("r1", "done", "word ".repeat(400))] }), now).join("\n"), /agents_read child parser gives its whole report, and thread_history/)
+assert.match(handoffLines(facts({ reports: [report("r1", "done", "word ".repeat(400))] }), now).join("\n"), /agents_read child parser gives its whole report, and thread_search/)
 // However much it said and settled, a new Fin reads about 900 tokens at most.
 const long = "word ".repeat(4_000)
 const many = Array.from({ length: 40 }, (_, i) => report(`r${i}`, "done", long, { question: long, note: "n".repeat(400) }))
@@ -152,7 +152,7 @@ try {
   for (const [harness, thread] of [["claude", "fin:measure"], ["codex", "measure"], ["opencode", "@fin:measure"]] as const) {
     const brief = await start(harness, `tune-${harness}`, { objective: "Tune the gateway" }, { context: [{ thread }] })
     assert.match(brief, /- fin:measure did the work before yours\. .*It was asked: Measure the gateway/)
-    for (const words of ["The idle timer is 30s.", "Rejected: Polling the socket", "Restart it with the drain flag", "https://github.com/acme/app/pull/7", "thread_history with thread \"fin:measure\""]) assert.ok(brief.includes(words), `${words}\n--\n${brief}`)
+    for (const words of ["The idle timer is 30s.", "Rejected: Polling the socket", "Restart it with the drain flag", "https://github.com/acme/app/pull/7", "thread_search with thread \"fin:measure\""]) assert.ok(brief.includes(words), `${words}\n--\n${brief}`)
     assert.equal(brief.split("The gateway keeps one timer").length, 2, "a decision the notes keep too is said once")
     assert.ok(!brief.includes("finished before you"), "and not once more among its siblings")
     assert.ok(!/<conversation|transcript bundle/i.test(brief), brief)

@@ -77,7 +77,7 @@ for (const rule of ["call `agents_report`", "Separate pieces of work start in on
 
 // Each fact once: the routes are the primer's, the follow-up rule the Fin's brief's and agents_report's.
 const primer = primerText({ role: "thread", noRecipe: false, computer: true })
-for (const route of ["worktree_move", "pull_request_open", "never a server started by hand", "recipe_save", "port_holder", "Prefer show", "Prefer thread_history"]) {
+for (const route of ["worktree_move", "pull_request_open", "never a server started by hand", "recipe_save", "port_holder", "Prefer show", "Prefer thread_search"]) {
   assert.ok(primer.includes(route), `the primer says ${route}`)
   assert.equal(MAKO_INSTRUCTIONS.includes(route), false, `the server's instructions don't repeat ${route}`)
 }

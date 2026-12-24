@@ -95,7 +95,7 @@ test("a lead Fin is an option, never the default; mergeDecisionPacket keeps the 
   assert.match(prompt, /Decision Packet \(inherited verbatim\):/)
   assert.match(prompt, /Rejected alternatives \(do not re-introduce\):/)
   assert.match(prompt, /Rejected JWT cookies/)
-  assert.match(prompt, /Source context \(pull via thread_history only if needed\): thread:claude:parent-1/)
+  assert.match(prompt, /Source context \(pull via thread_search or thread_read only if needed\): thread:claude:parent-1/)
 })
 
 test("a lead Fin started as asked passes its packet to its workers and reopens on a later message", async () => {
@@ -159,7 +159,7 @@ test("a lead Fin started as asked passes its packet to its workers and reopens o
     assert.match(workerPrompt!, /Ship zero-cookie auth/, "worker inherited goal verbatim")
     assert.match(workerPrompt!, /Opaque headers everywhere/, "worker inherited decisions verbatim")
     assert.match(workerPrompt!, /Rejected JWT cookies/, "worker inherited rejected alternatives verbatim")
-    assert.match(workerPrompt!, /Source context \(pull via thread_history only if needed\):/, "worker received pull-on-demand sourceRef")
+    assert.match(workerPrompt!, /Source context \(pull via thread_search or thread_read only if needed\):/, "worker received pull-on-demand sourceRef")
 
     await until("apex received lead done", () => w.prompts.some((p) => p.conversation === apex.conversation && p.text.includes("Auth wave complete.")))
 

@@ -1018,7 +1018,7 @@ In the composer, type `@` and at least two characters to find saved copies. The
 composer checks the head on send and keeps the draft if verification fails. A mention
 in a draft from before retirement can be converted only with the full native identity,
 Thread and Session. A saved mention carries an exact reference and a label. It includes
-no transcript file. `thread_history` needs that grant in the caller's messages and
+no transcript file. `thread_read` needs that grant in the caller's messages and
 rechecks the caller and saved Session around the read. Its `saved` callback uses
 `DesktopHistory.reference`. Concurrent reads of the same head share a bounded
 slice. Turns, read and search describe that slice only. Export and payload are unavailable.
@@ -1056,7 +1056,7 @@ search surface finds another device's older Threads. It takes words, a project k
 device, a parent or a time, and follows the `next` cursor. Results are newest first and
 include each match's snippet. Words match whole words and prefixes. A page is read only
 from the reader's own account. An agent can't search the index: it reads another Thread
-only through an exact grant in its messages (`thread_history`).
+only through an exact grant in its messages (`thread_read`, `thread_search`).
 
 Run `npx tsx scripts/test-desktop-cloud-history.ts` and `npx tsx scripts/test-archive-history.ts`
 for desktop authorization and paging, `npx tsx scripts/test-cloud-thread-index.ts` for the index,

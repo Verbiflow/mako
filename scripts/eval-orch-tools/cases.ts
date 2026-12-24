@@ -404,7 +404,8 @@ const Text = z.string()
 
 /**
  * The old name a call of a merged tool's mode answers to (`MERGED_TOOLS`): a held wait is an agents_wait, app_start with
- * restart an app_restart. A case written for the old tool grades its mode the same, so a held wait still counts as the
+ * restart an app_restart, and thread_search or thread_read the thread_history they split from. A case written for the
+ * old tool grades its mode the same, so a held wait still counts as the
  * poll a no-polling case forbids.
  */
 function mergedName(call: Call): string | undefined {
@@ -413,6 +414,7 @@ function mergedName(call: Call): string | undefined {
   if (call.tool === "app_status" && call.args["probe"] === true) return "app_probe"
   if (call.tool === "recipe_save" && call.args["guide"] !== undefined) return "recipe_guide"
   if (call.tool === "appearance_set" && readsOnly("appearance_set", call.args)) return "appearance_get"
+  if (call.tool === "thread_search" || call.tool === "thread_read") return "thread_history"
   return undefined
 }
 

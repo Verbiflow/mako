@@ -109,8 +109,8 @@ export function writeDraft({ draft, records, conversations = new Map(), plans = 
         written.label = title
         written.attrs.title = title
         written.body = prepared?.peerTitle
-          ? "Use thread_history with this exact reference for remote message text. It requires current project and device access and may be partial."
-          : "Use thread_history with this exact reference to read the saved message text. It may be partial."
+          ? "Use thread_read with this exact reference for remote message text. It requires current project and device access and may be partial."
+          : "Use thread_read with this exact reference to read the saved message text. It may be partial."
       }
       body += add(`thread:${prepared?.ref ?? segment.raw}`, written)
     } else if (segment.kind === "context") {

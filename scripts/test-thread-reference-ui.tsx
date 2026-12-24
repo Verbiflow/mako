@@ -344,7 +344,7 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   assert.equal(savedChecks, 1)
   const savedMessage = writeDraft({ draft: savedDraft, records: [], conversations })
   assert.match(savedMessage.text, /Renamed saved Thread/)
-  assert.match(savedMessage.text, /thread_history/)
+  assert.match(savedMessage.text, /thread_read/)
   assert.doesNotMatch(savedMessage.text, /bundle is unavailable/)
   assert.deepEqual(savedMessage.files, [])
   const cold = { ...target, sessionId: crypto.randomUUID(), copyOnly: undefined, archived: true, cold: true as const }
@@ -424,7 +424,7 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   prefetchThreadReferences(peerToken, catalog)
   const peerDraft = await prepareThreadReferences(peerToken, catalog)
   const peerSent = writeDraft({ draft: peerToken, records: [], conversations: peerDraft })
-  assert.match(peerSent.text, /thread_history/)
+  assert.match(peerSent.text, /thread_read/)
   assert.match(render(peerSent.text), /Payment improvements/)
   assert.equal(sentDraft(readSent(peerSent.text)).text, peerToken)
   assert.deepEqual(paths, [target.path])
@@ -449,7 +449,7 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   listLive([{ ...fork, readRefusal: "sharing" }])
   assert.equal(match()?.blocked, "No longer shared")
   unlistLive([id])
-  // A quiet owner is said, not refused: linking reads nothing, and thread_history checks access when it reads.
+  // A quiet owner is said, not refused: linking reads nothing, and thread_read checks access when it reads.
   listLive([{ ...fork, quietSince: 5 }])
   const quiet = matchingPeers(peerReferences(), "Payment", new Set())[0]?.item
   assert.equal(quiet?.blocked, undefined)
