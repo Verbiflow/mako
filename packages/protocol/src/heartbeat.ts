@@ -16,6 +16,13 @@ export const PONG = '{"type":"pong"}'
 const ROUND_TRIP_MOST_MS = 10_000
 
 /**
+ * The round trips a dial takes: one each for TCP, TLS and the upgrade. A connection still opening has had nothing
+ * asked of it, and its opening is its answer, but one not open after this many of its path's round trips, and its
+ * slack, won't open: a path that died between TLS and the upgrade's answer leaves a socket opening for minutes.
+ */
+const DIAL_ROUND_TRIPS = 3
+
+/**
  * How far a connection is from what answers it, and how much that varies: until its first pong, the time it took to
  * open (a dial takes a round trip or more, so it bounds one); from then on, a smoothed round trip and its variation
  * over each ping's answer, the way TCP times its retransmissions (RFC 6298). A probe asking whether a connection is
@@ -49,6 +56,11 @@ export class AnswerTime {
     if (this.#dialed === undefined) return
     this.#opening = this.#now() - this.#dialed
     this.#dialed = undefined
+  }
+
+  /** How long the connection has been opening, while it still is. */
+  opening(): number | undefined {
+    return this.#dialed === undefined ? undefined : this.#now() - this.#dialed
   }
 
   /**
@@ -90,6 +102,14 @@ export class AnswerTime {
   within(slackMs: number): number {
     return slackMs + (this.roundTrip() ?? 0)
   }
+}
+
+/**
+ * How long a connection may take to open: `slackMs` past a dial's round trips, each `roundTripMs` (what another
+ * connection to the same place has shown), or the most a round trip is taken to be when nothing there has shown one.
+ */
+export function openingWithin(slackMs: number, roundTripMs: number | undefined): number {
+  return slackMs + DIAL_ROUND_TRIPS * (roundTripMs ?? ROUND_TRIP_MOST_MS)
 }
 
 /** What a heartbeat needs of a socket: to send on it, and to hear what comes back. */

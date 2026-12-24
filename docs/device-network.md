@@ -893,7 +893,10 @@ silent one is given, and an answer that took that long measured a pause (a stall
 whose clock counts it), not the path, and counts for nothing. A wake or network change measures the round trip afresh
 from the next answer: one slow answer before it would otherwise keep a fast path's deadlines long for minutes, since
 answers come once a heartbeat. A viewer connection still opening isn't checked: its opening is its answer, and checked
-before it opened, a new connection on a slow path was dropped before its answer could arrive.
+before it opened, a new connection on a slow path was dropped before its answer could arrive. One still opening after
+three round trips (TCP, TLS and the upgrade) past its slack, at the round trip the other connections to the same gateway
+have shown, or at 10 seconds each when none has, is dropped and its socket closed: a path that died before the upgrade
+was answered leaves a socket opening for minutes.
 A frame counts only if it arrived after the probe began, even when the timestamps match. The idle heartbeat leaves
 an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
 probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.
