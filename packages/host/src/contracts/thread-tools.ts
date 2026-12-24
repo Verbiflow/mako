@@ -1,6 +1,8 @@
 import type { HostCallReplay } from "./host-call-policy.js"
 import type { JsonValue } from "./json.js"
 import type { ReturnLanded } from "./cloud-threads.js"
+import type { AgentsWaitResult } from "./agent-tools.js"
+import type { AgentRefused } from "./agents.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { APEX_LINE_CHARS, APEX_MORE_CHARS, PLAN_FILE, PLAN_SECTIONS, RULE_LAYER_CHARS } from "./apexes.js"
 
@@ -119,8 +121,10 @@ export interface AppearanceSetInput {
   look?: string
   /** custom: keep it by name too, so the person and agents can choose it again. */
   save?: boolean
-  /** The caller's own key for this. */
-  clientKey: string
+  /** With nothing to change, a read of the look in effect (`appearance_get`'s): true lists every palette's tokens. */
+  tokens?: boolean
+  /** The caller's own key for this; a read needs none. */
+  clientKey?: string
 }
 
 export type AppearanceResult =
@@ -223,7 +227,8 @@ export type TurnWaitScript = { run: string; cwd?: string; device?: string } | { 
  * (`seconds` or `at`), or both, the time then the longest it waits; Mako wakes the Thread with a note when it's over.
  */
 export interface TurnWaitInput {
-  action?: "start" | "cancel" | "list"
+  /** hold: wait in this call, up to `WAIT_LIMIT_MS`, for a report of the Fins `on` names (all of them when absent), as `agents_wait` did. */
+  action?: "start" | "cancel" | "list" | "hold"
   /** start: a few words the person reads while it waits, "Waiting for CI on #412". */
   description?: string
   /** start: up to 16 things to wait on. */
@@ -238,6 +243,8 @@ export interface TurnWaitInput {
   conversation?: string
   /** The caller's own key for this: a repeat with it is the same wait. Absent, each start is a wait of its own; list and cancel need none. */
   clientKey?: string
+  /** hold: the cursor an earlier hold returned; only reports after it count. */
+  after?: number
 }
 
 export type TurnWaitResult =
@@ -248,7 +255,10 @@ export type TurnWaitResult =
   /** `stopped`: the commands the wait had started, which end with it. */
   | { outcome: "cancelled"; wait?: string; stopped?: string[] }
   | { outcome: "listed"; wait?: { id: string; description: string; waitsOn: { what: string; met: boolean }[]; returnWhen: "any" | "all"; endsBy?: string } }
+  /** hold: the reports that came in the call, as `agents_wait` answers them. */
+  | ({ outcome: "held" } & Exclude<AgentsWaitResult, AgentRefused>)
   | { refused: "unavailable" | "no-thread" | "not-yours" | "never" | "too-long" | "invalid" | "unknown-fin" | "access" | "failed"; why: string }
+  | AgentRefused
 
 /** What the MCP door shows the model of an operation; its input schema is the host call's. */
 export interface ThreadToolDefinition {
@@ -349,14 +359,15 @@ export const APPEARANCE_SET_TOOL: ThreadToolDefinition = {
   notForFins: true,
   mcp: {
     name: "appearance_set",
-    description: "Change the person's look when they ask, live everywhere at once; they Undo it in one click.",
+    description: "Change the person's look when they ask, live everywhere at once; they Undo it in one click. With nothing to change, it reads the look: light or dark, the palette and its tokens, the background, and what to choose from.",
     fields: {
-      theme: "A palette's name from appearance_get.",
+      theme: "A palette's name, as a read lists them.",
       custom: "Your own, checked for WCAG AA: {name, seeds: {neutralHue, neutralChroma ≤0.04, neutralChromaLight ≤0.02, accentHue, accentChroma ≤0.16}}, or {name, dark, light}, each {background, surface, text, accent} and optionally raised, popover, muted, faint, border; colours #rrggbb or oklch(L C H); a mode left out stays.",
-      background: "Behind the window, as appearance_get lists them.",
+      background: "Behind the window, as a read lists them.",
       sidebar: "glass (see-through) or solid.",
       look: "A theme by name: palette, background and sidebar together.",
       save: "custom: true keeps it by name.",
+      tokens: "A read: true lists every palette's tokens.",
       clientKey: "Your own key: a repeat is the same change.",
     },
     objects: ["custom"],
@@ -460,16 +471,17 @@ const WAIT_TOOL: ThreadToolDefinition = {
       "Never guess how long a test, build or job takes: {run} starts it and wakes you as it ends (don't start it in your shell too), and {passes} wakes you once a script exits 0.",
       "Set seconds or at (ISO time) for a deadline within 7 days. Replaces any prior wait. Defaults to the first event unless returnWhen is all.",
       "If armed, end your turn. Mako wakes you. If already done, continue now. Never poll or sleep.",
-      "A Fin not at work is left out of a wait on other things. For a finished Fin use agents_read. For a report due in seconds use agents_wait.",
+      "A Fin not at work is left out of a wait on other things. For a finished Fin use agents_read. For a report due in seconds, action hold waits in this call, up to 30 seconds.",
     ].join(" "),
     fields: {
-      action: "start (the default), cancel or list.",
+      action: "start (the default), cancel, list, or hold: wait here up to 30 s for a report from the Fins on names ({fin} only; all yours when absent).",
       description: "Required to start. Give 5 to 10 words the person reads while it waits, \"Waiting for CI on #412\".",
       on: "start: what to wait on, up to 16: {fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device; {run: \"npm test\"}, answered with its exit code and output; {job} for one already running; {passes: \"curl -sf localhost:3000\"}, tried every 2 s unless every says. run and passes take cwd and device, and run with this Thread's access, in sh (cmd on Windows).",
       seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest. Or at, as an ISO time.",
       at: "start: an ISO time to wake at, within 7 days; not with seconds.",
       returnWhen: "start: any (the default) or all.",
       clientKey: "start: your key, so a retried call is the same wait; reuse it only for the same request. Optional; list and cancel ignore it.",
+      after: "hold: the cursor an earlier hold returned.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
