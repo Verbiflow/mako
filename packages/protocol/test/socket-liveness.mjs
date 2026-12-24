@@ -235,6 +235,8 @@ test("a call made while its socket is being asked whether it's alive waits: it's
 
 /** The most a round trip is taken to be (heartbeat.ts's `ROUND_TRIP_MOST_MS`). */
 const ROUND_TRIP_MOST_MS = 10_000
+/** What a dial is given besides its round trips (heartbeat.ts's `DIAL_EXTRA_MS`). */
+const DIAL_EXTRA_MS = 3_000
 
 /** What `AnswerTime` gives after these round trips, worked out here as RFC 6298 says: the smoothed one plus four times its variation. */
 function roundTripOf(samples) {
@@ -397,6 +399,43 @@ test("a wake measures the round trip afresh: one slow answer before it doesn't k
   assert.equal(answer.within(0), roundTripOf([50, 60]), "and later ones smooth from it")
 })
 
+test("a restart counts only answers to pings sent since it: one already out measured the old path, or the pause", () => {
+  let now = 0
+  const answer = new AnswerTime(() => now)
+  for (let i = 0; i < 4; i++) {
+    answer.pinged()
+    now += 63
+    answer.answered()
+  }
+  const before = answer.within(0)
+  // A heartbeat goes out; the machine stalls 6 s; the wake restarts the estimate and sends its own ping.
+  answer.pinged()
+  now += 6_000
+  answer.restart()
+  answer.pinged()
+  answer.answered()
+  assert.equal(answer.within(0), before, "the ping sent before the restart measures nothing")
+  assert.equal(answer.current(), undefined, "nor does the estimate stand for the path until the wake's ping is answered")
+  now += 50
+  answer.answered()
+  assert.equal(answer.within(0), roundTripOf([50]), "the wake's own answer is the round trip")
+  assert.equal(answer.current(), roundTripOf([50]))
+})
+
+test("a round trip measured two heartbeats ago doesn't stand for the path now", () => {
+  let now = 0
+  const answer = new AnswerTime(() => now)
+  answer.dialed()
+  now += 200
+  answer.opened()
+  assert.equal(answer.current(), 200)
+  now += 60_000
+  assert.equal(answer.current(), 200)
+  now += 1
+  assert.equal(answer.current(), undefined)
+  assert.equal(answer.within(0), 200, "its own probes still run past it")
+})
+
 test("round trips are read on the monotonic clock: a wall clock moved forward measures nothing", async (t) => {
   t.mock.timers.enable({ apis: ["Date"] })
   const answer = new AnswerTime()
@@ -420,7 +459,7 @@ test("a connection that never opens ends once it has been opening longer than a 
   subscription.next().then(() => {}, () => { endedAt = Date.now() })
   await tick(0)
   // With no other connection to the gateway to go by, a dial is given three round trips of the most one is taken to be.
-  const openingMs = 1_500 + 3 * ROUND_TRIP_MOST_MS
+  const openingMs = 1_500 + DIAL_EXTRA_MS + 3 * ROUND_TRIP_MOST_MS
   await tick(2_000)
   session.wake()
   // A follower of a conversation at work probes after each 3 s of silence.
@@ -453,11 +492,11 @@ test("a connection opening beside others that have shown the gateway's round tri
   const elsewhere = sessionStream("elsewhere", "first")
   session.subscribe({ stream: elsewhere, after: 0 })
   await tick(0)
-  const openingMs = 1_500 + 3 * shownMs
+  const openingMs = 1_500 + DIAL_EXTRA_MS + 3 * shownMs
   await tick(openingMs)
   session.probe(elsewhere, 1_500)
   await tick(0)
-  assert.deepEqual(sockets.elsewhere.closes, [], "within three of the slower connection's round trips and the slack")
+  assert.deepEqual(sockets.elsewhere.closes, [], "within three of the slower connection's round trips, a dial's extra and the slack")
   await tick(1)
   session.probe(elsewhere, 1_500)
   await tick(0)
@@ -472,7 +511,7 @@ test("a session's first connection is given a dial at a round trip measured outs
     const session = clientSessionOverSockets(() => socket, { roundTrip: () => measuredMs })
     session.subscribe({ stream, after: 0 })
     await tick(0)
-    const openingMs = 1_500 + 3 * roundTripMs
+    const openingMs = 1_500 + DIAL_EXTRA_MS + 3 * roundTripMs
     await tick(openingMs)
     session.probe(stream, 1_500)
     await tick(0)
@@ -481,6 +520,95 @@ test("a session's first connection is given a dial at a round trip measured outs
     session.probe(stream, 1_500)
     await tick(0)
     assert.deepEqual(socket.closes, [4000], `past them, after a measured ${measuredMs} ms`)
+  }
+})
+
+test("a dial isn't timed at another connection's round trip that a wake restarted, but at the longest one standing", async (t) => {
+  const tick = clock(t)
+  const elsewhere = sessionStream("elsewhere", "first")
+  /** A session whose near connection shows a 100 ms path; `restarted`: then a wake, whose answer the path withholds. */
+  const near = async (options, restarted) => {
+    const sockets = { near: new Slow(100, 100), elsewhere: new Never() }
+    const session = clientSessionOverSockets((endpoint) => sockets[endpoint.runtimeId], options)
+    session.subscribe({ stream: sessionStream("near", "first"), after: 0 })
+    await tick(0)
+    await tick(100)
+    assert.equal(answerTime(sockets.near).current(), 100)
+    if (restarted) {
+      sockets.near.answers = false
+      session.wake(undefined, 60_000)
+    }
+    session.subscribe({ stream: elsewhere, after: 0 })
+    await tick(0)
+    return { session, sockets }
+  }
+  /** Not dropped at `openingMs` after its dial, and dropped just past it. */
+  const givenUpAt = async ({ session, sockets }, openingMs, why) => {
+    await tick(openingMs)
+    session.probe(elsewhere, 1_500)
+    await tick(0)
+    assert.deepEqual(sockets.elsewhere.closes, [], why)
+    await tick(1)
+    session.probe(elsewhere, 1_500)
+    await tick(0)
+    assert.deepEqual(sockets.elsewhere.closes, [4000], why)
+    session.close()
+  }
+  await givenUpAt(await near({}, true), 1_500 + DIAL_EXTRA_MS + 3 * ROUND_TRIP_MOST_MS, "a restarted 100 ms stands for nothing: nothing measured, 10 s each")
+  await givenUpAt(await near({ roundTrip: () => 1_000 }, false), 1_500 + DIAL_EXTRA_MS + 3 * 1_000, "the outside 1 s, longer than the near 100 ms")
+  await givenUpAt(await near({ roundTrip: () => 50 }, false), 1_500 + DIAL_EXTRA_MS + 3 * 100, "the near 100 ms, longer than the outside 50 ms")
+})
+
+test("a connection that never opens ends with the quiet check though nothing else asks, and the next call dials afresh", async (t) => {
+  const tick = clock(t)
+  const sockets = [new Never(), new Socket()]
+  const opened = []
+  // The token's request took 100 ms: a dial is given 8.3 s with the quiet probe's slack, shorter than being quiet.
+  const session = clientSessionOverSockets(() => { const socket = sockets[opened.length]; opened.push(socket); return socket }, { heartbeatMs: 25_000, roundTrip: () => 100 })
+  const call = () => session.call({
+    v: PROTOCOL_VERSION, id: crypto.randomUUID(), op: "files.read", input: Payload.of({}),
+    target: { kind: "runtime", runtimeId: "device" }, actor: { kind: "client", client: "desktop", deviceId: "desktop" },
+    correlationId: crypto.randomUUID(), attempt: 1,
+  })
+  // An idle conversation's read: no follower probes it, and no wake comes.
+  const read = call()
+  await tick(0)
+  // Looked at every 5 s from its dial, with the quiet probe's 5 s slack.
+  const openingMs = 5_000 + DIAL_EXTRA_MS + 3 * 100
+  await tick(Math.floor(openingMs / 5_000) * 5_000)
+  assert.deepEqual(sockets[0].closes, [], "still within a dial's time")
+  await tick(5_000)
+  assert.deepEqual(sockets[0].closes, [4000], "ended at the first look past it")
+  const reply = await read
+  assert.equal(!reply.ok && reply.problem.type, "urn:mako:problem:unavailable", "the read is answered, not left waiting")
+  // A call is written only to an open socket: one that never opened sent nothing, so the call is safe to repeat.
+  assert.equal(reply.problem.outcome, "not-applied", "said never sent")
+  void call()
+  await tick(0)
+  assert.equal(opened.length, 2, "the next call dials afresh")
+  session.close()
+})
+
+test("a connection's checks stop with it: none is left running once it closes, from either end", async (t) => {
+  // On mock timers, so a check left running fails here rather than keeping the process alive. The quiet check looks at
+  // its connection's opening each time it runs.
+  const tick = clock(t)
+  for (const end of ["session", "far end"]) {
+    const socket = new Socket()
+    const looked = t.mock.method(answerTime(socket), "opening")
+    const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+    session.subscribe({ stream, after: 0 })
+    await tick(0)
+    await tick(5_000)
+    assert.equal(looked.mock.callCount(), 1, `its quiet check runs (${end})`)
+    const pings = socket.pings
+    if (end === "session") session.close()
+    else socket.close(1006)
+    await tick(0)
+    await tick(60_000)
+    assert.equal(looked.mock.callCount(), 1, `its quiet check stops once it's closed by the ${end}`)
+    assert.equal(socket.pings, pings, `and its heartbeat (${end})`)
+    session.close()
   }
 })
 

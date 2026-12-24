@@ -132,7 +132,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   const moves: Array<{ move: string; step: string; body: unknown }> = []
   /** The browsers signed in to the account, as the cloud lists them. */
   const browsers: Array<Omit<CloudBrowserSession, "method"> & { method: string | null }> = []
-  const options = { tokenSeconds: 300, clockSkewSeconds: 0, refuseTokens: false, failRefreshes: 0, rotate: false, failRemovals: 0, failCheckpoints: 0 }
+  /** `tokenDelayMs`: how much later than at once an enrolment or a token request is answered, as on a slow path. */
+  const options = { tokenSeconds: 300, clockSkewSeconds: 0, refuseTokens: false, failRefreshes: 0, rotate: false, failRemovals: 0, failCheckpoints: 0, tokenDelayMs: 0 }
   /** Checkpoints kept by hash, as the Thread's records keep them. */
   const checkpoints = new Map<string, number>()
   /** The account's stream: its events, numbered, and the connections following it. */
@@ -209,9 +210,11 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
         removed: false,
       }
       devices.set(device.id, device)
+      if (options.tokenDelayMs) await sleep(options.tokenDelayMs)
       return send(201, JSON.stringify({ device: publicDevice(device), credential: device.credential, connection: token(device.id), account }))
     }
     if (request.method === "POST" && url.pathname === "/v1/devices/token") {
+      if (options.tokenDelayMs) await sleep(options.tokenDelayMs)
       if (options.failRefreshes > 0) {
         options.failRefreshes -= 1
         return send(503, JSON.stringify({ title: "The cloud is busy" }))
@@ -2095,8 +2098,45 @@ test("a viewer connection whose upgrade the cloud never answers is given up a di
     }
     const tookMs = performance.now() - began
     await assert.rejects(ended, { name: "LinkClosedError" }, "given up")
-    // The account link's round trip on loopback is milliseconds: its slack and three of them, not three of 10 s.
-    assert.ok(tookMs < PROBE_ANSWER_MS + 2_000, `given up ${Math.round(tookMs)} ms after the dial`)
+    // The account link's round trip on loopback is milliseconds: its slack, a dial's 3 s besides its round trips (for a
+    // lost handshake packet, a fresh name lookup and the gateway's own work) and three of them, not three of 10 s.
+    assert.ok(tookMs < PROBE_ANSWER_MS + 3_000 + 3_000, `given up ${Math.round(tookMs)} ms after the dial`)
+    session.close()
+  } finally { await mac.accounts.close() }
+})
+
+test("a viewer connection's dial is timed at what asking for its token took while that's the longest round trip shown, and not after a wake", async () => {
+  const cloud = await fakeCloud()
+  // The enrolment brings the first token: answered a second late, its request shows a round trip far past loopback's.
+  const TOKEN_DELAY_MS = 1_000
+  cloud.options.tokenDelayMs = TOKEN_DELAY_MS
+  const mac = await signedIn(cloud, { direct: false })
+  cloud.options.tokenDelayMs = 0
+  try {
+    while (cloud.subscribes.length === 0) await sleep(10)
+    cloud.held.clientUpgrades = true
+    const session = mac.accounts.session()
+    const givenUp = async (thread: string) => {
+      const stream = sessionStream(thread, "first")
+      const ended = session.subscribe({ stream, after: 0 }).next()
+      const began = performance.now()
+      let settled = false
+      ended.then(() => (settled = true), () => (settled = true))
+      while (!settled && performance.now() - began < 12_000) {
+        session.probe(stream, PROBE_ANSWER_MS)
+        await sleep(100)
+      }
+      await assert.rejects(ended, { name: "LinkClosedError" }, "given up")
+      return performance.now() - began
+    }
+    const slow = await givenUp("elsewhere")
+    const bound = PROBE_ANSWER_MS + 3_000 + 3 * TOKEN_DELAY_MS
+    assert.ok(slow >= bound && slow < bound + 1_000, `given up ${Math.round(slow)} ms after the dial, three of the token's round trips past its slack and a dial's 3 s`)
+    // A wake measures the links' round trips afresh and drops the token's, taken on the path before it.
+    mac.accounts.wake()
+    await sleep(500)
+    const fresh = await givenUp("another")
+    assert.ok(fresh < PROBE_ANSWER_MS + 3_000 + 1_000, `given up ${Math.round(fresh)} ms after the dial, at the account link's loopback round trip`)
     session.close()
   } finally { await mac.accounts.close() }
 })

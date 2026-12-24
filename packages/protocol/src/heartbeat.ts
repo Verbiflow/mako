@@ -17,10 +17,22 @@ const ROUND_TRIP_MOST_MS = 10_000
 
 /**
  * The round trips a dial takes: one each for TCP, TLS and the upgrade. A connection still opening has had nothing
- * asked of it, and its opening is its answer, but one not open after this many of its path's round trips, and its
- * slack, won't open: a path that died between TLS and the upgrade's answer leaves a socket opening for minutes.
+ * asked of it, and its opening is its answer, but one not open after these, `DIAL_EXTRA_MS` and its slack won't open: a
+ * path that died between TLS and the upgrade's answer leaves a socket opening for minutes. Measured through a proxy
+ * that delays each way, a dial took 223 ms at a 50 ms round trip, 4.5 s at 1.5 s and 9.0 s at 3 s.
  */
 const DIAL_ROUND_TRIPS = 3
+
+/**
+ * What a dial can cost besides its round trips, which no pong pays: a lost SYN or TLS record waits TCP's first
+ * retransmission timeout, a second (RFC 6298); a name looked up afresh after a network change waits on the resolver,
+ * which retries after about a second; and the gateway's own work for the upgrade (its credential, the hop to the
+ * object that serves the endpoint) can take most of a second when that object starts cold.
+ */
+const DIAL_EXTRA_MS = 3_000
+
+/** A connection's round trip last measured longer ago than this, two missed heartbeats, may describe another path. */
+const SHOWN_FRESH_MS = 60_000
 
 /**
  * How far a connection is from what answers it, and how much that varies: until its first pong, the time it took to
@@ -38,7 +50,10 @@ export class AnswerTime {
   #opening: number | undefined
   #smoothed: number | undefined
   #variation = 0
-  #restarted = false
+  /** When the round trip was last measured: the opening, or an answer. */
+  #measured: number | undefined
+  /** When the path may have changed, until an answer to a ping sent since then measures it. */
+  #restarted: number | undefined
   /** When each ping still out was sent, oldest first: a connection answers its pings in order. */
   readonly #pinged: number[] = []
 
@@ -55,6 +70,7 @@ export class AnswerTime {
   opened(): void {
     if (this.#dialed === undefined) return
     this.#opening = this.#now() - this.#dialed
+    this.#measured = this.#now()
     this.#dialed = undefined
   }
 
@@ -65,10 +81,11 @@ export class AnswerTime {
 
   /**
    * The network changed or the machine woke: what was measured may describe a path this connection no longer takes.
-   * The next answer measures the round trip afresh; until then, deadlines run past the last estimate.
+   * The answer to the next ping sent from now measures the round trip afresh; until then, deadlines run past the last
+   * estimate. An answer to a ping sent before measures the old path, or the pause, and counts for nothing.
    */
   restart(): void {
-    this.#restarted = true
+    this.#restarted = this.#now()
   }
 
   /** A ping goes out now. */
@@ -82,8 +99,10 @@ export class AnswerTime {
     if (sent === undefined) return
     const ms = this.#now() - sent
     if (ms >= ROUND_TRIP_MOST_MS) return
-    if (this.#smoothed === undefined || this.#restarted) {
-      this.#restarted = false
+    if (this.#restarted !== undefined && sent < this.#restarted) return
+    this.#measured = this.#now()
+    if (this.#smoothed === undefined || this.#restarted !== undefined) {
+      this.#restarted = undefined
       this.#smoothed = ms
       this.#variation = ms / 2
       return
@@ -98,6 +117,15 @@ export class AnswerTime {
     return ms === undefined ? undefined : Math.min(ms, ROUND_TRIP_MOST_MS)
   }
 
+  /**
+   * The round trip as it stands for the path now, for timing another connection's dial to the same place: none while a
+   * restart waits for its answer, or once the last measure is two heartbeats old.
+   */
+  current(): number | undefined {
+    if (this.#restarted !== undefined || this.#measured === undefined || this.#now() - this.#measured > SHOWN_FRESH_MS) return undefined
+    return this.roundTrip()
+  }
+
   /** How long a ping sent now has to be answered: `slackMs` past this connection's round trip and its variation. */
   within(slackMs: number): number {
     return slackMs + (this.roundTrip() ?? 0)
@@ -105,12 +133,12 @@ export class AnswerTime {
 }
 
 /**
- * How long a connection may take to open: `slackMs` past a dial's round trips, each `roundTripMs` (what another
- * connection or request to the same place has shown), or the most a round trip is taken to be when nothing there has
- * shown one.
+ * How long a connection may take to open: `slackMs` and what a dial costs besides past its round trips, each
+ * `roundTripMs` (what another connection or request to the same place has shown), or the most a round trip is taken to
+ * be when nothing there has shown one.
  */
 export function openingWithin(slackMs: number, roundTripMs: number | undefined): number {
-  return slackMs + DIAL_ROUND_TRIPS * Math.min(roundTripMs ?? ROUND_TRIP_MOST_MS, ROUND_TRIP_MOST_MS)
+  return slackMs + DIAL_EXTRA_MS + DIAL_ROUND_TRIPS * Math.min(roundTripMs ?? ROUND_TRIP_MOST_MS, ROUND_TRIP_MOST_MS)
 }
 
 /** What a heartbeat needs of a socket: to send on it, and to hear what comes back. */

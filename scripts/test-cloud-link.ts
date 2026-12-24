@@ -398,8 +398,11 @@ async function slowPath(): Promise<void> {
     // The network changes to a faster one: the wake's answer measures the round trip afresh, not smoothed into the old.
     socket.roundTripMs = 400
     link.wake("network")
+    // Until then it shows no round trip, for another connection's dial to be timed at: the old path's is no measure.
+    assert.equal(link.roundTrip(), undefined, "a network change leaves nothing shown until its answer")
     await advance(400)
     assert.equal(socket.pings, 5)
+    assert.equal(link.roundTrip(), roundTripOf([400]), "the network change's answer shows the new path's round trip")
     socket.answers = false
     link.wake("network")
     // The wake's answer, measured afresh, gives the deadline: not the slower ones before it, nor the opening.
@@ -421,8 +424,10 @@ async function slowPath(): Promise<void> {
     // The machine pauses and comes back on a faster network: the pause's answer measures the round trip afresh.
     next.roundTripMs = 200
     const back = link.reconnect()
+    assert.equal(link.roundTrip(), undefined, "a pause leaves nothing shown until its answer")
     await advance(200)
     assert.equal(await back, "kept")
+    assert.equal(link.roundTrip(), roundTripOf([200]), "the pause's answer shows the path's round trip")
     next.answers = false
     link.probeIfSilent(SILENT_WHILE_WORKING_MS, PROBE_ANSWER_MS)
     await advance(SILENT_WHILE_WORKING_MS)
