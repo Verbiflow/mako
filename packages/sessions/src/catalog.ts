@@ -134,6 +134,29 @@ interface WriteWatch {
   /** When its listeners were last told, and the telling waiting for the changes heard since (`tellWritten`). */
   told: number
   later: NodeJS.Timeout | null
+  /** The store it shares with other sessions, when its provider can say which of them a write moved (`statShared`). */
+  store: SharedStore | null
+}
+
+/**
+ * A store many sessions share (one database), with the watched sessions kept there: a write to it is checked against
+ * each one's stamp (`statShared`) and told only to those whose stamp moved. Without that, every write to the store told
+ * every run watching one of its sessions, and each read its tail for nothing.
+ */
+interface SharedStore {
+  provider: SessionProvider
+  /** Its files' watch key in `sharedStores`. */
+  key: string
+  sessions: Set<string>
+  /** Each watched session's stamp at the last look, and which file each of the store's files was then. */
+  stamps: Map<string, string>
+  files: string
+  /** When the last look began, the look waiting for writes heard since, and whether one is running. */
+  lookedAt: number
+  later: NodeJS.Timeout | null
+  looking: boolean
+  /** A write heard while a look ran, which may have come after its query read the store. */
+  again: boolean
 }
 
 /** A watched file's watch, which file it's of (`fileIdentity`), and the watched sessions kept there. */
@@ -464,6 +487,8 @@ export class SessionCatalog {
   private writeWatches = new Map<string, WriteWatch>()
   /** Each file a watched session is kept in, its watch (null while it isn't there), and the sessions kept in it. */
   private writeFiles = new Map<string, WatchedFile>()
+  /** The shared stores of watched sessions, by their files (`SharedStore`). */
+  private sharedStores = new Map<string, SharedStore>()
   private refreshes = new Map<string, RefreshState>()
   /** By provider, not harness: a harness can have several (Devin's CLI and its app), and each store is read on its own. */
   private rescans = new Map<SessionProvider, RefreshState>()
@@ -1878,7 +1903,7 @@ export class SessionCatalog {
     if (!watch) {
       const provider = this.ownerOf(path)
       const files = [...new Set(provider?.entryPaths?.(path) ?? provider?.observationPaths?.(path) ?? [path])]
-      watch = { listeners: new Set(), files, told: -Infinity, later: null }
+      watch = { listeners: new Set(), files, told: -Infinity, later: null, store: provider ? this.sharedStoreOf(provider, path, files) : null }
       this.writeWatches.set(path, watch)
       for (const file of files) {
         const held = this.writeFiles.get(file) ?? { watcher: null, file: null, sessions: new Set<string>() }
@@ -1896,6 +1921,15 @@ export class SessionCatalog {
       if (watched.listeners.size > 0 || this.writeWatches.get(path) !== watched) return
       this.writeWatches.delete(path)
       if (watched.later) clearTimeout(watched.later)
+      const store = watched.store
+      if (store) {
+        store.sessions.delete(path)
+        store.stamps.delete(path)
+        if (store.sessions.size === 0) {
+          if (store.later) clearTimeout(store.later)
+          this.sharedStores.delete(store.key)
+        }
+      }
       for (const file of watched.files) {
         const held = this.writeFiles.get(file)
         held?.sessions.delete(path)
@@ -1951,9 +1985,86 @@ export class SessionCatalog {
     this.fileWritten(file)
   }
 
-  /** One of a watched session's files changed: each session kept there is told (`tellWritten`). */
+  /**
+   * The store a watched session shares with others, joined: one its provider can say which sessions a write moved in
+   * (`statShared`), kept in the same files as every other session there.
+   */
+  private sharedStoreOf(provider: SessionProvider, path: string, files: string[]): SharedStore | null {
+    if (!provider.statShared || !rescansFor(provider, path)) return null
+    const key = files.join("\n")
+    let store = this.sharedStores.get(key)
+    if (store && store.provider !== provider) return null
+    if (!store) {
+      store = { provider, key, sessions: new Set(), stamps: new Map(), files: "", lookedAt: -Infinity, later: null, looking: false, again: false }
+      this.sharedStores.set(key, store)
+    }
+    store.sessions.add(path)
+    return store
+  }
+
+  /**
+   * One of a watched session's files changed: each session kept there is told (`tellWritten`), or, for a store many
+   * sessions share, each whose stamp moved (`lookShared`).
+   */
   private fileWritten(file: string): void {
-    for (const path of this.writeFiles.get(file)?.sessions ?? []) this.tellWritten(path)
+    for (const path of this.writeFiles.get(file)?.sessions ?? []) {
+      const store = this.writeWatches.get(path)?.store
+      if (store) this.lookShared(store)
+      else this.tellWritten(path)
+    }
+  }
+
+  /**
+   * A write heard in a shared store: its watched sessions' stamps are read at once, unless they were in the last
+   * `WRITE_TELL_MS`, then once at its end for every write heard meanwhile; a write heard while they're read is looked
+   * at again after. Only a write heard starts a look: nothing polls.
+   */
+  private lookShared(store: SharedStore): void {
+    if (this.stopped || this.sharedStores.get(store.key) !== store) return
+    if (store.looking) {
+      store.again = true
+      return
+    }
+    const now = performance.now()
+    if (now - store.lookedAt >= WRITE_TELL_MS) return void this.readShared(store)
+    if (store.later) return
+    store.later = setTimeout(() => {
+      store.later = null
+      void this.readShared(store)
+    }, store.lookedAt + WRITE_TELL_MS - now)
+    store.later.unref?.()
+  }
+
+  /**
+   * Reads a shared store's watched sessions' stamps in one query (`statShared`) and tells each session whose stamp
+   * moved since the last look, or that has none to compare: one just watched, one the store can't stamp, every one
+   * when the store can't be read or a file of it was replaced. So a write to a watched session is always told.
+   */
+  private async readShared(store: SharedStore): Promise<void> {
+    if (this.stopped || this.sharedStores.get(store.key) !== store) return
+    store.looking = true
+    store.again = false
+    store.lookedAt = performance.now()
+    const paths = [...store.sessions]
+    const files = store.key.split("\n").map((file) => fileIdentity(file)?.id ?? MISSING).join("\n")
+    const startedAt = Date.now()
+    const found = await store.provider.statShared?.(paths).catch(() => null) ?? null
+    store.looking = false
+    if (this.stopped || this.sharedStores.get(store.key) !== store) return
+    const replaced = files !== store.files
+    store.files = files
+    for (const path of paths) {
+      if (!store.sessions.has(path)) continue
+      const file = found?.get(path)
+      const stamp = file && `${file.bytes}:${file.mtimeMs}:${file.revision ?? ""}`
+      const moved = replaced || stamp === undefined || store.stamps.get(path) !== stamp
+      // A stamp's time is its writer's clock, in whole milliseconds at best: one as late as this look began may be
+      // shared by a write after the look read it (OpenCode rewrites a message in place), so it isn't kept to compare.
+      if (!file || stamp === undefined || file.mtimeMs >= startedAt) store.stamps.delete(path)
+      else store.stamps.set(path, stamp)
+      if (moved) this.tellWritten(path)
+    }
+    if (store.again) this.lookShared(store)
   }
 
   /**
@@ -2820,6 +2931,8 @@ export class SessionCatalog {
     this.writeWatches.clear()
     for (const held of this.writeFiles.values()) held.watcher?.close()
     this.writeFiles.clear()
+    for (const store of this.sharedStores.values()) if (store.later) clearTimeout(store.later)
+    this.sharedStores.clear()
     for (const watcher of this.watchers.values()) watcher.close()
     this.watchers.clear()
     for (const waiting of this.awaited.values()) waiting.close()
