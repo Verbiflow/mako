@@ -1480,12 +1480,15 @@ test("a watched conversation's kept update holds its lines alone, not a page pat
   assert.equal(patch.deref(), undefined, "kept to be sent again on a new link, it doesn't keep the patch")
 })
 
+/** What a watched conversation's line a gateway was sent says of its batch: its revision, and whether to read it again. */
+const SentBatchSchema = z.object({ batch: z.object({ revision: z.number(), historyChanged: z.boolean().optional() }).loose() })
+
 test("a watched conversation's updates go out on a link as soon as it's served; what the gateway didn't relay goes again on the next, from what it says it got, once; past what's kept, its watchers read it again", async () => {
   type Sent = { revision: number; n?: number; historyChanged?: boolean }
   const live: Sent[] = []
   const served = { version: 9, sessions: () => true, ephemeral: () => false, live: (_conversation: string, event: Payload, numbered?: { n: number }) => {
     const parts = splitRuntimeEventLine(event.text)
-    const { batch } = z.object({ batch: z.object({ revision: z.number(), historyChanged: z.boolean().optional() }).loose() }).parse(JSON.parse(parts?.payload ?? "{}"))
+    const { batch } = SentBatchSchema.parse(JSON.parse(parts?.payload ?? "{}"))
     live.push({ revision: batch.revision, ...(numbered && { n: numbered.n }), ...(batch.historyChanged && { historyChanged: true }) })
     return true
   } }
@@ -1534,7 +1537,7 @@ test("a watched conversation's updates go out on a link as soon as it's served; 
 test("what's kept after a resend counts each line kept, its compact one too, so a conversation keeps no more than its bound", async () => {
   const live: Array<{ revision: number; historyChanged?: boolean }> = []
   const served = { version: 9, sessions: () => true, ephemeral: () => false, live: (_conversation: string, event: Payload) => {
-    const { batch } = z.object({ batch: z.object({ revision: z.number(), historyChanged: z.boolean().optional() }).loose() }).parse(JSON.parse(splitRuntimeEventLine(event.text)?.payload ?? "{}"))
+    const { batch } = SentBatchSchema.parse(JSON.parse(splitRuntimeEventLine(event.text)?.payload ?? "{}"))
     live.push({ revision: batch.revision, ...(batch.historyChanged && { historyChanged: true }) })
     return true
   } }

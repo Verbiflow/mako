@@ -99,7 +99,9 @@ try {
   const grown = await refresh(0)
   assert.ok(heard(grown, BASE_PATCH_LIVE_FORM).basePatch, "the patch is written")
   const gone = Array.from({ length: 2_000 }, (_, at) => `agent-${at}-${"x".repeat(400)}`)
-  const sentLong = encodeRuntimeEvent({ ...grown[0]!, rostered: { ...grown[0]!.compact, rosterPatch: { gone, seal: 1 } } })
+  const grownCompact = grown[0]!.compact
+  assert.ok(grownCompact, "the batch has a compact form, which the roster's is written from")
+  const sentLong = encodeRuntimeEvent({ ...grown[0]!, rostered: { ...grownCompact, rosterPatch: { gone, seal: 1 } } })
   assert.ok(Buffer.byteLength(sentLong.patched!) > MAX_EVENT_BYTES, "and is over the size every other line keeps to")
   assert.ok(Buffer.byteLength(sentLong.rostered!) > MAX_EVENT_BYTES, "as is the roster's form")
   assert.equal(directPatchedLine(sentLong), undefined, "a direct watcher isn't sent a patch over that size")
