@@ -63,7 +63,7 @@ export interface HostConfig {
    * On a booted cloud machine, the machine runtime its agent started this host as (`<machine>.g<generation>`), which
    * the host's start on its data root carries (`takeHostStart`), so a restored or forked machine's epochs are its own.
    */
-  machineRuntime?: string | undefined
+  machineRuntime: string | undefined
   /**
    * Cloud Fins open on this host for a proof run (`MAKO_CLOUD_FIN_PROOF=open`), only on a host isolated from the
    * person's own (`HostEnvironment.isolated`): no shipping build or profile opens them, and a cloud whose starts are
@@ -110,7 +110,7 @@ export function processHostConfig(env: NodeJS.ProcessEnv = process.env): HostCon
     gitTrace: env.MAKO_GIT_TRACE === "1",
     launchProfile: env.MAKO_LAUNCH_PROFILE === "1",
     machineAgentFd: agentFd === undefined ? undefined : Number(agentFd),
-    ...(machineRuntime && { machineRuntime }),
+    machineRuntime,
     cloudFinProof,
   }
 }

@@ -88,7 +88,7 @@ const lifecycle = hostLifecycle({
   },
 })
 // The lock is held: this start's generation on the data root is taken now, one past the last, before anything says it.
-const start = takeHostStart(environment.dataRoot, config.machineRuntime)
+const start = takeHostStart(config)
 const host = createHost(config, { lifecycle, crashes, logPath: log.path, start, workers })
 stopOnSignals(lifecycle)
 await host.start().catch(async (error: Error) => {

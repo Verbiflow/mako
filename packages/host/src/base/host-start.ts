@@ -22,11 +22,21 @@ const HostStartSchema = z.lazy(() => z.object({
 export type HostStart = z.infer<typeof HostStartSchema>
 
 /**
- * The next start of the host on `dataRoot`, kept there before it's used: call it while holding the data root's lock
- * (`acquireHostLock`), so no two hosts take one generation. A record that can't be read starts again at 1 under a new
- * name, which no window orders against the old one's; so does one of another runtime than `runtime` (`HostStart`).
+ * What a host was started as that its start depends on (`HostConfig`): its data root, and its machine runtime, none but
+ * on a cloud machine. Never optional, so no caller leaves it out by forgetting it.
  */
-export function takeHostStart(dataRoot: string, runtime?: string): HostStart {
+export interface StartedAs {
+  environment: { dataRoot: string }
+  machineRuntime: string | undefined
+}
+
+/**
+ * The next start of the host on its data root, kept there before it's used: call it while holding the data root's lock
+ * (`acquireHostLock`), so no two hosts take one generation. A record that can't be read starts again at 1 under a new
+ * name, which no window orders against the old one's; so does one of another runtime than the host's (`HostStart`).
+ * It takes the host's whole configuration, so a caller can't start a cloud machine's host without its runtime.
+ */
+export function takeHostStart({ environment: { dataRoot }, machineRuntime: runtime }: StartedAs): HostStart {
   const file = join(dataRoot, "host-start.json")
   const kept = keptStart(file)
   const start: HostStart = kept && kept.runtime === runtime
