@@ -308,14 +308,27 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
       entries[index] = onMerged(entries[index]!, index, index === loose && place !== undefined ? { place } : {})
     loose = undefined
   }
+  // The places a wordless entry the record kept took (`appendPair`), which no words after it take again.
+  const wordlessPlaced = new Set<number>()
   const appendPair = (a: Unit, b: Unit) => {
-    // Words take the place of the wordless blocks just before them in their reply, the first of which opened it live.
+    // Words take the place of the wordless blocks just before them in their reply, the first of which opened it live,
+    // unless the record kept that one (below).
     let place = b.from
     if (words(b) && !opensReply(stream[b.from]!))
-      while (place > 1 && drawsNothing(stream[place - 1]!) && !endsReply(stream[place - 1]!)) place--
-    const opens = words(b) && loose !== undefined
+      while (place > 0 && drawsNothing(stream[place - 1]!) && !endsReply(stream[place - 1]!) && !wordlessPlaced.has(place - 1)) place--
+    // A run only the record holds opens the reply these words go on in when it begins with one of its entries; a marker
+    // or a prompt it holds alone is no reply, and the words keep the place.
+    const opens = words(b) && loose !== undefined && isReplyEntry(entries[loose]!)
     settle(opens ? place : undefined)
-    mergedPair(record, a, stream, b).forEach((entry, index) => merged(entry, { row: b.from, ...index === 0 && !opens && { place } }))
+    // The record's own wordless entry ending this pair (empty thinking it kept, which rides with the item before it)
+    // takes the place of the stream's that ends it, when the reply it opens goes on in the record's next entry: as the
+    // stream's opened that reply live.
+    const pair = mergedPair(record, a, stream, b)
+    const kept = pair.length > 1 && b.to - b.from > 1 && drawsNothing(pair.at(-1)!) && drawsNothing(stream[b.to - 1]!) &&
+      opensFor(pair.at(-1)!, record[a.to]) ? b.to - 1 : undefined
+    if (kept !== undefined) wordlessPlaced.add(kept)
+    pair.forEach((entry, index) => merged(entry, index === pair.length - 1 && kept !== undefined ? { row: kept, place: kept }
+      : { row: b.from, ...index === 0 && !opens && { place } }))
   }
   const fromRecord = (index: number) => {
     const a = left[index]!
@@ -435,6 +448,11 @@ function* units(entries: readonly Entry[]): Steps<Unit[]> {
     found.push(unit)
   }
   return found
+}
+
+/** Whether `wordless` would open a reply that `next`, the record's entry after it, goes on in on the desk. */
+function opensFor(wordless: Entry, next: Entry | undefined): boolean {
+  return !endsReply(wordless) && next !== undefined && isReplyEntry(next) && !opensReply(next)
 }
 
 /** An entry that opens a reply of its own on the desk, naming its model. */
