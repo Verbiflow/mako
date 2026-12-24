@@ -1463,7 +1463,7 @@ export class ThreadStore {
           record = excluded.record, closed_at = excluded.closed_at`)
         .run(next.child, next.parent, next.name, next.op, next.run?.harness ?? null, next.run?.nativeId ?? null, JSON.stringify(next), next.createdAt, next.closedAt ?? null)
       if (!previous) this.edgesMoved = true
-      if (!previous) this.keepPlacer(next)
+      if (!previous && next.placed) this.keepPlacer(next)
       return next
     })
   }
@@ -1471,15 +1471,13 @@ export class ThreadStore {
   /**
    * The account that owned the placing Apex's Session here as it placed `edge`'s Fin elsewhere, kept for the
    * publication's `placed`: a Session the person assigns to an account later doesn't bring the Fins it placed before.
-   * Its journals must agree; a Fin's own Apex still being vouched for (`PENDING_FIN`) is its launch's. A new edge of
-   * any other kind, or one whose Apex has no one account, drops what an edge before it for the same Thread kept.
-   * Inside a write.
+   * Its journals must agree; a Fin's own Apex still being vouched for (`PENDING_FIN`) is its launch's. It goes with
+   * its edge (`releaseEdge`, and at open for one an older build removed). Inside a write.
    */
   private keepPlacer(edge: ThreadParent): void {
-    const owners = edge.placed ? this.placingOwners(edge.parentSession) : new Set<string | null>()
+    const owners = this.placingOwners(edge.parentSession)
     const [owner] = owners
     if (owners.size === 1 && owner) this.sql("INSERT OR REPLACE INTO placed_accounts VALUES (?, ?)").run(edge.child, owner)
-    else this.sql("DELETE FROM placed_accounts WHERE child = ?").run(edge.child)
   }
 
   /** When this store began marking placements; a store that never did (a reader's of an older one) trusts no shape. */

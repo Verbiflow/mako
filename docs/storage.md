@@ -484,39 +484,53 @@ owner. It uses the Fin's own start, journal activity,
 observed work and recorded result, leaving the parent's own time unchanged.
 A pending decision for the person keeps the parent listed. That decision alone
 does not qualify a copy. A Fin whose parent runs elsewhere has its own row.
-A Fin placed on this device by an Apex on another (`mako:agents-place`) is the account's from its start, as a Thread
-the person starts here is (`startFin`). Its owner is the account this device was signed in to as the call arrived,
-read before its grant is checked (which can wait on the person) and never one the call names. `place` marks the start
-with it (`placed_starts`, `ThreadStore.markPlacedStart`) until the start has launched or been refused, and that mark is
-what owns it at its start: an edge of the same shape, which `mako:live-start` takes from any of its callers, owns
-nothing then. A placement admitted under one account never starts under another. If the person switches this
-device's account while its grant is asked or its checkout is being made, the start is refused with why, and one that
-reaches its launch under another account fails there before anything is written. Only a placement starts a Fin here
-for an Apex on another device: `mako:agents-start` and `mako:agents-link` refuse a caller that says it's one. Another device's Apex places only under the grant this device gave it, checked against the
-account's key list (`held` in `agent-tools.ts`). Nothing places on a device for a cloud Apex: a machine's runtime
-can't call `mako:agents-place` (`runtimeAllows`), and the account relays a cloud Apex's start only to a cloud machine
-(`relayedCloud`). The person, on this computer's socket or a browser or phone
-signed in to the account, is held to no grant, since they can start the same Thread here themselves
-(`mako:live-start`). Without that owner its row never left its device, and its Apex's device listed it with nothing to
-open.
+A Fin placed on this device by an Apex on another (`mako:agents-place`) belongs to exactly the account that owns the
+Apex that placed it, and only when this device took the call signed in to that same account. The Apex's device says
+whose its Apex is (`AgentsPlaceInput.owner`): the account its Apex's Session is on that device's list for, which is
+that device's own. It places nothing from an Apex another account owns or none does yet (adopted and waiting for the
+person's review), which would put that Session's brief and work on this account's list from another device. Here the
+Fin is the account's from its start, as a Thread the person starts here is (`startFin`), when the account the call
+named is the one this device was signed in to as the call arrived, read before its grant is checked (which can wait on
+the person). A call that names another account, or none (a device from before), starts a Fin that is nobody's, as
+every placed Fin was before. `place` marks the start with both accounts (`placed_admissions`,
+`ThreadStore.markPlacedStart`) until the start has launched or been refused, and that mark is what owns it: an edge of
+the same shape, which `mako:live-start` takes from any of its callers, owns nothing, then or later. A placement
+admitted under one account never starts under another. If the person switches this device's account while its grant is
+asked or its checkout is being made, the start is refused with why, and one that reaches its launch under another
+account fails there before anything is written. A mark left by a host that stopped between it and its start goes at
+the next open, as does any whose start has an edge, and one a day old.
+
+Only a placement starts a Fin here for an Apex on another device, and only the calls its grant holds reach those Fins:
+`mako:agents-start`, `mako:agents-link`, `mako:agents-report`, `mako:agents-settle`, `mako:agents-wait`,
+`mako:agents-status` and `mako:turn-wait` refuse a caller that says it's another device's Apex, since nothing holds
+such a caller to the Thread it names. Another device's Apex places, cancels, lists, reads, messages, answers, stops and
+moves only under the grant this device gave it, checked against the account's key list (`held` in `agent-tools.ts`).
+Nothing places on a device for a cloud Apex: a machine's runtime can't call `mako:agents-place` (`runtimeAllows`), and
+the account relays a cloud Apex's start only to a cloud machine (`relayedCloud`). The person, on this computer's
+socket or a browser or phone signed in to the account, is held to no grant, since they can start the same Thread here
+themselves (`mako:live-start`). Without an owner a placed Fin's row never left its device, and its Apex's device listed
+it with nothing to open.
 
 Its Apex's row names it among its Fins (`SessionPublication.placed`, `namesFin`) when the account that owned the Apex's
-Session as it placed the Fin is the one listing now (`placed_accounts`): a Session the person assigns to an account
-later brings none of the Fins it placed before, and a placed Fin isn't handed to another Apex, which would write its
-edge again under the Apex's account now. On the device it runs on, that row names it too, and it opens there as its
-own conversation (`finOpening`), never read through the Apex's device, which may be quiet.
+Session as it placed the Fin is the one listing now and still owns that Session (`placed_accounts`, kept only when
+the Session's journals agree on one account, and gone with its edge): a Session the person assigns to an account later
+brings none of the Fins it placed before, and a placed Fin isn't handed to another Apex, which would write its edge
+again under the Apex's account now. On the device it runs on, that row names it too, and it opens there as its own
+conversation (`finOpening`), never read through the Apex's device, which may be quiet.
 
-A Fin placed by an older build, before or after this one first opened the store (a build sharing it, or one rolled back
-to), is owned where it runs by the pass for launches from before ownership was recorded (`ThreadStore.ownLaunches`),
-when it was placed since this device's current sign-in began. The pass takes the edge's shape as proof: whoever can
-write it here (the person's own clients and devices, through `mako:live-start`) can start a Thread the account owns
-here anyway. On its Apex's device the same pass names it under its Apex when both the placement and its Apex's launch
-came since the sign-in began, its Apex is a Session Mako launched in this host's own folder (as the pass proves any
-launch), and the Apex's Session is the account's now. One placed by an Apex launched before the sign-in, adopted, or
-another host's sharing the store, stays unnamed there: that Apex may have been assigned only later. It
-is still listed as a Thread of its own from the device it runs on, and opens from its Apex's device by its index row.
-`test-fins-placed.ts` (`found`, `forged-placements`, `placement-account`, `older-placements`, `placed-hand`) and
-`test-journal-owners.ts` hold this.
+A Fin an older build placed before this build first opened the store (`placements-marked-since` in `store_meta`) is
+owned where it runs by the pass for launches from before ownership was recorded (`ThreadStore.ownLaunches`), when it
+was placed since this device's current sign-in began. For those alone the pass takes the edge's shape as proof, as it
+did before placements were marked. One an older build placed since then (a build sharing the store, or one rolled back
+to) carries no word of its Apex's account, so it stays nobody's: the account's ownership wins over listing it. On its
+Apex's device the same pass names an older placement under its Apex when it came before that point, both it and its
+Apex's launch came since the sign-in began, its Apex is a Session Mako launched in this host's own folder (as the pass
+proves any launch), and the Apex's Session is that account's now. One placed by an Apex launched before the sign-in,
+adopted, or another host's sharing the store, or placed since that point without an account kept, stays unnamed
+there: nothing recorded whose its Apex was when it placed it, and it may have been assigned only later. It is still
+its own Thread on the device it runs on (on the account's list when that device owns it), and opens from its Apex's device by its index row.
+`test-fins-placed.ts` (`found`, `found-account`, `forged-placements`, `placement-account`, `placement-owner`,
+`placement-rows`, `older-placements`, `placed-hand`) and `test-journal-owners.ts` hold this.
 The device still checks catalog paths, archives and account ownership.
 Working in the parent alone never gives a quiet Fin live priority. Its reading copy follows its own activity.
 A Thread about to go cold is pushed first, whatever its age.

@@ -601,6 +601,12 @@ refused for its epoch and draws the questions it has loaded, as it did before; a
 The gateway relays a read without reading its kind. `scripts/test-live-history-transport.ts` reads both kinds through
 an owner's socket and a peer forwarding to it.
 
+A placement's `owner` (`AgentsPlaceInput`, the account whose its Apex is) raised no `ORCHESTRATION_VERSION`, which
+two devices must share to place at all: raising it would stop every placement between a device on this build and one
+on the build before. A device from before reads the call by a schema that drops keys it doesn't know, so it starts
+the Fin as it always did, nobody's; and a device of this build given no `owner` by one from before starts it as
+nobody's too. `test-fins-placed.ts` (`placement-owner`) places with no owner, another account's and its own.
+
 A snapshot or part read can ask for its answer packed (`pack`, `transport/history-packing.ts`), which raised no
 version either: an owner from before it drops the hint when it parses the read and answers plain JSON, and an owner
 packs only a read that asked, so a reader from before it never meets a packed frame. A browser's session keeps no
