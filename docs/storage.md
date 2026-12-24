@@ -492,8 +492,9 @@ person's review), which would put that Session's brief and work on this account'
 that moved here from another of the account's devices, or came back from the cloud, is the account's here as it was
 there, so it places as it did: a move's handoff carries the one account all the Thread's journals were launched for
 where it left, none still being vouched for (`Handoff.account`), and a device signed in to that same account owns those
-it doesn't hold yet as it claims the Thread (`ThreadStore.claim`): each journal new to it or already in that Thread,
-never one it files under another of its Threads, which stays as it was there. From a cloud machine, which no account signs in to,
+it doesn't hold yet as it claims the Thread (`ThreadStore.claim`): each journal the Thread holds once its Sessions are
+laid in, those new here and one whose Session moved into it while it was away, never one this device files under a
+Session the handoff doesn't name, which stays in its own Thread as it was. From a cloud machine, which no account signs in to,
 it's the device's own record of the Thread's departure there, never the machine's word. A Thread that left held for no
 one account, or arrives where another account is signed in, is owned by none there, as before. Here the
 Fin is the account's from its start, as a Thread the person starts here is (`startFin`), when the account the call
