@@ -391,18 +391,38 @@ each previously unreachable owner with open readers once, skipping devices
 the account still marks quiet. A reply from a superseded check cannot
 replace the current one. The regular check still covers a failed reconnect.
 
-Each conversation's live stream numbers its updates on the direct listener
-from `DIRECT_SEQ_BASE` (2^52), far above any gateway number, which counts from
-the clock. A follower keeps its place on each route (`StreamCursor.places`):
-one that moves to the other route resumes from its place there, where that
-route still keeps what came after. It never skips an update, and one it heard
-on both routes reaches its windows once, by its revision.
+Each conversation's updates carry their owner's number (`n`). The owner's
+host numbers each conversation's updates in order, from the clock when it
+started (`KeptUpdates`), so a host started again numbers above anything it
+gave before. A client that reads these numbers says so as it connects
+(`numbered=1`, `NUMBERED_PARAM`). The direct listener, and a gateway that
+relays them, then put `n` on every update and on the head and reread notices.
+The direct listener numbers its stream `DIRECT_SEQ_BASE` (2^52) plus `n`, far
+above any gateway number, which counts from the clock.
 
-- Back on the direct route from the gateway, it hears from the device's tail,
-  which lingers `LINGER_MS` (30 s) after its last direct watcher left. While no
-  one watches, the tail keeps updates in the form the last watcher read: only a
-  watcher coming back from its place reads them, and one that can't is told to
-  read again.
+A follower keeps its place by `n` on both routes (`StreamCursor`). On
+whichever route it moves to, it subscribes after the last update it heard,
+and an update it heard on both reaches its windows once. The owner keeps a
+watched conversation's updates for both routes alike:
+
+- 512 KB or 1,024 updates while the gateway watches it (`GATEWAY_KEPT`);
+- 256 KB or 512 while only direct watchers do (`DIRECT_KEPT`), what a direct
+  tail held before, so watching only directly costs no more memory; what's
+  kept shrinks to that as soon as the gateway stops watching;
+- none once nobody watches it, after its last direct watcher's `LINGER_MS`
+  (30 s) linger.
+
+So a follower that first subscribed through the gateway, or stayed on it past
+the linger, resumes the direct route from its number and reads nothing again.
+One further back than what's kept is told once to read the conversation again
+(`reread`) and given none of what's kept, so nothing is applied in part.
+
+Where a route doesn't say `n` (a gateway or owner from before it), the
+follower keeps a place on each route (`StreamCursor.places`), as before:
+
+- Back on the direct route from the gateway, it resumes from its direct place
+  while the owner keeps what came after: while anyone watches the
+  conversation, and for `LINGER_MS` after its last direct watcher left.
 - Dropped to the gateway with no place there that the gateway still keeps, a
   host asks the device, through the gateway, what its direct watchers were sent
   after the last it heard (`mako:direct-tail`, `askDirectTail`), and relays that
@@ -412,25 +432,28 @@ on both routes reaches its windows once, by its revision.
   The device answers only for a conversation it still publishes, and only
   with a tail that fits one gateway message with room to spare
   (`DIRECT_TAIL_BYTES`, 768 KiB of UTF-8 as encoded).
-- Where neither route keeps what it missed (the tail's linger ran out, the
-  tail is too large, or the device is a build from before the call), it reads
-  the conversation again, once. So a move onto the direct route resumes only
-  within the 30 s linger: a follower that first subscribed through the
-  gateway, or one away longer, reads it again there. One numbering by the
-  owner's update number removes that at the cause.
+- Where neither route keeps what it missed (the linger ran out, the tail is
+  too large, or the device is a build from before the call), it reads the
+  conversation again, once. So without `n`, a move onto the direct route
+  resumes only within the 30 s linger: a follower that first subscribed
+  through the gateway, or one away longer, reads it again there.
 
-One numbering across both routes is the end state: the gateway would resume a
-direct place itself, and `mako:direct-tail` would go. On the device, the
-Session publisher sends a watched conversation's updates to its gateway
-watchers, its direct watchers, or both (`SessionPublisher.direct`).
-A host says the live form it reads on its direct connection (`DIRECT_LIVE_FORM`,
-4: rosters and history pages as what changed). The owner writes each update in
-the newest form every direct watcher of the conversation reads, so a host from
-before page patches, which says 3, makes it write pages whole for every watcher
-while it watches. The reading host relays each update to its windows in the form
-it came in (`heardForm`). The gateway's link carries forms 3 and 4 too from
-link version 45 (`BASE_PATCH_LIVE_VERSION`), so a watcher on either route hears
-a page as what changed where every watcher of the conversation reads that.
+The per-route places, `mako:direct-tail` (`askDirectTail`,
+`directTailAnswer`) and notices without `n` can be deleted once every
+supported host and the deployed gateway read and send `NUMBERED_PARAM`: then
+every route says `n`, and no follower needs a place of its own on each.
+
+On the device, the Session publisher sends a watched conversation's updates to
+its gateway watchers, its direct watchers, or both
+(`SessionPublisher.direct`). A host says the live form it reads on its direct
+connection (`DIRECT_LIVE_FORM`, 4: rosters and history pages as what changed).
+The owner writes each update in the newest form every direct watcher of the
+conversation reads, so a host from before page patches, which says 3, makes it
+write pages whole for every watcher while it watches. The reading host relays
+each update to its windows in the form it came in (`heardForm`). The gateway's
+link carries forms 3 and 4 too from link version 45
+(`BASE_PATCH_LIVE_VERSION`), so a watcher on either route hears a page as what
+changed where every watcher of the conversation reads that.
 
 ## Turning it off
 
@@ -483,14 +506,23 @@ they're in no telemetry, and no host call returns them.
 - `packages/protocol/test/run.mjs` (in `npm run test:protocol`) uses paired
   sockets and a fake clock to cover a silent or slow-opening LAN, a faster
   gateway, jitter, Wi-Fi changes, stream continuity, stale frames, cancellation,
-  destination checks, the UTF-8 message limit and no replay on disconnect.
+  destination checks, the UTF-8 message limit and no replay on disconnect. It
+  also covers `n` both ways: a client that doesn't say `numbered=1` gets no
+  `n`, and a gateway or device that sends none leaves the follower its place
+  on each route.
 - `scripts/test-direct-routes.ts` (in `test:cloud-conversations`) runs a real
   listener on loopback with tokens signed as the gateway signs them. It covers:
   - token refusals: none, another account, another key, expired, another
     cloud, another runtime;
   - the actor rule;
   - renewal for another device;
-  - stream numbering, the tail and passing state;
+  - stream numbering by the owner's numbers, what's kept and passing state;
+  - a follower moving to the direct route after its first subscription went
+    through the gateway, or after it stayed on the gateway past the linger,
+    resuming by `n` with nothing read again;
+  - a follower further back than what's kept told once to read again;
+  - what's kept bounded by bytes, shrinking when the gateway stops watching
+    and gone once nobody watches;
   - a client going direct, falling back when the listener stops, and coming
     back when it starts;
   - a removed device cut off at once on both sides, and its still-good token
