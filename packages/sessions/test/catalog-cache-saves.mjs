@@ -7,8 +7,9 @@ import { setTimeout as delay } from "node:timers/promises"
 import { SessionCatalog } from "../dist/catalog.js"
 import { ClaudeProvider } from "../dist/providers/claude.js"
 
-// The catalog's cache is a few megabytes of JSON written whole. A change waits for the next save, half a minute away
-// (stopping saves it), rather than two seconds; a sweep or a scan that changed nothing writes nothing at all.
+// The catalog's cache is a few megabytes of JSON written whole. A change waits for the next save, five minutes away
+// (stopping saves it), rather than two seconds or half a minute: saved every 30 s, a session reader's 2.7 MB cache was
+// 5 to 9 MB a minute of a Mac's writes. A sweep or a scan that changed nothing writes nothing at all.
 const root = await mkdtemp(join(tmpdir(), "mako-catalog-cache-saves-"))
 try {
   const folder = join(root, ".claude", "projects", "-repo")
@@ -49,7 +50,24 @@ try {
   assert.equal(saved, JSON.stringify(JSON.parse(saved)), "the cache is the JSON of its rows")
   assert.equal(JSON.parse(saved).entries[file].bytes, (await stat(file)).size, "the changed row is saved as it is now")
   assert.deepEqual((await readdir(root)).filter((name) => name.endsWith(".tmp")), [], "no temporary is left")
-  console.log("Catalog cache saves: a change waits for the next save or the stop, and a scan that changed nothing writes nothing")
+  // Changes inside the save's window are one save, when the window is out; nothing again while nothing changes.
+  const WINDOW_MS = 800
+  const paced = new SessionCatalog([new ClaudeProvider(root)], { cachePath, cacheSaveMs: WINDOW_MS })
+  const saving = await stat(cachePath)
+  for (const text of ["Third", "Fourth", "Fifth"]) {
+    await appendFile(file, turn(text))
+    await paced.scan()
+  }
+  assert.equal((await stat(cachePath)).ino, saving.ino, "changes wait for the window")
+  await delay(WINDOW_MS + 600)
+  const once = await stat(cachePath)
+  assert.notEqual(once.ino, saving.ino, "the window out, they are saved")
+  assert.equal(JSON.parse(await readFile(cachePath, "utf8")).entries[file].bytes, (await stat(file)).size, "all of them")
+  await paced.scan()
+  await delay(WINDOW_MS + 300)
+  assert.equal((await stat(cachePath)).ino, once.ino, "and not again while nothing changed")
+  await paced.stop()
+  console.log("Catalog cache saves: a change waits for the next save or the stop, the changes of a window are one save, and a scan that changed nothing writes nothing")
 } finally {
   await rm(root, { recursive: true, force: true })
 }
