@@ -63,7 +63,7 @@ import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { auditSnapshot } from "./performance-audit-fixtures.js"
 import { DeviceIdSchema, MoveIdSchema, RuntimeIdSchema, type SessionExecution } from "@mako/host/contracts/thread-execution"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
-import { decodeRuntimeValue, encodeRuntimeEvent, splitRuntimeEventLine } from "@mako/host/contracts/runtime-value"
+import { decodeRuntimeValue, encodeRuntimeEvent, readEventLine, splitRuntimeEventLine } from "@mako/host/contracts/runtime-value"
 import { traceOf } from "@mako/host/contracts/live-conversations"
 import { SyncRecorder, describeFollow, describeList, describeOwner } from "@mako/host/contracts/sync-readings"
 
@@ -1569,6 +1569,37 @@ test("a host started again with its clock behind what the gateway relayed of its
   assert.equal(await heard().catch(() => "not heard"), 3, "the new run's batch reaches the watcher, not taken for one relayed already")
   watcher.close?.()
   again.served.close()
+})
+
+test("past what's kept on a new link, its watchers read the conversation again at its newest batch, whatever went after it", async () => {
+  const live: Array<{ revision: number; historyChanged?: boolean } | string> = []
+  const served = { version: 11, sessions: () => true, ephemeral: () => false, live: (_conversation: string, event: Payload) => {
+    const line = readEventLine(event.text)
+    if (line?.type !== "live-batch") return (live.push(line?.type ?? "unread"), true)
+    const { batch } = SentBatchSchema.parse(JSON.parse(line.payload))
+    live.push({ revision: batch.revision, ...(batch.historyChanged && { historyChanged: true }) })
+    return true
+  } }
+  // SAFETY: a batch as a live driver sends one, filled only as far as the publisher reads it.
+  const batch = (revision: number) => encodeRuntimeEvent({ type: "live-batch", batch: { id: "c-1", revision, epoch: "e-1", updates: [] } } as never)
+  // SAFETY: a host event as the moves emit it.
+  const step = () => ({ type: "thread-move-step", conversationId: "c-1", move: "m-1", step: { kind: "packing" } }) as never
+  for (const after of ["one step", "more steps than are kept"]) {
+    live.length = 0
+    const publisher = new SessionPublisher({ rows: () => [row(1)], now: () => NOW, schedule: () => {} })
+    const first = { link: await newLink(), served }
+    publisher.linked(first)
+    publisher.watch(first.link, ["c-1"])
+    // Down while more went by than is kept, a move's steps last.
+    publisher.report(undefined)
+    for (let revision = 1; revision <= 1_100; revision++) publisher.event("event", batch(revision))
+    for (let each = after === "one step" ? 1 : 1_100; each > 0; each--) publisher.own(step())
+    const second = { link: await newLink(), served }
+    publisher.linked(second)
+    publisher.watch(second.link, ["c-1"], { "c-1": 0 })
+    assert.deepEqual(live, [{ revision: 1_100, historyChanged: true }], `${after} after the newest batch: one notice, at its revision`)
+    assert.equal(publisher.readings().notices, 1)
+  }
 })
 
 test("what's kept after a resend counts each line kept, its compact one too, so a conversation keeps no more than its bound", async () => {

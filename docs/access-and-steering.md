@@ -1446,7 +1446,8 @@ conversation's updates (`KEPT_BYTES`): its publisher learns its link when the
 link is served (`linked`), not at the next tick, and a new link's `watch`
 says what the gateway last relayed of each (`after`), so what went into a
 dead link's last moments is sent again, relayed once, or past the bound
-replaced by the notice to read it again. The owner numbers from its clock
+replaced by the notice to read it again, at the newest batch kept or given
+up, though a move's steps went after it. The owner numbers from its clock
 at start and from there on above that `after`: the gateway takes an update
 numbered no higher than the last it relayed for one it relayed already and
 tells no watcher, so a host started again with its clock behind its last
