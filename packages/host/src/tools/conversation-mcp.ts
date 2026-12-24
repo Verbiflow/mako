@@ -17,7 +17,7 @@ import { hostLog } from "../base/host-log.js"
 import { compactToolLists } from "./compact-schema.js"
 import { fitsReply, retainText } from "../base/retained-output.js"
 import { retainMakoReply } from "./retained-json.js"
-import type { McpProxy } from "./mcp-proxy.js"
+import type { HandedStdio, McpProxy } from "./mcp-proxy.js"
 import { OAUTH_CALLBACK_PATH } from "./mcp-oauth.js"
 import { fitTools, OverflowServers, registerOverflowTools, ToolListings, type HandedServer, type Launch } from "./tool-overflow.js"
 import { heardToolCalls, type ToolCallHeard } from "../base/tool-refusals.js"
@@ -41,6 +41,12 @@ export interface ToolGrant {
   makoUrl?: string
   /** The servers on Mako's list it reaches through this endpoint (`McpProxy`), by name. */
   servers?: Array<{ name: string; url: string }>
+  /**
+   * Serves a stdio server the harness would start itself (its own, or one projected from another harness's file) on
+   * this endpoint instead, started on its agent's first call (`McpProxy.openStdio`): its address, which the harness is
+   * handed under the same name with `token`, or undefined where the harness should start it itself.
+   */
+  stdio?: (server: HandedStdio) => Promise<string | undefined>
   /**
    * The same `mako` server built in this process, for an SDK that runs a
    * server instance beside its agent (Claude's `type: "sdk"`). Each call is
@@ -170,7 +176,7 @@ export async function startConversationMcp(
   stepsOf?: (conversationId: string, steps: ToolSteps | null) => void,
   /** Where a conversation's oversized answers are kept (`retainText`): its Thread's scratch folder, as it launched. */
   outputs?: (conversationId: string) => string | undefined,
-  proxy?: Pick<McpProxy, "open" | "handle" | "close" | "callback" | "listening">,
+  proxy?: Pick<McpProxy, "open" | "openStdio" | "handle" | "close" | "callback" | "listening"> & Partial<Pick<McpProxy, "listings">>,
   /** Hears each `mako` tool call a conversation's agent made and how it went (`ToolRefusals`), its harness read by `harnessOf`. */
   calls?: { heard(call: ToolCallHeard): void; harnessOf(conversationId: string): string | undefined }
 ) {
@@ -198,7 +204,7 @@ export async function startConversationMcp(
     if (overflow?.names.length) registerOverflowTools(mako, overflow, conversationId)
   }
   /** The person's servers' listings, for every grant's fit (`fitTools`). */
-  const listings = new ToolListings()
+  const listings = new ToolListings(undefined, proxy?.listings)
   const server = createServer((request, response) => {
     void (async () => {
       // A sign-in's redirect from the person's browser: its exact path alone, on this loopback listener, carrying no
@@ -339,6 +345,7 @@ export async function startConversationMcp(
       const grant: ToolGrant = { token, computerUrl, readOnlyTool: (tool) => scope.readOnly.has(tool) }
       const served = proxy?.open(token, conversationId)
       if (served?.length) grant.servers = served.map((name) => ({ name, url: `${base}${SERVERS_PATH}${encodeURIComponent(name)}` }))
+      if (proxy) grant.stdio = async (server) => (await proxy.openStdio(token, conversationId, server)) ? `${base}${SERVERS_PATH}${encodeURIComponent(server.name)}` : undefined
       if (makoUrl) {
         grant.makoUrl = makoUrl
         grant.makoServer = async () => {

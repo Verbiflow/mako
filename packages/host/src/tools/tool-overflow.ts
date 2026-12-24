@@ -9,6 +9,7 @@ import { heavy } from "../base/heavy-packages.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { JsonObject } from "../contracts/json.js"
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
+import { StdioListings, stdioKey } from "./stdio-listings.js"
 
 /**
  * A harness that offers its model only as much of its MCP servers' tool listings as fits a budget, and leaves out the
@@ -34,6 +35,12 @@ export const OVERFLOW_RESERVE = 1_800
 const MEASURE_WAIT_MS = 4_000
 /** How long a listing is used without asking again; one past it is used only where a new one doesn't come in time. */
 const FRESH_MS = 10 * 60_000
+/**
+ * How long a stdio server's listing, kept by its definition across hosts (`StdioListings`), is used without starting
+ * the server to ask: agy starts its own copy as it launches, and a copy started only to measure was a second one.
+ * Every start through Mako's endpoint lists it again.
+ */
+const STDIO_FRESH_MS = 24 * 60 * 60_000
 /** How long Mako waits for a server it reaches for the agent to connect and list. */
 const CONNECT_MS = 30_000
 /** The tools' names `more_tools`'s description gives, at most, in characters: past it, each server's count. */
@@ -110,6 +117,11 @@ function within<Value>(promise: Promise<Value>, ms: number, what: string): Promi
   return Promise.race([promise, late]).finally(() => clearTimeout(timer))
 }
 
+/** A stdio server handed over ACP as `StdioListings` keys it: its variables by name alone. */
+function stdioOf(server: Extract<HandedServer, { command: string }>) {
+  return { command: server.command, args: server.args, envNames: server.env.map((each) => each.name) }
+}
+
 /** A server's identity across launches: what it runs or where it is, never a header's value. */
 function serverKey(server: HandedServer): string {
   if ("command" in server) return JSON.stringify(["stdio", server.command, server.args, server.env.map((each) => each.name)])
@@ -125,16 +137,18 @@ export class ToolListings {
   readonly #kept = new Map<string, Listing>()
   readonly #asking = new Map<string, Promise<Listing>>()
   readonly #open: typeof openLink
+  readonly #stdio: StdioListings
 
-  constructor(open: typeof openLink = openLink) {
+  constructor(open: typeof openLink = openLink, stdio = new StdioListings()) {
     this.#open = open
+    this.#stdio = stdio
   }
 
   /** `server`'s listing now: asked of it, or kept; undefined if neither comes within `wait`. */
   async listing(server: HandedServer, launch: Launch, wait = MEASURE_WAIT_MS): Promise<Listing | undefined> {
     const key = serverKey(server)
-    const kept = this.#kept.get(key)
-    if (kept && Date.now() - kept.at < FRESH_MS) return kept
+    const kept = this.#kept.get(key) ?? await this.#stdioListing(server)
+    if (kept && Date.now() - kept.at < ("command" in server ? STDIO_FRESH_MS : FRESH_MS)) return kept
     let asking = this.#asking.get(key)
     if (!asking) {
       asking = this.#ask(server, launch).then((listing) => {
@@ -147,11 +161,23 @@ export class ToolListings {
     return within(asking, wait, server.name).catch(() => kept)
   }
 
-  /** Lists a server once, over a connection of its own that closes after. */
+  /** A stdio server's tools as it last listed them whole, by its definition: none for a listing of several pages. */
+  async #stdioListing(server: HandedServer): Promise<Listing | undefined> {
+    if (!("command" in server)) return undefined
+    const kept = await this.#stdio.get(stdioKey(stdioOf(server)))
+    if (!kept?.lists["tools/list"]) return undefined
+    const { ListToolsResultSchema } = await heavy.mcpTypes.load("a kept listing measured for a tool budget")
+    const page = ListToolsResultSchema.safeParse(kept.lists["tools/list"])
+    if (!page.success || page.data.nextCursor !== undefined) return undefined
+    return { tools: page.data.tools, bytes: listedBytes(page.data.tools), at: kept.at }
+  }
+
+  /** Lists a server once, over a connection of its own that closes after; a stdio server's listing is kept by its definition. */
   async #ask(server: HandedServer, launch: Launch): Promise<Listing> {
     const link = await within(this.#open(server, launch), CONNECT_MS, server.name)
     try {
       const tools = await within(listAll(link.client), CONNECT_MS, server.name)
+      if ("command" in server) await this.#stdio.update(stdioKey(stdioOf(server)), (kept) => ({ ...kept, lists: { ...kept.lists, "tools/list": { tools } } }))
       return { tools, bytes: listedBytes(tools), at: Date.now() }
     } finally {
       await link.close().catch(() => undefined)

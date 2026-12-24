@@ -131,13 +131,26 @@ try {
       await connected.close()
     }
   }
+  const localUrl = grant.servers!.find((server) => server.name === "local")!.url
+  const callLocal = async (token: string) => {
+    const connected = await client(localUrl, token)
+    try {
+      return text(await connected.callTool({ name: "whoami", arguments: {} }))
+    } finally {
+      await connected.close()
+    }
+  }
   const closing = endpoint.mint("closing", conversation)
   const staying = endpoint.mint("staying", conversation)
   assert.equal(await callRemote(closing.token), "true")
   assert.equal(await callRemote(staying.token), "true")
+  // Its handshake was kept from the first launch: the stdio server hasn't started, so its value isn't lent yet.
+  assert.equal((await grantLeases(closing.token)).live.length, 1, "a stdio server that hasn't started borrows nothing")
+  assert.match(await callLocal(closing.token), /^KEYED:ok /)
+  assert.match(await callLocal(staying.token), /^KEYED:ok /)
   const closingBefore = await grantLeases(closing.token)
   const stayingBefore = await grantLeases(staying.token)
-  // Its stdio server's value, lent as it started, and its HTTP server's.
+  // Its stdio server's value, lent as it started on its first call, and its HTTP server's.
   assert.equal(closingBefore.live.length, 2, "each launch borrows each value under a lease of its own")
   assert.equal(stayingBefore.live.length, 2)
   assert.ok(!closingBefore.live.some((id) => stayingBefore.live.includes(id)), "no lease is shared between launches")
@@ -153,6 +166,7 @@ try {
 
   // Revoke while the host is still preparing a request, after the endpoint checked the grant.
   const retiring = endpoint.mint("retiring", conversation)
+  assert.match(await callLocal(retiring.token), /^KEYED:ok /)
   const values = list.values.bind(list)
   list.values = async (server, lease) => {
     const result = await values(server, lease)
@@ -168,6 +182,7 @@ try {
   assert.equal((await grantLeases(retiring.token)).released, 2, "its leases are released")
   // Closed before the value is lent: the release as it closed found nothing to release, so the lease is released after.
   const late = endpoint.mint("late", conversation)
+  assert.match(await callLocal(late.token), /^KEYED:ok /)
   await until(async () => (await grantLeases(late.token)).live.length === 1)
   list.values = async (server, lease) => {
     if (server.name === "remote") {

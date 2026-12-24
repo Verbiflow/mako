@@ -10,22 +10,24 @@ import type { McpListServer } from "../contracts/mcp-skills-integrations.js"
 import { throughMako, type McpList } from "./mcp-list.js"
 import { deviceTools } from "./device-mcp.js"
 import type { McpOAuth } from "./mcp-oauth.js"
+import type { McpFailures } from "./mcp-failures.js"
+import { LazyStdio } from "./lazy-stdio.js"
 import { HostStdioTransport } from "./stdio-server.js"
+import { StdioListings, stdioKey, type StdioDefinition } from "./stdio-listings.js"
 
 /**
  * The servers on Mako's list that name secrets, served to every harness through the binding's own endpoint
  * (`conversation-mcp.ts`, `/servers/<name>`): the harness holds the endpoint's address and its grant's token, never the
  * server's command, URL or a value. An HTTP server's requests are forwarded with its headers filled; a stdio server is
- * started by the host as its grant is handed out, in the Thread's checkout, with only the default environment and its
- * own variables, and stops with the grant. Nothing here logs a value.
+ * started by the host in the Thread's checkout, with only the default environment and its own variables, when its
+ * agent first needs it (`LazyStdio`), and stops with the grant. A harness's own stdio servers, and those projected from
+ * another harness's file, can be served here too (`openStdio`), started the same way in the environment the harness
+ * would have given them. Nothing here logs a value.
  */
 
 /** The request headers an MCP client's request carries on to an HTTP server, and those its answer carries back. */
 const FORWARDED = ["accept", "content-type", "mcp-session-id", "mcp-protocol-version", "last-event-id"] as const
 const RETURNED = ["content-type", "mcp-session-id", "mcp-protocol-version"] as const
-
-/** JSON-RPC's error for a request a stdio server is asked through Mako that it can't take (sampling, elicitation, roots). */
-const NOT_THROUGH_MAKO = -32601
 
 /** One list of servers a conversation reaches through Mako: Mako's own, or its Thread's (`ThreadServers`). */
 type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey"> & Partial<Pick<McpList, "enrollment" | "release">>
@@ -47,14 +49,25 @@ export interface McpProxyDeps {
    * app opened from the Finder has launchd's otherwise.
    */
   path?(): Promise<string | undefined>
+  /** What stdio servers answered as they started, which a launch's handshake and listings are answered from. */
+  listings?: StdioListings
+  /** Stdio servers that failed to start, which launches leave out until their wait is over. */
+  failures?: McpFailures
 }
 
-/** One grant's running stdio server, and the requests it hasn't answered yet. */
-interface Running {
-  transport: HostStdioTransport
-  answers: Map<string | number, (message: JSONRPCMessage) => void>
-  /** It answered an `initialize`: another one is a client starting over. */
-  initialized: boolean
+/**
+ * A stdio server a harness would have started itself, which Mako starts for a grant in its place, on its first call:
+ * one of the harness's own, or one projected from another harness's file. Its values are read as it starts.
+ */
+export interface HandedStdio {
+  name: string
+  command: string
+  args: readonly string[]
+  /** The names of the variables its definition sets, whose values `values` reads. */
+  envNames: readonly string[]
+  values(): Promise<Record<string, string>>
+  /** The environment its harness would have started it in. */
+  env: NodeJS.ProcessEnv
 }
 
 export class McpProxy {
@@ -62,22 +75,32 @@ export class McpProxy {
   /** A running grant cannot follow a server name into a different account. */
   readonly #enrollments = new Map<string, ServedList["enrollment"]>()
   /** By grant, then server name. */
-  readonly #running = new Map<string, Map<string, Promise<Running>>>()
+  readonly #running = new Map<string, Map<string, LazyStdio>>()
+  /** The harnesses' own stdio servers each grant reaches here (`openStdio`), by grant, then name. */
+  readonly #handed = new Map<string, Map<string, HandedStdio>>()
+  readonly #listings: StdioListings
   /** The conversation each open grant is for: the borrower its values were lent to. */
   readonly #conversations = new Map<string, string>()
 
   constructor(deps: McpProxyDeps) {
     this.#deps = deps
+    this.#listings = deps.listings ?? new StdioListings()
   }
 
   deviceTools() {
     return deviceTools(this.#deps)
   }
 
+  /** What stdio servers answered as they started: a harness's tool budget measures listings from here (`ToolListings`). */
+  get listings(): StdioListings {
+    return this.#listings
+  }
+
   /**
-   * The names a launch under `grant` is handed, as last read: on, naming secrets, with every value saved. Each stdio
-   * one starts now, as the harness launches: every harness connects to its servers as it starts, and one that doesn't
-   * wait for a slow one (Grok) would leave it unconnected for the turn.
+   * The names a launch under `grant` is handed, as last read: on, naming secrets, with every value saved, and not
+   * waiting after failed starts (`McpFailures`). A stdio one whose handshake isn't kept yet starts now, as the harness
+   * launches: every harness connects to its servers as it starts, and one that doesn't wait for a slow one (Grok)
+   * would leave it unconnected for the turn. One whose handshake is kept starts on its first call.
    */
   open(grant: string, conversationId: string): string[] {
     this.#enrollments.set(grant, this.#deps.list.enrollment)
@@ -87,8 +110,26 @@ export class McpProxy {
     // Mako's remote server for outside agents never reaches a Thread, under any name (`isMakoExternal`).
     const served = [...(own?.now().filter((server) => server.enabled).map((server) => ({ server, list: own })) ?? []), ...this.#deps.list.served(this.#deps.cwd(conversationId)).map((server) => ({ server, list: this.#deps.list }))]
       .filter(({ server }) => !conversationServer(server.name) && !isMakoExternal({ name: server.name, url: server.transport === "stdio" ? undefined : server.url }))
-    for (const { server, list } of served) if (server.transport === "stdio") void this.#start(grant, conversationId, server, list).catch(() => undefined)
+      .filter(({ server }) => server.transport !== "stdio" || !this.#deps.failures?.backoffNow(stdioKey(listedDefinition(server))))
+    for (const { server, list } of served) if (server.transport === "stdio") void this.#listed(grant, conversationId, server, list).warm()
     return [...new Set(served.map(({ server }) => server.name))]
+  }
+
+  /**
+   * Serves `server`, a stdio server its harness would have started, to `grant` on Mako's endpoint, as `/servers/<name>`
+   * is: the harness is handed that address in its place. False where it's better left to the harness: it waits after
+   * failed starts, or it asks its client things Mako's endpoint can't pass on (`StdioListings.asks`).
+   */
+  async openStdio(grant: string, conversationId: string, server: HandedStdio): Promise<boolean> {
+    if (!this.#enrollments.has(grant) || conversationServer(server.name)) return false
+    const key = stdioKey(server)
+    if ((await this.#listings.get(key))?.asks || (await this.#deps.failures?.backoff(key))) return false
+    if (!this.#enrollments.has(grant)) return false
+    const handed = this.#handed.get(grant) ?? new Map<string, HandedStdio>()
+    this.#handed.set(grant, handed)
+    handed.set(server.name, server)
+    void this.#session(grant, conversationId, server.name, server, () => this.#spawnHanded(conversationId, server)).warm()
+    return true
   }
 
   /** The server `name` a conversation reaches: its Thread's own first, then Mako's list's. */
@@ -106,6 +147,17 @@ export class McpProxy {
    * status, for what didn't go.
    */
   async handle(grant: string, conversationId: string, name: string, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
+    const handed = this.#handed.get(grant)?.get(name)
+    if (handed) {
+      try {
+        await this.#answer(this.#session(grant, conversationId, name, handed, () => this.#spawnHanded(conversationId, handed)), response, message, signal)
+      } catch (error) {
+        hostLog("tools", "a harness's stdio server didn't answer through Mako", { server: name, problem: errorMessage({ error }).slice(0, 200) })
+        if (!response.headersSent) response.writeHead(502, { "content-type": "text/plain" })
+        response.end()
+      }
+      return
+    }
     const found = await this.#find(conversationId, name)
     if (!found || signal.aborted || conversationServer(name) || !this.#enrollments.has(grant) || (found.list === this.#deps.list && this.#enrollments.get(grant) !== found.list.enrollment)) {
       response.writeHead(404).end()
@@ -132,7 +184,8 @@ export class McpProxy {
     this.#conversations.delete(grant)
     const running = this.#running.get(grant)
     this.#running.delete(grant)
-    const stopped = [...(running?.values() ?? [])].map((started) => started.then((each) => each.transport.close(), () => undefined))
+    this.#handed.delete(grant)
+    const stopped = [...(running?.values() ?? [])].map((session) => session.close().catch(() => undefined))
     if (conversationId !== undefined) void Promise.all(stopped).then(() => this.#release(grant, conversationId))
   }
 
@@ -231,85 +284,64 @@ export class McpProxy {
   }
 
   async #stdio(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>, list: ServedList, response: ServerResponse, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
+    try {
+      await this.#answer(this.#listed(grant, conversationId, server, list), response, message, signal)
+    } catch (error) {
+      if (!(error instanceof MissingValues)) throw error
+      answerMissing(response, message, server.name, error.missing, this.#deps.onMachine)
+    }
+  }
+
+  /** One message to a grant's stdio server, answered on `response`: a request with its answer, a notification with 202. */
+  async #answer(session: LazyStdio, response: ServerResponse, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
     if (!message) {
       response.writeHead(405).end()
       return
     }
-    const initializing = "method" in message && message.method === "initialize"
-    // A client that starts over (a second `initialize`) gets a new process: a server answers `initialize` once.
-    if (initializing && (await this.#running.get(grant)?.get(server.name)?.catch(() => undefined))?.initialized) this.#stop(grant, server.name)
-    signal.throwIfAborted()
-    let running: Running
-    try {
-      running = await this.#start(grant, conversationId, server, list)
-    } catch (error) {
-      if (error instanceof MissingValues) {
-        answerMissing(response, message, server.name, error.missing, this.#deps.onMachine)
-        return
-      }
-      throw error
-    }
-    signal.throwIfAborted()
-    if (!("method" in message) || !("id" in message)) {
-      await running.transport.send(message)
-      response.writeHead(202).end()
-      return
-    }
-    const id = message.id
-    const answered = new Promise<JSONRPCMessage>((resolve, reject) => {
-      running.answers.set(id, resolve)
-      signal.addEventListener("abort", () => {
-        running.answers.delete(id)
-        reject(signal.reason)
-      }, { once: true })
-    })
-    await running.transport.send(message)
-    const answer = await answered
-    if (initializing) running.initialized = true
-    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
+    const answer = await session.handle(message, signal)
+    if (answer === undefined) response.writeHead(202).end()
+    else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
   }
 
-  #start(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>, list: ServedList): Promise<Running> {
-    const servers = this.#running.get(grant) ?? new Map<string, Promise<Running>>()
-    this.#running.set(grant, servers)
-    const known = servers.get(server.name)
-    if (known) return known
-    const started = (async (): Promise<Running> => {
+  /** A grant's session with one of the servers on a list, its values lent as it starts. */
+  #listed(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>, list: ServedList): LazyStdio {
+    return this.#session(grant, conversationId, server.name, listedDefinition(server), async () => {
       const values = await this.#values(grant, conversationId, server, list)
       if ("missing" in values) throw new MissingValues(values.missing)
       const { getDefaultEnvironment } = await heavy.mcpStdioClient.load("a stdio server on Mako's list")
       const cwd = this.#deps.cwd(conversationId)
       const path = await this.#deps.path?.()
-      const transport = new HostStdioTransport({ name: server.name, command: server.command, args: server.args, env: { ...getDefaultEnvironment(), ...(path && { PATH: path }), ...values.values }, ...(cwd && { cwd }) })
-      const running: Running = { transport, answers: new Map(), initialized: false }
-      transport.onmessage = (message) => {
-        if ("id" in message && message.id !== undefined && !("method" in message)) {
-          running.answers.get(message.id)?.(message)
-          running.answers.delete(message.id)
-        } else if ("id" in message && "method" in message) {
-          // A request of the server's own (sampling, elicitation, roots): an HTTP client here can't be asked it.
-          void transport.send({ jsonrpc: "2.0", id: message.id, error: { code: NOT_THROUGH_MAKO, message: "Not available through Mako's endpoint" } })
-        }
-      }
-      transport.onclose = () => {
-        if (servers.get(server.name) === started) servers.delete(server.name)
-      }
-      if (this.#running.get(grant) !== servers) throw new Error("This task grant is no longer active")
-      await transport.start()
-      hostLog("tools", "started a server on Mako's list", { server: server.name, conversation: conversationId })
-      return running
-    })()
-    servers.set(server.name, started)
-    started.catch(() => servers.delete(server.name))
-    return started
+      return new HostStdioTransport({ name: server.name, command: server.command, args: server.args, env: { ...getDefaultEnvironment(), ...(path && { PATH: path }), ...values.values }, ...(cwd && { cwd }) })
+    })
   }
 
-  #stop(grant: string, name: string): void {
-    const started = this.#running.get(grant)?.get(name)
-    if (!started) return
-    this.#running.get(grant)?.delete(name)
-    void started.then((each) => each.transport.close(), () => undefined)
+  /** A harness's own server's process, in the environment and folder its harness would have started it in. */
+  async #spawnHanded(conversationId: string, server: HandedStdio): Promise<HostStdioTransport> {
+    const cwd = this.#deps.cwd(conversationId)
+    const values = await server.values()
+    return new HostStdioTransport({ name: server.name, command: server.command, args: server.args, env: { ...server.env, ...values }, ...(cwd && { cwd }) })
   }
+
+  #session(grant: string, conversationId: string, name: string, definition: StdioDefinition, spawn: () => Promise<HostStdioTransport>): LazyStdio {
+    const sessions = this.#running.get(grant) ?? new Map<string, LazyStdio>()
+    this.#running.set(grant, sessions)
+    const known = sessions.get(name)
+    if (known) return known
+    const cwd = this.#deps.cwd(conversationId)
+    const session = new LazyStdio(name, definition, async () => {
+      if (this.#running.get(grant) !== sessions) throw new Error("This task grant is no longer active")
+      const transport = await spawn()
+      hostLog("tools", "starting a stdio server for a conversation", { server: name, conversation: conversationId })
+      return transport
+    }, { listings: this.#listings, ...this.#deps.failures && { failures: this.#deps.failures }, ...cwd && { cwd } })
+    sessions.set(name, session)
+    return session
+  }
+}
+
+/** A server on a list as Mako starts it: its variables are the secrets it names. */
+function listedDefinition(server: Extract<McpListServer, { transport: "stdio" }>): StdioDefinition {
+  return { command: server.command, args: server.args, envNames: server.secrets }
 }
 
 class MissingValues extends Error {

@@ -185,6 +185,17 @@ export const mcp = {
     }
   },
 
+  /** Try again on a stdio server that waits after failed starts: its failures are forgotten, so the next launch starts it. */
+  async retry(server: string) {
+    if (!hasBridge()) return
+    try {
+      await getMako().retryMcpServer(server)
+      mcpStore.set({ status: "ready", snapshot: await getMako().discoverMcp() })
+    } catch (error) {
+      mcpStore.set({ failure: mend(`${server} wasn't tried again`, error, "Try again", () => void mcp.retry(server)) })
+    }
+  },
+
   async preview(serverId: string, targets: McpSyncTarget[]) {
     if (!hasBridge() || targets.length === 0) return
     mcpStore.set({ status: "syncing", failure: undefined })

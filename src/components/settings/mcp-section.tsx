@@ -3,6 +3,7 @@ import { Action, Check, Eyebrow, MendLine } from "@/components/ui/kit"
 import { cn } from "@/lib/utils"
 import { onMakoList } from "@mako/host/contracts/mcp-reach"
 import type { McpSyncTarget } from "@/lib/types"
+import type { McpServerWaiting } from "@mako/host/contracts/mcp-skills-integrations"
 import { mcp, useMcp } from "@/state/mcp"
 import { AlertTriangleIcon, RefreshCwIcon } from "lucide-react"
 import { DesktopPermissions } from "./desktop-permissions"
@@ -10,6 +11,12 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { authoring, useAuthoring } from "@/state/native-authoring"
 import { McpPlaces } from "./mcp-places"
 import { MakoServers } from "./mcp-list"
+
+/** Why a stdio server isn't started, and when a launch tries it again by itself. */
+function waitingLine(waiting: McpServerWaiting): string {
+  const at = new Date(waiting.retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+  return `Not started: ${waiting.reason}. It failed ${waiting.failures} launches in a row; Mako tries it again at ${at}.`
+}
 
 /** Computer use on this Mac: the grants it needs, and the driver Mako verified. Part of Settings › Integrations. */
 export function ComputerUse() {
@@ -254,6 +261,12 @@ export function McpServers() {
                       {server.detail ? <span>{server.detail}</span> : null}
                     </span>
                     </span>
+                    {server.waiting ? (
+                      <span className="mt-1 flex items-center gap-1 text-label text-caution">
+                        <AlertTriangleIcon className="size-3 shrink-0" />
+                        {waitingLine(server.waiting)}
+                      </span>
+                    ) : null}
                     <McpPlaces name={server.name} views={mcpViews} />
                     {previewsCurrent && previews.length ? (
                       <span className="mt-1.5 block text-label text-muted-foreground">
@@ -262,6 +275,9 @@ export function McpServers() {
                     ) : null}
                   </div>
                   <span className="flex shrink-0 items-start gap-1.5">
+                    {server.waiting ? (
+                      <Action onClick={() => void mcp.retry(server.name)}>Try again</Action>
+                    ) : null}
                     <Action
                       tone="tonal"
                       disabled={

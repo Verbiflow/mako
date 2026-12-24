@@ -182,6 +182,17 @@ export interface McpServerRecord extends McpServerDefinition {
   missing?: string[]
   /** On Mako's list, a server that signs in with OAuth: whether the person has (`McpOAuth`). */
   signIn?: "needed" | "signed-in"
+  /**
+   * A stdio server that failed to start several launches in a row on this device (`McpFailures`): why, how many times,
+   * and when a launch tries it again. Until then no launch starts it; Try again (`mako:mcp-retry`) forgets the failures.
+   */
+  waiting?: McpServerWaiting
+}
+
+export interface McpServerWaiting {
+  reason: string
+  failures: number
+  retryAt: number
 }
 
 /**
