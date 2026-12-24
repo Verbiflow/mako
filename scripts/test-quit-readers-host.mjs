@@ -15,6 +15,8 @@ import { startDevHost } from "./lib/dev-host.mjs"
  * - A desk from an older build (no role, history) is waited for: the quit goes on when it has saved and said so, or
  *   when its stream ends, and its word reaches a host that's still up.
  * - A script from an older build (no role, no history) that never answers is never waited for.
+ * - A window whose stream is lost before it reads the request hears it again on its next stream, and its word ends the
+ *   wait. Until this, the request went once, so such a window never answered and the quit failed at 15 s.
  * What holds the host is read from its own idle watch line (`host.log`), written each time that changes.
  */
 const { localHost } = await import("@mako/client")
@@ -104,6 +106,45 @@ const said = []
   } finally {
     desk.stop()
     script.stop()
+    await host.stop()
+  }
+}
+{
+  const host = await startDevHost({ name: "quit-readers-again" })
+  const id = randomUUID()
+  const streams = []
+  /** One of the window's streams; `lost` drops it on the request, unanswered, and opens the next. */
+  const open = (lost) => {
+    const state = { text: "", heard: false }
+    const asked = request({ agent: false, socketPath: host.socket, path: "/events", method: "POST", headers: { "x-mako-window": id, "x-mako-window-stream": "1", "x-mako-history": "1" } }, (response) => {
+      response.setEncoding("utf8").on("data", (chunk) => {
+        state.text += chunk
+        const requestId = /app-shutdown[^\n]*?requestId\\?":\\?"([0-9a-f-]{36})/.exec(state.text)?.[1]
+        if (!requestId || state.heard) return
+        state.heard = true
+        if (lost) { asked.destroy(); open(false); return }
+        void invokeRuntime(host.socket, id, "mako:shutdown-ack", [requestId]).catch(() => {})
+      })
+      response.on("error", () => {})
+    })
+    asked.on("error", () => {})
+    asked.end()
+    streams.push({ state, stop: () => asked.destroy() })
+  }
+  try {
+    open(true)
+    for (let tries = 0; !streams[0].state.text.includes("ready"); tries++) {
+      assert.ok(tries < 400, "the window attaches")
+      await delay(25)
+    }
+    const { operation, tookMs } = await quit(host)
+    assert.notEqual(operation.kind, "error", `the quit went ahead: ${JSON.stringify(operation)}`)
+    assert.equal(streams.length, 2, "the window opened its next stream")
+    assert.ok(streams[1].state.heard, "its next stream heard the request again")
+    assert.ok(tookMs < 2_000, `its word there ended the wait (${tookMs} ms)`)
+    said.push(`a window whose stream was lost before it answered heard the request again on its next stream and its word ended the wait (${tookMs} ms)`)
+  } finally {
+    for (const stream of streams) stream.stop()
     await host.stop()
   }
 }
