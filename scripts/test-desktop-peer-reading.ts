@@ -932,13 +932,17 @@ test("a tool image answered before the owner refused the reading is refused", as
   await assert.rejects(answer, /This Session has changed/)
 })
 
-/** Starts a repair of the account's listing (a skipped number) and holds its reread until `release` resolves. */
-async function repairing(d: Awaited<ReturnType<typeof heldImage>>["d"]) {
+/**
+ * Starts a repair of the account's listing (a skipped number) and holds its reread until `release` resolves; with
+ * `fails`, the reread then fails, as one does while the account can't be reached.
+ */
+async function repairing(d: Awaited<ReturnType<typeof heldImage>>["d"], fails = false) {
   const reading = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   d.state.beforeList = async () => {
     reading.resolve()
     await release.promise
+    if (fails) throw new Error("The account can't be reached.")
   }
   d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
   await reading.promise
@@ -981,7 +985,46 @@ test("a tool image asked for while the listing is repaired is refused when the r
   const repaired = await repairing(d)
   const answer = d.bridge.readLiveFile(d.row.conversation, path, "preview")
   repaired.resolve()
-  await assert.rejects(answer)
+  await assert.rejects(answer, /This Session has changed/)
+})
+
+test("a tool image asked for while the listing is repaired loads from where the repaired listing places its Session", async t => {
+  const { d, path, expected } = await heldImage(t)
+  // Asked during the repair, the read goes out after it: to the placement the repaired listing names, which answers it.
+  d.state.rows = d.state.rows.map(row => row.session === d.row.session ? { ...row, generation: row.generation + 1 } : row)
+  const repaired = await repairing(d)
+  const answer = d.bridge.readLiveFile(d.row.conversation, path, "preview")
+  repaired.resolve()
+  assert.equal((await answer).previewUrl, expected)
+})
+
+test("a tool image asked for while the listing's repair fails is refused saying so, not left waiting", async t => {
+  const { d, path } = await heldImage(t)
+  const repaired = await repairing(d, true)
+  const answer = d.bridge.readLiveFile(d.row.conversation, path, "preview")
+  repaired.resolve()
+  await assert.rejects(answer, /couldn't read the account's Threads again/)
+  // With the list read over and still unrepaired, a new read is refused at once, as nothing is repairing it.
+  await assert.rejects(d.bridge.readLiveFile(d.row.conversation, path, "preview"), /couldn't read the account's Threads again/)
+})
+
+test("a page of a peer's history asked for while the listing is repaired loads once the repair lists its Session", async t => {
+  const { d } = await heldImage(t)
+  const repaired = await repairing(d)
+  const page = readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(d.row.conversation, part))
+  repaired.resolve()
+  assert.equal((await page)?.session.id, d.row.conversation)
+})
+
+test("a tool image of an owner that's off, asked for while the listing's repair fails, is refused saying so", async t => {
+  const { d, path, expected } = await heldImage(t)
+  assert.equal((await d.bridge.readLiveFile(d.row.conversation, path, "preview")).previewUrl, expected)
+  await d.offline()
+  // Answered from this desktop's copy, the read still waits for the repair and is judged by what it left.
+  const repaired = await repairing(d, true)
+  const answer = d.bridge.readLiveFile(d.row.conversation, imageReference(path), "preview")
+  repaired.resolve()
+  await assert.rejects(answer, /couldn't read the account's Threads again/)
 })
 
 test("a desktop sees journal images inside a refreshed native history and its offline pages", async t => {
