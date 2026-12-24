@@ -240,7 +240,7 @@ try {
   const runsHost = /node_modules\/\.bin\/electron|\(\s*["']electron["']\s*\)|electronExecutable|spawnHost\(|hostCommand\(|startHost\(|from\s+["']@anthropic-ai\/claude-agent-sdk["']/
   const runsCli = /(?:spawn|execFile|run|execute|execa)(?:Sync)?\(\s*(?:["'`](?:claude|codex|grok|opencode|opencode2|devin|cursor-agent)["'`]|claudeSdkBinary\(\)|codexBinary\(\))/
   const personsMako = /runtimeDataRoot\(appDataFolder\(\)|localRuntime\(\)/
-  const isolated = /scratchHostHome\(|scratchHarnessHome\(|enterScratchHome\(|seedScratchHome\(|sandboxed\(|assertScratchEnvironment\(|proofDataRoot\(|new PackagedApp\(|authoringWorld\(|\bHOME:\s*(?!homedir\(\)|process\.env)[\w(]/
+  const isolated = /scratchHostHome\(|standInHostHome\(|scratchHarnessHome\(|enterScratchHome\(|seedScratchHome\(|sandboxed\(|assertScratchEnvironment\(|proofDataRoot\(|new PackagedApp\(|authoringWorld\(|\bHOME:\s*(?!homedir\(\)|process\.env)[\w(]/
   /** Scripts the rules above match where no real harness runs, or none in the person's stores; each says why. */
   const exempt = {
     "bench-rail-scale.mjs": "times the rail's fixture page in Electron; liveStartMs is a measure's name, and no harness runs",

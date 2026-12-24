@@ -70,7 +70,8 @@ if (!process.versions.electron) {
   // The host, the stream check and the clean-up all run as the scratch home, so each reads the stores the run wrote.
   const { scratchHostHome, standInHostHome } = await import("./scratch-harness-home.ts")
   // Its sign-ins go as the run ends; a recorded or kept run keeps its sessions there for `--continue`.
-  const { env: scratch } = (STAND_IN ? standInHostHome : scratchHostHome)(root, { keep: args.includes("--keep") || Boolean(kept) })
+  const keeping = { keep: args.includes("--keep") || Boolean(kept) }
+  const { env: scratch } = STAND_IN ? standInHostHome(root, keeping) : scratchHostHome(root, keeping)
   const env = { ...scratch, MAKO_FLOWS_ROOT: root, MAKO_FLOWS_REPO: resolve("."), MAKO_FLOWS_ARGS: JSON.stringify(args) }
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(resolve("node_modules/.bin/electron"), [root], { env, stdio: "inherit" })
