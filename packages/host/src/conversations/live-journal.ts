@@ -2744,11 +2744,11 @@ const BlockCountSchema = z.lazy(() => z.object({ count: z.number().int().nonnega
 const DRAWS_ON: ReplyFacts = { type: "text" }
 
 /** The first place in `sorted` holding `value` or more. */
-function lowerBound(sorted: readonly number[], value: number): number {
+function lowerBound<T>(sorted: readonly T[], value: number, key: (item: T) => number): number {
   let lo = 0, hi = sorted.length
   while (lo < hi) {
     const mid = (lo + hi) >> 1
-    if (sorted[mid]! < value) lo = mid + 1
+    if (key(sorted[mid]!) < value) lo = mid + 1
     else hi = mid
   }
   return lo
@@ -2992,9 +2992,10 @@ export class ColdJournal {
   readonly #appended: ReadonlyMap<number, number>
   readonly #read = new Map<number, Entry>()
   #turns: z.infer<typeof TurnRowSchema>[] | undefined
-  // The reply index's lines with the turn index's, by block: where a reply can open or end. Present only where the
-  // journal's reply index holds every block (`ColdScan.replies`), so a block none names draws on in its reply.
-  readonly #bounds?: { ids: number[]; facts: Map<number, ReplyFacts> }
+  // The reply index's lines, by block, beside the turn index's (`#turns`): where a reply can open or end. Present only
+  // where the journal's reply index holds every block (`ColdScan.replies`), so a block neither names draws on in its
+  // reply. Its own lines alone, about one for every five turns: the turn rows are the view's already.
+  readonly #bounds?: { ids: number[]; facts: ReplyFacts[] }
   // The replies `repliesOpenedSteps` read, back to `from`: where each opened, the newest block read of it, and the
   // blocks in it that draw nothing; and the blocks it read them for.
   readonly #replies: { from: number; opened: number; to: number; passes: ReadonlySet<number> }[] = []
@@ -3007,12 +3008,8 @@ export class ColdJournal {
     this.#stamp = stamp
     this.#db = db
     this.#turns = scan?.turns
-    if (scan?.replies) {
-      const facts = new Map<number, ReplyFacts>()
-      for (const turn of scan.turns) if (turn.type !== null) facts.set(turn.id, { type: turn.type })
-      for (const reply of scan.replies) facts.set(reply.id, replyFactsOf(reply.type, reply.model, reply.usage, reply.retries))
-      this.#bounds = { ids: [...facts.keys()].sort((a, b) => a - b), facts }
-    }
+    if (scan?.replies)
+      this.#bounds = { ids: scan.replies.map((reply) => reply.id), facts: scan.replies.map((reply) => replyFactsOf(reply.type, reply.model, reply.usage, reply.retries)) }
     this.key = key
     this.snapshot = snapshot
     this.length = length
@@ -3181,15 +3178,27 @@ export class ColdJournal {
    * blocks the index names none of (each draws on in the reply before it, naming no model and carrying no usage) at
    * once, to the line before it. A long reply is a few lines, whatever its rows.
    */
-  #indexedReplyOpened(bounds: { ids: number[]; facts: Map<number, ReplyFacts> }, index: number, from: number): number | undefined {
+  #indexedReplyOpened(bounds: { ids: number[]; facts: ReplyFacts[] }, index: number, from: number): number | undefined {
     if (index < 0 || index >= this.length) return undefined
-    let opener = bounds.facts.get(index) ?? DRAWS_ON
+    const turns = this.#turns ?? []
+    // The newest line before `at` of either index, and what it says of its block.
+    const before = (at: number): { id: number; facts: ReplyFacts } | undefined => {
+      const reply = lowerBound(bounds.ids, at, (id) => id) - 1
+      const turn = lowerBound(turns, at, (row) => row.id) - 1
+      const replyId = reply >= 0 ? bounds.ids[reply]! : -1
+      const turnId = turn >= 0 ? turns[turn]!.id : -1
+      if (replyId < 0 && turnId < 0) return undefined
+      if (replyId > turnId) return { id: replyId, facts: bounds.facts[reply]! }
+      // A turn row of no type (`TurnRowSchema`) says nothing of a reply: it draws on, as a block neither index names.
+      return { id: turnId, facts: turns[turn]!.type === null ? DRAWS_ON : { type: turns[turn]!.type! } }
+    }
+    const own = before(index + 1)
+    let opener = own?.id === index ? own.facts : DRAWS_ON
     if (replyRole(opener) !== "draws") return undefined
     let opened = index
-    // The index's lines before `index`, newest first.
-    let line = lowerBound(bounds.ids, index) - 1
     for (let cursor = index; ;) {
-      const named = line >= 0 && bounds.ids[line]! >= from ? bounds.ids[line]! : from - 1
+      const line = before(cursor)
+      const named = line && line.id >= from ? line.id : from - 1
       // The blocks between it and `cursor` each draw on in the reply: the reply goes back through them unless it opens here.
       if (named < cursor - 1) {
         if (replyGoesBack(opener, DRAWS_ON) !== "continues") return opened
@@ -3197,7 +3206,7 @@ export class ColdJournal {
         opener = DRAWS_ON
       }
       if (named < from) return opened
-      const earlier = bounds.facts.get(named)!
+      const earlier = line!.facts
       const goes = replyGoesBack(opener, earlier)
       if (goes === "ends") return opened
       if (goes === "continues") {
@@ -3205,7 +3214,6 @@ export class ColdJournal {
         opener = earlier
       }
       cursor = named
-      line--
     }
   }
 

@@ -124,7 +124,8 @@ function pagesAgree(label: string, blocks: Entry[], opened: number) {
       // A page read again, from the rows the first read kept.
       assert.equal(cold.replyOpened(blocks.length - 1, 0), opened)
       assert.equal(cold.replyOpened(unread, 0), undefined, "a block drawing nothing draws in no reply")
-      assert.equal(cold.replyOpened(1, 0), 1, "a reply opened by its own block")
+      const short = blocks.findIndex((block) => block.id === "t-0")
+      assert.equal(cold.replyOpened(short, 0), short, "a reply opened by its own block")
     } finally {
       cold.close()
     }
@@ -188,6 +189,10 @@ const marked = longTurn(400, { markedAt: 40 })
 pagesAgree("a reply a marker ended", marked, marked.findIndex((block) => block.id === "th-40"))
 const named = longTurn(400, { namedAt: 50 })
 pagesAgree("a reply opened by naming its model", named, named.findIndex((block) => block.id === "th-50"))
+// A marker in the turn before: the prompt between it and the long reply is the nearer line, and ends the walk back.
+const afterMarker = longTurn(400)
+afterMarker.splice(1, 0, { type: "event", id: "note-first", label: "Context compacted" })
+pagesAgree("a long reply after a turn with a marker", afterMarker, afterMarker.findIndex((block) => block.id === "th-0"))
 
 // A watcher on the newest page of a turn still running, which begins inside its long reply: each batch redraws only
 // the tail (`projectLive` with the projection before), and the reply keeps the name the page gave it.
