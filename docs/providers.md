@@ -490,7 +490,18 @@ the provider's `entryPaths`: a watch of each file, which hears a write to one
 held open on every platform, nothing decoded and nothing looked at between
 writes; not a database every Session shares that holds none of its entries,
 like Codex's names), so each write reaches its tail read within
-`READ_EVERY_MS`. Its row, capture and push keep the pace of a Session nobody
+`READ_EVERY_MS`. A store every Session of a harness shares (OpenCode's,
+Devin's CLI's and Cursor's desktop chats' databases) changes whichever
+Session writes, so a write there is checked first: the watched Sessions'
+stamps are read in one query by key (the provider's `statShared`, over the
+columns its `stat` reads), at most once each `WRITE_TELL_MS` and only when a
+write is heard, and only the runs whose stamp moved are told. A Session with
+nothing to compare (just watched, unstamped, its store unreadable or replaced
+on disk) is told, and so is one whose stamp is as late as the look, which a
+later write in the same millisecond could share
+(`packages/sessions/test/shared-store-moves.mjs`). Before, each write told
+every run watching one of the store's Sessions, and each read its tail for
+nothing. Its row, capture and push keep the pace of a Session nobody
 reads (`WRITE_PACE_MS`); before the watch, on macOS a file its harness holds
 open (Codex's rollout) was seen only then, and a Codex run's steps showed up
 to 15 s late (`test-followed-run-writes.ts`). The watch ends with the run:
