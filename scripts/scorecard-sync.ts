@@ -378,12 +378,34 @@ async function device(): Promise<void> {
       setInterval(scan, 50).unref()
       return true
     },
-    /** Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease. */
+    /**
+     * Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease. With `rail`, as
+     * from its rail: once the desk lists it, which for another device's conversation on a slow link is seconds after its
+     * owner did (its report reaches the cloud, then the account's word reaches here). Opened before that, the read goes
+     * to this host, which has no such conversation, and a desk reads one again as it's listed only while it's the one
+     * on screen: a conversation opened before another never was read through the cloud, nor followed, nor watched.
+     */
     open: async (args) => {
       const conversation = TextSchema.parse(args.conversation)
       followed.add(conversation)
       if (!state || !acp) throw new Error("no desk")
-      acp.acpStore.set({ activeKey: conversation })
+      const store = acp.acpStore
+      if (args.rail === true && !store.get().conversations[conversation]) {
+        await new Promise<void>((resolve, reject) => {
+          let timer: NodeJS.Timeout | undefined
+          const stop = store.subscribe(() => {
+            if (!store.get().conversations[conversation]) return
+            clearTimeout(timer)
+            stop()
+            resolve()
+          })
+          timer = setTimeout(() => {
+            stop()
+            reject(new Error(`the desk never listed ${conversation}`))
+          }, 60_000)
+        })
+      }
+      store.set({ activeKey: conversation })
       const opened = await state.hydrateLive(conversation, false, false, true, "open")
       const lease = () => void call("mako:thread-watched", [conversation, true]).catch(() => undefined)
       lease()
@@ -809,7 +831,7 @@ async function driver(): Promise<void> {
   for (const id of [conversation, approvals])
     for (let attempt = 0; ; attempt++) {
       try {
-        await watcher.ask("open", { conversation: id })
+        await watcher.ask("open", { conversation: id, rail: true })
         break
       } catch (error) {
         if (attempt > 40) throw error
