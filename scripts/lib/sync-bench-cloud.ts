@@ -79,6 +79,8 @@ export interface Delivered {
   bytes: number
   baseFrames: number
   baseBytes: number
+  /** Replies to clients' calls, by the host method they called (the operation's name where none is said): how many and their bytes. */
+  replies: Record<string, { n: number; bytes: number }>
 }
 
 /** The characters of every history page (`base`) in `value`, a frame as it was sent, its JSON lines read as they nest. */
@@ -199,7 +201,7 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
   const sockets = new Set<ServerSocket>()
   const threadWatch = new Set<string>()
   const counted: AccountReports = { frames: 0, rows: 0, gone: 0, bytes: 0 }
-  const delivered: Delivered = { frames: 0, bytes: 0, baseFrames: 0, baseBytes: 0 }
+  const delivered: Delivered = { frames: 0, bytes: 0, baseFrames: 0, baseBytes: 0, replies: {} }
   // Each device's runtime links open now, and when its last one opened or closed: its `link` on the list.
   const linked = new Map<string, { open: number; at: string }>()
   const wakeSaid = new Map<string, WakeFacts>()
@@ -396,7 +398,12 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
       if (frame.type === "renew") ws.send(encodeGatewayClientFrame({ type: "renewed", expiresAt: token("").expiresAt }))
       else if (frame.type === "call") {
         const reply = await client.call(frame.operation)
-        if (ws.readyState === ws.OPEN) ws.send(encodeGatewayClientFrame({ type: "reply", reply }))
+        const text = encodeGatewayClientFrame({ type: "reply", reply })
+        const method = /"(mako:[\w-]+)"/.exec(JSON.stringify(frame.operation))?.[1] ?? frame.operation.op
+        const counted = (delivered.replies[method] ??= { n: 0, bytes: 0 })
+        counted.n += 1
+        counted.bytes += Buffer.byteLength(text)
+        if (ws.readyState === ws.OPEN) ws.send(text)
       } else if (frame.type === "subscribe") {
         subscriptions.get(frame.stream)?.close()
         const subscription = client.subscribe({ stream: frame.stream, after: frame.after })
@@ -442,7 +449,7 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
     name: "fake",
     local: true,
     reported: () => ({ ...counted }),
-    delivered: () => ({ ...delivered }),
+    delivered: () => ({ ...delivered, replies: structuredClone(delivered.replies) }),
     wakeSaid: (id) => wakeSaid.get(id),
     pinWake: (id, facts) => void wakePinned.set(id, facts),
     linkOf: (id) => {

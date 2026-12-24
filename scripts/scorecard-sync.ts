@@ -841,7 +841,12 @@ async function driver(): Promise<void> {
   for (let round = 1; round <= Number(values.rounds); round++) for (const kind of kinds) await item(kind, round, "none")
   const deliveredAfter = cloud.delivered()
   // What the watcher's subscriptions were sent while nothing was disturbed, and how much of it was a resent history page.
-  const delivered = Object.fromEntries(Object.entries(deliveredAfter).map(([key, value]) => [key, value - deliveredBefore[key as keyof Delivered]]))
+  const delivered = {
+    frames: deliveredAfter.frames - deliveredBefore.frames, bytes: deliveredAfter.bytes - deliveredBefore.bytes,
+    baseFrames: deliveredAfter.baseFrames - deliveredBefore.baseFrames, baseBytes: deliveredAfter.baseBytes - deliveredBefore.baseBytes,
+    replies: Object.fromEntries(Object.entries(deliveredAfter.replies).map(([method, after]) =>
+      [method, { n: after.n - (deliveredBefore.replies[method]?.n ?? 0), bytes: after.bytes - (deliveredBefore.replies[method]?.bytes ?? 0) }])),
+  } satisfies Delivered
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, delivered }
   for (const disturbance of ["cut", "stall", "owner-stall"] as const) for (const kind of kinds) await item(kind, 0, disturbance)
 
@@ -884,7 +889,7 @@ async function driver(): Promise<void> {
   const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |", "|---|---|---|---|---|---|---|---|",
     ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`)].join("\n")
   report.table = table
-  process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters)\n`)
+  process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}\n`)
   if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
   await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
   await sleep(2_000)
