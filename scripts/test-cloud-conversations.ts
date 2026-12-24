@@ -3897,6 +3897,63 @@ test("a write whose try is out as its owner is back goes on first; the ones made
   assert.deepEqual(order, ["answer", "message"])
 })
 
+/**
+ * A message lost after it may have reached its owner (`RuntimeDisconnectedError`, unconfirmed), whose first `away`
+ * resends find the owner away (held), and whose later ones are taken, or answered by `later`.
+ */
+function lostMessage(writes: HeldWrites<string>, conversationId: string, requestId: string, owner: string, resent: string[], later?: () => Promise<{ value: string } | undefined>, away = 1) {
+  let resends = 0
+  return writes.deliver(requestId, { kind: "message", conversationId, requestId, owner }, () => Promise.reject(new RuntimeDisconnectedError(true)), {
+    again: async () => {
+      if (resends++ < away) throw new OwnerUnavailableError(false)
+      if (later) return later()
+      resent.push(requestId)
+      return { value: requestId }
+    },
+  })
+}
+
+test("a message held only behind an older write goes once that write ends, however it ended", async () => {
+  const writes = new HeldWrites<string>(() => {}, () => {})
+  const resent: string[] = []
+  // The older one's owner can't say it never took it: held, waiting for a sign.
+  const older = lostMessage(writes, "c", "older", "o", resent, async () => undefined)
+  older.catch(() => undefined)
+  await until("the older held", () => writes.held().some((held) => held.requestId === "older" && held.waiting))
+  // The newer one, its owner back, waits only for the older one: it doesn't go at once.
+  const newer = lostMessage(writes, "c", "newer", "o", resent, undefined, 0)
+  await until("the newer held behind it", () => writes.held().some((held) => held.requestId === "newer" && held.waiting))
+  assert.deepEqual(resent, [], "not past the older one")
+  // The person dismisses the older one: nothing else will come, and the newer one goes.
+  assert.ok(writes.cancel({ kind: "message", conversationId: "c", requestId: "older" }))
+  await assert.rejects(older)
+  assert.equal(await newer, "newer")
+  assert.deepEqual(resent, ["newer"])
+})
+
+test("an owner that takes a write gets what's held for it, in other conversations too", async () => {
+  const writes = new HeldWrites<string>(() => {}, () => {})
+  const resent: string[] = []
+  const held = lostMessage(writes, "c1", "held", "o", resent)
+  await until("held", () => writes.held().some((each) => each.requestId === "held" && each.waiting))
+  // A write to another of that owner's conversations is taken: the owner is back.
+  assert.equal(await writes.deliver("other", { kind: "answer", conversationId: "c2", requestId: "other", owner: "o" }, async () => "other"), "other")
+  assert.equal(await held, "held")
+  assert.deepEqual(resent, ["held"])
+})
+
+test("a held write taken back just as it's woken doesn't go", async () => {
+  const writes = new HeldWrites<string>(() => {}, () => {})
+  const resent: string[] = []
+  const held = lostMessage(writes, "c", "held", "o", resent)
+  held.catch(() => undefined)
+  await until("held", () => writes.held().some((each) => each.requestId === "held" && each.waiting))
+  writes.back("o")
+  assert.ok(writes.cancel({ kind: "message", conversationId: "c", requestId: "held" }))
+  await assert.rejects(held)
+  assert.deepEqual(resent, [], "never sent again")
+})
+
 test("a message whose resend its owner refuses after taking the first ends as a lost reply, never as refused", async (t) => {
   const peer = await heardPeer(t)
   peer.control.loseReply = true
