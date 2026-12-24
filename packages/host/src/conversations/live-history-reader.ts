@@ -223,6 +223,7 @@ export class LiveHistoryReader {
         return entry
       },
       before,
+      replyOpened: live.replyOpened.bind(live),
       saved: (entry, index) => {
         this.rememberAnswer(view.id, entry)
         const row = rows?.get(index)

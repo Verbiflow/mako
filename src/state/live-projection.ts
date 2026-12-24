@@ -56,7 +56,7 @@ export function projectLive(
       kind: "live",
       running: snapshot.session.status === "running",
       provider: snapshot.session.harness,
-      cursor: { ...held.cursor, offset: snapshot.history?.blockStart, token: snapshot.history?.token },
+      cursor: { ...held.cursor, offset: snapshot.history?.blockStart, token: snapshot.history?.token, opened: snapshot.history?.replyOpened },
     })
     const tail = reconcileMessages(
       previous.messages.slice(held.messageStart),
@@ -115,7 +115,7 @@ export function projectLive(
     kind: "live",
     running: snapshot.session.status === "running",
     provider: snapshot.session.harness,
-    cursor: { start: localCovered(snapshot), plan: [], offset: snapshot.history?.blockStart, token: snapshot.history?.token },
+    cursor: { start: localCovered(snapshot), plan: [], offset: snapshot.history?.blockStart, token: snapshot.history?.token, opened: snapshot.history?.replyOpened },
   })
   const base = snapshot.base
     ? entriesToMessages(snapshot.base.entries, {
@@ -125,6 +125,7 @@ export function projectLive(
         token: snapshot.history?.token,
         path: snapshot.base.ref.path,
         covered: snapshot.baseCoveredBlocks,
+        opened: snapshot.history?.baseReplyOpened,
       }).messages
     : []
   if (snapshot.base && snapshot.requests) {

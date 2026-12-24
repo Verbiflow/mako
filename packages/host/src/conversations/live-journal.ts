@@ -67,7 +67,7 @@ import { BASE_HEADER_TABLES, baseHeaderOf } from "./journal-base-header.js"
 import type { JournalWriteOp, JournalWriter, JournalWrites } from "./journal-writer.js"
 import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
 import { errorMessage } from "../base/error-message.js"
-import { EntrySchema, type Entry } from "@mako/sessions/entries"
+import { EntrySchema, replyOpened, replyRole, type Entry, type ReplyFacts } from "@mako/sessions/entries"
 import type { PageCounts } from "../contracts/history-pages.js"
 import { sharedBase } from "./shared-entries.js"
 import { EntryPager, type PagedRows, type PagedTable } from "./paged-entries.js"
@@ -2726,6 +2726,11 @@ export function listJournal(root: string, id: string): ListedJournal {
 /** A block that begins a turn or names a request, as a cold journal's index holds it (`ColdJournal`). */
 const TurnRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), type: z.string().nullable(), steering: z.number().int(), request: z.string().nullable(), message: z.string().nullable() }))
 const BlockCountSchema = z.lazy(() => z.object({ count: z.number().int().nonnegative(), last: z.number().int().nullable() }))
+/** What `replyOpened` reads of a block, newest first: what `ReplyFacts` says of it. */
+const REPLY_ROWS = `SELECT id, json_extract(value,'$.type') AS type, json_extract(value,'$.model') IS NOT NULL AS model,
+  json_extract(value,'$.usage') IS NOT NULL AS usage, json_extract(value,'$.retries') IS NOT NULL AS retries
+  FROM blocks WHERE id >= ? AND id <= ? ORDER BY id DESC`
+const ReplyRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), type: z.string(), model: z.number().int(), usage: z.number().int(), retries: z.number().int() }))
 const TURN_ROWS_WHERE = "WHERE json_extract(value,'$.type') IN ('user','provider-turn') ORDER BY id"
 
 /**
@@ -2867,6 +2872,9 @@ export class ColdJournal {
   readonly #appended: ReadonlyMap<number, number>
   readonly #read = new Map<number, Entry>()
   #turns: z.infer<typeof TurnRowSchema>[] | undefined
+  // The replies `replyOpened` read: where each opened, the newest block read of it, and the blocks in it that draw nothing.
+  readonly #replies: { opened: number; to: number; passes: ReadonlySet<number> }[] = []
+  readonly #replyRows: ReturnType<DatabaseSync["prepare"]>
   #chars = 0
   readonly #stamp?: string
 
@@ -2879,6 +2887,7 @@ export class ColdJournal {
     this.length = length
     this.#appended = appended
     this.#block = db.prepare("SELECT value FROM blocks WHERE id=?")
+    this.#replyRows = db.prepare(REPLY_ROWS)
     if (appended.size) this.#tail = appendRows(db, true)
   }
 
@@ -3020,6 +3029,39 @@ export class ColdJournal {
       if (row.id >= covered && ((row.type === "user" && !row.steering) || row.type === "provider-turn")) turnStart++
     }
     return { turnStart, earlierRequests }
+  }
+
+  /**
+   * Where the reply the block at `index` draws in opened, read back no further than `from` (`replyOpened`), from what
+   * SQLite takes out of each row: its type and whether it names a model, carries usage or retries, which no append
+   * changes. A reply never reaches back past its turn's start, so the read begins at the newest turn row before it and
+   * stops where the reply opened; each reply read is kept, so the pages of one long reply read its rows once.
+   */
+  replyOpened(index: number, from: number): number | undefined {
+    const known = this.#replies.find((reply) => reply.opened <= index && index <= reply.to)
+    if (known) return known.passes.has(index) ? undefined : known.opened
+    let start = from
+    for (const row of this.#turnRows()) {
+      if (row.id >= index) break
+      if (row.id > start) start = row.id
+    }
+    const rows = this.#replyRows.iterate(start, index)[Symbol.iterator]()
+    const read = new Map<number, ReplyFacts>()
+    const opened = replyOpened((at) => {
+      while (!read.has(at)) {
+        const next = rows.next()
+        if (next.done) return undefined
+        const row = ReplyRowSchema.parse(next.value)
+        read.set(row.id, { type: row.type, ...row.model && { model: true }, ...row.usage && { usage: true }, ...row.retries && { retries: true } })
+      }
+      return read.get(at)
+    }, index, start)
+    rows.return?.()
+    if (opened !== undefined) {
+      const passes = new Set([...read].flatMap(([id, facts]) => id >= opened && replyRole(facts) === "passes" ? [id] : []))
+      this.#replies.push({ opened, to: index, passes })
+    }
+    return opened
   }
 
   /**

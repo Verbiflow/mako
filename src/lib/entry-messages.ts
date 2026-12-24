@@ -1,9 +1,9 @@
 import { eventText, type TranscriptEvent } from "@mako/sessions/events"
-import { proposedPlan, type Entry, type EntryOf, type RecordRef, type ReplyEntry } from "@mako/sessions/entries"
+import { continuesReply, endsReply, proposedPlan, type Entry, type EntryOf, type RecordRef, type ReplyEntry } from "@mako/sessions/entries"
 import { liveToolFinished, toolTitle } from "@mako/sessions/live-content"
 import { AGENT_PLAN_TOOL, identifyTool } from "@mako/sessions/tool-identity"
 import { callMedia } from "@mako/sessions/turn-media"
-import type { LiveHistoryAddress } from "@mako/host/contracts/live-history"
+import type { LiveHistoryAddress, ReplyOpener } from "@mako/host/contracts/live-history"
 import { entryToolIdentity } from "@/lib/tools"
 import type { Block, ChatMessage, MessageAnchor, OriginEntry, ToolContentRest } from "@/lib/types"
 
@@ -28,13 +28,16 @@ export interface PlanStep {
  *   entry stands, and the last one streams while the turn runs.
  */
 type EntrySource =
-  | { kind: "saved"; start?: number; provider?: string; token?: string; path?: string; covered?: number }
+  | { kind: "saved"; start?: number; provider?: string; token?: string; path?: string; covered?: number; opened?: ReplyOpener | undefined }
   | {
       kind: "live"
       running: boolean
       provider?: string
-      /** The first entry this conversion reads, the plan before it, the history window's offset and token. */
-      cursor?: { start: number; plan: PlanStep[]; offset?: number; token?: string }
+      /**
+       * The first entry this conversion reads, the plan before it, the history window's offset and token, and where
+       * the reply the window begins inside of opened (`LiveHistoryWindow.replyOpened`).
+       */
+      cursor?: { start: number; plan: PlanStep[]; offset?: number; token?: string; opened?: number | undefined }
     }
 
 interface EntryMessages {
@@ -100,6 +103,8 @@ class EntryDrawing {
   private plan: PlanStep[]
   private turnProvider: string | undefined
   private reply: Reply | null = null
+  /** The entry that opened the reply these entries begin inside of, which names it as on a desk holding all of it. */
+  private readonly opener: ReplyOpener | undefined
 
   constructor(entries: readonly Entry[], source: EntrySource) {
     this.entries = entries
@@ -111,6 +116,9 @@ class EntryDrawing {
     this.viewed = Boolean(source.kind === "live" ? cursor?.token : source.token)
     this.plan = cursor?.plan ?? []
     this.turnProvider = source.provider
+    // Only a conversion from the window's start begins where the reply does; a tail's begins at a turn.
+    const opened = source.kind === "live" ? (cursor?.start === 0 ? cursor.opened : undefined) : source.opened
+    this.opener = typeof opened === "number" ? { at: opened } : opened
   }
 
   draw(): EntryMessages {
@@ -198,7 +206,7 @@ class EntryDrawing {
   }
 
   /** Where a live block stands: `at` for one of this view's own, the covered block a record's entry was merged with, or none. */
-  private place(entry: Entry, at: number): number | undefined {
+  private place(entry: Pick<Entry, "block">, at: number): number | undefined {
     if (this.live) return at
     const covered = this.source.kind === "saved" ? this.source.covered : undefined
     return covered !== undefined && entry.block !== undefined && entry.block < covered ? entry.block : undefined
@@ -208,7 +216,7 @@ class EntryDrawing {
    * A message's id: by its live place, else by its entry's id in the record (as `saved`, where it differs). The host
    * gives each place to one entry of the record (`MergedEntry`), so no two messages share one, whatever a desk holds.
    */
-  private named(kind: string, entry: Entry, at: number, place = this.place(entry, at), saved = kind): string {
+  private named(kind: string, entry: Pick<Entry, "id" | "block">, at: number, place = this.place(entry, at), saved = kind): string {
     if (place !== undefined) return `acp-${kind}-${place}`
     return entry.id ? `native-${saved}-${entry.id}` : `foreign-entry-${at}`
   }
@@ -230,9 +238,11 @@ class EntryDrawing {
   /** The reply `entry` belongs to: the open one, or a new one when that one ended or `entry` names a model after it began. */
   private open(entry: ReplyEntry | EntryOf<"plan">, at: number): Reply {
     const current = this.reply
-    if (current && !current.ended && (entry.type === "plan" || entry.model === undefined || current.message.blocks.length === 0)) return current
+    if (current && (continuesReply(entry, current.ended) || (!current.ended && current.message.blocks.length === 0))) return current
     this.close()
-    const message: ChatMessage = { id: this.named("assistant", entry, at), role: "assistant", blocks: [] }
+    // The first message drawn here, when these entries begin inside a reply, is that reply: named by its opener.
+    const opener = this.messages.length === 0 ? this.opener : undefined
+    const message: ChatMessage = { id: opener ? this.named("assistant", opener, opener.at) : this.named("assistant", entry, at), role: "assistant", blocks: [] }
     if (this.turnProvider) message.provider = this.turnProvider
     if (entry.type !== "plan" && entry.model) message.model = entry.model
     if (entry.at !== undefined) message.timestamp = entry.at
@@ -247,7 +257,7 @@ class EntryDrawing {
     reply.message.blocks.push(...blocks)
     this.drew(reply.message, entry, at)
     reply.last = at
-    if (entry.type !== "plan" && entry.usage) reply.ended = true
+    if (endsReply(entry)) reply.ended = true
   }
 
   private marker(entry: Entry, at: number, note: TranscriptEvent, opensTurn: boolean): void {

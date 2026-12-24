@@ -2,6 +2,7 @@ import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import type { EntryOriginal } from "@mako/sessions/record-original"
+import { replyOpened, replyRole } from "@mako/sessions/entries"
 import { changedEntryStart, isTurnStart } from "@mako/sessions/live-content"
 import { mediaFacts } from "@mako/sessions/turn-media"
 import type { JsonObject, JsonValue } from "./json.js"
@@ -9,7 +10,7 @@ import type { ContextManifest } from "./conversation-control.js"
 import { CHILDREN_BINDING, type ChildStateReading } from "./native-agents.js"
 import type { LiveSnapshot } from "./live-conversations.js"
 import type { PromptIndex, PromptWords } from "./prompt-index.js"
-import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type FinPath, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot } from "./live-history.js"
+import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type FinPath, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot, type LiveHistoryWindow } from "./live-history.js"
 
 /**
  * How a view of a conversation's history goes to a window, whichever reader holds the view: a host's of its own
@@ -51,6 +52,8 @@ export interface HistoryBlocks {
   /** The owner can substitute retained references for inline bytes before a saved preview is measured. */
   saved?(entry: Entry, index: number): Entry
   before(index: number, covered: number): PageCounts
+  /** Where the reply the block at `index` draws in opened, read back no further than `from` (`replyOpened`). */
+  replyOpened(index: number, from: number): number | undefined
 }
 
 /** What a page carries of the blocks before it: the turns that begin among those from `covered`, and the requests whose prompt is among them. */
@@ -74,6 +77,7 @@ export function arrayBlocks(blocks: readonly Entry[]): HistoryBlocks {
       }
       return { turnStart, earlierRequests }
     },
+    replyOpened: (index, from) => replyOpened((at) => blocks[at], index, from),
   }
 }
 
@@ -179,8 +183,40 @@ export function historyPage(token: string, source: LiveSnapshot, before: LiveHis
   return {
     blocks: blocks.reverse(), base,
     history: { token, ranges: true, blockStart, blockEnd: before.blocks, turnStart, earlierRequests,
-      before: blockStart > covered || baseStart > baseOrigin || source.base?.hasEarlier ? { blocks: blockStart, base: baseStart } : null },
+      before: blockStart > covered || baseStart > baseOrigin || source.base?.hasEarlier ? { blocks: blockStart, base: baseStart } : null,
+      ...repliesOpened(source, live, blockStart, baseStart) },
   }
+}
+
+/**
+ * Where the replies a page's blocks and its base's entries begin inside of opened, when before them (`replyOpened`): a
+ * page beginning inside a reply names it as a desk holding all of it does. Read from the first entry that draws, as a
+ * desk draws nothing of those before it; blocks are read back to the base's cover, entries to the first the base holds,
+ * and a reply that began before those is named from there, alike on every desk.
+ */
+function repliesOpened(source: LiveSnapshot, live: HistoryBlocks, blockStart: number, baseStart: number): Pick<LiveHistoryWindow, "replyOpened" | "baseReplyOpened"> {
+  const covered = source.baseCoveredBlocks ?? 0
+  const block = blockStart > covered ? openedBefore((index) => live.at(index), blockStart, live.length,
+    (index) => live.replyOpened(index, covered)) : undefined
+  const entries = source.base?.entries ?? []
+  const origin = source.base?.start ?? 0
+  const entry = (index: number) => entries[index - origin]
+  const at = baseStart > origin ? openedBefore(entry, baseStart, origin + entries.length,
+    (index) => replyOpened(entry, index, origin)) : undefined
+  const opener = at === undefined ? undefined : entries[at - origin]
+  return {
+    ...block !== undefined && { replyOpened: block },
+    ...opener && { baseReplyOpened: { at: at!, ...opener.id !== undefined && { id: opener.id }, ...opener.block !== undefined && { block: opener.block } } },
+  }
+}
+
+/** Where the reply the first entry from `start` that draws in opened (`opened`), when before `start`. */
+function openedBefore(at: (index: number) => Entry | undefined, start: number, end: number, opened: (index: number) => number | undefined): number | undefined {
+  let first = start
+  for (let entry = at(first); first < end && entry && replyRole(entry) === "passes"; entry = at(++first));
+  if (first >= end) return undefined
+  const found = opened(first)
+  return found !== undefined && found < start ? found : undefined
 }
 
 /** The pages of `source` from `from` to `to`, as one: what a window that let pages go reads back. */
@@ -206,9 +242,11 @@ export function historyRange(token: string, source: LiveSnapshot, from: LiveHist
   // Recompute the prefix's turn numbering from a page ending at `from`.
   const prefix = historyPage(token, source, from, versions, live)
   const turnStart = prefix.history.turnStart + prefix.blocks.filter(isTurnStart).length
+  const { replyOpened: _block, baseReplyOpened: _entry, ...window } = last.history
   return { blocks: allBlocks.slice(from.blocks - first.history.blockStart), base,
-    history: { ...last.history, blockStart: from.blocks, blockEnd: to.blocks, turnStart,
-      before: from.blocks > (source.baseCoveredBlocks ?? 0) || base?.hasEarlier ? from : null } }
+    history: { ...window, blockStart: from.blocks, blockEnd: to.blocks, turnStart,
+      before: from.blocks > (source.baseCoveredBlocks ?? 0) || base?.hasEarlier ? from : null,
+      ...repliesOpened(source, live, from.blocks, from.base) } }
 }
 
 /**
@@ -321,10 +359,14 @@ export function historyCapture(token: string, snapshot: LiveSnapshot, versions: 
     pages.push(page)
   }
   pages.reverse()
+  // The pages begin where the oldest does, and inside the reply it begins inside of.
+  const { replyOpened: _block, baseReplyOpened: _entry, ...newest } = tail.history
+  const { blockStart, turnStart, before, replyOpened, baseReplyOpened } = page.history
   return { ...shownSnapshot(snapshot), blocks: pages.flatMap(part => part.blocks),
     base: tail.base ? { ...tail.base, entries: pages.flatMap(part => part.base?.entries ?? []),
       start: page.base!.start, hasEarlier: page.base!.hasEarlier } : null,
-    history: { ...tail.history, blockStart: page.history.blockStart, turnStart: page.history.turnStart, before: page.history.before } }
+    history: { ...newest, blockStart, turnStart, before,
+      ...replyOpened !== undefined && { replyOpened }, ...baseReplyOpened && { baseReplyOpened } } }
 }
 
 function previewLive(block: Entry, index: number): Entry {

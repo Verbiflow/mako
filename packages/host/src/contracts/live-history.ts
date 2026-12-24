@@ -98,6 +98,21 @@ export interface LiveHistoryWindow {
    * even though no delivered block carries their id. */
   earlierRequests: string[]
   before: LiveHistoryCursor | null
+  /**
+   * Where the reply the block at `blockStart` draws in opened, when that is before it: a window beginning inside a
+   * long reply names it by this, as a desk holding the reply from its start does (`replyOpened`). An older host sends
+   * none, and its reader names the reply by its first block, as before.
+   */
+  replyOpened?: number
+  /** The same of the base's first entry: the entry that opened its reply, as a desk names it (its id and place). */
+  baseReplyOpened?: ReplyOpener
+}
+
+/** The entry that opened a reply a page begins inside of: where it is, and what names it on a desk. */
+export interface ReplyOpener {
+  at: number
+  id?: string
+  block?: number
 }
 
 /** Earlier pages carry content only, never a second copy of old controls. */
