@@ -531,6 +531,42 @@ try {
     applyLiveBatch({ id: quiet.session.id, epoch: quiet.epoch, revision: quiet.revision + 5, updates: [], nativeActivity: null })
     assert.equal(held()?.nativeActivity, undefined, `${harness}: and it ends when the host says so`)
   }
+  // A read the stream moved past while it was out: the batches after its answer wait on it here, so the answer is taken
+  // with them, not read again whole. Where one of them never came, it can't be: that read goes again.
+  for (const missing of [false, true]) {
+    const watched = { ...auditSnapshot(1, providers[0]!), epoch: "start-1", revision: 10 }
+    const id = auditId(missing ? 701 : 700)
+    watched.session.id = id
+    applyLiveSnapshot(watched)
+    const answers: Array<PromiseWithResolvers<typeof watched>> = []
+    const reads = mock.method(getMako(), "liveSnapshot", async () => {
+      const answer = Promise.withResolvers<typeof watched>()
+      answers.push(answer)
+      return answer.promise
+    })
+    // The owner's page changed under a turn: the window reads the conversation again.
+    applyLiveBatch({ id, epoch: "start-1", revision: 11, updates: [], historyChanged: true })
+    await tick()
+    assert.equal(reads.mock.callCount(), 1, "a changed history is read again")
+    // The next turn's words come while that read is out.
+    if (!missing) applyLiveBatch({ id, epoch: "start-1", revision: 12, updates: [{ kind: "text", text: "said after the read went out" }] })
+    applyLiveBatch({ id, epoch: "start-1", revision: 13, updates: [{ kind: "text", text: " and more" }] })
+    await tick()
+    answers[0]!.resolve({ ...watched, revision: 11 })
+    for (let i = 0; i < 5; i++) await tick()
+    const held = acpStore.get().conversations[id]
+    if (missing) {
+      assert.equal(reads.mock.callCount(), 2, "an answer behind a batch the window never got is read again")
+      answers[1]!.resolve({ ...watched, revision: 13 })
+      for (let i = 0; i < 5; i++) await tick()
+      assert.equal(acpStore.get().conversations[id]?.revision, 13)
+    } else {
+      assert.equal(reads.mock.callCount(), 1, "an answer the stream moved past is taken with the batches that waited on it, not read again")
+      assert.equal(held?.revision, 13, "the batches that waited on the answer are taken after it")
+      assert.match(JSON.stringify(held?.blocks), /said after the read went out and more/)
+    }
+    reads.mock.restore()
+  }
   assert.equal(sends.mock.callCount(), 0, "Hydration never resends prompts")
   console.log("PASS: all-six refresh outage, bounded retries, retained content, reconnect, genuine errors, dismissal and legacy IPC")
 } finally {
