@@ -99,9 +99,6 @@ class EntryDrawing {
   private readonly starts: number[] = []
   private plan: PlanStep[]
   private turnProvider: string | undefined
-  /** The live places this drawing has named a message by, each once; the user messages it named, by their entries' ids. */
-  private readonly placed = new Set<number>()
-  private readonly prompts = new Map<string, string>()
   private reply: Reply | null = null
 
   constructor(entries: readonly Entry[], source: EntrySource) {
@@ -131,9 +128,10 @@ class EntryDrawing {
             role: "user",
             blocks: [{ type: "text", text: entry.text }, ...(entry.attachments ?? [])],
           }
-          if (place !== undefined && !live && entry.id) this.prompts.set(entry.id, message.id)
           if (entry.requestId) message.requestId = entry.requestId
-          if (entry.steeringFor) message.steeringFor = live ? `acp-request-${entry.steeringFor}` : this.prompts.get(entry.steeringFor) ?? `native-user-${entry.steeringFor}`
+          // The prompt it steers: by its request where it streamed (live, and the record's copy of a live steer, which
+          // the merge gave that request), else by its entry in the record.
+          if (entry.steeringFor) message.steeringFor = place !== undefined ? `acp-request-${entry.steeringFor}` : `native-user-${entry.steeringFor}`
           if (entry.at !== undefined) message.timestamp = entry.at
           const anchored = this.anchor(entry, at)
           if (anchored) message.anchor = anchored
@@ -206,12 +204,12 @@ class EntryDrawing {
     return covered !== undefined && entry.block !== undefined && entry.block < covered ? entry.block : undefined
   }
 
-  /** A message's id: by its live place, each once, else by its entry's id in the record (as `saved`, where it differs). */
+  /**
+   * A message's id: by its live place, else by its entry's id in the record (as `saved`, where it differs). The host
+   * gives each place to one entry of the record (`MergedEntry`), so no two messages share one, whatever a desk holds.
+   */
   private named(kind: string, entry: Entry, at: number, place = this.place(entry, at), saved = kind): string {
-    if (place !== undefined && (this.live || !this.placed.has(place))) {
-      this.placed.add(place)
-      return `acp-${kind}-${place}`
-    }
+    if (place !== undefined) return `acp-${kind}-${place}`
     return entry.id ? `native-${saved}-${entry.id}` : `foreign-entry-${at}`
   }
 
@@ -290,7 +288,7 @@ export function callEntryId(callId: string): string {
 function toolBlocks(entry: EntryOf<"tool">, place: number | undefined, provider: string | undefined, source: EntrySource, message: string): Block[] {
   const live = source.kind === "live"
   const tool = entryToolIdentity(entry, provider)
-  const id = place !== undefined ? `${place}:${entry.id}` : `${message}-tool-${entry.id}`
+  const id = place !== undefined ? `${place}:${entry.liveId ?? entry.id}` : `${message}-tool-${entry.id}`
   const call: Block = { type: "toolCall", id, name: tool.name, tool, arguments: tool.input ?? entry.input }
   if (entry.toolKind) call.kind = entry.toolKind
   if (entry.at !== undefined) call.at = entry.at
