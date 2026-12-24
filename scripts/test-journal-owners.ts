@@ -106,3 +106,32 @@ test("a disputed native record, a move or another account's owner keeps a launch
   assert.equal(store.publication(owner).sessions.size, 0)
   store.close()
 })
+
+test("a Fin an Apex on another device placed here since this sign-in began is this account's, from before placements recorded their owner", () => {
+  const { store, register, facts, proof } = world("placed")
+  // As a placement here writes it (`FinsHere.place`): its Thread and journal, under an Apex whose Thread and Session are
+  // on the device that placed it, never in this store.
+  const placed = (name: string, source?: { account: string; device: string; name: string }): Placed => {
+    const child = register(facts({ bindings: [] }))
+    const apexSession = randomUUID()
+    store.keepEdge({
+      child: child.thread, parent: randomUUID() as ThreadId, parentSession: apexSession as SessionId, name, role: "worker", origin: "started",
+      asked: { brief: { objective: name } }, op: `start:${apexSession}:${name}`, startedBy: { kind: "agent", session: apexSession as SessionId }, createdAt: clock++,
+      remote: { device: randomUUID(), conversation: randomUUID(), access: "auto", ...(source && { source }) },
+    })
+    return child
+  }
+  const before = placed("before")
+  const enrolledAt = clock
+  clock += ENROLLMENT_MARGIN_MS + 10
+  const since = placed("since")
+  // A Fin that followed its Apex away from here is no placement: its Apex's move says nothing of who started it.
+  const followed = placed("followed", { account: "account", device: randomUUID(), name: "MacBook" })
+  const plan = store.ownLaunches(proof(enrolledAt))!
+  assert.deepEqual(plan.owned.map(row => row.session), [since.session], "the Fin placed since the sign-in, with no Apex here to prove it by")
+  assert.equal(plan.kept["before-enrollment"], 1, "one placed before it could have been placed under another account")
+  assert.equal(plan.kept["not-a-launch"], 1, "one that followed its Apex is no launch here")
+  const published = store.publication(owner)
+  assert.ok(published.threads.has(since.thread) && !published.threads.has(before.thread) && !published.threads.has(followed.thread))
+  store.close()
+})

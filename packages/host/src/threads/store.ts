@@ -1101,7 +1101,7 @@ export class ThreadStore {
       const edges = this.edges()
       return planOwners(this.prepared, proof, {
         device: this.deviceId, executionOwner: ownerColumns(this.self)[1], principal: this.localPrincipal,
-        edgeOf: thread => edges.of(thread), localLaunch: localFinLaunch,
+        edgeOf: thread => edges.of(thread), localLaunch: localFinLaunch, placedLaunch: placedFinLaunch,
       })
     }
     if (options.dryRun) return plan()
