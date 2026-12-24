@@ -21,11 +21,15 @@ let lostReply = false
 let invalidReads = 0
 /** What each event stream said it is: a browser desk holds drafts, so it says it's a window through the proxy. */
 const declared = []
+/** A quit's request the fixture host is waiting on: it says it again on every stream that opens, as the host does. */
+let standing
+const writeEvent = (stream, payload) => stream.write(JSON.stringify({ channel: 'event', payload }) + '\n')
 const host = createServer(async (request, response) => {
   if (request.url === '/events') {
     declared.push(request.headers['x-mako-window-stream'])
     response.writeHead(200, { 'content-type': 'application/x-ndjson' })
-    response.write(JSON.stringify({ channel: 'ready' }) + '\n')
+    // In one write, as the host's own replay comes straight after `ready`: the page reads both before it has listeners.
+    response.write(JSON.stringify({ channel: 'ready' }) + '\n' + (standing ? JSON.stringify({ channel: 'event', payload: standing }) + '\n' : ''))
     streams.add(response)
     response.on('close', () => streams.delete(response))
     return
@@ -47,6 +51,25 @@ const host = createServer(async (request, response) => {
     return
   }
   let value
+  // The page drives the fixture host's quit through prompts it never counts as sends.
+  if (channel === 'mako:live-prompt' && values[2]?.startsWith('fixture: ')) {
+    const [, id, text] = values
+    if (text === 'fixture: ask to quit') standing = { type: 'app-shutdown', requestId: 'fixture-request', action: 'quit' }
+    if (text === 'fixture: quit settled') standing = undefined
+    // The host goes without settling it: its streams end, and the one the page opens next carries no request.
+    if (text === 'fixture: host gone') {
+      standing = undefined
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, value: { id, text, attachments: [], status: 'queued' } }))
+      for (const stream of streams) stream.destroy()
+      return
+    }
+    const said = text === 'fixture: ask to quit' ? standing
+      : text === 'fixture: quit settled' ? { type: 'application-lifecycle', lifecycle: { revision: 'fixture', work: [], operation: { kind: 'error', action: 'quit', message: 'fixture' } } }
+      : { type: 'notice', level: 'info', message: text }
+    for (const stream of streams) writeEvent(stream, said)
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, value: { id, text, attachments: [], status: 'queued' } }))
+    return
+  }
   if (channel === 'mako:live-prompt') {
     promptCalls++
     const [, id, text] = values
@@ -119,6 +142,23 @@ app.whenReady().then(async()=>{
   await wait(()=>b.executeJavaScript('events.some(e=>e.message==="Recover after sender closes")'));
   await wait(()=>b.executeJavaScript('window.outbox.pendingMessages().length===0'));
   console.log('PASS: actual cross-window storage event recovers an abandoned command after sender closes');
+  // A page that loads while the host waits on a quit reads the request with \`ready\`, before the desk listens; the
+  // desk's state listens only once the desk has loaded. The request stands until the host settles it.
+  const lateListener='new Promise(r=>{let heard=[];const off=window.mako.onEvent(e=>{heard.push(e.type);if(e.type==="notice"&&e.message==="fixture: mark"){off();r(heard)}});window.mako.livePrompt("conversation",crypto.randomUUID(),"fixture: mark",[])})';
+  await b.executeJavaScript('window.mako.livePrompt("conversation", "fixture-ask", "fixture: ask to quit", [])');
+  await b.reload(); await wait(()=>b.executeJavaScript('Boolean(window.ready)'));
+  assert.ok(await b.executeJavaScript('events.some(e=>e.type==="app-shutdown"&&e.requestId==="fixture-request")'), 'a page loaded while the host waits hears its request');
+  assert.ok((await b.executeJavaScript(lateListener)).includes('app-shutdown'), 'so does a listener that attaches after the page read it');
+  await b.executeJavaScript('window.mako.livePrompt("conversation", "fixture-settled", "fixture: quit settled", [])');
+  await wait(()=>b.executeJavaScript('events.some(e=>e.type==="application-lifecycle")'));
+  assert.ok(!(await b.executeJavaScript(lateListener)).includes('app-shutdown'), 'once the host has settled it, a new listener hears no request');
+  await b.executeJavaScript('window.mako.livePrompt("conversation", "fixture-ask-again", "fixture: ask to quit", [])');
+  assert.ok((await b.executeJavaScript(lateListener)).includes('app-shutdown'), 'a request asked again stands again');
+  const reconnects=await b.executeJavaScript('events.filter(e=>e.type==="host-reconnected").length');
+  await b.executeJavaScript('window.mako.livePrompt("conversation", "fixture-gone", "fixture: host gone", [])');
+  await wait(()=>b.executeJavaScript(\`events.filter(e=>e.type==="host-reconnected").length>\${reconnects}\`));
+  assert.ok(!(await b.executeJavaScript(lateListener)).includes('app-shutdown'), 'a stream that ends takes its request with it: a host still waiting says it again');
+  console.log('PASS: a page loaded during a quit hears the request it read before it listened, until the host settles it');
   console.log('PASS: two real Chromium clients share sends/events; lost response recovers by receipt; cached-page lifecycle reconnects; reload sees shared history');
  } finally {windows.forEach(w=>{if(!w.isDestroyed())w.destroy()});app.quit();}
 }).catch(error=>{console.error(error);app.exit(1)});
