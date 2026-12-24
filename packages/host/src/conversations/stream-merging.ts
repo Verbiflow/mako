@@ -101,7 +101,7 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
       }
       if (place === undefined) return unplaced(entry)
       // A call is named by its live id too, where the record's differs.
-      const liveId = entry.type === "tool" && block?.type === "tool" && row === place && block.id !== entry.id ? block.id : undefined
+      const liveId = entry.type === "tool" && block?.type === "tool" && block.id !== entry.id ? block.id : undefined
       if (entry.block === place && (entry.type !== "tool" || entry.liveId === liveId)) return entry
       const next = { ...entry, block: place }
       if (next.type === "tool") {
