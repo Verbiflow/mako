@@ -265,8 +265,9 @@ export class Gateway {
 
   async #open(endpoint: ClientEndpoint): Promise<MessageSocket> {
     const { token } = await this.connection()
-    // It reads passing state (steps and app hints, `ephemeral`), which the gateway sends only to a connection that says so.
-    const path = clientEndpointPath(endpoint, LIVE_FORM, { ephemeral: true })
+    // It reads passing state (steps and app hints, `ephemeral`) and each update's owner's number (`numbered`), which the
+    // gateway sends only to a connection that says so.
+    const path = clientEndpointPath(endpoint, LIVE_FORM, { ephemeral: true, numbered: true })
     const socket = new WebSocket(new URL(path, this.origin.replace(/^http/, "ws")), subprotocols(token))
     socket.binaryType = "arraybuffer"
     watchSocket(path, socket)
@@ -277,7 +278,7 @@ export class Gateway {
   async #openDirect(route: DirectRoute, endpoint: ClientEndpoint, signal: AbortSignal): Promise<MessageSocket> {
     const { token } = await this.connection()
     signal.throwIfAborted()
-    const path = clientEndpointPath(endpoint, LIVE_FORM, { ephemeral: true })
+    const path = clientEndpointPath(endpoint, LIVE_FORM, { ephemeral: true, numbered: true })
     const socket = new WebSocket(new URL(path, route.url), subprotocols(token))
     socket.binaryType = "arraybuffer"
     watchSocket(path, socket)

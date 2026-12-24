@@ -19,6 +19,7 @@ import { WebPreferences, webPreference, webPreferencesStore } from "../src/web-c
 import { WebClient } from "../src/web-client/client"
 import { Gateway, GatewayError, SignedOutError, type WebConnection } from "../src/web-client/gateway"
 import { renewAtMs } from "@mako/protocol"
+import { DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { endedUnread, rowDetail } from "../src/web-client/rows"
 import { awakeMacs, CLOUD_PLACE, defaultPlace, draftProject, macOfFolder, macProjects, orderedHarnesses, placeKey, places, projectPlace, readStartMemory, rememberStart, startable } from "../src/web-client/places"
@@ -1340,6 +1341,38 @@ test("a browser following a Mac's conversation starts its backoff over once its 
     assert.ok(heard.subscribedAt.length >= 7 && Math.max(...waits) < 600, `a link heard while open is a sound one, its next drop followed again at once: ${waits.join(", ")} ms`)
   } finally {
     await heard.close()
+  }
+})
+
+test("a browser whose first subscription went through the gateway resumes a Mac's direct route by its owner's numbers, reading nothing again", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => undefined })
+  const frame = (stream: string, seq: number, text: string, n: number): EventFrame => ({ v: 1, stream, seq, at: new Date().toISOString(), n, event: Payload.encoded(text) })
+  // The gateway numbers by its clock; the Mac's direct route by its owner's numbers, which the gateway relays too.
+  const routes = [
+    (stream: string) => [frame(stream, 5_000, streamNoticeText({ streamNotice: "head", head: 5_000, n: 7 }), 7), frame(stream, 5_001, JSON.stringify({ u: 8 }), 8)],
+    (stream: string) => [frame(stream, DIRECT_SEQ_BASE + 9, streamNoticeText({ streamNotice: "head", head: DIRECT_SEQ_BASE + 9, n: 9 }), 9)],
+  ]
+  const asked: number[] = []
+  t.mock.method(gateway.session, "subscribe", (request: { stream: string; after: number }): Subscription => {
+    asked.push(request.after)
+    const frames = routes.shift()?.(request.stream) ?? []
+    return {
+      next: async () => frames.shift() ?? Promise.reject(new RouteMovedError()),
+      close: () => {},
+    }
+  })
+  const quiet = console.warn
+  console.warn = () => undefined
+  const stop = web.followMac(STUDIO, crypto.randomUUID())
+  try {
+    const deadline = performance.now() + 2_000
+    while (asked.length < 3 && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.deepEqual(asked.slice(0, 3), [0, 5_001, DIRECT_SEQ_BASE + 8], "on the direct route it's asked again after the owner's number it last heard, not read again")
+  } finally {
+    stop()
+    console.warn = quiet
+    gateway.close()
   }
 })
 
