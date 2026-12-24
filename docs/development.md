@@ -109,8 +109,13 @@ through the sealed-run helpers (`harness-sandbox.ts`, `sealed-drivers.ts`, `scri
 `spawn`, `exec`, a shell line, the Agent SDK or a host the script runs on Node, reads where its model is, the way the
 harness reads it (`scripts/lib/stand-in-endpoints.mjs`: its environment, its settings files in the home it runs in, its
 command-line overrides), and refuses unless that is on this computer: `<script>: refused starting opencode (opencode run
-hi) with no stand-in for its model (pointAt in scripts/scripted-harness-env.ts sets one): it sends prompts to OpenCode
-Zen's hosted free models, which isn't on this computer. …`. `pointAt` points each harness at a scripted model.
+hi) with no stand-in for its model (pointNowhere or pointAt in scripts/scripted-harness-env.ts sets one): it sends prompts
+to OpenCode Zen's hosted free models, which isn't on this computer. …`, on stderr as well as thrown, so code that reads
+a failed start as an answer can't hide it. `pointAt` points each harness at a scripted model; a run that sends no
+prompt (listing servers, reading hooks, generating a schema) points it nowhere with `pointNowhere`, a closed port on
+this computer, so a prompt it sent anyway would go nowhere. A test's stand-in for a harness must also win over Mako's
+own copies: a shell Mako opened sets `MAKO_HARNESS_BUILDS`, whose copies come before `PATH`, so a test that puts its
+stand-in on `PATH` unsets it.
 `--version` and `--help` start anyway, and so does a script a test wrote into the temporary folder in a harness's name,
 its own stand-in. An OpenCode stand-in's config comes from `openCodeStandIn` (`scripts/scripted-harness-env.ts`), which
 enables the stand-in's provider alone and names its small model there: with another provider left on, Zen's among
