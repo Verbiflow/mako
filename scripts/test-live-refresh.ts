@@ -688,6 +688,55 @@ try {
     starts.mock.restore()
     Reflect.deleteProperty(globalThis, "localStorage")
   }
+  {
+    // A held prompt the host took as a steer comes back as a steer action, not a request: it isn't staged again either.
+    const { beginStart, launch } = await import("../src/state/acp-start")
+    const kept = new Map<string, string>()
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      get length() { return kept.size },
+      key: (index: number) => [...kept.keys()][index] ?? null,
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => kept.set(key, value),
+      removeItem: (key: string) => kept.delete(key),
+    } })
+    const harness = providers[0]!
+    const answer = Promise.withResolvers<LiveSnapshot>()
+    let asked: LiveStartOptions | undefined
+    const starts = mock.method(getMako(), "liveStart", async (_harness: string, _cwd: string, options: LiveStartOptions) => {
+      asked = options
+      return answer.promise
+    })
+    const starting = beginStart({ cwd: "/fixture", harness, blocks: [{ type: "user", text: "Steer here" }], hiddenUserPrompt: null })
+    const id = starting.key
+    const steerId = "00000000-0000-4000-8000-00000000057e"
+    stagePrompt(id, { id: steerId, text: "Steer it this way", attachments: [] })
+    const launched = launch(starting, {}, "Steer here")
+    for (let i = 0; i < 200 && !asked; i++) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.ok(asked?.initialRequest, "the start goes out with its first message")
+    const first = { ...asked.initialRequest, status: "completed" as const }
+    const reads = mock.method(getMako(), "liveSnapshot", async () => Promise.withResolvers<LiveSnapshot | null>().promise)
+    const started = auditSnapshot(1, harness)
+    const bindingId = "00000000-0000-4000-8000-000000000001"
+    const control: NonNullable<LiveSnapshot["control"]> = {
+      activeBindingId: bindingId, bindings: [], merges: [], transfers: [],
+      actions: [{
+        input: { kind: "steer", id: steerId, requestId: first.id, text: "Steer it this way", attachments: [] },
+        digest: "fixture", bindingId, createdAt: 1, state: { kind: "accepted" },
+      }],
+    }
+    applyLiveBatch({ id, epoch: "steer-9", revision: 2, updates: [{ kind: "text", text: "Steered" }], control })
+    await tick()
+    answer.resolve({ ...started, session: { ...started.session, id }, epoch: "steer-9", revision: 1, requests: [first], blocks: [{ type: "user", requestId: first.id, text: "Steer here" }] })
+    assert.equal(await launched, true, "the start is delivered")
+    for (let i = 0; i < 5; i++) await tick()
+    const held = acpStore.get().conversations[id]
+    assert.equal(held?.revision, 2, "the batch that waited on the answer is taken after it")
+    assert.equal(held?.control?.actions?.[0]?.input.id, steerId)
+    assert.deepEqual(held?.pendingPrompts?.map((prompt) => prompt.id) ?? [], [], "a prompt the host took as a steer isn't staged again")
+    reads.mock.restore()
+    starts.mock.restore()
+    Reflect.deleteProperty(globalThis, "localStorage")
+  }
   assert.equal(sends.mock.callCount(), 0, "Hydration never resends prompts")
   console.log("PASS: all-six refresh outage, bounded retries, retained content, reconnect, genuine errors, dismissal and legacy IPC")
 } finally {

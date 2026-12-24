@@ -277,6 +277,16 @@ function steerTaken(action: LiveAction): boolean {
   return action.state.kind !== "dispatching" && action.state.kind !== "not-accepted"
 }
 
+/**
+ * Whether what a conversation holds already shows the prompt `id` the window staged: as its request, a transfer that
+ * carries it, or a steer the host took. Staged beside it as well, its words show twice.
+ */
+export function holdsPrompt(held: Partial<Pick<LiveSnapshot, "requests" | "control">>, id: string): boolean {
+  return Boolean(held.requests?.some((request) => request.id === id) ||
+    held.control?.transfers.some((transfer) => transfer.input.id === id) ||
+    held.control?.actions?.some((action) => action.input.id === id && steerTaken(action)))
+}
+
 /** A snapshot taken in (a read's, or an action's answer), through the door (`receiveLive`). */
 export function applyLiveSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, covers?: LiveHistoryCursor, fresh = false): void {
   receiveLive(snapshot.session.id, { from: "answer" }, () => takeSnapshot(snapshot, replyBindingId, covers, fresh))
@@ -310,11 +320,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     if (narrower || (stale && acpStore.get().activeKey === id && !existing?.hydrated)) rereadLive(id, narrower ? "narrower" : "stale")
     return
   }
-  const pendingPrompts = existing?.pendingPrompts?.filter(
-    (prompt) => !snapshot.requests.some((request) => request.id === prompt.id) &&
-      !snapshot.control?.transfers.some((transfer) => transfer.input.id === prompt.id) &&
-      !snapshot.control?.actions?.some(action => action.input.id === prompt.id && steerTaken(action))
-  )
+  const pendingPrompts = existing?.pendingPrompts?.filter((prompt) => !holdsPrompt(snapshot, prompt.id))
   const observedChange = existing?.kind === "live" && sameEpoch(existing, snapshot) &&
     pending.get(id)?.some(batch => sameEpoch(batch, snapshot) && batch.revision > (existing.revision ?? 0) && batch.revision <= snapshot.revision)
   snapshot = retainLiveDetails(snapshot)
@@ -1045,11 +1051,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
   const changedRequests = requestsAfter(current.requests, batch)
   const requests = changedRequests ?? current.requests
   const pendingPrompts = changedRequests || batch.control
-    ? current.pendingPrompts?.filter(
-        (prompt) => !requests?.some((request) => request.id === prompt.id) &&
-          !(batch.control ?? current.control)?.transfers.some((transfer) => transfer.input.id === prompt.id) &&
-          !(batch.control ?? current.control)?.actions?.some(action => action.input.id === prompt.id && steerTaken(action))
-      )
+    ? current.pendingPrompts?.filter((prompt) => !holdsPrompt({ requests, control: batch.control ?? current.control }, prompt.id))
     : current.pendingPrompts
   // Nothing a projection reads moved: it stands as it is, shown or not.
   const unchanged =

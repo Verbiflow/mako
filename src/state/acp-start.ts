@@ -11,7 +11,7 @@ import {
   settingsForSend,
   type ComposerTarget,
 } from "@/state/composer-settings"
-import { applyLiveSnapshot, readLive } from "@/state/live-recovery"
+import { applyLiveSnapshot, holdsPrompt, readLive } from "@/state/live-recovery"
 import { getMako } from "@/lib/bridge"
 import type { Entry } from "@mako/sessions/entries"
 import { hostInterruption, isHostReconnectingError } from "@mako/host/contracts/host-connection"
@@ -345,12 +345,9 @@ function adoptStart(starting: StartingAcpConversation, snapshot: LiveSnapshot, i
       bindingId, delivery: { tuning: command.tuning }, unconfirmed: true })
   }
   // What the window holds once it took the answer: the batches that came while the start was out, replayed on it, can
-  // carry a prompt's request the answer doesn't, and a prompt staged beside its own request shows twice.
+  // carry a prompt the answer doesn't (its request, or a steer the host took), and one staged beside it shows twice.
   const held = acpStore.get().conversations[snapshot.session.id] ?? snapshot
-  for (const prompt of pending ?? []) {
-    if (!held.requests?.some((request) => request.id === prompt.id) &&
-        !held.control?.transfers.some((transfer) => transfer.input.id === prompt.id)) stagePrompt(snapshot.session.id, prompt)
-  }
+  for (const prompt of pending ?? []) if (!holdsPrompt(held, prompt.id)) stagePrompt(snapshot.session.id, prompt)
   if (snapshot.session.id !== starting.key) removeAcpConversation(starting.key)
   if (selected) acpStore.set({ activeKey: snapshot.session.id })
 }
