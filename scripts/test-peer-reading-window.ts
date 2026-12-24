@@ -875,7 +875,7 @@ test("a store this desktop can't write to still opens its copies, and lists an o
   chmodSync(file, 0o444)
   const { store, logged } = openLogged(t, path)
   assert.equal(store.head(readingId(row))?.listed, store.head(readingId(row))?.revision, "a copy with its own revision opens")
-  assert.deepEqual(logged.map(fields => fields.outcome), ["deferred"])
+  assert.deepEqual(logged.map(({ outcome, why, code }) => ({ outcome, why, code })), [{ outcome: "held", why: "read-only", code: 8 }])
   // SQLite made its journal files as the store's own: writable again, all three are.
   for (const each of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(each)) chmodSync(each, 0o644)
   new PeerReadingStore(path).close()
@@ -894,6 +894,86 @@ test("a store with a damaged page still opens, and reads the copies it can", t =
   const { store, logged } = openLogged(t, path)
   assert.deepEqual(logged, [])
   assert.equal(store.head(readingId(row))?.listed, store.head(readingId(row))?.revision, "a copy with its own revision opens")
+})
+
+test("a store whose log another connection pins still opens, and lists an older build's copy once it can", t => {
+  const { path, file, row } = olderCopies(t)
+  const writer = new DatabaseSync(file)
+  const reader = new DatabaseSync(file)
+  cleanup(t).defer(() => { writer.close(); reader.close() })
+  // A snapshot held open keeps every frame written after it in the log, past what the store lets its log grow to.
+  reader.exec("BEGIN")
+  reader.prepare("SELECT count(*) FROM copies").get()
+  writer.exec("CREATE TABLE filler (body BLOB)")
+  const fill = writer.prepare("INSERT INTO filler VALUES (?)")
+  for (let index = 0; index < 40; index++) fill.run(Buffer.alloc(512 * 1024, index))
+  assert.ok(statSync(`${file}-wal`).size > 16 * 1024 * 1024)
+  const unlisted = () => writer.prepare("SELECT count(*) AS n FROM copies WHERE listed IS NULL").get()?.n
+  const { store, logged } = openLogged(t, path)
+  assert.equal(store.head(readingId(row))?.listed, store.head(readingId(row))?.revision, "a copy with its own revision opens")
+  assert.deepEqual(logged.map(({ outcome, why, code }) => ({ outcome, why, code })), [{ outcome: "held", why: "busy", code: "pinned-log" }])
+  assert.equal(unlisted(), 1)
+  reader.exec("ROLLBACK")
+  new PeerReadingStore(path).close()
+  assert.equal(unlisted(), 0)
+})
+
+test("a fault that isn't the store's own refusal still fails the open", t => {
+  const { path } = olderCopies(t)
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.includes("INDEXED BY unlisted")) throw new TypeError("a fault in this code")
+    return prepare.call(this, sql)
+  })
+  assert.throws(() => new PeerReadingStore(path), TypeError)
+})
+
+test("a store this desktop can't write to still withdraws another account's copies, beside it", async t => {
+  const path = folder(t)
+  const row = { ...listed(), online: false }
+  const owner = new LiveHistoryReader()
+  const store = new PeerReadingStore(path)
+  store.save(readingId(row), row, peerSnapshot(row, owner.capture(snapshot(row)))!, Date.now())
+  store.close()
+  const file = join(path, "peer-reading.db")
+  for (const each of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(each)) chmodSync(each, 0o444)
+  cleanup(t).defer(() => { for (const each of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(each)) chmodSync(each, 0o644) })
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  assert.ok(await capture(cache, row), "its copy opens")
+  // Another account signs in: the body file can't take the withdrawal, so the withdrawals file does.
+  cache.account("another")
+  cache.account("account")
+  cache.update(row)
+  assert.equal(await capture(cache, row), null)
+  const withdrawals = new DatabaseSync(join(path, "peer-withdrawals.db"), { readOnly: true })
+  cleanup(t).defer(() => withdrawals.close())
+  assert.equal(withdrawals.prepare("SELECT count(*) AS n FROM pending").get()?.n, 1)
+})
+
+test("a store whose withdrawals can't be made either closes the cache instead of failing the account's listing", async t => {
+  // Every copy but one is another account's, its rows filling the last page: withdrawing them reads that page.
+  const { path, file, row } = olderCopies(t, { unlisted: false, others: 300 })
+  const size = statSync(file).size
+  const fd = openSync(file, "r+")
+  try { writeSync(fd, Buffer.alloc(4096, 0xab), 0, 4096, size - 4096) }
+  finally { closeSync(fd) }
+  const logged: HostLogFields[] = []
+  const stop = followHostLog(line => { if (line.message.startsWith("Disabled the local reading cache")) logged.push(line.fields ?? {}) })
+  let cache: PeerReadingWindow
+  try { cache = open(t, path, { authorized: () => true, read: async () => undefined }) }
+  finally { stop() }
+  assert.deepEqual(logged.map(({ stage, outcome, why, code }) => ({ stage, outcome, why, code })),
+    [{ stage: "account", outcome: "failed", why: "damaged", code: 11 }])
+  // Closed, it answers as a cache with nothing in it, never with its store's error.
+  cache.update(row)
+  assert.equal(await capture(cache, row), null)
+  assert.deepEqual(cache.refusals([readingId(row)]), new Map())
+  assert.equal(cache.refusal(row), undefined)
+  cache.refused(row, "placement")
+  cache.retain([row])
+  cache.revoke(row.device)
+  cache.remove(row)
 })
 
 for (const lock of ["old reader", "writer"]) test(`a blocked retirement survives a restart with a pinned ${lock}`, async t => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import sharp from "sharp"
 import { createHash, randomUUID } from "node:crypto"
+import { chmodSync, existsSync } from "node:fs"
 import { link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -984,6 +985,55 @@ test("an owner that's off still opens and shows its saved tool image after a rol
     assert.deepEqual(await shown(), image, `the saved page shows the image (listed ${listed})`)
     assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
   }
+})
+
+for (const unwritable of ["its copies", "its copies or its withdrawals"]) test(`a reading store that can't write ${unwritable} still lets the account's Threads be listed`, async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  const disabled: HostLogFields[] = []
+  t.after(followHostLog(line => {
+    if (line.message.startsWith("Disabled the local reading cache")) disabled.push(line.fields ?? {})
+  }))
+  const folder = join(d.root, d.windows)
+  const files = ["peer-reading.db", ...unwritable.includes("withdrawals") ? ["peer-withdrawals.db"] : []]
+    .flatMap(name => ["", "-wal", "-shm", "-journal"].map(end => join(folder, name + end)))
+  // The owner goes off and this desktop starts again with files it can only read; `offline` waits for the listing.
+  await d.offline(undefined, () => { for (const file of files) if (existsSync(file)) chmodSync(file, 0o444) })
+  if (unwritable.includes("withdrawals")) {
+    // Neither file takes the withdrawal its account asks of it as the listing applies: the cache closes, and with it
+    // the copies it holds.
+    assert.deepEqual(disabled.map(({ stage, why }) => ({ stage, why })), [{ stage: "account", why: "read-only" }])
+    assert.equal(await d.bridge.liveSnapshot(id).then(snapshot => snapshot?.blocks.length ?? 0, () => 0), 0)
+  } else {
+    // The withdrawals file takes what its account asks. (Its maintenance, which writes the copies, closes it once it
+    // runs, as any maintenance failure does.)
+    assert.deepEqual(disabled.filter(({ stage }) => stage !== "maintenance"), [])
+  }
+})
+
+for (const held of ["read-only", "busy"] as const) test(`a reading store an older build wrote that's ${held} on the first open after an upgrade leaves the desktop listing without it, saying why`, async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const opens: HostLogFields[] = []
+  t.after(followHostLog(line => {
+    if (line.message.startsWith("Could not open the local reading cache")) opens.push(line.fields ?? {})
+  }))
+  const file = join(d.root, d.windows, "peer-reading.db")
+  let holder: DatabaseSync | undefined
+  t.after(() => holder?.close())
+  // An older build kept no owner's revision, which this one must add before it reads a copy.
+  await d.offline(undefined, () => {
+    const db = new DatabaseSync(file)
+    try { db.exec("DROP INDEX unlisted; ALTER TABLE copies DROP COLUMN listed; PRAGMA wal_checkpoint(TRUNCATE)") }
+    finally { db.close() }
+    if (held === "read-only") for (const each of [file, `${file}-wal`, `${file}-shm`]) { if (existsSync(each)) chmodSync(each, 0o444) }
+    else {
+      holder = new DatabaseSync(file)
+      holder.exec("BEGIN IMMEDIATE")
+    }
+  })
+  assert.deepEqual(opens.map(({ outcome, why }) => ({ outcome, why })), [{ outcome: "held", why: held }])
 })
 
 test("an owner back after the listing was repaired while it was off has its copy checked again, once", async t => {
