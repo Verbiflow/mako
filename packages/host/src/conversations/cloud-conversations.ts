@@ -3926,9 +3926,10 @@ export class CloudConversations {
       if (address && address.conversation === activity.conversationId) activity.conversationId = entry.conversationId
       const shown = this.#entries.get(activity.conversationId)
       if (shown?.threadId !== entry.threadId) return
-      // A device's two routes can both carry what its agent did, the direct route's tail arriving after the gateway's
-      // newer word: what it did before never shows after what it did since. A cloud Thread's stream is one gap-free log on
-      // one route, which a machine replaced, its clock behind the last one's, goes on writing: it shows as it comes.
+      // A device's conversation comes on two routes, and the direct route's tail can arrive after the gateway already
+      // brought a newer activity. An activity has no revision, so it's ordered by when it happened on the device: one
+      // older than the last shown isn't shown. A cloud Thread's conversation comes on one route, as one log. A new
+      // machine whose clock is behind the old one's can take it over, so its activity is shown as it comes.
       if (shown.runtime) {
         if (activity.updatedAt < (this.#activityAt.get(shown) ?? -Infinity)) return
         this.#activityAt.set(shown, activity.updatedAt)

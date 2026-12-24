@@ -400,6 +400,19 @@ relays them, then put `n` on every update and on the head and reread notices.
 The direct listener numbers its stream `DIRECT_SEQ_BASE` (2^52) plus `n`, far
 above any gateway number, which counts from the clock.
 
+What a device's agent does on its screen (a control activity) has no
+revision, so it's ordered by when it happened, by the device's clock. The
+direct route's tail can arrive after the gateway brought a newer activity: an
+activity older than the last one shown isn't shown, so the preview never steps
+back. This holds only for a device's conversations, the ones two routes carry.
+A cloud Thread's conversation comes as one log on one route, and the machine
+that writes it can be replaced by one whose clock is behind, so its activity
+shows as it comes. A known limit: if a device's own clock steps back (an NTP
+correction), its activity stays hidden until its clock passes the last time
+shown, for as long as this host follows the conversation. Ordering by the
+owner's update number, which never steps back, instead of its clock removes
+that.
+
 A follower keeps its place by `n` on both routes (`StreamCursor`). On
 whichever route it moves to, it subscribes after the last update it heard,
 and an update it heard on both reaches its windows once. The owner keeps a
