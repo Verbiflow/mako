@@ -4429,6 +4429,7 @@ const inputs = {
     ]),
   "mako:mcp-list-sign-in": () => z.tuple([z.string(), z.string().optional()]),
   "mako:mcp-list-sign-out": () => z.tuple([z.string(), z.string().optional()]),
+  "mako:mcp-retry": () => z.tuple([z.string()]),
   "mako:mcp-secret-provide": () =>
     z.tuple([z.string(), z.string(), z.string(), z.string().optional()]),
   "mako:mcp-sign-in": () => z.tuple([z.string(), z.string()]),
@@ -6831,6 +6832,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:mcp-list-change", "tools"],
   ["mako:mcp-list-sign-in", "tools"],
   ["mako:mcp-list-sign-out", "tools"],
+  ["mako:mcp-retry", "tools"],
   ["mako:mcp-secret-provide", "tools"],
   ["mako:mcp-sign-in", "tools"],
   ["mako:mcp-sign-ins", "tools"],

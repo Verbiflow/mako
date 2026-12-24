@@ -379,7 +379,27 @@ export const MCP: McpRegistrySnapshot = {
       ],
       portable: true,
     },
-
+    {
+      // A stdio server that failed three launches in a row: Settings shows why, and Try again.
+      id: "mock-search-index",
+      name: "search-index",
+      transport: "stdio",
+      command: "uvx",
+      args: ["search-index-mcp"],
+      envNames: ["SEARCH_INDEX_KEY"],
+      headerNames: [],
+      origins: [
+        {
+          provider: "claude",
+          account: "default",
+          scope: "user",
+          provenance: "~/.claude.json",
+        },
+      ],
+      portable: false,
+      availability: "unavailable",
+      waiting: { reason: "it exited before answering", failures: 3, retryAt: Date.now() + 10 * 60_000 },
+    },
   ],
 }
 

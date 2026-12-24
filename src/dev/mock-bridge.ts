@@ -2122,7 +2122,7 @@ export function installMockBridge() {
       },
     ],
     integrations: async () => INTEGRATIONS,
-    discoverMcp: async () => MCP,
+    discoverMcp: async () => ({ ...MCP }),
     ...mockAuthoring(),
     previewMcpSync: async (serverId, target) => ({
       serverId,
@@ -4035,6 +4035,9 @@ export function installMockBridge() {
     // The person's browser signs them in at once on the mock desk; only the server's name is kept.
     signInMcpServer: async () => ({ signedIn: true }),
     signOutMcpServer: async () => {},
+    retryMcpServer: async (server: string) => {
+      MCP.servers = MCP.servers.map((each) => each.name === server ? { ...each, waiting: undefined, availability: "available" } : each)
+    },
     decideConfigProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string, approve: boolean) => {
       const decided = mockConfigProposals().decide(of, proposal, approve)
       const ask = decided && mockConfigProposals().askOf(proposal)

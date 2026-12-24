@@ -140,6 +140,8 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
     await presentMachine(machine).open(plugins)
   })
   methods.handle("mako:mcp-discover", () => workspace().then(mcp.discover))
+  // The person's Try again on a server that waits after failed starts: the next launch starts it.
+  methods.handle("mako:mcp-retry", (server: string) => tools.mcpFailures.forgetNamed(server))
   /** Someone is writing a new conversation's first message in `cwd`; listing its MCP servers now lets the launch find them cached. */
   methods.handle("mako:launch-prewarm", (cwd: string) => {
     if (isAbsolute(cwd)) void mcp.discover(cwd).catch(() => undefined)

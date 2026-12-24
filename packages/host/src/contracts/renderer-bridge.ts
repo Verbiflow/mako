@@ -876,6 +876,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** The person's Sign in to a server on Mako's list that signs in with OAuth: opens their default browser, answers once it's finished. */
     signInMcpServer: (server: string, thread?: string) => invokeTrustedHost<{ signedIn: boolean; why?: string }>("mako:mcp-list-sign-in", server, thread),
     signOutMcpServer: (server: string, thread?: string) => invokeTrustedHost<void>("mako:mcp-list-sign-out", server, thread),
+    /** Try again on a stdio server that waits after failed starts (`McpServerRecord.waiting`): the next launch starts it. */
+    retryMcpServer: (server: string) => invokeTrustedHost<void>("mako:mcp-retry", server),
     projectVariablesRemove: (folder: string, remove: ProjectVariableRemove, target?: ProjectVariableTarget) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-remove", folder, remove, ...(target ? [target] : [])),
     projectVariablesHere: (folder: string, on: boolean, target?: ProjectVariableTarget) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-here", folder, on, ...(target ? [target] : [])),
     /** Settings › Projects & Git › Environment: the project's setup, refresh and cloud snapshot builds. */

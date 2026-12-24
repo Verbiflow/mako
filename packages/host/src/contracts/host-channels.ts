@@ -423,6 +423,7 @@ export const HOST_CHANNELS = [
   "mako:mcp-list-change",
   "mako:mcp-list-sign-in",
   "mako:mcp-list-sign-out",
+  "mako:mcp-retry",
   "mako:mcp-secret-provide",
   "mako:mcp-sign-in",
   "mako:mcp-sign-ins",
