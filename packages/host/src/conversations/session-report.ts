@@ -22,7 +22,7 @@ import type { HostWork } from "../base/event-loop.js"
 import type { Foreground } from "../base/foreground.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { ToolSteps } from "../contracts/tool-steps.js"
-import { encodeRuntimeEvent, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
+import { encodeRuntimeEvent, readEventLine, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
 import { gatewayEventLine, historyChangedNotice, liveLines, writtenFor, type DirectSink } from "../transport/index.js"
 import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -821,10 +821,17 @@ export class SessionReporter {
 
 /**
  * One update of a watched conversation, numbered and kept to be sent again on a new link: its line whole (or the notice
- * in its place), and `formed`, its line in the newest form past 1 it has that fits and its watchers read as it came
- * (`liveLines`, `writtenFor`), the same string as the event's own. A link that says they read less takes it whole.
+ * in its place); in the compact live form where it has one that fits and its watchers read compact; and `formed`, its
+ * line in a newer form (a roster or a history page as what changed) where that's what its watchers all read as it came
+ * (`liveLines`, `writtenFor`). Its lines alone: the event would hold every other form it has (its batch's history page
+ * among them) for as long as the update is kept.
  */
-type KeptUpdate = { n: number; event: RuntimeEvent; text: string; formed?: { line: string; form: LiveForm }; correlationId?: string }
+type KeptUpdate = { n: number; text: string; compact?: string; formed?: { line: string; form: LiveForm }; correlationId?: string }
+
+/** What a kept update counts against `KEPT_BYTES`: each line it keeps. */
+function keptBytes(update: KeptUpdate): number {
+  return update.text.length + (update.compact?.length ?? 0) + (update.formed?.line.length ?? 0)
+}
 
 /** The runtime link a host serves its Sessions on, while it's up: the link itself (one per connection), and what serves on it. */
 export type SessionLink = { link: RuntimeLink; served: Pick<ServedRuntime, "version" | "sessions" | "live" | "ephemeral"> }
@@ -1674,11 +1681,12 @@ export class SessionPublisher {
       if (!kept || !this.#watching.conversations.has(conversation)) continue
       const missed = kept.updates.filter((update) => update.n > last)
       kept.updates = missed
-      kept.bytes = missed.reduce((sum, update) => sum + update.text.length, 0)
+      kept.bytes = missed.reduce((sum, update) => sum + keptBytes(update), 0)
       if (!missed.length) continue
       if (kept.given !== undefined && kept.given > last) {
         // More went by than was kept: its watchers read the conversation again rather than miss part of it.
-        const notice = historyChangedNotice(missed.at(-1)!.event)
+        const head = readEventLine(missed.at(-1)!.text)
+        const notice = head?.type === "live-batch" ? historyChangedNotice({ type: head.type, conversation: head.conversation, payload: head.payload }) : null
         const line = notice && gatewayEventLine("event", notice)
         if (line && line.fit !== "too-large") current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
         this.#notices += 1
@@ -1716,7 +1724,9 @@ export class SessionPublisher {
    */
   #send(current: SessionLink, conversation: string, update: KeptUpdate): void {
     const reads = linkLiveForm(this.#formOf(conversation), current.served.version)
-    const formed = update.formed && readsLiveForm(reads, update.formed.form) ? update.formed : undefined
+    const formed = update.formed && readsLiveForm(reads, update.formed.form) ? update.formed
+      : update.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM) ? { line: update.compact, form: COMPACT_LIVE_FORM }
+      : undefined
     current.served.live(conversation, Payload.encoded(formed?.line ?? update.text), { n: update.n, ...(update.correlationId && { correlationId: update.correlationId }), ...(formed && { form: formed.form }) })
   }
 
@@ -1739,13 +1749,15 @@ export class SessionPublisher {
     const n = ++this.#n
     const correlationId = event.trace
     // Direct watchers, like the gateway's, get it in every form it has: the newest they all read goes (`writtenFor`). The
-    // gateway's alone get it in the forms up to the one it says they read, which a later link that says less still takes.
+    // gateway's alone get it in the forms up to the one it says they read; its compact line is kept beside a newer one,
+    // which a later link that says they read less takes instead of the whole line.
     const direct = this.#direct?.watches(conversation) === true
     const reads = this.#formOf(conversation)
     const lines = liveLines(event, direct ? LIVE_FORM : reads)
     if (direct) this.#direct!.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...lines })
     const { line: formedLine, form } = writtenFor(line.text, lines, reads)
-    const update: KeptUpdate = { n, event, text: line.text, ...(form !== undefined && { formed: { line: formedLine, form } }), ...(correlationId && { correlationId }) }
+    const update: KeptUpdate = { n, text: line.text, ...(lines.compact !== undefined && { compact: lines.compact }),
+      ...(form !== undefined && form > COMPACT_LIVE_FORM && { formed: { line: formedLine, form } }), ...(correlationId && { correlationId }) }
     // Kept only for the gateway, which says on a new link what it got to (`watch`'s `after`).
     if (!this.#watching?.conversations.has(conversation)) return
     this.#keep(conversation, update)
@@ -1760,12 +1772,11 @@ export class SessionPublisher {
   #keep(conversation: string, update: KeptUpdate): void {
     let kept = this.#kept.get(conversation)
     if (!kept) this.#kept.set(conversation, (kept = { updates: [], bytes: 0 }))
-    const bytes = (each: KeptUpdate) => each.text.length + (each.formed?.line.length ?? 0)
     kept.updates.push(update)
-    kept.bytes += bytes(update)
+    kept.bytes += keptBytes(update)
     while (kept.updates.length > KEPT_UPDATES || (kept.bytes > KEPT_BYTES && kept.updates.length > 1)) {
       const given = kept.updates.shift()!
-      kept.bytes -= bytes(given)
+      kept.bytes -= keptBytes(given)
       kept.given = given.n
     }
   }

@@ -204,7 +204,10 @@ export type LiveLines = { compact?: string; rostered?: string; patched?: string 
 /**
  * `sent`'s lines in the forms past 1 it has, up to `reads`, as another device reads them, each where it fits in
  * `maxBytes` (the gateway's limit, which a direct route keeps to as well). Each watcher is sent the newest one every
- * watcher of its conversation reads (`writtenFor`), on either route; a form above `reads` isn't written.
+ * watcher of its conversation reads (`writtenFor`), on either route; a form above `reads` isn't written. A page too
+ * large to go whole is patched with the newest turn's entries in full, which a turn with a long output can take past
+ * the size: its watchers then get the next form they read, down to the whole line, which says to read the conversation
+ * again where it can't carry the batch.
  */
 export function liveLines(sent: RuntimeEvent, reads: LiveForm = LIVE_FORM, maxBytes = MAX_EVENT_BYTES): LiveLines {
   const compact = readsLiveForm(reads, COMPACT_LIVE_FORM) ? gatewayCompactLine(sent, maxBytes) : undefined

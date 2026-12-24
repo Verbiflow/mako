@@ -64,9 +64,11 @@ export interface RuntimeEvent extends RuntimeEventRouting {
  * when it has none the reader reads, where the notice that its conversation changed goes instead (`historyChangedNotice`).
  */
 export function payloadFor(event: RuntimeEvent, reads: LiveForm): string | undefined {
-  if (event.patched !== undefined && reads >= BASE_PATCH_LIVE_FORM) return event.patched
-  if (event.rostered !== undefined && reads >= ROSTER_LIVE_FORM) return event.rostered
-  if (event.compact !== undefined && reads >= COMPACT_LIVE_FORM) return event.compact
+  // The reader's form first: a form is written when it's first read (`encodeRuntimeEvent`), and one it doesn't read
+  // would be written, and kept on the event, for nothing.
+  if (reads >= BASE_PATCH_LIVE_FORM && event.patched !== undefined) return event.patched
+  if (reads >= ROSTER_LIVE_FORM && event.rostered !== undefined) return event.rostered
+  if (reads >= COMPACT_LIVE_FORM && event.compact !== undefined) return event.compact
   return readsLiveForm(reads, event.form) ? event.payload : undefined
 }
 

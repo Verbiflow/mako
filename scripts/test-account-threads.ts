@@ -22,6 +22,8 @@ import type { Waiting } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { z } from "zod"
+import { setFlagsFromString } from "node:v8"
+import { runInNewContext } from "node:vm"
 import { mkdirSync, mkdtempSync, realpathSync, statSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { journalOpened } from "@mako/host/conversations/journal-reclaim"
@@ -1457,12 +1459,36 @@ test("a watched conversation's batch too large for the gateway goes as the notic
   assert.ok(live[0]!.includes("a line"), "one that fits goes whole")
 })
 
+test("a watched conversation's kept update holds its lines alone, not a page patch only a direct watcher reads", async () => {
+  const collect: () => void = (setFlagsFromString("--expose-gc"), runInNewContext("gc"))
+  const publisher = new SessionPublisher({ rows: () => [row(1)], now: () => NOW, schedule: () => {} })
+  const link = { link: await newLink(), served: { version: 6, sessions: () => true, ephemeral: () => false, live: () => true } }
+  publisher.report(link)
+  publisher.watch(link.link, ["c-1"])
+  // Published, then let go of by its caller, as the host's conversations do: only what the publisher kept holds it.
+  const published = () => {
+    const patched = { id: "c-1", revision: 8, epoch: "e-1", updates: [], basePatch: { from: 40, entries: [{ type: "text", id: "answer-41", text: "x".repeat(64 * 1024) }] } }
+    // SAFETY: a batch as a live driver sends one, with the page patch a reader of form 4 is sent in its notice's place.
+    const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: "c-1", revision: 8, epoch: "e-1", updates: [], historyChanged: true }, patched } as never)
+    publisher.event("event", event)
+    assert.ok(Object.getOwnPropertyDescriptor(event, "patched")?.get, "its gateway line didn't write the patch, which no gateway watcher reads (`payloadFor`)")
+    return new WeakRef(patched)
+  }
+  const patch = published()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  collect()
+  assert.equal(patch.deref(), undefined, "kept to be sent again on a new link, it doesn't keep the patch")
+})
+
+/** What a watched conversation's line a gateway was sent says of its batch: its revision, and whether to read it again. */
+const SentBatchSchema = z.object({ batch: z.object({ revision: z.number(), historyChanged: z.boolean().optional() }).loose() })
+
 test("a watched conversation's updates go out on a link as soon as it's served; what the gateway didn't relay goes again on the next, from what it says it got, once; past what's kept, its watchers read it again", async () => {
   type Sent = { revision: number; n?: number; historyChanged?: boolean }
   const live: Sent[] = []
   const served = { version: 9, sessions: () => true, ephemeral: () => false, live: (_conversation: string, event: Payload, numbered?: { n: number }) => {
     const parts = splitRuntimeEventLine(event.text)
-    const { batch } = z.object({ batch: z.object({ revision: z.number(), historyChanged: z.boolean().optional() }).loose() }).parse(JSON.parse(parts?.payload ?? "{}"))
+    const { batch } = SentBatchSchema.parse(JSON.parse(parts?.payload ?? "{}"))
     live.push({ revision: batch.revision, ...(numbered && { n: numbered.n }), ...(batch.historyChanged && { historyChanged: true }) })
     return true
   } }
@@ -1506,6 +1532,39 @@ test("a watched conversation's updates go out on a link as soon as it's served; 
   publisher.event("event", batch(2_000))
   publisher.watch(third.link, ["c-1"], { "c-1": 1 })
   assert.equal(live.length, 6)
+})
+
+test("what's kept after a resend counts each line kept, its compact one too, so a conversation keeps no more than its bound", async () => {
+  const live: Array<{ revision: number; historyChanged?: boolean }> = []
+  const served = { version: 9, sessions: () => true, ephemeral: () => false, live: (_conversation: string, event: Payload) => {
+    const { batch } = SentBatchSchema.parse(JSON.parse(splitRuntimeEventLine(event.text)?.payload ?? "{}"))
+    live.push({ revision: batch.revision, ...(batch.historyChanged && { historyChanged: true }) })
+    return true
+  } }
+  const publisher = new SessionPublisher({ rows: () => [row(1)], now: () => NOW, schedule: () => {} })
+  // Each kept whole and compact, about 100 KB a line: two fit in what a conversation keeps (512 KB), three don't.
+  const text = "x".repeat(100 * 1024)
+  // SAFETY: a batch as a live driver sends one, with its compact form, filled only as far as the publisher reads it.
+  const batch = (revision: number) => encodeRuntimeEvent({ type: "live-batch", batch: { id: "c-1", revision, epoch: "e-1", updates: [{ kind: "text", text }] },
+    compact: { id: "c-1", revision, epoch: "e-1", updates: [{ kind: "text", text }] } } as never)
+  const first = { link: await newLink(), served }
+  publisher.linked(first)
+  publisher.watch(first.link, ["c-1"])
+  publisher.report(undefined)
+  publisher.event("event", batch(1))
+  publisher.event("event", batch(2))
+  // A new link: the gateway relayed neither, and both go again.
+  const second = { link: await newLink(), served }
+  publisher.linked(second)
+  publisher.watch(second.link, ["c-1"], { "c-1": 0 })
+  assert.deepEqual(live.map((each) => each.revision), [1, 2])
+  // Down again, a third: over the bound with both lines of each counted, so the first is given up.
+  publisher.report(undefined)
+  publisher.event("event", batch(3))
+  const third = { link: await newLink(), served }
+  publisher.linked(third)
+  publisher.watch(third.link, ["c-1"], { "c-1": 0 })
+  assert.deepEqual(live.slice(2), [{ revision: 3, historyChanged: true }], "the first was given up: its watchers read it again")
 })
 
 test("a report says when it went, and each row whose list-shown fields changed says when they did; an older link hears neither", async () => {
