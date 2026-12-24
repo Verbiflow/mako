@@ -29,12 +29,19 @@ stream the host ends itself never does: not its own close, and not letting go of
 didn't ask for history is an older script, a follower: it is never waited for, so an older `@mako/client` that never
 answers doesn't hold a quit.
 
-A window that opens a stream while the quit still waits on it hears the request again there. A desk the host let go
-may never have read the request, which can sit in what it didn't read; a desk whose stream dropped may have missed it.
-Either reconnects, hears it, saves and answers. Without this the quit waited out its 15 s and failed. Nothing waits
-for the reconnect: a window that never comes back fails the quit at the deadline, as before. A browser page that loads
-while the quit waits reads the request with `ready`, before the desk's state listens, so the bridge keeps it for each
-listener that attaches until the host settles it or the stream ends (`src/dev/web-bridge.ts`).
+A window the quit waits on hears the request again each time it starts listening while the quit waits: when it opens
+a stream, and when its desk boots. A desk the host let go may never have read the request, which can sit in what it
+didn't read, and a desk whose stream dropped may have missed it; either reconnects and hears it. A desk listens only
+from its boot (it subscribes, then boots), and its stream can be open long before that: an Electron window opens its
+stream as the host answers, before its page has loaded, and keeps it through a reload. So a window still loading when
+the quit asks, or reloaded during the quit, hears it when it boots. Each saves and answers once, however often it
+hears one request (`application.shutdown`). Without this the quit waited out its 15 s and failed. Nothing waits for
+the window: one that never comes back or boots fails the quit at the deadline, as before.
+
+A browser page that reloads is a new client, so the host doesn't ask it; the quit still waits for the page that went,
+which can't answer now, and fails at the deadline. When the desktop closes its own windows and leaves the host running
+(`closeClient` in `electron/client-main.ts`, macOS's Quit included), it asks them itself, and a window loading or
+reloading as it asks still misses that request.
 
 An older desk, Electron or browser, closes a stream it lost before it opens the next, and a reloading page's stream
 ends with the old page, so an older desk that reconnects or reloads during a quit has gone at that gap. It has gone
