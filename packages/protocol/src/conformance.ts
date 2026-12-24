@@ -168,7 +168,7 @@ export function runGatewayConformance(
   )
 
   scenario(
-    "the owner's number of each update (`n`) reaches only a client that said it reads them (`numbered`): on every update, and on the notice a subscription opens with",
+    "the owner's number of each update (`n`) reaches only a client that said it reads them (`numbered`): on every update, on the notice a subscription opens with, and on each update sent again to one that resumes",
     async (gateway) => {
       const runtime = await gateway.connectRuntime()
       runtime.send({ type: "enroll", runtimeId: "rt-live", versions: SUPPORTED_VERSIONS, build: "conformance", threads: [] })
@@ -177,7 +177,7 @@ export function runGatewayConformance(
       const numbered = (await gateway.connectClient(phone, { numbered: true })).subscribe({ stream, after: 0 })
       assert.deepEqual(expect(await runtime.next(), "watch").conversations, ["c-1"])
       const older = (await gateway.connectClient(desktop)).subscribe({ stream, after: 0 })
-      notice(await numbered.next())
+      const opened = notice(await numbered.next())
       notice(await older.next())
       live(runtime, 7)
       const [said, unsaid] = [await numbered.next(), await older.next()]
@@ -187,6 +187,17 @@ export function runGatewayConformance(
       assert.equal(notice(await again.next()).n, 7, "the notice opening a subscription says the owner's number at the head")
       const olderAgain = (await gateway.connectClient(desktop)).subscribe({ stream, after: 0 })
       assert.equal(notice(await olderAgain.next()).n, undefined)
+      // A follower whose link dropped resumes from the last it heard: what it missed is sent again with the owner's
+      // numbers, so its place by them holds on its next route move instead of reading the conversation again.
+      live(runtime, 8)
+      const opener = Math.max(1, opened.head)
+      const resumed = (await gateway.connectClient(phone, { numbered: true })).subscribe({ stream, after: opener })
+      assert.equal(notice(await resumed.next()).n, 8, "it's told the head, at the owner's number there")
+      const replayed = [await resumed.next(), await resumed.next()]
+      assert.deepEqual(replayed.map((frame) => [frame.seq > opener, frame.n]), [[true, 7], [true, 8]], "each update sent again carries its owner's number")
+      const olderResumed = (await gateway.connectClient(desktop)).subscribe({ stream, after: opener })
+      notice(await olderResumed.next())
+      assert.deepEqual([(await olderResumed.next()).n, (await olderResumed.next()).n], [undefined, undefined])
     }
   )
 
