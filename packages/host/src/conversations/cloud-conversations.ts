@@ -3629,7 +3629,7 @@ export class CloudConversations {
       const owner = how.runtime ?? threadId
       const again = this.#sendAgain(threadId, channel, outgoing, how, current, correlationId, gateway)
       const value = heldOnLoss.has(channel)
-        ? await this.#writes.deliver(JSON.stringify([owner, channel, args]), { kind: "answer", owner, conversationId: how.conversationId ?? String(args[0]), requestId: String(args[1]) }, repeat, { waitWhileOff: true })
+        ? await this.#writes.deliver(JSON.stringify([owner, channel, args]), { kind: "answer", owner, conversationId: how.conversationId ?? String(args[0]), requestId: String(args[1]) }, repeat, { waitWhileOff: true, off: () => this.#answerHeldOff(how) })
         : again ? await this.#writes.deliver(JSON.stringify([owner, channel, args[0], ResentIdSchema.parse(args[1])]), { kind: "message", owner, conversationId: String(args[0]), requestId: ResentIdSchema.parse(args[1]) }, repeat, { again })
         : await repeat()
       if (hostCallReplay(channel) === "read") current()
@@ -3645,6 +3645,18 @@ export class CloudConversations {
 
 
 
+
+  /**
+   * An answer waits for its device, refused as off. The account says when a device it calls quiet wakes; one it doesn't
+   * was refused while only relinking (the gateway couldn't keep the call), and no such word will come, so it's found
+   * off as any device the cloud refuses is, and the look for devices found off says when it's back.
+   */
+  #answerHeldOff(how: { entry?: Entry; runtime?: string | undefined }): void {
+    const { entry, runtime } = how
+    const peer = runtime && this.#peers.get(runtime)
+    if (!entry || !runtime || !peer || this.#list.quietSince(runtime.slice(2))) return
+    this.#deviceOff(entry, peer, peer.path)
+  }
 
   /**
    * How a message or steer whose answer was lost goes again once the link is back: to the host process the owner was

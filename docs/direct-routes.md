@@ -350,10 +350,13 @@ answer, a message or a steer); any other is answered as unknown once the
 device is back or the wait ends, and never sent again. It refuses the call,
 unapplied, only once the link has been down as long as the account takes to
 call the device quiet (30 seconds), or at once for a device that said it's
-going (sleeping, quitting, signing out). So nothing on the desktop waits or
-asks the owner whether it's back: found off, a message waits in the
-account, and an answer waits in the desktop's host until the account says
-the device woke (`HeldWrites`, `docs/delivery-queue.md`). Before, the
+going (sleeping, quitting, signing out). So nothing on the desktop waits for
+a relink or asks the owner every half second whether it's back: found off, a
+message waits in the account, and an answer waits in the desktop's host until
+the account says the device woke (`HeldWrites`, `docs/delivery-queue.md`).
+One the gateway refused while it couldn't keep it, the account not calling
+the device quiet, waits for the look for devices found off, as reads of a
+device found off already do. Before, the
 gateway refused at once, and the desktop asked the owner every half second
 for 5 seconds whether it was back; without that, an approval answered just
 as its owner woke was refused, and for the next 15 seconds every message

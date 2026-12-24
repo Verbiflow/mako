@@ -3702,6 +3702,27 @@ for (const found of ["the account said so first", "the gateway refused it first"
     assert.equal(new Set(ids).size, 1, "every try was the same operation")
   })
 
+test("an answer refused as off while the account doesn't call its device quiet is looked for as a device found off, and goes once it's back", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  // The gateway couldn't keep the call while the device was only relinking: refused as off, and the account, which
+  // never saw it away long, will say nothing.
+  const sent = peer.router.route("mako:live-permission", [peer.first.conversation, "approval", { kind: "choice", optionId: "allow" }])
+  let settled = false
+  void sent.finally(() => (settled = true)).catch(() => undefined)
+  await soon("refused as off", () => peer.gatewayCalls.includes("host.live-permission"))
+  for (let turn = 0; turn < 20; turn++) await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(settled, false, "it waits")
+  peer.control.online = true
+  // The look for devices found off finds it back.
+  for (let step = 0; step < 4 && !settled; step++) {
+    t.mock.timers.tick(15_000)
+    for (let turn = 0; turn < 20; turn++) await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  assert.ok((await sent).handled)
+  assert.deepEqual(peer.answers, ["approval"], "taken once")
+})
+
 test("an answer that waited for its device says the device's refusal once it wakes, as one answered there already", async () => {
   const peer = await peerRoutes("lan")
   const sent = peer.router.route("mako:live-permission", [peer.first.conversation, "gone", { kind: "choice", optionId: "allow" }])

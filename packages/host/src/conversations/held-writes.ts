@@ -39,11 +39,12 @@ export type DropWhy = "unlisted" | "moved" | "account"
 /**
  * How a held write goes: a message's way to go again once lost. `waitWhileOff`: refused by the cloud because its device
  * is off, before anything reached it, it waits for the device to wake rather than failing as off. An answer has nowhere
- * else to wait; a message isn't, as the account keeps it for its device by its id.
+ * else to wait; a message isn't, as the account keeps it for its device by its id. `off`: told each time it waits so.
  */
 export type HeldHow<T> = {
   again?: SendAgain<T>
   waitWhileOff?: true
+  off?: () => void
 }
 
 type Held<T> = {
@@ -52,6 +53,7 @@ type Held<T> = {
   again?: SendAgain<T>
   /** Refused as off before anything reached its device, it waits for the device to wake (`HeldHow`). */
   waitWhileOff?: true
+  off?: () => void
   /** The loss that may have reached the owner, once one did: from then on it's said as perhaps taken. */
   lost?: RuntimeDisconnectedError
   /** Shown in every window: an answer from its first try, a message once it's held. */
@@ -136,9 +138,9 @@ export class HeldWrites<T> {
       return joined.delivered.catch(() => this.#join(key, of, send, how, stopped.lost ?? lost))
     }
     if (joined) return joined.delivered
-    const { again, waitWhileOff } = how
+    const { again, waitWhileOff, off } = how
     const carried = again && lost
-    const held: Held<T> = { of, ...again && { again }, ...waitWhileOff && { waitWhileOff }, ...carried && { lost: carried }, listed: !again || !!carried }
+    const held: Held<T> = { of, ...again && { again }, ...waitWhileOff && { waitWhileOff, ...off && { off } }, ...carried && { lost: carried }, listed: !again || !!carried }
     const delivered = this.#settle(key, held, send)
     this.#held.set(key, { held, delivered })
     if (held.listed) this.#changed(this.held())
@@ -191,6 +193,7 @@ export class HeldWrites<T> {
         held.listed = true
         held.waiting = true
         this.#changed(this.held())
+        if (off) held.off?.()
         this.#tried(held)
         if (!(await back)) throw held.stopped ? this.#stopped(held, held.stopped) : held.lost ?? error
         // Taken back as it was woken: it doesn't go.

@@ -199,11 +199,14 @@ after it settles); the owner's own receipt answers one after that. Nothing is ti
 id-settled call makes (`sendWithRepeats`). The owner's answer settles it: taken, or refused when the approval ended or
 was answered differently. An approval answered elsewhere or gone ends this way too, at the owner's next sign of being
 back. The same answer given again while one is held (another window, a reload) joins it. An answer to a device that's
-off (asleep, or its app quit) waits the same way until the account says it woke (`device-quiet` with no `since`) or a
-check finds it: an answer has no copy to go to, unlike a message, which waits in the account (`waitWhileOff`). The
-gateway refuses a call to a device only once its link has been down as long as the account takes to call it quiet, or
-once it said it's going, and keeps it for the device's next link before that (`docs/direct-routes.md`). Before, the
-answer failed as "is off", and the person answered again once the device woke.
+off (asleep, or its app quit) waits the same way until the account says it woke (`device-quiet` with no `since`) or
+its own events come: an answer has no copy to go to, unlike a message, which waits in the account (`waitWhileOff`).
+The gateway refuses a call to a device only once its link has been down as long as the account takes to call it
+quiet, or once it said it's going, and keeps it for the device's next link before that (`docs/direct-routes.md`). One
+refused while the account doesn't call its device quiet (the gateway couldn't keep it as the device relinked: too
+large, or past what it keeps) gets no such word, so the device is found off as any the cloud refuses is, and the look
+for devices found off (every 15 seconds, while a window has one of its conversations open) says when it's back.
+Before, the answer failed as "is off", and the person answered again once the device woke.
 
 The host tells its windows which answers it's sending, and how each ended (`held-writes`, `contracts/held-writes.ts`;
 a window reads the list with `mako:held-writes` as it starts and after a reconnect). Every window's card says
