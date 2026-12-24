@@ -194,20 +194,43 @@ try {
   assert.notEqual(held.watcher, broken, "a failed watch is made again")
   await toldOf(failing, () => appendFile(rollout(failed), message("Written after the watch failed.")), "a write after the watch failed")
 
-  // A watch that can't be made on a file that's there (out of file handles, inotify's watches used up) is made at the
-  // active look once it can be.
+  // A watch that can't be made on a file that's there (out of file handles, inotify's watches used up) is tried again at
+  // each active look. Until it's made, a look tells the run only when the file moved since the last look, and the
+  // refusal is logged once, not at every look: a run of a file nobody writes isn't read for nothing every 15 s.
   const realWatch = fs.watch
-  fs.watch = (path, ...rest) => {
-    if (path !== rollout(refused)) return realWatch(path, ...rest)
-    fs.watch = realWatch
+  const realWarn = console.warn
+  const warned = []
+  let starved
+  try {
+    fs.watch = (path, ...rest) => {
+      if (path === rollout(refused)) throw Object.assign(new Error("EMFILE: too many open files, watch"), { code: "EMFILE" })
+      return realWatch(path, ...rest)
+    }
     syncBuiltinESMExports()
-    throw Object.assign(new Error("EMFILE: too many open files, watch"), { code: "EMFILE" })
+    console.warn = (...line) => warned.push(line)
+    starved = watchRun(refused)
+    assert.equal(catalog["writeFiles"].get(rollout(refused)).watcher, null, "a watch that couldn't be made is none")
+    await delay(150)
+    const before = starved.told.length
+    for (let look = 0; look < 5; look++) {
+      await catalog.reconcileActive()
+      await delay(150)
+    }
+    const idle = starved.told.length - before
+    assert.equal(idle, 0, "five looks at an unwatched file nobody wrote tell its run nothing")
+    const refusals = warned.filter((line) => line.includes(rollout(refused)))
+    assert.equal(refusals.length, 1, "a refused watch is logged once, not at each look")
+    measured.push(`an unwatched file nobody wrote: ${idle} tells in 5 looks, the refusal logged ${refusals.length} time`)
+    await toldOf(starved, async () => {
+      await appendFile(rollout(refused), message("Written while it couldn't be watched."))
+      await catalog.reconcileActive()
+    }, "a write to an unwatched file, at the next look")
+  } finally {
+    fs.watch = realWatch
+    console.warn = realWarn
+    syncBuiltinESMExports()
   }
-  syncBuiltinESMExports()
-  const starved = watchRun(refused)
-  assert.equal(fs.watch, realWatch, "the watch was refused once")
-  assert.equal(catalog["writeFiles"].get(rollout(refused)).watcher, null, "a watch that couldn't be made is none")
-  await catalog.reconcileActive()
+  await toldOf(starved, () => catalog.reconcileActive(), "the look that makes the watch")
   assert.ok(catalog["writeFiles"].get(rollout(refused)).watcher, "the active look makes it")
   await toldOf(starved, () => appendFile(rollout(refused), message("Written once it could be watched.")), "a write once the file could be watched")
 

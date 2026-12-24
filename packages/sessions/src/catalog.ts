@@ -91,7 +91,7 @@ import type { RecordRemote } from "@mako/protocol/records"
 import { readOriginal, type EntryOriginal } from "./record-original.js"
 import { carriedFolders, carriedRoot, isCarriedRoot } from "./record-carried.js"
 import { STREAMS_ROOT, streamOwner, streamsOf, streamsRoot } from "./record-streams.js"
-import { fileIdentity, type FileIdentity } from "./file-identity.js"
+import { fileIdentity, sameContents, type FileIdentity } from "./file-identity.js"
 import { FolderWatches, type HeardChange, type RootWatch, type RootWatches } from "./root-watch.js"
 
 /** How often the originals look for what was captured since, in any process: a Session at work goes this soon after. */
@@ -140,6 +140,8 @@ interface WriteWatch {
 interface WatchedFile {
   watcher: FSWatcher | null
   file: FileIdentity | null
+  /** The file as last looked at while no watch of it could be made: a look tells only when it moved (`checkWatched`). */
+  seen: FileIdentity | null
   sessions: Set<string>
 }
 
@@ -1881,7 +1883,7 @@ export class SessionCatalog {
       watch = { listeners: new Set(), files, told: -Infinity, later: null }
       this.writeWatches.set(path, watch)
       for (const file of files) {
-        const held = this.writeFiles.get(file) ?? { watcher: null, file: null, sessions: new Set<string>() }
+        const held = this.writeFiles.get(file) ?? { watcher: null, file: null, seen: null, sessions: new Set<string>() }
         held.sessions.add(path)
         this.writeFiles.set(file, held)
         if (!held.watcher) this.rewatchFile(file)
@@ -1916,8 +1918,10 @@ export class SessionCatalog {
   private rewatchFile(file: string): void {
     const held = this.writeFiles.get(file)
     if (!held) return
+    const refused = held.seen !== null
     held.watcher?.close()
     held.watcher = null
+    held.seen = null
     held.file = fileIdentity(file)
     if (this.stopped || !held.file) return
     try {
@@ -1935,25 +1939,36 @@ export class SessionCatalog {
         if (this.writeFiles.get(file) !== held || held.watcher !== watcher) return
         const now = fileIdentity(file)
         if (now?.id !== watched.id) this.rewatchFile(file)
-        if (now?.id !== watched.id || now.bytes !== watched.bytes || now.written !== watched.written) this.fileWritten(file)
+        if (!now || !sameContents(now, watched)) this.fileWritten(file)
       }
       setImmediate(() => setImmediate(check))
-    } catch {
+    } catch (error) {
       // Not watched: gone between the look and the watch, or no watch to be had (out of file handles, inotify's watches
       // used up, no permission). A watch of no file, so the root's next rename for it or the active look tries again.
+      const code = (error as NodeJS.ErrnoException).code
+      held.seen = code === "ENOENT" ? null : held.file
       held.file = null
+      // Once a refusal, not at each look that tries again: its run is told only at those looks until a watch is made.
+      if (held.seen && !refused) {
+        const why = code ?? String(error)
+        console.warn("A session's file could not be watched; its run is told at the 15 s look until it can be", file, why)
+      }
     }
   }
 
   /**
-   * A watched file that isn't the file its watch is of (it appeared, went or was replaced), or one whose watch couldn't
-   * be made, is watched again, and told.
+   * A watched file that isn't the file its watch is of (it appeared, went or was replaced) is watched again, and told.
+   * One whose watch couldn't be made is tried again, and told when the watch is made or when it moved since it was last
+   * looked at: a file nobody writes isn't read for its run at every look.
    */
   private checkWatched(file: string): void {
     const held = this.writeFiles.get(file)
-    if (!held || held.file?.id === fileIdentity(file)?.id) return
+    if (!held) return
+    const now = fileIdentity(file)
+    if (held.file?.id === now?.id) return
+    const seen = held.seen
     this.rewatchFile(file)
-    this.fileWritten(file)
+    if (held.watcher || !seen || !now || !sameContents(seen, now)) this.fileWritten(file)
   }
 
   /** One of a watched session's files changed: each session kept there is told (`tellWritten`). */
