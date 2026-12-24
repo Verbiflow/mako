@@ -356,14 +356,16 @@ export async function endDevice({ list, end, task, deviceArgs }: { list: () => P
 }
 
 /**
- * Processes on the remote computer that name device `task` (its folder, runner or log, all named after it) in their
- * command line or program path: what its host started that outlived it. Its task's name, not its run's, which the run's
- * tunnels and its other device name too. Win32_Process doesn't give a process's working folder, so one that only works
- * in the folder, naming it nowhere, isn't seen.
+ * Processes that name folder `mark` (its path, or a remote device's folder by its name, its task's) in their command
+ * line or program path, in any case: what its host started that outlived it. Only the folder itself, or a path in it:
+ * `mark` followed by a separator, a quote, a space or nothing. Not the device's runner and log, named `<task>.cmd` and
+ * `<task>.log` beside the checkout, which its task's console and the runner's cmd.exe name for as long as it runs. Its
+ * task's name, not its run's, which the run's tunnels and its other device name too. Win32_Process doesn't give a
+ * process's working folder, so one that only works in the folder, naming it nowhere, isn't seen.
  */
-export function lingering(processes: RemoteProcess[], task: string): RemoteProcess[] {
-  const name = task.toLowerCase()
-  return processes.filter((process) => process.line.toLowerCase().includes(name) || process.path.toLowerCase().includes(name))
+export function lingering(processes: RemoteProcess[], mark: string): RemoteProcess[] {
+  const named = new RegExp(`${mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:[\\\\/"'\\s]|$)`, "i")
+  return processes.filter((process) => named.test(process.line) || named.test(process.path))
 }
 
 /**
