@@ -316,9 +316,12 @@ export class CloudLink {
     this.#probe(open, answerMs, silentMs)
   }
 
-  /** Its open connection's round trip as its answers have shown it, if it has one. */
+  /**
+   * Its open connection's round trip as it stands for the path now (`AnswerTime.current`): none while a wake or a
+   * reconnect waits for an answer that measures the path afresh.
+   */
   roundTrip(): number | undefined {
-    return this.#open?.opened ? this.#open.answer.roundTrip() : undefined
+    return this.#open?.opened ? this.#open.answer.current() : undefined
   }
 
   /** A wake and any watched sends share one ping and the original deadline. */

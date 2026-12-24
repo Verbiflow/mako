@@ -900,9 +900,11 @@ looked up afresh after a network change waits on the resolver, and the gateway d
 three round trips (TCP, TLS and the upgrade). Measured through a proxy delaying each way, a dial took 223 ms at a 50 ms
 round trip, 4.5 s at 1.5 s and 9.0 s at 3 s. The round trip is the longest standing for the path now: what the session's
 other connections to the same gateway show, unless a wake restarted one and its answer hasn't come, or it was measured
-two heartbeats ago; and on the desktop, what its request for the connection's token took, which reached the same cloud
-just before the dial, or what the account's links to it show. With nothing measured (the web client, whose token can
-come from elsewhere), it's 10 seconds each. Past that, it's dropped and its socket closed. It's looked at with each
+two heartbeats ago; and on the desktop, what its request for the connection's token took (the enrolment's, at sign-in),
+which reached the same cloud just before the dial, and what the account's links to it show, each unless a wake or
+network change came since, as it measured the path before. With nothing measured (the web client, whose token can
+come from elsewhere), it's 10 seconds each. Past that, it's dropped and its socket closed. A call made on it is
+answered as never sent, since a call is written only to an open socket, so its caller can repeat it. It's looked at with each
 probe and wake, and with the quiet check every 5 seconds from its dial, so an idle conversation's reads don't wait on a
 socket that will never open.
 A frame counts only if it arrived after the probe began, even when the timestamps match. The idle heartbeat leaves
