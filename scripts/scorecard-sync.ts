@@ -1065,9 +1065,9 @@ async function driver(): Promise<void> {
     // another's device; this one finds its port taken and says so in its log.
     const localPort = await freePort()
     const devicePort = 47_000 + Math.floor(Math.random() * 900)
-    // Its link's port there is drawn there, from below the ports Windows keeps for itself (Hyper-V's and WSL's ranges
-    // sit among the ephemeral ports this computer's link listens on); another is drawn should one be taken. Up before
-    // the runner is written, so the run is alive to a sweep for as long as its runner and task are.
+    // Its link's port there is one of its own, not the ephemeral one its link listens on here: Windows reserves ranges
+    // among those for Hyper-V and WSL. It's drawn below them, and drawn again should it be taken there. The tunnel is up
+    // before the runner is written, so the run is alive to a sweep for as long as its runner and task are.
     let tunnelEnded: Promise<number | null> | undefined
     for (let attempt = 1; !tunnelEnded; attempt++) {
       const linkPort = 48_000 + Math.floor(Math.random() * 900)
