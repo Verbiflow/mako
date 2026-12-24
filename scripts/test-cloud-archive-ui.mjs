@@ -130,7 +130,8 @@ async function checkWindow() {
   })
   const rowOf = (text) => `[...document.querySelectorAll('[data-thread-row]')].find(row => row.innerText.includes(${JSON.stringify(text)}))`
   const row = rowOf(title)
-  const toast = `document.querySelector('[data-sonner-toast]')`
+  // A toast whose button was pressed lingers a moment as it leaves (`data-removed`): only the one still standing counts.
+  const toast = `document.querySelector('[data-sonner-toast]:not([data-removed="true"])')`
   /** The host's side of an archive, played through the window's own bridge: its steps, then the cloud's outcome. */
   const playHost = (script) => evaluate(`(() => {
     const emit = globalThis.makoMockHost.emit
@@ -143,13 +144,15 @@ async function checkWindow() {
     return true
   })()`)
   const openMenu = async (text) => {
-    await evaluate(`(() => { ${rowOf(text)}.setAttribute('data-shot-row', ''); return true })()`)
     // Hovered first: a row at work shows its Stop beside the menu only then, which moves the menu's button.
-    const at = await evaluate(`(() => { const box = document.querySelector('[data-shot-row]').getBoundingClientRect(); return { x: box.left + 40, y: box.top + box.height / 2 } })()`)
+    const at = await evaluate(`(() => { const box = ${rowOf(text)}.getBoundingClientRect(); return { x: box.left + 40, y: box.top + box.height / 2 } })()`)
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...at })
     await settle()
-    await click(`[data-shot-row] [aria-label^="Actions for"]`)
+    // The row renders again as it's hovered, which drops a mark set on it before: its button is found by its own label.
+    await click(`[aria-label=${JSON.stringify(`Actions for ${text}`)}]`)
     await until(`Boolean(document.querySelector('[data-thread-action="archive"]'))`, "the row's menu")
+    // Marked once its menu is open, for the screenshots around both.
+    await evaluate(`(() => { ${rowOf(text)}.setAttribute('data-shot-row', ''); return true })()`)
   }
   const closeMenu = async () => {
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
@@ -250,10 +253,15 @@ async function checkWindow() {
   assert.ok(Boolean(await evaluate(`Boolean(${row})`)), "nothing changed: the row stays")
   await away()
   await both("refused-anyway", ["[data-sonner-toast]", "[data-thread-row]"])
-  await click(`[data-sonner-toast] [data-action]`)
+  const standing = '[data-sonner-toast]:not([data-removed="true"])'
+  await click(`${standing} [data-action]`)
   await until(`globalThis.cloudArchive.asked.length === 2`, "tried again")
-  await until(`${toast}?.innerText.includes("The thread wasn't archived")`, "refused again")
-  await click(`[data-sonner-toast] [data-cancel]`)
+  // Its steps and outcome in a toast of their own: the one pressed is going, and would take a toast reusing its ID.
+  await until(`${toast}?.innerText.includes("The thread wasn't archived")`, "refused again, said again")
+  // Pressed once it has come in: a toast still sliding in isn't where it's measured.
+  await settle()
+  await click(`${standing} [data-cancel]`)
+  await until(`${toast}?.innerText.includes("Thread archived")`, "the anyway archive's outcome, said")
   await until(`!${row}`, "archived anyway")
   const asked = await evaluate(`globalThis.cloudArchive.asked.map(command => [command.archived, command.anyway === true])`)
   assert.deepEqual(asked, [[true, false], [true, false], [true, true]], "tried again as before, then anyway, each under its own ID")
