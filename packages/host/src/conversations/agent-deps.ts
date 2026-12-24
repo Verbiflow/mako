@@ -79,7 +79,7 @@ export interface AgentsDeps {
   /** `thread_history`'s tools, for `agents_read`'s `search` of one Fin; absent until the host builds them. */
   history?: () => ThreadHistoryTools | undefined
   store(): ThreadStore | undefined
-  catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activity" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef" | "followWrites">>
+  catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activity" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef" | "watchWrites">>
   jobs: HostJobs
   live: Live
   /** This Thread continues on that harness (`continueOn`): a Fin's move and its relaunch both. */

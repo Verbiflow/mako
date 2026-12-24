@@ -85,7 +85,7 @@ export const PROCESS_READS: ProcessReads = {
 
 interface AgentRunsDeps {
   store(): ThreadStore | undefined
-  catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activity" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef" | "needActivityWhile" | "followWrites">>
+  catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activity" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef" | "needActivityWhile" | "watchWrites">>
   jobs: HostJobs
   /** Whether `harness` has a CLI a conversation's shell can run, so a Session of it can be one started there. */
   runs(harness: string): boolean
@@ -119,7 +119,7 @@ interface Followed {
   gone?: { at: number; written: number }
   /** This host saw its process run: one gone before that ended while no host watched. */
   seenAlive?: true
-  /** Its Session, followed in the catalog while the run goes on (`followSession`). */
+  /** Its Session, watched for writes in the catalog while the run goes on (`watchSession`). */
   writes?: { path: string; stop(): void }
 }
 
@@ -304,7 +304,7 @@ export class AgentRuns {
     const followed = this.followed.get(edge.child) ?? this.follow(edge)
     this.byPath.set(ref.path, edge.child)
     followed.reading = { ...followed.reading, session: sessionOf(ref.path, ref), ...activityOf(this.deps.catalog.activity()[ref.path]) }
-    this.followSession(followed)
+    this.watchSession(followed)
     this.deps.catalog.announce(ref.path)
     if (input.process) {
       followed.checked = true
@@ -566,6 +566,7 @@ export class AgentRuns {
       else if (JSON.stringify(followed.edge) !== JSON.stringify(edge)) {
         followed.edge = edge
         this.index(followed)
+        this.watchSession(followed)
         this.deps.changed(edge, false)
       }
     }
@@ -641,21 +642,28 @@ export class AgentRuns {
     const ref = this.deps.catalog.ref(path)
     this.byPath.set(path, followed.edge.child)
     followed.reading = { ...followed.reading, session: sessionOf(path, ref), ...activityOf(this.deps.catalog.activity()[path]) }
-    this.followSession(followed)
+    this.watchSession(followed)
   }
 
   /**
-   * Follows the run's Session in the catalog while the run goes on, as a reader does: its tail is read at each write it
-   * makes (at most every `READ_EVERY_MS`), never only when the catalog's look at a Session nobody follows comes round.
-   * A Session that moved to another file is followed there; an ended run's isn't.
+   * Watches the run's Session for writes while the run goes on: its tail is read when its harness writes (at most every
+   * `READ_EVERY_MS`), never only when the catalog's look at a Session nobody reads comes round, and nothing else is read
+   * for it. A Session that moved to another file is watched there; an ended run's isn't. A write takes in what the
+   * store keeps first (`sync`), so an end another host kept ends the watch at the next write at the latest.
    */
-  private followSession(followed: Followed): void {
+  private watchSession(followed: Followed): void {
     const path = this.stopped || followed.edge.run?.ended ? undefined : followed.reading.session?.path
     if (followed.writes?.path === path) return
     followed.writes?.stop()
     followed.writes = undefined
-    const follow = this.deps.catalog.followWrites
-    if (path && follow && this.followed.get(followed.edge.child) === followed) followed.writes = { path, stop: follow(path) }
+    const watch = this.deps.catalog.watchWrites
+    if (path && watch && this.followed.get(followed.edge.child) === followed) followed.writes = { path, stop: watch(path, () => this.written(followed)) }
+  }
+
+  /** Its Session changed: its tail is read soon, unless what the store keeps now says the run is over or gone. */
+  private written(followed: Followed): void {
+    this.sync()
+    if (followed.writes && this.followed.get(followed.edge.child) === followed) this.schedule(followed)
   }
 
   /** Writes how the run ended, once: an end already kept stands. */
@@ -668,7 +676,7 @@ export class AgentRuns {
       const kept = store.keepRun(current, { ...current.run, ...more, ended })
       if (!kept) return
       followed.edge = kept
-      this.followSession(followed)
+      this.watchSession(followed)
     } catch (error) {
       hostWarn("agents", "a followed run's end could not be kept", { child: followed.edge.child, error: errorMessage({ error }) })
       return
@@ -844,7 +852,7 @@ export class AgentRuns {
       if (followed.reading.session?.path !== ref.path) {
         this.byPath.set(ref.path, followed.edge.child)
         followed.reading = { ...followed.reading, session: sessionOf(ref.path, ref) }
-        this.followSession(followed)
+        this.watchSession(followed)
       }
       this.schedule(followed)
       return
@@ -900,8 +908,6 @@ export class AgentRuns {
 
   /** A tail read soon, at most `tailReadEvery` apart for each run. */
   private schedule(followed: Followed): void {
-    // An end or a move kept by any path stops or moves its follow here at the latest.
-    this.followSession(followed)
     if (followed.inFlight) {
       followed.again = true
       return

@@ -21,7 +21,7 @@ import type { LinkForm, ReceivedRecords, ReceivingSession, RecordsLink, SentReco
 import type { CopyPage } from "@mako/sessions/reading-copies"
 import { HELD_QUERY_MOST, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncScope } from "@mako/sessions/scoped-uploads"
 import { isReplyEntry } from "@mako/sessions/entries"
-import { ReaderFollows, type FollowReader } from "./reader-follows.js"
+import { WriteWatches } from "./write-watches.js"
 import { nativeSessionPath, type NativeSourceIdentity } from "./native-source.js"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
@@ -394,10 +394,11 @@ export interface ThreadCatalog {
   follow(path: string, fromByte: number): void
   unfollow(): void
   /**
-   * Follows a Session for an agent run until the returned stop: each write is read as it lands, as for the viewer, and
-   * says so in a `thread-ref`, and nothing else is sent. Several may follow one path, the viewer too.
+   * Calls `onWrite` when a Session's files change, at most every half second, until the returned stop: for an agent
+   * run, which reads its own tail. Nothing is read or sent for it, and the Session's row keeps the pace of one nobody
+   * reads (`SessionCatalog.watchWrites`).
    */
-  followWrites(path: string): () => void
+  watchWrites(path: string, onWrite: () => void): () => void
   /**
    * A thread, or the part of it up to one answer, written down as a
    * transcript (`buildTranscript`) under `~/.mako/transcripts/<digest>/`,
@@ -899,9 +900,17 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       if (announce) emit({ type: "thread-removed", path: event.path })
       reconcileSoon()
     } else if (event.event === "entries" && announce) {
-      follows.entries(event.path, event.entries, event.replace, event.replaceFrom)
+      emit({
+        type: "thread-entries",
+        path: event.path,
+        entries: event.entries,
+        replace: event.replace,
+        replaceFrom: event.replaceFrom,
+      })
     } else if (event.event === "reload" && announce) {
-      follows.ended(event.path)
+      emit({ type: "thread-reader-reset", path: event.path })
+    } else if (event.event === "written") {
+      writeWatches.written(event.path)
     }
   }
 
@@ -1005,7 +1014,13 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     if (kind !== "worker") client.onClose((reason) => {
       if (daemon === client && !stopping) readers.note("lost", kind, { reason: closingFor.get(client) ?? reason, pid })
     })
-    follows.adopt(daemonFollows(client))
+    refreshFollowForReader(client)
+    writeWatches.adopt({
+      watch: (path) => {
+        void client.watchWrites(path).catch(() => {})
+        return () => void client.unwatchWrites(path).catch(() => {})
+      },
+    })
     if (syncScope) void client.scopeSync(syncScope).catch((error: Error) => hostWarn("threads", "the sync scope not given to the catalog", { error: error.message }))
     if (copiesLink) void client.syncCopies(copiesLink).catch((error: Error) => hostWarn("threads", "copies' link not given to the catalog", { error: error.message }))
     if (originalsLink) void client.syncOriginals(originalsLink).catch((error: Error) => hostWarn("threads", "originals' link not given to the catalog", { error: error.message }))
@@ -1015,8 +1030,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     const stopEvents = client.onEvent((event) => {
       if (signal.aborted || daemon !== client) return
       if (event.event === "link-due") return linkDue(event.form)
-      // A known-path follow may already be live while the catalog list loads.
-      if (event.event === "entries" || event.event === "reload") {
+      // A known-path follow, or a run's watch, may already be live while the catalog list loads.
+      if (event.event === "entries" || event.event === "reload" || event.event === "written") {
         applyDaemonEvent(event, true)
         return
       }
@@ -1333,7 +1348,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       signal.throwIfAborted()
       preview = []
       catalog = source
-      follows.adopt(catalogFollows(source))
+      refreshFollowForReader(source)
+      writeWatches.adopt({ watch: (path) => source.watchWrites(path, () => writeWatches.written(path)) })
       if (recordsLink) source.syncRecords(recordsLink)
       if (syncScope) source.scopeSync(syncScope)
       if (copiesLink) source.syncCopies(copiesLink)
@@ -1414,8 +1430,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     discoveredSource = null
     catalogWorkerRestarts = 0
     unfollowThread()
-    // The agent runs' follows end with the reader, and are followed again on the next one (`ReaderFollows.adopt`).
-    follows.stop()
+    // The runs' watches end with the reader, and go on from the next one (`WriteWatches.adopt`).
+    writeWatches.stop()
     stopDaemonMonitor()
     stopProcessMonitor()
     catalog?.stop()
@@ -1767,70 +1783,68 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     }
   }
 
-  /** The Sessions followed on the reader serving: the viewer's (`followThread`) and the agent runs' (`followWrites`). */
-  const follows = new ReaderFollows({
-    entries: (path, entries, replace, replaceFrom) => emit({ type: "thread-entries", path, entries, replace, replaceFrom }),
-    reset: (path) => emit({ type: "thread-reader-reset", path }),
-    bytes: (path) => catalogued(path)?.bytes ?? 0,
-  })
-  /** A follow asked while no reader serves: the viewer's once one does. */
-  let awaitingReader: { cancelled: boolean } | null = null
+  let unfollow: (() => void) | null = null
+  let followedReader: SessionCatalog | DaemonClient | null = null
+  let followedPath: string | null = null
 
-  /** Follows on a catalog in this process, each one's entries and end said to `follows`. */
-  function catalogFollows(source: SessionCatalog): FollowReader {
-    return {
-      follow: (path, fromByte) => source.follow(
-        path,
-        fromByte,
-        (entries: Entry[], replaced: boolean, replaceFrom?: number) => follows.entries(path, entries, replaced, replaceFrom),
-        () => follows.ended(path)
-      ),
-    }
-  }
-
-  /** Follows on the sync daemon or the catalog worker, whose entries and ends come as its events (`applyDaemonEvent`). */
-  function daemonFollows(client: DaemonClient): FollowReader {
-    return {
-      follow: (path, fromByte) => {
-        void client.follow(path, fromByte).catch(() => {})
-        return () => void client.unfollow(path).catch(() => {})
-      },
-    }
+  function refreshFollowForReader(source: SessionCatalog | DaemonClient): void {
+    if (followedPath && followedReader && followedReader !== source)
+      emit({ type: "thread-reader-reset", path: followedPath })
   }
 
   function followThread(path: string, fromByte: number): void {
-    if (awaitingReader) awaitingReader.cancelled = true
-    awaitingReader = null
-    follows.followViewer(path, fromByte)
-    if (daemon || catalog) return
-    const waiting = { cancelled: false }
-    awaitingReader = waiting
-    void awaitCatalogReady()
-      .then(({ signal }) => {
-        if (!waiting.cancelled && !signal.aborted) followThread(path, fromByte)
-      })
-      .catch((error) => {
-        if (!waiting.cancelled)
-          hostWarn("threads", "history follow unavailable", {
-            error: error instanceof Error ? error.message : String(error),
+    unfollow?.()
+    followedPath = path
+    followedReader = daemon ?? catalog
+    if (!daemon && !catalog) {
+      let cancelled = false
+      unfollow = () => {
+        cancelled = true
+      }
+      void awaitCatalogReady()
+        .then(({ signal }) => {
+          if (!cancelled && !signal.aborted) followThread(path, fromByte)
+        })
+        .catch((error) => {
+          if (!cancelled)
+            hostWarn("threads", "history follow unavailable", {
+              error: error instanceof Error ? error.message : String(error),
+            })
+        })
+      return
+    }
+    if (daemon) {
+      const client = daemon
+      void client.follow(path, fromByte).catch(() => {})
+      unfollow = () => void client.unfollow(path).catch(() => {})
+      return
+    }
+    unfollow =
+      catalog?.follow(
+        path,
+        fromByte,
+        (entries: Entry[], replaced: boolean, replaceFrom?: number) => {
+          emit({
+            type: "thread-entries",
+            path,
+            entries,
+            replace: replaced,
+            replaceFrom,
           })
-      })
+        },
+        () => emit({ type: "thread-reader-reset", path })
+      ) ?? null
   }
 
   function unfollowThread(): void {
-    if (awaitingReader) awaitingReader.cancelled = true
-    awaitingReader = null
-    follows.unfollowViewer()
+    unfollow?.()
+    unfollow = null
+    followedPath = null
+    followedReader = null
   }
 
-  /**
-   * Follows `path` for an agent run until the returned stop, as a reader does: the catalog reads each write as it lands
-   * and moves its row, where a Session nobody follows is looked at once a pace (`WRITE_PACE_MS` in @mako/sessions), and
-   * a file its writer holds open, which macOS doesn't report, is looked at as often as a reader's.
-   */
-  function followWrites(path: string): () => void {
-    return follows.followWrites(path)
-  }
+  /** The Sessions agent runs watch for writes on the reader serving (`watchWrites`). */
+  const writeWatches = new WriteWatches()
 
   // The content can stay the same while the Session moves. Rebuild its note on every read.
   type CachedTranscript = { version: string; artifact: Omit<TranscriptArtifact, "note"> }
@@ -1994,7 +2008,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     open: openThread,
     follow: followThread,
     unfollow: unfollowThread,
-    followWrites,
+    watchWrites: (path, onWrite) => writeWatches.watch(path, onWrite),
     transcriptArtifact: transcriptArtifactFor,
     rememberMode: rememberThreadMode,
     announce(path) {
