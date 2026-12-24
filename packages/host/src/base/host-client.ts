@@ -22,6 +22,7 @@ const PERSON_CLIENT = /^gateway:(?:desktop|web):./
 
 /** A shared page's viewer (`share-…` where a device has its UUID): whoever has the link, never the person. */
 const SHARE_READER = /^gateway:web:share-/
+export const shareReader = (client = hostClient()): boolean => SHARE_READER.test(client)
 
 /**
  * Whether this call is one of the person's own devices, as the gateway stamped it, and so may send this host the
@@ -29,7 +30,7 @@ const SHARE_READER = /^gateway:web:share-/
  * or a caller on this computer.
  */
 export function personalDevice(client = hostClient()): boolean {
-  return PERSON_CLIENT.test(client) && !SHARE_READER.test(client)
+  return PERSON_CLIENT.test(client) && !shareReader(client)
 }
 
 /**

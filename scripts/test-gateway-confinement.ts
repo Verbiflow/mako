@@ -121,6 +121,8 @@ try {
       assert.equal((await verifyFilePreview(new URL("other.html", attachment.previewUrl).href)).kind, "invalid")
       assert.partialDeepStrictEqual(await read(desktop, client, prompt, "other"), { contents: "", withheld: NO_TRANSCRIPT_COPY })
     }
+    // A shared page's viewer, whoever has the link, reads none of what the Thread kept, here as at the gateway.
+    assert.partialDeepStrictEqual(await read(desktop, "gateway:web:share-0123456789abcdef", prompt, "shared", "preview"), { contents: "", withheld: NO_TRANSCRIPT_COPY })
     assert.partialDeepStrictEqual(await read(desktop, "window", "notes.md"), { contents: "The Thread's notes" })
     assert.partialDeepStrictEqual(await read(machine, "gateway:web:phone", "notes.md"), { contents: "The Thread's notes" })
     stop()

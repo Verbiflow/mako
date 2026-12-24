@@ -26,7 +26,7 @@ import { edgeStopped, FIN_WORD, type LimitNoticeChoice, type LimitWaitChoice, ty
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
 import { runsInCloud } from "../contracts/cloud-placement.js"
-import { GATEWAY_CLIENT, hostClient, hostHistoryPaging, hostSocketCall, machineCall, NOT_THE_PERSON, personalDevice } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient, hostHistoryPaging, hostSocketCall, machineCall, NOT_THE_PERSON, shareReader } from "../base/host-client.js"
 import type { Foreground } from "../base/foreground.js"
 import { markedOrOwned, markedProcesses } from "../base/marked-processes.js"
 import { PROCESS_READS } from "./agent-runs.js"
@@ -1499,7 +1499,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (deps.arrival) return workspaceLog.file("workspace", () => files.read(session.cwd, path, dataDir, purpose, true, kept))
     // Mako's copies of what a turn made are the person's to read on their other devices, not a shared page's viewer's.
     return workspaceLog.file("transcript", () => readPeerHistory(deps.peerHistory, id, () =>
-      files.read(session.cwd, path, undefined, purpose, "transcript", personalDevice() ? kept : undefined, artifacts.lookup(id, path, purpose))))
+      files.read(session.cwd, path, undefined, purpose, "transcript", shareReader() ? undefined : kept, artifacts.lookup(id, path, purpose))))
   })
   /** A conversation's folder, browsed from wherever its window is: another device's Files view. */
   const folderIndex = (id: string) => {
