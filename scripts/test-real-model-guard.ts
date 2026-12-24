@@ -41,7 +41,7 @@ import { sandboxed } from "./harness-sandbox.ts"
 import { PackagedApp } from "./lib/packaged-app.mjs"
 import { proofDataRoot } from "./lib/proof-host.ts"
 import { IF_REAL_MODELS_FLAG, REAL_MODELS_VARIABLE, shellApiKey } from "./lib/real-models.mjs"
-import { shimsFolder } from "./lib/harness-launch-check.mjs"
+import { shimsFiles, shimsFolder, shimsId } from "./lib/harness-launch-check.mjs"
 import { openCodeFreeModels } from "./opencode-free-models.ts"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 import { openCodeStandIn, pointAt, pointNowhere, type OpenCodeStandIn } from "./scripted-harness-env.ts"
@@ -457,66 +457,135 @@ assert.equal(bareImportsIn(`\`await import(${written}resolve(root, "x.mjs"))})\`
 assert.equal(bareImportsIn("`import { x } from ${JSON.stringify(pathToFileURL(join(scripts, \"x.mjs\")).href)}`"), 0, "an import of its URL")
 for (const [name, text] of texts) if (bareImportsIn(text)) faults.push(`scripts/${name}: code it writes imports a bare path, which Windows reads as a URL with scheme c:; import pathToFileURL(path).href`)
 
-// What the launch guard can't hold (docs/development.md), kept out of the repository's own scripts: a shell line that
-// puts a folder before the shims and then starts a harness through `exec`, `command`, `env` or `xargs`, which look
-// past the guard's function, and a harness run in a shell that reads none of the guard's startup files (fish, dash,
-// PowerShell with its profile, `sh` as a login shell, which is dash on Linux, and an interactive bash, whose alias
-// comes before a function). This file runs each on purpose, on stand-ins, to show what the guard holds.
-const A_HARNESS = String.raw`(?:[\w./~$-]*/)?(?:${EXECUTABLES})(?![\w-])`
-const LOOKS_PAST = new RegExp(String.raw`\b(?:exec|command|xargs)(?:\s+-\S+)*\s+${A_HARNESS}|\benv(?:\s+(?:-\S+|\w+=\S*))*\s+${A_HARNESS}`)
-const PUTS_A_FOLDER_FIRST = /(?<![.\w$])PATH=/
-const NAMES_A_HARNESS = new RegExp(String.raw`(?<![\w./-])(?:${EXECUTABLES})(?![\w-])`)
-const SHELL_CALL = /\b(?:spawn|spawnSync|execFile|execFileSync|execa)\(\s*["'`](?:[^"'`\s]*[\\/])?(fish|dash|pwsh|powershell|sh|bash)(?:\.exe)?["'`]\s*,\s*\[([^\]]*)\]/g
-const SHELL_LINE = /(?:^|["'`;&|(]\s*)(?:[^\s"'`]*\/)?(fish|dash|pwsh|powershell|sh|bash)(?:\.exe)?((?:\s+-[-\w]+)+)/g
-/** Whether `shell`, started with `flags`, reads none of the guard's startup files, or reads its own after them. */
+// What the launch guard can't hold (docs/development.md), kept out of the repository's own scripts. Each command a
+// script builds (a string, or a call's program and its arguments) is read on its own:
+// - a command that changes its PATH (`PATH=`, zsh's `path=(…)`, `env -i`, `env -P`, `env -S`, fish's `set PATH`,
+//   PowerShell's `$env:PATH =`) and then names a harness: whatever runs it there (exec, env, nohup, timeout, a shell, an
+//   interpreter) can find it in the folder put first, past the shims and the guard's function;
+// - a harness in a shell that reads none of the guard's startup files: fish, dash, ksh, tcsh, csh, PowerShell with its
+//   profile, `zsh -f`, `sh` as a login shell (dash on Linux) and an interactive bash, whose alias comes before a function.
+// A harness or a shell named by a variable isn't seen. This file runs each form on purpose, on stand-ins.
+const A_HARNESS = new RegExp(String.raw`(?<![\w.-])(?:[\w./~$-]*/)?(?:${EXECUTABLES})(?![\w/-])`, "g")
+const PATH_CHANGES: [RegExp, string][] = [
+  [/(?<![.\w$])PATH\+?=/, "PATH="],
+  [/(?<![.\w$])path\+?=\(/, "zsh's path=(…)"],
+  [/\benv\s+(?:(?:-u\s+\S+|\w+=\S*)\s+)*(?:-[a-zA-Z]*[iPS]|--ignore-environment|--split-string|-(?=\s))/, "env -i, -P or -S"],
+  [/\bset\s+(?:-\w+\s+)*PATH\b|\bfish_add_path\b/, "fish's set PATH"],
+  [/\$env:PATH\s*\+?=/i, "PowerShell's $env:PATH ="],
+]
+const A_SHELL = /(?:^|[\s;&|(`"'])(?:[^\s"'`;&|()]*\/)?(fish|dash|ksh|mksh|tcsh|csh|pwsh|powershell|sh|bash|zsh)(?:\.exe)?((?:\s+-[-\w]+)*)(?=\s|$|["'`])/g
+/** Whether `shell`, started with `flags`, reads none of the guard's startup files, or reads the person's after them. */
 function readsNoGuardFile(shell: string | undefined, flags: string): boolean {
-  if (shell === "fish" || shell === "dash") return true
+  if (shell === undefined) return false
+  if (["fish", "dash", "ksh", "mksh", "tcsh", "csh"].includes(shell)) return true
   if (shell === "pwsh" || shell === "powershell") return !/(?:^|\s)-no(?:p|profile)\b/i.test(flags)
-  if (shell === "sh") return /(?:^|\s)(?:-[a-z]*l|--login)/.test(flags)
-  return shell === "bash" && /(?:^|\s)-[a-z]*i/.test(flags)
+  if (shell === "sh") return /(?:^|\s)(?:-[a-zA-Z]*l|--login)/.test(flags)
+  if (shell === "zsh") return /(?:^|\s)(?:-[a-zA-Z]*f|--no-rcs|--emulate)/.test(flags)
+  return shell === "bash" && /(?:^|\s)-[a-zA-Z]*i/.test(flags)
 }
-/** Each line of `text` that starts a harness in one of the forms the guard can't hold. */
-function unheldShellsIn(text: string): string[] {
-  const lines = text.split("\n").map((line) => (/^\s*(?:#|\/\/|\*|\/\*)/.test(line) ? "" : line))
-  const code = lines.join("\n")
-  const found: string[] = []
-  if (PUTS_A_FOLDER_FIRST.test(code)) lines.forEach((line, index) => { if (LOOKS_PAST.test(line)) found.push(`${index + 1}: puts a folder first on its PATH and starts a harness through exec, command, env or xargs, which look past the guard's shims`) })
-  for (const call of code.matchAll(SHELL_CALL)) {
-    const flags = [...(call[2] ?? "").matchAll(/["'`](-[-\w]+)["'`]/g)].map((flag) => flag[1]).join(" ")
-    if (readsNoGuardFile(call[1], flags) && NAMES_A_HARNESS.test(code)) found.push(`${code.slice(0, call.index).split("\n").length}: starts ${call[1]} ${flags}, which reads none of the guard's startup files, in a script that names a harness`)
+/** Where a harness is named in `command` after `from`, or undefined. */
+function harnessAfter(command: string, from: number): RegExpExecArray | undefined {
+  A_HARNESS.lastIndex = from
+  return A_HARNESS.exec(command) ?? undefined
+}
+/** What in `command` starts a harness in a form the guard can't hold, each as a form and the offset of the harness. */
+function unheldIn(command: string): { form: string; at: number }[] {
+  const found: { form: string; at: number }[] = []
+  const changes = PATH_CHANGES.map(([change, form]) => ({ match: change.exec(command), form })).filter((each) => each.match).sort((a, b) => a.match!.index - b.match!.index)
+  const first = changes[0]
+  for (let after = first && harnessAfter(command, first.match!.index); first && after; after = harnessAfter(command, after.index + after[0].length))
+    found.push({ form: `changes its PATH (${first.form}) and then names ${after[0]}, which whatever runs it can find past the shims`, at: after.index })
+  for (const shell of command.matchAll(A_SHELL)) {
+    if (!readsNoGuardFile(shell[1], shell[2] ?? "")) continue
+    const harness = harnessAfter(command, shell.index + shell[0].length)
+    if (harness) found.push({ form: `runs ${harness[0]} in ${shell[1]}${shell[2] ?? ""}, which reads none of the guard's startup files`, at: harness.index })
   }
-  lines.forEach((line, index) => {
-    for (const shell of line.matchAll(SHELL_LINE)) if (readsNoGuardFile(shell[1], shell[2] ?? "") && NAMES_A_HARNESS.test(line)) found.push(`${index + 1}: runs a harness in ${shell[1]}${shell[2]}, which reads none of the guard's startup files`)
-  })
   return found
 }
-const unheldIn = (text: string) => unheldShellsIn(text).length
-assert.equal(unheldIn(`spawnSync("sh", ["-c", 'PATH="$HOME/.local/bin:$PATH" exec claude -p hi'])`), 1, "exec after a folder put first")
-assert.equal(unheldIn(`export PATH=/opt/tools/bin:$PATH\ncommand -p opencode run hi`), 1, "command, in a shell script")
-assert.equal(unheldIn(`execSync("env PATH=/opt/tools/bin:$PATH codex exec hi")`), 1, "env, which takes the PATH it's given")
-assert.equal(unheldIn(`PATH=/opt/tools/bin:$PATH\necho hi | xargs -0 ~/.grok/bin/grok -p`), 1, "xargs, a harness by its path")
-assert.equal(unheldIn(`execSync("exec claude -p hi")`), 0, "exec with the shims first, which hold it")
-assert.equal(unheldIn(`spawn("fish", ["-c", "claude -p hi"])`), 1, "fish")
-assert.equal(unheldIn(`spawn(\n  "pwsh",\n  ["-Command", "opencode run hi"],\n)`), 1, "PowerShell with its profile")
-assert.equal(unheldIn(`spawn("powershell.exe", ["-NoProfile", "-Command", "opencode run hi"])`), 0, "PowerShell without it")
-assert.equal(unheldIn(`execSync("dash -c 'devin -p hi'")`), 1, "dash")
-assert.equal(unheldIn(`execSync("sh -lc 'opencode run hi'")`), 1, "sh as a login shell, dash on Linux")
-assert.equal(unheldIn(`spawnSync("/bin/bash", ["-ic", "grok -p hi"])`), 1, "an interactive bash, whose alias comes first")
-assert.equal(unheldIn(`spawnSync("bash", ["-lc", "grok -p hi"])`), 0, "a login bash, which reads the guard's BASH_ENV")
-assert.equal(unheldIn(`spawn("fish", ["-c", "ls"])`), 0, "fish running no harness")
-assert.equal(unheldIn(`// spawn("fish", ["-c", "claude -p hi"])`), 0, "a comment")
+const NPM_SCRIPTS = z.object({ scripts: z.record(z.string(), z.string()).default({}) })
+/** The commands a script builds, each with where it starts: every string, and every call's program and arguments as one line. */
+function commandsOf(name: string, text: string): { at: number; command: string }[] {
+  if (!/\.(?:ts|tsx|mts|mjs|js)$/.test(name)) {
+    if (name.endsWith("package.json")) return Object.values(NPM_SCRIPTS.parse(JSON.parse(text)).scripts).map((command) => ({ at: text.indexOf(JSON.stringify(command).slice(1, -1)), command }))
+    // A shell script or a workflow is one command from start to end, its comments aside.
+    return [{ at: 0, command: text.split("\n").map((line) => (/^\s*#/.test(line) ? "" : line)).join("\n") }]
+  }
+  const source = parsed(name, text)
+  const commands: { at: number; command: string }[] = []
+  const literal = (node: ts.Node): string | undefined => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
+    if (ts.isTemplateExpression(node)) return [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join("…")
+    return undefined
+  }
+  const visit = (node: ts.Node) => {
+    const text = literal(node)
+    if (text !== undefined) commands.push({ at: node.getStart(source), command: text })
+    if (ts.isCallExpression(node) && /^(?:spawn|spawnSync|execFile|execFileSync|execa|execaSync)$/.test(node.expression.getText(source).replace(/^.*\./, ""))) {
+      const [program, list] = node.arguments
+      const runs = program && literal(program)
+      if (runs !== undefined && list && ts.isArrayLiteralExpression(list)) {
+        const args = list.elements.map((element) => literal(element) ?? "…")
+        commands.push({ at: node.getStart(source), command: [runs, ...args].join(" ") })
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return commands
+}
+/** Each place in `text` that starts a harness in a form the guard can't hold, as its line and form. */
+function unheldShellsIn(name: string, text: string): string[] {
+  const found = new Set<string>()
+  for (const { at, command } of commandsOf(name, text)) {
+    const line = text.slice(0, at).split("\n").length
+    // A shell script's lines: where the harness is. A string's: where it starts.
+    for (const each of unheldIn(command)) found.add(`${at === 0 && !/\.(?:ts|tsx|mts|mjs|js)$/.test(name) ? command.slice(0, each.at).split("\n").length : line}: ${each.form}`)
+  }
+  return [...found]
+}
+const unheld = (text: string, name = "probe.ts") => unheldShellsIn(name, text).length
+const sample = (line: string) => `spawnSync("sh", ["-c", ${JSON.stringify(line)}])`
+assert.equal(unheld(sample('PATH="$HOME/.local/bin:$PATH" exec claude -p hi')), 1, "exec after a folder put first")
+for (const wrapper of ["nohup", "nice -n 5", "timeout 30", "caffeinate -i", "exec -a x", "perl -e 'exec q(claude)' --", "python3 -c 'import os; os.execvp(\"claude\", [])' --"])
+  assert.equal(unheld(sample(`PATH=/opt/tools/bin:$PATH ${wrapper} claude -p hi`)), 1, `${wrapper} after a folder put first: any program that runs its argument`)
+assert.equal(unheld(sample("PATH=/opt/tools/bin:$PATH; claude -p hi")), 1, "a harness named after a PATH change at all, held or not")
+assert.equal(unheld(sample("path=(~/.local/bin $path); exec claude -p hi")), 1, "zsh's path array")
+assert.equal(unheld(sample("env -P ~/.local/bin claude -p hi")), 1, "env -P, a folder without PATH=")
+assert.equal(unheld(sample("env -S 'PATH=/opt/bin:/usr/bin claude -p hi'")), 1, "env -S")
+assert.equal(unheld(`spawnSync("env", ["-i", "PATH=/opt/bin:/usr/bin", "sh", "-c", "claude -p hi"])`), 1, "env -i with a PATH, and a shell that runs the harness")
+assert.equal(unheld(sample("env -i sh -c 'opencode run hi'")), 1, "env -i, whose shell searches its own default folders")
+assert.equal(unheld(`execSync("set -gx PATH /opt/bin $PATH; and claude -p hi")`), 1, "fish's set PATH")
+assert.equal(unheld(`execFileSync("pwsh", ["-NoProfile", "-Command", "$env:Path = 'C:/tools;' + $env:Path; claude -p hi"])`), 1, "PowerShell's $env:PATH")
+assert.equal(unheld(`export PATH=/opt/tools/bin:$PATH\n# a comment\ncommand -p opencode run hi\nnohup claude -p hi\n`, "probe.sh"), 2, "a shell script, each harness from the line that changes its PATH on")
+assert.deepEqual(unheldShellsIn("probe.sh", `export PATH=/opt/tools/bin:$PATH\n\ncommand -p opencode run hi\n`).map((hit) => hit.split(":")[0]), ["3"], "the hit names the harness's line")
+assert.equal(unheld(`{ "scripts": { "a": "PATH=/opt/x:$PATH xargs codex exec", "b": "codex --version" } }`, "package.json"), 1, "an npm script")
+assert.equal(unheld(sample("exec claude -p hi")), 0, "exec with the shims first, which hold it")
+assert.equal(unheld(`execSync("PATH=/opt/x:$PATH ls")\nexecSync("exec claude -p hi")`), 0, "a PATH change in one command and a harness in another")
+assert.equal(unheld(`spawn("fish", ["-c", "claude -p hi"])`), 1, "fish")
+assert.equal(unheld(`spawn(\n  "pwsh",\n  ["-Command", "opencode run hi"],\n)`), 1, "PowerShell with its profile")
+assert.equal(unheld(`spawn("powershell.exe", ["-NoProfile", "-Command", "opencode run hi"])`), 0, "PowerShell without it")
+assert.equal(unheld(`execSync("dash -c 'devin -p hi'")`), 1, "dash")
+for (const shell of ["ksh -c", "tcsh -c", "csh -c", "zsh -f -c", "zsh -fc", "zsh --emulate sh -c"]) assert.equal(unheld(`execSync("${shell} 'grok -p hi'")`), 1, `${shell}, which reads none of the guard's startup files`)
+assert.equal(unheld(`execSync("sh -lc 'opencode run hi'")`), 1, "sh as a login shell, dash on Linux")
+assert.equal(unheld(`spawnSync("/bin/bash", ["-ic", "grok -p hi"])`), 1, "an interactive bash, whose alias comes first")
+assert.equal(unheld(`spawnSync("/usr/bin/env", ["bash", "-ic", "grok -p hi"])`), 1, "and through env")
+assert.equal(unheld(`spawnSync("bash", ["-lc", "grok -p hi"])`), 0, "a login bash, which reads the guard's BASH_ENV")
+assert.equal(unheld(`spawnSync("bash", ["-ic", "echo $TERM"])\nconst harness = "claude"`), 0, "an interactive bash that runs no harness, in a script that names one elsewhere")
+assert.equal(unheld(`spawn("fish", ["-c", "ls"])`), 0, "fish running no harness")
+assert.equal(unheld(`// spawn("fish", ["-c", "claude -p hi"])`), 0, "a comment")
+assert.equal(unheld(sample("PATH=/opt/x:$PATH ls packages/host/src/harnesses/claude/runs-as.ts ~/.claude @anthropic-ai/claude-code")), 0, "a harness's folder or package isn't the harness")
 const SHELL_SOURCES = [
   ...[...texts].map(([name, text]) => [`scripts/${name}`, text] as const),
   ...readdirSync(scripts).filter((name) => name.endsWith(".sh")).map((name) => [`scripts/${name}`, readFileSync(join(scripts, name), "utf8")] as const),
-  ...ciFiles.filter((file) => !file.startsWith("scripts")).map((file) => [file, readFileSync(join(root, file), "utf8")] as const),
+  // A workflow's steps run in CI's own shell, never under the guard; an npm script may run under a guarded one.
   ["package.json", readFileSync(join(root, "package.json"), "utf8")] as const,
 ]
 const SHOWS_EACH_FORM = "scripts/test-real-model-guard.ts"
 let shownForms = 0
 for (const [where, text] of SHELL_SOURCES) {
-  const unheld = unheldShellsIn(text)
-  if (where === SHOWS_EACH_FORM) shownForms = unheld.length
-  else faults.push(...unheld.map((line) => `${where}:${line}; start it by name with the shims first, in zsh, sh or bash (not interactive), or in PowerShell with -NoProfile`))
+  const hits = unheldShellsIn(where, text)
+  if (where === SHOWS_EACH_FORM) shownForms = hits.length
+  else faults.push(...hits.map((hit) => `${where}:${hit}; start it by name with the shims first, in zsh, sh or bash (not interactive), or in PowerShell with -NoProfile`))
 }
 assert.ok(shownForms > 0, "this file, which runs each form on stand-ins, is read and found")
 
@@ -834,6 +903,15 @@ try {
       const cursorScript = join(installs, "cursor-agent", "versions", "2026.11.05-abc", "index.js")
       write(cursorScript, "")
       assert.throws(() => execFileSync(process.execPath, [cursorScript, "-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal("cursor"), "a Cursor version's script on Node")
+      // A harness's script loaded in a process of its own, not run as its script: required, or imported by a loader.
+      const claudeScript = join(installs, "lib", "node_modules", "@anthropic-ai", "claude-code", "cli.js")
+      write(claudeScript, "")
+      const requires = ["-e", `require(${JSON.stringify(claudeScript)})`]
+      assert.throws(() => execFileSync(process.execPath, requires, { ...options, stdio: "pipe" }), launchRefusal("claude"), "Claude Code's script required by inline Node")
+      const loader = join(installs, "loader.mjs")
+      write(loader, `await import(${JSON.stringify(pathToFileURL(claudeScript).href)})\n`)
+      assert.throws(() => execFileSync(process.execPath, [loader], { ...options, stdio: "pipe" }), launchRefusal("claude"), "and imported by a loader script")
+      execFileSync(process.execPath, requires, { ...options, env: { ...options.env, ANTHROPIC_BASE_URL: local }, stdio: "pipe" })
 
       // A link to a shim in a folder after the shims on the PATH (`which claude`'s answer, linked into a bin folder)
       // isn't the next harness: the shim passes over it rather than run itself again.
@@ -868,6 +946,23 @@ try {
     const bare = { env: Object.fromEntries(Object.entries(options.env).filter(([name]) => name !== SEALED_VARIABLE && name !== "NODE_OPTIONS")), cwd: sandbox.project }
     assert.equal(inShell(onWindows ? `echo %${SEALED_VARIABLE}%` : `echo $${SEALED_VARIABLE}`, bare).toString().trim(), "1", "a child that isn't Node, as a packaged app's desktop isn't")
     assert.equal(inShell(onWindows ? "echo %PATH%" : 'echo "$PATH"', bare).toString().trim().split(delimiter)[0], shimsFolder(), "its PATH starts with the shims")
+
+    // A child given an environment with no PATH (`{ env: { HOME } }`): its shell would search its own default folders,
+    // `/usr/local/bin` among them, and the working folder. It finds the shims first instead.
+    const noPath = { env: onWindows ? { USERPROFILE: sandbox.env["USERPROFILE"], SystemRoot: process.env["SystemRoot"] } : { HOME: sandbox.env["HOME"] }, cwd: shelf }
+    assert.equal(inShell(onWindows ? "echo %PATH%" : 'echo "$PATH"', noPath).toString().trim().split(delimiter)[0], shimsFolder(), "a child given no PATH finds the shims first")
+    if (!onWindows) {
+      const unpathed = spawnSync("/bin/sh", ["-c", "claude -p hi"], { ...noPath, encoding: "utf8", timeout: 60_000 })
+      assert.ok(unpathed.status === 127 || launchRefusal("claude").test(unpathed.stderr), `and a harness by name isn't run unheld from the working folder or a default one: ${unpathed.status} ${unpathed.stderr}`)
+    }
+
+    // The folder of shims is named for everything in it, so a changed shim or startup file is a new folder, never one an
+    // older checkout made reused.
+    const folder = shimsFolder()
+    for (const [file, text] of Object.entries(shimsFiles(folder))) assert.equal(readFileSync(join(folder, file), "utf8"), text, `the shims' ${file} is what the folder is named for`)
+    const files = shimsFiles("")
+    assert.ok(basename(folder).startsWith(`mako-harness-shims-${shimsId(files)}`), "the folder is named for its files")
+    for (const file of Object.keys(files)) assert.notEqual(shimsId({ ...files, [file]: `${files[file]}\n` }), shimsId(files), `a change to ${file} names a new folder`)
     assert.equal(inShell(report, bare).toString().trim(), "1 true", "a Node grandchild behind a shell")
     if (!onWindows) assert.equal(execFileSync("nice", ["-n", "1", "sh", "-c", report], bare).toString().trim(), "1 true", "and behind nice too")
 
@@ -1284,6 +1379,8 @@ try {
   try {
     await assert.rejects(hostFetch("https://api.example.com/usage", { headers: { Authorization: "Bearer sealed" } }), credential, "a bearer token")
     await assert.rejects(hostFetch(new Request("https://api.example.com/models", { headers: { "x-api-key": "sealed" } })), credential, "an API key on a Request")
+    await assert.rejects(hostFetch("https://chatgpt.example.com/usage", { headers: { Cookie: "session=sealed" } }), credential, "a cookie")
+    await assert.rejects(hostFetch("https://chatgpt.example.com/usage", { headers: { "ChatGPT-Account-Id": "sealed" } }), credential, "a ChatGPT account's id")
     await assert.rejects(accountFetch("https://server.example.com/status", { method: "POST", body: JSON.stringify({ apiKey: "sealed" }) }), credential, "a key in a request's body")
     const before = sent
     await claudeOAuthUsage("sealed", "Claude")
