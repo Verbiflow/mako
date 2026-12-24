@@ -8,7 +8,7 @@ import { z } from "zod"
 import { ConversationControlSchema, type ConversationControl } from "../contracts/conversation-control.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
 import type { ThreadStore } from "../threads/index.js"
-import { coldJournalManifest, type ColdJournalManifest } from "./cold-journal-manifest.js"
+import { NewerJournalLayout, coldJournalManifest, type ColdJournalManifest } from "./cold-journal-manifest.js"
 import { journalActivity } from "./last-moved.js"
 import { LiveRequestSchema } from "./live-journal.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
@@ -26,7 +26,7 @@ export interface ColdJournalInput {
 }
 
 type ColdJournalPlan =
-  | { state: "keep"; reason: "unowned" | "active" | "unsupported" | "unreadable" }
+  | { state: "keep"; reason: "unowned" | "active" | "unsupported" | "unreadable" | "newer-layout" }
   | { state: "keep"; reason: "no-journal-backup"; manifest: ColdJournalManifest }
 
 const Conversation = z.uuid()
@@ -112,7 +112,9 @@ export function planColdJournal(input: ColdJournalInput): ColdJournalPlan {
     } finally {
       db.close()
     }
-  } catch {
+  } catch (error) {
+    // A later build's tables: the journal reads, this build just can't vouch for all of it.
+    if (error instanceof NewerJournalLayout) return { state: "keep", reason: "newer-layout" }
     // SQLite and schema errors can include content. Do not forward them to a log or report.
     return { state: "keep", reason: "unreadable" }
   }

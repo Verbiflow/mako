@@ -41,6 +41,16 @@ function entries(db: DatabaseSync, table: "blocks" | "base_entries") {
   return { rows, bytes, sha256: hash.digest("hex") }
 }
 
+/**
+ * A journal holding every table this build knows, as it knows them, and tables it doesn't: a later build's (as
+ * `reply_index` is to a build from before it), which this one reads around but can't vouch for in a manifest.
+ */
+export class NewerJournalLayout extends Error {
+  constructor() {
+    super("A later build's journal layout")
+  }
+}
+
 /** A local comparison only. The binding and retained row digests must stay on the owner. */
 export function coldJournalManifest(db: DatabaseSync, binding: string, revision: number) {
   const schema = db.prepare("SELECT type, name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name").all()
@@ -54,10 +64,15 @@ export function coldJournalManifest(db: DatabaseSync, binding: string, revision:
   const ranges = schema.filter(row => RANGE_LAYOUT.some(sql => row.sql === sql))
   const headers = schema.filter(row => BASE_HEADER_LAYOUT.some(sql => row.sql === sql))
   const ordinary = schema.filter(row => !ranges.includes(row) && !headers.includes(row))
-  if (ordinary.length !== tables.size || ordinary.some(row => row.type !== "table" || !tables.has(String(row.name))) ||
-    (ranges.length && (ranges.length !== RANGE_LAYOUT.length || db.prepare("SELECT 1 FROM block_append_ranges LIMIT 1").get())) ||
-    (headers.length && headers.length !== BASE_HEADER_LAYOUT.length))
+  const holds = (rows: typeof ordinary) => rows.length === tables.size && rows.every(row => row.type === "table" && tables.has(String(row.name))) &&
+    (!ranges.length || (ranges.length === RANGE_LAYOUT.length && !db.prepare("SELECT 1 FROM block_append_ranges LIMIT 1").get())) &&
+    (!headers.length || headers.length === BASE_HEADER_LAYOUT.length)
+  if (!holds(ordinary)) {
+    // Every table this build knows, as it knows them, and some it doesn't: a later build's.
+    const later = ordinary.filter(row => row.type === "table" && !tables.has(String(row.name)))
+    if (later.length && holds(ordinary.filter(row => !later.includes(row)))) throw new NewerJournalLayout()
     throw new Error("Unknown journal layout")
+  }
   const header = Header.parse(JSON.parse(String(db.prepare("SELECT value FROM base WHERE id=1").get()?.value)))
   const retained = createHash("sha256").update(JSON.stringify(schema))
   for (const table of headers.length ? [...kept, "base_header"] : kept) {

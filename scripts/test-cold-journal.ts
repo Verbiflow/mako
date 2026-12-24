@@ -124,6 +124,16 @@ test("a settled journal can keep the exact range layout, with no pending patches
     assert.equal("manifest" in planColdJournal(input), false)
   }))
 
+test("a journal with a later build's table besides every one this build knows is kept as newer, not as unreadable", () =>
+  fixture((input, file) => {
+    manifest(input)
+    edit(file, "CREATE TABLE later_index (id INTEGER PRIMARY KEY)")
+    assert.deepEqual(planColdJournal(input), { state: "keep", reason: "newer-layout" })
+    // One missing a table this build knows is still unreadable, a later table beside it or not.
+    edit(file, "DROP TABLE prompted")
+    assert.deepEqual(planColdJournal(input), { state: "keep", reason: "unreadable" })
+  }))
+
 test("payload edits, retained state changes and incomplete journals invalidate a local match", () =>
   fixture((input, file) => {
     const expected = manifest(input)
