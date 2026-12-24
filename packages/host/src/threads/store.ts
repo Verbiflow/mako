@@ -1213,8 +1213,9 @@ export class ThreadStore {
       unvouched = new Set<string>()
       for (const row of rows) if (!sessions.has(String(row.session))) unvouched.add(String(row.session))
     }
+    const placers = new Set(this.sql("SELECT child FROM placed_accounts WHERE owner = ?").all(owner).map((row) => String(row.child)))
     const placed = new Set<string>()
-    for (const edge of this.edges().all) if (edge.placed && sessions.has(edge.parentSession)) placed.add(edge.child)
+    for (const edge of this.edges().all) if (edge.placed && placers.has(edge.child) && sessions.has(edge.parentSession)) placed.add(edge.child)
     const value = { conversations, sessions, threads, natives, placed, review, ...unvouched && { unvouched } }
     this.published = { owner, value }
     return value
@@ -1404,8 +1405,25 @@ export class ThreadStore {
           record = excluded.record, closed_at = excluded.closed_at`)
         .run(next.child, next.parent, next.name, next.op, next.run?.harness ?? null, next.run?.nativeId ?? null, JSON.stringify(next), next.createdAt, next.closedAt ?? null)
       if (!previous) this.edgesMoved = true
+      if (!previous && next.placed) this.keepPlacer(next)
       return next
     })
+  }
+
+  /**
+   * The account that owned the placing Apex's Session here as it placed `edge`'s Fin elsewhere, kept for the
+   * publication's `placed`: a Session the person assigns to an account later doesn't bring the Fins it placed before.
+   * Its journals must agree; a Fin's own Apex still being vouched for (`PENDING_FIN`) is its launch's. Inside a write.
+   */
+  private keepPlacer(edge: ThreadParent): void {
+    const owners = new Set<string>()
+    for (const row of this.sql(`SELECT a.owner, f.owner AS launched FROM journal_accounts a
+      LEFT JOIN fin_launches f ON f.conversation = a.conversation WHERE a.session = ?`).all(edge.parentSession)) {
+      const owner = row.owner === PENDING_FIN ? row.launched : row.owner
+      owners.add(typeof owner === "string" ? owner : "")
+    }
+    const [owner] = owners
+    if (owners.size === 1 && owner) this.sql("INSERT OR REPLACE INTO placed_accounts VALUES (?, ?)").run(edge.child, owner)
   }
 
   /** An internal reviewer run's edge, closed if a build from before that rule left it open; inside a write. */
@@ -5013,7 +5031,8 @@ export class ThreadStore {
         session TEXT PRIMARY KEY, thread TEXT NOT NULL, owner TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS journal_natives (
         conversation TEXT NOT NULL, harness TEXT NOT NULL, native TEXT NOT NULL,
-        PRIMARY KEY (conversation, harness, native))`)
+        PRIMARY KEY (conversation, harness, native));
+      CREATE TABLE IF NOT EXISTS placed_accounts (child TEXT PRIMARY KEY, owner TEXT NOT NULL)`)
     this.db.exec(EXECUTION_TABLES)
     this.db.exec(PLACEMENT_LOG)
     this.db.prepare("DELETE FROM placement_changes WHERE seq <= (SELECT max(seq) FROM placement_changes) - ?").run(PLACEMENT_LOG_KEEP)
