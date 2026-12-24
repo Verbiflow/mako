@@ -1144,11 +1144,7 @@ for (const [said, answer] of [
         .map(({ seq, text }): EventFrame => ({ v: PROTOCOL_VERSION, stream, seq, at: new Date().toISOString(), event: Payload.encoded(text) }))
       return { next: async () => frames.shift() ?? Promise.reject(new LinkClosedError()), close: () => {} }
     }
-    return new Proxy(inner, { get: (target, key) => {
-      if (key === "subscribe") return subscribe
-      const value: unknown = Reflect.get(target, key)
-      return typeof value === "function" ? value.bind(target) : value
-    } })
+    return { ...inner, subscribe }
   }
   const { router, events } = conversations(machine.account, join(scratch, `direct-tail-${answer}`, "conversations.json"))
   await router.start()

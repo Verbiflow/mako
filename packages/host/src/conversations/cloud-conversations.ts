@@ -3763,7 +3763,7 @@ export class CloudConversations {
     const owned = streamConversation(entry.threadId)
     if (!entry.runtime || place === undefined || routeOf(head) !== "gateway" || owned?.runtimeId !== entry.runtime) return false
     const actor: Actor = { kind: "client", client: "desktop", deviceId: connection.deviceId }
-    const tail = await askDirectTail(connection.session, entry.runtime, actor, owned.conversation, place, DIRECT_LIVE_FORM).catch((error: unknown) => {
+    const tail = await askDirectTail(connection.session, entry.runtime, actor, owned.conversation, place, DIRECT_LIVE_FORM).catch((error: Error) => {
       hostLog("cloud-conversations", "a device didn't say what its direct route sent", { stage: "follow", outcome: "refused", error: errorMessage({ error }) })
       return undefined
     })

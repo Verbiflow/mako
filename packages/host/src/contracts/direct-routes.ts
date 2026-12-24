@@ -14,7 +14,7 @@ const DIRECT_ROUTES_CALL = "mako:direct-routes"
  * the gateway or the device didn't answer, which says nothing of its routes.
  */
 export async function askDirectRoutes(gateway: ClientSession, runtimeId: string, actor: Actor): Promise<DirectRoutes | undefined> {
-  const value = await gatewayHostCalls(gateway, { runtimeId, actor, passive: true }).call(DIRECT_ROUTES_CALL, [])(1).catch((error: unknown) => {
+  const value = await gatewayHostCalls(gateway, { runtimeId, actor, passive: true }).call(DIRECT_ROUTES_CALL, [])(1).catch((error: Error) => {
     if (error instanceof RuntimeDisconnectedError || error instanceof HostCallTimeoutError) throw error
     return undefined
   })
@@ -25,7 +25,7 @@ export async function askDirectRoutes(gateway: ClientSession, runtimeId: string,
 export const DIRECT_TAIL_CALL = "mako:direct-tail"
 
 /** Lines of a conversation's direct stream after a number, and the number of the last (that number when there are none). */
-export const DirectTailSchema = z.object({ head: z.number().int().nonnegative(), lines: z.array(z.string()) })
+export const DirectTailSchema = z.lazy(() => z.object({ head: z.number().int().nonnegative(), lines: z.array(z.string()) }))
 export type DirectTail = z.infer<typeof DirectTailSchema>
 
 /**
