@@ -1747,7 +1747,7 @@ describe("direct route selection", () => {
     tailPeer.send(encodeGatewayClientFrame({ type: "event", event: { v: 1, stream: id, seq: 1, at: new Date().toISOString(), event: Payload.of({}) } }))
     await finishLan(4)
     assert.equal(session.routeOf(laptop.runtimeId).kind, "lan")
-    await assert.rejects(stream.next(), { name: "LinkClosedError" })
+    await assert.rejects(stream.next(), { name: "RouteMovedError" }, "moved, which its follower counts as no failure")
     const moved = session.subscribe({ stream: id, after: 0 })
     stream.close()
     const fresh = call(laptop, {})
@@ -2600,6 +2600,34 @@ describe("client frames", () => {
       assert.equal(await session.heard(50), false)
       await new Promise((resolve) => setTimeout(resolve, 100))
       assert.equal(near.readyState, 1, "still open")
+    } finally {
+      session.close()
+    }
+  })
+  test("a follower is told the next time the connection carrying its stream is heard, once, and not after it stops asking", async () => {
+    const [near, far] = socketPair()
+    const session = clientSessionOverSockets(() => near)
+    const settle = () => new Promise((resolve) => setImmediate(resolve))
+    try {
+      const stream = sessionStream("d-mac", "c-1")
+      const subscription = session.subscribe({ stream, after: 0 })
+      await settle()
+      let heard = 0
+      session.heardOn(stream, () => heard++)
+      far.send(PONG)
+      await settle()
+      far.send(PONG)
+      await settle()
+      assert.equal(heard, 1, "once, at the next thing heard")
+      session.heardOn(stream, () => heard++)()
+      far.send(PONG)
+      await settle()
+      assert.equal(heard, 1, "not once it stopped asking")
+      session.heardOn(sessionStream("d-other", "c-2"), () => heard++)
+      far.send(PONG)
+      await settle()
+      assert.equal(heard, 1, "nor for a stream no connection carries")
+      subscription.close()
     } finally {
       session.close()
     }

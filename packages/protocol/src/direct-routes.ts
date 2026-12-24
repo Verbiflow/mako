@@ -1,8 +1,8 @@
 import { z } from "zod"
 import { problem, type Operation, type Problem, type Reply } from "./envelope.js"
 import type { MediaWatch } from "./media.js"
-import type { Subscribe } from "./events.js"
-import { LinkClosedError, type Subscription } from "./gateway.js"
+import type { EventFrame, Subscribe } from "./events.js"
+import { LinkClosedError, RouteMovedError, type Subscription } from "./gateway.js"
 import { PING, PONG } from "./heartbeat.js"
 import { BASE_PATCH_LIVE_FORM, type LiveForm } from "./live-form.js"
 import { encodeClientFrame } from "./wire.js"
@@ -182,7 +182,8 @@ export type DirectRoutedSession = ClientSessionOverSockets & {
 }
 
 /** One subscription as the routed session handed it out, and which session carries it now. */
-type Routed = { stream: string; direct?: Direct; inner: Subscription }
+/** `moved`: ended by a route move, which its follower isn't to count as a failure (`RouteMovedError`). */
+type Routed = { stream: string; direct?: Direct; inner: Subscription; moved?: boolean }
 
 type Direct = ClientSessionOverSockets & {
   key: symbol
@@ -272,9 +273,16 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
   }
 
   /** Followers reattach with their last applied cursor. A draining socket keeps only calls. */
+  /** The session that carries `stream` now: the device's direct route it's subscribed on, else the gateway. */
+  const carrying = (stream: string): ClientSessionOverSockets => {
+    const conversation = streamConversation(stream)
+    return (conversation && devices.get(conversation.runtimeId)?.routed.get(stream)?.direct) ?? gateway
+  }
+
   const moveStreams = (device: Device) => {
     for (const routed of device.routed.values()) {
       if (routed.direct === device.session) continue
+      routed.moved = true
       unsubscribe(device, routed)
     }
   }
@@ -550,9 +558,17 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       device.routed.set(request.stream, routed)
       return {
         async next(timeoutMs) {
-          const frame = await routed.inner.next(timeoutMs)
+          // Its route moved: whatever ended it there, its follower follows again on the new one.
+          const moved = () => routed.moved === true && !closed
+          let frame: EventFrame
+          try {
+            frame = await routed.inner.next(timeoutMs)
+          } catch (error) {
+            if (moved()) throw new RouteMovedError()
+            throw error
+          }
           // Closing an inbox still permits queued frames. Only the current subscription may deliver them.
-          if (closed || device.routed.get(request.stream) !== routed) throw new LinkClosedError()
+          if (closed || device.routed.get(request.stream) !== routed) throw moved() ? new RouteMovedError() : new LinkClosedError()
           return frame
         },
         close: () => unsubscribe(device, routed),
@@ -600,10 +616,10 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     },
     ssh: (request) => gateway.ssh(request),
     probe(stream, answerMs) {
-      const conversation = streamConversation(stream)
-      const direct = conversation && devices.get(conversation.runtimeId)?.routed.get(stream)?.direct
-      const session = direct ?? gateway
-      session.probe(stream, answerMs)
+      carrying(stream).probe(stream, answerMs)
+    },
+    heardOn(stream, heard) {
+      return carrying(stream).heardOn?.(stream, heard) ?? (() => {})
     },
     wake(_onPong, answerMs) {
       gateway.wake(undefined, answerMs)

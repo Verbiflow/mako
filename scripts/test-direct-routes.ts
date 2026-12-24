@@ -19,6 +19,7 @@ import {
   PONG,
   PROTOCOL_VERSION,
   Payload,
+  RouteMovedError,
   WHOLE_LIVE_FORM,
   decodeGatewayClientFrame,
   encodeClientFrame,
@@ -639,6 +640,46 @@ test("a direct connection that ends young is the route's failure when the gatewa
   routed.close()
 })
 
+test("a direct connection that ends young again before the last end was judged is counted once, by the later verdict", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  const sockets: WebSocket[] = []
+  let answered = 0
+  // The gateway is heard, but only after the route was back and dropped again: the first verdict is the second's to give.
+  const routed = directRoutedSession({ ...gateway.session, heard: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    answered += 1
+    return true
+  } }, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => {
+      const socket = connect(route, clientsPath, token(phone))
+      sockets.push(socket)
+      return socket
+    },
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [50, 20_000],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  const cut = async (what: string) => {
+    await until(() => routed.routeOf(runtimeId)?.via === "direct", `the direct route taken before ${what}`)
+    for (const socket of sockets.splice(0)) socket.terminate()
+    await until(() => routed.routeOf(runtimeId)?.via === "gateway", `on the gateway after ${what}`)
+  }
+  const first = Date.now()
+  await cut("the first cut")
+  await cut("the second cut")
+  assert.ok(Date.now() - first < 800, "cut again before the first was judged")
+  await until(() => answered === 2, "both judged")
+  // A third young end retries at the step the failures counted say: one failure, the first step.
+  await cut("the third cut")
+  const route = routed.routeOf(runtimeId)
+  assert.ok(route?.via === "gateway")
+  assert.equal(route.failures, 1, "the two young ends counted once")
+  assert.ok(route.retryAt! - Date.now() < 5_000, "tried again at the first step, not backed off past it")
+  routed.close()
+})
+
 for (const gatewayAnswers of [false, true]) test(`a lookup of a device's routes that couldn't be made, not one of a device that has none, ${gatewayAnswers ? "counts against the route where the gateway answers, and backs off" : "waits, with nothing scheduled or counted while the gateway isn't heard, and asks again when it is"}`, bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   let lookups = 0
@@ -729,7 +770,7 @@ test("a follower back on the direct route from the gateway resumes from its plac
   // The direct connection drops (a network blip): the follower follows on the gateway, which numbers the stream its own
   // way and can't place a direct number, so it reads again there, then hears the next update through it.
   for (const socket of sockets) socket.terminate()
-  await assert.rejects(subscription.next(3_000))
+  await assert.rejects(subscription.next(3_000), RouteMovedError, "its stream moved to the gateway with the route: no failure")
   await until(() => routed.routeOf(runtimeId)?.via === "gateway", "on the gateway")
   subscription = follow()
   const onGateway = gateway.streams.at(-1)!
@@ -743,7 +784,7 @@ test("a follower back on the direct route from the gateway resumes from its plac
   // The direct route comes back: the follower moves onto it and resumes from its place there, hearing what came since,
   // the update it heard on the gateway among it (a host drops that by its revision), with nothing read again.
   await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back", 8_000)
-  await assert.rejects(subscription.next(3_000), "the gateway's subscription ends so the follower moves")
+  await assert.rejects(subscription.next(3_000), RouteMovedError, "the gateway's subscription ends so the follower moves")
   subscription = follow()
   assert.equal((await heard(subscription)).verdict, "notice", "the direct route's head, not the notice to read again")
   assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":2}" })
@@ -791,7 +832,7 @@ test("a client reaches the device directly, falls back to the gateway when it st
   assert.equal((await subscription.next(2_000)).event.text, "{\"word\":1}")
   // The device stops listening: its stream ends, the follower follows again through the gateway, and calls go there.
   await within(host.stop("a network change"), "the device's listener stopping")
-  await assert.rejects(subscription.next(3_000))
+  await assert.rejects(subscription.next(3_000), RouteMovedError, "its stream moved to the gateway with the route: no failure")
   await until(() => routed.routeOf(runtimeId)?.via === "gateway", "back on the gateway")
   subscription = routed.subscribe({ stream, after: head.seq })
   assert.deepEqual(gateway.subscribed, [stream])
@@ -801,7 +842,7 @@ test("a client reaches the device directly, falls back to the gateway when it st
   // The device listens again, on the same port: the route comes back by itself, and the follower is moved onto it.
   await within(host.start({ runtimeId, account }), "the device listening again")
   await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back", 8_000)
-  await assert.rejects(subscription.next(3_000), "the gateway's subscription ends so the follower moves")
+  await assert.rejects(subscription.next(3_000), RouteMovedError, "the gateway's subscription ends so the follower moves")
   subscription = routed.subscribe({ stream, after: head.seq })
   // The listener started again numbers the stream by the owner's numbers as before: a follower resumes from its place.
   const back = await subscription.next(2_000)
@@ -927,7 +968,7 @@ test("a client's direct connection to a removed device ends at once, and it's ne
   const before = host.reading().server?.connections ?? 0
   routed.removed(runtimeId)
   assert.deepEqual(routed.routeOf(runtimeId), { via: "gateway", why: "removed", failures: 0 })
-  await assert.rejects(subscription.next(2_000), "its direct stream ends, so the follower follows again through the gateway")
+  await assert.rejects(subscription.next(2_000), RouteMovedError, "its direct stream ends, so the follower follows again through the gateway")
   await until(() => (host.reading().server?.connections ?? 0) < before, "the direct connection closed")
   // Past every retry it would have made, it's still reached only through the gateway, which refuses a removed device.
   await new Promise((resolve) => setTimeout(resolve, 400))
