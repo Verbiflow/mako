@@ -255,6 +255,11 @@ or HEAD, or a POST whose body only asks (`Question` in `usage/cloud-account.ts`:
 archive, the Thread index's search). A write is never sent twice, a PUT included: it may have been done before the
 connection closed, and only its caller knows whether doing it again is safe.
 
+A failed call says how it failed (`CloudFailure` in `usage/cloud-failure.ts`): `unreachable` when no answer came, or
+none in time; `refused` for a 4xx; `failed` for the cloud's own 5xx; and `unreadable` for an answer this build can't
+read. HTTP alone would call that last one a success, so it gets its own `cloud request` line at `stage: answer`. A
+caller decides by the kind when asking again can help (`docs/device-network.md`).
+
 A gateway can answer heartbeats while one read waits for a wake that never answers. The host gives the read one
 minute across all attempts, including connection setup. At that point the socket forgets just that waiter. Other
 calls and subscriptions continue, and a late reply cannot answer a fresh read. If the reader closes its
