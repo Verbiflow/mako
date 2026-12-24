@@ -129,6 +129,45 @@ try {
   assert.deepEqual([...catalog["writeFiles"].keys()].filter((file) => file.startsWith(database)), [], "as no run watches it")
   measured.push(`${await toldOf(named, () => appendFile(rollout(shared), message("A step.")), "a run's own write")} ms to tell a run of its own write`)
 
+  // Changes heard close together are told once at once and once when the interval ends, on the monotonic clock.
+  await delay(150)
+  const toldBefore = named.told.length
+  for (let change = 0; change < 10; change++) catalog["fileWritten"](rollout(shared))
+  assert.equal(named.told.length - toldBefore, 1, "ten changes heard at once are told once at once")
+  await delay(200)
+  assert.equal(named.told.length - toldBefore, 2, "and once more when the interval ends")
+  // A clock set back an hour doesn't hold the next telling for that hour.
+  const realNow = Date.now
+  Date.now = () => realNow() - 3_600_000
+  try {
+    const toldThen = named.told.length
+    catalog["fileWritten"](rollout(shared))
+    await delay(150)
+    assert.equal(named.told.length - toldThen, 1, "a change after the clock was set back is told")
+  } finally {
+    Date.now = realNow
+  }
+
+  // A file replaced while its watch hears nothing (as one replaced before macOS registered the watch) is watched again
+  // when the root hears the rename, and at the active look: what was there is no longer the file watched.
+  const deaf = others[0]
+  const deafen = () => catalog["writeFiles"].get(rollout(quiet)).watcher.close()
+  const replace = (text) => {
+    writeFileSync(`${rollout(quiet)}.next`, begin(quiet) + message(text))
+    renameSync(`${rollout(quiet)}.next`, rollout(quiet))
+  }
+  deafen()
+  replace("Replaced while its watch heard nothing.")
+  watches.hear(rollout(quiet), "rename")
+  await until(() => deaf.told.length > 0, "a file the root heard replaced")
+  await toldOf(deaf, () => appendFile(rollout(quiet), message("Written after the root heard it replaced.")), "a write to a file the root heard replaced")
+  deafen()
+  replace("Replaced again, heard by nothing.")
+  const toldDeaf = deaf.told.length
+  await catalog.reconcileActive()
+  await until(() => deaf.told.length > toldDeaf, "a file the active look found replaced")
+  await toldOf(deaf, () => appendFile(rollout(quiet), message("Written after the active look found it replaced.")), "a write to a file the active look found replaced")
+
   // A session file that went and came back is watched again when the root hears it come: its writes are heard.
   const gone = others[1]
   await unlink(rollout(missing))
@@ -179,6 +218,12 @@ try {
   state.close()
 
   await catalog.stop()
+  // A watch asked for once the catalog has stopped watches nothing.
+  const stoppedFiles = openFiles()
+  const late = catalog.watchWrites(rollout(shared), () => {})
+  assert.equal(catalog["writeFiles"].get(rollout(shared))?.watcher ?? null, null, "a stopped catalog makes no watch")
+  if (fdFolder) assert.equal(openFiles(), stoppedFiles, "nor holds a file handle for one")
+  late()
   console.log(`write watches: on the file that's there, only the files a session's entries are in, no handle kept\n  ${measured.join("\n  ")}`)
 } finally {
   await rm(home, { recursive: true, force: true })
