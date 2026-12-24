@@ -258,6 +258,14 @@ status, pull request and live reads share a pending answer only for the same own
 permission. A write, a batch, a wake or a different connection ends sharing. Focus renewals and releases each reach
 the gateway as passive calls. They neither wake a machine nor start a conversation capture.
 
+Viewing a cloud Thread never leaves anything waiting in its queue, where it would keep the Thread from being archived
+("A message is on its way"). What a window asks by itself as it shows the Thread goes passive: the files its
+transcript names, the place a limit moved it from, and the machine's last setup, as well as the app tab and focus.
+The transcript and changes still wake the machine. They go as reads that won't wait out a failed start
+(`whenUnstarted: "refuse"`), so a machine that can't start answers them as soon as its wake fails, and the desk asks
+again when it answers. Before this, opening a Thread whose machine couldn't start kept each of those calls queued for
+up to half an hour. `WINDOW_LOOKS` in `CloudConversations` lists them, and `test:cloud-conversations` holds it.
+
 An unavailable device can use its saved copy only after a definite refusal. A cloud disconnect stays a cloud
 disconnect even if it names a conversation. The host preserves the existing conversation and delivery fields when
 forwarding it. Desktop main returns a structured failure to its own preload so Electron cannot add an exception
@@ -348,6 +356,16 @@ naming a machine (the person's rule of 2026-10-28): "Changes in its last 40 s we
 
 **Built:** the words, and the notice goes by itself once the Thread's next turn has run and ended (its agent went on
 from the save), so it never waits on a "Got it". `test:machine-notice-ui`.
+
+**A save that can't be restored.** A new machine restores its Thread's save before it connects, and tries
+`MACHINE_RESTORE_TRIES` (5) times, 1, 2, 5 and 10 s apart. If every try fails, it never connects, since a machine that
+spoke without the save would work on a checkout that isn't the Thread's. It says so once (`PUT machineRestorePath`,
+`MachineRestoreFailure`), with the last error, which names the step that failed: reading the save, laying down the
+checkout, opening the sessions or continuing a cut turn. Another machine would restore the same save the same way, so
+the move fails there: the person gets the `failed` notice, and no machine is made until their next message. Before
+this, a machine kept trying and never spoke, and one Thread's machines were replaced every two minutes for four days
+(2026-12-13 to 12-17). `scripts/test-machine-runtime.ts`, and `scripts/test-machine-saves.ts` for a save in an older
+format.
 
 **Archiving a Thread whose machine can't start** (2026-12-24). Archiving asks the machine to pack the checkout, so a
 machine that can't start used to leave one way out, "Archive anyway", which kept nothing of the checkout. Now the
