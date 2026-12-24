@@ -38,7 +38,8 @@ const ParentDeviceSchema = z.lazy(() => z.looseObject({ parent: z.looseObject({ 
 
 /**
  * The kinds of the account's devices that run Mako's host, as the account lists them: a Mac with its app and a machine
- * with no window. A kind a newer account adds holds nothing until this build knows it.
+ * with no window. The machine's read leaves out a device of a kind a newer account adds and keeps the rest
+ * (`machineDeviceReach`); this holds the same for any list the hold is given, so such a device holds nothing.
  */
 const HOST_KINDS: ReadonlySet<string> = new Set(["desktop", "runtime"])
 
