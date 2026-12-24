@@ -161,7 +161,9 @@ try {
   const impostorRecord = JSON.parse(await readFile(impostorNote, "utf8"))
   await writeFile(impostorNote, JSON.stringify({ ...impostorRecord, retiring: true }))
   const impostorAside = join(dirname(impostorPath), `.scratch-retiring-${impostorRecord.generation}`)
-  await rm(impostorPath, { recursive: true }); await mkdir(impostorAside)
+  // Made while the registered folder still exists, so it can't be given that folder's freed inode, as Linux often
+  // hands the next directory made.
+  await mkdir(impostorAside); await rm(impostorPath, { recursive: true })
   const settingsBefore = await scratch.settings()
   await scratch.configure({ ...settingsBefore, mode: "remove" })
   await scratch.run()
