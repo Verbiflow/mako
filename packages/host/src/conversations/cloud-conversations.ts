@@ -1296,9 +1296,12 @@ export class CloudConversations {
     if (peer?.off && peer.off.until > Date.now() && !firstParent &&
         !(peer.direct && peer.direct !== "removed" && peer.off.checking && !entry.capture && snapshotRead(channel, args))) {
       const change = runtime && this.#personChange(channel, args)
+      // A Fin opened from its parent's roster has no Session listed in the account, so it has no place to lose.
+      const placed = change && sameDestination()
       const back = change && await this.#relinked(runtime, peer, entry)
       // While it waited, the Session may have moved: what was asked of its old owner goes nowhere else.
-      if (change && (this.#entries.get(id) !== entry || !sameDestination())) throw new Error("This Session has changed. Open it again from its Thread.")
+      if (change && (this.#entries.get(id) !== entry || (placed && !sameDestination())))
+        throw new Error("This Session has changed. Open it again from its Thread.")
       if (!back) return { handled: true, value: await this.#offCall(entry, channel, args) }
     }
     let heard = peer?.heard
