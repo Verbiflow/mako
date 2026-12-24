@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { appendFileSync, existsSync, readdirSync, renameSync, writeFileSync } from "node:fs"
+import fs, { appendFileSync, existsSync, readdirSync, renameSync, writeFileSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { syncBuiltinESMExports } from "node:module"
 import { setTimeout as delay } from "node:timers/promises"
 import { SessionCatalog } from "../dist/catalog.js"
 import { identityOf } from "../dist/file-identity.js"
@@ -88,7 +89,7 @@ try {
 
   // A file replaced as its watch is made (in the same turn of the event loop, before macOS registers the watch) left
   // the watch on the file that went: a run heard none of its session's writes again.
-  const [replaced, shared, quiet, missing, failed] = ids
+  const [replaced, shared, quiet, missing, failed, refused] = ids
   const early = watchRun(replaced)
   writeFileSync(`${rollout(replaced)}.next`, begin(replaced) + message("Rewritten whole as it was watched."))
   renameSync(`${rollout(replaced)}.next`, rollout(replaced))
@@ -145,8 +146,25 @@ try {
   assert.notEqual(held.watcher, broken, "a failed watch is made again")
   await toldOf(failing, () => appendFile(rollout(failed), message("Written after the watch failed.")), "a write after the watch failed")
 
+  // A watch that can't be made on a file that's there (out of file handles, inotify's watches used up) is made at the
+  // active look once it can be.
+  const realWatch = fs.watch
+  fs.watch = (path, ...rest) => {
+    if (path !== rollout(refused)) return realWatch(path, ...rest)
+    fs.watch = realWatch
+    syncBuiltinESMExports()
+    throw Object.assign(new Error("EMFILE: too many open files, watch"), { code: "EMFILE" })
+  }
+  syncBuiltinESMExports()
+  const starved = watchRun(refused)
+  assert.equal(fs.watch, realWatch, "the watch was refused once")
+  assert.equal(catalog["writeFiles"].get(rollout(refused)).watcher, null, "a watch that couldn't be made is none")
+  await catalog.reconcileActive()
+  assert.ok(catalog["writeFiles"].get(rollout(refused)).watcher, "the active look makes it")
+  await toldOf(starved, () => appendFile(rollout(refused), message("Written once it could be watched.")), "a write once the file could be watched")
+
   // Every watch made along the way is let go: a run's watch of a file it replaced, failed or lost leaks no handle.
-  for (const run of [named, failing, ...others]) run.stop()
+  for (const run of [named, failing, starved, ...others]) run.stop()
   assert.equal(catalog["writeFiles"].size, 0, "no watched file is kept")
   if (fdFolder) assert.equal(openFiles(), baselineFiles, "and no file handle")
   state.close()

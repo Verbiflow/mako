@@ -1939,11 +1939,16 @@ export class SessionCatalog {
       }
       setImmediate(() => setImmediate(check))
     } catch {
-      // Gone between the look and the watch: it's watched when the root hears it come, or at the active look.
+      // Not watched: gone between the look and the watch, or no watch to be had (out of file handles, inotify's watches
+      // used up, no permission). A watch of no file, so the root's next rename for it or the active look tries again.
+      held.file = null
     }
   }
 
-  /** A watched file that isn't the file its watch is of (it appeared, went or was replaced) is watched again, and told. */
+  /**
+   * A watched file that isn't the file its watch is of (it appeared, went or was replaced), or one whose watch couldn't
+   * be made, is watched again, and told.
+   */
   private checkWatched(file: string): void {
     const held = this.writeFiles.get(file)
     if (!held || held.file?.id === fileIdentity(file)?.id) return
