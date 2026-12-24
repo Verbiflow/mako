@@ -68,6 +68,42 @@ to arrive than it does here, and two processes' doings come in either order. The
 - **Never raise a timeout or retry to make a check pass.** Run a changed check 30 times in a row with a busy loop per
   core before calling it fixed.
 
+## Real models and the person's accounts
+
+Nothing a test, probe, proof, benchmark or eval runs sends to a real model or a real harness account unless the person
+opts in for that run:
+
+```sh
+MAKO_REAL_MODELS=1 npm run test:session-flows -- claude
+```
+
+Agents never set `MAKO_REAL_MODELS`, not even to see a suite refuse. They prove a change on the scripted model
+(`scripts/scripted-model.ts`) in a sealed home (`sandboxed` in `scripts/harness-sandbox.ts`), and leave a real-model
+run to the person. A Fin once ran `npm run test:live`, whose `test:acp-registry` part ran a Devin check on the
+person's own account.
+
+The opt-in sits where a script reaches the person or a real model (`scripts/lib/real-models.mjs`), so it holds however
+the script is run, by name, in a chain or in CI:
+
+- the person's sign-ins: `readPersonSignIns`, which every scratch home and packaged app signed in as them reads
+  (`scratchHostHome`, `scratchHarnessHome`, `enterScratchHome`, `PackagedApp` without a `HOME` of its own);
+- a file of their sign-in, linked into a sealed home: `personSignInFile` (Devin's `credentials.toml`);
+- an API key from the shell: `shellApiKey` (`CURSOR_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and the others);
+- OpenCode Zen's hosted free models: `openCodeFreeModels`.
+
+Without the opt-in each throws before anything is sent: `<script>: refused. … It runs only with MAKO_REAL_MODELS=1`.
+A script that is a real-model suite also calls `requireRealModels` first, so it refuses before it builds or starts
+anything. In a chain beside stand-in tests it runs with `--if-real-models`, which turns the refusal into a line
+(`Devin relocate: skipped, it sends two prompts to the person's Devin account (MAKO_REAL_MODELS=1 runs it)`) and lets
+the chain go on: `npm run test:live` runs its stand-in parts and skips the real ones. A script whose real part is one
+branch among stand-ins wraps it in `realModelsFor`, which says it skipped that part. A script that runs a harness on
+the person's sign-in in their own home has no chokepoint to pass: `scripts/test-scratch-home.ts` makes it be named
+there (`onTheirSignIn`) and call `requireRealModels`.
+
+`npm run test:real-model-guard` (in the pull request gate) holds all of this: no script reads a credential, API key or
+keychain item around the chokepoints, every chain and CI list skips its real parts, and the guard refuses and skips as
+it says. No CI job runs a real model; one that must would set `MAKO_REAL_MODELS=1` on its own command line.
+
 ## Testing a host or desk change
 
 Test a change to the host or the desk on a throwaway host, never on the person's: the host they run is running
@@ -558,7 +594,7 @@ rows there. So each runs in a scratch home (`scripts/scratch-harness-home.ts`):
 a CLI or an in-process driver in `scratchHarnessHome` or `enterScratchHome`,
 a Mako host or app it starts in `scratchHostHome` (`PackagedApp` does so
 itself, in `<root>/home`), each harness signed in with access alone (an
-access token with no refresh token, or an API key), the person's CLIs on
+access token with no refresh token, or an API key, read only with `MAKO_REAL_MODELS=1`), the person's CLIs on
 `PATH`, and on macOS a keychain of the home's own, where a host keeps its
 secrets: macOS finds a login keychain under `HOME`, so the person's is out of
 reach. The copies live only as long as their run: 0600 files in 0700 folders,
