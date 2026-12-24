@@ -69,6 +69,7 @@ import type { RewindInput } from "../contracts/workspace-snapshots.js"
 import type { Relocation } from "../workspaces/index.js"
 import { changedEntryStart, compactLiveUpdates, deliverLiveUpdates, queueLiveUpdate, reduceLiveUpdates } from "@mako/sessions/live-content"
 import type { DirectRoute } from "@mako/sessions/events"
+import type { Entry } from "@mako/sessions/entries"
 import { bareCommand } from "@mako/sessions/tool-identity"
 import { questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
 import { askedWaiting } from "../contracts/agent-asks.js"
@@ -3522,8 +3523,11 @@ export class LiveConversations {
     // Readers hold `previous`; its updates were reduced against the blocks it held only when nothing replaced them since.
     const compact = compactLiveBatch(batch, { blocks: previous.blocks === delivered ? delivered : [], requests: previous.requests, ...(previous.control && { control: previous.control }) })
     const rostered = rosteredLiveBatch(compact, previous.nativeAgents)
-    // Its readers hold `previous.base`: a turn's end that added to the page sends what it added (`BasePatch`).
-    const patched = basePatchedLiveBatch(rostered ?? compact, previous.base)
+    // Its readers hold `previous.base`: a turn's end that added to the page sends what it added (`BasePatch`), a page
+    // too large to go whole too, where only its newest entries changed: a long conversation's page holds paged entries,
+    // and its every reader read the conversation again each time a read of its record moved it.
+    const patched = basePatchedLiveBatch(rostered ?? compact, previous.base,
+      batch.historyChanged && snapshot.base ? { page: snapshot.base, readable: (entry) => !isPaged(entry), carried: carriesEntries } : undefined)
     emittedBatches.publish(batch)
     this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }), ...(patched && { patched }) })
     this.relocations.changed(resident)
@@ -3655,7 +3659,12 @@ function activityMoved(before: number | undefined, after: number | undefined): b
  * took that notice instead anyway (`historyChangedNotice`, past 512KB).
  */
 function carriesBase(base: LiveSnapshot["base"]): boolean {
-  return !base || (base.entries.length <= BATCH_BASE_ENTRIES && !base.entries.some(isPaged))
+  return !base || carriesEntries(base.entries)
+}
+
+/** Whether a batch can carry `entries` of a page: at most a window's page of them, none read back from the journal. */
+function carriesEntries(entries: readonly Entry[]): boolean {
+  return entries.length <= BATCH_BASE_ENTRIES && !entries.some(isPaged)
 }
 
 /** `snapshot` with its waiting `transfer` replaced, flushed by the caller: `LiveTransfers.save` tells nobody of one unsettled. */
