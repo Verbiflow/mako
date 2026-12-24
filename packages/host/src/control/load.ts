@@ -18,6 +18,7 @@ export { MachineRunner } from "./machine-runner.js"
 export { agentCallTrust, openDeviceTrust, relayedTrust, type DeviceTrustParts } from "./device-trust-open.js"
 export { declareDeviceTrustMethods } from "./device-trust-methods.js"
 export { machineDeviceReach, reconcileDeviceCalls } from "./machine-devices.js"
+export { machineAgentCallTrust } from "./machine-agent-calls.js"
 export { Vault } from "./device-secrets.js"
 export { SimulatorTools } from "./simulators/mcp.js"
 

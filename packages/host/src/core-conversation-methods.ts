@@ -13,7 +13,7 @@ import { type MachineGatewayLink, MachineWorkspace, declareMachineSetupMethods, 
 import { AccessChoiceStore, FinDefaultsStore } from "./harnesses/index.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { Json } from "@mako/protocol"
-import { agentCallTrust } from "./control/load.js"
+import { agentCallTrust, machineAgentCallTrust, machineDeviceReach, type MachineRunner } from "./control/load.js"
 import { declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, declareAgentAskMethods, declareThreadActMethods, type MoveArrivalDeps, declareConversationMethods, CloudConversations, CloudHandOffs, SessionPublisher, declareThreadMoveMethods, type Conversations, SlotFolders, type SlotFolder, DeviceArrivals, JournalBackups } from "./conversations/index.js"
 import { declareSkillToolMethods, declareMcpToolMethods, declareHookToolMethods, declareConfigProposalMethods } from "./tools/index.js"
 import { ConversationMedia, TurnMedia } from "./media/index.js"
@@ -64,6 +64,8 @@ interface ConversationMethodsParts {
   arrival: MoveArrivalDeps | undefined
   machineWorkspace: MachineWorkspace
   machineLink: () => MachineGatewayLink | null
+  /** On a cloud machine: the key its calls are signed with; it reads the account's devices on the machine's credential too. */
+  machineRunner: MachineRunner | undefined
   workspaceClients: WorkspaceClients
   live: Conversations["live"]
   catalog: ThreadCatalog
@@ -78,7 +80,7 @@ interface ConversationMethodsParts {
  * The conversation methods every window calls (`declareConversationMethods`), with what each reads of the core, and
  * the methods behind agents' Mako tools, each of which reads its tool from the late parts once it's made.
  */
-export function declareCoreConversationMethods({ methods, toolRefusals, late, cloudConversations, deviceInventory, peerHistory, journalBackups, deviceTrust, cloudHandOffs, git, sessions, variableValues, turnMedia, conversationMedia, opened, harnesses, threads, workspaces, workspaceMovers, lifecycle, telemetry, conversationFiles, workspace, emit, accessChoices, finDefaults, deviceArrivals, arrival, machineWorkspace, machineLink, workspaceClients, live, catalog, environment, threadOutside, threadHistory, threadTree, threadNotes }: ConversationMethodsParts) {
+export function declareCoreConversationMethods({ methods, toolRefusals, late, cloudConversations, deviceInventory, peerHistory, journalBackups, deviceTrust, cloudHandOffs, git, sessions, variableValues, turnMedia, conversationMedia, opened, harnesses, threads, workspaces, workspaceMovers, lifecycle, telemetry, conversationFiles, workspace, emit, accessChoices, finDefaults, deviceArrivals, arrival, machineWorkspace, machineLink, machineRunner, workspaceClients, live, catalog, environment, threadOutside, threadHistory, threadTree, threadNotes }: ConversationMethodsParts) {
   declareConversationMethods(methods, {
     toolRefusals,
     ...late.projectSync && { projectSync: late.projectSync },
@@ -122,12 +124,15 @@ export function declareCoreConversationMethods({ methods, toolRefusals, late, cl
         deviceTrust.trust.pairedCaller(device, caller.key)
     },
     heldRedaction: () => variableValues.redaction(),
-    // An Apex on another of the person's devices on its Fins here: held to this device's grant first.
-    ...(deviceTrust && {
+    // An Apex on another of the person's devices on its Fins here: held to this device's grant first. A cloud machine
+    // keeps no grants: it holds the call to its account's own list of its desktops instead (`machineAgentCallTrust`).
+    ...(deviceTrust ? {
       agentCallTrust: (via: string, channel: string, args: Json[]) => agentCallTrust(deviceTrust, via, channel, args, (apex) => {
         const named = accountApexesOf(late.cloudConversations).find((each) => each.thread === apex)?.name
         return named ? `Apex ${named}` : "a Thread on another of your devices"
       }),
+    } : machineRunner && {
+      agentCallTrust: machineAgentCallTrust(async () => (await machineDeviceReach(machineLink, machineRunner).devices()).devices),
     }),
     shownFile: (conversation, path) => turnMedia.shownFile(conversation, path),
     keptMedia: (conversation, real) => conversationMedia.kept(conversation, real),
