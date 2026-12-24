@@ -565,6 +565,7 @@ export const STEPS = [
   [28, "tsx scripts/test-recipe-authority.ts"],
   [20, "tsx scripts/test-recipe-places.ts"],
   [87, "tsx scripts/test-recipe-proof.ts"],
+  [5, "tsx scripts/test-record-merge-fence.ts"],
   [30, "tsx scripts/test-record-reads.ts"],
   [2, "tsx scripts/test-recording-render.ts"],
   // A recording's pictures composed by the video helper, its fallback to the host's drawing, and their pixels compared.
