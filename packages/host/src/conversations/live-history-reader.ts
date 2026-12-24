@@ -11,7 +11,7 @@ import { nativeHistoryRevision } from "./native-history.js"
 import { coveredAttachments, cutOffRequests, IMAGE_ROWS, mergedBaseSteps } from "./stream-merging.js"
 import { inSlices } from "@mako/sessions/slices"
 import { ContentWeights } from "../contracts/residency.js"
-import type { Entry } from "@mako/sessions/entries"
+import { isReplyEntry, type Entry } from "@mako/sessions/entries"
 import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sessions/record-original"
 import { GATEWAY_CLIENT, hostClient, personalDevice } from "../base/host-client.js"
 import { historyReading, type HistorySource, type ProofMiss, type ViewLoss } from "./owner-history-log.js"
@@ -666,9 +666,11 @@ export class LiveHistoryReader {
       const after = await this.nativePage?.(base.ref.path)
       if (!full || full.type !== value.type || isPartial(full) || !after || nativeHistoryRevision(after) !== nativeHistoryRevision(base))
         throw new Error("The whole entry could not be read from the captured native history.")
-      // It keeps what the view added to the record's entry: its stream lines, and the live place and call id it is
-      // named by (`Entry.block`, `liveId`).
-      const named = { ...full, ...value.stream && { stream: value.stream }, ...value.block !== undefined && { block: value.block } }
+      // It keeps what the view added to the record's entry: its stream lines, and the live place, reply and call id it
+      // is named by (`Entry.block`, `reply`, `liveId`).
+      const reply = isReplyEntry(value) ? value.reply : undefined
+      let named: Entry = { ...full, ...value.stream && { stream: value.stream }, ...value.block !== undefined && { block: value.block } }
+      if (reply !== undefined && isReplyEntry(named)) named = { ...named, reply }
       value = named.type === "tool" && value.type === "tool" && value.liveId !== undefined ? { ...named, liveId: value.liveId } : named
     }
     // An image the merge took from a live row opens as the page showed it, read again from the record or not: the
