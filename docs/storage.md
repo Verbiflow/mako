@@ -492,7 +492,7 @@ the account that owned the Apex's Session as it placed the Fin is the one listin
 the person assigns to an account later brings none of the Fins it placed before. On the device it runs on, that row
 names it too, and it opens there as its own conversation (`finOpening`), never read through the Apex's device, which
 may be quiet. A Fin placed by an older build is
-owned by the pass for launches from before ownership was recorded, below, when it was placed since this device's
+owned by the pass for launches from before ownership was recorded (`ThreadStore.ownLaunches`), when it was placed since this device's
 current sign-in began. `test-fins-placed.ts found` and `test-journal-owners.ts` hold this.
 The device still checks catalog paths, archives and account ownership.
 Working in the parent alone never gives a quiet Fin live priority. Its reading copy follows its own activity.
