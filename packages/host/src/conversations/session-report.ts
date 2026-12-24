@@ -23,7 +23,7 @@ import type { Foreground } from "../base/foreground.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { ToolSteps } from "../contracts/tool-steps.js"
 import { encodeRuntimeEvent, readEventLine, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { KeptUpdates, gatewayEventLine, historyChangedNotice, liveLines, servedFor, writtenFor, type DirectSink, type KeptUpdate } from "../transport/index.js"
+import { DIRECT_KEPT, GATEWAY_KEPT, KeptUpdates, gatewayEventLine, historyChangedNotice, liveLines, servedFor, writtenFor, type DirectSink, type KeptBound, type KeptUpdate } from "../transport/index.js"
 import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
@@ -1599,13 +1599,22 @@ export class SessionPublisher {
     sink?.from({
       head: (conversation) => this.#kept.head(conversation),
       since: (conversation, after, reads) => this.#kept.since(conversation, after, reads),
-      unwatched: (conversation) => this.#letGo(conversation),
+      unwatched: (conversation) => this.#keepFor(conversation),
     })
   }
 
-  /** What's kept of a conversation goes once it's watched nowhere: its follower further back reads it again. */
-  #letGo(conversation: string): void {
+  /**
+   * What's kept of a conversation shrinks to what its watchers still need: the direct bound once the gateway stops
+   * watching it, nothing once it's watched nowhere. A follower further back reads it again.
+   */
+  #keepFor(conversation: string): void {
     if (!this.#watchedAnywhere(conversation)) this.#kept.drop(conversation)
+    else this.#kept.bound(conversation, this.#keptBound(conversation))
+  }
+
+  /** How much of `conversation`'s updates is kept: the gateway's resend window while it watches, else a direct tail's. */
+  #keptBound(conversation: string): KeptBound {
+    return this.#watching?.conversations.has(conversation) === true ? GATEWAY_KEPT : DIRECT_KEPT
   }
 
   /** Whether `conversation` may be read elsewhere now: published from here, where this host publishes. */
@@ -1634,7 +1643,7 @@ export class SessionPublisher {
       if (form !== was) hostLog("sync", "a watched conversation's watchers read another live form; its updates go in it from now", { conversation, form, was })
     }
     this.#watching = { link, conversations: new Set(conversations), forms }
-    for (const conversation of [...this.#kept.conversations()]) this.#letGo(conversation)
+    for (const conversation of [...this.#kept.conversations()]) this.#keepFor(conversation)
     if (after) this.#after = { link, after }
     this.#resend()
     for (const conversation of this.#appsFollowing?.() ?? []) this.appReady(conversation)
@@ -1748,7 +1757,7 @@ export class SessionPublisher {
     const { line: formedLine, form } = writtenFor(line.text, lines, reads)
     const update: KeptUpdate = { n, text: line.text, ...(lines.compact !== undefined && { compact: lines.compact }),
       ...(form !== undefined && form > COMPACT_LIVE_FORM && { formed: { line: formedLine, form } }), ...(correlationId && { correlationId }) }
-    this.#kept.keep(conversation, update)
+    this.#kept.keep(conversation, update, this.#keptBound(conversation))
     const current = this.#watched(conversation)
     if (!current) return
     this.#send(current, conversation, update)

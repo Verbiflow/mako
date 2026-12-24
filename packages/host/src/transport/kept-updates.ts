@@ -12,14 +12,22 @@ export type KeptUpdate = { n: number; text: string; compact?: string; formed?: {
 export type ServedUpdate = { n: number; line: string; form?: LiveForm; correlationId?: string }
 
 /**
- * A conversation's updates are kept this much, on both routes alike: what went into a link's last moments, or wasn't
+ * How much of a conversation's updates is kept, for both routes alike: what went into a link's last moments, or wasn't
  * sent while it was down, or went by on one route while its follower was on the other. Past it, a follower further back
  * reads the conversation again instead.
  */
-export const KEPT_BYTES = 512 * 1024
-export const KEPT_UPDATES = 1_024
+export type KeptBound = { updates: number; bytes: number }
 
-/** What a kept update counts against `KEPT_BYTES`: each line it keeps. */
+/** While the gateway watches a conversation: the most its watchers are resent on a new link. */
+export const GATEWAY_KEPT: KeptBound = { updates: 1_024, bytes: 512 * 1024 }
+
+/**
+ * While only direct watchers do: what a direct watcher was resumed from before updates carried the owner's numbers (a
+ * `LiveTail`'s `TAIL_FRAMES` and `TAIL_BYTES`), so watching a conversation only directly holds no more than it did.
+ */
+export const DIRECT_KEPT: KeptBound = { updates: 512, bytes: 256 * 1024 }
+
+/** What a kept update counts against a bound's bytes: each line it keeps. */
 export function keptBytes(update: KeptUpdate): number {
   return update.text.length + (update.compact?.length ?? 0) + (update.formed?.line.length ?? 0)
 }
@@ -62,8 +70,8 @@ export class KeptUpdates {
     return n
   }
 
-  /** Keeps `conversation`'s update just numbered; the oldest go past the bound, and what was kept after a gap is let go. */
-  keep(conversation: string, update: KeptUpdate): void {
+  /** Keeps `conversation`'s update just numbered; the oldest go past `bound`, and what was kept after a gap is let go. */
+  keep(conversation: string, update: KeptUpdate, bound: KeptBound): void {
     let kept = this.#kept.get(conversation)
     if (kept && kept.updates.length && kept.updates.at(-1)!.n !== update.n - 1) {
       this.#kept.delete(conversation)
@@ -73,11 +81,13 @@ export class KeptUpdates {
     if (!kept) this.#kept.set(conversation, (kept = { updates: [], bytes: 0, given: update.n - 1 }))
     kept.updates.push(update)
     kept.bytes += keptBytes(update)
-    while (kept.updates.length > KEPT_UPDATES || (kept.bytes > KEPT_BYTES && kept.updates.length > 1)) {
-      const given = kept.updates.shift()!
-      kept.bytes -= keptBytes(given)
-      kept.given = given.n
-    }
+    trim(kept, bound)
+  }
+
+  /** `conversation`'s watchers need less kept (`bound`): the oldest of what's kept of it go past that. */
+  bound(conversation: string, bound: KeptBound): void {
+    const kept = this.#kept.get(conversation)
+    if (kept) trim(kept, bound)
   }
 
   /** Lets go of what's kept of `conversation`, which nobody watches any more; its numbering goes on. */
@@ -122,5 +132,14 @@ export class KeptUpdates {
       bytes += kept.bytes
     }
     return { conversations: this.#kept.size, updates, bytes }
+  }
+}
+
+/** The oldest of `kept` go past `bound`; the newest stays, however large, so its follower is resumed from it. */
+function trim(kept: { updates: KeptUpdate[]; bytes: number; given?: number }, bound: KeptBound): void {
+  while (kept.updates.length > bound.updates || (kept.bytes > bound.bytes && kept.updates.length > 1)) {
+    const given = kept.updates.shift()!
+    kept.bytes -= keptBytes(given)
+    kept.given = given.n
   }
 }

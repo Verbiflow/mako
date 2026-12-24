@@ -40,7 +40,7 @@ import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, resumeOn, type 
 import { LINGER_MS, StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { DIRECT_TAIL_BYTES, DirectWatchers, type DirectReader } from "@mako/host/transport/direct-server"
-import { KEPT_BYTES, KEPT_UPDATES, KeptUpdates } from "@mako/host/transport/kept-updates"
+import { DIRECT_KEPT, GATEWAY_KEPT, KeptUpdates } from "@mako/host/transport/kept-updates"
 import { directTailAnswer } from "@mako/host/usage/cloud-account-methods"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
 import { gatewayHostCalls } from "@mako/host/transport/gateway-client"
@@ -111,7 +111,7 @@ const published = new KeptUpdates(1_000)
 const publish = (conversation: string, text: string): number => {
   const n = published.number(conversation)
   if (!sink?.watches(conversation)) return n
-  published.keep(conversation, { n, text })
+  published.keep(conversation, { n, text }, DIRECT_KEPT)
   sink.live(conversation, text, { n })
   return n
 }
@@ -400,7 +400,7 @@ function fedWatchers(reader: (watcher: string) => DirectReader = () => ({ form: 
   const live = (conversation: string, text: string, lines: { compact?: string; rostered?: string } = {}): number => {
     const n = kept.number(conversation)
     if (!watchers.watches(conversation)) return n
-    kept.keep(conversation, { n, text, ...(lines.compact !== undefined && { compact: lines.compact }), ...(lines.rostered !== undefined && { formed: { line: lines.rostered, form: ROSTER_LIVE_FORM } }) })
+    kept.keep(conversation, { n, text, ...(lines.compact !== undefined && { compact: lines.compact }), ...(lines.rostered !== undefined && { formed: { line: lines.rostered, form: ROSTER_LIVE_FORM } }) }, DIRECT_KEPT)
     watchers.live(conversation, text, { n, ...lines })
     return n
   }
@@ -438,7 +438,7 @@ test("a direct route numbers a conversation by its owner's numbers, and says the
   assert.equal(sent.get("old")?.seq, DIRECT_SEQ_BASE + n, "the same number to both")
   assert.equal(sent.get("old")?.n, undefined)
   // A watcher whose number is from before what's kept reads the conversation again, whole: nothing of it is applied.
-  for (let at = 0; at < KEPT_UPDATES + 1; at++) live("c", "more")
+  for (let at = 0; at < DIRECT_KEPT.updates + 1; at++) live("c", "more")
   const behind = opened("new", DIRECT_SEQ_BASE + n)
   assert.equal(behind.length, 1, "the notice alone")
   assert.equal(readStreamNotice(behind[0]!.event.text)?.streamNotice, "reread")
@@ -575,7 +575,7 @@ function publishedOnBoth() {
     watchers.close()
     publisher.close()
   }
-  return { publisher, watchers, publish, gatewaySent, directSent, verdicts, onGateway, close }
+  return { publisher, link, watchers, publish, gatewaySent, directSent, verdicts, onGateway, close }
 }
 
 test("a follower whose first subscription went through the gateway resumes the direct route by its owner's numbers, reading nothing again", () => {
@@ -625,27 +625,69 @@ test("a follower further back than the owner keeps is told once to read again, a
   assert.deepEqual(verdicts(cursor, watchers.watch("c", "phone", resumeOn(cursor.resumeAfter(), "direct", cursor.places()))), ["notice"])
   watchers.unwatch("c", "phone")
   // While it's away, more goes by than is kept.
-  for (let count = 0; count < KEPT_UPDATES + 10; count++) publish()
+  for (let count = 0; count < GATEWAY_KEPT.updates + 10; count++) publish()
   const frames = watchers.watch("c", "phone", resumeOn(cursor.resumeAfter(), "direct", cursor.places()))
   assert.equal(frames.length, 1, "the notice alone: nothing applied in part")
   assert.equal(frames[0]?.type === "event" && readStreamNotice(frames[0].event.event.text)?.streamNotice, "reread")
   assert.deepEqual(verdicts(cursor, frames), ["reread"])
-  assert.ok(gatewaySent.length > KEPT_UPDATES)
+  assert.ok(gatewaySent.length > GATEWAY_KEPT.updates)
   close()
 })
 
 test("what an owner keeps of a conversation is bounded by its bytes as well as its count", () => {
   const kept = new KeptUpdates(1_000)
   const line = "x".repeat(64 * 1024)
-  for (let count = 0; count < 100; count++) kept.keep("c", { n: kept.number("c"), text: line })
+  for (let count = 0; count < 100; count++) kept.keep("c", { n: kept.number("c"), text: line }, GATEWAY_KEPT)
   const { updates, bytes } = kept.readings()
-  assert.ok(bytes <= KEPT_BYTES, `kept ${bytes} bytes`)
-  assert.equal(updates, Math.floor(KEPT_BYTES / line.length))
+  assert.ok(bytes <= GATEWAY_KEPT.bytes, `kept ${bytes} bytes`)
+  assert.equal(updates, Math.floor(GATEWAY_KEPT.bytes / line.length))
   assert.equal(kept.since("c", kept.head("c") - updates - 1, DIRECT_LIVE_FORM), undefined, "one further back is read again")
   assert.equal(kept.since("c", kept.head("c") - updates, DIRECT_LIVE_FORM)?.length, updates)
   // One update larger than the bound is kept alone, so the follower just before it still has it.
-  kept.keep("c", { n: kept.number("c"), text: "y".repeat(KEPT_BYTES + 1) })
+  kept.keep("c", { n: kept.number("c"), text: "y".repeat(GATEWAY_KEPT.bytes + 1) }, GATEWAY_KEPT)
   assert.equal(kept.readings().updates, 1)
+})
+
+test("an owner keeps a direct tail's worth of a conversation watched only directly, the gateway's while it watches too, and none once nobody does", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const { publisher, link, watchers, publish, close } = publishedOnBoth()
+  const head = () => watchers.watch("c", "probe", 0).flatMap((frame) => frame.type === "event" ? [readStreamNotice(frame.event.event.text)?.n ?? 0] : [])[0]!
+  const now = head()
+  watchers.unwatch("c", "probe")
+  /** What a follower `back` updates behind is opened with on the direct route: resumed, or told to read again. */
+  const opened = (back: number) => {
+    const frames = watchers.watch("c", "phone", DIRECT_SEQ_BASE + now + total - back)
+    watchers.unwatch("c", "phone")
+    const notice = frames[0]?.type === "event" ? readStreamNotice(frames[0].event.event.text)?.streamNotice : undefined
+    return notice === "head" && frames.length === back + 1 ? "resumed" : notice
+  }
+  watchers.watch("c", "mac", 0)
+  const total = GATEWAY_KEPT.updates + 10
+  for (let count = 0; count < total; count++) publish()
+  assert.equal(opened(GATEWAY_KEPT.updates), "resumed", "watched through the gateway and directly: the gateway's window")
+  assert.equal(opened(GATEWAY_KEPT.updates + 1), "reread")
+  // The gateway stops watching it: what's kept shrinks to a direct tail's worth at once, not at the next update.
+  publisher.watch(link, [])
+  assert.equal(opened(DIRECT_KEPT.updates), "resumed", "watched only directly: a direct tail's worth")
+  assert.equal(opened(DIRECT_KEPT.updates + 1), "reread")
+  // The last direct watcher leaves, and its linger runs out: nothing is kept, and the numbering goes on.
+  watchers.unwatch("c", "mac")
+  t.mock.timers.tick(LINGER_MS)
+  assert.equal(watchers.watches("c"), false)
+  assert.equal(opened(1), "reread", "nothing kept once nobody watches")
+  close()
+})
+
+test("an owner keeps no more than a direct tail's worth of a conversation watched only directly, however much goes by", () => {
+  const { publisher, link, watchers, publish, close } = publishedOnBoth()
+  publisher.watch(link, [])
+  const frames = watchers.watch("c", "mac", 0)
+  const first = frames[0]?.type === "event" ? readStreamNotice(frames[0].event.event.text)?.n ?? 0 : 0
+  for (let count = 0; count < GATEWAY_KEPT.updates; count++) publish()
+  const resumedFrom = (after: number) => watchers.watch("c", "phone", DIRECT_SEQ_BASE + after).length
+  assert.equal(resumedFrom(first + GATEWAY_KEPT.updates - DIRECT_KEPT.updates), DIRECT_KEPT.updates + 1, "the head notice and a direct tail's worth")
+  assert.equal(resumedFrom(first + GATEWAY_KEPT.updates - DIRECT_KEPT.updates - 1), 1, "further back: the notice to read again alone")
+  close()
 })
 
 /** A stand-in gateway session: what went through it, and a device that says its routes when asked. */
