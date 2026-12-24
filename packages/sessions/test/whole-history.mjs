@@ -458,13 +458,17 @@ test("a fresh capture in flight cannot starve the other eligible Sessions", asyn
     const uploads = new ScopedUploads(at.store, remote, () => {}, { history: FAST })
     const started = Promise.withResolvers()
     const release = Promise.withResolvers()
-    const push = remote.pushWith.bind(remote)
-    remote.pushWith = async (bundle, pack) => {
-      if (bundle.nativeId === "first") {
-        started.resolve()
-        await release.promise
+    // The first Session's push held at the account, whichever request carries its bundle: with its chunks, or alone
+    // after them. Held at one alone, a push that went the other way was never held, and the test waited on it for good.
+    for (const route of ["pushWith", "push"]) {
+      const send = remote[route].bind(remote)
+      remote[route] = async (bundle, ...rest) => {
+        if (bundle.nativeId === "first") {
+          started.resolve()
+          await release.promise
+        }
+        return send(bundle, ...rest)
       }
-      return push(bundle, pack)
     }
     try {
       const names = ["first", "next", "old"]
