@@ -137,11 +137,13 @@ try {
   unfollow()
   measured.push(`a followed session's items arrived ${latencies.join(", ")} ms after each write`)
 
-  // An agent run watches its session: told of each write within a look (`OBSERVE_MS`, 500 ms), with nothing decoded or
-  // followed for it, while its row and capture keep the pace of a session nobody reads.
+  // An agent run watches its session: told of each write by a watch of its file, which hears a write to a file held
+  // open on every platform, with nothing decoded or followed for it, while its row and capture keep the pace of a
+  // session nobody reads. Nothing looks at its file between writes.
   const told = []
   const unwatch = catalog.watchWrites(rollout(run), () => told.push(Date.now()))
   assert.equal(catalog["follows"].has(rollout(run)), false, "a watch is no follow: nothing is decoded for it")
+  assert.equal(catalog["observations"].size, 0, "and no timer looks at its files")
   await delay(PACE_MS + 50)
   const runStart = moves.get(rollout(run))?.length ?? 0
   const runAsked = asked.length
@@ -162,12 +164,29 @@ try {
   const runAsks = asked.slice(runAsked).filter((each) => each.path === rollout(run)).length
   const runBound = Math.ceil(runSpan / PACE_MS) + 1
   measured.push(`a watched run told of each burst ${toldAfter.join(", ")} ms after it; ${runMoves} row moves and ${runAsks} captures over ${runSpan} ms (a pace allows ${runBound})`)
-  assert.ok(toldAfter.every((ms) => ms <= 500 + 150), `a watched run was told late: ${toldAfter.join(", ")} ms`)
+  assert.ok(toldAfter.every((ms) => ms <= 150), `a watched run was told late: ${toldAfter.join(", ")} ms`)
   assert.ok(runMoves <= runBound, `a watched run's row moved ${runMoves} times in ${runSpan} ms, more than once a pace (${runBound})`)
   assert.ok(runAsks <= runBound, `a watched run's capture was asked for ${runAsks} times, more than once a pace`)
+  // A write soon after one it was told of is told too, once the telling's interval is up: the last write is never lost.
+  await delay(200)
+  await write(rollout(run), message("assistant", "Told at once."))
+  await delay(20)
+  const lastWrite = Date.now()
+  await write(rollout(run), message("assistant", "Told at the end of the interval."))
+  await until(() => told.at(-1) >= lastWrite, "the run told of a write right after another", 500)
+
+  // Its file replaced (written aside and renamed over): the watch goes on with the file there now.
+  await writeFile(`${rollout(run)}.next`, begin(run, "A run reads its own tail") + message("assistant", "Rewritten whole."))
+  await rename(`${rollout(run)}.next`, rollout(run))
+  await delay(200)
+  const hadAfterReplace = told.length
+  const replacedWrite = Date.now()
+  await appendFile(rollout(run), message("assistant", "Written to the file put in its place."))
+  await until(() => told.length > hadAfterReplace, "the run told of a write to its replaced file", 1_000)
+  measured.push(`a write to a watched run's replaced file told in ${told.at(-1) - replacedWrite} ms`)
   unwatch()
   assert.equal(catalog["writeWatches"].has(rollout(run)), false, "a stopped watch goes")
-  assert.ok(![...catalog["observations"].values()].some((each) => each.targets.has(rollout(run))), "and its files are looked at no more")
+  assert.equal(catalog["writeFiles"].size, 0, "and so does its file's watch")
 
   // macOS names a write to a file opened and closed at each write a `rename`: the same file, so paced as a `change` is.
   await delay(PACE_MS + 50)

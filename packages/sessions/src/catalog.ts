@@ -23,7 +23,7 @@ import { checkReading, ColdRetries, recoverCold, verifyCold } from "./cold-recov
 import type { ForeignWrites, InstalledReading } from "./record-writers.js"
 import { UNREAD_INDEX_FILE, UnreadIndex } from "./unread-index.js"
 import { observedInstall } from "./record-observed.js"
-import { existsSync, mkdirSync, realpathSync, statSync, watch, watchFile, unwatchFile, type Stats } from "node:fs"
+import { existsSync, mkdirSync, realpathSync, statSync, watch, watchFile, unwatchFile, type FSWatcher, type Stats } from "node:fs"
 import { mkdir, readFile, rm, stat } from "node:fs/promises"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { homedir } from "node:os"
@@ -128,7 +128,11 @@ interface FollowState {
 /** Who is told a session's files changed (`watchWrites`), with nothing read for them. */
 interface WriteWatch {
   listeners: Set<() => void>
-  unobserve?: () => void
+  /** The files the session is kept in (`observationPaths`). */
+  files: string[]
+  /** When its listeners were last told, and the telling waiting for the changes heard since (`tellWritten`). */
+  told: number
+  later: NodeJS.Timeout | null
 }
 
 interface RefreshState {
@@ -163,6 +167,11 @@ const FOREIGN_SLACK_MS = 30_000
 const POLL_FILES_MS = 1000
 /** How often a followed session's files are looked at, besides directory events (`observeFollow`). */
 const OBSERVE_MS = 500
+/**
+ * The least time between two tellings that a watched session changed (`tellWritten`): one at once, then one at the end
+ * for whatever changed meanwhile. A run reads its tail at most every 500 ms, so it waits for none of them.
+ */
+const WRITE_TELL_MS = 100
 const MISSING = "-"
 /** A file as a look sees it: which file, its size and time; one gone, or never there, is `MISSING`. */
 function stampOf(info: Stats): string {
@@ -437,11 +446,10 @@ export class SessionCatalog {
   private watching = false
   private stopped = false
   /**
-   * The files followed and watched sessions are kept in, each with the stamp it had when last seen (`fileStamp`): taken
-   * at once when its first follow or watch starts, so a write that lands before the first look is a change, never the
-   * baseline. `targets` counts, by session, the follow and the watch that look at the file.
+   * The files followed sessions are kept in, each with the stamp it had when last seen (`fileStamp`): taken at once
+   * when its first follow starts, so a write that lands before the first look is a change, never the baseline.
    */
-  private observations = new Map<string, { targets: Map<string, number>; seen: string }>()
+  private observations = new Map<string, { targets: Set<string>; seen: string }>()
   private observeTimer: NodeJS.Timeout | null = null
   private observing = false
   private pending = new Map<string, { since: number; timer: NodeJS.Timeout }>()
@@ -455,6 +463,8 @@ export class SessionCatalog {
   private listeners = new Set<(event: CatalogEvent) => void>()
   private follows = new Map<string, FollowState>()
   private writeWatches = new Map<string, WriteWatch>()
+  /** Each file a watched session is kept in, its watch (null while it isn't there), and the sessions kept in it. */
+  private writeFiles = new Map<string, { watcher: FSWatcher | null; sessions: Set<string> }>()
   private refreshes = new Map<string, RefreshState>()
   /** By provider, not harness: a harness can have several (Devin's CLI and its app), and each store is read on its own. */
   private rescans = new Map<SessionProvider, RefreshState>()
@@ -1616,8 +1626,7 @@ export class SessionCatalog {
     this.watching = true
     this.refreshWatchRoots()
     this.ensurePolling()
-    for (const [path, follow] of this.follows) this.observe(path, follow)
-    for (const [path, watch] of this.writeWatches) this.observe(path, watch)
+    for (const [path, follow] of this.follows) this.observeFollow(path, follow)
     // Discovery has listed every session: what was written before the catalog started is the backfill's.
     void this.backfill?.wake("start")
     if (!this.activeTimer) {
@@ -1681,6 +1690,11 @@ export class SessionCatalog {
       try {
         const watcher = this.folders.watchRoot(root, (path, heard) => {
           if (this.watchers.get(root) !== watcher) return
+          // A watched session's file that wasn't there to watch, now that one is.
+          if (heard === "rename" && this.writeFiles.get(path)?.watcher === null) {
+            this.rewatchFile(path)
+            this.fileWritten(path)
+          }
           if (root === this.streams) this.heardWrite(path, heard, () => this.streamed(path))
           else if (this.pacesSession(path)) this.heardWrite(path, heard, () => this.noticed(path))
           else this.noticed(path)
@@ -1778,6 +1792,7 @@ export class SessionCatalog {
 
   private async reconcileActiveOnce(now: number): Promise<void> {
     for (const [path, pace] of this.paced) if (!pace.later && now - pace.lookedAt >= this.writePaceMs) this.paced.delete(path)
+    for (const [file, held] of this.writeFiles) if (!held.watcher) this.rewatchFile(file)
     const since = new Date(now - ACTIVE_WINDOW_MS).toISOString()
     const candidates: string[] = []
     for (const [path, entry] of this.byPath) {
@@ -1843,7 +1858,7 @@ export class SessionCatalog {
     state.listeners.add(listener)
     this.follows.set(path, state)
     // A selected conversation can be followed before broad discovery finishes.
-    if (!this.stopped) this.observe(path, state)
+    if (!this.stopped) this.observeFollow(path, state)
     return () => {
       state.listeners.delete(listener)
       if (state.listeners.size === 0 && this.follows.get(path) === state) {
@@ -1854,31 +1869,98 @@ export class SessionCatalog {
   }
 
   /**
-   * Tells `onWrite` that a session's files changed, looked at every `OBSERVE_MS`, until the returned stop: for an agent
-   * run, which reads its own tail when told. Nothing is decoded or sent for it, and the session's row, capture and push
-   * keep the pace of one nobody reads (`WRITE_PACE_MS`). A follow made each write a decode whose entries went nowhere,
-   * and a row move, a capture and a push.
+   * Tells `onWrite` that a session's files changed, until the returned stop: for an agent run, which reads its own tail
+   * when told. Each file is watched on its own (`fs.watch` of the file: kqueue on macOS, inotify on Linux, the folder's
+   * change notices on Windows), which hears a write to a file its writer holds open where macOS's watch of a folder
+   * doesn't, and nothing looks at a file nobody writes. Nothing is decoded or sent for it, and the session's row, capture
+   * and push keep the pace of one nobody reads (`WRITE_PACE_MS`). A follow made each write a decode whose entries went
+   * nowhere, and a row move, a capture and a push.
    */
   watchWrites(asked: string, onWrite: () => void): () => void {
     const path = this.listedPath(asked)
-    const watch = this.writeWatches.get(path) ?? { listeners: new Set<() => void>() }
+    let watch = this.writeWatches.get(path)
+    if (!watch) {
+      const provider = this.ownerOf(path)
+      watch = { listeners: new Set(), files: [...new Set(provider?.observationPaths?.(path) ?? [path])], told: 0, later: null }
+      this.writeWatches.set(path, watch)
+      for (const file of watch.files) {
+        const held = this.writeFiles.get(file) ?? { watcher: null, sessions: new Set<string>() }
+        held.sessions.add(path)
+        this.writeFiles.set(file, held)
+        if (!held.watcher && !this.stopped) held.watcher = this.watchFile(file)
+      }
+    }
+    const watched = watch
     // Its own function, so the same callback watched twice is stopped once a time.
     const listener = () => onWrite()
-    watch.listeners.add(listener)
-    this.writeWatches.set(path, watch)
-    if (!this.stopped) this.observe(path, watch)
+    watched.listeners.add(listener)
     return () => {
-      watch.listeners.delete(listener)
-      if (watch.listeners.size === 0 && this.writeWatches.get(path) === watch) {
-        watch.unobserve?.()
-        this.writeWatches.delete(path)
+      watched.listeners.delete(listener)
+      if (watched.listeners.size > 0 || this.writeWatches.get(path) !== watched) return
+      this.writeWatches.delete(path)
+      if (watched.later) clearTimeout(watched.later)
+      for (const file of watched.files) {
+        const held = this.writeFiles.get(file)
+        held?.sessions.delete(path)
+        if (!held || held.sessions.size > 0) continue
+        held.watcher?.close()
+        this.writeFiles.delete(file)
       }
     }
   }
 
+  /** A watch of one file a watched session is kept in, or null when it isn't there to watch (`rewatchFile`). */
+  private watchFile(file: string): FSWatcher | null {
+    try {
+      const watcher = watch(file, { persistent: false }, (event) => {
+        // A file renamed over, or gone: the watch was of the file that was there, so it's made again of what is now.
+        if (event === "rename") this.rewatchFile(file)
+        this.fileWritten(file)
+      })
+      watcher.on("error", () => this.rewatchFile(file))
+      return watcher
+    } catch {
+      return null
+    }
+  }
+
+  /** Watches `file` again: after it was replaced or went, when it appears, and at the active look while it's missing. */
+  private rewatchFile(file: string): void {
+    const held = this.writeFiles.get(file)
+    if (!held) return
+    held.watcher?.close()
+    held.watcher = this.stopped ? null : this.watchFile(file)
+  }
+
+  /** One of a watched session's files changed: each session kept there is told (`tellWritten`). */
+  private fileWritten(file: string): void {
+    for (const path of this.writeFiles.get(file)?.sessions ?? []) this.tellWritten(path)
+  }
+
   /**
-   * Each followed or watched file looked at every `OBSERVE_MS`, one look at a time, against the stamp it was last seen
-   * with: a change notices each followed session kept there, and tells each watched one. Runs only while one is.
+   * Tells a watched session's listeners at once, unless they were told in the last `WRITE_TELL_MS`: then once at its end,
+   * for every change heard meanwhile. Windows reports each write once or twice, and each telling crosses to the host.
+   */
+  private tellWritten(path: string): void {
+    const watch = this.writeWatches.get(path)
+    if (!watch || this.stopped) return
+    const tell = () => {
+      watch.told = Date.now()
+      for (const listener of watch.listeners) listener()
+    }
+    const now = Date.now()
+    if (now - watch.told >= WRITE_TELL_MS) return tell()
+    if (watch.later) return
+    watch.later = setTimeout(() => {
+      watch.later = null
+      if (this.writeWatches.get(path) === watch && !this.stopped) tell()
+    }, watch.told + WRITE_TELL_MS - now)
+    watch.later.unref?.()
+  }
+
+  /**
+   * Each followed file looked at every `OBSERVE_MS`, one look at a time, against the stamp it was last seen with; a
+   * change notices each session kept there. Runs only while something is followed.
    */
   private observeLater(): void {
     if (this.observeTimer || this.stopped || this.observations.size === 0) return
@@ -1896,21 +1978,18 @@ export class SessionCatalog {
           const now = await stat(file).then(stampOf, () => MISSING)
           if (this.stopped || this.observations.get(file) !== observation || now === observation.seen) continue
           observation.seen = now
-          for (const target of observation.targets.keys()) {
-            if (this.follows.get(target)?.listeners.size) this.noticed(file, target)
-            for (const wrote of this.writeWatches.get(target)?.listeners ?? []) wrote()
-          }
+          for (const target of observation.targets) this.noticed(file, target)
         }
       })().finally(() => { this.observing = false })
     }, OBSERVE_MS)
     this.observeTimer.unref?.()
   }
 
-  /** Directory notifications can silently stop arriving, and macOS reports no write to a file its writer holds open.
-   * Look only at followed and watched physical sources, once per distinct file, without parsing unchanged stores or
-   * registering more recursive directory watchers. */
-  private observe(path: string, held: FollowState | WriteWatch): void {
-    if (held.unobserve) return
+  /** Directory notifications can silently stop arriving. Reconcile only
+   * followed physical sources, once per distinct file, without parsing
+   * unchanged stores or registering more recursive directory watchers. */
+  private observeFollow(path: string, follow: FollowState): void {
+    if (follow.unobserve) return
     const provider = this.ownerOf(path)
     if (!provider) return
     const files = new Set(provider.observationPaths?.(path) ?? [path])
@@ -1919,22 +1998,20 @@ export class SessionCatalog {
       if (!observation) {
         // Synchronous: `fs.watchFile` took its first stat on the thread pool, later, and a write that landed first was
         // in that stat, so never a change; a Devin message written as its session was opened waited for the 15 s sweep.
-        observation = { targets: new Map(), seen: fileStamp(file) }
+        observation = { targets: new Set(), seen: fileStamp(file) }
         this.observations.set(file, observation)
       }
-      observation.targets.set(path, (observation.targets.get(path) ?? 0) + 1)
+      observation.targets.add(path)
     }
     this.observeLater()
-    held.unobserve = () => {
+    follow.unobserve = () => {
       for (const file of files) {
         const observation = this.observations.get(file)
         if (!observation) continue
-        const left = (observation.targets.get(path) ?? 1) - 1
-        if (left > 0) observation.targets.set(path, left)
-        else observation.targets.delete(path)
+        observation.targets.delete(path)
         if (observation.targets.size === 0) this.observations.delete(file)
       }
-      held.unobserve = undefined
+      follow.unobserve = undefined
     }
   }
 
@@ -1973,20 +2050,14 @@ export class SessionCatalog {
     // The person deleted it: Mako's records of it go too, streams and its children's files included. A session its harness deletes keeps them.
     if (ref) await this.forgetRecords(ref)
     await Promise.all([this.memoryViews.remove(path), this.views?.remove(path)])
-    this.endFollow(path)
+    this.follows.get(path)?.unobserve?.()
+    this.follows.get(path)?.listeners.clear()
+    this.follows.delete(path)
     if (this.forget(path)) {
       this.scheduleSave()
       this.emit({ type: "removed", path })
     }
     return true
-  }
-
-  /** A session that went, or the catalog stopped: its follow ends. A watch of its writes looks on until it's stopped. */
-  private endFollow(path: string): void {
-    const follow = this.follows.get(path)
-    follow?.unobserve?.()
-    follow?.listeners.clear()
-    this.follows.delete(path)
   }
 
   /** The other paths the catalog folds onto `ref`'s session: the same harness's session under one identity. */
@@ -2007,7 +2078,9 @@ export class SessionCatalog {
     for (const child of children) if (await nativeFileOf(provider, child)) await provider.remove?.(child)
     if (await nativeFileOf(provider, ref.path)) await provider.remove?.(ref.path)
     await this.forgetRecords(ref, children)
-    this.endFollow(ref.path)
+    this.follows.get(ref.path)?.unobserve?.()
+    this.follows.get(ref.path)?.listeners.clear()
+    this.follows.delete(ref.path)
     this.forget(ref.path)
     this.emit({ type: "removed", path: ref.path })
     return true
@@ -2715,12 +2788,18 @@ export class SessionCatalog {
     this.stopped = true
     this.watching = false
     this.aside?.stop()
-    for (const path of this.follows.keys()) this.endFollow(path)
+    for (const follow of this.follows.values()) {
+      follow.unobserve?.()
+      follow.listeners.clear()
+    }
+    this.follows.clear()
     for (const watch of this.writeWatches.values()) {
-      watch.unobserve?.()
+      if (watch.later) clearTimeout(watch.later)
       watch.listeners.clear()
     }
     this.writeWatches.clear()
+    for (const held of this.writeFiles.values()) held.watcher?.close()
+    this.writeFiles.clear()
     for (const watcher of this.watchers.values()) watcher.close()
     this.watchers.clear()
     for (const waiting of this.awaited.values()) waiting.close()
