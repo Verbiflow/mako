@@ -632,6 +632,7 @@ try {
     // behind a wrapper or a shell is a sealed host.
     const report = `"${process.execPath}" -e "console.log(process.env.MAKO_SEALED + ' ' + Boolean(globalThis[Symbol.for('mako.harnessLaunchGuard')]))"`
     const bare = Object.fromEntries(Object.entries(options.env).filter(([name]) => name !== SEALED_VARIABLE && name !== "NODE_OPTIONS"))
+    assert.equal(execSync(onWindows ? `echo %${SEALED_VARIABLE}%` : `echo $${SEALED_VARIABLE}`, { env: bare, encoding: "utf8" }).trim(), "1", "a child that isn't Node, as a packaged app's desktop isn't")
     assert.equal(execSync(report, { env: bare, encoding: "utf8" }).trim(), "1 true", "a Node grandchild behind a shell")
     if (!onWindows) assert.equal(execFileSync("nice", ["-n", "1", "sh", "-c", report], { env: bare, encoding: "utf8" }).trim(), "1 true", "and behind nice too")
 
