@@ -348,6 +348,18 @@ try {
       "nor another conversation's")
     const answerRead = await files.read(root, embed?.kind === "kept" ? embed.media.file : "", owned, "preview", "transcript", (real) => answers.kept("c3", real))
     assert.ok(answerRead.previewUrl && !answerRead.withheld, "the phone draws the answer's kept picture")
+    // A turn held in memory has its answer twice: in the harness's records, with when it landed, and again as it
+    // streamed, without. The streamed copy, newer, doesn't take the landed answer's place, so the copy is the phone's to read.
+    const streamed = join(shots, "streamed.png")
+    await writeFile(streamed, Buffer.from("89504e470d0a1a0a0000000d49484452000000050000000508060000009d74666b", "hex"))
+    histories.set("c4", { harness: "codex", entries: [
+      { type: "text", id: "@120", text: `Here: ![shot](${streamed})`, at: Date.now() },
+      { type: "text", id: "msg_live", text: `Here: ![shot](${streamed})` },
+    ] })
+    const held = new ConversationMedia(media, async (id) => histories.get(id) ?? null)
+    const [landed] = await held.confirm("c4", [{ callId: "answer:@120", path: streamed }])
+    assert.ok(landed?.kind === "kept")
+    assert.equal(await held.kept("c4", await realpath(landed.media.file)), true, "the landed answer's copy is the conversation's")
     files.close()
     media.close()
   }
