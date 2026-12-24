@@ -975,8 +975,8 @@ export class LiveSources {
     const cutOff = [...cutOffRequests(before.requests)].sort().join("\n")
     const work = (async (): Promise<LiveSnapshot> => {
       try {
-        const merged0 = base ? this.mergedFrom.get(base) : undefined
-        const since = merged0?.cutOff === cutOff ? merged0.reading : undefined
+        const mergedBefore = base ? this.mergedFrom.get(base) : undefined
+        const since = mergedBefore?.cutOff === cutOff ? mergedBefore.reading : undefined
         const answered = named ? await named(path, since) : await dependencies.history(path)
         const reading = answered?.reading
         // The decode's name is the merge's to keep, never the base's: a page is compared whole (`samePage`).
@@ -1092,16 +1092,15 @@ export class LiveSources {
    * newest prompt the decode `latest` was read from holds as the one `base` was merged from did (among its first
    * `unchanged` entries, `ThreadPage.reading`), then the record's own entries from that prompt on. A merge is
    * idempotent (`mergeStream`): what it made of the turns before the prompt matches itself, and the turns from it on
-   * merge as they would from the whole record. Before the live start the base is the record's own entries, so a prompt
-   * there must stand where the record has it. Read back to its start without finding one, it is the whole record, read
-   * once (`spliced` false). Null where it can't begin, or the pages moved under it: the whole record is read then.
+   * merge as they would from the whole record. A merge keeps every entry of its record, and a merged prompt its
+   * record's id, so the base holds that prompt, newest last; before the live start the base is the record's own entries,
+   * so a prompt there must stand where the record has it. Read back to its start without finding one, it is the whole
+   * record, read once (`spliced` false). Null where it can't begin, the base doesn't hold the prompt where it should, or
+   * the pages moved under it: the whole record is read then.
    */
   private async splicedRecord(path: string, latest: ThreadPage, base: ThreadPage, unchanged: number, liveStart: number | undefined): Promise<{ page: ThreadPage; spliced: boolean } | null> {
     if (unchanged === 0 || base.start !== 0 || base.hasEarlier || unchanged > latest.total || base.translator !== latest.translator ||
         base.ref.harness !== latest.ref.harness || base.ref.nativeId !== latest.ref.nativeId) return null
-    // Where each prompt stands in the base, by its id: a merged prompt keeps its record's.
-    const prompts = new Map<string, number>()
-    base.entries.forEach((entry, index) => { if (entry.type === "user" && entry.id !== undefined) prompts.set(entry.id, index) })
     const pages = [latest]
     for (let page = latest; ;) {
       for (let at = page.entries.length - 1; at >= 0; at--) {
@@ -1109,9 +1108,10 @@ export class LiveSources {
         const entry = page.entries[at]!
         // A steered prompt joins a turn already running, and can move across what it streamed beside (`StreamDifference`).
         if (index >= unchanged || entry.type !== "user" || entry.id === undefined || entry.steeringFor !== undefined) continue
-        const held = prompts.get(entry.id)
-        if (held === undefined) continue
-        if ((liveStart === undefined || index < liveStart) && held !== index) return null
+        // Read from the base's end, where the turns the record went on with stand: a turn's entries at most.
+        let held = base.entries.length - 1
+        while (held >= 0 && (base.entries[held]!.type !== "user" || base.entries[held]!.id !== entry.id)) held--
+        if (held < 0 || ((liveStart === undefined || index < liveStart) && held !== index)) return null
         const tail = pages.reverse().flatMap((read) => read.entries).slice(index - page.start)
         return { page: { ...latest, entries: [...base.entries.slice(0, held), ...tail], start: 0, hasEarlier: false }, spliced: true }
       }
