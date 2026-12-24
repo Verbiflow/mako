@@ -729,12 +729,9 @@ export class MachineRuntime {
     const restore = this.#options.restore
     if (!restore) return this.#connect(link)
     this.#restoring = link.runtimeId
-    let restored = false
-    try {
-      restored = await this.#restoreWith(restore, link, gateway)
-    } finally {
+    const restored = await this.#restoreWith(restore, link, gateway).finally(() => {
       if (this.#restoring === link.runtimeId) this.#restoring = undefined
-    }
+    })
     const current = this.#link
     if (this.#stopped || !current || !sameRuntime(current, link)) return
     if (!restored) return this.#restoreFailed(link)
