@@ -45,7 +45,7 @@ import { OpenCodeDecoder, openCodeCatalogChange, openCodePluginsActivated, type 
 import { OpenCodeInteractions, openCodeApprovalDigest } from "./interactions.js"
 import { OpenCodeAgents } from "./agents.js"
 import { OpenCodeMcpHealth, openCodeStopped } from "./notices.js"
-import { acpMcpServers } from "../../tools/index.js"
+import { acpMcpServers, throughMakoEndpoint } from "../../tools/index.js"
 import { SIDE_QUESTION_ASIDE, untilStopped, withEarlierExchanges } from "../../contracts/live-side-questions.js"
 import { OPENCODE_NATIVE_IDENTITY, OPENCODE_SIDE_QUESTIONS, OPENCODE_STEERING, openCodeLiveDeclared, type OpenCodeDriverDependencies } from "./live-declared.js"
 
@@ -232,11 +232,13 @@ function slashInvocation(text: string, catalog: OpenCodeCatalog): { kind: "comma
   return null
 }
 
-async function mcpServers(options: ProviderStartOptions): Promise<Array<{ name: string; config: Parameters<Api["client"]["mcp"]["add"]>[0]["config"] }>> {
+/** `env`: the launch's, which a stdio server on Mako's endpoint starts in, as the harness would have started it. */
+async function mcpServers(options: ProviderStartOptions, env: NodeJS.ProcessEnv): Promise<Array<{ name: string; config: Parameters<Api["client"]["mcp"]["add"]>[0]["config"] }>> {
   const servers: Array<{ name: string; config: Parameters<Api["client"]["mcp"]["add"]>[0]["config"] }> = []
   if (options.mcpSnapshot) {
     const snapshot: McpRegistrySnapshot = await options.mcpSnapshot()
-    for (const server of acpMcpServers(snapshot, "opencode", ["stdio", "http", "sse"])) {
+    // Each stdio one on Mako's endpoint, started on the agent's first call, where the grant takes it.
+    for (const server of await throughMakoEndpoint(acpMcpServers(snapshot, "opencode", ["stdio", "http", "sse"]), options.conversationTools, env)) {
       if ("command" in server)
         servers.push({ name: server.name, config: { type: "local", command: [server.command, ...server.args],
           environment: Object.fromEntries(server.env.map(({ name, value }) => [name, value])) } })
@@ -774,7 +776,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       const nativePath = options.resume ? await trace.step("session-resume", () => verifyOpenCodeSession(stores, options.resume!, options.threadPath, env)) : undefined
       const cwd = requestedCwd || homedir()
       // Mako's MCP servers are prepared while the server starts, which takes them only once its plugins are active.
-      const preparing = trace.step("mcp-preparation", () => mcpServers(options))
+      const preparing = trace.step("mcp-preparation", () => mcpServers(options, options.accountLaunch.env))
       const rooting = dependencies.approvalRoot()
       void Promise.allSettled([preparing, rooting])
       // A place on a shared server where this OpenCode can keep conversations apart there; otherwise one of its own.
