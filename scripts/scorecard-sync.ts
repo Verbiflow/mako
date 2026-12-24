@@ -33,7 +33,9 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * Each device also plays a desk: its host's events go through the desk's own state (`src/state/live-recovery.ts`), and
  * an item is shown when it is in what the desk draws (`projectAcp`, the approval asked and the Fins listed). Every item
  * carries unique markers (`mk<kind><n>w<i>`). Its latency is from the owner's desk showing a marker to the watcher's.
- * An item is complete when the watcher draws exactly what the owner draws for it.
+ * An item is complete when the watcher draws exactly what the owner draws for it. Where the two differ, they're read
+ * again for up to 30 s (`settle`): the revision each held as they were compared, and when they drew the same, or how
+ * they still differ, say whether the watcher drew the item late or never.
  *
  * Kinds: streamed text, thinking, a command and its output, a large output (its rest read as its row opens), a file edit
  * and its diff, a plan, an image a tool viewed (complete when both desks load the same bytes), a question, an approval
@@ -87,6 +89,8 @@ const now = () => performance.timeOrigin + performance.now()
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const progress = (line: string) => process.stderr.write(`${line}\n`)
 const MARKER = /\bmk([a-z]+)(\d+)w(\d+)\b/g
+/** How long two desks that differ are read again for, to tell an item drawn late from one never drawn. */
+const SETTLE_MS = 30_000
 
 /* ---------------------------------------------------------- the kinds */
 
@@ -106,7 +110,7 @@ const KindsSchema = z.array(KindSchema)
 const WhySchema = z.object({ why: z.string().optional() }).loose()
 const AddressSchema = z.object({ port: z.number() })
 const StartedSchema = z.object({ api: z.string(), signIn: z.string().optional(), status: z.string() }).loose()
-const StatusSchema = z.object({ status: z.string() }).loose().nullable()
+const StatusSchema = z.object({ status: z.string(), revision: z.number().optional() }).loose().nullable()
 /** An attachment the desk draws, carried inline or as a file. */
 const AttachmentSchema = z.object({ name: z.string(), source: z.union([z.object({ kind: z.literal("inline"), data: z.string() }).loose(), z.object({ kind: z.literal("file"), path: z.string() }).loose()]) }).loose()
 const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().optional(), name: z.string().optional(), tools: z.array(z.object({ name: z.string().optional() }).loose()).optional(), parameters: z.object({ properties: z.record(z.string(), z.unknown()).optional() }).loose().optional() }).loose()) }).loose()
@@ -819,7 +823,9 @@ async function driver(): Promise<void> {
   await sleep(2_000)
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  /** The revisions the two desks held as they were compared, and when they drew the same after (`ms`), or how they still differed. */
+  type Settle = { ownerRevision?: number; watcherRevision?: number; ms?: number; diff?: string }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; settle?: Settle; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -909,6 +915,20 @@ async function driver(): Promise<void> {
       if (differs.length) sample.diff = differs.map((key) => difference(key, mine?.[key], theirs?.[key])).join("\n")
       // Whether what differs is only how the items are kept: the same words shown, under other ids on one of the two desks.
       if (differs.length) sample.sameWords = differs.every((key) => mine?.[key] !== undefined && theirs?.[key] !== undefined && shownWords(mine[key]) === shownWords(theirs[key]))
+      if (differs.length) {
+        // Whether the watcher draws it late or never: the revision each desk holds as they're compared (a watcher behind
+        // the owner's hasn't had its last batch yet), and how long after that the two drew the same, read again until then.
+        const [mineAt, theirsAt] = await Promise.all([owner.ask("status", { conversation: id }), watcher.ask("status", { conversation: id })]).then((both) => both.map((each) => StatusSchema.parse(each)))
+        const from = now()
+        let still = sample.diff
+        for (const deadline = from + SETTLE_MS; still !== undefined && now() < deadline; ) {
+          await sleep(250)
+          const [mineNow, theirsNow] = await Promise.all([owner.ask("items", { conversation: id }), watcher.ask("items", { conversation: id })]).then((both) => both.map((each) => ItemsSchema.parse(each)))
+          const left = families.filter((key) => mineNow?.[key] !== theirsNow?.[key])
+          still = left.length ? left.map((key) => difference(key, mineNow?.[key], theirsNow?.[key])).join("\n") : undefined
+        }
+        sample.settle = { ownerRevision: mineAt?.revision, watcherRevision: theirsAt?.revision, ...(still === undefined ? { ms: Math.round(now() - from) } : { diff: still }) }
+      }
       if (kind === "image") {
         // An image is complete where the watcher's desk loads the same bytes the owner's does, however it's carried.
         const [ownerImage, watcherImage] = await Promise.all([owner.ask("media", { conversation: id, name: `mkimg${n}w1.png` }), watcher.ask("media", { conversation: id, name: `mkimg${n}w1.png` })]).then((both) => both.map((each) => MediaSchema.parse(each)))
