@@ -65,7 +65,7 @@ import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { auditSnapshot } from "./performance-audit-fixtures.js"
 import { DeviceIdSchema, MoveIdSchema, RuntimeIdSchema, type SessionExecution } from "@mako/host/contracts/thread-execution"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
-import { decodeRuntimeValue, encodeRuntimeEvent, readEventLine, splitRuntimeEventLine } from "@mako/host/contracts/runtime-value"
+import { decodeRuntimeValue, encodeRuntimeEvent, readEventLine, runtimeEventLine, splitRuntimeEventLine } from "@mako/host/contracts/runtime-value"
 import { traceOf } from "@mako/host/contracts/live-conversations"
 import { SyncRecorder, describeFollow, describeList, describeOwner } from "@mako/host/contracts/sync-readings"
 
@@ -1682,7 +1682,7 @@ test("past what's kept on a new link where only a move's steps went by, its watc
   assert.equal(live.length, GATEWAY_KEPT.updates, "every step still kept, the newest last")
 })
 
-test("what's kept after a resend counts each line kept, its compact one too where its watchers read it, so a conversation keeps no more than its bound", async () => {
+test("what's kept after a resend counts each line kept, its compact one where its watchers read it, so a conversation keeps no more than its bound", async () => {
   const live: Array<{ revision: number; historyChanged?: boolean }> = []
   const served = { version: 9, sessions: () => true, ephemeral: () => false, live: (_conversation: string, event: Payload) => {
     const { batch } = SentBatchSchema.parse(JSON.parse(readEventLine(event.text)?.payload ?? "{}"))
@@ -1690,8 +1690,9 @@ test("what's kept after a resend counts each line kept, its compact one too wher
     return true
   } }
   const publisher = new SessionPublisher({ rows: () => [row(1)], now: () => NOW, schedule: () => {} })
-  // Each kept whole and compact, about 100 KB a line: two fit in what a conversation keeps (512 KB), three don't.
-  const text = "x".repeat(100 * 1024)
+  // Each kept compact alone, as no watcher reads only the whole form, about 200 KB a line: two fit in what a
+  // conversation keeps (512 KB), three don't.
+  const text = "x".repeat(200 * 1024)
   // SAFETY: a batch as a live driver sends one, with its compact form, filled only as far as the publisher reads it.
   const batch = (revision: number) => encodeRuntimeEvent({ type: "live-batch", batch: { id: "c-1", revision, epoch: "e-1", updates: [{ kind: "text", text }] },
     compact: { id: "c-1", revision, epoch: "e-1", updates: [{ kind: "text", text }] } } as never)
@@ -1706,7 +1707,7 @@ test("what's kept after a resend counts each line kept, its compact one too wher
   publisher.linked(second)
   publisher.watch(second.link, ["c-1"], { "c-1": 0 }, { "c-1": COMPACT_LIVE_FORM })
   assert.deepEqual(live.map((each) => each.revision), [1, 2])
-  // Down again, a third: over the bound with both lines of each counted, so the first is given up.
+  // Down again, a third: over the bound with each line counted, so the first is given up.
   publisher.report(undefined)
   publisher.event("event", batch(3))
   const third = { link: await newLink(), served }
@@ -1789,13 +1790,68 @@ test("once an update kept as a page patch was given up, a new link's watchers re
   publisher.linked(first)
   publisher.watch(first.link, ["c-1"], undefined, { "c-1": BASE_PATCH_LIVE_FORM })
   publisher.report(undefined)
-  // Each kept whole, compact and as a patch, about 100 KB a line: the first is given up to keep the second.
-  publisher.event("event", pagedBatch(1, 100 * 1024))
-  publisher.event("event", pagedBatch(2, 100 * 1024))
+  // Each kept compact and as a patch, about 150 KB a line: the first is given up to keep the second.
+  publisher.event("event", pagedBatch(1, 150 * 1024))
+  publisher.event("event", pagedBatch(2, 150 * 1024))
   const second = { link: await newLink(), served }
   publisher.linked(second)
   publisher.watch(second.link, ["c-1"], { "c-1": 0 }, { "c-1": BASE_PATCH_LIVE_FORM })
   assert.deepEqual(sent, [{ revision: 2, form: WHOLE_LIVE_FORM, page: "notice" }], "the second's patch is on a page its watchers may not hold: the notice goes instead")
+})
+
+test("a turn's end is kept whole only while a gateway watcher reads only the whole form: compact and as what changed while all read newer", async () => {
+  const served = { version: BASE_PATCH_LIVE_VERSION, sessions: () => true, ephemeral: () => false, live: () => true }
+  const publisher = new SessionPublisher({ rows: () => [row(1)], now: () => NOW, schedule: () => {} })
+  const link = { link: await newLink(), served }
+  publisher.linked(link)
+  // As the gateway says before its watchers say what they read: every one reads the whole form, and it's kept so.
+  publisher.watch(link.link, ["c-1"])
+  const first = pagedBatch(1, 10 * 1024)
+  publisher.event("event", first)
+  const whole = runtimeEventLine("event", first).length - 1
+  assert.equal(publisher.kept().bytes, whole, "kept whole, its one line a reader of the whole form reads")
+  // Its watchers all read patches now: the next is kept compact and as the patch, not whole as well.
+  publisher.watch(link.link, ["c-1"], undefined, { "c-1": BASE_PATCH_LIVE_FORM })
+  const second = pagedBatch(2, 10 * 1024)
+  publisher.event("event", second)
+  assert.equal(publisher.kept().bytes, whole + second.compact!.length + second.patched!.length, "no whole line no watcher reads")
+  // One that reads only the whole form joins: the next is kept whole again, and only so.
+  publisher.watch(link.link, ["c-1"], undefined, { "c-1": WHOLE_LIVE_FORM })
+  const third = pagedBatch(3, 10 * 1024)
+  publisher.event("event", third)
+  assert.equal(publisher.kept().bytes, whole + second.compact!.length + second.patched!.length + runtimeEventLine("event", third).length - 1)
+  publisher.close()
+})
+
+test("a gateway watcher that reads only the whole form, joining mid-turn, is sent each update it missed whole or told to read the conversation again, never a line it can't read", async () => {
+  const sent: Array<SentPage & { n: number }> = []
+  const served = { version: BASE_PATCH_LIVE_VERSION, sessions: () => true, ephemeral: () => false,
+    live: (_conversation: string, event: Payload, options?: { n: number; form?: number }) => (sent.push({ ...sentPage(event, options?.form), n: options!.n }), true) }
+  const publisher = new SessionPublisher({ rows: () => [row(1)], now: () => NOW, schedule: () => {} })
+  const first = { link: await newLink(), served }
+  publisher.linked(first)
+  publisher.watch(first.link, ["c-1"], undefined, { "c-1": BASE_PATCH_LIVE_FORM })
+  publisher.event("event", pagedBatch(1))
+  publisher.event("event", pagedBatch(2))
+  // Mid-turn, a watcher that reads only the whole form joins: what follows goes whole.
+  publisher.watch(first.link, ["c-1"], undefined, { "c-1": WHOLE_LIVE_FORM })
+  publisher.event("event", pagedBatch(3))
+  const relayed = sent.map((each) => each.n)
+  assert.deepEqual(sent.splice(0).map(({ n: _n, ...page }) => page), [
+    { revision: 1, form: BASE_PATCH_LIVE_FORM, page: "patch" }, { revision: 2, form: BASE_PATCH_LIVE_FORM, page: "patch" }, { revision: 3, form: WHOLE_LIVE_FORM, page: "whole" }])
+  // A new link the gateway relayed nothing on: the first two were kept for readers of patches, so it reads again.
+  publisher.report(undefined)
+  const second = { link: await newLink(), served }
+  publisher.linked(second)
+  publisher.watch(second.link, ["c-1"], { "c-1": 0 }, { "c-1": WHOLE_LIVE_FORM })
+  assert.deepEqual(sent.splice(0), [{ revision: 3, form: WHOLE_LIVE_FORM, page: "notice", n: relayed[2]! }], "the notice, at the newest batch")
+  // One it relayed the first two on: the third, kept whole, goes whole.
+  publisher.report(undefined)
+  const third = { link: await newLink(), served }
+  publisher.linked(third)
+  publisher.watch(third.link, ["c-1"], { "c-1": relayed[1]! }, { "c-1": WHOLE_LIVE_FORM })
+  assert.deepEqual(sent.splice(0), [{ revision: 3, form: WHOLE_LIVE_FORM, page: "whole", n: relayed[2]! }])
+  publisher.close()
 })
 
 test("a report says when it went, and each row whose list-shown fields changed says when they did; an older link hears neither", async () => {

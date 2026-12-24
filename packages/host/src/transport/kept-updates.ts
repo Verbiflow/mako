@@ -6,8 +6,9 @@ import { historyChangedNotice } from "./gateway.js"
 
 /**
  * One update of a watched conversation, numbered by its owner and kept to be sent again. While the gateway watches it:
- * its line whole (or the notice in its place), its compact line where it has one that fits, and `formed`, its line in
- * the newer form the gateway's watchers read (a roster or a history page as what changed), where they read one. While
+ * its compact line where it has one that fits, `formed`, its line in the newer form the gateway's watchers read (a
+ * roster or a history page as what changed), where they read one, and its line whole (or the notice in its place)
+ * only while a watcher it went to reads only that, or it has no other line they read (`unreadWhole`). While
  * only direct watchers do: the one line they were sent, in the form they all read, as a direct tail kept it before
  * (`text` whole, else `compact` or `formed`). Its lines alone: the event would hold every other form it has (its batch's
  * history page among them) for as long as it's kept. `batch` when it's one of the conversation's batches, not a move's
@@ -175,6 +176,23 @@ export class KeptUpdates {
     numbered.updates.push(update)
     numbered.bytes += keptBytes(update)
     trim(numbered, bound)
+  }
+
+  /**
+   * Every watcher of `conversation` reads `reads` and none reads only the whole form: each kept update's whole line
+   * goes where it keeps another line they read. One that reads only the whole form later is told to read the
+   * conversation again where it isn't kept (`since`, `servedFor`), never sent a line it can't read.
+   */
+  unreadWhole(conversation: string, reads: LiveForm): void {
+    const numbered = this.#numbered.get(conversation)
+    if (!numbered) return
+    for (const update of numbered.updates) {
+      if (update.text === undefined) continue
+      const other = (update.formed !== undefined && readsLiveForm(reads, update.formed.form)) || (update.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM))
+      if (!other) continue
+      numbered.bytes -= update.text.length
+      delete update.text
+    }
   }
 
   /** `conversation`'s watchers need less kept (`bound`): the oldest of what's kept of it go past that. */

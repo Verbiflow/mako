@@ -1617,8 +1617,12 @@ export class SessionPublisher {
    * watching it, nothing once it's watched nowhere. A follower further back reads it again.
    */
   #keepFor(conversation: string): void {
-    if (!this.#watchedAnywhere(conversation)) this.#kept.drop(conversation)
-    else this.#kept.bound(conversation, this.#keptBound(conversation))
+    if (!this.#watchedAnywhere(conversation)) return this.#kept.drop(conversation)
+    this.#kept.bound(conversation, this.#keptBound(conversation))
+    // Watched through the gateway alone, by watchers that all read a newer form than the whole one: the whole lines
+    // kept for one that read only it go. A direct watcher may still read only it (its form isn't said here): they stay
+    // until it goes too.
+    if (this.#watching?.conversations.has(conversation) === true && this.#direct?.watches(conversation) !== true) this.#kept.unreadWhole(conversation, this.#formOf(conversation))
   }
 
   /** How much of `conversation`'s updates is kept: the gateway's resend window while it watches, else a direct tail's. */
@@ -1783,9 +1787,12 @@ export class SessionPublisher {
     const n = this.#kept.number(conversation)
     const correlationId = event.trace
     // Direct watchers get it in the newest form they all read (`writtenFor`); the gateway's in the newest form it says
-    // they read, up to which its lines are written. While the gateway watches, it's kept whole, compact, and in the
-    // gateway's form, for a later link or watcher that reads less; while only direct watchers do, as they were sent it
-    // alone, as their tail kept it before, so as many updates are kept in as many bytes.
+    // they read, up to which its lines are written. While the gateway watches, it's kept compact and in the gateway's
+    // form, for a later link or watcher that reads less, and whole only while a watcher it went to reads only that (or
+    // it has no other line they read): a turn's end at a long history is its page whole twice over, so a later link or
+    // watcher that reads only the whole form is told to read the conversation again instead (`servedFor`). While only
+    // direct watchers watch, it's kept as they were sent it alone, as their tail kept it before, so as many updates
+    // are kept in as many bytes.
     const direct = this.#direct?.watches(conversation) === true
     const gatewayForm = this.#formOf(conversation)
     const lines = liveLines(event, direct ? LIVE_FORM : gatewayForm)
@@ -1793,7 +1800,8 @@ export class SessionPublisher {
     const batch = event.type === "live-batch" ? { batch: true as const } : undefined
     const update: KeptUpdate = this.#watching?.conversations.has(conversation) !== true && sent ? { n, ...keptAsSent(sent), ...(correlationId && { correlationId }), ...batch } : (() => {
       const { line: formedLine, form } = writtenFor(line.text, lines, gatewayForm)
-      return { n, text: line.text, ...(lines.compact !== undefined && { compact: lines.compact }),
+      const whole = form === undefined || (sent !== undefined && sent.form === undefined)
+      return { n, ...(whole && { text: line.text }), ...(lines.compact !== undefined && { compact: lines.compact }),
         ...(form !== undefined && form > COMPACT_LIVE_FORM && { formed: { line: formedLine, form } }), ...(correlationId && { correlationId }), ...batch }
     })()
     this.#kept.keep(conversation, update, this.#keptBound(conversation))

@@ -801,6 +801,54 @@ test("gateway watchers get a conversation's updates in the form they read, wheth
   assert.deepEqual(forms, [ROSTER_LIVE_FORM, ROSTER_LIVE_FORM], "the roster as what changed, as they said they read")
 })
 
+test("a whole line kept for a direct watcher that reads only it goes once that watcher does, and one like it back later reads the conversation again", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
+  // SAFETY: a link the publisher only tells apart from another, never sends on.
+  const link = {} as never
+  publisher.linked({ link, served: { version: LINK_VERSION, sessions: () => true, ephemeral: () => false, live: () => true } })
+  publisher.watch(link, ["c"], undefined, { c: ROSTER_LIVE_FORM })
+  // An older build's Mac reads only the whole form; every gateway watcher reads rosters.
+  const watchers = new DirectWatchers<string>(runtimeId, () => {}, (watcher) => ({ form: watcher === "older" ? WHOLE_LIVE_FORM : DIRECT_LIVE_FORM, numbered: true }), () => 1_000)
+  publisher.direct(watchers)
+  const opened = watchers.watch("c", "older", 0)
+  const first = opened[0]?.type === "event" ? readStreamNotice(opened[0].event.event.text)?.n ?? 0 : 0
+  // SAFETY: a batch with every form, filled only as far as the publisher reads it.
+  const event = { type: "live-batch", conversation: "c", payload: "{\"id\":\"c\",\"revision\":1}", compact: "{\"id\":\"c\",\"c\":1}", rostered: "{\"id\":\"c\",\"rosterPatch\":{}}" } as never
+  publisher.event("event", event)
+  const whole = runtimeEventLine("event", event).length - 1
+  const { compact, rostered } = event as { compact: string; rostered: string }
+  assert.equal(publisher.kept().bytes, whole + compact.length + rostered.length, "whole, for the direct watcher that reads only that, and the gateway's lines")
+  // The gateway says again what its watchers read: the direct watcher still may read only the whole line, so it stays.
+  publisher.watch(link, ["c"], undefined, { c: ROSTER_LIVE_FORM })
+  assert.equal(publisher.kept().bytes, whole + compact.length + rostered.length)
+  watchers.unwatch("c", "older")
+  t.mock.timers.tick(LINGER_MS)
+  assert.equal(publisher.kept().bytes, compact.length + rostered.length, "no watcher reads only the whole line now")
+  const back = watchers.watch("c", "older", DIRECT_SEQ_BASE + first)
+  assert.equal(back.length, 1)
+  assert.equal(back[0]?.type === "event" && readStreamNotice(back[0].event.event.text)?.streamNotice, "reread", "told to read again, not sent a line it can't read")
+  assert.equal(watchers.watch("c", "newer", DIRECT_SEQ_BASE + first).length, 2, "one that reads rosters is resumed")
+  watchers.close()
+  publisher.close()
+})
+
+test("an owner's kept update drops its whole line once its watchers all read another of its lines, and keeps it where they read no other", () => {
+  const kept = new KeptUpdates(unreservedNumbers(1_000))
+  kept.keep("c", { n: kept.number("c"), text: "w".repeat(100), compact: "c".repeat(40) }, GATEWAY_KEPT)
+  kept.keep("c", { n: kept.number("c"), text: "w".repeat(100), formed: { line: "p".repeat(10), form: BASE_PATCH_LIVE_FORM } }, GATEWAY_KEPT)
+  kept.keep("c", { n: kept.number("c"), text: "s".repeat(30) }, GATEWAY_KEPT)
+  kept.unreadWhole("c", WHOLE_LIVE_FORM)
+  assert.equal(kept.readings().bytes, 280, "a reader of the whole form reads each whole")
+  kept.unreadWhole("c", COMPACT_LIVE_FORM)
+  assert.equal(kept.readings().bytes, 180, "compact readers read the first compact; the second's patch they don't")
+  assert.deepEqual(kept.since("c", 1_000, COMPACT_LIVE_FORM)?.map((each) => each.line.length), [40, 100, 30])
+  kept.unreadWhole("c", BASE_PATCH_LIVE_FORM)
+  assert.equal(kept.readings().bytes, 80)
+  assert.deepEqual(kept.since("c", 1_000, BASE_PATCH_LIVE_FORM)?.map((each) => each.line.length), [40, 10, 30])
+  assert.equal(kept.since("c", 1_000, WHOLE_LIVE_FORM), undefined, "one that reads only the whole form reads again")
+})
+
 for (const lingering of [false, true]) test(`a conversation watched only directly keeps as many of a turn's updates as a direct tail did, in what its watchers were sent${lingering ? ", while its last watcher's linger lasts too" : ""}`, () => {
   const { publisher, link, watchers, close } = publishedOnBoth()
   publisher.watch(link, [])
