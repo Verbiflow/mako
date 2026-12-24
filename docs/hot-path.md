@@ -60,13 +60,19 @@ turn's end) moved such a page by the turn the record gained, and every window,
 the owner's own included, read its whole window again: 2.4 to 3.3 MB of a
 watcher's reads in a two-round scorecard run on one computer
 (`scripts/test-paged-page-patch.ts`). A merge of the record holds only to what
-it read (every block, the page, its bindings, the turns cut off), not the whole
-snapshot: a turn's conversation moves just after its session settles (its run
-named, its request's checkpoint saved), and a read merging the turn's copy
-meanwhile was thrown away, so the next read merged it again and moved the page
-for every reader once more. A block added meanwhile still throws it away, since
-the record may have gone on with it (`scripts/test-record-merge-fence.ts`,
-`scripts/test-base-source.ts`). A paged window, which read everything it
+it read, not the whole snapshot: every block (one added meanwhile could be what
+the record went on with), the page and where it was read from, what it covers,
+its live start, what a fork's parent supplied, the ancestry, the bindings and
+the turns cut off, and, as when it began, no turn running or being dispatched,
+so the record isn't going on past the blocks. A turn's conversation moves just
+after its session settles (its run named, its request's checkpoint saved), and
+a read merging the turn's copy meanwhile was thrown away, so the next read
+merged it again and moved the page for every reader once more. Everything else
+that moves (the session, usage, the requests' own fields) is kept: the merge is
+checked again after the write ahead of it and lands on the conversation as it
+is then, never as it was when the read began. A completion of a turn a crash
+cut off holds to the whole snapshot, since it is of the very requests it read
+(`scripts/test-record-merge-fence.ts`, `scripts/test-base-source.ts`). A paged window, which read everything it
 held again for every page change (9 of a watcher's 12 reads in six turns), now
 takes the new page into what it holds (`splicedBase`, `splicePage`): its earlier
 entries stay, the page's replace the rest from where it began, and its view and
