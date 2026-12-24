@@ -1,7 +1,7 @@
 import { RemoteAppHintSchema, type RemoteAppHint } from "@mako/host/contracts/remote-app"
 import { macCall, type Owner } from "./start"
 import { BELONGING_CALLS } from "@mako/host/contracts/apex-belonging"
-import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, sessionStream, type Actor, type Json, type Subscription } from "@mako/protocol"
+import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, RouteMovedError, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, sessionStream, type Actor, type Json, type Subscription } from "@mako/protocol"
 import { answerClientCall, isClientCall, openableLink, UNOPENABLE_LINK, type ClientAnswers } from "@mako/host/contracts/client-calls"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { conversationCallId } from "@mako/host/contracts/conversation-calls"
@@ -609,8 +609,9 @@ export class WebConversations {
    * time (the snapshot covers what came before), and after the last event heard each time after. A device's conversation
    * streams while watched, and its gateway keeps the last few: followed again after the last update heard, a number
    * skipped is asked for again from there, and one too old to have is read again as a snapshot. A stream that ends is
-   * followed again at once, then with a backoff (`followAgainInMs`); one silent while its conversation is at work has its
-   * connection asked whether it's alive, so a stalled link is replaced in seconds.
+   * followed again at once, then with a backoff (`followAgainInMs`) until its link is heard while it's open (`heardOn`) or
+   * a frame applies; one whose route moved (`RouteMovedError`) is followed again at once, which is no failure. One silent
+   * while its conversation is at work has its connection asked whether it's alive, so a stalled link is replaced in seconds.
    */
   async #run(owner: ListedOwner, follow: Follow): Promise<void> {
     let failures = 0
@@ -620,6 +621,7 @@ export class WebConversations {
     const readings = webSync.follow(owner.stream, this.#labelOf(follow.conversations))
     let probedAt: number | undefined
     while (!follow.stopped) {
+      let moved = false
       try {
         const resumes = owner.kind === "cloud" ? cursor.last !== undefined : cursor.numbered
         // A device's stream resumes on the route it's taken from its place there; the desk drops what it heard already.
@@ -632,53 +634,69 @@ export class WebConversations {
         if (!first && !resumes) for (const conversation of follow.conversations) this.#sync(conversation, true)
         first = false
         let gap = false
-        while (!gap) {
-          let frame
-          try {
-            frame = await subscription.next(this.#working(follow.conversations) ? SILENT_WHILE_WORKING_MS : undefined)
-          } catch (error) {
-            if (!(error instanceof NothingArrivedError)) throw error
-            this.#gateway.session.probe(owner.stream, PROBE_ANSWER_MS)
-            readings.probe()
-            probedAt = Date.now()
-            continue
+        // Opened, its link is sound once anything more comes on it while it's still open: its backoff starts over then.
+        // Opening alone says only that the route is up, not that it stays up; a frame applied says it too.
+        let hearing: (() => void) | undefined
+        try {
+          while (!gap) {
+            let frame
+            try {
+              frame = await subscription.next(this.#working(follow.conversations) ? SILENT_WHILE_WORKING_MS : undefined)
+            } catch (error) {
+              if (!(error instanceof NothingArrivedError)) throw error
+              this.#gateway.session.probe(owner.stream, PROBE_ANSWER_MS)
+              readings.probe()
+              probedAt = Date.now()
+              continue
+            }
+            const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text, ...frame.ephemeral && { ephemeral: true } })
+            if (verdict.kind === "notice" || verdict.kind === "reread") hearing ??= this.#gateway.session.heardOn?.(owner.stream, () => {
+              failures = 0
+            })
+            // Passing state (steps and app hints): applied as it comes, moving no cursor and counting as no update.
+            if (verdict.kind === "ephemeral") {
+              this.#heard(frame.event.text, follow.conversations, owner)
+              continue
+            }
+            if (verdict.kind === "notice" || verdict.kind === "duplicate") continue
+            if (verdict.kind === "reread") {
+              readings.reread()
+              this.#appsReconnected?.(this.#appOwner(owner))
+              for (const conversation of follow.conversations) this.#sync(conversation, true)
+              continue
+            }
+            if (verdict.kind === "gap") {
+              readings.gap()
+              readings.followedAgain("gap")
+              gap = true
+              continue
+            }
+            failures = 0
+            gapsInRow = 0
+            // A Mac's update is the Mac answering, live: one streaming a turn isn't said to be unreachable. (A cloud Thread's
+            // stream is its log, which a sleeping machine's past still fills.)
+            if (owner.kind === "device") answered(macPlace(owner.deviceId))
+            const heard = this.#heard(frame.event.text, follow.conversations, owner)
+            readings.heard(heard?.emittedAt, heard?.compact)
           }
-          const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text, ...frame.ephemeral && { ephemeral: true } })
-          // Passing state (steps and app hints): applied as it comes, moving no cursor and counting as no update.
-          if (verdict.kind === "ephemeral") {
-            this.#heard(frame.event.text, follow.conversations, owner)
-            continue
-          }
-          if (verdict.kind === "notice" || verdict.kind === "duplicate") continue
-          if (verdict.kind === "reread") {
-            readings.reread()
-            this.#appsReconnected?.(this.#appOwner(owner))
-            for (const conversation of follow.conversations) this.#sync(conversation, true)
-            continue
-          }
-          if (verdict.kind === "gap") {
-            readings.gap()
-            readings.followedAgain("gap")
-            gap = true
-            continue
-          }
-          failures = 0
-          gapsInRow = 0
-          // A Mac's update is the Mac answering, live: one streaming a turn isn't said to be unreachable. (A cloud Thread's
-          // stream is its log, which a sleeping machine's past still fills.)
-          if (owner.kind === "device") answered(macPlace(owner.deviceId))
-          const heard = this.#heard(frame.event.text, follow.conversations, owner)
-          readings.heard(heard?.emittedAt, heard?.compact)
+        } finally {
+          hearing?.()
         }
         // A number skipped: asked for again at once after the last one heard. Gap after gap is a stream that fails.
         if (++gapsInRow <= 3) continue
       } catch (error) {
         if (follow.stopped) return
-        readings.followedAgain(!(error instanceof LinkClosedError) ? "failed" : probedAt !== undefined && Date.now() - probedAt < PROBE_ANSWER_MS * 2 ? "silent" : "closed")
+        // Its route moved (a device's direct route came up, went down or changed): followed again on the new one at once.
+        if (error instanceof RouteMovedError) {
+          readings.followedAgain("moved")
+          moved = true
+        } else {
+          readings.followedAgain(!(error instanceof LinkClosedError) ? "failed" : probedAt !== undefined && Date.now() - probedAt < PROBE_ANSWER_MS * 2 ? "silent" : "closed")
+          CONSOLE_LOG.warn("a conversation's stream ended; following it again", { stream: owner.stream, error: error instanceof Error ? error.message : String(error) })
+        }
         probedAt = undefined
-        CONSOLE_LOG.warn("a conversation's stream ended; following it again", { stream: owner.stream, error: error instanceof Error ? error.message : String(error) })
       }
-      await this.#wait(followAgainInMs(failures++))
+      await this.#wait(moved ? followAgainInMs(0) : followAgainInMs(failures++))
     }
   }
 

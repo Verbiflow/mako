@@ -1772,6 +1772,35 @@ describe("direct route selection", () => {
     assert.equal(tailPeer.readyState, 3)
   })
 
+  test("a follower on a device's direct route is told when that route is heard, not the gateway, and not the route it moved from", async (t) => {
+    const { session, tailPeer, lanPeer, finishLan } = await tailFirst(t)
+    const id = sessionStream(laptop.runtimeId, "one")
+    const stream = session.subscribe({ stream: id, after: 0 })
+    await turn()
+    let heard = 0
+    session.heardOn(id, () => heard++)
+    tailPeer.send(PONG)
+    await turn()
+    assert.equal(heard, 1, "the tailnet carrying it was heard")
+    session.heardOn(id, () => heard++)
+    // A call still on its way keeps the tailnet open after the move.
+    const old = call(laptop, {})
+    const pending = session.call(old)
+    await turn()
+    await finishLan(4)
+    assert.equal(session.routeOf(laptop.runtimeId).kind, "lan")
+    await assert.rejects(stream.next(), { name: "RouteMovedError" })
+    const before = heard
+    assert.equal(tailPeer.readyState, 1)
+    tailPeer.send(PONG)
+    lanPeer.send(PONG)
+    await turn()
+    assert.equal(heard, before, "the route it moved from says nothing of the one it's on, nor the one it's on of a stream it no longer carries")
+    tailPeer.send(encodeGatewayClientFrame({ type: "reply", reply: answer(old, "old") }))
+    assert.deepEqual(await pending, answer(old, "old"))
+    stream.close()
+  })
+
   test("a delayed first pong gets warm samples, and a dropped LAN leaves a busy tailnet intact", async (t) => {
     const { session, tailPeer, lanPeer, finishLan, gateway, first } = await tailFirst(t, false)
     const old = call(laptop, {})
@@ -2628,6 +2657,54 @@ describe("client frames", () => {
       await settle()
       assert.equal(heard, 1, "nor for a stream no connection carries")
       subscription.close()
+    } finally {
+      session.close()
+    }
+  })
+  test("a follower is told only of its own stream's connection: a pong on another Thread's or the account's says nothing of it", async () => {
+    const pairs = []
+    const session = clientSessionOverSockets(() => {
+      const pair = socketPair()
+      pairs.push(pair)
+      return pair[0]
+    })
+    const settle = () => new Promise((resolve) => setImmediate(resolve))
+    try {
+      const stream = sessionStream("d-mac", "c-1")
+      const subscription = session.subscribe({ stream, after: 0 })
+      void session.call({ ...operation, id: crypto.randomUUID(), target: { kind: "thread", threadId: "th-2" }, input: Payload.of({}) })
+      await settle()
+      assert.equal(pairs.length, 2)
+      let heard = 0
+      session.heardOn(stream, () => heard++)
+      pairs[1][1].send(PONG)
+      await settle()
+      assert.equal(heard, 0, "another connection's pong")
+      pairs[0][1].send(PONG)
+      await settle()
+      assert.equal(heard, 1, "its own connection's")
+      subscription.close()
+    } finally {
+      session.close()
+    }
+  })
+  for (const [name, ending] of [
+    ["a refusal of the stream", (stream) => ({ type: "refused", stream, problem: problem("unauthorized", "No", "c-1", "not-applied") })],
+    ["the connection closing", () => ({ type: "closing", problem: problem("unauthorized", "The credential expired", "c-1", "not-applied", { status: 401 }) })],
+  ]) test(`a frame that ends a follower's stream (${name}) isn't its link heard`, async () => {
+    const [near, far] = socketPair()
+    const session = clientSessionOverSockets(() => near)
+    const settle = () => new Promise((resolve) => setImmediate(resolve))
+    try {
+      const stream = sessionStream("d-mac", "c-1")
+      const subscription = session.subscribe({ stream, after: 0 })
+      await settle()
+      let heard = 0
+      session.heardOn(stream, () => heard++)
+      far.send(encodeGatewayClientFrame(ending(stream)))
+      await settle()
+      await assert.rejects(subscription.next(100), { name: "LinkClosedError" }, "the stream ended")
+      assert.equal(heard, 0, "so nothing showed its link sound")
     } finally {
       session.close()
     }

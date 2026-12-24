@@ -238,7 +238,9 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
   }
   /** The Thread's object's word on its machine, written into its stream as the gateway writes it (`machineNoticeText`). */
   const notice = (threadId: string, state: ThreadMachineNotice["state"]) => threads.emit(threadId, Payload.encoded(machineNoticeText({ at: Date.now(), state })))
-  return { account, calls, uploads, created, asked, machineState, bases, batch, notice, network, served, wake, app, forkSessions, filing, gateway, folder }
+  /** Any other line of the machine host's on its Thread's stream. */
+  const line = (threadId: string, text: string) => threads.emit(threadId, Payload.encoded(text))
+  return { account, calls, uploads, created, asked, machineState, bases, batch, notice, line, network, served, wake, app, forkSessions, filing, gateway, folder }
 }
 
 /**
@@ -1231,13 +1233,19 @@ async function idleFollower(name: string, ends: { error: () => Error; heard: boo
   machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
   machine.account.onThreadListings = () => () => {}
   const subscribedAt: number[] = []
+  // Each time the follower asked to hear of its link: how many frames its subscription had handed it by then, and how
+  // many times it stopped asking.
+  const hearings: Array<{ handed: number; stops: number }> = []
+  let handed = 0
   const ending = (subscription: Subscription): Subscription => {
     let opening = true
     return {
       next: async (ms) => {
         if (opening) {
           opening = false
-          return subscription.next(ms)
+          const frame = await subscription.next(ms)
+          handed++
+          return frame
         }
         await new Promise((resolve) => setTimeout(resolve, 20))
         subscription.close()
@@ -1252,6 +1260,7 @@ async function idleFollower(name: string, ends: { error: () => Error; heard: boo
     const subscribe = (request: Parameters<ClientSession["subscribe"]>[0], places?: Parameters<ClientSession["subscribe"]>[1]): Subscription => {
       if (request.stream !== stream) return inner.subscribe(request, places)
       subscribedAt.push(performance.now())
+      handed = 0
       if (ends.alternate && subscribedAt.length % 2 === 0) return ending(inner.subscribe(request, places))
       const frames = [{ seq: opened, text: streamNoticeText({ streamNotice: "head", head: opened }) }]
         .map(({ seq, text }): EventFrame => ({ v: PROTOCOL_VERSION, stream, seq, at: new Date().toISOString(), event: Payload.encoded(text) }))
@@ -1259,9 +1268,13 @@ async function idleFollower(name: string, ends: { error: () => Error; heard: boo
     }
     const heardOn = (heardStream: string, heard: () => void): (() => void) => {
       if (heardStream !== stream) return inner.heardOn?.(heardStream, heard) ?? (() => {})
-      if (!ends.heard) return () => {}
-      const timer = setTimeout(heard, 5)
-      return () => clearTimeout(timer)
+      const hearing = { handed, stops: 0 }
+      hearings.push(hearing)
+      const timer = ends.heard ? setTimeout(heard, 5) : undefined
+      return () => {
+        hearing.stops++
+        clearTimeout(timer)
+      }
     }
     return { ...inner, subscribe, heardOn }
   }
@@ -1282,7 +1295,7 @@ async function idleFollower(name: string, ends: { error: () => Error; heard: boo
     stopHearing()
     await router.dispose()
   }
-  return { subscribedAt, warned, rereads, waits, until7, stop }
+  return { subscribedAt, hearings, warned, rereads, waits, until7, stop }
 }
 
 test("an idle conversation's follower moved from route to route subscribes again promptly each time, its backoff never growing", async () => {
@@ -1304,6 +1317,13 @@ test("a peer that ends every subscription right after it opens is followed again
   assert.ok(follower.subscribedAt.length <= 5, `subscribed ${follower.subscribedAt.length} times in 5 s: ${follower.waits().join(", ")} ms`)
   assert.equal(follower.warned.length, 1, "one warning for the whole episode")
   await follower.stop()
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  // It asks to hear of its link once per subscription, only after the opening notice (opening alone proves nothing), and
+  // stops asking once that subscription ends, however it ends.
+  const { hearings, subscribedAt } = follower
+  assert.ok(hearings.length >= subscribedAt.length - 1 && hearings.length <= subscribedAt.length, `${hearings.length} asks for ${subscribedAt.length} subscriptions`)
+  assert.deepEqual(hearings.filter((hearing) => hearing.handed < 1), [], "none before its subscription's opening notice")
+  assert.deepEqual(hearings.filter((hearing) => hearing.stops !== 1), [], "each stopped once")
 })
 
 test("a follower whose link is heard while its subscription is open starts its backoff over, and warns again of the next drop", async () => {
@@ -2224,6 +2244,27 @@ test("a desktop that answers a status in tens of milliseconds is read again with
   assert.equal(changedFloor(12), 3_000, "a kept folder's owner")
   assert.equal(changedFloor(450), 4_500)
   assert.equal(changedFloor(1_500), 10_000, "an owner that rescans every repository for each read")
+})
+
+test("a cloud Thread whose machine was lost shows what its agent does on the next one, whatever the lost machine's clock said", async () => {
+  const machine = await cloudMachine()
+  const { router, events } = conversations(machine.account, join(scratch, "machine-lost-activity", "conversations.json"))
+  const conversationId = randomUUID()
+  const options = { conversationId, cloud: { repository: REPOSITORY }, initialRequest: { id: "r-1", text: "hi", attachments: [] } }
+  assert.ok((await router.route("mako:live-start", ["claude", "/Users/me/project", options])).handled)
+  const [threadId] = machine.created
+  const acted = (updatedAt: number) => machine.line(threadId!, runtimeEventLine("event", encodeRuntimeEvent({ type: "control-activity", activity: { conversationId, kind: "browser", operation: "click", target: "Save", status: "running", updatedAt } })).slice(0, -1))
+  const activities = () => events.filter((event) => event.type === "control-activity")
+    .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "control-activity" }>>(event.payload).activity.updatedAt)
+  acted(5_000)
+  await until("the first machine's activity shown", () => activities().length === 1)
+  // Older by the same machine's clock: what it did before, never shown after what it did since.
+  acted(4_000)
+  machine.notice(threadId!, "changes-lost")
+  await until("the lost machine heard of", () => events.some((event) => event.type === "cloud-machine-notice"))
+  acted(1_000)
+  await until("the next machine's activity shown", () => activities().includes(1_000))
+  assert.deepEqual(activities(), [5_000, 1_000])
 })
 
 test("a cloud Thread is followed as its own work: what it logs hours on names no call, not even the one that started it", async () => {
