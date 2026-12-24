@@ -55,6 +55,8 @@ setTimeout(() => process.exit(1), 500)
       MAKO_LAUNCH_ROOT: root,
     }
     delete env.ELECTRON_RUN_AS_NODE
+    // Mako's own copies of the harnesses come before PATH: from a shell Mako opened, they'd start instead of the recorder.
+    delete env.MAKO_HARNESS_BUILDS
     const { default: electron } = await import("electron")
     const child = spawn(electron, [root], { stdio: "inherit", env })
     const deadline = setTimeout(() => child.kill("SIGTERM"), 120_000)

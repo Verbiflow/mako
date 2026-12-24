@@ -242,8 +242,10 @@ function harnesses(): string[] {
 /** Runs `work` with `provider`'s registered driver pointed at a stand-in that behaves as `behavior`. */
 async function withStandIn(provider: string, behavior: string, work: (made: { dir: string; pids: string; env: NodeJS.ProcessEnv }) => Promise<void>): Promise<void> {
   const made = await peer(provider, behavior)
-  const overrides = await conformance(provider).standIn(made.dir, made.env)
-  const env = { ...process.env, ...overrides }
+  // Mako's own copies of the harnesses (`MAKO_HARNESS_BUILDS`, set in a shell Mako opened) come before `PATH`, so a
+  // stand-in found there would lose to the real harness, on this shell's home.
+  const overrides = { ...await conformance(provider).standIn(made.dir, made.env), MAKO_HARNESS_BUILDS: undefined }
+  const env = Object.fromEntries(Object.entries({ ...process.env, ...overrides }).filter(([, value]) => value !== undefined))
   await withProcessEnv(overrides, () => work({ dir: made.dir, pids: made.pids, env }))
 }
 
