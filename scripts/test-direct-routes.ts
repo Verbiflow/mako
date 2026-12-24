@@ -565,7 +565,10 @@ for (const gatewayAnswers of [false, true]) test(`a lookup of a device's routes 
   })
   await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
   if (gatewayAnswers) {
-    await until(() => routed.routeOf(runtimeId)?.via === "gateway" && routed.routeOf(runtimeId)?.failures === 2, "two lookups counted")
+    await until(() => {
+      const route = routed.routeOf(runtimeId)
+      return route?.via === "gateway" && route.failures === 2
+    }, "two lookups counted")
     const route = routed.routeOf(runtimeId)
     assert.ok(route?.via === "gateway" && route.why === "unreachable")
     assert.ok(route.retryAt! - Date.now() > 10_000, "and the route backs off")
