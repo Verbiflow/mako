@@ -120,6 +120,9 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
   const accepted = useAcp((state) => activeLiveAcp(state)?.requests)
   const limit = native || waitsFor ? undefined : usageLimitWait(accepted ?? [])
   const delivery = limit?.request.continues?.auto ? listed.filter(request => request.id !== limit.request.id) : listed
+  // The first held by the host for its device: the header says what the row does, why it waits.
+  const firstHeld = useMessageHeld(delivery[0]?.id ?? "")
+  const elsewhere = useAcp((state) => activeLiveAcp(state)?.elsewhere)
   const [expanded, setExpanded] = useState(false)
   const [pageIndex, setPageIndex] = useState(0)
   // What was queued when the list was first drawn stands; what's queued after it arrives (`animate-enter`).
@@ -164,6 +167,8 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
                 ? `Trying again at ${clockText(delivery[0].retry.at)}`
               : delivery[0]?.status === "held"
                 ? "Paused"
+                : firstHeld
+                  ? `Sends once ${elsewhere ?? "its device"} can be reached`
                 : delivery[0] && "waiting" in delivery[0] && delivery[0].waiting
                   ? "Waiting for Mako"
                   : delivery[0] && "steering" in delivery[0] && delivery[0].steering
@@ -245,7 +250,8 @@ function OutboxLine({ conversation, request }: { conversation: string; request: 
   // Its answer was lost on the way, and the host sends it again, once, when the device that runs it can be reached. It
   // can be removed only while the host waits for that device: a try on its way may still land.
   const hostHeld = useMessageHeld(request.id)
-  const words = request.refused ? "This message wasn’t sent." : hostHeld ? "On its way once the link to its device is back." : held ? request.checking ? "Delivery hasn’t been confirmed" : "Waiting for recovery" : request.checking ? "Delivery hasn’t been confirmed. Mako won’t send this again." : request.waiting
+  const elsewhere = useAcp((state) => activeLiveAcp(state)?.elsewhere)
+  const words = request.refused ? "This message wasn’t sent." : hostHeld ? `On its way once ${elsewhere ?? "its device"} can be reached.` : held ? request.checking ? "Delivery hasn’t been confirmed" : "Waiting for recovery" : request.checking ? "Delivery hasn’t been confirmed. Mako won’t send this again." : request.waiting
     ? `${request.waiting.replace(/\.$/, "")}. It goes by itself${request.steering ? ", into the turn or after it" : ""}.`
     : request.steering ? "Steering into the running turn…" : "Sending…"
   return (
