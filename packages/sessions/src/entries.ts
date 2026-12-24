@@ -297,6 +297,66 @@ export function isReplyEntry(entry: Entry): entry is ReplyEntry {
   return entry.type === "text" || entry.type === "thinking" || entry.type === "attachment" || entry.type === "proposed-plan" || entry.type === "tool"
 }
 
+/**
+ * What the desk's grouping of entries into replies (`entriesToMessages`) reads of an entry. The host reads the same of
+ * a block, or of a row of its journal, to say where a reply a page begins inside of opened (`replyOpened`).
+ */
+export interface ReplyFacts {
+  type: string
+  model?: unknown
+  usage?: unknown
+  retries?: unknown
+}
+
+/**
+ * An entry's part in a reply: a prompt or a marker `closes` the reply drawn before it; an unread record and a
+ * provider's retries that ended draw nothing and `pass`, leaving it open; anything else `draws` in a reply.
+ */
+export function replyRole(entry: ReplyFacts): "closes" | "passes" | "draws" {
+  switch (entry.type) {
+    case "user":
+    case "provider-turn":
+      return "closes"
+    case "event":
+      return entry.retries !== undefined ? "passes" : "closes"
+    case "unread":
+      return "passes"
+    default:
+      return "draws"
+  }
+}
+
+/** Whether an entry that draws goes on in the reply open before it, as one that hasn't `ended`: unless it names its model. */
+export function continuesReply(entry: ReplyFacts, ended: boolean): boolean {
+  return !ended && (entry.type === "plan" || entry.model === undefined)
+}
+
+/** Whether an entry ends the reply it draws in: it carries the turn's usage. */
+export function endsReply(entry: ReplyFacts): boolean {
+  return entry.type !== "plan" && entry.usage !== undefined
+}
+
+/**
+ * Where the reply that the entry at `index` draws in opened, read back no further than `from` (`at` reads an entry or
+ * its facts): `index` when it opens its own, undefined when it draws in none. A page beginning inside a reply names it
+ * by this, as a desk holding that reply from its start does.
+ */
+export function replyOpened(at: (index: number) => ReplyFacts | undefined, index: number, from: number): number | undefined {
+  let opener = at(index)
+  if (!opener || replyRole(opener) !== "draws") return undefined
+  let opened = index
+  for (let back = index - 1; back >= from; back--) {
+    const entry = at(back)
+    if (!entry) break
+    const role = replyRole(entry)
+    if (role === "passes") continue
+    if (role === "closes" || !continuesReply(opener, endsReply(entry))) break
+    opened = back
+    opener = entry
+  }
+  return opened
+}
+
 /** A plan entry as the plan card it is, under the harness's id for the plan. */
 export function proposedPlan(entry: EntryOf<"proposed-plan">): ProposedPlan {
   const plan: ProposedPlan = { type: "proposed-plan", id: entry.plan ?? entry.id, text: entry.text, status: entry.status }

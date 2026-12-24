@@ -1,4 +1,4 @@
-import { isReplyEntry, joined, type Entry, type EntryOf, type MakoCommand, type RecordRef } from "./entries.js"
+import { continuesReply, endsReply, joined, type Entry, type EntryOf, type MakoCommand, type RecordRef } from "./entries.js"
 
 /**
  * One history of a conversation's turns from its two truths: the entries
@@ -311,7 +311,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
   const appendPair = (a: Unit, b: Unit) => {
     // Words take the place of the wordless blocks just before them in their reply, the first of which opened it live.
     let place = b.from
-    if (words(b) && !opensReply(stream[b.from]!))
+    if (words(b) && continuesReply(stream[b.from]!, false))
       while (place > 1 && drawsNothing(stream[place - 1]!) && !endsReply(stream[place - 1]!)) place--
     const opens = words(b) && loose !== undefined
     settle(opens ? place : undefined)
@@ -435,16 +435,6 @@ function* units(entries: readonly Entry[]): Steps<Unit[]> {
     found.push(unit)
   }
   return found
-}
-
-/** An entry that opens a reply of its own on the desk, naming its model. */
-function opensReply(entry: Entry): boolean {
-  return isReplyEntry(entry) && entry.model !== undefined
-}
-
-/** An entry that ends its reply on the desk, carrying the turn's usage. */
-function endsReply(entry: Entry): boolean {
-  return isReplyEntry(entry) && entry.usage !== undefined
 }
 
 function drawsNothing(entry: Entry): boolean {
