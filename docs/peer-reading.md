@@ -22,6 +22,8 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   Carry live epoch and revision when known. A changed revision queues one newest read. A repaired
   stream gap that invalidates a previously complete revision sets `repair` instead: it queues the
   same read, but it is the desktop's own mark, not the owner's word, so saved files stay valid.
+  The mark holds until the owner's revision moves: a listing that only says the owner woke, slept
+  or got busy keeps it, so the copy is still checked once the owner answers.
   Set `online` false for a disconnected owner. Call `reconnect(device)` on a new link to resume
   interrupted reads. Reserve `read = beginRead()` just before a foreground newest request and
   pass `observe(row, snapshot, read)` the same number and the original row on completion.
@@ -845,7 +847,9 @@ conversation, not this desktop's repairs. When the desktop misses an account upd
 listing again, it marks each copy to be checked again with its owner. An owner that's off can't
 answer that check, and nothing it said has changed, so its files and older page images still open.
 Once the listing says the conversation changed, they wait for the owner again. Each copy keeps the
-owner's revision as one short digest beside its own.
+owner's revision as one short digest beside its own. An older build saves copies without that
+digest, so after a rollback and an upgrade a copy can hold none, or a past one. A copy current by its
+own revision still counts, so those copies' files open as before.
 
 The compact listing alone cannot prove a file. A settled Thread’s existing passive newest-page
 read can also keep up to two recent outputs totaling 16 KiB. Up to 512 additional lightweight references
