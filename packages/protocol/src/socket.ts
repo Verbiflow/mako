@@ -17,7 +17,7 @@ import {
   type RuntimeLink,
   type Subscription,
 } from "./gateway.js"
-import { type AnswerTime, PONG, answerTime, sendPing } from "./heartbeat.js"
+import { type AnswerTime, PONG, answerTime, openingWithin, sendPing } from "./heartbeat.js"
 import { EPHEMERAL_PARAM, type WindowLiveForm, WHOLE_LIVE_FORM, readingLiveForm } from "./live-form.js"
 import {
   BinaryMessageSchema,
@@ -209,10 +209,13 @@ export type CarriedFrame = {
 const ASKED_MOST = 1_024
 
 type Connection = {
+  /** The socket as soon as it's made, open or not: what a drop or a close ends, even while it's opening. */
+  made: Promise<MessageSocket>
+  /** The socket once it's open. */
   socket: Promise<MessageSocket>
   /** When anything last came from the gateway on it, a pong included. */
   heard: number
-  /** Its socket's answer time once it's open, past which each check's answer time runs (`answerTime`). */
+  /** Its socket's answer time once it's made, past which each check's answer time runs (`answerTime`). */
   answer?: AnswerTime
   /** Ends it now: its calls are answered unknown and its subscriptions end, for their readers to follow again. */
   drop(): void
@@ -259,10 +262,17 @@ function stopChecks(connection: Connection): void {
  * past the connection's own round trip, so a healthy one on a slow path answers in time. A connection still opening
  * isn't asked: nothing has been waited on it yet, and its opening is the answer. Asked before it opened, it was given
  * the slack alone from before its dial finished, so on a slow path every new connection was dropped before its answer
- * could arrive.
+ * could arrive. It is dropped once it has been opening longer than a dial takes at `shown`, the round trip the other
+ * connections to the same gateway have shown: a socket whose path died before the upgrade was answered stays opening
+ * for minutes.
  */
-function checkConnection(connection: Connection, slackMs: number, onPong?: (ms: number) => void): void {
+function checkConnection(connection: Connection, slackMs: number, shown: () => number | undefined, onPong?: (ms: number) => void): void {
   if (connection.stopping || !connection.answer) return
+  const openingMs = connection.answer.opening()
+  if (openingMs !== undefined) {
+    if (openingMs > openingWithin(slackMs, shown())) connection.drop()
+    return
+  }
   const answerMs = connection.answer.within(slackMs)
   const deadline = Date.now() + answerMs
   const pending = connection.check
@@ -331,6 +341,12 @@ export type ClientSessionOptions = {
   quietMs?: number
   /** How long a quiet connection has to answer its probe: a phone's network can take seconds. Five unless given. */
   quietProbeMs?: number
+  /**
+   * A round trip to the gateway measured outside this session (a request to the same address for a connection's
+   * token, or another link to it), if any: how long a connection is given to open when none of this session's has
+   * shown one yet, rather than the most a round trip is taken to be.
+   */
+  roundTrip?: () => number | undefined
   /** Renews each connection's token in the socket before it's due, so it's never torn down to renew. */
   credential?: ConnectionCredential
   /**
@@ -393,24 +409,37 @@ export function clientSessionOverSockets(
   const quietCheckMs = options.quietCheckMs ?? 5_000
   const quietProbeMs = options.quietProbeMs ?? 5_000
 
+  /** The round trip this gateway's connections have shown, the longest of them, or one measured outside the session. */
+  const shown = (): number | undefined => {
+    let most: number | undefined
+    for (const connection of connections.values()) {
+      const ms = connection.answer?.roundTrip()
+      if (ms !== undefined && (most === undefined || ms > most)) most = ms
+    }
+    return most ?? options.roundTrip?.()
+  }
+
   const connect = (endpoint: ClientEndpoint): Connection => {
     const key = endpointKey(endpoint)
     const found = connections.get(key)
     if (found) return found
+    const made = Promise.resolve(open(endpoint))
     const connection: Connection = {
-      socket: Promise.resolve(open(endpoint)).then((socket) => {
+      made,
+      socket: made.then((socket) => {
         const answer = answerTime(socket)
         // A socket handed over open (a direct route's, probed already) has its round trips measured on it.
         if (socket.readyState !== OPEN) answer.dialed()
+        connection.answer = answer
         return opened(socket).then((ready) => {
           answer.opened()
-          connection.answer = answer
           return ready
         })
       }),
       heard: Date.now(),
       drop: () => {
-        void connection.socket.then((socket) => socket.close(4000, "silent"), () => undefined)
+        // Closed at once, even while it's opening: a socket left to open after it was given up holds its dial.
+        void connection.made.then((socket) => socket.close(4000, "silent"), () => undefined)
         lost()
         options.onDrop?.()
       },
@@ -554,7 +583,7 @@ export function clientSessionOverSockets(
         if (quietMs !== undefined)
           connection.quiet = setInterval(() => {
             if (Date.now() - connection.heard > quietMs && socket.readyState === OPEN)
-              checkConnection(connection, quietProbeMs)
+              checkConnection(connection, quietProbeMs, shown)
           }, quietCheckMs)
       },
       () => lost()
@@ -718,12 +747,12 @@ export function clientSessionOverSockets(
       for (const connection of connections.values()) {
         if (connection.stopping) continue
         stopChecks(connection)
-        void connection.socket.then((socket) => socket.close(1000, "done"), () => undefined)
+        void connection.made.then((socket) => socket.close(1000, "done"), () => undefined)
       }
     },
     probe(stream, answerMs = 1_500) {
       const connection = connections.get(endpointKey(endpointOfStream(stream)))
-      if (connection) checkConnection(connection, answerMs)
+      if (connection) checkConnection(connection, answerMs, shown)
     },
     discoveryRtt(runtimeId) {
       return connections.get(endpointKey({ kind: "runtime", runtimeId }))?.discoveryRtt
@@ -737,7 +766,9 @@ export function clientSessionOverSockets(
           connection.drop()
           continue
         }
-        checkConnection(connection, answerMs ?? options.wakeProbeMs ?? 3_000, onPong)
+        // The network may have changed under it: its next answer measures its round trip afresh.
+        connection.answer?.restart()
+        checkConnection(connection, answerMs ?? options.wakeProbeMs ?? 3_000, shown, onPong)
       }
     },
   }

@@ -1534,9 +1534,9 @@ describe("direct route selection", () => {
     await turn()
     // The wake's 3 s run past the round trip the route's two probes measured on its socket, answered in 3 and 4 ms:
     // smoothed 3.125 ms, varying by 1.375 ms (RFC 6298), so 8.625 ms.
-    await tick(3_000 + 8)
+    await tick(3_000 + 8.6)
     assert.notEqual(session.routeOf(laptop.runtimeId).why, "unreachable")
-    await tick(1)
+    await tick(0.05)
     assert.equal(session.routeOf(laptop.runtimeId).why, "unreachable")
     assert.equal((await pending).problem.outcome, "unknown")
     peer.send(encodeGatewayClientFrame({ type: "reply", reply: answer(operation, "late") }))

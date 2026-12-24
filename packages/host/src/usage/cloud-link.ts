@@ -185,6 +185,8 @@ export class CloudLink {
     if (open?.opened && open.socket.readyState === WebSocket.OPEN) {
       if (reason !== "reach") {
         this.#clearProbe(open, "watched")
+        // The network changed under it: its next answer measures its round trip afresh.
+        open.answer.restart()
         return this.#probe(open, RESUME_PROBE_MS)
       }
       if (open.probe || Date.now() - open.lastHeard < WOKEN_QUIET_MS) return
@@ -223,6 +225,8 @@ export class CloudLink {
       const waking: Waking = { open, asked, done }
       this.#waking = waking
       const probeMs = open.answer.within(RESUME_PROBE_MS)
+      // What was measured before the pause may describe a path it no longer takes: its answer measures it afresh.
+      open.answer.restart()
       this.#ping(open)
       this.#openSpare(waking)
       this.#afterIO(probeMs, () => {
@@ -310,6 +314,11 @@ export class CloudLink {
       return
     }
     this.#probe(open, answerMs, silentMs)
+  }
+
+  /** Its open connection's round trip as its answers have shown it, if it has one. */
+  roundTrip(): number | undefined {
+    return this.#open?.opened ? this.#open.answer.roundTrip() : undefined
   }
 
   /** A wake and any watched sends share one ping and the original deadline. */
