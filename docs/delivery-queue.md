@@ -215,7 +215,8 @@ the device that gave it as though the person never had.
 
 The host tells its windows which answers it's sending, and how each ended (`held-answers`, `contracts/held-answers.ts`;
 a window reads the list with `mako:held-answers` as it starts and after a reconnect). Every window's card says
-"Sending your answer…" while its own call is out or its host has the answer, and takes no second click. A window
+"Sending your answer…" while its own call is out or its host has the answer, and takes no second click. Once the host
+holds it for its device, the card says why it waits, by where the Thread runs: "Sending once Studio can be reached." A window
 whose own call stopped waiting (45 seconds) hears how the answer ended from its host: taken, read back; or refused,
 said, and the card asks again. The card's Take back shows in
 every window as soon as the host says the answer waits for its owner (`waiting`), with no try on its way, including the

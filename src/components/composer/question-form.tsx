@@ -11,7 +11,7 @@ import { askedWords } from "@/lib/question-steps"
 import type { LivePermissionRequest } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
-import { takeBackAnswer, useAnswerHeld, useAnswerSending } from "@/state/live-approvals"
+import { heldAnswerWords, takeBackAnswer, useAnswerHeld, useAnswerSending } from "@/state/live-approvals"
 
 /*
  * An agent's questions over the composer and in the Inbox, read where they're used (`question-form-slot.tsx`): a tab
@@ -200,6 +200,7 @@ export function QuestionPermission({
   const submitting = useAnswerSending(permission.id) || answering
   const held = useAnswerHeld(permission.id)
   const harness = useAcp((state) => activeLiveAcp(state)?.harness)
+  const elsewhere = useAcp((state) => activeLiveAcp(state)?.elsewhere)
   const labels = useHarnessLabels()
   const answer = (values: Record<string, string[]> | null) => {
     if (submitting) return
@@ -262,6 +263,7 @@ export function QuestionPermission({
             onSend={send}
           />
         ) : null}
+        {held ? <p data-answer-sending className="text-label text-faint">{heldAnswerWords(elsewhere)}</p> : null}
       </AskCard>
     </div>
   )

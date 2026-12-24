@@ -36,6 +36,14 @@ const waited = new Map<string, string>()
  */
 const takingBack = new Map<string, string>()
 
+/**
+ * What a card says while its host holds the answer for the device that asked (`useAnswerHeld`): why it waits, by the
+ * name of where the Thread runs (`elsewhere`) when the card has it.
+ */
+export function heldAnswerWords(elsewhere: string | undefined): string {
+  return `Sending once ${elsewhere ?? "the device that asked"} can be reached.`
+}
+
 /** Whether an answer to `requestId` is on its way, from this window or another. */
 export function answerSending(requestId: string): boolean {
   const { calling, host } = sendingStore.get()

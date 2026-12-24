@@ -35,7 +35,7 @@ import { ConversationTimeline } from "@/components/transcript/conversation-timel
 import { useKeptEntries } from "@/components/transcript/use-kept-entries"
 import { usePacedProjection } from "./paced-projection"
 import { acp, acpStore, activeLiveAcp, useAcp } from "@/state/acp"
-import { takeBackAnswer, useAnswerHeld, useAnswerSending } from "@/state/live-approvals"
+import { heldAnswerWords, takeBackAnswer, useAnswerHeld, useAnswerSending } from "@/state/live-approvals"
 import { awaitingPeerHistory } from "@/state/acp-state"
 import { scopedAcp, scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreads } from "@/state/threads"
@@ -650,6 +650,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
   // Answered, and not yet taken where it was asked: held while the link to that device is down.
   const sending = useAnswerSending(permission.id)
   const held = useAnswerHeld(permission.id)
+  const elsewhere = useAcp((state) => activeLiveAcp(state)?.elsewhere)
   const answer = (option: string | null, answers?: Record<string, string[]>) => {
     if (sending || activeLiveAcp(acpStore.get())?.permission !== permission) return
     // The answer that consents to a page opens it here, where the person chose it.
@@ -701,7 +702,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
         // Said only where there is a "how long" to choose: a plain Allow or Deny says it all.
         <p className="text-label text-faint">Choose how long to allow it.</p>
       ) : null}
-      {sending ? <p data-answer-sending className="text-label text-faint">Sending your answer…</p> : null}
+      {sending ? <p data-answer-sending className="text-label text-faint">{held ? heldAnswerWords(elsewhere) : "Sending your answer…"}</p> : null}
       <div className="flex flex-wrap gap-1.5">
         {permission.options.map((option, index) => {
           const allow = option.kind?.startsWith("allow") === true
