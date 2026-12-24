@@ -717,6 +717,36 @@ try {
     assert.equal(held?.revision, 12)
     assert.match(JSON.stringify(held?.blocks), /said once the device came back/)
   }
+  // An answer the batches waited on, which the read's own take applied: the window is at its revision, and the batch
+  // after it, which waits on a read of its own, stays until one. The door doesn't take the same answer a second time.
+  {
+    const watched = { ...auditSnapshot(1, providers[0]!), epoch: "start-1", revision: 10 }
+    const id = auditId(707)
+    watched.session.id = id
+    applyLiveSnapshot(watched)
+    const failing = mock.method(getMako(), "liveSnapshot", async () => { throw new Error("The conversation's record is unreadable") })
+    await hydrateLive(id).catch(() => undefined)
+    failing.mock.restore()
+    const reads = mock.method(getMako(), "liveSnapshot", async () => Promise.withResolvers<LiveSnapshot | null>().promise)
+    const answered = Promise.withResolvers<LiveSnapshot | null>()
+    const reading = readLive(id, () => answered.promise)
+    applyLiveBatch({ id, epoch: "start-1", revision: 11, updates: [], historyChanged: true })
+    applyLiveBatch({ id, epoch: "start-1", revision: 12, updates: [], historyChanged: true })
+    await tick()
+    // Each time the door takes a snapshot, the window holds a conversation of its own for it.
+    const taken = new Set<unknown>()
+    const unsubscribe = acpStore.subscribe(() => {
+      const now = acpStore.get().conversations[id]
+      if (now?.revision === 11) taken.add(now)
+    })
+    answered.resolve({ ...watched, revision: 11, blocks: [...watched.blocks, { type: "text", text: "the answer" }] })
+    await reading
+    for (let i = 0; i < 5; i++) await tick()
+    unsubscribe()
+    assert.equal(acpStore.get().conversations[id]?.revision, 11, "the take brings the window to the answer")
+    assert.equal(taken.size, 1, "and the door doesn't take the same answer again")
+    reads.mock.restore()
+  }
   // A start whose answer comes behind its own first batches, which waited on it: the start takes it as its own
   // (`adoptStart`: the binding it replies on), the batches after it replayed. A prompt the start held that a replayed
   // batch carries as a request is the request's alone, not staged again beside it.
