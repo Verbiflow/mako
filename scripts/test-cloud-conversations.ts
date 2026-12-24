@@ -1506,6 +1506,22 @@ test("a window with no preview held isn't told of an older preview's end, nor of
   assert.deepEqual(await device.relayed("7000 running"), ["5000 running", "6000 running", "6500 ended", "7000 running"])
 })
 
+test("the last 8 of a device's previews to end stay ended, though all of them ended in one millisecond", async () => {
+  const sources = Array.from({ length: 9 }, () => randomUUID())
+  const device = await deviceActivity("activity-ended-kept", { at: 4_000, source: randomUUID() })
+  for (const source of sources) {
+    device.act({ at: 5_000, source })
+    device.act({ at: 5_000, source, ended: true })
+  }
+  // A direct tail repeats a result of the second, which is among the last 8 ended, then of the first, which isn't
+  // remembered any more: only the first is shown again, in the millisecond of the last shown.
+  device.act({ at: 5_000, status: "observed", source: sources[1] })
+  device.act({ at: 5_000, status: "observed", source: sources[0] })
+  device.act({ at: 6_000, source: randomUUID() })
+  const ended = sources.flatMap(() => ["5000 running", "5000 ended"])
+  assert.deepEqual(await device.relayed("6000 running"), ["4000 running", ...ended, "5000 observed", "6000 running"])
+})
+
 test("a device build whose previews have no source ids has its preview ended only by an end newer than what's shown", async () => {
   const device = await deviceActivity("activity-no-source", { at: 5_000 })
   // An end older than what's shown, as a direct tail brings it after the gateway brought newer: it isn't this preview's.
