@@ -90,7 +90,7 @@ import type { RecordRemote } from "@mako/protocol/records"
 import { readOriginal, type EntryOriginal } from "./record-original.js"
 import { carriedFolders, carriedRoot, isCarriedRoot } from "./record-carried.js"
 import { STREAMS_ROOT, streamOwner, streamsOf, streamsRoot } from "./record-streams.js"
-import { FolderWatches, type RootWatch } from "./root-watch.js"
+import { FolderWatches, type RootWatch, type RootWatches } from "./root-watch.js"
 
 /** How often the originals look for what was captured since, in any process: a Session at work goes this soon after. */
 const ORIGINALS_LOOK_MS = 5_000
@@ -395,7 +395,7 @@ export class SessionCatalog {
   /** Changes to `byPath` since start, and how many the saved cache holds: a save with none new writes nothing. */
   private cacheChanges = 0
   private cacheSaved = 0
-  private folders = new FolderWatches()
+  private readonly folders: RootWatches
   private watchers = new Map<string, RootWatch>()
   /**
    * Roots that don't exist yet, by the folder they'll appear in. Codex makes
@@ -576,9 +576,12 @@ export class SessionCatalog {
       attachmentReaders?: () => Promise<AttachmentReaders>
       /** Names what this catalog does while it does it, for a watch on its process's loop (`watchLoop`). */
       work?: WorkUnderWay
+      /** What hears the harnesses' roots: the file system's own watches, or what a test feeds in their place. */
+      watches?: RootWatches
     } = {}
   ) {
     this.providers = providers
+    this.folders = options.watches ?? new FolderWatches()
     this.cachePath = options.cachePath
     this.cacheSaveMs = options.cacheSaveMs ?? CACHE_SAVE_MS
     this.readOnly = options.readOnly ?? false
