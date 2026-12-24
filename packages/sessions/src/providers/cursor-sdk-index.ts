@@ -545,6 +545,49 @@ export function readCursorSdkAgentStamps(stores: NativeStores, indexPath: string
 }
 
 /**
+ * The asked agents' index facts with how far each one's runs have streamed, read by key in one query: what a write to
+ * index.db is checked against before it tells a run watching one of them. Unlike `readCursorSdkAgentStamps`, streamed
+ * events count, as they're the entries a run reads; each run's newest is found through `run_events`' key.
+ */
+export function readCursorSdkAgentMoves(stores: NativeStores, indexPath: string, agentIds: string[]): Map<string, CursorSdkAgentStamp> | null {
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
+  if (!database) return null
+  try {
+    const tables = new Set(database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('runs', 'run_events')").all().map((row) => stringValue(row["name"])))
+    const runs = tables.has("runs")
+    const events = runs && tables.has("run_events")
+    const rows = database
+      .prepare(
+        `SELECT a.*,
+                ${runs ? "(SELECT COUNT(*) FROM runs r WHERE r.agent_id = a.agent_id)" : "0"} AS mako_runs,
+                ${runs ? "(SELECT MAX(r.updated_at) FROM runs r WHERE r.agent_id = a.agent_id)" : "NULL"} AS mako_run_updated,
+                ${events ? "(SELECT COALESCE(SUM((SELECT MAX(e.seq) FROM run_events e WHERE e.run_id = r.run_id)), 0) FROM runs r WHERE r.agent_id = a.agent_id)" : "0"} AS mako_events
+         FROM agents a WHERE a.agent_id IN (SELECT value FROM json_each(?))`
+      )
+      .all(JSON.stringify(agentIds))
+    const moves = new Map<string, CursorSdkAgentStamp>()
+    for (const row of rows) {
+      const agentId = stringValue(row["agent_id"])
+      if (!agentId) continue
+      const facts = Object.keys(row).sort().map((key) => [key, row[key]])
+      const revision = createHash("sha256").update(JSON.stringify(facts)).digest("hex").slice(0, 16)
+      const updatedMs = Math.max(
+        0,
+        ...[stringValue(row["updated_at"]), stringValue(row["mako_run_updated"])]
+          .map((value) => (value ? Date.parse(value) : NaN))
+          .filter((value) => Number.isFinite(value))
+      )
+      moves.set(agentId, { revision, updatedMs })
+    }
+    return moves
+  } catch {
+    return null
+  } finally {
+    database.close()
+  }
+}
+
+/**
  * The agent whose index row moved most recently. A write to `index.db` is
  * the SDK recording a checkpoint or a run transition for exactly one agent,
  * and this is the cheapest honest guess at which one.

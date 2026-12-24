@@ -36,6 +36,7 @@ import {
   cursorSdkAgentIdForDirectory,
   cursorSdkIndexRecords,
   readCursorSdkAgent,
+  readCursorSdkAgentMoves,
   readCursorSdkAgentStamps,
   readCursorSdkRunEvents,
   cursorSdkRunEventSteps,
@@ -410,6 +411,8 @@ export class CursorProvider implements SessionProvider {
   private sdkRoot: string
   private sdkStamps = new Map<string, CursorSdkAgentStamp>()
   private sdkStampsAt: string | null = null
+  /** The agent each watched SDK store's `agent-<hash>` folder belongs to: the hash is one-way, so it's found once. */
+  private sdkAgentIds = new Map<string, string>()
   /**
    * 2: every `cursor-agent` store resumes live (the SDK imports it), and an
    * SDK agent Mako imported carries the legacy row's identity.
@@ -504,10 +507,39 @@ export class CursorProvider implements SessionProvider {
     return file ?? null
   }
 
-  /** Only the desktop chats share a store; a session kept in its own file is told of each write to it. */
+  /**
+   * The desktop chats share their whole store; an SDK agent shares index.db, where every agent's runs stream, and keeps
+   * its blobs in its own store; a chat kept in its own file shares nothing.
+   */
+  sharedPaths(path: string): string[] {
+    if (this.isDesktopPath(path)) return this.observationPaths(path)
+    if (!this.isSdkStore(path)) return []
+    const index = cursorSdkIndexPath(this.sdkStateRoot)
+    return [index, `${index}-wal`]
+  }
+
+  /** The desktop chats' headers, and each SDK agent's index facts with how far its runs have streamed (`sharedPaths`). */
   async statShared(paths: string[]): Promise<Map<string, NativeFile> | null> {
     const desktop = paths.filter((path) => this.isDesktopPath(path))
-    return desktop.length > 0 ? this.desktop.statShared(desktop) : new Map()
+    const found = (desktop.length > 0 ? await this.desktop.statShared(desktop) : null) ?? new Map<string, NativeFile>()
+    const agents = new Map<string, string>()
+    const index = cursorSdkIndexPath(this.sdkStateRoot)
+    for (const path of paths) {
+      if (!this.isSdkStore(path)) continue
+      const directory = basename(dirname(path))
+      let agentId = this.sdkAgentIds.get(directory)
+      if (!agentId) {
+        agentId = cursorSdkAgentIdForDirectory(this.stores, index, directory) ?? undefined
+        if (agentId) this.sdkAgentIds.set(directory, agentId)
+      }
+      if (agentId) agents.set(agentId, path)
+    }
+    const moves = agents.size > 0 ? readCursorSdkAgentMoves(this.stores, index, [...agents.keys()]) : null
+    for (const [agentId, stamp] of moves ?? []) {
+      const path = agents.get(agentId)
+      if (path) found.set(path, { path, bytes: 0, mtimeMs: stamp.updatedMs, revision: stamp.revision })
+    }
+    return found
   }
 
   async recordBytes(path: string): Promise<number | null> {
