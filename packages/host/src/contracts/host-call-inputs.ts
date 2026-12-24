@@ -4111,6 +4111,7 @@ const inputs = {
                   .optional(),
                 recorded: z.literal(true).optional(),
                 routed: z.literal(true).optional(),
+                owner: z.string().optional(),
                 heardAt: z.number().optional(),
                 model: z.string().optional(),
                 runsOn: z
