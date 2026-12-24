@@ -27,7 +27,6 @@ import type { LiveListing } from "@mako/host/contracts/host-events-boot"
 import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
 import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistoryWindow, type ReplyOpener, baseReplyOpened } from "@mako/host/contracts/live-history"
-
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 

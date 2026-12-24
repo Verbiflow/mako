@@ -4,13 +4,13 @@ import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import { workerLimits } from "../base/worker-limits.js"
 
-/** One row a streamed flush writes: a block whole (its appends cleared), or what a block grew by, at its place among its appends. */
 /** Which of a journal's indexes hold every block as of its last commit, and so are said whole again at this one. */
 export interface JournalIndexes {
   turns: boolean
   replies: boolean
 }
 
+/** One row a streamed flush writes: a block whole (its appends cleared), or what a block grew by, at its place among its appends. */
 export type JournalWriteOp =
   | ["block", index: number, value: string, turn: [type: string, steering: number, request: string | null, message: string | null] | null,
       reply: [type: string, model: number, usage: number, retries: number] | null]
