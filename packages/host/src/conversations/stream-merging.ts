@@ -92,8 +92,11 @@ export function mergedBase(base: ThreadPage, blocks: readonly Entry[], covered: 
 
 /** `mergedBase` as `Steps`, for a caller that merges a slice at a time (`inSlices`); its inputs mustn't change meanwhile. */
 export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], covered: number, liveStart: number | undefined, options: MergeOptions = {}): Steps<MergedBase> {
-  const { inherited, cutOff } = options
-  let entries = base.entries
+  const { cutOff } = options
+  // Each merge stamps what it pairs anew: a stamp a base kept from an earlier merge, or a parent's history brought into
+  // its fork, names a block of another reading.
+  const inherited = options.inherited && (unstamped(options.inherited) ?? options.inherited)
+  let entries = unstamped(base.entries) ?? base.entries
   let start = liveStart
   let supplied: number | undefined
   if (inherited?.length && liveStart !== undefined && base.start === 0 && !base.hasEarlier) {
@@ -110,13 +113,20 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
     return { base: entries === base.entries ? base : { ...base, entries }, ...at }
   const from = Math.min(start - base.start, entries.length)
   const rows = new Map<number, number>()
-  // Each image the stream retained as a file stands in for the record's copy of the same bytes, once, here: every
-  // reading of the base, a batch's, a page's, this computer's windows' and the person's other devices', holds one
-  // source for it, and memory holds no base64 the journal has as a file.
+  // Each entry paired with a live block, or taken from one, is stamped with that block's place (`Entry.block`): every
+  // desk names the record's copy of an item as it named the live item, whatever it holds of the blocks. Each image the
+  // stream retained as a file stands in for the record's copy of the same bytes, once, here: every reading of the
+  // base, a batch's, a page's, this computer's windows' and the person's other devices', holds one source for it, and
+  // memory holds no base64 the journal has as a file.
   const merge = yield* mergeStreamSteps(entries.slice(from), blocks.slice(0, covered), streamDifferences(base.ref.harness), cutOff,
     (entry, index, row) => {
-      rows.set(base.start + from + index, row)
-      return retainedPreview(entry, blocks[row])
+      const block = blocks[row]!
+      let kept = entry
+      if (entry.type === "tool" && block.type === "tool" && block.attachments?.length) {
+        rows.set(base.start + from + index, row)
+        kept = retainedPreview(entry, block)
+      }
+      return kept.block === row ? kept : { ...kept, block: row }
     })
   const ref = rows.size ? { ...base.ref } : base.ref
   if (rows.size) attachmentRows.set(ref, rows)
@@ -148,4 +158,18 @@ export function* firstLiveStartSteps(base: ThreadPage | null, record: ThreadPage
   if (from < 0) return undefined
   const span = yield* recordSpanSteps(record.entries.slice(from), base.entries, blocks)
   return span === undefined ? undefined : base.start + span
+}
+
+/** `entries` without the stamps an earlier merge gave them (`Entry.block`), each one that had one a new object; undefined when none had. */
+function unstamped(entries: readonly Entry[]): Entry[] | undefined {
+  let out: Entry[] | undefined
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]!
+    if (entry.block === undefined) continue
+    const rest = { ...entry }
+    delete rest.block
+    out ??= [...entries]
+    out[index] = rest
+  }
+  return out
 }

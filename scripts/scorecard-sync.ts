@@ -33,7 +33,12 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * Each device also plays a desk: its host's events go through the desk's own state (`src/state/live-recovery.ts`), and
  * an item is shown when it is in what the desk draws (`projectAcp`, the approval asked and the Fins listed). Every item
  * carries unique markers (`mk<kind><n>w<i>`). Its latency is from the owner's desk showing a marker to the watcher's.
- * An item is complete when the watcher draws exactly what the owner draws for it.
+ * An item is complete when the watcher draws exactly what the owner draws for it, compared once the watcher holds the
+ * revision the owner's desk held as its turn ended: a turn's last items carry no marker (its closing words, a call's
+ * result), and how long after the owner the watcher held them is `lastMs`; one that never held it in 30 s is `behind`,
+ * counted per kind and failing the disturbance it was in. Where the two differ, they're read
+ * again for up to 30 s (`settle`): the revision each held as they were compared, and when they drew the same, or how
+ * they still differ, say whether the watcher drew the item late or never.
  *
  * Kinds: streamed text, thinking, a command and its output, a large output (its rest read as its row opens), a file edit
  * and its diff, a plan, an image a tool viewed (complete when both desks load the same bytes), a question, an approval
@@ -87,6 +92,8 @@ const now = () => performance.timeOrigin + performance.now()
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const progress = (line: string) => process.stderr.write(`${line}\n`)
 const MARKER = /\bmk([a-z]+)(\d+)w(\d+)\b/g
+/** How long two desks that differ are read again for, to tell an item drawn late from one never drawn. */
+const SETTLE_MS = 30_000
 
 /* ---------------------------------------------------------- the kinds */
 
@@ -106,7 +113,7 @@ const KindsSchema = z.array(KindSchema)
 const WhySchema = z.object({ why: z.string().optional() }).loose()
 const AddressSchema = z.object({ port: z.number() })
 const StartedSchema = z.object({ api: z.string(), signIn: z.string().optional(), status: z.string() }).loose()
-const StatusSchema = z.object({ status: z.string() }).loose().nullable()
+const StatusSchema = z.object({ status: z.string(), revision: z.number().optional() }).loose().nullable()
 /** An attachment the desk draws, carried inline or as a file. */
 const AttachmentSchema = z.object({ name: z.string(), source: z.union([z.object({ kind: z.literal("inline"), data: z.string() }).loose(), z.object({ kind: z.literal("file"), path: z.string() }).loose()]) }).loose()
 const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().optional(), name: z.string().optional(), tools: z.array(z.object({ name: z.string().optional() }).loose()).optional(), parameters: z.object({ properties: z.record(z.string(), z.unknown()).optional() }).loose().optional() }).loose()) }).loose()
@@ -198,7 +205,7 @@ const CommandSchema = z.object({ id: z.number(), op: z.string(), args: z.record(
 /** What a device's command answers: anything JSON can carry, written as its line. */
 type Answer = JsonValue | object | undefined | void
 /** A device's line to the driver: an answer, its being ready, or a marker its desk drew. */
-type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "events-ended"; at: number }
+type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "revision"; conversation: string; revision: number; at: number } | { ev: "events-ended"; at: number }
 type Op = (args: JsonObject) => Promise<Answer>
 const AccountSchema = z.object({
   state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose(),
@@ -238,9 +245,16 @@ async function device(): Promise<void> {
     const shown = projection.projectAcp(held)
     return JSON.stringify({ messages: shown.messages, plan: shown.plan, files: shown.files, permission: held.permission, fins: held.nativeAgents })
   }
+  /** The newest revision the desk has said it holds of each conversation. */
+  const held = new Map<string, number>()
   const scan = () => {
     const at = now()
     for (const conversation of followed) {
+      const revision = acp?.acpStore.get().conversations[conversation]?.revision
+      if (revision !== undefined && revision > (held.get(conversation) ?? -1)) {
+        held.set(conversation, revision)
+        say({ ev: "revision", conversation, revision, at })
+      }
       const text = drawn(conversation)
       for (const match of text.matchAll(MARKER))
         if (!seen.has(match[0])) {
@@ -615,7 +629,14 @@ type Peer = {
   bound: number
   /** When its desk first drew each marker, on the driver's clock. */
   seen: Map<string, number>
+  /** When its desk first held each revision of each conversation, on the driver's clock, oldest first. */
+  revisions: Map<string, Array<{ revision: number; at: number }>>
   platform: string
+}
+
+/** When `it`'s desk first held `conversation` at `revision` or later, on the driver's clock. */
+function reached(it: Peer, conversation: string, revision: number): number | undefined {
+  return it.revisions.get(conversation)?.find((held) => held.revision >= revision)?.at
 }
 
 /** A device whose channel is a process's stdio, or a loopback connection to it through a tunnel. */
@@ -639,7 +660,8 @@ function peer(name: string, channel: Channel): Promise<Peer> {
   const waiting = new Map<number, { resolve: (value: JsonValue) => void; reject: (error: Error) => void; op: string }>()
   let next = 1
   const seen = new Map<string, number>()
-  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "",
+  const revisions = new Map<string, Array<{ revision: number; at: number }>>()
+  const it: Peer = { name, offset: 0, bound: 0, seen, revisions, platform: "",
     ask: (op, askArgs = {}) => new Promise((resolve, reject) => {
       const id = next++
       waiting.set(id, { resolve, reject, op })
@@ -664,6 +686,12 @@ function peer(name: string, channel: Channel): Promise<Peer> {
         return resolve(it)
       }
       if (message.ev === "seen") return void (seen.has(message.marker) || seen.set(message.marker, message.at - it.offset))
+      if (message.ev === "revision") {
+        const held = revisions.get(message.conversation) ?? []
+        held.push({ revision: message.revision, at: message.at - it.offset })
+        revisions.set(message.conversation, held)
+        return
+      }
       if (message.ev) return progress(`[${name}] ${line}`)
       const held = waiting.get(message.id)
       if (!held) return
@@ -828,7 +856,9 @@ async function driver(): Promise<void> {
   await sleep(2_000)
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  /** The revisions the two desks held as they were compared, and when they drew the same after (`ms`), or how they still differed. */
+  type Settle = { ownerRevision?: number; watcherRevision?: number; ms?: number; diff?: string }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; settle?: Settle; lastMs?: number; behind?: { owner: number | null; watcher: number | null }; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -894,9 +924,24 @@ async function driver(): Promise<void> {
       await disturbed
       await sleep(500)
       await idle(owner, id)
-      // What the watcher still has to catch up, after a disturbance or a slow link.
+      // What the watcher still has to catch up, after a disturbance or a slow link: every marker, and the turn's last
+      // items, which carry none (its closing words, a call's result), held once it holds the revision the owner does.
       for (const deadline = Date.now() + 30_000; Date.now() < deadline && markers.some((marker) => !watcher.seen.has(marker)); await sleep(100));
-      await sleep(1_000)
+      const last = StatusSchema.parse(await owner.ask("status", { conversation: id }))?.revision
+      // Asked of the desk, as every device's answers; when it first held it is said by a device of this build.
+      const held = async () => StatusSchema.parse(await watcher.ask("status", { conversation: id }))?.revision ?? null
+      if (last !== undefined) {
+        let holds = false
+        for (const deadline = Date.now() + 30_000; Date.now() < deadline && !(holds = ((await held()) ?? -1) >= last); await sleep(50));
+        // A watcher that never caught up is said, not only missing its time: the items it compares may lack the turn's end.
+        if (!holds) sample.behind = { owner: last, watcher: await held() }
+        const mineAt = reached(owner, id, last), theirsAt = reached(watcher, id, last)
+        if (mineAt !== undefined && theirsAt !== undefined) sample.lastMs = Math.round(theirsAt - mineAt)
+      } else {
+        // The owner's desk says no revision: compare after a second, as before there was one to wait for.
+        sample.behind = { owner: null, watcher: await held() }
+        await sleep(1_000)
+      }
       // A write from the watcher: from its call to the owner's desk drawing what it caused.
       const caused = kind === "approval" ? { from: answeredAt, marker: `mkask${n}w2` } : kind === "watcher-send" ? { from: sentAt, marker: `mksent${n}w1` } : undefined
       const landed = caused?.from !== undefined ? owner.seen.get(caused.marker) : undefined
@@ -918,6 +963,20 @@ async function driver(): Promise<void> {
       if (differs.length) sample.diff = differs.map((key) => difference(key, mine?.[key], theirs?.[key])).join("\n")
       // Whether what differs is only how the items are kept: the same words shown, under other ids on one of the two desks.
       if (differs.length) sample.sameWords = differs.every((key) => mine?.[key] !== undefined && theirs?.[key] !== undefined && shownWords(mine[key]) === shownWords(theirs[key]))
+      if (differs.length) {
+        // Whether the watcher draws it late or never: the revision each desk holds as they're compared (a watcher behind
+        // the owner's hasn't had its last batch yet), and how long after that the two drew the same, read again until then.
+        const [mineAt, theirsAt] = await Promise.all([owner.ask("status", { conversation: id }), watcher.ask("status", { conversation: id })]).then((both) => both.map((each) => StatusSchema.parse(each)))
+        const from = now()
+        let still = sample.diff
+        for (const deadline = from + SETTLE_MS; still !== undefined && now() < deadline; ) {
+          await sleep(250)
+          const [mineNow, theirsNow] = await Promise.all([owner.ask("items", { conversation: id }), watcher.ask("items", { conversation: id })]).then((both) => both.map((each) => ItemsSchema.parse(each)))
+          const left = families.filter((key) => mineNow?.[key] !== theirsNow?.[key])
+          still = left.length ? left.map((key) => difference(key, mineNow?.[key], theirsNow?.[key])).join("\n") : undefined
+        }
+        sample.settle = { ownerRevision: mineAt?.revision, watcherRevision: theirsAt?.revision, ...(still === undefined ? { ms: Math.round(now() - from) } : { diff: still }) }
+      }
       if (kind === "image") {
         // An image is complete where the watcher's desk loads the same bytes the owner's does, however it's carried.
         const [ownerImage, watcherImage] = await Promise.all([owner.ask("media", { conversation: id, name: `mkimg${n}w1.png` }), watcher.ask("media", { conversation: id, name: `mkimg${n}w1.png` })]).then((both) => both.map((each) => MediaSchema.parse(each)))
@@ -963,7 +1022,7 @@ async function driver(): Promise<void> {
     const survived = (disturbance: string) => {
       const sample = samples.find((each) => each.kind === kind && each.disturbance === disturbance)
       if (!sample) return null
-      return sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error
+      return sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error && !sample.behind
     }
     return {
       kind,
@@ -976,6 +1035,9 @@ async function driver(): Promise<void> {
       ownerStall: survived("owner-stall"),
       writeMs: steady.flatMap((sample) => (sample.writeMs === undefined ? [] : [sample.writeMs])),
       openMs: steady.flatMap((sample) => (sample.openMs === undefined ? [] : [sample.openMs])),
+      lastMs: steady.flatMap((sample) => (sample.lastMs === undefined ? [] : [sample.lastMs])),
+      // Samples, of every disturbance, whose watcher never held the owner's revision.
+      behind: samples.filter((sample) => sample.kind === kind && sample.behind).length,
       errors: steady.flatMap((sample) => (sample.error ? [sample.error] : [])),
     }
   })
@@ -991,7 +1053,7 @@ async function driver(): Promise<void> {
     watcherSteady,
     watcherCounts: await watcher.ask("counts"),
     ownerCounts: await owner.ask("counts"),
-    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image),
+    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.behind || sample.image),
     table,
   }
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}; the owner holds ${JSON.stringify(ownerHeld)}\n`)

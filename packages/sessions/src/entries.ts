@@ -129,6 +129,12 @@ const record = RecordRefSchema.optional()
  */
 const stream = RecordRefSchema.optional()
 /**
+ * The place, among the conversation's live blocks, of the block a record's entry was merged with (`mergedBaseSteps`
+ * stamps it as the record comes to cover the turn). A desk names the entry as it named that block, so an item keeps its
+ * name once its record lands, on every desk whatever it holds of the blocks. Unset on any other entry.
+ */
+const block = z.number().int().nonnegative().optional()
+/**
  * What an entry of the agent's reply carries of the message it was part
  * of: the model that wrote it, on its first entry, and what it cost, on its
  * last. These and `record` follow an entry's own fields, so an entry
@@ -192,7 +198,7 @@ export const EntrySchema = z.lazy(() => z.discriminatedUnion("type", [
     plan: z.string().optional(),
     at,
     record,
-    stream,
+    stream, block,
     ...message,
   }),
   z.object({
@@ -209,11 +215,11 @@ export const EntrySchema = z.lazy(() => z.discriminatedUnion("type", [
     attachments: z.array(AttachmentContentSchema).optional(),
     id,
     record,
-    stream,
+    stream, block,
   }),
-  z.object({ type: z.literal("text"), text: z.string(), phase, id, at, record, stream, ...message }),
-  z.object({ type: z.literal("thinking"), text: z.string(), id, at, record, stream, ...message }),
-  z.object({ type: z.literal("attachment"), attachment: AttachmentContentSchema, id, at, record, stream, ...message }),
+  z.object({ type: z.literal("text"), text: z.string(), phase, id, at, record, stream, block, ...message }),
+  z.object({ type: z.literal("thinking"), text: z.string(), id, at, record, stream, block, ...message }),
+  z.object({ type: z.literal("attachment"), attachment: AttachmentContentSchema, id, at, record, stream, block, ...message }),
   z.object({
     type: z.literal("tool"),
     /** A live window's preview, resolved from the retained snapshot on expansion. */
@@ -239,7 +245,7 @@ export const EntrySchema = z.lazy(() => z.discriminatedUnion("type", [
     /** When the call finished, beside `at` when it started; a live call has both from the host's clock. */
     endedAt: at,
     record,
-    stream,
+    stream, block,
     ...message,
     /**
      * A page's preview of the call: the length of the whole output when
@@ -250,14 +256,14 @@ export const EntrySchema = z.lazy(() => z.discriminatedUnion("type", [
     contentOmitted: z.literal(true).optional(),
     attachmentsOmitted: z.number().int().positive().optional(),
   }),
-  z.object({ type: z.literal("plan"), entries: plan, id, at, record, stream }),
-  z.object({ type: z.literal("provider-turn"), ...providerTurnFields, at, id, record, stream }),
+  z.object({ type: z.literal("plan"), entries: plan, id, at, record, stream, block }),
+  z.object({ type: z.literal("provider-turn"), ...providerTurnFields, at, id, record, stream, block }),
   /**
    * A marker the provider gave the conversation (`TranscriptEvent`). In a
    * live turn, `id` names the native event it came from: the same id again
    * replaces the marker, so a replayed or amended event is drawn once.
    */
-  z.object({ type: z.literal("event"), id, ...transcriptEventFields, at, record, stream }),
+  z.object({ type: z.literal("event"), id, ...transcriptEventFields, at, record, stream, block }),
   /**
    * A native record the decoder doesn't understand, where it stood: its
    * kind, why it wasn't read, and the record itself, shown raw.
@@ -272,7 +278,7 @@ export const EntrySchema = z.lazy(() => z.discriminatedUnion("type", [
     id,
     at,
     record,
-    stream,
+    stream, block,
   }),
 ]))
 export type Entry = z.infer<typeof EntrySchema>

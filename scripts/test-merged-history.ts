@@ -84,11 +84,12 @@ const journalled = (id: string): LiveSnapshot => ({
   control: { activeBindingId: id, transfers: [], actions: [], merges: [], bindings: [{ id, provider: harness, nativeId: "native-1", path, includesBase: true, coveredBlocks: blocks.length }] },
 })
 
+// Each stamped with the place of the live block it merged with, or was taken from (`block`).
 const expected: Entry[] = [
-  { type: "user", id: "u1", text: "Review the changes", requestId: "r1", record: { ranges: [[0, 90]] }, stream: frames(0, 100) },
-  { type: "event", id: "setup-1", label: "MCP server failed", detail: "docs: exited 1", setup: true, stream: frames(100, 200) },
-  { type: "text", id: "t1", text: "Looking at them.", record: { ranges: [[90, 180]] }, stream: frames(200, 300) },
-  { type: "tool", id: "call_1", name: "Bash", status: "completed", input: "{\"command\":\"git status\"}", output: "clean", record: { ranges: [[180, 300]] }, stream: frames(300, 400) },
+  { type: "user", id: "u1", text: "Review the changes", requestId: "r1", record: { ranges: [[0, 90]] }, stream: frames(0, 100), block: 0 },
+  { type: "event", id: "setup-1", label: "MCP server failed", detail: "docs: exited 1", setup: true, stream: frames(100, 200), block: 1 },
+  { type: "text", id: "t1", text: "Looking at them.", record: { ranges: [[90, 180]] }, stream: frames(200, 300), block: 2 },
+  { type: "tool", id: "call_1", name: "Bash", status: "completed", input: "{\"command\":\"git status\"}", output: "clean", record: { ranges: [[180, 300]] }, stream: frames(300, 400), block: 4 },
 ]
 
 /** A foreground read still restores the resident and polls still verify the record. Neither needs a copy. */

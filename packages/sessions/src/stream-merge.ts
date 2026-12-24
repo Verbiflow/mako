@@ -181,7 +181,7 @@ const ITEMS_PER_STEP = 256
 
 /** `mergeStream` as `Steps`: the same merge, stopping every `ITEMS_PER_STEP` items. */
 export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Entry[], differences: readonly StreamDifference[] = [], cutOff?: ReadonlySet<string>,
-  onAttachments?: (entry: Entry, merged: number, streamed: number) => Entry): Steps<StreamMerge> {
+  onStreamed?: (entry: Entry, merged: number, streamed: number) => Entry): Steps<StreamMerge> {
   const cut = cutOffEntries(stream, cutOff)
   const left = yield* units(record)
   const right = yield* units(stream)
@@ -279,13 +279,11 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     }
   /** An item that moved across a steered prompt, where a declared steer's order explains it. */
   const acrossSteer = (at: number, streamed: number) => steerOrder && steers.some(([inRecord, inStream]) => (inRecord > at) !== (inStream > streamed))
-  // A call that streamed attachments goes to the host with the stream row it pairs with: the host keeps that row
-  // without putting row numbers on entries, and answers the call as it holds it (its retained files for the record's bytes).
+  // Each entry the merge pairs with a stream item, or takes from the stream alone, goes to the caller with the stream
+  // entry that item begins at, which answers it as it holds it: the host stamps it with that block's place.
+  const streamed = (entry: Entry, from: number) => (onStreamed ? onStreamed(entry, entries.length, from) : entry)
   const appendPair = (a: Unit, b: Unit) => {
-    const entry = stream[b.from]!
-    const pair = merged(record, a, stream, b)
-    if (onAttachments && entry.type === "tool" && entry.attachments?.length && pair[0]) pair[0] = onAttachments(pair[0], entries.length, b.from)
-    entries.push(...pair)
+    for (const entry of merged(record, a, stream, b)) entries.push(streamed(entry, b.from))
   }
   const fromRecord = (index: number) => {
     const a = left[index]!
@@ -304,9 +302,14 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     streamAt = b.to
     if (taken.has(index)) return
     if (declared(differences, "stream-only", stream[b.from]!, cut.has(b.from))) {
-      const kept = stream.slice(b.from, b.to).filter((entry, index) => index === 0 || !drawsNothing(entry))
-      entries.push(...kept)
-      supplied += kept.length
+      let kept = 0
+      for (let index = b.from; index < b.to; index++) {
+        const entry = stream[index]!
+        if (index > b.from && drawsNothing(entry)) continue
+        entries.push(streamed(entry, index))
+        kept++
+      }
+      supplied += kept
     } else note("stream-only", undefined, b)
   }
   for (let start = 0; start < steps.length; ) {
