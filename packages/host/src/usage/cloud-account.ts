@@ -3287,10 +3287,6 @@ function sameJson(a: CloudPerson | CloudDevice, b: CloudPerson | CloudDevice): b
 const PreviewGrantSchema = z.lazy(() => z.object({ url: z.string().url(), expiresAt: z.number() }))
 
 /**
- * A direct connection's socket: on a local-network route the device's own certificate, learned from the device through
- * the account, is the only one taken, whatever address answers; on a tailnet route, Tailscale's public one for its name.
- */
-/**
  * Where a session's connection to `endpoint` opens on each route, saying the live form its followers read and that they
  * read the owner's numbers (`NUMBERED_PARAM`), by which `CloudConversations` places a follower on either route.
  */
@@ -3301,6 +3297,10 @@ export const sessionUrls = {
   direct: (endpoint: ClientEndpoint, route: Pick<DirectRoute, "url">): URL => new URL(clientEndpointPath(endpoint, DIRECT_LIVE_FORM, { numbered: true }), route.url),
 }
 
+/**
+ * A direct connection's socket: on a local-network route the device's own certificate, learned from the device through
+ * the account, is the only one taken, whatever address answers; on a tailnet route, Tailscale's public one for its name.
+ */
 async function directSocket(route: DirectRoute, url: URL, token: string, signal: AbortSignal): Promise<WebSocketClient> {
   signal.throwIfAborted()
   const { WebSocket: WebSocketClient } = await heavy.ws.load("a direct route to another device")

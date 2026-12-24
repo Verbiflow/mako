@@ -67,9 +67,11 @@ fits and that form takes (`writtenFor`, as over a direct route). One watcher of
 an older build makes the pages go whole for every watcher while it watches.
 Before this, a watcher's every page change crossed the gateway whole: over 30
 turns between two computers, 9 to 10 whole pages were 711 to 937 KB of the 1.47
-to 1.69 MB a watcher was sent. An update kept for the gateway's next link holds
-its whole line, its compact one and the one its watchers read as it came, never
-the event: a link whose watchers read less takes the newest of those they read,
+to 1.69 MB a watcher was sent. While the gateway watches a conversation, an
+update kept for its next link holds its whole line, its compact one and the one
+its watchers read as it came, never the event; while only direct watchers do, it
+holds the one line they were sent. A link whose watchers read less takes the
+newest of those they read,
 and one that missed more than was kept reads the conversation again rather than
 take a patch on a page it may not hold (`scripts/test-account-threads.ts`). A
 batch's forms are each written when a reader of that form first asks
