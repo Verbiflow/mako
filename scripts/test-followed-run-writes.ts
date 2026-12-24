@@ -16,15 +16,15 @@ import { removeScratch } from "./lib/remove-scratch.mjs"
  * A run Mako follows (`agents_link`, a Fin in another process) shows each step as its harness writes it: its tail is
  * read at each write, at most every `READ_EVERY_MS`. The catalog looks at a Session nobody reads once a pace, which on
  * Windows was all a run's writes got: Codex holds its rollout open, Windows reports each write, and the pace held every
- * one after the first. A run watches its Session's files instead (`watchWrites`): told of each write within a look,
- * it reads its own tail, while nothing is decoded for it and its row, capture and push keep the pace of a Session
- * nobody reads. The watch ends with the run, however that comes.
+ * one after the first. A run watches its Session's files instead (`watchWrites`): told of each write by a watch of
+ * each file, it reads its own tail, while nothing is decoded for it and its row, capture and push keep the pace of a
+ * Session nobody reads. The watch ends with the run, however that comes.
  *
  *   npx tsx scripts/test-followed-run-writes.ts
  */
 
 const PACE_MS = 3_000
-/** The catalog's look at watched files (`OBSERVE_MS`), a page read and a busy machine's slack, on top of the run's read interval. */
+/** The catalog's telling of a watched file's change, a page read and a busy machine's slack, on top of the run's read interval. */
 const SLACK_MS = 400
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const until = async (check: () => boolean, what: string, ms = 10_000) => {

@@ -162,13 +162,15 @@ for a pace is looked at at once. Later writes in that pace are folded into one l
 
 A harness that opens and closes its file at each write (Claude Code's transcript) is reported at every write on every
 platform. Windows and Linux name that a `change`; macOS names it a `rename`, as it names a file that appears or goes.
-The catalog tells them apart by the file itself: a `rename` whose path still holds the same file (its device and
-inode) as when one was last heard there is a write and is paced. A file that appeared, went or was replaced by another
-is looked at at once. So the same work moves a row and captures as often on every platform.
+The catalog tells them apart by the file itself: a `rename` whose path still holds the same file (its device, inode and
+birth time), no smaller than when one was last heard there, is a write and is paced. A file that appeared, went, was
+replaced by another or shrank is looked at at once. So the same work moves a row and captures as often on every platform.
 
 A new Session, a sidecar and a shared store are still read at each write. So is the Session open in the viewer, which
-follows it. An agent run doesn't follow its Session: it watches its files (`watchWrites`, a stat every 500 ms), is
-told when they change, and reads its own tail. Its row, capture and push keep the pace, as for a Session nobody reads.
+follows it. An agent run doesn't follow its Session: it watches each of its files (`watchWrites`), is told when they
+change, and reads its own tail. A watch of the file itself hears a write to a file held open on every platform: kqueue on
+macOS, where the folder's watch hears none until the file closes, inotify on Linux, and the folder's change notices on
+Windows. Nothing looks at the files between writes. Its row, capture and push keep the pace, as for a Session nobody reads.
 `packages/sessions/test/held-writes.mjs` feeds the catalog the sequences a Windows watch and a macOS watch report, and
 `scripts/test-followed-run-writes.ts` drives a run's watch end to end.
 

@@ -394,7 +394,7 @@ export interface ThreadCatalog {
   follow(path: string, fromByte: number): void
   unfollow(): void
   /**
-   * Calls `onWrite` when a Session's files change, at most every half second, until the returned stop: for an agent
+   * Calls `onWrite` when a Session's files change, at most every 100 ms, until the returned stop: for an agent
    * run, which reads its own tail. Nothing is read or sent for it, and the Session's row keeps the pace of one nobody
    * reads (`SessionCatalog.watchWrites`).
    */
