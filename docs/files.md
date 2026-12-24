@@ -180,6 +180,15 @@ couldn't be read again. It waits for one read of the list, the first begun since
 back: a link that keeps dropping begins another each time, and a read doesn't join those. A page
 read from this computer's copy of an owner that's off is judged the same way, after the copy is read
 as well as before, so a relist of the same Session or a repair begun meanwhile doesn't refuse it.
+A read refused because the list couldn't be read again fixes itself: the host remembers the
+conversation, and once a read of the list completes it names it to its windows with the owners that
+came back (`live-listed` with `ownerBack`), once, and forgets it. The window asks again what it was
+refused: a picture or file the transcript shows (`whenReadAgain`) and an earlier page asked for as
+the reader reached the top (`readAgain`), with the reader still where they were. Nothing asks on a
+timer, and a link that keeps dropping refuses again until a read of the list completes, then asks
+once more. An earlier page waits for a read of the conversation already in flight (the one an owner
+coming back starts), which draws over the window it began with and would take a page put before it
+meanwhile away.
 
 The URLs the owner signs for such a read are signed again by the reading host for that owner
 (`ownerFileRead`, `ownedFilePreviewUrl`), and its windows load them from it (`OwnedFiles`). Nothing
