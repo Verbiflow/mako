@@ -278,6 +278,8 @@ export interface SessionPublication {
 // An older host must neither publish a pending launch nor offer it for reassignment.
 // Real account keys are pairs of service origin and account ID.
 const PENDING_FIN = "pending-fin"
+/** Who owned a placing Apex's journal: its account, or its launch's while it's a Fin still being vouched for (none if neither). */
+const PlacerRowSchema = z.lazy(() => z.object({ owner: z.string().nullable() }))
 
 function freshBindings(facts: JournalFacts): boolean {
   return !facts.threadPath && !facts.bindings.some(binding => binding.nativeId || binding.path)
@@ -1416,12 +1418,9 @@ export class ThreadStore {
    * Its journals must agree; a Fin's own Apex still being vouched for (`PENDING_FIN`) is its launch's. Inside a write.
    */
   private keepPlacer(edge: ThreadParent): void {
-    const owners = new Set<string>()
-    for (const row of this.sql(`SELECT a.owner, f.owner AS launched FROM journal_accounts a
-      LEFT JOIN fin_launches f ON f.conversation = a.conversation WHERE a.session = ?`).all(edge.parentSession)) {
-      const owner = row.owner === PENDING_FIN ? row.launched : row.owner
-      owners.add(typeof owner === "string" ? owner : "")
-    }
+    const owners = new Set(this.sql(`SELECT CASE WHEN a.owner = ? THEN f.owner ELSE a.owner END AS owner FROM journal_accounts a
+      LEFT JOIN fin_launches f ON f.conversation = a.conversation WHERE a.session = ?`).all(PENDING_FIN, edge.parentSession)
+      .map((row) => PlacerRowSchema.parse(row).owner))
     const [owner] = owners
     if (owners.size === 1 && owner) this.sql("INSERT OR REPLACE INTO placed_accounts VALUES (?, ?)").run(edge.child, owner)
   }
