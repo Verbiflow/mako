@@ -1292,14 +1292,14 @@
     "versions": {
       "PROTOCOL_VERSION": 37
     },
-    "sha256": "be7b2fcdef36b7d83e80a2cbfd7547e03172ae50b9f3d6f7a900c0e9c6c78fce",
+    "sha256": "8763acb78093640264c1de5ce4cf2f07e437aee2a4ec5e161f258147b8d8e73d",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
       "daemon-wire:frames.answers.ColdOutcomeList": "b4df24fb1bb73f80",
-      "daemon-wire:frames.answers.CopyPageSchema": "f8c363d86eea02ca",
+      "daemon-wire:frames.answers.CopyPageSchema": "7dd20b5c9373ed06",
       "daemon-wire:frames.answers.EntryOriginalSchema": "4dbcf26f0a1837e0",
-      "daemon-wire:frames.answers.EntrySchema": "057eb18c7caa60fc",
+      "daemon-wire:frames.answers.EntrySchema": "39140766db673cc1",
       "daemon-wire:frames.answers.ForeignWritesSchema": "dd367ca6f95de978",
       "daemon-wire:frames.answers.HeldVerdictList": "4653e810ed5b5000",
       "daemon-wire:frames.answers.InstalledReadingSchema": "15c0035f2be53727",
@@ -1351,6 +1351,10 @@
       {
         "sha256": "be7b2fcdef36b7d83e80a2cbfd7547e03172ae50b9f3d6f7a900c0e9c6c78fce",
         "reason": "The cold check's stamp fields (HeldQuery.known, ColdOutcome.stamp and unchanged) are optional, and each side's zod object drops keys it doesn't know; packages/sessions/test/cold-records.mjs, 'the cold check's stamp crosses builds either way', proves both directions."
+      },
+      {
+        "sha256": "8763acb78093640264c1de5ce4cf2f07e437aee2a4ec5e161f258147b8d8e73d",
+        "reason": "Entry.block (the place of the live block a record's entry merged with) is optional, and each side's zod object drops keys it doesn't know; scripts/test-merged-identity.ts (test:live-history), 'the stamp crosses builds either way', proves both directions"
       }
     ]
   }
