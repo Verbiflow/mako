@@ -200,6 +200,17 @@ const DISCOVERY_RECONCILE_MAX_MS = 5 * 60_000
  */
 const ACTIVE_RECONCILE_MS = 15_000
 const ACTIVE_WINDOW_MS = 2 * 3600_000
+/**
+ * How often a write heard in place to a listed session's file, one nothing follows, is looked at: at once when the file
+ * wasn't looked at for this long, else once at the end of it for every write heard meanwhile. A harness that holds its
+ * file open while it writes (Codex's rollout, Mako's own driver stream) is heard at every write on Windows and Linux,
+ * and on macOS only when it closes the file, so a Mac moves such a row and captures its session when its look at active
+ * sessions comes round (`ACTIVE_RECONCILE_MS`). A Windows owner did both at each write instead: about seven times as
+ * many row moves and captures for the same turns, and as many pushes to the account. Paced alike, every platform does
+ * the same for the same work. A session someone follows is read at every write, as its reader shows each item; one that
+ * appears or goes is heard at once.
+ */
+const WRITE_PACE_MS = ACTIVE_RECONCILE_MS
 
 /** The repository each folder is in, found once per catalog; a folder outside one is its own. */
 class WorkspaceRoots {
@@ -415,6 +426,12 @@ export class SessionCatalog {
   private observeTimer: NodeJS.Timeout | null = null
   private observing = false
   private pending = new Map<string, { since: number; timer: NodeJS.Timeout }>()
+  private readonly writePaceMs: number
+  /**
+   * Each file written in place lately, with when it was last looked at and the look waiting for the writes heard since
+   * (`paceWrite`). Kept a pace after its last look: the sessions at work, and their streams.
+   */
+  private paced = new Map<string, { lookedAt: number; later: NodeJS.Timeout | null }>()
   private listeners = new Set<(event: CatalogEvent) => void>()
   private follows = new Map<string, FollowState>()
   private refreshes = new Map<string, RefreshState>()
@@ -578,10 +595,13 @@ export class SessionCatalog {
       work?: WorkUnderWay
       /** What hears the harnesses' roots: the file system's own watches, or what a test feeds in their place. */
       watches?: RootWatches
+      /** How often a write heard in place is looked at (`WRITE_PACE_MS`), shorter only in a test. */
+      writePaceMs?: number
     } = {}
   ) {
     this.providers = providers
     this.folders = options.watches ?? new FolderWatches()
+    this.writePaceMs = options.writePaceMs ?? WRITE_PACE_MS
     this.cachePath = options.cachePath
     this.cacheSaveMs = options.cacheSaveMs ?? CACHE_SAVE_MS
     this.readOnly = options.readOnly ?? false
@@ -1637,10 +1657,11 @@ export class SessionCatalog {
       }
       if (this.watchers.has(root)) continue
       try {
-        const watcher = this.folders.watchRoot(root, (path) => {
+        const watcher = this.folders.watchRoot(root, (path, heard) => {
           if (this.watchers.get(root) !== watcher) return
-          if (root === this.streams) this.streamed(path)
-          else this.noticed(path)
+          if (root === this.streams) {
+            if (heard === "rename" || !this.paceWrite(path, () => this.streamed(path))) this.streamed(path)
+          } else if (heard === "rename" || !this.pacesSession(path) || !this.paceWrite(path, () => this.noticed(path))) this.noticed(path)
         }, () => {
           if (this.watchers.get(root) !== watcher) return
           this.watchers.delete(root)
@@ -1734,6 +1755,7 @@ export class SessionCatalog {
   }
 
   private async reconcileActiveOnce(now: number): Promise<void> {
+    for (const [path, pace] of this.paced) if (!pace.later && now - pace.lookedAt >= this.writePaceMs) this.paced.delete(path)
     const since = new Date(now - ACTIVE_WINDOW_MS).toISOString()
     const candidates: string[] = []
     for (const [path, entry] of this.byPath) {
@@ -2665,6 +2687,8 @@ export class SessionCatalog {
     this.observations.clear()
     for (const held of this.pending.values()) clearTimeout(held.timer)
     this.pending.clear()
+    for (const pace of this.paced.values()) if (pace.later) clearTimeout(pace.later)
+    this.paced.clear()
     await Promise.allSettled([
       this.backfill?.stop(),
       this.preparation,
@@ -2743,6 +2767,50 @@ export class SessionCatalog {
       }
     }
     return null
+  }
+
+  /**
+   * Whether a write heard in place at `path` waits for its pace (`WRITE_PACE_MS`): the file of a session listed here that
+   * nothing follows. A sidecar, a shared store's file and a session not listed yet are looked at as they're heard.
+   */
+  private pacesSession(path: string): boolean {
+    if (!this.byPath.get(path)?.ref || this.follows.get(path)?.listeners.size) return false
+    const provider = this.ownerOf(path)
+    return provider !== null && !rescansFor(provider, path) && writtenSession(provider, path) === path
+  }
+
+  /**
+   * A write heard in place at `path`: whether its look waits, folded with every write heard until the pace since the
+   * file's last look is up, when `look` runs once. A file not looked at for a pace is looked at now, and false says so.
+   */
+  private paceWrite(path: string, look: () => void): boolean {
+    const now = Date.now()
+    const pace = this.paced.get(path)
+    if (!pace || now - pace.lookedAt >= this.writePaceMs) {
+      if (pace?.later) clearTimeout(pace.later)
+      this.paced.set(path, { lookedAt: now, later: null })
+      return false
+    }
+    // Heard, so a sweep that finds it changed before its look doesn't count it as missed.
+    this.heardAt.set(path, now)
+    if (pace.later) return true
+    pace.later = setTimeout(() => {
+      pace.later = null
+      if (this.stopped || this.paced.get(path) !== pace) return
+      pace.lookedAt = Date.now()
+      look()
+    }, pace.lookedAt + this.writePaceMs - now)
+    pace.later.unref?.()
+    return true
+  }
+
+  /** A look at `path` began, which takes in every write heard before it: the one its pace held for them isn't needed. */
+  private looked(path: string): void {
+    const pace = this.paced.get(path)
+    if (!pace) return
+    pace.lookedAt = Date.now()
+    if (pace.later) clearTimeout(pace.later)
+    pace.later = null
   }
 
   /**
@@ -2945,6 +3013,7 @@ export class SessionCatalog {
     path: string,
     forceMetadata = false
   ): Promise<void> {
+    this.looked(path)
     const active = this.refreshes.get(path)
     if (active) {
       active.requested = true
