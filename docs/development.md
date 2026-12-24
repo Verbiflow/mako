@@ -204,6 +204,17 @@ proof of the sync reader needs; packaging's startup check
 (`scripts/test-packaged-startup.mjs`) fails if its run left a row in the person's
 session ledger.
 
+`?mock&app=<scene>` opens the mock desk on a scene of its own (`src/dev/mock-bridge.ts`). A few speak for a host
+reading the account's list again after it missed an update (a repair), for checking what a window does while its reads
+are refused and once they aren't (`npm run test:read-again`):
+
+- `?mock&app=away-device&repairing`: another device's Thread whose picture reads are refused until
+  `window.awayScene.repaired()` says the repair completed.
+- `?mock&app=long-thread&repairing`: a long Thread whose every read after its first view is refused until
+  `window.longScene.repaired()`. `window.longScene.repair()` begins one later, and `window.longScene.restarted()` ends
+  one as a restart of this desk's host does, naming nothing. `&release` has the window let go of its turns past 64 KB,
+  so a turn scrolled back to is read again.
+
 A UI test that esbuild bundles for Node (`esbuild scripts/test-<name>.tsx --bundle ...`) is built with `--splitting`
 into its own `--outdir`, as the desk's own build is. Without it, every `import()` the rendered components reach, such
 as each piece in `src/desk/pieces.ts`, is inlined, and the external imports inside are hoisted to the bundle's top: the

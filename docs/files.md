@@ -182,14 +182,19 @@ read from this computer's copy of an owner that's off is judged the same way, af
 as well as before, so a relist of the same Session or a repair begun meanwhile doesn't refuse it.
 A read refused because the list couldn't be read again fixes itself: the host remembers the
 conversation, and once a read of the list completes it names it to its windows with the owners that
-came back (`live-listed` with `ownerBack`), once, and forgets it. An owner whose link or direct route
-comes back while the list is still being read is named then too, not before: its windows' reads would
-only be refused again. The window asks again what it was refused that way (`UNREPAIRED_READ`), and
+came back (`live-listed` with `ownerBack`), once, and forgets it. An owner whose link comes back
+while the list is still being read is named then too, not before: its windows' reads would only be
+refused again. What another account or device was refused is never named: the first list read for
+this one forgets it. The window asks again what it was refused that way (`UNREPAIRED_READ`), and
 only that: a picture or file the transcript shows, the rest of a long tool output and a turn it let go
 of (`whenReadAgain`), the prompt index once it holds the view again (the same naming reads that view
 again), and an earlier page asked for as the reader reached the top (`readAgain`), with the reader
 still where they were. Until then each says the computer is catching up and that it loads once it
-has (`CATCHING_UP`), rather than the host's words, which ask the person to open it again. A read that
+has (`CATCHING_UP`), with nothing to press and no sign that it broke, rather than the host's words,
+which ask the person to open it again; a view of the conversation refused meanwhile raises no notice,
+since the same naming reads it again. A host this window reaches again, which may be a new one that
+never refused it, or an account change, which the host forgets refusals at, counts as that naming for
+every conversation, so nothing waits on a naming that won't come. A read that
 joins one already in flight is asked again past the naming that read began before
 (`readBeganAt`), not the one it joined after: the refusal it shares came after it. A refusal that
 arrives after the window was told is asked again all the same. Nothing asks on a timer, and a link
