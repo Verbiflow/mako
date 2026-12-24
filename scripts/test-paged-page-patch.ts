@@ -20,7 +20,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM } from "@mako/protocol/live-form"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { isPaged } from "@mako/host/conversations/paged-entries"
-import { expandLiveBatch, type CompactLiveBatch, type LiveBatch } from "@mako/host/contracts/live-conversations"
+import { expandLiveBatch, type CompactLiveBatch } from "@mako/host/contracts/live-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { encodeRuntimeEvent, payloadFor } from "@mako/host/contracts/runtime-value"
 
@@ -67,6 +67,7 @@ try {
   /** What a reader of live form `reads` is sent of the one batch `sent` holds. */
   const heard = (sent: Extract<HostEvent, { type: "live-batch" }>[], reads: typeof BASE_PATCH_LIVE_FORM | typeof ROSTER_LIVE_FORM | typeof COMPACT_LIVE_FORM): CompactLiveBatch => {
     assert.equal(sent.length, 1, "the refresh writes one batch")
+    // SAFETY: `payloadFor` answers a live batch event's line in the form asked, which every form writes as `{ batch }`.
     return (JSON.parse(payloadFor(encodeRuntimeEvent(sent[0]!), reads)!) as { batch: CompactLiveBatch }).batch
   }
 
@@ -87,7 +88,8 @@ try {
 
   // An entry the page held rewritten far back (a session decoded again): what changed reaches into paged entries, which
   // aren't read back to be compared or sent, so every reader hears the notice and reads the conversation again.
-  entries = entries.map((entry, at) => at === 3 ? { ...entry, text: "Rewritten when the record was decoded again." } as Entry : entry)
+  const rewrittenAnswer: Entry = { type: "text", id: "answer-1", text: "Rewritten when the record was decoded again." }
+  entries = entries.map((entry, at) => at === 3 ? rewrittenAnswer : entry)
   const rewritten = await refresh(0)
   assert.equal(rewritten[0]?.batch.historyChanged, true)
   assert.equal(heard(rewritten, BASE_PATCH_LIVE_FORM).basePatch, undefined, "no patch reaches back into paged entries")
