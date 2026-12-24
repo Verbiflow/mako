@@ -564,8 +564,9 @@ export class CloudAccounts {
   #token: HeldToken | undefined
   #tokenRequest: Promise<string> | undefined
   /**
-   * How long the last request for a connection token took to be answered, a round trip to the cloud or a little more:
-   * none once the network changes or the Mac wakes (`#checkLinks`), as a link's own round trip is measured afresh then.
+   * How long the last request that was given a connection token took (a refresh, an enrolment or a code's poll): a
+   * round trip to the cloud and what the request cost besides. None once the network changes or the Mac wakes
+   * (`#checkLinks`), as a link's own round trip is measured afresh then.
    */
   #tokenMs: number | undefined
   /** When the links were last told the path may have changed: a token asked for before then timed the old path. */
@@ -2475,6 +2476,17 @@ export class CloudAccounts {
     this.#checkLinks("network")
   }
 
+  /**
+   * The round trip a viewer's dial to the cloud is timed at before its connection shows its own: the longest the
+   * account's links show for the path now, or, while neither does (before they open, or between a pause and their
+   * first answer), what asking for the connection's token took. That request reached the same cloud just before, but it
+   * also paid for its own connection and the cloud's work, so it stands in only when nothing closer does. None from a
+   * wake or a network change until a link answers.
+   */
+  dialRoundTrip(): number | undefined {
+    return longest([this.#accountLink?.roundTrip(), this.#runtimeLink?.roundTrip()]) ?? this.#tokenMs
+  }
+
   /** Whether the account's link is open and heard from within a ping (`CloudLink.heard`). */
   accountHeard(): boolean {
     return this.#accountLink?.heard ?? false
@@ -2554,8 +2566,8 @@ export class CloudAccounts {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_MS),
     })
-    this.#tokenAnswered(asked)
     if (!response.ok) throw new CloudAccountError(await problemOf(response, "Mako couldn't finish signing in. Try again."))
+    this.#tokenAnswered(asked)
     await this.#signedIn(EnrollmentSchema.parse(await response.json()))
   }
 
@@ -2787,10 +2799,8 @@ export class CloudAccounts {
       {
         credential: this.#credential(),
         heartbeatMs: PING_MS,
-        // Its connections are dialed to the address its token comes from, with that token: before one has shown its
-        // round trip, a dial is timed at the longest of what the account's links show for the path now and what asking
-        // for the token took.
-        roundTrip: () => longest([this.#accountLink?.roundTrip(), this.#runtimeLink?.roundTrip(), this.#tokenMs]),
+        // Its connections are dialed to the address its token comes from, with that token.
+        roundTrip: () => this.dialRoundTrip(),
         onClosing: (_endpoint, reason) => {
           const ending = endingOf(reason)
           if (ending === "removed") void this.#removed()
@@ -2859,7 +2869,7 @@ export class CloudAccounts {
     return this.#tokenRequest
   }
 
-  /** A request for a connection token, asked at `asked`, was answered now: unless the path changed since. */
+  /** A request for a connection token, asked at `asked`, was given one now: timed, unless the path changed since. */
   #tokenAnswered(asked: number): void {
     if (asked >= this.#pathAt) this.#tokenMs = performance.now() - asked
   }
@@ -2874,7 +2884,6 @@ export class CloudAccounts {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_MS),
     })
-    this.#tokenAnswered(asked)
     if (response.status === 401) {
       const reused = /used somewhere else/.test(await problemOf(response, ""))
       if (this.#stored !== stored) throw new Removed()
@@ -2882,6 +2891,7 @@ export class CloudAccounts {
       throw new Removed()
     }
     if (!response.ok) throw new CloudAccountError(await problemOf(response, "The Mako cloud didn't answer."))
+    this.#tokenAnswered(asked)
     const refreshed = RefreshSchema.parse(await response.json())
     let next: Stored = { ...stored, account: refreshed.account, device: refreshed.device }
     if (this.#stored !== stored || !this.#enrollment || !hasEventScope(next, this.#enrollment)) throw new Removed()

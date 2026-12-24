@@ -144,8 +144,12 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   const pings = { account: 0, runtime: 0 }
   const clientPings = new Map<ServerSocket, number>()
   const silentClients = new Set<ServerSocket>()
-  /** `clientUpgrades`: a client's upgrade is taken in and never answered, as on a path that died before the 101. */
-  const held = { clientUpgrades: false }
+  /**
+   * `clientUpgrades`, `linkUpgrades`: a client's, or an account or runtime link's, upgrade is taken in and never
+   * answered, as on a path that died before the 101. `releaseLinks` ends the links' held upgrades and answers new ones.
+   */
+  const held = { clientUpgrades: false, linkUpgrades: false }
+  const heldLinks = new Set<{ destroy(): void }>()
   const eventFrame = (event: { seq: number; at: string; text: string }) =>
     encodeGatewayClientFrame({ type: "event", event: { v: PROTOCOL_VERSION, stream: `account:${account.id}`, seq: event.seq, at: event.at, event: Payload.encoded(event.text) } })
   /** The credential each refresh came with, in order. */
@@ -429,6 +433,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
       return
     }
     if (calling && held.clientUpgrades) return
+    if (!calling && held.linkUpgrades) return void heldLinks.add(socket)
     wss.handleUpgrade(request, socket, head, (ws) => {
       if (runtime) return bridgeRuntime(ws, device.id)
       if (calling) return bridgeClient(ws, device.id)
@@ -577,6 +582,11 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     clients: () => [...sockets].filter(([, held]) => held.kind === "client").map(([socket]) => socket),
     dropAll: () => {
       for (const socket of sockets.keys()) socket.terminate()
+    },
+    releaseLinks: () => {
+      held.linkUpgrades = false
+      for (const socket of heldLinks) socket.destroy()
+      heldLinks.clear()
     },
     closeAll: (code: number) => {
       for (const socket of sockets.keys()) goodbye(socket, code)
@@ -2105,39 +2115,52 @@ test("a viewer connection whose upgrade the cloud never answers is given up a di
   } finally { await mac.accounts.close() }
 })
 
-test("a viewer connection's dial is timed at what asking for its token took while that's the longest round trip shown, and not after a wake", async () => {
+test("a viewer's dial is timed at the links' round trip; at what its token's request took only while no link shows one, and not after a wake", async () => {
   const cloud = await fakeCloud()
-  // The enrolment brings the first token: answered a second late, its request shows a round trip far past loopback's.
+  // The enrolment brings the first token: answered a second late, its request took far longer than loopback's round trip.
   const TOKEN_DELAY_MS = 1_000
   cloud.options.tokenDelayMs = TOKEN_DELAY_MS
   const mac = await signedIn(cloud, { direct: false })
   cloud.options.tokenDelayMs = 0
   try {
     while (cloud.subscribes.length === 0) await sleep(10)
-    cloud.held.clientUpgrades = true
-    const session = mac.accounts.session()
-    const givenUp = async (thread: string) => {
-      const stream = sessionStream(thread, "first")
-      const ended = session.subscribe({ stream, after: 0 }).next()
-      const began = performance.now()
-      let settled = false
-      ended.then(() => (settled = true), () => (settled = true))
-      while (!settled && performance.now() - began < 12_000) {
-        session.probe(stream, PROBE_ANSWER_MS)
-        await sleep(100)
-      }
-      await assert.rejects(ended, { name: "LinkClosedError" }, "given up")
-      return performance.now() - began
-    }
-    const slow = await givenUp("elsewhere")
-    const bound = PROBE_ANSWER_MS + 3_000 + 3 * TOKEN_DELAY_MS
-    assert.ok(slow >= bound && slow < bound + 1_000, `given up ${Math.round(slow)} ms after the dial, three of the token's round trips past its slack and a dial's 3 s`)
-    // A wake measures the links' round trips afresh and drops the token's, taken on the path before it.
+    const linked = mac.accounts.dialRoundTrip()
+    assert.ok(linked !== undefined && linked < 100, `the account link's loopback round trip, not the request's second: ${linked}`)
+    // The links go, and their next upgrades aren't answered: nothing closer shows the path than the token's request.
+    cloud.held.linkUpgrades = true
+    cloud.dropAll()
+    while (mac.accounts.accountHeard()) await sleep(10)
+    const token = mac.accounts.dialRoundTrip()
+    assert.ok(token !== undefined && token >= TOKEN_DELAY_MS && token < TOKEN_DELAY_MS + 500, `the enrolment's request while no link shows one: ${token}`)
     mac.accounts.wake()
-    await sleep(500)
-    const fresh = await givenUp("another")
-    assert.ok(fresh < PROBE_ANSWER_MS + 3_000 + 1_000, `given up ${Math.round(fresh)} ms after the dial, at the account link's loopback round trip`)
-    session.close()
+    assert.equal(mac.accounts.dialRoundTrip(), undefined, "a wake drops what the request took on the path before it")
+    cloud.releaseLinks()
+    const began = performance.now()
+    while (mac.accounts.dialRoundTrip() === undefined && performance.now() - began < 10_000) await sleep(10)
+    const back = mac.accounts.dialRoundTrip()
+    assert.ok(back !== undefined && back < 100, `the links' round trip again: ${back}`)
+  } finally { await mac.accounts.close() }
+})
+
+test("a token asked for before the network changed doesn't time a dial after it: it measured the path before", async () => {
+  const cloud = await fakeCloud()
+  let notify = () => {}
+  const mac = await signedIn(cloud, { direct: false, watchNetwork: async (changed, signal) => { notify = changed; await once(signal, "abort") } })
+  try {
+    while (cloud.subscribes.length === 0) await sleep(10)
+    // The links' tokens expire, and their next upgrades aren't answered, so only the refresh could show a round trip.
+    const TOKEN_DELAY_MS = 1_000
+    cloud.options.tokenDelayMs = TOKEN_DELAY_MS
+    cloud.held.linkUpgrades = true
+    const refreshes = () => cloud.calls.filter((call) => call === "POST /v1/devices/token").length
+    const before = refreshes()
+    cloud.closeAll(4001)
+    while (refreshes() === before) await sleep(10)
+    // The network changes while the refresh is out; the links are told after the burst's 200 ms.
+    notify()
+    await sleep(TOKEN_DELAY_MS + 300)
+    assert.equal(mac.accounts.dialRoundTrip(), undefined, "the refresh answered after the change times nothing")
+    cloud.releaseLinks()
   } finally { await mac.accounts.close() }
 })
 
