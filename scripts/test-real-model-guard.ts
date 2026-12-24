@@ -48,7 +48,7 @@ const CHOKEPOINT_CALLS = {
   openCodeFreeModels: () => openCodeFreeModels(join(untouched, "opencode"), {}, untouched),
   proofDataRoot: () => proofDataRoot(join(untouched, "data"), "the probe's proof"),
   PackagedApp: () => new PackagedApp({ executable: "/usr/bin/false", root: join(untouched, "app"), workspace: untouched }).environment(),
-} satisfies Record<string, () => unknown>
+} satisfies Record<string, () => void>
 const called = Object.keys(CHOKEPOINT_CALLS).filter((name) => name !== "PackagedApp")
 const CHOKEPOINTS = new RegExp(`\\b(?:${called.join("|")})\\(|\\bnew PackagedApp\\(`)
 /** Ways around them: a credential, key or keychain item read directly. */
