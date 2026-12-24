@@ -7,7 +7,7 @@ export type ListedOpenCause = "launch" | "reload" | "notification" | "link" | "m
 interface HeldOpen {
   id: string
   cause: ListedOpenCause
-  open: (id: string) => unknown
+  open: (id: string) => void
   /** What the window showed when it was asked: anything else on screen once it's listed is the person's own pick. */
   shown: string | null
   viewing: string | null
@@ -28,7 +28,7 @@ function onScreen(): Pick<HeldOpen, "shown" | "viewing"> {
 }
 
 /** Opens `id` with `open` if this window lists it; else holds it until it's listed (`openListed`). */
-export function openWhenListed(id: string, cause: ListedOpenCause, open: (id: string) => unknown): void {
+export function openWhenListed(id: string, cause: ListedOpenCause, open: (id: string) => void): void {
   held = undefined
   if (acpStore.get().conversations[id]) {
     open(id)

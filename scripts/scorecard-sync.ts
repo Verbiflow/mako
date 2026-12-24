@@ -12,7 +12,7 @@ import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import { holdHostLease } from "@mako/host/base/host-idle"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
-import type { HostEvent, LiveListing } from "@mako/host/contracts/host-events-boot"
+import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { decodeRuntimeEvent, decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscribeRuntime } from "@mako/host/transport/connection"
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
@@ -113,8 +113,6 @@ const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().option
 const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
 const MaybePermissionSchema = PermissionSchema.nullable()
 const ItemsSchema = z.record(z.string(), z.string())
-/** What a window's start reads of the host's conversations (`mako:boot`), each as the host lists it. */
-const BootLiveSchema = z.object({ live: z.array(z.custom<LiveListing>((value) => typeof value === "object" && value !== null)) }).loose()
 const MediaSchema = z.object({ kind: z.string().optional(), sha256: z.string().optional(), size: z.number().optional(), error: z.string().optional() })
 /** Each kind's marker family: what the owner's desk and the watcher's both draw of it. */
 const FAMILY = {
@@ -230,6 +228,7 @@ async function device(): Promise<void> {
   const seen = new Map<string, number>()
   const rereads: Array<{ at: number; why: string; bytes: number }> = []
   let state: typeof import("../src/state/live-recovery.ts") | undefined
+  let deskBridge: ReturnType<typeof createMakoBridge> | undefined
   let acp: typeof import("../src/state/acp-state.ts") | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
 
@@ -335,7 +334,7 @@ async function device(): Promise<void> {
       if (state) return true
       Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => setTimeout(run, 16) })
       const listeners = new Set<(event: HostEvent) => void>()
-      const bridge = createMakoBridge({
+      const bridge = deskBridge = createMakoBridge({
         async invoke<Result>(channel: string, ...callArgs: unknown[]) {
           const encoded = await invokeRuntimeEncoded(socket, client, channel, callArgs)
           if (channel === "mako:live-read" || channel === "mako:live-snapshot") {
@@ -388,7 +387,7 @@ async function device(): Promise<void> {
     restore: async (args) => {
       const conversation = TextSchema.parse(args.conversation)
       followed.add(conversation)
-      if (!state || !acp) throw new Error("no desk")
+      if (!state || !acp || !deskBridge) throw new Error("no desk")
       const kept = new Map([["mako:last-conversation", conversation]])
       Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) } })
       const store = acp.acpStore
@@ -397,7 +396,7 @@ async function device(): Promise<void> {
         return store.get().activeKey === conversation && held?.kind === "live" && held.hydrated === true
       }
       const began = now()
-      state.hydrateLiveSummaries(BootLiveSchema.parse(await call("mako:boot", [])).live)
+      state.hydrateLiveSummaries((await deskBridge.boot()).live)
       if (!read())
         await new Promise<void>((resolve, reject) => {
           let timer: NodeJS.Timeout | undefined
