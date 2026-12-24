@@ -253,11 +253,29 @@ for (const [file, sample, sets] of [
 const PREPARE = /^(?:npm run(?: -s)? build[\w:-]*(?:\s|$)|esbuild |tsgo |node scripts\/(?:build|patch|prune)-)/
 const npmScripts = z.object({ scripts: z.record(z.string(), z.string()) }).parse(JSON.parse(readFileSync(join(root, "package.json"), "utf8"))).scripts
 const scriptOf = (part: string) => /(?:^|[\s"'])scripts\/([\w./-]+\.(?:ts|tsx|mts|mjs|js))(?=[\s"']|$)/.exec(part)?.[1]
-/** "real": calls a chokepoint unconditionally; "guarded": only behind realModelsFor or a flag; "none". */
+/** The modules that define the chokepoints: importing one isn't reaching a real model, calling what it exports is. */
+const CHOKEPOINT_MODULES: ReadonlySet<string> = new Set(["scratch-harness-home.ts", "lib/proof-host.ts", "lib/packaged-app.mjs", "opencode-free-models.ts", "lib/real-models.mjs"])
+for (const name of CHOKEPOINT_MODULES) assert.ok(files.includes(name), `${name} is a chokepoint module that exists`)
+/** The script itself, or the first helper it imports (however deep), that calls a chokepoint. */
+function reacher(script: string, seen = new Set<string>()): string | undefined {
+  if (seen.has(script) || CHOKEPOINT_MODULES.has(script)) return undefined
+  seen.add(script)
+  if (CHOKEPOINTS.test(sources.get(script) ?? "")) return script
+  for (const next of imported(script)) {
+    const found = reacher(next, seen)
+    if (found) return found
+  }
+  return undefined
+}
+/**
+ * "real": calls a chokepoint, itself or through a helper it imports; "guarded": only behind realModelsFor (its own or
+ * the helper's) or a flag (CHAIN_SAFE); "none".
+ */
 function kind(script: string | undefined): "real" | "guarded" | "none" {
-  const text = script && texts.get(script)
-  if (!script || !text || !CHOKEPOINTS.test(text)) return "none"
-  return /\brealModelsFor\(/.test(text) || script in CHAIN_SAFE ? "guarded" : "real"
+  const through = script && sources.has(script) ? reacher(script) : undefined
+  if (!script || !through) return "none"
+  const guarded = [script, through].some((name) => /\brealModelsFor\(/.test(sources.get(name) ?? ""))
+  return guarded || script in CHAIN_SAFE ? "guarded" : "real"
 }
 const tests = (command: string) => command.split("&&").map((part) => part.trim()).filter((part) => !PREPARE.test(part))
 const realSuites = new Set(Object.entries(npmScripts).filter(([, command]) => {
@@ -269,10 +287,26 @@ function hold(where: string, part: string): void {
   const script = scriptOf(part)
   if (script && kind(script) === "real") {
     if (/\brequireRealModels\(/.test(texts.get(script) ?? "") && part.includes(IF_REAL_MODELS_FLAG)) skipped += 1
-    else faults.push(`${where}: runs scripts/${script}, which reaches a real model, beside other tests; call requireRealModels first in it and pass ${IF_REAL_MODELS_FLAG} here`)
+    else {
+      const through = reacher(script)
+      faults.push(`${where}: runs scripts/${script}, which reaches a real model${through && through !== script ? ` through scripts/${through}` : ""}, beside other tests; call requireRealModels first in it and pass ${IF_REAL_MODELS_FLAG} here`)
+    }
   }
   const named = /\bnpm run(?: -s)? ([\w:-]+)/.exec(part)?.[1]
   if (named && realSuites.has(named) && !part.includes(IF_REAL_MODELS_FLAG)) faults.push(`${where}: runs npm run ${named}, which reaches a real model, beside other tests; run its script with ${IF_REAL_MODELS_FLAG}`)
+}
+// A script that reaches a chokepoint only through a helper it imports is real too: run beside other tests, it would
+// stop the chain at the helper's refusal rather than skip.
+sources.set("probe-chained.ts", `import { world } from "./probe-helper.ts"\nawait world()`)
+sources.set("probe-helper.ts", `export async function world() { return scratchHostHome("/tmp/x") }`)
+try {
+  assert.equal(kind("probe-chained.ts"), "real", "reaching a chokepoint through a helper")
+  const before = faults.length
+  hold("npm run probe", "tsx scripts/probe-chained.ts")
+  assert.match(faults.splice(before).join("\n"), /runs scripts\/probe-chained\.ts, which reaches a real model through scripts\/probe-helper\.ts, beside other tests/)
+} finally {
+  sources.delete("probe-chained.ts")
+  sources.delete("probe-helper.ts")
 }
 for (const [suite, command] of Object.entries(npmScripts)) if (!realSuites.has(suite)) for (const part of tests(command)) hold(`npm run ${suite}`, part)
 const ciFiles = [
