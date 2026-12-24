@@ -102,6 +102,7 @@ const KINDS = ["text", "thinking", "command", "large-output", "edit", "plan", "i
 type Kind = (typeof KINDS)[number]
 
 // Each schema is made once here: one made in a function is made and compiled again on every call.
+const HeldSchema = z.object({ base: z.object({ entries: z.array(z.unknown()) }).loose().nullish(), blocks: z.array(z.unknown()).optional() }).loose().nullable()
 const TextSchema = z.string()
 const CountSchema = z.number()
 const MaybeCountSchema = z.number().optional()
@@ -476,7 +477,7 @@ async function device(): Promise<void> {
     counts: async () => ({ events: Object.fromEntries(carried.events), reads: carried.reads, rereads }),
     // What this host holds of the conversation, read as its own window reads it, and the host process's resident memory.
     held: async (args) => {
-      const snapshot = await call("mako:live-snapshot", [TextSchema.parse(args.conversation)]) as { base?: { entries: unknown[] } | null; blocks?: unknown[] } | null
+      const snapshot = HeldSchema.parse(await call("mako:live-snapshot", [TextSchema.parse(args.conversation)]))
       const base = JSON.stringify(snapshot?.base ?? null)
       const rss = process.platform === "win32" || !child?.pid ? undefined
         : Number(await new Promise<string>((resolve) => execFile("ps", ["-o", "rss=", "-p", String(child!.pid)], (_, out) => resolve(out))).then((out) => out.trim())) * 1024

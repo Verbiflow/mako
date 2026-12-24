@@ -10,9 +10,18 @@ import { PEER_PAGE_BYTES } from "../contracts/live-history.js"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
 import { assetDigest, PEER_IMAGE } from "../contracts/retained-image.js"
 import { storedName } from "./live-assets.js"
+import { GATEWAY_CLIENT, hostClient, personalDevice } from "../base/host-client.js"
 
 const BlockRow = z.lazy(() => z.object({ value: z.string() }))
 export const RASTER = /^image\/(?:png|jpeg|gif|webp)$/
+
+/**
+ * Whether this call comes through the gateway from none of the person's devices: a shared page's viewer, a machine.
+ * It reads no file of this computer, so what it is shown carries its pictures' bytes.
+ */
+export function readsNoFile(client = hostClient()): boolean {
+  return client.startsWith(GATEWAY_CLIENT) && !personalDevice(client)
+}
 
 /** A copied file keeps its originalPath. Only inline results have this retained shape. */
 function retainedImage({ name, mimeType, source }: AttachmentContent) {

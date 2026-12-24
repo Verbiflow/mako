@@ -34,14 +34,6 @@ export function personalDevice(client = hostClient()): boolean {
 }
 
 /**
- * Whether this call comes through the gateway from none of the person's devices: a shared page's viewer, a machine.
- * It reads no file of this computer, so what it is shown carries its pictures' bytes.
- */
-export function readsNoFile(client = hostClient()): boolean {
-  return client.startsWith(GATEWAY_CLIENT) && !personalDevice(client)
-}
-
-/**
  * Whether this call is a machine runtime's, as the gateway stamped it: that is a Thread's work there, never the person,
  * whatever its payload says. Who calls is decided only from that provenance.
  */
