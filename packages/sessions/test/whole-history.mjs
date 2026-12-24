@@ -46,11 +46,15 @@ class Remote {
     this.requests.push({ call: "pushWith", nativeId: bundle.nativeId, at: performance.now(), bytes: packBytes(pack) })
     await this.gates.get(bundle.nativeId)
     for (const chunk of pack) this.chunks.set(chunk.hash, chunk)
-    return this.push(bundle, true)
+    return this.#take(bundle)
   }
-  async push(bundle, carried = false) {
+  /** A bundle alone, its chunks sent before: as a push goes after one that went unanswered, or too large to carry them. */
+  async push(bundle) {
     this.#answer("push", bundle.nativeId)
-    if (!carried) this.requests.push({ call: "push", nativeId: bundle.nativeId, at: performance.now(), bytes: 0 })
+    this.requests.push({ call: "push", nativeId: bundle.nativeId, at: performance.now(), bytes: 0 })
+    return this.#take(bundle)
+  }
+  #take(bundle) {
     const plan = planRecordImport(bundle, (key) => {
       const held = this.units.get(this.#key(bundle.nativeId, key))
       return held && { head: held.length - 1, version: (seq) => held[seq] }

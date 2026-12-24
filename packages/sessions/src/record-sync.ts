@@ -176,6 +176,33 @@ const UPLOADS = 4
  * Session's 202,198 others from the account for a day and a half.
  */
 const REFUSED_SPLIT = 16
+/**
+ * Sessions whose layout and marks the remote took that are remembered (`PushMemory.headsTaken`), the least recently pushed going
+ * first: a busy Session pushes every few captures, and one forgotten only sends its head once more.
+ */
+const HEADS_KEPT = 256
+
+/** A part as it goes (`RecordSync.#lean`): the bundle sent, its session's key, and the digest of its head. */
+type LeanPart = { bundle: RecordBundle; session: string; head: string }
+
+/**
+ * What a store's pushes to one remote know of its answers, shared by each sync that pushes there (a device's urgent,
+ * paced and whole-history lanes take turns with one Session), so a Session going from one lane to another keeps it.
+ */
+export class PushMemory {
+  /**
+   * Sessions whose last push ended without the remote's answer to it (a dropped connection, a busy or absent route):
+   * what it carried may be there or not, so the next push asks which chunks the remote lacks before sending any, rather
+   * than carrying them all again at every try. Each key goes once a push of its session ends.
+   */
+  readonly unanswered = new Set<string>()
+  /**
+   * The layout and marks the remote took of each Session, as a digest (`headDigest`), by Session: a push of one whose
+   * layout and mark names are unchanged leaves them out (`RecordSync.#lean`). Every receiver keeps the layout a session first came with
+   * and the marks it holds, so sent again they bought nothing: 1.8 KB of each 10 KB push of a busy Session's turn.
+   */
+  readonly headsTaken = new Map<string, string>()
+}
 
 export class RecordSync {
   readonly #store: RecordStore
@@ -189,6 +216,7 @@ export class RecordSync {
   readonly #budget: UploadBudget
   readonly #soleWriter: boolean
   readonly #log: ((level: "info" | "warn", message: string, fields: Record<string, string | number>) => void) | undefined
+  readonly #memory: PushMemory
 
   /**
    * `describesStore`: whether a unit of a harness's records describes its store rather than any session (a database's
@@ -211,8 +239,11 @@ export class RecordSync {
        */
       soleWriter?: boolean
       log?: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void
+      /** What's known of the remote's answers, shared by every sync of one store to it (`PushMemory`); one of its own by default. */
+      memory?: PushMemory
     } = {}
   ) {
+    this.#memory = options.memory ?? new PushMemory()
     this.#store = store
     this.#stream = options.stream ?? false
     this.#remote = remote
@@ -232,7 +263,16 @@ export class RecordSync {
       if (state?.whole) return { versions: 0, held: 0, chunks: 0, bytes: 0, requests: 0, ms: 0 }
       // Held whole at an earlier count: only the units changed since can have anything to send, and only they are read.
       const units = state?.wholeAt === undefined ? undefined : this.#store.changedUnits(harness, nativeId, state.wholeAt)
-      const report = await this.#push(harness, nativeId, true, units)
+      const key = sessionKey(harness, nativeId)
+      let report: SyncReport
+      try {
+        report = await this.#push(harness, nativeId, true, units)
+        this.#memory.unanswered.delete(key)
+      } catch (error) {
+        if (error instanceof RecordSyncConflictError || (error instanceof Error && refusedBy(error))) this.#memory.unanswered.delete(key)
+        else this.#memory.unanswered.add(key)
+        throw error
+      }
       // As of what it read as it began: what changed meanwhile counts past it, and the next push reads the session again.
       if (state) await this.#store.noteRemoteWhole(this.#remote.id, harness, nativeId, state.changes)
       return report
@@ -249,7 +289,9 @@ export class RecordSync {
     return this.#turn(`pull ${harness} ${nativeId}`, () => this.#pull(harness, nativeId, options.remoteOwns === true))
   }
 
-  /** `units`: the only units with anything to send (`RecordStore.changedUnits`); every unit of the session without it. */
+  /**
+   * `units`: the only units with anything to send (`RecordStore.changedUnits`); every unit of the session without it.
+   */
   async #push(harness: string, nativeId: string, retry: boolean, units?: readonly number[]): Promise<SyncReport> {
     const started = performance.now()
     const report: SyncReport = { versions: 0, held: 0, chunks: 0, bytes: 0, requests: 0, ms: 0 }
@@ -271,10 +313,13 @@ export class RecordSync {
       for (const whole of splitBundle(page.bundle)) {
         const part = withoutUnits(whole, heldBack)
         if (!part) continue
-        const { answer, sent } = await this.#pushPart(part, report, heldBack)
+        const lean = this.#lean(part)
+        const { answer, sent } = await this.#pushPart(lean.bundle, report, heldBack)
         if (!answer || !sent) continue
         if (!answer.ok) {
           if (answer.conflict === "gap" && retry) {
+            // The remote holds less than was believed (it was reset): its own holdings say what, and the head goes whole.
+            this.#memory.headsTaken.delete(lean.session)
             await this.#store.remoteHolds(this.#remote.id, harness, nativeId, { holdings: await this.#holdings(harness, nativeId, report) })
             const again = await this.#push(harness, nativeId, false)
             return sumReports(report, again, started)
@@ -291,6 +336,9 @@ export class RecordSync {
           throw new RecordSyncConflictError(harness, nativeId, answer.key, answer.seq, `${answer.message} (${sides})`)
         }
         moved = true
+        // Answered: whatever an unanswered push left, the remote now holds what this part named.
+        this.#memory.unanswered.delete(lean.session)
+        this.#tookHead(lean)
         report.versions += answer.versions
         report.held += answer.held
         await this.#store.remoteHolds(this.#remote.id, harness, nativeId, sent)
@@ -344,6 +392,28 @@ export class RecordSync {
   }
 
   /**
+   * The part as it goes: without the layout and marks the remote took of its session already, which it would keep as
+   * they are: the same layout, and no mark it lacks (`headDigest`). Whole where the head changed, where this process hasn't pushed the session, and where a
+   * unit begins: a remote that lost the session takes a part of new units without a gap, and would keep its head.
+   */
+  #lean(part: RecordBundle): LeanPart {
+    const session = sessionKey(part.harness, part.nativeId)
+    const head = headDigest(part)
+    const whole = this.#memory.headsTaken.get(session) !== head || part.units.some((unit) => unit.versions[0]?.seq === 0)
+    return { bundle: whole ? part : { ...part, layout: { home: part.layout.home, roots: {}, paths: {} }, marks: {} }, session, head }
+  }
+
+  /** The remote took a part: its session's head is held there as the part said it. */
+  #tookHead({ session, head }: LeanPart): void {
+    this.#memory.headsTaken.delete(session)
+    this.#memory.headsTaken.set(session, head)
+    if (this.#memory.headsTaken.size > HEADS_KEPT) for (const oldest of this.#memory.headsTaken.keys()) {
+      this.#memory.headsTaken.delete(oldest)
+      break
+    }
+  }
+
+  /**
    * One part up: with its chunks in one request when they're a turn's worth, else the chunks the remote lacks first.
    * What went (`sent`) is the part but for the versions that name a chunk the remote refused, and their units' after
    * them, whose keys join `heldBack`; nothing went when every version waits.
@@ -353,10 +423,14 @@ export class RecordSync {
     let small: { chunks: PackedChunk[]; bytes: number } | undefined
     let sent: RecordPushAnswer | { missing: string[] } | undefined
     if (!hashes.some((hash) => this.#refused.has(hash))) {
+      let carrying = withoutHeld(hashes, await inSlices(this.#heldBefore(part)))
+      // The session's last push went unanswered, so the remote may hold what it carried: of what this one would carry,
+      // only what the remote says it lacks goes. Any other chunk it lacks, the push's own answer names.
+      if (this.#memory.unanswered.has(sessionKey(part.harness, part.nativeId))) carrying = await this.#lacking(carrying, report)
       // A turn's worth, reserved as one: it never waits behind packs for room (`UploadBudget.take`).
       const reservation = await this.#budget.take(RECORD_PUSH_WITH_BYTES, { turn: true })
       try {
-        small = await this.#small(withoutHeld(hashes, await inSlices(this.#heldBefore(part))))
+        small = await this.#small(carrying)
         reservation.trim(small?.bytes ?? 0)
         const carried = small
         if (carried)
@@ -443,12 +517,17 @@ export class RecordSync {
    * that wait on a chunk it refused.
    */
   async #pushAsking(part: RecordBundle, hashes: string[], report: SyncReport, heldBack: Set<string>): Promise<{ answer?: RecordPushAnswer; sent?: RecordBundle }> {
+    return this.#pushLacking(part, await this.#lacking(hashes, report), report, heldBack)
+  }
+
+  /** Which of the chunks named the remote lacks, asked a list at a time. */
+  async #lacking(hashes: readonly string[], report: SyncReport): Promise<string[]> {
     const lacking: string[] = []
     for (let at = 0; at < hashes.length; at += RECORD_ASK_HASHES) {
       lacking.push(...(await timed(report, "missing", (trace) => this.#remote.missing(hashes.slice(at, at + RECORD_ASK_HASHES), trace))))
       report.requests += 1
     }
-    return this.#pushLacking(part, lacking, report, heldBack)
+    return lacking
   }
 
   /** The chunks the remote lacks, in packs, then the bundle, but for the versions that wait on a chunk it refused. */
@@ -677,6 +756,17 @@ export class RecordSync {
 
 function packed(hash: string, stored: StoredChunk): PackedChunk {
   return { hash, codec: stored.codec, size: stored.size, body: new Uint8Array(stored.body.buffer, stored.body.byteOffset, stored.body.byteLength) }
+}
+
+const sessionKey = (harness: string, nativeId: string) => `${harness}\n${nativeId}`
+
+/**
+ * A digest of what of a bundle's head a remote could take: its session's layout, and which marks it names. A mark's
+ * value isn't in it: every receiver keeps the value of a mark it holds (the account's archive, `RecordStore`'s import),
+ * and a capture writes some at each turn (the listing, a database's fingerprint), so sent again it changed nothing there.
+ */
+function headDigest(bundle: RecordBundle): string {
+  return createHash("sha256").update(JSON.stringify([bundle.layout, Object.keys(bundle.marks).sort()])).digest("base64url")
 }
 
 function withoutHeld(hashes: readonly string[], held: ReadonlySet<string>): readonly string[] {
