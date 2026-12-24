@@ -88,6 +88,9 @@ const now = () => performance.timeOrigin + performance.now()
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const progress = (line: string) => process.stderr.write(`${line}\n`)
 const MARKER = /\bmk([a-z]+)(\d+)w(\d+)\b/g
+/** How many times each disturbance runs. Anything but a whole number from 1 would quietly skip them all. */
+const DISTURB_ROUNDS = Number(values["disturb-rounds"])
+if (!Number.isInteger(DISTURB_ROUNDS) || DISTURB_ROUNDS < 1) throw new Error(`--disturb-rounds takes a whole number of 1 or more, not "${values["disturb-rounds"]}"`)
 
 /* ---------------------------------------------------------- the kinds */
 
@@ -901,7 +904,7 @@ async function driver(): Promise<void> {
   await sleep(2_000)
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn }; ownerTurn?: string }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -966,7 +969,9 @@ async function driver(): Promise<void> {
       }
       await disturbed
       await sleep(500)
-      await idle(owner, id)
+      // A turn that failed on the owner draws nothing on either desk: say so, rather than leave it to look like a sync gap.
+      const ended = await idle(owner, id)
+      if (ended !== "ready") sample.ownerTurn = ended
       // What the watcher still has to catch up, after a disturbance or a slow link.
       for (const deadline = Date.now() + 30_000; Date.now() < deadline && markers.some((marker) => !watcher.seen.has(marker)); await sleep(100));
       await sleep(1_000)
@@ -1019,7 +1024,7 @@ async function driver(): Promise<void> {
   } satisfies Delivered
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
   for (const disturbance of ["cut", "stall", "owner-stall"] as const)
-    for (let round = 0; round < Number(values["disturb-rounds"]); round++) for (const kind of kinds) await item(kind, round, disturbance)
+    for (let round = 0; round < DISTURB_ROUNDS; round++) for (const kind of kinds) await item(kind, round, disturbance)
 
   /* -- the scorecard */
   const pct = (xs: number[], p: number) => (xs.length ? Math.round(xs[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))]! * 10) / 10 : null)
