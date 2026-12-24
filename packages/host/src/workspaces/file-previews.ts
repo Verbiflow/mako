@@ -1,8 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import type { Stats } from "node:fs"
 import { realpath, stat } from "node:fs/promises"
-import { basename, dirname, extname, join, sep } from "node:path"
+import { basename, dirname, join, sep } from "node:path"
 import { z } from "zod"
+import { PAGE_ASSET_DEPTH, pageAsset } from "../base/page-assets.js"
 
 const secret = randomBytes(32)
 
@@ -16,26 +17,6 @@ export interface FileIdentity {
   size: number
   mtimeMs: number
 }
-
-/**
- * What a grant lets a page load beside itself: the files a page links
- * (styles, scripts, pictures, fonts, media, data it fetches), nothing a
- * page doesn't need to draw, so a grant on `~/report.html` never serves
- * `~/.ssh/id_rsa` or `~/notes.txt`.
- */
-const PAGE_ASSETS = new Set([
-  ".css", ".js", ".mjs", ".map", ".json", ".wasm",
-  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico", ".bmp",
-  ".woff", ".woff2", ".ttf", ".otf",
-  ".mp4", ".webm", ".mov", ".m4v", ".mp3", ".wav", ".ogg", ".m4a",
-  ".html", ".htm",
-  // What a 3-D or data page fetches: models, their buffers and textures, shaders, tables.
-  ".glb", ".gltf", ".bin", ".obj", ".mtl", ".stl", ".ply", ".fbx", ".usdz", ".drc", ".splat", ".ksplat",
-  ".hdr", ".exr", ".ktx2", ".basis", ".wgsl", ".glsl", ".vert", ".frag",
-  ".csv", ".tsv", ".geojson", ".ndjson",
-])
-/** How deep below its page an asset may sit. */
-const PAGE_ASSET_DEPTH = 8
 
 interface FilePreviewOptions {
   /** A page: the URL also serves the files beside it that it links, of the types it can use. */
@@ -191,7 +172,7 @@ export async function verifyFilePreview(url: string, now = Date.now(), options: 
   if (!signed.folder) return { kind: "invalid" }
   if (parts.length > PAGE_ASSET_DEPTH || parts.some((part) => part === "." || part === ".." || part.startsWith(".") || /[\\/\0]/.test(part)))
     return { kind: "refused", reason: "outside" }
-  if (!PAGE_ASSETS.has(extname(parts.at(-1)!).toLowerCase())) return { kind: "refused", reason: "type" }
+  if (!pageAsset(parts.at(-1)!)) return { kind: "refused", reason: "type" }
   const folder = dirname(signed.path)
   const roots = await Promise.all([folder, signed.root].map((root) => (root ? realpath(root).catch(() => null) : null)))
   const target = await realpath(join(folder, ...parts)).catch(() => null)

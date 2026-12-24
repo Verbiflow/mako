@@ -2,28 +2,33 @@ import { mkdir, readFile, realpath, rename, rm, stat } from "node:fs/promises"
 import { createHash, randomUUID } from "node:crypto"
 import { basename, dirname, extname, join, relative, sep } from "node:path"
 import { cloneFile } from "@mako/lazy/clone-file"
+import { PAGE_ASSET_DEPTH, pageAsset } from "../base/page-assets.js"
 
-/**
- * What a kept page takes along from beside it: the files it links to draw
- * (styles, scripts, pictures, fonts, media), never anything else there.
- */
-const ASSETS = new Set([
-  ".css", ".js", ".mjs",
-  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico", ".bmp",
-  ".woff", ".woff2", ".ttf", ".otf",
-  ".mp4", ".webm", ".mov", ".m4v", ".mp3", ".wav", ".ogg", ".m4a",
-])
-/** At most this many files, and this many bytes in all, go with one page. */
+/** At most this many files beside it, and this many bytes in all, go with one page. */
 const MAX_ASSETS = 200
 const MAX_BYTES = 50 * 1024 * 1024
-/** A page or stylesheet larger than this is copied, never read for links. */
+/** A file larger than this is copied, never read for links. */
 const MAX_READ = 2 * 1024 * 1024
 
-const ATTRIBUTE = /\b(?:src|href|poster)\s*=\s*["']([^"']+)["']/gi
+const ATTRIBUTE = /\b(?:src|href|poster|data)\s*=\s*["']([^"']+)["']/gi
+const SRCSET = /\bsrcset\s*=\s*["']([^"']+)["']/gi
 const CSS_URL = /url\(\s*["']?([^"')]+)["']?\s*\)|@import\s+["']([^"']+)["']/gi
+/** A quoted name with an extension, as a script, module, glTF model or JSON file names what it loads. */
+const QUOTED_NAME = /["'`]([^"'`\s<>{}()]+\.[a-z0-9]{1,6})(?:[?#][^"'`\s]*)?["'`]/gi
+/** The files that name what else a page loads. */
+const READ_FOR_LINKS = new Set([".html", ".htm", ".css", ".js", ".mjs", ".json", ".gltf"])
 
-/** A link as a path under `folder`, or undefined for one elsewhere (absolute, another site, data, above the folder, hidden). */
-function local(link: string, from: string, folder: string): string | undefined {
+/** What a file of this extension names beside it, as written there. */
+function links(text: string, ext: string): string[] {
+  const all = (pattern: RegExp) => [...text.matchAll(pattern)].map((match) => match[1] ?? match[2] ?? "")
+  if (ext === ".css") return all(CSS_URL)
+  if (ext === ".html" || ext === ".htm")
+    return [...all(ATTRIBUTE), ...all(SRCSET).flatMap((set) => set.split(",").map((candidate) => candidate.trim().split(/\s+/, 1)[0]!)), ...all(CSS_URL), ...all(QUOTED_NAME)]
+  return all(QUOTED_NAME)
+}
+
+/** A link as a path under `folder`, or undefined for one elsewhere (absolute, another site, data, above the folder, hidden, not a page's type). */
+function local(link: string, base: string, folder: string): string | undefined {
   const bare = link.trim().split(/[?#]/, 1)[0]!
   if (!bare || /^[a-z][a-z0-9+.-]*:/i.test(bare) || bare.startsWith("/") || bare.startsWith("\\")) return undefined
   let decoded: string
@@ -32,35 +37,50 @@ function local(link: string, from: string, folder: string): string | undefined {
   } catch {
     return undefined
   }
-  const path = relative(folder, join(dirname(from), decoded))
+  const path = relative(folder, join(base, decoded))
   if (!path || path.startsWith("..") || path.split(sep).some((part) => part.startsWith("."))) return undefined
-  return ASSETS.has(extname(path).toLowerCase()) ? path : undefined
+  return path.split(sep).length <= PAGE_ASSET_DEPTH && pageAsset(path) ? path : undefined
 }
 
-/** The files beside `page` it links, and those its stylesheets link, relative to its folder. */
-async function pageAssets(page: string): Promise<string[]> {
+/**
+ * The files beside `page` that it loads, relative to its folder, each a file
+ * of the page's own folder however it is reached: what the page links, and
+ * what those files name in turn (a stylesheet's pictures, a script's data and
+ * modules, a model's buffers and textures). A script fetches a name from the
+ * page's folder and imports one from its own, so a name in a script is looked
+ * for under both. Only names that are there count, within the page's bounds.
+ */
+async function pageAssets(page: string, copy: string): Promise<Map<string, string>> {
   const folder = dirname(page)
-  const found = new Set<string>()
-  const read = async (file: string, pattern: RegExp) => {
-    const info = await stat(file).catch(() => undefined)
-    if (!info?.isFile() || info.size > MAX_READ) return []
-    const text = await readFile(file, "utf8")
-    return [...text.matchAll(pattern)].map((match) => match[1] ?? match[2] ?? "").filter(Boolean)
+  const real = await realpath(folder)
+  const found = new Map<string, string>()
+  let bytes = 0
+  const queue: { file: string; text: string }[] = []
+  const read = async (file: string, from = file) => {
+    const info = await stat(from).catch(() => undefined)
+    if (info?.isFile() && info.size <= MAX_READ) queue.push({ file, text: await readFile(from, "utf8") })
   }
-  const sheets: string[] = []
-  for (const link of await read(page, ATTRIBUTE)) {
-    const path = local(link, page, folder)
-    if (path && !found.has(path)) {
-      found.add(path)
-      if (extname(path).toLowerCase() === ".css") sheets.push(path)
-    }
+  // The page's links are its kept bytes', whatever its file holds now.
+  found.set(basename(page), copy)
+  await read(page, copy)
+  for (let next = queue.shift(); next && found.size <= MAX_ASSETS; next = queue.shift()) {
+    const ext = extname(next.file).toLowerCase()
+    const bases = ext === ".js" || ext === ".mjs" ? [dirname(next.file), folder] : [dirname(next.file)]
+    for (const link of links(next.text, ext))
+      for (const base of bases) {
+        const path = local(link, base, folder)
+        if (!path || found.has(path) || found.size > MAX_ASSETS) continue
+        const source = await realpath(join(folder, path)).catch(() => undefined)
+        if (!source?.startsWith(real + sep)) continue
+        const info = await stat(source).catch(() => undefined)
+        if (!info?.isFile() || bytes + info.size > MAX_BYTES) continue
+        bytes += info.size
+        found.set(path, source)
+        if (READ_FOR_LINKS.has(extname(path).toLowerCase())) await read(join(folder, path), source)
+      }
   }
-  for (const sheet of sheets)
-    for (const link of await read(join(folder, sheet), CSS_URL)) {
-      const path = local(link, join(folder, sheet), folder)
-      if (path) found.add(path)
-    }
-  return [...found].slice(0, MAX_ASSETS)
+  found.delete(basename(page))
+  return found
 }
 
 /**
@@ -78,13 +98,7 @@ export async function keepPage(page: string, copy: string, digest: string, root:
   try {
     await mkdir(staging, { recursive: true })
     await cloneFile(copy, join(staging, basename(page)))
-    const from = await realpath(dirname(page))
-    let bytes = 0
-    for (const asset of await pageAssets(page)) {
-      const source = await realpath(join(dirname(page), asset)).catch(() => undefined)
-      if (!source || !source.startsWith(from + sep)) continue
-      const info = await stat(source).catch(() => undefined)
-      if (!info?.isFile() || (bytes += info.size) > MAX_BYTES) continue
+    for (const [asset, source] of await pageAssets(page, copy)) {
       await mkdir(dirname(join(staging, asset)), { recursive: true })
       await cloneFile(source, join(staging, asset))
     }

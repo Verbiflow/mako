@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, sep } from "node:path"
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod"
 import type { JsonValue } from "@mako/host/contracts/json"
@@ -256,14 +256,32 @@ await writeFile(join(site, "chart.png"), PNG)
 await writeFile(join(site, ".secret.png"), PNG)
 await writeFile(join(root, "outside.css"), "body {}")
 await writeFile(join(site, "notes.txt"), "private")
-const pageHtml = '<link rel="stylesheet" href="page.css"><link rel="stylesheet" href="../outside.css"><img src="chart.png?v=2"><img src=".secret.png"><a href="notes.txt">notes</a><img src="https://example.com/a.png">'
+// What its scripts load counts too: data it fetches, modules each imports from its own folder, a model's buffers and textures.
+await mkdir(join(site, "lib"), { recursive: true })
+await mkdir(join(site, "data"), { recursive: true })
+await mkdir(join(site, "models"), { recursive: true })
+await writeFile(join(site, "app.js"), 'import { draw } from "./lib/draw.mjs"\nfetch("data/points.json").then((r) => r.json()).then(draw)\nfetch("../outside.json"); fetch(".env.json"); fetch("data/missing.json")')
+await writeFile(join(site, "lib", "draw.mjs"), 'import { scale } from "./scale.mjs"\nexport const draw = (points) => scale(points)')
+await writeFile(join(site, "lib", "scale.mjs"), "export const scale = (points) => points")
+await writeFile(join(site, "data", "points.json"), "[1, 2, 3]")
+await writeFile(join(site, "models", "chair.gltf"), JSON.stringify({ buffers: [{ uri: "chair.bin" }], images: [{ uri: "wood.png" }] }))
+await writeFile(join(site, "models", "chair.bin"), "bytes")
+await writeFile(join(site, "models", "wood.png"), PNG)
+await writeFile(join(site, "small.png"), PNG)
+await writeFile(join(site, ".env.json"), "{}")
+await writeFile(join(root, "outside.json"), "{}")
+await writeFile(join(site, "unused.json"), "{}")
+const pageHtml = '<link rel="stylesheet" href="page.css"><link rel="stylesheet" href="../outside.css"><img src="chart.png?v=2" srcset="small.png 1x, chart.png 2x"><img src=".secret.png"><a href="notes.txt">notes</a><img src="https://example.com/a.png">'
+  + '<script type="module" src="app.js"></script><script>new GLTFLoader().load("models/chair.gltf")</script>'
 await writeFile(join(site, "index.html"), pageHtml)
 const [sitePage] = await media.confirm([{ callId: "turn:r4", path: join(site, "index.html"), evidence: "wrote", digest: createHash("sha256").update(pageHtml).digest("hex"), endedAt: Date.now() }])
 assert.ok(sitePage?.kind === "kept")
 const keptFolder = join(sitePage.media.file, "..")
 const { readdir } = await import("node:fs/promises")
-assert.deepEqual((await readdir(keptFolder, { recursive: true })).sort(), ["chart.png", "img", "img/wave.png", "index.html", "page.css", "theme.css"],
-  "the page with the styles and pictures it links, and nothing else beside it")
+assert.deepEqual((await readdir(keptFolder, { recursive: true })).sort(), [
+  "app.js", "chart.png", "data", "data/points.json", "img", "img/wave.png", "index.html", "lib", "lib/draw.mjs", "lib/scale.mjs",
+  "models", "models/chair.bin", "models/chair.gltf", "models/wood.png", "page.css", "small.png", "theme.css",
+].map((name) => name.split("/").join(sep)), "the page with what it loads, and nothing else beside it")
 
 /** A result's `_meta` and its texts, as the show calls below read them. */
 const JsonMeta = z.json()
