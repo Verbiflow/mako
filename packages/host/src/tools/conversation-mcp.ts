@@ -78,7 +78,36 @@ interface Scope {
   readOnly: Set<string>
   /** Every `mako` tool its agent was last listed, and when: absent until its harness first asks for the list. */
   listed?: { names: ReadonlySet<string>; at: number }
+  /** Its `mako` server registered once for each set of inputs its requests had (`MakoTemplate`), the newest last. */
+  templates: Map<string, MakoTemplate>
 }
+
+/** A request handler as a server installs it: the request's schema and what answers it. */
+type Installed = Parameters<McpServer["server"]["setRequestHandler"]>
+/** What one of them answers. */
+type Answered = Awaited<ReturnType<Installed[1]>>
+
+/**
+ * A grant's `mako` server with every tool registered from one set of inputs (`RegisteredFrom`): the request handlers it
+ * installed, wrapped by every layer `registerMako` adds, and its listing once listed. Each HTTP request answers with a
+ * bare server carrying these handlers, where it built and registered the whole server before (1.7 ms of registering
+ * and 9 ms of listing each time, `npm run bench:mako-mcp`). Never connected; nothing to close.
+ */
+interface MakoTemplate {
+  handlers: Installed[]
+  listing?: Promise<Answered>
+}
+
+/** Sets of inputs a grant keeps a server for: a Thread switches between two or three as its turns start and end. */
+const TEMPLATES_KEPT = 4
+
+/**
+ * What a conversation's tools are registered from, besides its grant's own (the URL's listing options and the servers
+ * kept behind `more_tools`): its role, whether it's in an automation run, its access as a turn reads it, whether its
+ * simulators are offered. Equal inputs register equal tools. Every registrar that reads something as it registers,
+ * not only as a tool runs, must have it said here; a host without one builds every request's server whole.
+ */
+export type RegisteredFrom = (conversation: string, authorized: () => string) => string
 
 /** What an agent reads about the `mako` server before calling any of its tools (`contracts/primer.ts`). */
 export const MAKO_INSTRUCTIONS = MAKO_SERVER_INSTRUCTIONS
@@ -172,7 +201,9 @@ export async function startConversationMcp(
   outputs?: (conversationId: string) => string | undefined,
   proxy?: Pick<McpProxy, "open" | "handle" | "close" | "callback" | "listening">,
   /** Hears each `mako` tool call a conversation's agent made and how it went (`ToolRefusals`), its harness read by `harnessOf`. */
-  calls?: { heard(call: ToolCallHeard): void; harnessOf(conversationId: string): string | undefined }
+  calls?: { heard(call: ToolCallHeard): void; harnessOf(conversationId: string): string | undefined },
+  /** What a conversation's tools are registered from (`RegisteredFrom`): with it, each grant registers once for each. */
+  registeredFrom?: RegisteredFrom
 ) {
   const scopes = new Map<string, Scope>()
   const retire = (token: string, scope: Scope, reason: "revoked" | "server-closed") => {
@@ -197,6 +228,61 @@ export async function startConversationMcp(
     const overflow = scope?.overflow
     for (const register of makoTools) register(mako, conversationId, conversation)
     if (overflow?.names.length) registerOverflowTools(mako, overflow, conversationId)
+  }
+  /**
+   * The grant's server registered from what this request's tools are registered from (`MakoTemplate`), registering it
+   * when no request of the grant had those inputs yet; undefined without `registeredFrom`.
+   */
+  const templateOf = (Server: typeof McpServer, scope: Scope, authorized: () => string, url: string | undefined): MakoTemplate | undefined => {
+    if (!registeredFrom) return undefined
+    const query = new URLSearchParams(url?.split("?", 2)[1])
+    const key = JSON.stringify([query.get(FIELD_WORDS_PARAM), query.get(INSTRUCTIONS_PARAM), registeredFrom(scope.conversationId, authorized)])
+    const kept = scope.templates.get(key)
+    if (kept) {
+      scope.templates.delete(key)
+      scope.templates.set(key, kept)
+      return kept
+    }
+    const template: MakoTemplate = { handlers: [] }
+    const mako = new Server({ name: "mako", version: "1.0.0" })
+    // Installed before `registerMako`'s layers, so each handler comes here with all of them around it.
+    const set = mako.server.setRequestHandler.bind(mako.server)
+    mako.server.setRequestHandler = (...installed: Installed) => {
+      template.handlers.push(installed)
+      return set(...installed)
+    }
+    registerMako(mako, authorized, scope.conversationId, url)
+    scope.templates.set(key, template)
+    for (const old of scope.templates.keys()) if (scope.templates.size > TEMPLATES_KEPT) scope.templates.delete(old)
+    return template
+  }
+  /** A bare server for one request, answering with `template`'s handlers and its listing as first listed. */
+  const fromTemplate = (Server: typeof McpServer, template: MakoTemplate, scope: Scope, url: string | undefined): McpServer => {
+    const mako = new Server({ name: "mako", version: "1.0.0" }, makoServerOptions(url))
+    // What McpServer registers with its first tool.
+    mako.server.registerCapabilities({ tools: { listChanged: true } })
+    for (const [schema, handler] of template.handlers)
+      mako.server.setRequestHandler(schema, async (request, extra) => {
+        if (request.method !== "tools/list") return handler(request, extra)
+        const listing = template.listing ?? Promise.resolve(handler(request, extra))
+        template.listing = listing
+        // A listing that failed is asked again by the next request, not kept.
+        listing.catch(() => {
+          if (template.listing === listing) template.listing = undefined
+        })
+        const listed = await listing
+        noteListed(scope, listed)
+        return listed
+      })
+    return mako
+  }
+  /** This request's `mako` server: a bare one over the grant's template for its inputs, or else one built whole. */
+  const makoFor = (Server: typeof McpServer, scope: Scope, authorized: () => string, url: string | undefined): McpServer => {
+    const template = templateOf(Server, scope, authorized, url)
+    if (template) return fromTemplate(Server, template, scope, url)
+    const mako = new Server({ name: "mako", version: "1.0.0" }, makoServerOptions(url))
+    registerMako(mako, authorized, scope.conversationId, url, scope)
+    return mako
   }
   /** The person's servers' listings, for every grant's fit (`fitTools`). */
   const listings = new ToolListings()
@@ -290,8 +376,7 @@ export async function startConversationMcp(
               stepped?.(scope.conversationId, null)
             }
           })
-        : new McpServer({ name: "mako", version: "1.0.0" }, makoServerOptions(request.url))
-      if (route === "mako") registerMako(mcp, authorized, scope.conversationId, request.url, scope)
+        : makoFor(McpServer, scope, authorized, request.url)
       response.once("close", () => {
         if (controlRequestId !== undefined) scope.controlRequests.delete(controlRequestId)
         if (!response.writableFinished) disconnected.abort()
@@ -334,6 +419,7 @@ export async function startConversationMcp(
         lifetime: new AbortController,
         controlRequests: new Map(),
         readOnly: new Set(),
+        templates: new Map(),
       }
       scopes.set(token, scope)
       hostLog("agent-tools", "issued a task grant", { conversation: conversationId, binding: bindingId })
@@ -354,6 +440,8 @@ export async function startConversationMcp(
         const fit = await fitTools(servers, budget, launch, listings)
         const previous = scope.overflow
         scope.overflow = fit.kept.length ? new OverflowServers(fit.kept, launch, listings) : undefined
+        // more_tools and call_tool reach the servers they were registered with: registered again for the new ones.
+        scope.templates.clear()
         void previous?.close()
         if (scope.lifetime.signal.aborted) void scope.overflow?.close()
         hostLog("agent-tools", "fit a harness's tool budget", { conversation: conversationId, bytes: fit.bytes, budget, handed: fit.handed.map((server) => server.name).join(","), kept: fit.kept.map(({ server }) => server.name).join(",") })
@@ -467,14 +555,18 @@ function noteListing(server: McpServer, scope: Scope): void {
   inner.setRequestHandler = (schema, handler) =>
     set(schema, async (request, extra) => {
       const result = await handler(request, extra)
-      const listed = request.method === "tools/list" ? ListedHints.safeParse(result).data : undefined
-      if (listed) {
-        scope.readOnly.clear()
-        for (const tool of listed.tools) if (tool.annotations?.readOnlyHint === true) scope.readOnly.add(tool.name)
-        scope.listed = { names: new Set(listed.tools.map((tool) => tool.name)), at: performance.now() }
-      }
+      if (request.method === "tools/list") noteListed(scope, result)
       return result
     })
+}
+
+/** What a tools/list `result` listed the grant's agent: its tools, those read-only, and when. */
+function noteListed(scope: Scope, result: Answered): void {
+  const listed = ListedHints.safeParse(result).data
+  if (!listed) return
+  scope.readOnly.clear()
+  for (const tool of listed.tools) if (tool.annotations?.readOnlyHint === true) scope.readOnly.add(tool.name)
+  scope.listed = { names: new Set(listed.tools.map((tool) => tool.name)), at: performance.now() }
 }
 
 /**
