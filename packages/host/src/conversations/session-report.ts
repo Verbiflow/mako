@@ -23,7 +23,7 @@ import type { Foreground } from "../base/foreground.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { ToolSteps } from "../contracts/tool-steps.js"
 import { encodeRuntimeEvent, readEventLine, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { DIRECT_KEPT, GATEWAY_KEPT, KeptUpdates, gatewayEventLine, keptAsSent, historyChangedNotice, liveLines, servedFor, writtenFor, type DirectSink, type KeptBound, type KeptUpdate, type NumberFloor } from "../transport/index.js"
+import { DIRECT_KEPT, GATEWAY_KEPT, KeptUpdates, gatewayEventLine, keptAsSent, historyChangedNotice, liveLines, servedFor, writtenFor, type DirectSink, type KeptBound, type KeptReadings, type KeptUpdate, type NumberFloor } from "../transport/index.js"
 import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
@@ -1608,7 +1608,7 @@ export class SessionPublisher {
       unwatched: (conversation) => this.#keepFor(conversation),
     })
     // Direct routes stopped (or another listener took over): what was numbered and kept only for their watchers goes.
-    for (const conversation of [...this.#kept.conversations()]) this.#keepFor(conversation)
+    for (const conversation of this.#kept.conversations()) this.#keepFor(conversation)
   }
 
   /**
@@ -1661,7 +1661,7 @@ export class SessionPublisher {
       if (form !== was) hostLog("sync", "a watched conversation's watchers read another live form; its updates go in it from now", { conversation, form, was })
     }
     this.#watching = { link, conversations: new Set(conversations), forms }
-    for (const conversation of [...this.#kept.conversations()]) this.#keepFor(conversation)
+    for (const conversation of this.#kept.conversations()) this.#keepFor(conversation)
     if (after) this.#after = { link, after }
     this.#resend()
     for (const conversation of this.#appsFollowing?.() ?? []) this.appReady(conversation)
@@ -1720,7 +1720,7 @@ export class SessionPublisher {
   }
 
   /** How much of its conversations' updates this host keeps, and of how many conversations it holds a numbering. */
-  kept(): { conversations: number; updates: number; bytes: number } {
+  kept(): KeptReadings {
     return this.#kept.readings()
   }
 

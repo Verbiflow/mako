@@ -540,7 +540,7 @@ test("a device tells what its direct route sent only of a conversation it still 
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
   const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
-  publisher.direct({ watches: (conversation) => conversation === "c-direct", from: () => undefined, live: (conversation, _text, { n, rostered }) => live.push({ conversation, n, ...(rostered && { rostered }) }), ephemeral: () => undefined })
+  publisher.direct({ watches: (conversation) => conversation === "c-direct", from: () => undefined, live: (conversation, _text, { n, rostered }) => void live.push({ conversation, n, ...(rostered && { rostered }) }), ephemeral: () => undefined })
   publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}", rostered: "{\"id\":\"c-direct\",\"rosterPatch\":{}}" })
   publisher.event("event", { type: "live-batch", conversation: "c-other", payload: "{\"id\":\"c-other\"}" })
   assert.deepEqual(live.map((each) => each.conversation), ["c-direct"])
@@ -715,6 +715,7 @@ for (const kind of ["batches", "move steps"] as const) test(`a direct follower b
   publisher.direct(watchers)
   let revision = 0
   // As the host's conversations emit them (`SessionPublisher.own`), not numbered by the test.
+  // SAFETY: a batch and a move step filled only as far as the publisher reads them: their type and conversation.
   const emit = () => kind === "batches"
     ? publisher.own({ type: "live-batch", batch: { id: "c", revision: ++revision, updates: [] } } as never)
     : publisher.own({ type: "thread-move-step", conversationId: "c", step: { stage: "upload", at: ++revision } } as never)

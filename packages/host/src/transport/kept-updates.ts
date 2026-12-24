@@ -1,4 +1,5 @@
 import { COMPACT_LIVE_FORM, type LiveForm, readsLiveForm } from "@mako/protocol/live-form"
+import type { NumberFloor } from "../base/update-numbers.js"
 
 /**
  * One update of a watched conversation, numbered by its owner and kept to be sent again. While the gateway watches it:
@@ -29,12 +30,10 @@ export const GATEWAY_KEPT: KeptBound = { updates: 1_024, bytes: 512 * 1024 }
  */
 export const DIRECT_KEPT: KeptBound = { updates: 512, bytes: 256 * 1024 }
 
-/**
- * Where the numbers come from: `base`, above every number this host gave before it last started, and `reserve`, which
- * keeps on disk that numbers below `upTo` may be given, before any of them is. A host started again starts above what
- * it reserved, whatever its clock says (`numberFloor`).
- */
-export type NumberFloor = { readonly base: number; reserve(upTo: number): void }
+export type { NumberFloor }
+
+/** How much is kept: of how many conversations a numbering is held, and their kept updates and bytes. */
+export type KeptReadings = { conversations: number; updates: number; bytes: number }
 
 /** How many numbers each reservation covers: one write to disk for each this many updates the host numbers. */
 export const NUMBERS_RESERVED = 1 << 20
@@ -170,7 +169,7 @@ export class KeptUpdates {
   }
 
   /** How much is kept, for Diagnostics and the measure of what keeping costs. */
-  readings(): { conversations: number; updates: number; bytes: number } {
+  readings(): KeptReadings {
     let updates = 0
     let bytes = 0
     for (const numbered of this.#numbered.values()) {

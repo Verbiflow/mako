@@ -4,6 +4,12 @@ import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import { z } from "zod"
 import { hostWarn } from "./host-log.js"
 
+/**
+ * Where a host's numbers of its conversations' updates come from: `base`, above every number it gave before it last
+ * started, and `reserve`, which keeps on disk that numbers below `upTo` may be given, before any of them is.
+ */
+export type NumberFloor = { readonly base: number; reserve(upTo: number): void }
+
 const ReservedSchema = z.lazy(() => z.object({ reserved: z.number().int().positive() }))
 
 /**
@@ -13,7 +19,7 @@ const ReservedSchema = z.lazy(() => z.object({ reserved: z.number().int().positi
  * reservation, whose numbers counted from the clock when that host started. Call it while holding the data root's lock
  * (`acquireHostLock`), as for `takeHostStart`.
  */
-export function numberFloor(dataRoot: string, now: number): { readonly base: number; reserve(upTo: number): void } {
+export function numberFloor(dataRoot: string, now: number): NumberFloor {
   const file = join(dataRoot, "update-numbers.json")
   const base = Math.max(Math.floor(now), reservedIn(file) ?? 0)
   return {

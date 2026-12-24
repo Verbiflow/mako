@@ -62,6 +62,7 @@ import {
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { DIRECT_LIVE_FORM, DirectRoutesSchema } from "@mako/protocol/direct-routes"
 import { DirectWatchers, type DirectSink } from "@mako/host/transport/direct-server"
+import { DIRECT_KEPT, KeptUpdates } from "@mako/host/transport/kept-updates"
 import { DirectTailSchema } from "@mako/host/contracts/direct-routes"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, noticeIdOf, type TreeEdge } from "@mako/protocol/tree-notices"
@@ -2529,8 +2530,10 @@ test("a device answers what its direct route sent, through its registered call, 
     throw new Error("Not used by the account")
   }
   const machine: Machine = { kind: "present", offer: unused, reveal: unused, open: unused, openUrl: async (url) => void opened.push(url), chooseFolder: unused, defaultBrowser: unused, thumbnail: unused }
-  // The host's Session publisher, as far as the direct route sees it: where its watchers are, and what it still publishes.
+  // The host's Session publisher, as far as the direct route sees it: where its watchers are, what it keeps of each
+  // conversation for them, and what it still publishes.
   let watchers: DirectSink | undefined
+  const kept = new KeptUpdates({ base: 1_000, reserve: () => {} })
   const published = new Set(["c"])
   const account = declareCloudAccountMethods(methods, {
     environment: { dataRoot: join(scratch, randomUUID()), version: "0.4.0", build: { makoCloud: cloud.url } },
@@ -2539,7 +2542,10 @@ test("a device answers what its direct route sent, through its registered call, 
     emit: () => {},
     fixture: false,
     jobs: new HostJobs(),
-    sessions: { report: () => {}, linked: () => {}, watch: () => {}, direct: (sink) => void (watchers = sink ?? watchers), published: (conversation) => published.has(conversation) },
+    sessions: { report: () => {}, linked: () => {}, watch: () => {}, direct: (sink) => {
+      sink?.from({ head: (id) => kept.head(id), open: (id) => kept.open(id), since: (id, after, reads) => kept.since(id, after, reads), unwatched: (id) => kept.drop(id) })
+      watchers = sink ?? watchers
+    }, published: (conversation) => published.has(conversation) },
     directRoutes: { addresses: () => ["127.0.0.1"], tailscale: async () => ({ code: 127, stdout: "" }) },
   })
   after(() => account.stop())
@@ -2551,7 +2557,9 @@ test("a device answers what its direct route sent, through its registered call, 
   const [head] = direct.watch("c", "phone", 0)
   assert.ok(head?.type === "event")
   const place = head.event.seq
-  direct.live("c", "one", { n: 1 })
+  const n = kept.number("c")
+  kept.keep("c", { n, text: "one" }, DIRECT_KEPT)
+  direct.live("c", "one", { n })
   const asked = async () => DirectTailSchema.nullable().parse(JSON.parse(String(await methods.invoke("mako:direct-tail", ["c", place, DIRECT_LIVE_FORM]))))
   assert.deepEqual(await asked(), { head: place + 1, lines: ["one"] })
   // Archived, or no longer shared, while it's kept: the call says nothing of it.
