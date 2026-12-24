@@ -109,6 +109,7 @@ export function openApplication({ methods, owner, late, devicesLink, deviceTrust
     emit,
     windows: () => web()?.windows() ?? [],
     olderLeft: (left) => web()?.olderLeft(left) ?? (() => undefined),
+    windowOpened: (opened) => web()?.windowOpened(opened) ?? (() => undefined),
     finish: (action, install) => {
       install?.()
       void owner.lifecycle.stop({ kind: "request", action })
