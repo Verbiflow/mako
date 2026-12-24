@@ -278,6 +278,19 @@ try {
   assert.ok(retained.source.kind === "file")
   assert.equal(owner.toolImage(id, retained.source.path), "image/png", "an image older than the newest page loads from its row")
   console.log("PASS: an image a batch carried loads on the watcher however old its row")
+
+  // The owner's host lets the conversation go from memory, and the merge with it: a watcher that drew the image from a
+  // batch still loads it.
+  await owner.stop()
+  const later = new LiveConversations({ root, appPath: root, driver: () => undefined, emit: () => {}, history: async (at) => (at === path ? page() : null) })
+  try {
+    assert.equal(later.held(id), undefined, "nothing holds the conversation")
+    assert.equal(await later.retainedToolImage(id, retained.source.path), "image/png", "an image a batch carried loads once the owner let it go")
+    assert.equal(await later.retainedToolImage(id, join(root, "assets", `${"0".repeat(64)}-image`)), undefined, "one the conversation never held doesn't")
+  } finally {
+    await later.stop()
+  }
+  console.log("PASS: an image a batch carried loads after the owner let the conversation go")
 } finally {
   viewer.close?.()
   direct.close()

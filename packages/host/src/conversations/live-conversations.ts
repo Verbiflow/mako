@@ -1052,6 +1052,17 @@ export class LiveConversations {
     return toolImageMime(this.dependencies.root, id, path, row, held?.blocks)
   }
 
+  /**
+   * `toolImage` for a reader on another device. An image a batch carried has its row in the merge (`retainedRow`),
+   * which only a conversation in memory holds: one let go of since then is read in again to find it, however old its
+   * row.
+   */
+  async retainedToolImage(id: string, path: string, index?: number): Promise<string | undefined> {
+    const mime = this.toolImage(id, path, index)
+    if (mime || index !== undefined || !this.records.session(id)) return mime
+    return await this.historySnapshot(id) ? this.toolImage(id, path) : undefined
+  }
+
   /** The sender may preview a file this conversation actually received, never another conversation's assets. */
   keptPrompt(id: string, real: string) {
     if (!this.assets.owns(real)) return undefined

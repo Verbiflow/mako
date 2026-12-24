@@ -818,6 +818,10 @@ of the history holds one source for an image: a batch, a page another of the per
 and this computer's windows. Memory holds no base64 the journal keeps as a file. The native record
 and its full detail stay intact. The merge keeps the matched row of every such call with the
 in-memory history: a watcher that drew an image from a batch and never paged it loads it from that row.
+Once the owner has let the conversation go from memory, such a load reads it in again to find the row
+(`retainedToolImage`), however old the row is. Each image is hashed once: the call's live attachment remembers
+where the record holds the copy that matched, with its length and ends, so a merge of the record read again
+finds it there, and a reread file that is still the one checked is served without hashing it again.
 A caller through the gateway that is none of the person's devices (a shared page's viewer, a machine)
 reads no file here, so its pages and whole snapshots carry the record's bytes back inline, read from
 the journal's file and checked against its hash (`inlinedPreview`). Only the file the merged live

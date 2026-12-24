@@ -295,7 +295,7 @@ async function pair(t: TestContext, count = 1, options: {
     } : undefined
     const artifacts = new PeerArtifacts({
       access, fin: (id, thread) => peerLocation(access, id, finLocation(row, agents, thread)),
-      toolImage: (id, path) => id === parent ? toolImageMime(join(root, "conversations"), id, path, reader.imageRow(id, path),
+      toolImage: async (id, path) => id === parent ? toolImageMime(join(root, "conversations"), id, path, reader.imageRow(id, path),
         state.cold ? undefined : snapshot.blocks) : undefined,
       shown: (id, path) => { checked.push(path); return media.shownFile(id, path) },
       data, scratch, parent: child => agents.some(agent => agent.child.thread === child) ? ThreadIdSchema.parse(row.thread) : undefined,
