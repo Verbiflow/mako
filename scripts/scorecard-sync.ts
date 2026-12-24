@@ -63,6 +63,9 @@ const { values } = parseArgs({
     only: { type: "string" },
     listen: { type: "string" },
     keep: { type: "boolean", default: false },
+    direct: { type: "boolean", default: false },
+    /** Milliseconds each way the cloud is from both devices: a real gateway is tens off, which a direct route beats. */
+    "cloud-delay": { type: "string", default: "0" },
   },
 })
 
@@ -219,6 +222,11 @@ async function device(): Promise<void> {
       writeFileSync(join(home, ".mako", "syncd-login-optout"), "")
       mkdirSync(join(dataRoot, "cloud"), { recursive: true, mode: 0o700 })
       writeFileSync(join(dataRoot, "cloud", "sign-ins.json"), JSON.stringify({ version: 2, sharing: false, accessOnly: true, inStep: {} }), { mode: 0o600 })
+      // A direct listener takes the port it kept last, so the driver knows it before the host starts and can carry it.
+      if (typeof args.directPort === "number") {
+        mkdirSync(join(dataRoot, "direct"), { recursive: true, mode: 0o700 })
+        writeFileSync(join(dataRoot, "direct", "ports.json"), JSON.stringify({ lan: args.directPort }))
+      }
       const api = join(home, "projects", "api")
       mkdirSync(join(api, ".git"), { recursive: true })
       mkdirSync(join(api, "card"), { recursive: true })
@@ -245,7 +253,9 @@ async function device(): Promise<void> {
       }
       ;({ socket } = runtimeLocation(dataRoot))
       const env: NodeJS.ProcessEnv = {
-        ...process.env, HOME: home, USERPROFILE: home, MAKO_DATA_ROOT: dataRoot, MAKO_CLOUD_URL: cloud, MAKO_SCREENLESS: "1", MAKO_DIRECT_ROUTES: "0",
+        ...process.env, HOME: home, USERPROFILE: home, MAKO_DATA_ROOT: dataRoot, MAKO_CLOUD_URL: cloud, MAKO_SCREENLESS: "1",
+        // Direct routes only where asked, and then on loopback alone, as on a local network the driver carries between them.
+        ...(args.direct === true ? { MAKO_DIRECT_ROUTES: "1", MAKO_DIRECT_ADDRESSES: "127.0.0.1" } : { MAKO_DIRECT_ROUTES: "0" }),
         // A Unix socket is named here; a Windows host draws its pipe's name as it listens and publishes it.
         ...(process.platform !== "win32" && { MAKO_WEB_SOCKET: socket }),
         // Codex on Windows finds its home from the system's profile folder, never USERPROFILE: named, it keeps to this
@@ -472,19 +482,29 @@ function accepted(port: number): Promise<{ input: Socket; output: Socket }> {
 /* ---------------------------------------------------------- the driver's links */
 
 /** A device's link to the fake gateway: a TCP proxy that counts what it carries and can stall or cut it. */
-function link(name: string, upstreamPort: number) {
-  type Pair = { a: Socket; b: Socket; unpiped?: boolean }
+/**
+ * A TCP link this driver can freeze (a sleeping computer: nothing moves, nothing closes) or cut (a dropped network),
+ * counting the bytes each way; `delayMs` holds each chunk that long each way, as a cloud far off does.
+ */
+function link(name: string, upstreamPort: number, delayMs = 0) {
+  type Pair = { a: Socket; b: Socket }
   const pairs = new Set<Pair>()
   let frozen = false
   const bytes = { up: 0, down: 0 }
+  // Timers of one length fire in the order they were set, so a delayed stream keeps its order.
+  const carry = (to: Socket, chunk: Buffer) => (delayMs ? void setTimeout(() => void (to.destroyed || to.write(chunk)), delayMs) : void to.write(chunk))
   const server: Server = createServer({ noDelay: true }, (a) => {
     const b = connect({ port: upstreamPort, host: "127.0.0.1", noDelay: true })
     const pair: Pair = { a, b }
     pairs.add(pair)
-    a.on("data", (chunk: Buffer) => void (bytes.up += chunk.length))
-    b.on("data", (chunk: Buffer) => void (bytes.down += chunk.length))
-    a.pipe(b)
-    b.pipe(a)
+    a.on("data", (chunk: Buffer) => {
+      bytes.up += chunk.length
+      carry(b, chunk)
+    })
+    b.on("data", (chunk: Buffer) => {
+      bytes.down += chunk.length
+      carry(a, chunk)
+    })
     if (frozen) {
       a.pause()
       b.pause()
@@ -500,25 +520,20 @@ function link(name: string, upstreamPort: number) {
   return {
     name,
     bytes,
-    listen: () => new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve(z.object({ port: z.number() }).parse(server.address()).port))),
+    listen: (port = 0) => new Promise<number>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(port, "127.0.0.1", () => resolve(z.object({ port: z.number() }).parse(server.address()).port))
+    }),
     freeze() {
       frozen = true
       for (const pair of pairs) {
-        pair.a.unpipe(pair.b)
-        pair.b.unpipe(pair.a)
         pair.a.pause()
         pair.b.pause()
-        pair.unpiped = true
       }
     },
     thaw() {
       frozen = false
       for (const pair of pairs) {
-        if (pair.unpiped) {
-          pair.a.pipe(pair.b)
-          pair.b.pipe(pair.a)
-          delete pair.unpiped
-        }
         pair.a.resume()
         pair.b.resume()
       }
@@ -640,8 +655,8 @@ async function driver(): Promise<void> {
   const script = ["--tsconfig", "tsconfig.scripts.json", "scripts/scorecard-sync.ts", "--role", "device"]
   const ownerRemote = values.owner === "remote"
   if (ownerRemote && !values.remote) throw new Error("--owner remote needs --remote <ssh host> and --remote-dir")
-  const ownerLink = link("owner", cloudPort)
-  const watcherLink = link("watcher", cloudPort)
+  const ownerLink = link("owner", cloudPort, Number(values["cloud-delay"]))
+  const watcherLink = link("watcher", cloudPort, Number(values["cloud-delay"]))
   const ownerPort = await ownerLink.listen()
   const watcherPort = await watcherLink.listen()
 
@@ -686,8 +701,24 @@ async function driver(): Promise<void> {
   await Promise.all([align(owner), align(watcher)])
   progress(`owner ${owner.platform} offset ${owner.offset.toFixed(1)} ±${owner.bound.toFixed(1)} ms; watcher ${watcher.platform} offset ${watcher.offset.toFixed(1)} ±${watcher.bound.toFixed(1)} ms`)
 
+  // Direct: the owner listens on a port chosen here, which reaches it through `directLink`, so a cut or a stall takes
+  // the direct route down with the cloud's. Both on this computer, the watcher reaches it as it is, undisturbed.
+  const directPort = 46_000 + Math.floor(Math.random() * 900)
+  let directLink: ReturnType<typeof link> | undefined
+  if (values.direct && values.remote) {
+    const carried = 45_000 + Math.floor(Math.random() * 900)
+    if (ownerRemote) {
+      tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${carried}:127.0.0.1:${directPort}`, z.string().parse(values.remote)], { stdio: "ignore" }))
+      directLink = link("direct", carried)
+      await directLink.listen(directPort)
+    } else {
+      directLink = link("direct", directPort)
+      await directLink.listen(carried)
+      tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-R", `${directPort}:127.0.0.1:${carried}`, z.string().parse(values.remote)], { stdio: "ignore" }))
+    }
+  }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
-    const started = z.object({ api: z.string(), signIn: z.string().optional(), status: z.string() }).loose().parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace) }))
+    const started = z.object({ api: z.string(), signIn: z.string().optional(), status: z.string() }).loose().parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort }) }))
     if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(started.signIn) })
     const deviceId = z.string().parse(await it.ask("signedIn"))
     await it.ask("desk")
@@ -699,7 +730,7 @@ async function driver(): Promise<void> {
   const conversation = randomUUID()
   const approvals = randomUUID()
   const kinds = (values.only?.split(",") ?? KINDS) as Kind[]
-  const report: Record<string, unknown> = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, clockBound: Math.max(owner.bound, watcher.bound) }
+  const report: Record<string, unknown> = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route: values.direct ? "direct" : "cloud", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
 
   const idle = async (it: Peer, id: string, ms = 120_000) => {
     for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(100)) {
@@ -767,16 +798,23 @@ async function driver(): Promise<void> {
       const sentAt = now()
       const text = `CARD-${kind}-${n} ${kind === "watcher-send" ? `mksent${n}w1 from the watcher` : "please"}`
       const disturb = async () => {
-        if (disturbance === "cut") watcherLink.cut()
+        if (disturbance === "cut") {
+          watcherLink.cut()
+          directLink?.cut()
+        }
         if (disturbance === "stall") {
           watcherLink.freeze()
+          directLink?.freeze()
           await sleep(8_000)
           watcherLink.thaw()
+          directLink?.thaw()
         }
         if (disturbance === "owner-stall") {
           ownerLink.freeze()
+          directLink?.freeze()
           await sleep(8_000)
           ownerLink.thaw()
+          directLink?.thaw()
         }
       }
       const disturbed = disturbance === "none" ? Promise.resolve() : sleep(200).then(disturb)
@@ -836,7 +874,7 @@ async function driver(): Promise<void> {
     progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.error ? `, error ${sample.error}` : ""}`)
   }
 
-  const bytesBefore = { owner: { ...ownerLink.bytes }, watcher: { ...watcherLink.bytes } }
+  const bytesBefore = { owner: { ...ownerLink.bytes }, watcher: { ...watcherLink.bytes }, direct: { ...directLink?.bytes } }
   const deliveredBefore = cloud.delivered()
   for (let round = 1; round <= Number(values.rounds); round++) for (const kind of kinds) await item(kind, round, "none")
   const deliveredAfter = cloud.delivered()
@@ -847,7 +885,7 @@ async function driver(): Promise<void> {
     replies: Object.fromEntries(Object.entries(deliveredAfter.replies).map(([method, after]) =>
       [method, { n: after.n - (deliveredBefore.replies[method]?.n ?? 0), bytes: after.bytes - (deliveredBefore.replies[method]?.bytes ?? 0) }])),
   } satisfies Delivered
-  const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, delivered }
+  const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
   for (const disturbance of ["cut", "stall", "owner-stall"] as const) for (const kind of kinds) await item(kind, 0, disturbance)
 
   /* -- the scorecard */
@@ -883,6 +921,8 @@ async function driver(): Promise<void> {
   })
   report.card = card
   report.steadyBytes = steadyBytes
+  // What the owner's direct listener carried: none of the watcher's calls or updates means it went through the cloud.
+  if (values.direct) report.direct = { port: directPort, carried: directLink?.bytes, reading: await owner.ask("call", { channel: "mako:direct-routes-reading", args: [] }) }
   report.watcherCounts = await watcher.ask("counts")
   report.ownerCounts = await owner.ask("counts")
   report.samples = samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image)
@@ -897,6 +937,7 @@ async function driver(): Promise<void> {
   for (const task of tasks) await ssh(`schtasks /Delete /F /TN ${task}`, "&", "del", `${z.string().parse(values["remote-dir"])}\\..\\${task}.cmd`).catch((error: Error) => progress(error.message))
   ownerLink.close()
   watcherLink.close()
+  directLink?.close()
   await cloud.close()
   process.exit(0)
 }
