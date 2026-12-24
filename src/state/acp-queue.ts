@@ -566,13 +566,19 @@ export function useMessageHeld(requestId: string): MessageHeld | undefined {
 export function heldMessagesChanged(held: readonly HeldWrite[], ended?: HeldWriteEnd): void {
   hostHeldStore.set({ held: new Map(held.flatMap((write) => write.kind === "message" ? [[write.requestId, write.waiting ? "waiting" : "sending"] as const] : [])) })
   if (ended?.kind !== "message") return
-  if (ended.outcome === "taken" || ended.outcome === "unconfirmed" || ended.outcome === "dropped") {
+  if (ended.outcome === "taken" || ended.outcome === "unconfirmed" || ended.outcome === "dropped" ||
+      (ended.outcome === "cancelled" && ended.perhapsTaken)) {
     void sendWaitingNow(ended.conversationId)
     return
   }
-  if (ended.outcome !== "refused") return
   const command = pendingMessages().find((each) => (each.kind === "prompt" || each.kind === "steer") && each.requestId === ended.requestId)
   if (!command) return
+  // Dismissed while the window that sent it still waited for its own call (`discardWaiting`), and never sent.
+  if (ended.outcome === "cancelled") {
+    settleMessage(ended.requestId)
+    removePendingPrompt(ended.conversationId, ended.requestId)
+    return
+  }
   refusedDelivery(ended.requestId, command.kind, true)
   markWaiting(ended.conversationId, ended.requestId, "This message wasn’t sent")
   toast.error(ended.reason)
@@ -586,13 +592,25 @@ export function heldMessagesChanged(held: readonly HeldWrite[], ended?: HeldWrit
 export function discardWaiting(conversation: string, requestId: string): boolean {
   const hostHeld = hostHeldStore.get().held.get(requestId)
   if (hostHeld === "sending") return false
+  // Held by the host to go again: it stays unsent from here. Its first try may still have reached the owner.
+  const cancel = () => void getMako().heldWrites({ kind: "message", conversationId: conversation, requestId }).then((held) => heldMessagesChanged(held), () => undefined)
   // Removing a preparing row prevents beginDelivery from taking it, even if the upload finishes later.
   const attempt = preparing.get(requestId)
-  if ((deliveries.has(requestId) || dispatched.has(requestId)) && !(attempt && deliveryState(requestId) === "ready")) return false
+  if ((deliveries.has(requestId) || dispatched.has(requestId)) && !(attempt && deliveryState(requestId) === "ready")) {
+    if (!hostHeld) return false
+    // This window's own call stays open while the host holds it (45 s on a desktop). The host stops sending it, and
+    // its word on how it ended (`heldMessagesChanged`) removes the row or follows it by its receipt; until then it's
+    // on its way.
+    updateAcpConversation(conversation, (current) => {
+      const next = { ...current, pendingPrompts: current.pendingPrompts?.map((prompt) =>
+        prompt.id === requestId ? { ...prompt, waiting: undefined, checking: false } : prompt) }
+      return { ...next, projection: projectAcp(next) }
+    })
+    cancel()
+    return true
+  }
   settleMessage(requestId)
-  // Held by the host to go again: it stays unsent from here. Its first try may still have reached the owner.
-  if (hostHeld)
-    void getMako().heldWrites({ kind: "message", conversationId: conversation, requestId }).then((held) => heldMessagesChanged(held), () => undefined)
+  if (hostHeld) cancel()
   if (attempt) {
     // A cancelled upload can return the same boolean as acceptance. Preserve any recovery copy.
     interruptSendingDraft(requestId)

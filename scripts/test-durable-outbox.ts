@@ -515,6 +515,52 @@ if (!reloaded) {
       assert.deepEqual(cancels, [dismissed], "the host is told not to send it again")
       assert.deepEqual(outbox(), [])
 
+      // The window that sent it still waits for its own call while the host holds the message (45 s on a desktop):
+      // dismissing it goes through the host all the same, and the row stays on its way until the host says how it ended.
+      const openCall = async (text: string, reached = true) => {
+        const id = crypto.randomUUID()
+        const call = Promise.withResolvers<void>()
+        const prompt = mock.method(bridge, "livePrompt", async (_id: string, requestId: string, words: string) => {
+          host.asked++
+          if (reached) host.took.push({ how: "prompt", id: requestId, text: words })
+          await call.promise
+        })
+        const sent = sendTo(conversation, text, [], id)
+        await until(() => prompt.mock.callCount() > 0)
+        prompt.mock.restore()
+        return { write: { kind: "message" as const, conversationId: conversation, requestId: id }, call, sent }
+      }
+      cancels.length = 0
+      const open = await openCall("dismissed while its window's call is open")
+      heldMessagesChanged([{ ...open.write, waiting: true }])
+      assert.ok(discardWaiting(conversation, open.write.requestId), "the host can still stop sending it")
+      await until(() => cancels.length > 0)
+      assert.deepEqual(cancels, [open.write])
+      assert.deepEqual(outbox(), [open.write.requestId], "kept until the host says how it ended")
+      const row = pending().find((prompt) => prompt.id === open.write.requestId)
+      assert.ok(row && !row.waiting && !row.checking, "its row reads Sending… meanwhile")
+      // Cancelled after its first try may have reached its device: its row is followed by its receipt, which it has.
+      heldMessagesChanged([], { ...open.write, outcome: "cancelled", reason: "You dismissed your message before it was sent again.", perhapsTaken: true })
+      open.call.reject(new RuntimeDisconnectedError(true, conversation, "You dismissed your message before it was sent again."))
+      assert.equal(await open.sent, true)
+      await until(() => !outbox().includes(open.write.requestId))
+      assert.deepEqual(host.took.map((each) => each.id), [open.write.requestId], "nothing is sent again")
+
+      // One the host ended as unsent is gone at once.
+      reset()
+      const unsent = await openCall("dismissed before it reached its device", false)
+      heldMessagesChanged([{ ...unsent.write, waiting: true }])
+      assert.ok(discardWaiting(conversation, unsent.write.requestId))
+      heldMessagesChanged([], { ...unsent.write, outcome: "cancelled", reason: "You dismissed your message before it was sent again." })
+      assert.deepEqual(outbox(), [])
+      assert.equal(pending().some((prompt) => prompt.id === unsent.write.requestId), false)
+      unsent.call.reject(new Error("You dismissed your message before it was sent again."))
+      await unsent.sent
+      assert.deepEqual(outbox(), [])
+      assert.equal(pending().some((prompt) => prompt.id === unsent.write.requestId), false, "nothing brings its row back")
+      assert.equal(host.took.length, 0, "it never reached its device")
+      reset()
+
       const refused = await lostOnItsWay("refused once the link was back")
       heldMessagesChanged([refused])
       heldMessagesChanged([], { ...refused, outcome: "refused", reason: "A provider switch is pending." })
@@ -538,7 +584,7 @@ if (!reloaded) {
       await until(() => !outbox().includes(dropped.requestId), 500)
       assert.deepEqual(host.took.map((each) => each.id), [taken.requestId, dropped.requestId], "its receipt settles it")
       heldWrites.mock.restore()
-      console.log("Durable outbox: a message the host holds can be dismissed while it waits, and its host's word refuses or settles its row")
+      console.log("Durable outbox: a message the host holds can be dismissed while it waits, even while its window's call is open, and its host's word refuses or settles its row")
     }
 
     // 6. The page restarts mid-delivery: the reloaded page sends what the outbox kept once, and nothing the host already took.
