@@ -1587,7 +1587,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   // sender's own call would, with the same checks of who sent it, and only here: a conversation that moved away since
   // has its owner elsewhere, which may lack the first's receipt.
   methods.handle("mako:live-resend", (id: string, epoch: string, channel: ResentChannel, carried: ResentArgument[]) =>
-    takeResent(live.epoch, id, epoch, carried, (args) => deps.invokeHere(channel, args, hostClient())))
+    takeResent(live.epoch, id, epoch, carried, (args) => deps.invokeHere(channel, args, hostClient()), (requestId) => live.took(id, requestId)))
   // A message whose history its provider refused goes on in a new session with the conversation ("Continue with history").
   methods.handle("mako:live-continue-with-history", (id: string, requestId: string) => live.continueWithHistory(id, requestId) ?? null)
   // A failed message sent again at a time: a usage limit's reset.

@@ -3142,7 +3142,9 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
     /** The gateway refuses every call before sending it on, as one that's starting again does. */
     gatewayClosing: false,
     /** The owner's host process (`LiveConversations.epoch`); `older`: a build before `mako:live-resend`. */
-    epoch: "owner", older: false }
+    epoch: "owner", older: false,
+    /** The owner is rewinding its workspace: it refuses every message, one it took included. */
+    rewinding: false }
   /** The messages the owner's harness got, in order: what a duplicate would show twice. */
   const prompts: string[] = []
   /** The message ids this owner process holds receipts for: a restored one starts with none. */
@@ -3169,6 +3171,8 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
       if (channel === "mako:live-prompt") {
         const [, request, text] = PromptHeadSchema.parse(args)
         if (text === "refuse me") throw new AdmissionRefusedError("A provider switch is pending. Wait for it to settle before sending another message.")
+        // `LiveConversations.submit` refuses any message while a rewind is under way, before it looks for its id.
+        if (control.rewinding) throw new AdmissionRefusedError("Wait for the workspace rewind to finish before sending")
         // `LiveConversations.submit`: a repeat of an id it took answers as the first did.
         // The owner has it, and its link drops before it takes it.
         if (control.ownerStalls) await new Promise(() => {})
@@ -3190,7 +3194,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
       if (channel === "mako:live-resend") {
         if (control.older) throw new Error("Unknown Mako host method")
         const [id, epoch, inner, carried] = hostCallSchema("mako:live-resend").parse(args)
-        return encodeRuntimeValue(await takeResent(control.epoch, id, epoch, carried, (call) => ownerInvoke(inner, call)))
+        return encodeRuntimeValue(await takeResent(control.epoch, id, epoch, carried, (call) => ownerInvoke(inner, call), (request) => receipts.has(request)))
       }
       if (channel === "mako:live-state") {
         checks.push(listed.conversation)
@@ -3764,6 +3768,28 @@ test("a message on its way as its device's link blips is carried to its next lin
   assert.deepEqual(peer.gatewayCalls.slice(calls), ["host.live-prompt"], "sent once from here: never again, never checked, never asked after its owner")
   assert.deepEqual(peer.router.heldWrites(), [])
   assert.deepEqual(heldTold(peer.events), [], "never held here")
+})
+
+test("a message whose resend its owner refuses after taking the first ends as a lost reply, never as refused", async (t) => {
+  const peer = await heardPeer(t)
+  peer.control.loseReply = true
+  const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, "request", "hello", []])
+  sent.catch(() => undefined)
+  // The owner took it; as the link comes back it's rewinding its workspace, and refuses every message for now.
+  await heldThenBack(t, peer, sent, () => (peer.control.rewinding = true))
+  await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed, "followed by its receipt, which says it was taken")
+  assert.deepEqual(peer.prompts, ["request"], "the harness got it once")
+  assert.partialDeepStrictEqual(heldTold(peer.events).at(-1), { held: [], ended: { kind: "message", requestId: "request", outcome: "unconfirmed" } })
+})
+
+test("a resend refused where its owner holds nothing under its id says the refusal; where it holds the id, it's unproven", async () => {
+  const refuse = async (): Promise<EncodedValue> => { throw new AdmissionRefusedError("Wait for the workspace rewind to finish before sending") }
+  const carried = runtimeArgs(["conversation", "request", "hello", []])
+  assert.deepEqual(await takeResent("e", "conversation", "e", carried, refuse, () => false), { kind: "refused", reason: "Wait for the workspace rewind to finish before sending" })
+  assert.deepEqual(await takeResent("e", "conversation", "e", carried, refuse, (id) => id === "request"), { kind: "unproven" })
+  // A steer is kept under its own id, and under the message id it goes as when its turn is over.
+  const steer = runtimeArgs(["conversation", { kind: "steer", id: "steer", requestId: "as-message", text: "this way" }])
+  assert.deepEqual(await takeResent("e", "conversation", "e", steer, refuse, (id) => id === "as-message"), { kind: "unproven" })
 })
 
 test("a message held after its answer was lost says the owner's refusal once it's back", async (t) => {

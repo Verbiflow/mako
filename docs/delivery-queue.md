@@ -228,7 +228,9 @@ Thread's save, a host started again, or the device the Thread moved to. Before i
 owner's host process, the `epoch` its live events carry (`LiveConversations.epoch`, drawn anew by each start of a
 host). Once the link is back it sends `mako:live-resend` with that epoch and the first call's arguments
 (`contracts/live-resend.ts`). Only that same process takes it. That process holds every message and steer it took, so
-it answers a repeat by its id as it answered the first, or refuses it before taking it and says why. Any other host
+it answers a repeat by its id as it answered the first, or refuses it before taking it and says why. A refusal of
+one it holds under that id (a workspace rewind under way refuses every message) says nothing of the first, so it's
+`unproven`. Any other host
 answers `unproven`, unread. So does one too old to know the call, which fails it. Then the message ends as a lost
 reply, as it did before, and the outbox follows it by its receipt. So a message or steer reaches its harness at most
 once, and a held one goes on its own unless its owner's host changed while it waited.

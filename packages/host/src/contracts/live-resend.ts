@@ -33,16 +33,29 @@ export type LiveResent = z.infer<typeof LiveResentSchema>
  * The owner's side: `own`, its `LiveConversations.epoch`. A resend for another process, or whose arguments name another
  * conversation than it, is unproven, unread; one for this process goes in as the first did (`call`, the sender's own
  * call, checked as that), and a refusal before it was taken says why. `call` answers undefined for a conversation
- * another host owns by the time it's routed: unproven too.
+ * another host owns by the time it's routed: unproven too. A refusal is the first's word only where the owner holds
+ * nothing under its id (`took`): one it took can still be refused now (a rewind under way, or taken as a steer), and
+ * that refusal says nothing of the first, so it's unproven and the sender reads its receipt.
  */
-export async function takeResent(own: string, id: string, epoch: string, carried: ResentArgument[], call: (args: unknown[]) => Promise<EncodedValue | undefined>): Promise<LiveResent> {
+export async function takeResent(own: string, id: string, epoch: string, carried: ResentArgument[], call: (args: unknown[]) => Promise<EncodedValue | undefined>,
+  took: (requestId: string) => boolean): Promise<LiveResent> {
   const args = decodeRuntimeArgs(carried)
   if (epoch !== own || args[0] !== id) return { kind: "unproven" }
   try {
     const value = await call(args)
     return value === undefined ? { kind: "unproven" } : { kind: "taken", value: decodeRuntimeValue(value) }
   } catch (error) {
-    if (error instanceof AdmissionRefusedError) return { kind: "refused", reason: error.message }
-    throw error
+    if (!(error instanceof AdmissionRefusedError)) throw error
+    return resentIds(args[1]).some(took) ? { kind: "unproven" } : { kind: "refused", reason: error.message }
   }
+}
+
+/** The ids a resent message or steer is kept under: a message's request id; a steer's own, and the message it may become. */
+function resentIds(named: unknown): string[] {
+  if (typeof named === "string") return [named]
+  if (!named || typeof named !== "object") return []
+  return ["id", "requestId"].flatMap((key) => {
+    const value: unknown = Reflect.get(named, key)
+    return typeof value === "string" ? [value] : []
+  })
 }
