@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PortTaken } from "./lib/scorecard-command.ts"
 import { DEVICE_STOP_MS, FOLDERS_MS, HOST_STOP_MS } from "./lib/scorecard-peer.ts"
-import { cleanUpDevice, commandLine, deviceFolders, FOLDER_MARK, folderMark, makeDeviceRoot, PORTS, readRemoteRuns, remotePorts, removeUnnamed, deviceCommand, deviceRoots, drawPort, END_PROCESSES, endDevice, endProcessesInput, forwardPort, LIST_RUNS, lingering, listProcessesHere, outlasting, portShared, runnerScript, shellProblem, START_SKEW_US, strayListeners, sweep, type PortOwners, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
+import { cleanUpDevice, commandLine, deviceFolders, FOLDER_MARK, folderMark, makeDeviceRoot, PORTS, readEarlierRuns, readRemoteRuns, remotePorts, removeUnnamed, deviceCommand, deviceRoots, drawPort, END_PROCESSES, endDevice, endProcessesInput, forwardPort, LIST_RUNS, lingering, listProcessesHere, outlasting, portShared, runnerScript, shellProblem, START_SKEW_US, strayListeners, sweep, type PortOwners, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
 
 // What the scorecard's sweep takes on a remote Windows computer (scripts/scorecard-sync.ts): only what a scorecard
 // run provably made and ended without its cleanup, never another tool's task or file, nor a live run's.
@@ -48,6 +48,17 @@ assert.deepEqual(homeOf(marked(`${temp}\\${dead}`)), [`${temp}\\${dead}`], "a ma
 assert.deepEqual(homeOf(marked(spaced), [temp, "C:\\Users\\someone\\My Runs"]), [spaced], "under the root asked for, a space and all")
 assert.deepEqual(homeOf(marked(spaced)), [], "but not under a root this run didn't ask for")
 assert.deepEqual(homeOf(marked(`${temp}\\${dead}-old`)), [], "nor one whose name only starts as a task's")
+assert.deepEqual(homeOf(marked(`${temp}\\sub\\${dead}`)), [], "nor one deeper under a root than its own place")
+{
+  // The roots a run lists and sweeps: its temp folder and the one it was asked for, each listed and each swept.
+  const asked: { dir: string; roots: string[] }[] = []
+  const list = async (input: { dir: string; roots: string[] }) => (asked.push(input), JSON.stringify(runs({ homes: [marked(`${temp}\\${dead}`), marked(`${spaced}`)] })))
+  const under = await readEarlierRuns({ dir: "C:\\Users\\someone\\mako\\x", root: "C:\\Users\\someone\\My Runs", list })
+  assert.deepEqual(asked, [{ dir: "C:\\Users\\someone\\mako\\x", roots: ["C:\\Users\\someone\\My Runs"] }], "the root asked for is listed")
+  assert.deepEqual(under.swept.paths, [`${temp}\\${dead}`, spaced], "and swept, with the temp folder")
+  assert.deepEqual((await readEarlierRuns({ dir: "C:\\Users\\someone\\mako\\x", root: undefined, list })).swept.paths, [`${temp}\\${dead}`], "and with none, only the temp folder")
+  assert.deepEqual(asked[1]?.roots, [], "listed so")
+}
 assert.deepEqual(homeOf(marked(`${temp}\\${dead.toUpperCase()}`)), [`${temp}\\${dead.toUpperCase()}`], "however its name is cased")
 assert.deepEqual(homeOf(marked(`${temp}\\${dead}`, folderMark({ run: "0a1b2c3d", kept: true }))), [], "nor one kept")
 assert.deepEqual(homeOf(marked(`${temp}\\${dead}`, folderMark({ run: "ffffffff", kept: false }))), [], "nor one marked for another run")
@@ -418,11 +429,23 @@ assert.deepEqual(readRemoteRuns(JSON.stringify(runs({}))), runs({}), "and reads 
   const killed: number[] = []
   await assert.rejects(ports.forwardDirect((port) => ({ up: Promise.resolve(), child: { kill: () => (killed.push(port), true) } })), /all listen on it; 3 ports tried/, "the direct route's forward is checked as a link's is")
   assert.equal(killed.length, 3, "each shared one given up")
+  const within = (range: { from: number; span: number }) => (port: number) => port >= range.from && port < range.from + range.span
+  assert.ok(killed.every(within(PORTS.direct)), `the direct route's from its own ports: ${killed.join(", ")}`)
+  const linked: number[] = []
+  await ports.forwardLink((port) => (linked.push(port), { up: Promise.resolve(), child: { kill: () => true } })).catch(() => undefined)
+  assert.ok(linked.length > 0 && linked.every(within(PORTS.link)), `a link's from its own: ${linked.join(", ")}`)
+  assert.ok([PORTS.device, PORTS.link, PORTS.direct].every((range, index, all) => all.every((other, at) => at === index || range.from + range.span <= other.from || other.from + other.span <= range.from)), "and none of the three ranges meet")
 }
 
 // What only Windows runs: a run is alive while a process names it in its command line or its program's path; the shell
 // is OpenSSH's DefaultShell; a run's folders are listed where they go, with the mark in each, links said.
-assert.match(LIST_RUNS, /\[regex\]::Matches\(\[string\]\$process\.CommandLine \+ ' ' \+ \[string\]\$process\.ExecutablePath, 'MakoScorecard-\(\[0-9a-f\]\{8\}\)'\)/, "liveness by command line and program path")
+assert.ok(LIST_RUNS.includes("[regex]::Matches([string]$process.CommandLine + ' ' + [string]$process.ExecutablePath, 'MakoScorecard-([0-9a-f]{8})', 'IgnoreCase')) { $run = $match.Groups[1].Value.ToLowerInvariant(); $live += $run"), "liveness by command line and program path, in any case, as the sweep and a device's own look are")
+{
+  // A run that starts while this lists is seen live: what could be an earlier run's is listed before its processes.
+  const order = ["$homes = @()", "$tasks = @(", "$files = @(", "Get-CimInstance Win32_Process"].map((each) => LIST_RUNS.indexOf(each))
+  assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > (order[index - 1] ?? 0))), `folders, tasks and files before processes: ${order.join(", ")}`)
+  assert.equal(LIST_RUNS.match(/\$reader\.Close\(\)/g)?.length, LIST_RUNS.match(/finally \{ \$reader\.Close\(\) \}/g)?.length, "every reader closed, whatever its read does")
+}
 assert.match(LIST_RUNS, /Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\OpenSSH' -ErrorAction SilentlyContinue\)\.DefaultShell/, "OpenSSH's DefaultShell")
 assert.match(LIST_RUNS, /@\(\[string\]\$env:TEMP\) \+ @\(\$v\.roots\)/, "folders under the temp folder and the roots asked for")
 assert.ok(LIST_RUNS.includes(`Join-Path $item.FullName '${FOLDER_MARK}'`) && LIST_RUNS.includes("-Directory -Force -Filter \"MakoScorecard-*\"") && LIST_RUNS.includes("link = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)"), "with their marks, and links said")

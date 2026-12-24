@@ -86,8 +86,31 @@ export function readRemoteRuns(text: string): RemoteRuns {
   return runs
 }
 
+/**
+ * What a run reads of earlier runs on the remote computer, through `list` (`LIST_RUNS`, with its checkout `dir`): its
+ * listing, of the folders under its temp folder and `root` (`--remote-root`), where a device's folder goes, and what of
+ * it to remove (`sweep`), taken from under those same folders.
+ */
+export async function readEarlierRuns({ dir, root, list }: { dir: string; root: string | undefined; list: (input: { dir: string; roots: string[] }) => Promise<string> }): Promise<{ runs: RemoteRuns; swept: Sweep }> {
+  const roots = root ? [root] : []
+  const runs = readRemoteRuns(await list({ dir, roots }))
+  return { runs, swept: sweep(runs, { homes: [runs.temp, ...roots] }) }
+}
+
 /** PowerShell that lists what `RemoteRunsSchema` reads, for the checkout at `$v.dir` and the run folders under `$v.roots`. */
 export const LIST_RUNS = `$folder = (Resolve-Path -LiteralPath (Join-Path $v.dir '..')).Path
+$homes = @()
+foreach ($root in @(@([string]$env:TEMP) + @($v.roots) | Where-Object { $_ })) {
+  foreach ($item in @(Get-ChildItem -LiteralPath $root -Directory -Force -Filter "MakoScorecard-*" -ErrorAction SilentlyContinue)) {
+    $mark = ""
+    try { $reader = [IO.StreamReader]::new((Join-Path $item.FullName '${FOLDER_MARK}')); try { $buffer = [char[]]::new(1024); $mark = [string]::new($buffer, 0, $reader.Read($buffer, 0, 1024)) } finally { $reader.Close() } } catch { }
+    $homes += [ordered]@{ path = [string]$item.FullName; link = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint); mark = $mark }
+  }
+}
+$shell = [string](Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\OpenSSH' -ErrorAction SilentlyContinue).DefaultShell
+$tasks = @(Get-ScheduledTask -TaskName "MakoScorecard-*" -ErrorAction SilentlyContinue | ForEach-Object { $action = @($_.Actions)[0]; $info = $_ | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue; [ordered]@{ name = [string]$_.TaskName; path = [string]$_.TaskPath; state = [string]$_.State; execute = [string]$action.Execute; arguments = [string]$action.Arguments; lastResult = [int64]$info.LastTaskResult } })
+$files = @(Get-ChildItem -LiteralPath $folder -File -Filter "MakoScorecard-*" -ErrorAction SilentlyContinue | ForEach-Object { $text = ""; try { $reader = [IO.StreamReader]::new($_.FullName); try { $buffer = [char[]]::new(4096); $text = [string]::new($buffer, 0, $reader.Read($buffer, 0, 4096)) } finally { $reader.Close() } } catch { }; [ordered]@{ name = [string]$_.Name; text = $text } })
+# What could be an earlier run's is listed first, and its processes last: a run that starts in between is then seen live.
 $liveKnown = $true
 $live = @()
 $processes = @{}
@@ -95,7 +118,7 @@ $runOf = @{}
 try {
   foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
     $processes[[int64]$process.ProcessId] = $process
-    foreach ($match in [regex]::Matches([string]$process.CommandLine + ' ' + [string]$process.ExecutablePath, 'MakoScorecard-([0-9a-f]{8})')) { $live += $match.Groups[1].Value; $runOf[[int64]$process.ParentProcessId] = $match.Groups[1].Value }
+    foreach ($match in [regex]::Matches([string]$process.CommandLine + ' ' + [string]$process.ExecutablePath, 'MakoScorecard-([0-9a-f]{8})', 'IgnoreCase')) { $run = $match.Groups[1].Value.ToLowerInvariant(); $live += $run; $runOf[[int64]$process.ParentProcessId] = $run }
   }
 } catch { $liveKnown = $false }
 $listenersKnown = $liveKnown
@@ -110,17 +133,6 @@ try {
     $listeners += [ordered]@{ port = [int64]$socket.LocalPort; pid = [int64]$owner.ProcessId; run = [string]$runOf[[int64]$owner.ProcessId] }
   }
 } catch { $listenersKnown = $false; $ports = @(); $listeners = @() }
-$homes = @()
-foreach ($root in @(@([string]$env:TEMP) + @($v.roots) | Where-Object { $_ })) {
-  foreach ($item in @(Get-ChildItem -LiteralPath $root -Directory -Force -Filter "MakoScorecard-*" -ErrorAction SilentlyContinue)) {
-    $mark = ""
-    try { $reader = [IO.StreamReader]::new((Join-Path $item.FullName '${FOLDER_MARK}')); $buffer = [char[]]::new(1024); $mark = [string]::new($buffer, 0, $reader.Read($buffer, 0, 1024)); $reader.Close() } catch { }
-    $homes += [ordered]@{ path = [string]$item.FullName; link = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint); mark = $mark }
-  }
-}
-$shell = [string](Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\OpenSSH' -ErrorAction SilentlyContinue).DefaultShell
-$tasks = @(Get-ScheduledTask -TaskName "MakoScorecard-*" -ErrorAction SilentlyContinue | ForEach-Object { $action = @($_.Actions)[0]; $info = $_ | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue; [ordered]@{ name = [string]$_.TaskName; path = [string]$_.TaskPath; state = [string]$_.State; execute = [string]$action.Execute; arguments = [string]$action.Arguments; lastResult = [int64]$info.LastTaskResult } })
-$files = @(Get-ChildItem -LiteralPath $folder -File -Filter "MakoScorecard-*" -ErrorAction SilentlyContinue | ForEach-Object { $text = ""; try { $reader = [IO.StreamReader]::new($_.FullName); $buffer = [char[]]::new(4096); $text = [string]::new($buffer, 0, $reader.Read($buffer, 0, 4096)); $reader.Close() } catch { }; [ordered]@{ name = [string]$_.Name; text = $text } })
 [ordered]@{ folder = $folder; temp = [string]$env:TEMP; liveKnown = $liveKnown; live = @($live | Sort-Object -Unique); tasks = $tasks; files = $files; listenersKnown = $listenersKnown; ports = @($ports | Sort-Object -Unique); listeners = $listeners; shell = $shell; homes = $homes } | ConvertTo-Json -Depth 4 -Compress`
 
 /**

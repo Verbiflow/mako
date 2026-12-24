@@ -22,7 +22,7 @@ import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, connected, DEVICE_STOP_MS, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
-import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readRemoteRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, sweep, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
+import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -913,10 +913,11 @@ async function driver(): Promise<void> {
   // What the remote computer has of scorecard runs: where runners go, its temp folder, and what earlier runs left when
   // they were killed before their cleanup, which `sweep` picks out and this removes. A removal that fails is said, not a
   // failed run: it's what earlier runs left, not this one's.
-  const remoteRuns = values.remote ? readRemoteRuns(await powershell("listing what earlier runs left", LIST_RUNS, { dir, roots: values["remote-root"] ? [values["remote-root"]] : [] })) : undefined
+  const earlier = values.remote ? await readEarlierRuns({ dir, root: values["remote-root"], list: (input) => powershell("listing what earlier runs left", LIST_RUNS, input) }) : undefined
+  const remoteRuns = earlier?.runs
   if (remoteRuns && !remoteRuns.liveKnown) progress("couldn't list the remote computer's processes, so no earlier run can be told to be over: nothing of theirs is removed")
-  if (remoteRuns) {
-    const swept = sweep(remoteRuns, { homes: [remoteRuns.temp, ...(values["remote-root"] ? [values["remote-root"]] : [])] })
+  if (earlier && remoteRuns) {
+    const { swept } = earlier
     await removeRemote(swept).then((left) => {
       if (swept.tasks.length || swept.paths.length) progress(`removed what earlier runs left: ${[...swept.tasks, ...swept.paths].filter((what) => !left.includes(what)).join(", ")}`)
       if (left.length) progress(`couldn't remove what earlier runs left: ${left.join(", ")}`)
