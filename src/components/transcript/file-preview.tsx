@@ -13,6 +13,7 @@ import { useGalleryItem } from "@/components/viewer/media-gallery-store"
 import { MediaTileContext } from "@/components/viewer/media-tile-context"
 import { PreviewRecoveryContext, type PreviewRecovery } from "@/components/viewer/preview-recovery"
 import type { FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
+import { unrepairedRead } from "@mako/host/contracts/host-connection"
 import { useTranscriptSource } from "./source-context"
 import { InlineMedia } from "./inline-media"
 import { InlinePage } from "./inline-page"
@@ -84,7 +85,10 @@ export function InlineFilePreview({
     key: string
     file?: FileContents
     error?: string
-    /** How many times its conversation had been said readable again when the read that failed began (`readAgain`). */
+    /**
+     * For a read refused while the host couldn't confirm the conversation (`unrepairedRead`): how many times it had been
+     * said readable again when the read began (`readAgain`), to ask once more when that moves.
+     */
     again?: number
   }>()
   // A read this window already holds draws at once: a row scrolled back into view, a Thread opened again. A
@@ -110,20 +114,13 @@ export function InlineFilePreview({
           },
           (error) => {
             if (!current) return
-            // Said readable again while this read was refused: ask once more now (see `whenReadAgain` below).
-            if (readAgainCount(context.liveId) !== askedAt) setAttempt((count) => count + 1)
-            else
-              setLoaded({
-                key,
-                again: askedAt,
-                error:
-                  error instanceof Error
-                    ? error.message.replace(
-                        /^Error invoking remote method '[^']+': (?:Error: )?/,
-                        ""
-                      )
-                    : "This file could not be read",
-              })
+            const message = error instanceof Error
+              ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")
+              : "This file could not be read"
+            // Only a read refused while the host couldn't confirm the conversation is asked again when it can
+            // (`whenReadAgain` below, at once if it was said so while this read was out); any other failure stays
+            // until the person asks.
+            setLoaded({ key, error: message, ...unrepairedRead(message) && { again: askedAt } })
           }
         )
     }

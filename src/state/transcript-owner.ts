@@ -60,16 +60,23 @@ export function readAgainCount(liveId?: string): number {
   return liveId ? readsAgain.get(liveId) ?? 0 : 0
 }
 
-/** Calls `then` once conversation `liveId` is said readable again after the `since`-th time (`readAgainCount`). */
+/**
+ * Calls `then` once conversation `liveId` is said readable again after the `since`-th time (`readAgainCount`): at
+ * once (on a microtask) if it already was, as between a read failing and its caller subscribing.
+ */
 export function whenReadAgain(liveId: string | undefined, since: number, then: () => void): () => void {
-  const listener = () => {
-    if (readAgainCount(liveId) === since) return
-    readAgainListeners.delete(listener)
+  let done = false
+  const call = () => {
+    if (done || readAgainCount(liveId) === since) return
+    done = true
+    readAgainListeners.delete(call)
     then()
   }
-  readAgainListeners.add(listener)
+  readAgainListeners.add(call)
+  if (readAgainCount(liveId) !== since) queueMicrotask(call)
   return () => {
-    readAgainListeners.delete(listener)
+    done = true
+    readAgainListeners.delete(call)
   }
 }
 

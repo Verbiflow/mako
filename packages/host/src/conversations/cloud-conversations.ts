@@ -40,7 +40,7 @@ import { GATEWAY_CLIENT, hostClient, hostCorrelation, hostHistoryPaging, withHos
 import { hostLog, hostWarn, logOutcome } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
-import { AdmissionRefusedError, CloudRecoveryError, FIN_SESSION_UNAVAILABLE, HostCallTimeoutError, OwnerUnavailableError, PEER_FILES_DENIED, PEER_REFUSALS, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { AdmissionRefusedError, CloudRecoveryError, FIN_SESSION_UNAVAILABLE, HostCallTimeoutError, OwnerUnavailableError, PEER_FILES_DENIED, PEER_REFUSALS, peerReadRefusal, RuntimeDisconnectedError, UNREPAIRED_READ } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
 import { heardForm, isCompactBatch, sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
 import { sameWaiting, type WaitingMessage } from "@mako/protocol/waiting"
@@ -495,9 +495,6 @@ function peerRead(channel: string): boolean {
   return channel === "mako:live-read" || channel === "mako:live-snapshot" || channel === "mako:read-live-file"
 }
 
-/** A read of another device's conversation whose listing couldn't be read again after it missed something. */
-const UNREPAIRED = "This computer couldn't read the account's Threads again after it missed an update, so it can't confirm this Session yet. Open it again once it's connected."
-
 /** The calls whose answer is a file its owner read, with the URLs it signed. */
 const FILE_READS: ReadonlySet<string> = new Set(["mako:read-live-file", "mako:read-file"])
 
@@ -648,7 +645,7 @@ export class CloudConversations {
   /** Reads waiting out a repair (`#afterRepair`), each for the first pass of `#readList` begun at or after its generation. */
   readonly #passWaiters = new Set<{ generation: number; ended: () => void }>()
   /**
-   * Conversations a read of was refused because the listing couldn't be repaired yet (`UNREPAIRED`): once a repair
+   * Conversations a read of was refused because the listing couldn't be repaired yet (`UNREPAIRED_READ`): once a repair
    * completes, their windows are told to read again (`#resumeReaders`), once, and the set is emptied. A conversation
    * leaves it when its window closes it or it's forgotten here, and all leave when the account or this device changes.
    */
@@ -1967,7 +1964,7 @@ export class CloudConversations {
     if (!held) return
     if (reading.repairing) {
       this.#unrepaired.add(id)
-      throw new Error(UNREPAIRED)
+      throw new Error(UNREPAIRED_READ)
     }
     if (!reading.current(id)) throw new Error("This Session has changed. Open it again from its Thread.")
   }
