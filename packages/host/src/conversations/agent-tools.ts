@@ -36,6 +36,7 @@ import { KeylessCalls } from "./keyless-calls.js"
 const UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Children need the Thread store, which didn't open on this host." }
 
 const MACHINE_AS_PERSON: AgentRefused = { refused: "access", why: NOT_THE_PERSON }
+const APEX_STARTS_BY_PLACING: AgentRefused = { refused: "access", why: "A Thread on another device starts a Fin here by placing it, under the grant this device gave it." }
 
 // A newer stdio client can reach a host whose schema drops requires. Such a host must
 // see an invalid place, never an ordinary start. Only unwrap it with the requirements intact.
@@ -67,6 +68,9 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
   methods.handle("mako:agents-cancel", async (input: AgentsCancelInput) => (await held("mako:agents-cancel", [input])) ?? agents()?.cancel(input) ?? UNAVAILABLE)
   methods.handle("mako:agents-start", (caller: AgentCaller, input: AgentsStartInput) => {
     if (machineAsPerson(caller)) return MACHINE_AS_PERSON
+    // An Apex on another device starts a Fin here only by placing it (`mako:agents-place`), held to the grant this device
+    // gave it: a caller that only says it's one is anyone's.
+    if (caller.kind === "apex") return APEX_STARTS_BY_PLACING
     const start = input.requires && input.place?.startsWith(REQUIRED_PLACE)
       ? { ...input, place: input.place.slice(REQUIRED_PLACE.length) } : input
     return agents()?.start(caller, hidden(start)) ?? UNAVAILABLE
