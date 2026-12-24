@@ -280,7 +280,7 @@ export interface DeskApp {
   /** For a recipe that runs one copy at a time: stops the copy another checkout runs, then starts this one. */
   takeTurn(cwd: string, target?: string): Promise<AppActionOutcome>
   output(cwd: string, key: AppOutputKey, cursor?: AppOutputCursor): Promise<AppOutputChunk>
-  /** What the app touches outside its checkout and ports, as `app_probe` reports it. */
+  /** What the app touches outside its checkout and ports, as `app_status` with probe reports it. */
   probe(cwd: string): Promise<AppProbeView>
   /** Every checkout on this Mac whose app isn't stopped, for the sidebar. */
   marks(): Promise<AppMark[]>
@@ -390,8 +390,8 @@ export function reachLine({ others, up, versions }: { others: number; up: number
   const running = !up
     ? `${others === 1 ? "It isn't running now, so it takes" : "None runs now, so each takes"} it at its next start.`
     : up === others
-      ? `${up === 1 ? "It runs now and keeps the version it" : "All run now and keep the version they"} started with${pinned} until app_restart.`
-      : `${up === 1 ? "One running now keeps the version it" : `${up} running now keep the version they`} started with${pinned} until app_restart; the rest take it at their next start.`
+      ? `${up === 1 ? "It runs now and keeps the version it" : "All run now and keep the version they"} started with${pinned} until app_start with restart.`
+      : `${up === 1 ? "One running now keeps the version it" : `${up} running now keep the version they`} started with${pinned} until app_start with restart; the rest take it at their next start.`
   return localWords(`Published, it reaches ${them} on this Mac. ${running}`)
 }
 
@@ -510,7 +510,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   const ready = ({ read, ...rest }: Context & { read: Read }, fullAccess = false): Ready => {
     if (read.kind === "none" && read.unapproved) throw new Error(unapprovedWords(read.unapproved, fullAccess))
     if (read.kind === "none")
-      throw new Error("This project has no recipe yet, so Mako has nothing to start or check. Run what you need yourself on this Thread's ports. recipe_guide says how to set one up, which gives every Thread this; do that when the user asks.")
+      throw new Error("This project has no recipe yet, so Mako has nothing to start or check. Run what you need yourself on this Thread's ports. recipe_save with guide says how to set one up, which gives every Thread this; do that when the user asks.")
     if (read.kind === "invalid") throw new Error(`The project's recipe is broken, so nothing can start: ${read.message}`)
     return { ...rest, recipe: read.recipe, read }
   }
@@ -1643,7 +1643,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const reach = await publishReach(environment.app, root, after.saved)
     const { version } = saved
     if (version.state === "published")
-      return `That's version ${version.version}, the published recipe, so this Thread has no draft any more and runs version ${version.version} like every other Thread.${running ? " Its processes still run as they were started; app_restart runs them with it." : ""}`
+      return `That's version ${version.version}, the published recipe, so this Thread has no draft any more and runs version ${version.version} like every other Thread.${running ? " Its processes still run as they were started; app_start with restart runs them with it." : ""}`
     return [
       read.kind === "ready" && read.draft && read.version === version.version
         ? `That's this Thread's draft already, version ${version.version}; nothing changed.`
@@ -1660,8 +1660,8 @@ export function environmentTools(deps: Deps): EnvironmentTools {
       after.ignored ? `This checkout also has a committed ${RECIPE_PATH}; once this is published, Mako's recipe comes first and that file is ignored.` : undefined,
       ...carried,
       named.length ? `${named.join(", ")} ${named.length === 1 ? "names" : "name"} something for each Thread, and the recipe has no cleanup. Whatever the app makes under ${named.length === 1 ? "that name" : "those names"}, such as a database, a Compose project's volumes or a profile folder, stays after the Thread's worktree is removed. Add a cleanup that removes the Thread's own and nothing shared; none is needed if nothing is kept under the name.` : undefined,
-      running ? "This Thread's processes still run as they were started; app_restart runs them with the draft." : undefined,
-      "Iterate with app_restart and app_check as you need. Once it works, recipe_publish proves it and publishes it to every Thread.",
+      running ? "This Thread's processes still run as they were started; app_start with restart runs them with the draft." : undefined,
+      "Iterate with app_start restart and app_check as you need. Once it works, recipe_publish proves it and publishes it to every Thread.",
     ].filter(Boolean).join("\n")
   }
   const stepsLine = (steps: RecipeProofStep[]) =>
@@ -2167,7 +2167,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
       return [
         copied.length ? `${copied.join(", ")} ${copied.length === 1 ? "is" : "are"} now this checkout's own: a copy of the main checkout's, so installing here no longer touches the main checkout. Install, add, remove or upgrade packages as you normally would.` : undefined,
         unlinked.length ? `${unlinked.join(", ")} no longer ${unlinked.length === 1 ? "links" : "link"} to the main checkout's, and ${unlinked.length === 1 ? "is" : "are"} gone here: this volume can't copy them cheaply, so run the install (${install}) to make ${unlinked.length === 1 ? "it" : "them"} in full before using ${unlinked.length === 1 ? "it" : "them"}.` : undefined,
-        running ? "The running app still has the old outputs loaded; app_restart it after installing." : undefined,
+        running ? "The running app still has the old outputs loaded; restart it with app_start restart after installing." : undefined,
       ].filter(Boolean).join(" ")
     },
     async logs(conversationId, target, lines) {
@@ -2389,7 +2389,7 @@ interface RecipeSummary {
 
 function recipeSummary(read: Awaited<ReturnType<typeof readRecipe>>, history: VersionHistory | undefined, now: number, listed: boolean, whole: boolean, fullAccess: boolean): RecipeSummary | string {
   if (read.kind === "none" && read.unapproved) return `waiting for approval: ${unapprovedWords(read.unapproved, fullAccess)}`
-  if (read.kind === "none") return "none: agents run things themselves on this Thread's ports; recipe_guide says how to set one up"
+  if (read.kind === "none") return "none: agents run things themselves on this Thread's ports; recipe_save with guide says how to set one up"
   const summary: RecipeSummary = {}
   if (read.kind === "invalid") summary.broken = read.message
   if (read.from) summary.file = read.from
@@ -2398,7 +2398,7 @@ function recipeSummary(read: Awaited<ReturnType<typeof readRecipe>>, history: Ve
     summary.version = read.draft
       ? `${read.version}, this Thread's draft${read.draft.parent === undefined ? "" : `, made from version ${read.draft.parent}`}; only this Thread runs it until recipe_publish proves and publishes it`
       : read.newer !== undefined
-        ? `${read.version}, which this app's processes started with; version ${read.newer} is published, and app_restart of the whole app runs it`
+        ? `${read.version}, which this app's processes started with; version ${read.newer} is published, and app_start restart of the whole app runs it`
         : `${read.version}, published`
   if (history && history.kept.length > 1) {
     const draft = history.entries.some((entry) => entry.state === "draft")

@@ -995,7 +995,7 @@ export async function carryReport(git: Git, recipe: Recipe, repoRoot: string): P
     const when = `when ${step.inputs.join(", ")} ${isAre(step.inputs)} the same there`
     if (!entries.length) lines.push(`${step.command}: nothing Git ignores in the main checkout matches ${step.outputs.join(", ")} yet; once the step has run there, new worktrees get them.`)
     else if (step.link)
-      lines.push(`${step.command}: a new worktree's ${listed(entries)} link each entry to the main checkout's ${when}, so it starts without running the step. Nothing may write into them: Mako gives the worktree its own copy before the step runs there, and recipe_publish fails if anything else writes through the links while it proves the recipe. Set "link": false for outputs the app or its builds write into, such as a build cache, or that a tool won't follow out of the project; app_restart and app_check "full" show the app runs on them.`)
+      lines.push(`${step.command}: a new worktree's ${listed(entries)} link each entry to the main checkout's ${when}, so it starts without running the step. Nothing may write into them: Mako gives the worktree its own copy before the step runs there, and recipe_publish fails if anything else writes through the links while it proves the recipe. Set "link": false for outputs the app or its builds write into, such as a build cache, or that a tool won't follow out of the project; app_start restart and app_check "full" show the app runs on them.`)
     else {
       const size = await sizeOf(repoRoot, entries)
       lines.push(`${step.command}: ${listed(entries)}${size ? ` (${sizeText(size)})` : ""} ${isAre(entries)} cloned into a new worktree ${when}${size ? `, ${cloneText(size)} each time` : ""}.`)

@@ -72,7 +72,7 @@ type ThreadRecipeSummary =
 
 /**
  * What starts a setup Session, in the person's words. The agent finds the
- * guide through its note and `recipe_guide`'s description, so the request
+ * guide through its note and `recipe_save`'s guide description, so the request
  * names no tool.
  */
 export const ENVIRONMENT_SETUP_PROMPT = `Set this project up so every Thread can run and check its own copy of the app at the same time as the others.`

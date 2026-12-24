@@ -627,7 +627,7 @@ export class FinWaits {
     const reading = this.engine.pollReading(apex, `agents_wait ${edges.map((edge) => edge.child).sort().join(",")}`, String(after), this.now())
     if (reading.since === undefined) return { ...answer, next: AFTER_WAIT_TIMEOUT }
     hostLog("agents", "poll answered unchanged", { conversation: apex.conversation, tool: "agents_wait", repeats: reading.repeats, since: reading.since })
-    return { ...answer, unchangedSince: reading.since, next: unchangedNext("agents_wait", reading.since, edges.filter((edge) => { const kind = this.states.stateOf(edge).kind; return kind === "working" || kind === "starting" || kind === "queued" }).map((edge) => edge.name), FINS_WAKE) }
+    return { ...answer, unchangedSince: reading.since, next: unchangedNext("wait hold", reading.since, edges.filter((edge) => { const kind = this.states.stateOf(edge).kind; return kind === "working" || kind === "starting" || kind === "queued" }).map((edge) => edge.name), FINS_WAKE) }
   }
 
   /**

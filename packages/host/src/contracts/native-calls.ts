@@ -684,7 +684,7 @@ function segmentFinding(thread: CallThread, segment: ShellSegment, line: ShellLi
     if (recipe?.kind === "ready")
       return { kind: "warn", family: "app", rule: "dev-server", message: `Call ${exactCall(n, "app_start")} instead: it starts this Thread's app from the project's recipe${recipe.processes.length ? ` (${recipe.processes.join(", ")})` : ""} on the Thread's own ports and keeps it running past your turn; ${exactCall(n, "app_logs", { process: recipe.processes[0] ?? "<process>" })} reads its output.` }
     if (recipe?.kind === "none")
-      return { kind: "warn", family: "app", rule: "dev-server-no-recipe", message: `${LEFT_SERVER} The project has no recipe yet: ${exactCall(n, "recipe_guide")} sets one up so ${exactCall(n, "app_start")} runs the app on this Thread's own ports.` }
+      return { kind: "warn", family: "app", rule: "dev-server-no-recipe", message: `${LEFT_SERVER} The project has no recipe yet: ${exactCall(n, "recipe_save", { guide: "index" })} says how to set one up so ${exactCall(n, "app_start")} runs the app on this Thread's own ports.` }
     if (segment.background) return { kind: "warn", family: "background", rule: "background-server", message: `${LEFT_SERVER} ${exactCall(n, "app_start")} runs the project's app for this Thread, with its output kept and its ports its own.` }
     return undefined
   }

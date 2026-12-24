@@ -238,7 +238,7 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
     const timedOut = await world.agents.wait(apex.caller, { timeoutMs: 10, after: Date.now() })
     assert.ok(!("refused" in timedOut) && timedOut.timedOut && timedOut.next === "Nothing new: reports wake you without it. End your turn now; don't wait again.", JSON.stringify(timedOut))
     const waitedAgain = await world.agents.wait(apex.caller, { timeoutMs: 10, after: "cursor" in timedOut ? timedOut.cursor : 0 })
-    assert.ok(!("refused" in waitedAgain) && waitedAgain.unchangedSince !== undefined && (waitedAgain.next ?? "").startsWith("Nothing changed since your last agents_wait"), JSON.stringify(waitedAgain))
+    assert.ok(!("refused" in waitedAgain) && waitedAgain.unchangedSince !== undefined && (waitedAgain.next ?? "").startsWith("Nothing changed since your last wait hold"), JSON.stringify(waitedAgain))
     // agents_wait merged into wait: action hold is the same wait, its Fins named in on, and answers the same way.
     const held = await world.agents.turnWait(apex.caller, { action: "hold", on: [{ fin: "slow" }], seconds: 0.01, after: Date.now() })
     assert.ok("outcome" in held && held.outcome === "held" && held.timedOut && Array.isArray(held.reports), JSON.stringify(held))
