@@ -39,15 +39,20 @@ async function startedHostRecord(folder: string): Promise<{ generation: number; 
     const { generation, runtime } = JSON.parse(readFileSync(record, "utf8"))
     return { generation, ...(runtime && { runtime }) }
   } finally {
-    // Its process group: the host and anything it began.
-    try {
-      process.kill(-host.pid!, "SIGKILL")
-    } catch (error) {
-      // Nothing of it left to stop: it had ended, with all it began.
-      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error
-    }
+    stopGroup(host.pid!)
   }
 }
+
+/** Stops a process group: a host and anything it began. */
+function stopGroup(pid: number): void {
+  try {
+    process.kill(-pid, "SIGKILL")
+  } catch (error) {
+    // Nothing of it left to stop: it had ended, with all it began.
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error
+  }
+}
+
 /** A host's start on `dataRoot`, as one started as `machineRuntime` (none: a host no machine agent started). */
 const take = (dataRoot: string, machineRuntime?: string) => takeHostStart({ environment: { dataRoot }, machineRuntime })
 try {
