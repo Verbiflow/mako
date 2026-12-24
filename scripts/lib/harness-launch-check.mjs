@@ -8,18 +8,20 @@
  *   harness's script (Claude Code's `cli.js`, the Cursor SDK's child);
  * - every launch of a harness by name from anything at all (a shell, `xargs`, Python, Perl, `find -exec`, `script`), through
  *   the folder of shims every child of a guarded process finds first on its PATH (`sealed`): each shim, named as a
- *   harness, checks the launch it's given and then runs the next of that name on the PATH.
+ *   harness, checks the launch it's given and then runs the next of that name on the PATH. A shell's startup files
+ *   can put other folders first, so zsh and bash are given startup files of the guard's own that run the person's and
+ *   then put the shims first again, and functions by each harness's name that run its shim whatever the PATH says.
  *
  * A launch neither sees, a path to a harness's binary started by something other than Node, isn't held here; a harness
  * Node runs as a script is held as it starts (`checkThisProcess`), and a host anywhere below is sealed.
  */
 import { createHash } from "node:crypto"
-import { accessSync, chmodSync, closeSync, constants, existsSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { accessSync, chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, join, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
-import { harnessModelEndpoints, harnessRunsAs } from "./harness-declarations.mjs"
+import { harnessList, harnessModelEndpoint } from "./harness-declarations.mjs"
 import { assertRealModels } from "./real-models.mjs"
 
 /** What seals a host: `packages/host/src/harnesses/sealed-launch.ts` reads the same name. */
@@ -29,7 +31,7 @@ const onWindows = process.platform === "win32"
 const GUARD = pathToFileURL(join(import.meta.dirname, "harness-launch-guard.mjs")).href
 const SHIM = join(import.meta.dirname, "harness-shim.mjs")
 /** Raised when the shims change, so no process runs an older folder's. */
-const SHIM_VERSION = "3"
+const SHIM_VERSION = "5"
 const SHIMS_PREFIX = "mako-harness-shims-"
 
 /** `path` as one file or folder however it's named: a link resolved, and the case folded where the file system ignores it. */
@@ -40,6 +42,11 @@ function sameFolder(path) {
 }
 /** Whether `folder` is a folder of shims, this checkout's or another's. */
 const isShims = (folder) => basename(folder).startsWith(SHIMS_PREFIX)
+/** Whether `path` is a shim: in a folder of shims, or a link to a file in one. */
+function isShim(path) {
+  if (isShims(dirname(path))) return true
+  try { return isShims(dirname(realpathSync(path))) } catch { return false }
+}
 /** The shims' folders on a PATH: each is in the temporary folder of the guarded process that made it. */
 const shimFoldersOn = (path) => (path ?? "").split(delimiter).filter(isShims)
 /**
@@ -49,19 +56,17 @@ const shimFoldersOn = (path) => (path ?? "").split(delimiter).filter(isShims)
 const temporaryFolders = () => [...new Set([tmpdir(), ...shimFoldersOn(process.env[pathKey(process.env)]).map(dirname)].map((folder) => sameFolder(folder) + sep))]
 
 /** The name a command goes by: `claude.exe`, `/bin/bash`, `opencode.cmd` as `claude`, `bash`, `opencode`. */
-const nameOf = (command) => basename(command).replace(/\.(exe|cmd|bat|ps1|com)$/i, "").toLowerCase()
-
-let harnessNames
-/** Each harness by the names its command goes by. */
-function byName() {
-  harnessNames ??= new Map([...harnessRunsAs()].flatMap(([harness, runsAs]) => runsAs.executables.map((name) => [name.toLowerCase(), harness])))
-  return harnessNames
-}
+const nameOf = (command) => harnessList().commandName(command)
+/** The harness whose command goes by `name`, or undefined. */
+const named = (name) => harnessList().harnessNamed(name)
+/** The harness a file is: by its real file's name, install or script, else its own name (`harnessOfFile`). */
+const ofFile = (path) => harnessList().harnessOfFile(path)
+/** Every name a harness's command goes by. */
+const harnessNames = () => harnessList().HARNESSES.flatMap(({ runsAs }) => runsAs.executables)
 
 /** The harness a script is when Node runs it, by its path, or undefined. */
 function scriptOf(path) {
-  for (const [harness, runsAs] of harnessRunsAs()) if (runsAs.scripts?.test(path)) return harness
-  return undefined
+  return harnessList().HARNESSES.find(({ runsAs }) => runsAs.scripts?.test(path))?.provider
 }
 
 /** The variable a launch's PATH is under (`Path` on Windows, often). */
@@ -96,7 +101,7 @@ function shebang(path) {
 }
 
 /** Whether `path` is a script a test wrote into the temporary folder: a batch file, or one with a `#!` line. */
-const temporaryScript = (path) => Boolean(path) && temporaryFolders().some((folder) => sameFolder(path).startsWith(folder)) && (/\.(cmd|bat|ps1)$/i.test(path) || shebang(path) !== undefined)
+const temporaryScript = (path) => Boolean(path) && !isShim(path) && temporaryFolders().some((folder) => sameFolder(path).startsWith(folder)) && (/\.(cmd|bat|ps1)$/i.test(path) || shebang(path) !== undefined)
 
 /**
  * What a script a test wrote into the temporary folder stands for: nothing (`null`), a stand-in that sends nothing; or
@@ -108,8 +113,8 @@ function standIn(path) {
   let source = ""
   try { source = readFileSync(path, "utf8") } catch { return null }
   const paths = source.match(/(?:[A-Za-z]:)?[\w.~@+-]*(?:[\\/][\w.~@+-]*)+/g) ?? []
-  const runs = paths.find((each) => byName().has(nameOf(each)) && isFile(each) && !temporaryScript(each))
-  return runs ? byName().get(nameOf(runs)) : null
+  const runs = paths.find((each) => isFile(each) && !temporaryScript(each) && ofFile(each))
+  return runs ? ofFile(runs) : null
 }
 
 /** Whether `path` is a file there. */
@@ -136,7 +141,7 @@ function nodeHarness(args, cwd) {
     if (script) return script
   }
   if (args.some((arg) => /^(-e|--eval|-p|--print)$/.test(arg)))
-    for (const arg of args) if (/[\\/]/.test(arg) && byName().has(nameOf(arg))) return byName().get(nameOf(arg))
+    for (const arg of args) if (/[\\/]/.test(arg) && named(nameOf(arg))) return named(nameOf(arg))
   return undefined
 }
 
@@ -150,10 +155,10 @@ function hold(harness, command, args, env, cwd) {
   // Each word on one line and short: inline code (Mako's ConPTY bridge) is many lines.
   const word = (each) => { const flat = each.replace(/\s+/g, " ").trim(); return flat.length > 40 ? `${flat.slice(0, 40)}…` : flat }
   const shown = `${harness} (${[basename(command), ...args.slice(0, 2)].map(word).join(" ")}${args.length > 2 ? " …" : ""})`
-  const { inUsersHome, launchHome } = homes()
-  const home = inUsersHome(env)
-  if (home) refuse(`starting ${shown} in the person's own home (its ${home}), where a model on this computer may be a proxy to their account`, "prompts on their own sign-ins and settings")
-  const endpoint = harnessModelEndpoints().get(harness)
+  const { onUsersFolders, launchHome } = homes()
+  const own = onUsersFolders(harness, env)
+  if (own) refuse(`starting ${shown} ${own.replace("the user's", "the person's")}, where a model on this computer may be a proxy to their account`, "prompts on their own sign-ins and settings")
+  const endpoint = harnessModelEndpoint(harness)
   const place = endpoint ? endpoint.read({ env, cwd, home: launchHome(env), args }) : { at: `${harness}'s own default`, here: false }
   if (!place.here) refuse(`starting ${shown} with no stand-in for its model (pointNowhere or pointAt in scripts/scripted-harness-env.ts sets one)`, `prompts to ${place.at}, which isn't on this computer`)
 }
@@ -172,15 +177,16 @@ function refuse(what, sends) {
 export function check(command, args, env, cwd) {
   if (!command) return
   const name = nameOf(command)
-  const named = byName().get(name)
+  const byName = named(name)
   // Only a harness's name, Node, or a path is worth reading the disk for.
-  if (!named && name !== "node" && name !== "electron" && !/[\\/]/.test(command)) return
+  if (!byName && name !== "node" && name !== "electron" && !/[\\/]/.test(command)) return
   const path = located(command, env, cwd)
   // A shim checks the launch it's found for, with what the launch is given.
-  if (path && isShims(dirname(path))) return
+  if (path && isShim(path)) return
   const script = standIn(path)
   if (script === null) return
-  const harness = script ?? named ?? (path ? scriptOf(sameFolder(path)) : undefined) ?? (runsOnNode(path ?? command) ? nodeHarness(args, cwd) : undefined)
+  // By the file it runs: a version's file (`claude/versions/2.1.354`), or a link of any name to a harness's.
+  const harness = script ?? (path ? ofFile(path) : undefined) ?? byName ?? (runsOnNode(path ?? command) ? nodeHarness(args, cwd) : undefined)
   if (harness) hold(harness, command, args, env, cwd)
 }
 
@@ -219,28 +225,113 @@ function shimText(name) {
   ].join("\n")
 }
 
+/** zsh's startup files, in the order it reads them; `.zshenv` on every start, the others for a login or interactive one. */
+const ZSH_FILES = [".zshenv", ".zprofile", ".zshrc", ".zlogin"]
+
+/**
+ * What a zsh startup file of the guard's own runs (`sealed` gives zsh this folder as `ZDOTDIR`): the person's own file
+ * of that name, from the folder they keep them in, then the shims first on the PATH again, an alias by a harness's name
+ * gone and a function by each name that runs its shim, which a line that puts another folder first (`PATH=dir:$PATH
+ * claude`) still finds before the PATH. The next file zsh reads is again the guard's.
+ */
+function zshText(file, folder, names) {
+  return [
+    `# Mako's launch guard (scripts/lib/harness-launch-guard.mjs): the person's own ${file}, then the shims first again.`,
+    `typeset -g _mako_shims=${quoted(folder)}`,
+    // The folder the person's own files are in: theirs before the guard's, or their home; their .zshenv may move it.
+    `[[ -n \${_mako_zdotdir+set} ]] || typeset -g _mako_zdotdir="\${MAKO_SHELL_ZDOTDIR:-$HOME}"`,
+    // zsh names its history after the folder it read .zshrc from; the person's goes on being theirs.
+    ...(file === ".zshrc" ? [`[[ $HISTFILE == $_mako_shims/* ]] && HISTFILE="$_mako_zdotdir/\${HISTFILE:t}"`] : []),
+    `ZDOTDIR="$_mako_zdotdir"`,
+    `[[ -r "$ZDOTDIR/${file}" ]] && source "$ZDOTDIR/${file}"`,
+    `_mako_zdotdir="$ZDOTDIR"`,
+    `ZDOTDIR="$_mako_shims/zsh"`,
+    `path=("$_mako_shims" \${path:#$_mako_shims})`,
+    `for _mako_name in ${names.join(" ")}; do`,
+    `  unalias "$_mako_name" 2>/dev/null`,
+    `  eval "$_mako_name() { \\"$_mako_shims/$_mako_name\\" \\"\\$@\\"; }"`,
+    `done`,
+    `unset _mako_name`,
+    "",
+  ].join("\n")
+}
+
+/**
+ * What bash runs before a script or a `-c` line (`sealed` gives it as `BASH_ENV`), after a login's profile: the
+ * person's own `BASH_ENV`, then the shims first on the PATH again. A function by each harness's name, which bash
+ * takes from the environment (`bashFunctions`), runs its shim in every bash and macOS's `sh` whatever the PATH says.
+ */
+function bashText(folder) {
+  return [
+    "# Mako's launch guard (scripts/lib/harness-launch-guard.mjs): the person's own BASH_ENV, then the shims first again.",
+    `[ -n "\${MAKO_SHELL_BASH_ENV:-}" ] && [ -r "$MAKO_SHELL_BASH_ENV" ] && . "$MAKO_SHELL_BASH_ENV"`,
+    `_mako_shims=${quoted(folder)}`,
+    `_mako_path=":$PATH:"`,
+    // The folder from a variable, so the slashes in it aren't read as the substitution's.
+    `_mako_path="\${_mako_path//:"$_mako_shims":/:}"`,
+    `_mako_path="\${_mako_path#:}"`,
+    `_mako_path="\${_mako_path%:}"`,
+    `PATH="$_mako_shims\${_mako_path:+:$_mako_path}"`,
+    "unset _mako_path _mako_shims",
+    "",
+  ].join("\n")
+}
+
+/** The functions bash takes from the environment, one by each harness's name, each running its shim. */
+const bashFunctions = (folder) => Object.fromEntries(harnessNames().map((name) => [`BASH_FUNC_${name}%%`, `() {  ${quoted(join(folder, name))} "$@"\n}`]))
+
+/**
+ * Whether a folder of shims found in the temporary folder can be trusted: this user's, and nobody else's to write in.
+ * On a computer whose temporary folder is shared, another user could make one first under the name it's looked for.
+ */
+function ours(folder) {
+  if (onWindows) return true
+  try {
+    const { uid, mode } = statSync(folder)
+    return uid === process.getuid() && (mode & 0o022) === 0
+  } catch {
+    return false
+  }
+}
+
 let shims
 /**
- * The folder of shims, one per harness's name, made once for this Node and this checkout's guard and kept in the
- * temporary folder for every process after: made beside it and renamed into place, so a process never finds it half made.
- * A child given a temporary folder of its own (a sandbox's `TMPDIR`) uses the one its PATH already has.
+ * The folder of shims, one per harness's name, and the shell startup files that put them first again (`zsh/`,
+ * `bash-env`), made once for this Node and this checkout's guard and kept in the temporary folder for every process
+ * after: made beside it and renamed into place, so a process never finds it half made. A child given a temporary
+ * folder of its own (a sandbox's `TMPDIR`) uses the one its PATH already has. One that isn't this user's alone is
+ * never used: a folder of its own is made under a name nobody could guess.
  */
 function shimFolder() {
   if (shims) return shims
-  const names = [...byName().keys()].sort()
+  const names = harnessNames().sort()
   const id = createHash("sha256").update([SHIM_VERSION, SHIM, process.execPath, ...names].join("\0")).digest("hex").slice(0, 16)
-  const inherited = shimFoldersOn(process.env[pathKey(process.env)]).find((folder) => basename(folder) === `${SHIMS_PREFIX}${id}` && existsSync(join(folder, ".ready")))
-  const folder = inherited ?? join(tmpdir(), `${SHIMS_PREFIX}${id}`)
-  if (!existsSync(join(folder, ".ready"))) {
-    const making = mkdtempSync(`${folder}-`)
+  const ready = (folder) => existsSync(join(folder, ".ready")) && ours(folder)
+  const inherited = shimFoldersOn(process.env[pathKey(process.env)]).find((folder) => basename(folder).startsWith(`${SHIMS_PREFIX}${id}`) && ready(folder))
+  const named = join(tmpdir(), `${SHIMS_PREFIX}${id}`)
+  let folder = inherited ?? named
+  if (!ready(folder)) {
+    const making = mkdtempSync(`${named}-`)
     for (const name of names) {
       const file = join(making, onWindows ? `${name}.cmd` : name)
       writeFileSync(file, shimText(name))
       chmodSync(file, 0o755)
     }
+    // A private folder when the name is taken by one that can't be used; it keeps the name it was made with.
+    const own = existsSync(named)
+    const final = own ? making : named
+    if (!onWindows) {
+      mkdirSync(join(making, "zsh"))
+      for (const file of ZSH_FILES) writeFileSync(join(making, "zsh", file), zshText(file, final, names))
+      writeFileSync(join(making, "bash-env"), bashText(final))
+    }
     writeFileSync(join(making, ".ready"), "")
-    try { renameSync(making, folder) } catch { rmSync(making, { recursive: true, force: true }) }
-    if (!existsSync(join(folder, ".ready"))) throw new Error(`The launch guard couldn't make its shims in ${folder}`)
+    if (own) folder = making
+    else {
+      try { renameSync(making, named) } catch { rmSync(making, { recursive: true, force: true }) }
+      folder = named
+    }
+    if (!ready(folder)) throw new Error(`The launch guard couldn't make its shims in ${folder}`)
   }
   shims = { folder }
   return shims
@@ -262,8 +353,10 @@ export function shimLaunch(name, args, env = process.env, cwd = process.cwd()) {
       } catch {
         continue
       }
+      // A link to a shim, wherever it is, would run this shim again.
+      if (isShim(path)) continue
       const script = standIn(path)
-      if (script !== null) hold(script ?? byName().get(name.toLowerCase()) ?? name, path, args, env, cwd)
+      if (script !== null) hold(script ?? ofFile(path) ?? named(name.toLowerCase()) ?? name, path, args, env, cwd)
       return path
     }
   }
@@ -278,7 +371,9 @@ function withGuard(options = "") {
 
 /**
  * A child's environment, sealed: `MAKO_SEALED=1`, this guard in its `NODE_OPTIONS` for any Node it starts, and the
- * shims first on its PATH for anything else. An environment with no PATH (Node then searches the system's) is left so.
+ * shims first on its PATH for anything else, with zsh and bash given the guard's startup files and functions, which
+ * put the shims first again after the person's own startup files run. An environment with no PATH (Node then searches
+ * the system's) is left so.
  */
 export function sealed(env) {
   const next = { ...env, [SEALED_VARIABLE]: "1", NODE_OPTIONS: withGuard(env.NODE_OPTIONS) }
@@ -287,7 +382,14 @@ export function sealed(env) {
   const { folder } = shimFolder()
   // One folder of shims, first: a parent's (or another checkout's) is taken out, so no shim runs another.
   next[key] = [folder, ...env[key].split(delimiter).filter((each) => each && !isShims(each))].join(delimiter)
-  return next
+  if (onWindows) return next
+  const zsh = join(folder, "zsh")
+  const bash = join(folder, "bash-env")
+  // The person's own, read by the guard's: kept from the first sealing, not taken from a parent's guard.
+  if (env.ZDOTDIR !== undefined && !isShims(dirname(env.ZDOTDIR))) next.MAKO_SHELL_ZDOTDIR = env.ZDOTDIR
+  if (env.BASH_ENV !== undefined && !isShims(dirname(env.BASH_ENV))) next.MAKO_SHELL_BASH_ENV = env.BASH_ENV
+  for (const name of Object.keys(next)) if (name.startsWith("BASH_FUNC_") && name.endsWith("%%") && harnessNames().includes(name.slice(10, -2))) delete next[name]
+  return { ...next, ZDOTDIR: zsh, BASH_ENV: bash, ...bashFunctions(folder) }
 }
 
 /** The shims' folder, for a test. */

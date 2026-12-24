@@ -1,8 +1,8 @@
 /**
- * What each harness declares to the host, for a script: what it runs as (`HARNESS_RUNS_AS`: its command's names, the
- * script it is on Node, its folders, its account variables) and where it reads its model (`HARNESS_MODEL_ENDPOINTS`),
- * the one way the host reads it. Loaded from the host's build when first asked: what it runs as is data alone, read on a
- * script's first launch; the readers load only once a launch is a harness's.
+ * What each harness declares to the host, for a script: the one list of harnesses (`HARNESSES`, from the host's
+ * `harnesses/harness-list.ts`: what each runs as, and how a launch's command or file is known as one) and where each
+ * reads its model (`modelEndpointOf`), the one way the host reads it. Loaded from the host's build when first asked:
+ * the list is data alone, read on a script's first launch; the readers load only once a launch is a harness's.
  */
 import { createRequire } from "node:module"
 
@@ -17,16 +17,19 @@ function load(name) {
   }
 }
 
-let runsAs
-/** What each harness runs as, by harness. */
-export function harnessRunsAs() {
-  runsAs ??= load("runs-as").HARNESS_RUNS_AS
-  return runsAs
+let list
+/** The host's list of harnesses and how it knows a launch as one: `HARNESSES`, `HARNESS_RUNS_AS`, `commandName`, `harnessNamed`, `harnessOfFile`. */
+export function harnessList() {
+  list ??= load("harness-list")
+  return list
 }
 
+/** What each harness runs as, by harness. */
+export const harnessRunsAs = () => harnessList().HARNESS_RUNS_AS
+
 let endpoints
-/** Where each harness reads its model, by harness. */
-export function harnessModelEndpoints() {
-  endpoints ??= load("model-endpoints").HARNESS_MODEL_ENDPOINTS
-  return endpoints
+/** Where `harness` reads its model, or undefined. */
+export function harnessModelEndpoint(harness) {
+  endpoints ??= load("model-endpoints")
+  return endpoints.modelEndpointOf(harness)
 }
