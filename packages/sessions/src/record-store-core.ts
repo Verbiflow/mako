@@ -108,6 +108,11 @@ export interface CaptureIntent {
  */
 type CaptureStep = "written" | "synced" | "sliced" | "versioned" | "stamped" | "committed"
 
+/** One push's hold on the versions it carries (`RecordStoreCore.pushing`): its version of each unit, by unit id. */
+export interface PushPin {
+  readonly carried: Map<number, number>
+}
+
 export interface RecordStoreOptions {
   /** How this build stamps a format it raises (`storeWriter`). */
   writer?: string
@@ -191,14 +196,15 @@ export class RecordStoreCore {
   /** `RecordStoreOptions.newestOnly`. */
   protected readonly newestOnly: boolean
   /**
-   * In a newest-only store, the versions a push under way carries, by `<remote>\n<session id>` and then by unit id: set
-   * as it exports them (`exportSteps`), let go as it ends however it ends (`pushEnded`). Each is kept meanwhile, as one
-   * a remote holds is, since once taken it's what the remote holds, and the next push leaves out the chunks it names
+   * In a newest-only store, the versions each push under way carries, a pin each (`pushPin`): set as the push exports
+   * them (`exportSteps`), let go as that push ends however it ends (`pushEnded`). Each is kept meanwhile, as one a
+   * remote holds is, since once taken it's what the remote holds, and the next push leaves out the chunks it names
    * (`RecordSync.#heldBefore`). Dropped by a capture while its push waited, the remote's version was one this store no
    * longer knew, and the next push carried every chunk again: every other push of a busy Session's copy
-   * (`burst-cost.mjs`). Let go only once the remote took one, a push that failed kept its version for good.
+   * (`burst-cost.mjs`). A pin of its own each, so a push that ends never lets go of what another still carries. In
+   * memory only: a version a quit or crash left pinned goes when the store is next swept (`supersede`).
    */
-  protected readonly pushing = new Map<string, Map<number, number>>()
+  protected readonly pushing = new Set<PushPin>()
   /** Puts what was committed since the last look on the disk each `SETTLE_MS` (`settle`). */
   private readonly settler: NodeJS.Timeout
   /** This connection's changes as last put on the disk (`total_changes()`). */
@@ -448,7 +454,7 @@ export class RecordStoreCore {
 
   /** Whether any remote is known to hold the unit's version `seq` as its head there (`remoteHolds`), or a push carries it to one (`pushing`). */
   protected remoteHeld(unit: number, seq: number): boolean {
-    for (const carried of this.pushing.values()) if (carried.get(unit) === seq) return true
+    for (const pin of this.pushing) if (pin.carried.get(unit) === seq) return true
     return Boolean(this.prepared("SELECT 1 FROM remote_session_units WHERE unit = ? AND head = ? LIMIT 1").get(unit, seq))
   }
 

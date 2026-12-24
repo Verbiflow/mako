@@ -4,7 +4,7 @@ import { CHUNK_HEADER_BYTES, RECORD_ASK_HASHES, RECORD_PACK_BYTES, RECORD_PUSH_W
 import { z } from "zod"
 import { KeptRestoreSchema } from "./kept-restore.js"
 import type { StoredChunk } from "./record-chunks.js"
-import type { ExportPage, RecordStore } from "./record-store.js"
+import type { ExportPage, PushPin, RecordStore } from "./record-store.js"
 import { UploadBudget, type UploadReservation } from "./upload-budget.js"
 import { inSlices, type Steps } from "./slices.js"
 
@@ -264,9 +264,10 @@ export class RecordSync {
       // Held whole at an earlier count: only the units changed since can have anything to send, and only they are read.
       const units = state?.wholeAt === undefined ? undefined : this.#store.changedUnits(harness, nativeId, state.wholeAt)
       const key = sessionKey(harness, nativeId)
+      const pin = this.#store.pushPin()
       let report: SyncReport
       try {
-        report = await this.#push(harness, nativeId, true, units)
+        report = await this.#push(harness, nativeId, pin, true, units)
         this.#memory.unanswered.delete(key)
       } catch (error) {
         if (error instanceof RecordSyncConflictError || (error instanceof Error && refusedBy(error))) this.#memory.unanswered.delete(key)
@@ -274,7 +275,8 @@ export class RecordSync {
         throw error
       } finally {
         // What the push carried is kept for it no longer: what the remote didn't take, and a capture superseded, goes.
-        await this.#store.pushEnded(this.#remote.id, harness, nativeId)
+        // Its own outcome stands: a version left goes at the store's next sweep (`RecordStore.supersede`).
+        await this.#store.pushEnded(pin).catch((error: unknown) => this.#log?.("warn", "what a push carried couldn't be let go", { harness, nativeId, error: error instanceof Error ? error.message : String(error) }))
       }
       // As of what it read as it began: what changed meanwhile counts past it, and the next push reads the session again.
       if (state) await this.#store.noteRemoteWhole(this.#remote.id, harness, nativeId, state.changes)
@@ -294,8 +296,9 @@ export class RecordSync {
 
   /**
    * `units`: the only units with anything to send (`RecordStore.changedUnits`); every unit of the session without it.
+   * `pin`: the push's own (`RecordStore.pushPin`), which keeps what its batches carry while it lasts.
    */
-  async #push(harness: string, nativeId: string, retry: boolean, units?: readonly number[]): Promise<SyncReport> {
+  async #push(harness: string, nativeId: string, pin: PushPin, retry: boolean, units?: readonly number[]): Promise<SyncReport> {
     const started = performance.now()
     const report: SyncReport = { versions: 0, held: 0, chunks: 0, bytes: 0, requests: 0, ms: 0 }
     // Units held back by a chunk the remote refused: their versions from that chunk's on wait, the rest go.
@@ -306,7 +309,7 @@ export class RecordSync {
     let cursor: number | undefined
     for (;;) {
       // A batch at a time, so a long session is never held whole: the remote's mirror moves with each part pushed.
-      const batch: ExportPage = { limit: PUSH_VERSIONS, ...units && { units } }
+      const batch: ExportPage = { limit: PUSH_VERSIONS, pin, ...units && { units } }
       if (cursor !== undefined) batch.cursor = cursor
       const page = await inSlices(this.#store.exportSteps(this.#remote.id, harness, nativeId, batch))
       if (!page?.bundle.units.length) break
@@ -324,7 +327,7 @@ export class RecordSync {
             // The remote holds less than was believed (it was reset): its own holdings say what, and the head goes whole.
             this.#memory.headsTaken.delete(lean.session)
             await this.#store.remoteHolds(this.#remote.id, harness, nativeId, { holdings: await this.#holdings(harness, nativeId, report) })
-            const again = await this.#push(harness, nativeId, false)
+            const again = await this.#push(harness, nativeId, pin, false)
             return sumReports(report, again, started)
           }
           const sides = await this.#sides(harness, nativeId, answer.key, answer.seq)

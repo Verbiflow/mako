@@ -26,7 +26,7 @@ export { decodeRow, encodeRow, taggedRow } from "./record-rows.js"
 // What `@mako/sessions/record-store` has always published, from the modules that now keep it.
 export { recordStoreStanding } from "./record-format.js"
 export { recordedPaths, recordWritersAt } from "./record-lookup.js"
-export type { CaptureReport, RecordStoreOptions } from "./record-store-core.js"
+export type { CaptureReport, PushPin, RecordStoreOptions } from "./record-store-core.js"
 export type { CapturedBytes, CaptureHeads, ExportPage, HeldContent, PushState } from "./record-store-crossing.js"
 export type { CaptureInput, RewrittenFile } from "./record-store-capture.js"
 

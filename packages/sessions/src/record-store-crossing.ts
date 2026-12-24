@@ -9,7 +9,7 @@ import { mergeWriters, SessionWritersSchema } from "./record-writers.js"
 import { beginWriting } from "./providers/sqlite-busy.js"
 import { atOnce, type Steps } from "./slices.js"
 import { Blob, type SessionLayout, SessionLayoutSchema, SessionRowSchema, VersionKindSchema, WRITERS } from "./record-units.js"
-import { type CaptureIntent, type CaptureReport, ChunkPlaceSchema, RecordStoreCore, STORE_WRITE_WAIT_MS } from "./record-store-core.js"
+import { type CaptureIntent, type CaptureReport, ChunkPlaceSchema, type PushPin, RecordStoreCore, STORE_WRITE_WAIT_MS } from "./record-store-core.js"
 
 /**
  * The record store's side of crossing between stores (`record-sync.ts` drives it): what it exports of a session and
@@ -41,9 +41,9 @@ export type CaptureHeads = { heads: Map<string, number>; through: number }
 
 /**
  * One batch of `RecordStore.exportFor`. `units`: the only units to look at, in unit order (`changedUnits`); every unit
- * of the session without it.
+ * of the session without it. `pin`: the push it's for (`RecordStore.pushPin`), which keeps what it carries.
  */
-export type ExportPage = { limit?: number; cursor?: number; units?: readonly number[] }
+export type ExportPage = { limit?: number; cursor?: number; units?: readonly number[]; pin?: PushPin }
 
 /** A unit as an export reads it, with what a remote is known to hold of it. */
 export const ExportUnitSchema = z.object({ id: z.number(), key: z.string(), role: z.enum(["file", "row", "schema", "lines"]), head: z.number(), seen_path: z.string().nullable(), places: z.string().nullable(), held: z.number().nullable() })
@@ -140,6 +140,7 @@ const EMPTY_VERSION: Omit<z.infer<typeof ExportVersionSchema>, "at"> = { seq: 0,
 /** Units a remote numbers apart from this store (`rebased`, `setAside`): what it's known to hold, in this store's numbers, and the shift. */
 const ShiftedUnitSchema = z.lazy(() => z.object({ key: z.string(), head: z.number(), shift: z.number() }))
 const RemoteHeadSchema = z.lazy(() => z.object({ head: z.number() }).optional())
+const UnitHeadSchema = z.lazy(() => z.object({ head: z.number() }).optional())
 
 /** The units a newest-only store's export numbered past a gap, by `<remote>\n<session>\n<unit key>`: the remote's number for the first version it sent, and the shift from this store's numbers. */
 type Renumbered = { from: number; shift: number }
@@ -240,9 +241,8 @@ export class RecordStoreCrossing extends RecordStoreCore {
     }
     const more = rows.length > limit ? rows.pop() : undefined
     const bundled: RecordUnit[] = []
-    const pushed = `${remote}\n${found.id}`
-    const carried = this.pushing.get(pushed) ?? new Map<number, number>()
-    if (this.newestOnly) this.pushing.set(pushed, carried)
+    const pin = this.newestOnly ? page.pin : undefined
+    if (pin) this.pushing.add(pin)
     let current: { id: number; unit: RecordUnit; shift: number } | undefined
     for (const row of rows) {
       if (current?.id !== row.id) {
@@ -259,7 +259,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
       // Numbered as the remote numbers the unit: shifted past a line of it this store lost (`rebased`), or past
       // versions a newest-only store dropped.
       current.unit.versions.push(exportedVersion({ ...row, seq: row.seq + current.shift }))
-      if (this.newestOnly) carried.set(row.id, row.seq)
+      pin?.carried.set(row.id, row.seq)
     }
     if (!more) return { bundle: { ...this.sessionHead(found.id, harness, nativeId, found.layout), units: bundled }, cursor: null }
     // A unit taken whole moves the cursor past it; one cut short is the next batch's first, taken up past what the
@@ -547,21 +547,24 @@ export class RecordStoreCrossing extends RecordStoreCore {
     return { bytes, through: rows.at(-1)?.id ?? null }
   }
 
+  /** A pin for one push (`pushing`): what its batches carry is kept until it ends (`pushEnded`). */
+  pushPin(): PushPin {
+    return { carried: new Map() }
+  }
+
   /**
-   * A push of the session to `remote` ended, however it went (`RecordSync.push`): the versions it carried are kept no
-   * longer for it (`pushing`), and each the remote didn't take, which a capture since superseded, goes as a superseded
-   * version does (`dropVersion`). Kept while it's the unit's head, or a remote holds it, or another push carries it.
+   * The push `pin` was for ended, however it went (`RecordSync.push`): the versions it carried are kept no longer for
+   * it, and each the remote didn't take, which a capture since superseded, goes as a superseded version does
+   * (`dropVersion`). Kept while it's the unit's head, or a remote holds it, or another push carries it. Most pushes
+   * end with nothing to drop, the remote holding what they carried, and take no turn of the store. A store closed
+   * meanwhile, or one this build only reads, drops nothing: its next sweep does (`supersede`).
    */
-  pushEnded(remote: string, harness: string, nativeId: string): Promise<void> {
-    const session = this.sessionId(harness, nativeId, false)
-    const pushed = `${remote}\n${session}`
-    const carried = this.pushing.get(pushed)
-    this.pushing.delete(pushed)
-    if (!carried?.size) return Promise.resolve()
-    this.writable()
+  pushEnded(pin: PushPin): Promise<void> {
+    if (!this.pushing.delete(pin) || this.closed || this.access === "read") return Promise.resolve()
+    const superseded = () => [...pin.carried].filter(([unit, seq]) => !this.remoteHeld(unit, seq) && (UnitHeadSchema.parse(this.prepared("SELECT head FROM units WHERE id = ?").get(unit))?.head ?? seq) > seq)
+    if (!superseded().length) return Promise.resolve()
     return this.serially(() => this.written(() => {
-      for (const [unit, seq] of carried) {
-        if (this.remoteHeld(unit, seq)) continue
+      for (const [unit, seq] of superseded()) {
         const whole = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND seq > ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(unit, seq))
         if (whole) this.dropVersion(unit, seq, whole.chunks)
       }
