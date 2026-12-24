@@ -173,7 +173,7 @@ macOS, where the folder's watch hears none until the file closes, inotify on Lin
 Windows. Nothing looks at the files between writes. Its row, capture and push keep the pace, as for a Session nobody reads.
 The watch stays on the file that's there: a file replaced, gone or back is watched again when its watch or the root's
 hears it, at the 15 s active look, and once after the watch is made, as macOS registers it only when the event loop next
-waits and a file replaced before that left the watch on one nobody writes. A run watches only the files its entries are
+waits: a file replaced before that left the watch on one nobody writes, and a write before that went unheard. A run watches only the files its entries are
 written to (`entryPaths`): Codex's state database, where every Codex thread's name is kept, changes about ten times a
 turn, and each change told every watched Codex run to read its tail. `packages/sessions/test/held-writes.mjs` feeds the
 catalog the sequences a Windows watch and a macOS watch report, `packages/sessions/test/write-watches.mjs` drives the

@@ -1909,8 +1909,9 @@ export class SessionCatalog {
   /**
    * Watches `file` (again): when first watched, after it was replaced or went, and when it appears. The watch is of the
    * file there when the event loop next waits (macOS's kqueue registers it then), so the file is looked at once more
-   * after that wait: one put in its place before it would leave the watch on a file nobody writes, silent for the run.
-   * Two turns of the loop, as a turn begun after this one's wait would come before the next.
+   * after that wait: one put in its place before it would leave the watch on a file nobody writes, silent for the run,
+   * and a write to it before then went unheard. Two turns of the loop, as a turn begun after this one's wait would come
+   * before the next.
    */
   private rewatchFile(file: string): void {
     const held = this.writeFiles.get(file)
@@ -1929,8 +1930,12 @@ export class SessionCatalog {
         if (held.watcher === watcher) this.rewatchFile(file)
       })
       held.watcher = watcher
+      const watched = held.file
       const check = () => {
-        if (this.writeFiles.get(file) === held && held.watcher === watcher) this.checkWatched(file)
+        if (this.writeFiles.get(file) !== held || held.watcher !== watcher) return
+        const now = fileIdentity(file)
+        if (now?.id !== watched.id) this.rewatchFile(file)
+        if (now?.id !== watched.id || now.bytes !== watched.bytes) this.fileWritten(file)
       }
       setImmediate(() => setImmediate(check))
     } catch {

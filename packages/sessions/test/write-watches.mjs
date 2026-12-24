@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, readdirSync, renameSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, readdirSync, renameSync, writeFileSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
@@ -95,6 +95,14 @@ try {
   await delay(100)
   measured.push(`a write to a file replaced as its watch was made: told in ${await toldOf(early, () => appendFile(rollout(replaced), message("Written to the new file.")), "a write to a file replaced as it was watched")} ms`)
   early.stop()
+
+  // And a write made then, to the file the watch is of, which macOS's watch doesn't hear either.
+  const appended = watchRun(replaced)
+  const appendedAt = Date.now()
+  appendFileSync(rollout(replaced), message("Written as it was watched."))
+  await until(() => appended.told.length > 0, "a write made as the file's watch was made")
+  measured.push(`a write made as its file's watch was made: told in ${appended.told[0] - appendedAt} ms`)
+  appended.stop()
 
   // The state database every Codex session shares holds their names, none of their entries: a write there tells no run.
   const named = watchRun(shared)
