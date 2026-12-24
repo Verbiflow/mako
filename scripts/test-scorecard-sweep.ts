@@ -209,6 +209,19 @@ const quoted = at(407, 4007, "python.exe", `python.exe "${deviceHome}"`)
 const bare = at(408, 4008, "python.exe", `python.exe x.py ${deviceHome.toLowerCase()}`)
 const longer = at(409, 4009, "python.exe", `python.exe ${deviceHome}2\\x.py`)
 assert.deepEqual(pids(lingering([codex, shell, tunnelShell, owner, notes, taskConsole, runnerShell, quoted, bare, longer], dead)), [400, 401, 407, 408], "what names its folder or a path in it, not its runner, log or a longer name")
+// Whatever follows its folder's name in a command line, but more of a name: each of these is a process working in it.
+for (const [line, why] of [
+  [`cmd.exe /d /c "cd /d ${deviceHome}&& npm test"`, "&&"], [`pwsh.exe -Command Set-Location ${deviceHome}; codex exec`, ";"],
+  [`node.exe x.js --dirs=${deviceHome},C:\\other`, ","], [`cmd.exe /c dir ${deviceHome}>out.txt`, ">"], [`tool.exe (${deviceHome})`, ")"],
+  [`python.exe -c "import os; os.chdir(r'${deviceHome}')"`, "'"], [`python.exe x.py ${deviceHome} --flag`, "a space"], [`python.exe x.py ${deviceHome}\tx`, "a tab"],
+] as const) assert.deepEqual(pids(lingering([at(410, 4010, "x.exe", line)], dead)), [410], `its folder followed by ${why}`)
+for (const after of [".cmd", ".log", "-old", "_x", "2"]) assert.deepEqual(lingering([at(411, 4011, "x.exe", `x.exe ${deviceHome}${after}`)], dead), [], `not one followed by ${after}`)
+{
+  // On the Mac, a device's folders are marked by their whole path, and what its host started names a path in it.
+  const mac = "/tmp/mako-scorecard-x"
+  const inIt = [at(412, 4012, "codex", "codex mcp-server", `${mac}/data/bin/codex`), at(413, 4013, "node", `node cli.mjs --root ${mac} --flag`), at(414, 4014, "sh", `sh -c 'ls '${mac}'`), at(415, 4015, "sh", `sh -c "cd '${mac}'"`)]
+  assert.deepEqual(pids(lingering([...inIt, at(416, 4016, "node", `node x.js ${mac}-y/data`), at(417, 4017, "node", `node x.js ${mac}.log`)], mac)), [412, 413, 414, 415], "on the Mac, by a separator, a space or a quote")
+}
 
 // Its cleanup: stopped, and its runner given 30 s to go; a device whose runner stays is ended by its own processes and
 // its runner given 30 s more; nothing is removed unless both are certain; what outlived it keeps its folder, named and
