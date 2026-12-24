@@ -89,6 +89,32 @@ export const MachineSaveSchema = z.lazy(() => z.object({
 }).strict())
 export type MachineSave = z.infer<typeof MachineSaveSchema>
 
+/**
+ * How many times a new machine tries to restore its Thread's save before it gives up. The tries are 1, 2, 5 and 10 s
+ * apart, so a passing fault (the cloud answering 503 for a moment) has about 20 s to clear. A save that can't be
+ * restored fails the same way every time, and a machine that kept trying never spoke: its Thread's object replaced it
+ * every 2 minutes, for days (2026-12-13 to 12-17).
+ */
+export const MACHINE_RESTORE_TRIES = 5
+
+/**
+ * `PUT machineRestorePath(machine)`, on the machine's credential: the new machine couldn't restore the save, said once
+ * after `MACHINE_RESTORE_TRIES` and never connected. Its Thread's object fails the move as one whose machines never
+ * spoke: the person is told, and no new machine is made until their next message. `error`: the last try's words, for
+ * Mako's operators.
+ */
+export const MachineRestoreFailureSchema = z.lazy(() => z.object({
+  generation: z.number().int().positive(),
+  tries: z.number().int().positive(),
+  error: z.string().min(1).max(2_000),
+}).strict())
+export type MachineRestoreFailure = z.infer<typeof MachineRestoreFailureSchema>
+
+/** Where a machine says it couldn't restore its Thread's save (`MachineRestoreFailureSchema`). */
+export function machineRestorePath(machine: string): string {
+  return `/v1/machines/${encodeURIComponent(machine)}/restore`
+}
+
 /** The most a save's record takes, as JSON: a handoff of a long Thread fits. */
 export const MACHINE_SAVE_MAX_BYTES = 256 * 1024
 
