@@ -150,6 +150,7 @@
     "test:rail-scale-budget": "node scripts/bench-rail-scale.mjs --runs 3 --budget",
     "bench:rail-load": "tsx --tsconfig tsconfig.scripts.json scripts/bench-rail-load.ts",
     "test:scripted-model": "tsx scripts/test-scripted-model-pace.ts",
+    "test:real-model-guard": "tsx scripts/test-real-model-guard.ts",
     "bench:sync-latency": "npm run -s build:electron 1>&2 && tsx --tsconfig tsconfig.scripts.json scripts/bench-sync-latency.ts",
     "scorecard:sync": "npm run -s build:electron 1>&2 && tsx --tsconfig tsconfig.scripts.json scripts/scorecard-sync.ts",
     "bench:session-uploads": "tsx scripts/bench-session-uploads.ts",

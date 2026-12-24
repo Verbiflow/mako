@@ -225,8 +225,6 @@ try {
   /** Scripts the rules above match where no real harness runs, or none in the person's stores; each says why. */
   const exempt = {
     "bench-rail-scale.mjs": "times the rail's fixture page in Electron; liveStartMs is a measure's name, and no harness runs",
-    "audit-native-claude-initialization.ts": "audits each account's Claude start; its one turn keeps no session (persistSession: false)",
-    "eval-briefs.ts": "run by hand, never in CI, on this computer's Claude sign-in; its turns keep no session (persistSession: false) and read no settings (settingSources: [])",
     "lib/claude-recovery-controls.ts": "drives test-claude-sdk.ts's injected Agent SDK queries; no Claude runs",
     "linux-host/prove.mjs": "runs only inside the Linux host's container, whose home is the container's",
     "test-background-work.ts": "recorded Agent SDK messages; no Claude runs",
@@ -243,16 +241,26 @@ try {
     "test-session-memory.ts": "injected fixture drivers",
     "test-keychain-locked-turns.ts": "an injected fixture driver behind LiveConversations and a stand-in security; no harness runs",
   } satisfies Record<string, string>
+  /**
+   * Scripts that run a real harness in the person's own home on purpose, on their sign-in: each keeps no session there,
+   * and each takes the real-model opt-in first (`lib/real-models.mjs`), so nothing runs on their accounts by accident.
+   */
+  const onTheirSignIn = {
+    "audit-native-claude-initialization.ts": "audits each account's Claude start; its one turn keeps no session (persistSession: false)",
+    "eval-briefs.ts": "run by hand, never in CI, on this computer's Claude sign-in; its turns keep no session (persistSession: false) and read no settings (settingSources: [])",
+  } satisfies Record<string, string>
+  for (const name of Object.keys(onTheirSignIn))
+    assert.match(readFileSync(join(scripts, name), "utf8"), /\brequireRealModels\(/, `${name} runs on the person's sign-in, so it calls requireRealModels first`)
   const unsealed: string[] = []
   for (const name of files) {
     const text = readFileSync(join(scripts, name), "utf8")
     const why = (startsSession.test(text) && runsHost.test(text) && "starts a harness session in a host, app or SDK it runs")
       || (runsCli.test(text) && "spawns a harness CLI")
       || (startsSession.test(text) && personsMako.test(text) && "starts a session in this Mac's own Mako")
-    if (why && !isolated.test(text) && !(name in exempt)) unsealed.push(`${name}: ${why} with the person's own home`)
+    if (why && !isolated.test(text) && !(name in exempt) && !(name in onTheirSignIn)) unsealed.push(`${name}: ${why} with the person's own home`)
   }
-  assert.deepEqual(unsealed, [], `run each in a scratch home (scratch-harness-home.ts) or a host of its own (lib/proof-host.ts), or name it in this test's exemptions with why no real harness runs there:\n${unsealed.join("\n")}`)
-  for (const name of Object.keys(exempt)) assert.ok(files.includes(name), `the exemption for ${name} names a script that exists`)
+  assert.deepEqual(unsealed, [], `run each in a scratch home (scratch-harness-home.ts) or a host of its own (lib/proof-host.ts), or name it in this test's exemptions with why no real harness runs there (or, run on the person's sign-in on purpose, in onTheirSignIn, calling requireRealModels):\n${unsealed.join("\n")}`)
+  for (const name of [...Object.keys(exempt), ...Object.keys(onTheirSignIn)]) assert.ok(files.includes(name), `the exemption for ${name} names a script that exists`)
   console.log(`Scratch home: installs refuse the person's home (${refusals.length} cases) before spawning, ${proofs.length} proof scripts install only through scratchInstall, the home holds access alone${process.platform === "darwin" ? " and a keychain of its own" : ""}, 0600 in 0700 folders, gone when its run ends normally or by SIGTERM and swept after a kill, and of ${files.length} scripts every one that runs a harness gives it a scratch or sealed home (${Object.keys(exempt).length} named run none)`)
 } finally {
   await rm(root, { recursive: true, force: true })

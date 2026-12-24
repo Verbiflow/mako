@@ -596,6 +596,8 @@ export const STEPS = [
   // A moved Grok session's replayed context and summary name its new folder (relocateGrokSession).
   [1, "tsx scripts/test-grok-retarget.ts"],
   [6, "tsx scripts/test-scratch-home.ts"],
+  // Nothing reaches a real model or the person's accounts without MAKO_REAL_MODELS=1, and chains skip their real parts.
+  [2, "tsx scripts/test-real-model-guard.ts"],
   [1, "tsx scripts/test-session-usage.ts"],
   // Where each harness compacts, learned from its own reports, for the room agents_status and a lead's note say.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-context-room.ts"],
