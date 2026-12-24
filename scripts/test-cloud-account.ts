@@ -132,8 +132,11 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   const moves: Array<{ move: string; step: string; body: unknown }> = []
   /** The browsers signed in to the account, as the cloud lists them. */
   const browsers: Array<Omit<CloudBrowserSession, "method"> & { method: string | null }> = []
-  /** `tokenDelayMs`: how much later than at once an enrolment or a token request is answered, as on a slow path. */
-  const options = { tokenSeconds: 300, clockSkewSeconds: 0, refuseTokens: false, failRefreshes: 0, rotate: false, failRemovals: 0, failCheckpoints: 0, tokenDelayMs: 0 }
+  /**
+   * `tokenDelayMs`: how much later than at once an enrolment or a token request is answered, as on a slow path.
+   * `runtimePongMs`: how much later a runtime link's ping is answered, as when its path is slower than the account's.
+   */
+  const options = { tokenSeconds: 300, clockSkewSeconds: 0, refuseTokens: false, failRefreshes: 0, rotate: false, failRemovals: 0, failCheckpoints: 0, tokenDelayMs: 0, runtimePongMs: 0 }
   /** Checkpoints kept by hash, as the Thread's records keep them. */
   const checkpoints = new Map<string, number>()
   /** The account's stream: its events, numbered, and the connections following it. */
@@ -463,7 +466,11 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     void gateway.connectRuntime().then((link) => {
       ws.on("message", (data) => {
         const text = String(data)
-        if (text === PING) { pings.runtime += 1; return ws.send(PONG) }
+        if (text === PING) {
+          pings.runtime += 1
+          if (!options.runtimePongMs) return ws.send(PONG)
+          return void setTimeout(() => ws.send(PONG), options.runtimePongMs)
+        }
         const frame = decodeRuntimeFrame(text)
         if (frame.type === "enroll") enrolments.push(frame)
         if (frame.type === "going-quiet") quiets.push(frame.reason)
@@ -2020,6 +2027,7 @@ test("cancelling closes the loopback listener; a code that fails to enroll says 
   const state = await mac.until((entry) => entry.status === "signed-out", "failed")
   assert.equal(state.status === "signed-out" && state.notice?.kind, "failed")
   assert.match(state.status === "signed-out" ? (state.notice?.message ?? "") : "", /sign-in code isn't valid/)
+  assert.equal(mac.accounts.dialRoundTrip(), undefined, "a refused enrolment gave no token, so it times no dial")
 })
 
 test("a reconnect over in seconds, after a deploy or a network change, is never shown", async () => {
@@ -2162,6 +2170,87 @@ test("a token asked for before the network changed doesn't time a dial after it:
     assert.equal(mac.accounts.dialRoundTrip(), undefined, "the refresh answered after the change times nothing")
     cloud.releaseLinks()
   } finally { await mac.accounts.close() }
+})
+
+test("a viewer's dial is timed at the longer of the two links' round trips, not the account link's alone", async () => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud, { runtime: laptop, direct: false })
+  try {
+    while (cloud.enrolments.length === 0) await sleep(10)
+    // The runtime link's path is slower: a wake measures both links afresh from their answers.
+    const PONG_MS = 300
+    cloud.options.runtimePongMs = PONG_MS
+    mac.accounts.wake()
+    const began = performance.now()
+    while (cloud.pings.runtime === 0 && performance.now() - began < 5_000) await sleep(10)
+    await sleep(PONG_MS + 200)
+    const timed = mac.accounts.dialRoundTrip()
+    assert.ok(timed !== undefined && timed >= PONG_MS, `the runtime link's ${PONG_MS} ms and its variation, past the account link's loopback: ${timed}`)
+    cloud.options.runtimePongMs = 0
+  } finally { await mac.accounts.close() }
+})
+
+test("a token refused by a busy cloud times no dial: only a request given a token measures the path", async () => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud, { direct: false })
+  try {
+    while (cloud.subscribes.length === 0) await sleep(10)
+    // The links' tokens expire and every refresh is answered 503; their upgrades wouldn't be answered either.
+    cloud.held.linkUpgrades = true
+    cloud.options.failRefreshes = 1_000
+    const refreshes = () => cloud.calls.filter((call) => call === "POST /v1/devices/token").length
+    cloud.closeAll(4001)
+    while (mac.accounts.accountHeard()) await sleep(10)
+    // A wake drops the enrolment's time; the refreshes asked after it are refused.
+    mac.accounts.wake()
+    const before = refreshes()
+    const began = performance.now()
+    while (refreshes() === before && performance.now() - began < 5_000) await sleep(10)
+    await sleep(200)
+    assert.ok(refreshes() > before, "refreshed after the wake")
+    assert.equal(mac.accounts.dialRoundTrip(), undefined, "the 503s time nothing")
+    cloud.options.failRefreshes = 0
+    cloud.releaseLinks()
+  } finally { await mac.accounts.close() }
+})
+
+test("what a token's request took stands for a minute, as a link's round trip does, and one taken across a stall counts for nothing", async (t) => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud, { direct: false })
+  const realNow = performance.now.bind(performance)
+  let ahead = 0
+  t.mock.method(performance, "now", () => realNow() + ahead)
+  try {
+    while (cloud.subscribes.length === 0) await sleep(10)
+    cloud.held.linkUpgrades = true
+    cloud.dropAll()
+    while (mac.accounts.accountHeard()) await sleep(10)
+    assert.ok(mac.accounts.dialRoundTrip() !== undefined, "the enrolment's time, with no link open")
+    ahead = 61_000
+    const old = mac.accounts.dialRoundTrip()
+    ahead = 0
+    assert.equal(old, undefined, "a minute on, it no longer stands for the path")
+    // The links come back; then their tokens expire, and the refresh is answered while the clock moves on 10 s (a
+    // stalled process, a sleep): it measured the pause, not the path.
+    cloud.releaseLinks()
+    const back = performance.now()
+    while (!mac.accounts.accountHeard() && performance.now() - back < 10_000) await sleep(10)
+    assert.ok(mac.accounts.accountHeard(), "the links came back")
+    cloud.held.linkUpgrades = true
+    cloud.options.tokenDelayMs = 300
+    const refreshes = () => cloud.calls.filter((call) => call === "POST /v1/devices/token").length
+    const before = refreshes()
+    cloud.closeAll(4001)
+    while (refreshes() === before) await sleep(10)
+    ahead = 10_000
+    await sleep(600)
+    assert.equal(mac.accounts.dialRoundTrip(), undefined, "the stalled refresh times nothing, and the enrolment's time is gone")
+    cloud.options.tokenDelayMs = 0
+    cloud.releaseLinks()
+  } finally {
+    ahead = 0
+    await mac.accounts.close()
+  }
 })
 
 test("a runtime link silent while it sends what another device watches is asked whether it's alive: one that answers is kept, a stalled one is replaced within seconds", async () => {

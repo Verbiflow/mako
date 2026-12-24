@@ -161,6 +161,13 @@ const PullsPageSchema = z.lazy(() => z.object({ pulls: z.array(z.unknown()) }).l
 const SIGN_IN_MS = 10 * 60_000
 const REQUEST_MS = 15_000
 const NETWORK_BURST_MS = 200
+/**
+ * How long what a token's request took stands for the path, and the longest such request that measured it: as for a
+ * link's round trip (`SHOWN_FRESH_MS` and `ROUND_TRIP_MOST_MS` in @mako/protocol). One that took longer measured a
+ * pause, a stalled process or a sleep, not the path.
+ */
+const TOKEN_TIME_FRESH_MS = 60_000
+const TOKEN_TIME_MOST_MS = 10_000
 /** Freshness for background refreshes; the last account reading survives this deadline. */
 export const CLOUD_FIN_LIMITS_MS = 30_000
 /**
@@ -564,11 +571,11 @@ export class CloudAccounts {
   #token: HeldToken | undefined
   #tokenRequest: Promise<string> | undefined
   /**
-   * How long the last request that was given a connection token took (a refresh, an enrolment or a code's poll): a
-   * round trip to the cloud and what the request cost besides. None once the network changes or the Mac wakes
+   * How long the last request that was given a connection token took (a refresh, an enrolment or a code's poll), and
+   * when: a round trip to the cloud and what the request cost besides. None once the network changes or the Mac wakes
    * (`#checkLinks`), as a link's own round trip is measured afresh then.
    */
-  #tokenMs: number | undefined
+  #tokenTime: { ms: number; at: number } | undefined
   /** When the links were last told the path may have changed: a token asked for before then timed the old path. */
   #pathAt = 0
   #networkWatch: AbortController | undefined
@@ -2447,7 +2454,7 @@ export class CloudAccounts {
 
   /** A viewer can lose its socket while both of this device's own links keep answering. */
   #checkLinks(reason: "path" | "network"): void {
-    this.#tokenMs = undefined
+    this.#tokenTime = undefined
     this.#pathAt = performance.now()
     this.#accountLink?.wake(reason)
     this.#runtimeLink?.wake(reason)
@@ -2480,11 +2487,13 @@ export class CloudAccounts {
    * The round trip a viewer's dial to the cloud is timed at before its connection shows its own: the longest the
    * account's links show for the path now, or, while neither does (before they open, or between a pause and their
    * first answer), what asking for the connection's token took. That request reached the same cloud just before, but it
-   * also paid for its own connection and the cloud's work, so it stands in only when nothing closer does. None from a
-   * wake or a network change until a link answers.
+   * also paid for its own connection and the cloud's work, so it stands in only when nothing closer does. It stands for
+   * a minute, as a link's round trip does, and a wake or a network change drops it: none from then until a link
+   * answers or a token is asked for afresh.
    */
   dialRoundTrip(): number | undefined {
-    return longest([this.#accountLink?.roundTrip(), this.#runtimeLink?.roundTrip()]) ?? this.#tokenMs
+    const token = this.#tokenTime && performance.now() - this.#tokenTime.at <= TOKEN_TIME_FRESH_MS ? this.#tokenTime.ms : undefined
+    return longest([this.#accountLink?.roundTrip(), this.#runtimeLink?.roundTrip()]) ?? token
   }
 
   /** Whether the account's link is open and heard from within a ping (`CloudLink.heard`). */
@@ -2869,9 +2878,14 @@ export class CloudAccounts {
     return this.#tokenRequest
   }
 
-  /** A request for a connection token, asked at `asked`, was given one now: timed, unless the path changed since. */
+  /**
+   * A request for a connection token, asked at `asked`, was given one now: timed, unless the path changed since. One that
+   * took as long as a pause measured nothing, and the time before it no longer stands either.
+   */
   #tokenAnswered(asked: number): void {
-    if (asked >= this.#pathAt) this.#tokenMs = performance.now() - asked
+    if (asked < this.#pathAt) return
+    const now = performance.now()
+    this.#tokenTime = now - asked < TOKEN_TIME_MOST_MS ? { ms: now - asked, at: now } : undefined
   }
 
   async #refresh(): Promise<string> {
