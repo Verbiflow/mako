@@ -35,14 +35,9 @@ type Stopped = { outcome: "cancelled" | "dropped"; reason: string }
 /** Why what's held for a conversation is let go here: no longer listed, moved to another owner, or under another account. */
 export type DropWhy = "unlisted" | "moved" | "account"
 
-/** How a held write goes: a message's way to go again once lost, and what to do each time it starts to wait. */
+/** How a held write goes: a message's way to go again once lost. */
 export type HeldHow<T> = {
   again?: SendAgain<T>
-  /**
-   * Its owner is watched for coming back, which nothing else may say: a device back within seconds is never said quiet,
-   * and one whose agent waits for this write sends nothing.
-   */
-  away?: () => void
 }
 
 type Held<T> = {
@@ -110,26 +105,25 @@ export class HeldWrites<T> {
    * one operation: every call of it carries the same id. `key` names what it sends.
    *
    * With `again` (a message or steer), a loss known to precede its owner fails at once, as it would unheld: its sender's
-   * outbox sends it again in order. One that may have reached the owner is held, and `again` goes in its place. `away`,
-   * each time it starts to wait.
+   * outbox sends it again in order. One that may have reached the owner is held, and `again` goes in its place.
    */
   deliver(key: string, of: HeldFor, send: () => Promise<T>, how: HeldHow<T> = {}): Promise<T> {
     const joined = this.#held.get(key)
     // Taken back while a try was on its way, and made again: it goes once that try ends, as its answer if it landed.
     if (joined?.held.stopped) return joined.delivered.catch(() => this.deliver(key, of, send, how))
     if (joined) return joined.delivered
-    const { again, away } = how
+    const { again } = how
     const held: Held<T> = { of, ...again && { again }, listed: !again }
-    const delivered = this.#settle(key, held, send, away)
+    const delivered = this.#settle(key, held, send)
     this.#held.set(key, { held, delivered })
     if (held.listed) this.#changed(this.held())
     return delivered
   }
 
   /** Delivers it, and tells the windows how it ended. */
-  async #settle(key: string, held: Held<T>, send: () => Promise<T>, away: (() => void) | undefined): Promise<T> {
+  async #settle(key: string, held: Held<T>, send: () => Promise<T>): Promise<T> {
     try {
-      const value = await this.#deliver(held, send, away)
+      const value = await this.#deliver(held, send)
       this.#end(key, held, { outcome: "taken" })
       return value
     } catch (error) {
@@ -142,7 +136,7 @@ export class HeldWrites<T> {
     }
   }
 
-  async #deliver(held: Held<T>, send: () => Promise<T>, away: (() => void) | undefined): Promise<T> {
+  async #deliver(held: Held<T>, send: () => Promise<T>): Promise<T> {
     for (let tries = 0; ; tries++) {
       // Armed before the try: an owner that comes back while it fails still has it sent again.
       const back = new Promise<boolean>((resolve) => (held.wake = resolve))
@@ -160,7 +154,6 @@ export class HeldWrites<T> {
         held.listed = true
         held.waiting = true
         this.#changed(this.held())
-        away?.()
         if (!(await back)) throw held.stopped ? this.#stopped(held, held.stopped) : held.lost ?? error
         delete held.waiting
         this.#changed(this.held())
@@ -220,8 +213,9 @@ export class HeldWrites<T> {
 
   /**
    * `owner` may be back: a direct route to it opened or closed, the account said it woke, it answered a check, or its
-   * events came. With no
-   * owner, this computer's own link came back (the gateway's opened again, or it woke), which may reach every owner.
+   * events came. With no owner, this computer's own link came back (the gateway's opened again, or it woke), which may
+   * reach every owner. Nothing here asks after an owner: the gateway carries a write on its way across a link that's
+   * back within the account's quiet threshold, so only an owner away longer, which the account says woke, is waited for.
    */
   back(owner?: string): void {
     for (const { held } of this.#held.values()) if (owner === undefined || held.of.owner === owner) held.wake?.(true)

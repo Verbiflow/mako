@@ -1801,22 +1801,6 @@ export class CloudConversations {
     void this.#readList()
   }
 
-  /**
-   * A held write waits for the device `runtime` that runs `entry`: it's watched as one found off, read from its copy, and
-   * checked every so often (`#checkOwner`) until it answers, which sends the write (`#deviceBack`). Nothing else may say
-   * it's back: a device whose link was down for less than the account's quiet threshold is never said quiet, so never
-   * said awake, and one whose agent waits for this very answer sends no events. A cloud Thread's machine is heard from
-   * when it answers or the account says it's awake (`#heardAwake`).
-   */
-  #ownerAway(runtime: string | undefined, entry: Entry | undefined): void {
-    if (!runtime || !entry || this.#closed) return
-    const peer = this.#peer(runtime)
-    // A direct route to it says so itself as it opens or closes (`#routeChanged`).
-    if (peer.direct) return
-    this.#deviceOff(entry, peer, peer.path)
-    peer.off?.readers.add(entry)
-  }
-
   /** Keep the periodic fallback for a device that comes back without a direct route. */
   #watchForWaking(): void {
     if (this.#waking || this.#closed) return
@@ -3642,10 +3626,9 @@ export class CloudConversations {
       }, { ...how, threadId, correlationId, log: this.#routes })
       const owner = how.runtime ?? threadId
       const again = this.#sendAgain(threadId, channel, outgoing, how, current, correlationId, gateway)
-      const away = () => this.#ownerAway(how.runtime, how.entry)
       const value = heldOnLoss.has(channel)
-        ? await this.#writes.deliver(JSON.stringify([owner, channel, args]), { kind: "answer", owner, conversationId: how.conversationId ?? String(args[0]), requestId: String(args[1]) }, repeat, { away })
-        : again ? await this.#writes.deliver(JSON.stringify([owner, channel, args[0], ResentIdSchema.parse(args[1])]), { kind: "message", owner, conversationId: String(args[0]), requestId: ResentIdSchema.parse(args[1]) }, repeat, { again, away })
+        ? await this.#writes.deliver(JSON.stringify([owner, channel, args]), { kind: "answer", owner, conversationId: how.conversationId ?? String(args[0]), requestId: String(args[1]) }, repeat)
+        : again ? await this.#writes.deliver(JSON.stringify([owner, channel, args[0], ResentIdSchema.parse(args[1])]), { kind: "message", owner, conversationId: String(args[0]), requestId: ResentIdSchema.parse(args[1]) }, repeat, { again })
         : await repeat()
       if (hostCallReplay(channel) === "read") current()
       if (wakes) this.#heardAwake(threadId)

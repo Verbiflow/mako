@@ -181,13 +181,16 @@ answer by its digest and answers a repeat of it as it answered the first, a host
 it didn't raise, and a question's answer goes as the request of the question's id. So the answer is held in the
 watcher's host with its operation id and sent again as that same operation each time something says its owner may be
 back: this computer's own link to the gateway opening again or a wake (every owner), or, for that owner alone, a
-direct route to it opening or closing, the account saying it woke, its own events arriving, or a check of it
-answering. An owner back within the account's quiet threshold is never said quiet, so the account never says it woke,
-and one whose agent waits for this very answer sends no events: so while an answer waits, its device is watched as one
-found off is, read from its copy and checked on that watch's cadence (`#ownerAway`, `#checkOwner`), and a cloud
-Thread's machine counts as back once it answers or the account says it's awake. Another device's
-events say nothing of it: before, every followed Thread's event sent every held answer again, one gateway call each
-while their owner slept. A repeat joins the first run while the owner keeps it (`CarriedOperations`, ten minutes
+direct route to it opening or closing, the account saying it woke (`device-quiet` with no `since`), its own events
+arriving, or a check of it answering, and a cloud Thread's machine once it answers. Nothing on the watcher polls for an
+owner that's back. A device whose link blips for less than the account's quiet threshold is never said quiet, so never
+said awake, and one whose agent waits for this very answer sends no events, so the gateway covers that case: it keeps a
+call for a device whose link just dropped until its next link and sends it there, and carries an answer already on its
+way as the link dropped to the next link too, since the device settles a repeat by its key. So an answer meets an
+unknown outcome only once the device has been away past that threshold, and the account then says when it woke; a
+watcher without that gateway would wait here until something else said the owner was back. Another device's events
+say nothing of it: before, every followed Thread's event sent every held answer again, one gateway call each while
+their owner slept. A repeat joins the first run while the owner keeps it (`CarriedOperations`, ten minutes
 after it settles); the owner's own receipt answers one after that. Nothing is timed or capped beyond the repeats any
 id-settled call makes (`sendWithRepeats`). The owner's answer settles it: taken, or refused when the approval ended or
 was answered differently. An approval answered elsewhere or gone ends this way too, at the owner's next sign of being
@@ -225,6 +228,12 @@ it answers a repeat by its id as it answered the first, or refuses it before tak
 answers `unproven`, unread. So does one too old to know the call, which fails it. Then the message ends as a lost
 reply, as it did before, and the outbox follows it by its receipt. So a message or steer reaches its harness at most
 once, and a held one goes on its own unless its owner's host changed while it waited.
+
+A message or steer on its way as its device's link blips for less than the account's quiet threshold never gets here:
+the gateway carries it to that device's next link, as it does an answer, since the device's host takes each by its id
+and keeps what it took in its journal across a restart (`LiveConversations.submit`, `LiveActions.submit`). Nothing on
+the sender polls or sends it again meanwhile. One whose device stayed away longer is held here and goes once the
+account says the device woke, or this computer's link, a direct route or the device's events say it's back.
 
 The sender only knows the epoch from the owner's live events, which every open Thread follows. A message to a Thread
 whose events it hasn't heard is followed by its receipt, as before. A cloud machine's epoch isn't its data root's name:
