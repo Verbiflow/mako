@@ -171,6 +171,20 @@ transcript grants no access to the current file. The owner answers `mako:read-li
 without searching the checkout, Git root or Thread data folder. A remote attachment preview
 covers only that file. A saved gallery page can also load the assets kept in its own folder.
 
+The URLs the owner signs for such a read are signed again by the reading host for that owner
+(`ownerFileRead`, `ownedFilePreviewUrl`), and its windows load them from it (`OwnedFiles`). Nothing
+moves until a window loads one, and then only what it reads. A file of one block (1 MiB) or less,
+or one the owner answers whole (a page it fitted to its frame), is fetched and kept whole. A larger
+one is fetched a block at a time as it's read, streamed on as each arrives, and kept as those
+blocks, each fetched once however many windows read it: a video's poster frame needs its first
+block or two, not the whole recording, and a seek fetches the blocks it lands on. A reader that
+keeps reading is asked ahead of, twice as far each block, up to eight. A fetch cut off loses only
+its unfinished block, and blocks kept before a restart are read from disk. Once every block is
+there, a file up to 128 MiB is put together whole. A content-addressed copy (`<sha256>.<ext>`)
+is kept by its digest and checked against it once whole; bytes that don't match are dropped. The
+copies stay within 512 MiB, the least recently loaded going first, never one being read.
+`scripts/test-owned-files.ts` counts what moves.
+
 The receiving host resolves links before checking workspace roots. It excludes the home
 folder and its ancestors, filesystem roots, Windows drive roots and network share roots.
 An ordinary project folder below one of these roots can still be shared.

@@ -34,19 +34,16 @@ export async function fileResponse(
   options: { cacheable?: boolean; crossOrigin?: boolean; fitted?: boolean } = {}
 ): Promise<Response> {
   const headers = new Headers(source.headers)
-  headers.set("accept-ranges", "bytes")
   let mime: string | undefined
   const prefixFile = await open(path, "r")
   try {
     const prefix = Buffer.alloc(4096)
     const { bytesRead } = await prefixFile.read(prefix, 0, prefix.length, 0)
     mime = await fileContentType(path, prefix.subarray(0, bytesRead))
-    if (mime) headers.set("content-type", mime)
   } finally {
     await prefixFile.close()
   }
-  if (options.cacheable && !/^(?:video|audio)\//.test(mime ?? "")) headers.set("cache-control", "private, max-age=3600")
-  if (options.crossOrigin) headers.set("access-control-allow-origin", "*")
+  typedHeaders(headers, mime, options)
   if (mime === "text/html" && !options.fitted && Number(headers.get("content-length")) <= FITTED_PAGE_LIMIT) {
     await source.body?.cancel()
     const page = fitPage(await readFile(path))
@@ -61,30 +58,12 @@ export async function fileResponse(
   const file = await open(path, "r")
   try {
     const { size } = await file.stat()
-    const match = /^bytes=(\d*)-(\d*)$/.exec(range)
-    const start = match?.[1]
-      ? Number(match[1])
-      : Math.max(0, size - Number(match?.[2]))
-    const end =
-      match?.[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1
-    if (
-      !match ||
-      (!match[1] && !match[2]) ||
-      !Number.isSafeInteger(start) ||
-      !Number.isSafeInteger(end) ||
-      start < 0 ||
-      start >= size ||
-      end < start
-    ) {
+    const part = byteRange(range, size)
+    if (!part) {
       await file.close()
-      return new Response(null, {
-        status: 416,
-        headers: {
-          "content-range": `bytes */${size}`,
-          "accept-ranges": "bytes",
-        },
-      })
+      return unsatisfiable(size)
     }
+    const { start, end } = part
     headers.set("content-range", `bytes ${start}-${end}/${size}`)
     headers.set("content-length", String(end - start + 1))
     const stream = file.createReadStream({
@@ -101,4 +80,27 @@ export async function fileResponse(
     await file.close()
     throw error
   }
+}
+
+/** The headers a served file's type and route give it, whichever of its bytes go. */
+export function typedHeaders(headers: Headers, mime: string | undefined, options: { cacheable?: boolean; crossOrigin?: boolean }): void {
+  if (mime) headers.set("content-type", mime)
+  headers.set("accept-ranges", "bytes")
+  if (options.cacheable && !/^(?:video|audio)\//.test(mime ?? "")) headers.set("cache-control", "private, max-age=3600")
+  if (options.crossOrigin) headers.set("access-control-allow-origin", "*")
+}
+
+/** The bytes a single `range` header asks of a file of `size` bytes, first and last; undefined for none it can have. */
+export function byteRange(range: string, size: number): { start: number; end: number } | undefined {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range)
+  if (!match || (!match[1] && !match[2])) return undefined
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]))
+  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= size || end < start) return undefined
+  return { start, end }
+}
+
+/** The answer to a range no byte of the file is in. */
+export function unsatisfiable(size: number): Response {
+  return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}`, "accept-ranges": "bytes" } })
 }
