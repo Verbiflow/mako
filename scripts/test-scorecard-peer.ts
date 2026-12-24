@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { connect, createServer, type Server } from "node:net"
 import { createInterface } from "node:readline"
 import { z } from "zod"
-import { accepted, connected, peer, spawned } from "./lib/scorecard-peer.ts"
+import { accepted, connected, peer, spawned, watchSilence } from "./lib/scorecard-peer.ts"
 
 // The scorecard driver's side of a device and the device's side of its port (scripts/scorecard-sync.ts).
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -71,9 +71,24 @@ assert.equal(await settled(taken, 50), "pending", "a driver that never says its 
 const channel = await connected(port, "runA")
 channel.output.write(`${JSON.stringify({ id: 1, op: "clock" })}\n`)
 const device_ = await taken
+assert.ok(device_, "a driver came")
 const first = await new Promise<string>((resolve) => createInterface({ input: device_.input }).once("line", resolve))
 assert.deepEqual(JSON.parse(first), { id: 1, op: "clock" }, "the right driver is taken, and its first command arrives whole")
 device_.input.destroy()
 mumbler.destroy()
 
-console.log("scorecard peer: a device's asks are refused once it has ended; it's pinged while idle; one never ready, or a port that never says its run, is given up on without a word to it; a device takes only its own run's driver")
+// A device stopped with its driver (Ctrl-Z stops them together) hasn't heard its driver's silence while it was stopped:
+// resumed, it waits for the driver's next ping rather than ending at once. Stopped here by blocking the event loop.
+let fell = 0
+const watch = watchSilence(300, () => void fell++, { tickMs: 50 })
+const blocked = Date.now() + 600
+while (Date.now() < blocked);
+await sleep(150)
+assert.equal(fell, 0, "time a device spent stopped isn't its driver's silence")
+watch.heard()
+await sleep(150)
+assert.equal(fell, 0, "and what it hears restarts the count")
+await sleep(400)
+assert.equal(fell, 1, "while a silence it was running through ends it, once")
+
+console.log("scorecard peer: a device's asks are refused once it has ended; it's pinged while idle; one never ready, or a port that never says its run, is given up on without a word to it; a device takes only its own run's driver; it counts as silence only time it ran through")

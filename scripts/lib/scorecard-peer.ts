@@ -16,6 +16,29 @@ const JsonSchema = z.json()
  * closing (a computer asleep, a network gone) never says the driver is gone, and the device would hold its host forever.
  */
 export const DRIVER_SILENCE_MS = 120_000
+/**
+ * How a device ends once its driver went without stopping it (its channel closed or fell silent, or no driver came):
+ * its runner on a remote computer then removes its log too, which nobody is left to read.
+ */
+export const DRIVER_GONE = 3
+/**
+ * Calls `silent` once nothing has been `heard` for `ms` of this process's own running time. Time it spent stopped
+ * (Ctrl-Z stops a driver and the devices it started together, and a debugger) isn't the driver's silence: a tick that
+ * comes far late counts as two, so a device resumed with its driver hears the driver's next ping before it gives up.
+ */
+export function watchSilence(ms: number, silent: () => void, { tickMs = 1_000 } = {}) {
+  let quiet = 0
+  let last = Date.now()
+  const tick = setInterval(() => {
+    const now = Date.now()
+    quiet += Math.min(now - last, 2 * tickMs)
+    last = now
+    if (quiet < ms) return
+    clearInterval(tick)
+    silent()
+  }, tickMs)
+  return { heard: () => void (quiet = 0), stop: () => clearInterval(tick) }
+}
 /** How often the driver says it's there, well inside the silence a device takes for a driver gone. */
 const PING_MS = 30_000
 /** How long either end of a device's port waits for the other to say its run, once connected: it's said at once. */
@@ -107,15 +130,15 @@ export function connected(port: number, run: string, { withinMs = HANDSHAKE_MS }
  * The device's side of its port: the first connection on loopback that, told this run first, says it is this run's
  * driver. Another run's driver (the two drew the same port) turns away by itself, and a connection that doesn't say
  * its run within `confirmWithinMs` is closed, so neither can ever stop this device. A driver that hasn't come in five
- * minutes is gone (killed between starting this device and connecting), so this device ends rather than wait.
+ * minutes is gone (killed between starting this device and connecting): none, so this device ends rather than wait.
  */
-export function accepted(port: number, run: string, { confirmWithinMs = HANDSHAKE_MS } = {}): Promise<{ input: Socket; output: Socket }> {
+export function accepted(port: number, run: string, { confirmWithinMs = HANDSHAKE_MS } = {}): Promise<{ input: Socket; output: Socket } | undefined> {
   const hello = JSON.stringify({ run })
   return new Promise((resolve, reject) => {
     let taken = false
     const timer = setTimeout(() => {
       server.close()
-      reject(new Error(`no driver connected to port ${port} in five minutes`))
+      resolve(undefined)
     }, 5 * 60_000)
     const server = createServer((connection) => {
       if (taken) return void connection.destroy()

@@ -20,7 +20,7 @@ import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { accepted, connected, DRIVER_SILENCE_MS, peer, spawned, type Peer } from "./lib/scorecard-peer.ts"
+import { accepted, connected, DRIVER_GONE, DRIVER_SILENCE_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
 import { LIST_RUNS, RemoteRunsSchema, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -288,6 +288,10 @@ async function quitHost(child: ChildProcess | undefined, socket: string, client:
 async function device(): Promise<void> {
   // Over stdio, or, where the driver can't hold this process's stdio (a scheduled task), one loopback connection.
   const channel = values.listen ? await accepted(Number(values.listen), TextSchema.parse(values.run)) : { input: process.stdin, output: process.stdout }
+  if (!channel) {
+    process.stderr.write(`no driver connected to port ${values.listen} in five minutes\n`)
+    process.exit(DRIVER_GONE)
+  }
   const say = (message: DeviceLine) => channel.output.write(`${JSON.stringify(message)}\n`)
   const root = values.root ? (mkdirSync(values.root, { recursive: true }), mkdtempSync(join(values.root, "run-"))) : mkdtempSync(join(tmpdir(), "mako-scorecard-"))
   let child: ChildProcess | undefined
@@ -566,6 +570,7 @@ async function device(): Promise<void> {
       return tools.map((tool) => `${tool.name ?? tool.type}(${Object.keys(tool.parameters?.properties ?? {}).join(",")})${tool.tools ? `[${tool.tools.map((inner) => inner.name).join(",")}]` : ""}`)
     },
     stop: async () => {
+      stopAsked = true
       // Its folders are gone before it answers, so a driver that ends this device's task next takes nothing with it;
       // what couldn't go is in the answer, for the driver to count.
       await finish()
@@ -575,6 +580,8 @@ async function device(): Promise<void> {
   } satisfies Record<string, Op>
   /** What this device's stop couldn't remove or end, as it says it, so the run that stopped it can count it. */
   const stayed: string[] = []
+  /** Whether its driver stopped it, rather than went. */
+  let stopAsked = false
   const stays = (what: string) => {
     stayed.push(what)
     process.stderr.write(`${what}\n`)
@@ -616,20 +623,20 @@ async function device(): Promise<void> {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void finish().finally(() => process.exit(128 + constants.signals[signal])))
   // Once the driver is gone a write to it fails (EPIPE): this device's cue to end through the same stop, not an
   // exception that would end it partway through. Anything else uncaught ends it that way too.
-  for (const stream of new Set([channel.output, process.stdout, process.stderr])) stream.on("error", () => void finish().finally(() => process.exit(0)))
+  for (const stream of new Set([channel.output, process.stdout, process.stderr])) stream.on("error", () => void finish().finally(() => process.exit(DRIVER_GONE)))
   process.on("uncaughtException", (error) => {
     process.stderr.write(`${error.stack ?? error.message}\n`)
     void finish().finally(() => process.exit(1))
   })
   process.stderr.write(`its folder is ${root}\n`)
   // A driver that has sent nothing for this long is gone though its channel never closed (a dropped link): it pings.
-  const silence = setTimeout(() => {
+  const silence = watchSilence(DRIVER_SILENCE_MS, () => {
     process.stderr.write(`its driver has sent nothing for ${DRIVER_SILENCE_MS / 1000} s; stopping\n`)
-    void finish().finally(() => process.exit(0))
-  }, DRIVER_SILENCE_MS)
+    void finish().finally(() => process.exit(DRIVER_GONE))
+  })
   say({ ev: "ready", at: now(), platform: process.platform })
   for await (const line of createInterface({ input: channel.input })) {
-    silence.refresh()
+    silence.heard()
     const command = CommandSchema.safeParse(JSON.parse(line))
     if (!command.success) continue
     const { id, op, args } = command.data
@@ -646,9 +653,9 @@ async function device(): Promise<void> {
     }
     run(args).then((value) => say({ id, value: value ?? null }), (error: Error) => say({ id, error: error.stack ?? error.message }))
   }
-  clearTimeout(silence)
+  silence.stop()
   await finish()
-  process.exit(0)
+  process.exit(stopAsked ? 0 : DRIVER_GONE)
 }
 
 /**
