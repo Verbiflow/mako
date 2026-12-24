@@ -191,8 +191,8 @@ back. The same answer given again while one is held (another window, a reload) j
 before anything reached it refuses the answer as it refuses any change there, unless an earlier try may have reached
 it.
 
-The host tells its windows which answers it's sending, and how each ended (`held-answers`, `contracts/held-answers.ts`;
-a window reads the list with `mako:held-answers` as it starts and after a reconnect). Every window's card says
+The host tells its windows which answers it's sending, and how each ended (`held-writes`, `contracts/held-writes.ts`;
+a window reads the list with `mako:held-writes` as it starts and after a reconnect). Every window's card says
 "Sending your answer…" while its own call is out or its host has the answer, and takes no second click. A window
 whose own call stopped waiting (45 seconds) hears how the answer ended from its host: taken, read back; refused, said,
 and the card asks again; or gone with a host that stopped, said, and asked again. The card's Take back stops a held

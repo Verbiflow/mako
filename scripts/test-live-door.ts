@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { AdmissionRefusedError, HostCallTimeoutError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
-import type { HeldAnswer } from "@mako/host/contracts/held-answers"
+import type { HeldWrite } from "@mako/host/contracts/held-writes"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
@@ -19,13 +19,12 @@ const reads: ((snapshot: LiveSnapshot) => void)[] = []
 let answer: ((id: string) => LiveSnapshot) | undefined
 const read = (id: string) => answer ? Promise.resolve(answer(id)) : new Promise<LiveSnapshot>((done) => reads.push(done))
 let approvalCalls = 0
-/** What the host says it's sending, and the answers taken back from it. */
-let hostHeld: HeldAnswer[] = []
-const takenBack: HeldAnswer[] = []
+/** The answers taken back from the host, which then holds none. */
+const takenBack: HeldWrite[] = []
 const legacy = { liveSnapshot: read, livePermission: async () => { approvalCalls++ },
-  heldAnswers: async (cancel?: HeldAnswer) => {
+  heldWrites: async (cancel?: HeldWrite) => {
     if (cancel) takenBack.push(cancel)
-    return hostHeld
+    return []
   }, liveEarlier: (id: string) => read(id), liveTransfer: (id: string) => read(id), liveAcknowledgeAction: async () => {}, answerAgentAsk: async (id: string, ask: string, allow: boolean) => { const want = held(id)?.control?.asks?.find(each => each.id === ask)?.want; return want ? { outcome: "answered", ask, allow, want } : { outcome: "missing", ask } },
   // A rewind answers with the fork it makes; a capture, with the conversation that holds its session, which may be one
   // already there.
@@ -43,7 +42,7 @@ Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeo
 const { acpStore, removeAcpConversation, updateAcpConversation } = await import("../src/state/acp-state")
 const recovery = await import("../src/state/live-recovery")
 const { letGoLive, readingLive, receiveLive, receivingLive } = await import("../src/state/live-door")
-const { answerLiveApproval, answerSending, heldAnswersChanged, readHeldAnswers, takeBackAnswer } = await import("../src/state/live-approvals")
+const { answerLiveApproval, answerSending, heldAnswersChanged, heldAnswersRead, takeBackAnswer } = await import("../src/state/live-approvals")
 const { answerAgentAsk } = await import("../src/state/agent-ask-cards")
 const { threadMoveStepped, threadReturnStepped } = await import("../src/state/cloud-moves")
 const { threadContinueStepped } = await import("../src/state/cloud-continues")
@@ -150,7 +149,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
     return call.promise
   }
   const allow = { kind: "choice", optionId: "allow" } as const
-  const held = { conversationId: id, requestId: "held" }
+  const held = { kind: "answer" as const, conversationId: id, requestId: "held" }
   const first = answerLiveApproval(id, "held", allow)
   await settle()
   assert.equal(answerSending("held"), true, "the card says it's sending")
@@ -177,8 +176,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   heldAnswersChanged([held])
   calls[2]!.reject(new HostCallTimeoutError(true))
   await lost
-  hostHeld = []
-  await readHeldAnswers()
+  await heldAnswersRead([])
   assert.equal(answerSending("held"), false, "gone with the host that held it: the card asks again")
 
   // Held, then taken back from the card: the host is told, and the card asks again once it says so.

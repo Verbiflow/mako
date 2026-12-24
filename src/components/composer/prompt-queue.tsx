@@ -20,7 +20,7 @@ import {
 } from "lucide-react"
 import { acp, activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
 import { queuedNotThePerson, queuedPrompts, type PendingPrompt } from "@/state/prompt-delivery"
-import { discardWaiting, editQueuedPrompt, sendWaitingNow, type QueueTarget } from "@/state/acp-queue"
+import { discardWaiting, editQueuedPrompt, sendWaitingNow, useMessageHeld, type QueueTarget } from "@/state/acp-queue"
 
 const EMPTY: PendingPrompt[] = []
 
@@ -242,7 +242,9 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
  */
 function OutboxLine({ conversation, request }: { conversation: string; request: PendingPrompt }) {
   const held = useCloudHold(conversation)
-  const words = request.refused ? "This message wasn’t sent." : held ? request.checking ? "Delivery hasn’t been confirmed" : "Waiting for recovery" : request.checking ? "Delivery hasn’t been confirmed. Mako won’t send this again." : request.waiting
+  // Its answer was lost on the way, and the host sends it again, once, when the device that runs it can be reached.
+  const hostHeld = useMessageHeld(request.id)
+  const words = request.refused ? "This message wasn’t sent." : hostHeld ? "On its way once the link to its device is back." : held ? request.checking ? "Delivery hasn’t been confirmed" : "Waiting for recovery" : request.checking ? "Delivery hasn’t been confirmed. Mako won’t send this again." : request.waiting
     ? `${request.waiting.replace(/\.$/, "")}. It goes by itself${request.steering ? ", into the turn or after it" : ""}.`
     : request.steering ? "Steering into the running turn…" : "Sending…"
   return (
@@ -250,7 +252,7 @@ function OutboxLine({ conversation, request }: { conversation: string; request: 
       <span className="min-w-0 flex-1 truncate" title={words}>{words}</span>
       {request.waiting ? (
         <>
-          {!held && <button type="button" data-outbox-action="send" className="pressable px-2 py-0.5 text-foreground hover:bg-fill-hover" onClick={() => void sendWaitingNow(conversation, request.id)}>
+          {!held && !hostHeld && <button type="button" data-outbox-action="send" className="pressable px-2 py-0.5 text-foreground hover:bg-fill-hover" onClick={() => void sendWaitingNow(conversation, request.id)}>
             {request.checking ? "Check status" : "Send now"}
           </button>}
           <button type="button" data-outbox-action="remove" className="pressable px-2 py-0.5 hover:bg-fill-hover hover:text-foreground" onClick={() => discardWaiting(conversation, request.id)}>
