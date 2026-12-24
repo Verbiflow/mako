@@ -124,6 +124,13 @@ export const PlaceTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [
 export type PlaceTarget = z.infer<typeof PlaceTargetSchema>
 
 /**
+ * The account a placement is for, as the Apex's device names it (`AgentsPlaceInput.owner`) and its edge keeps it
+ * (`Placed.owner`): an account key, bounded on the wire as the edge bounds it.
+ * @wire z.string().min(1).max(512)
+ */
+export type PlacementAccount = string
+
+/**
  * A Fin placed elsewhere, on its Apex's device: the Apex's own record of where it put it. The Fin's edge is its
  * owner's, there; this one only routes the Apex's operations and takes the Fin's notices.
  */
@@ -1567,7 +1574,7 @@ export interface AgentsPlaceInput {
    * here only when this device took the call signed in to the same one. A device from before sends none, and a Fin of
    * an Apex no account holds is nobody's (`ThreadStore.startFin`).
    */
-  owner?: string
+  owner?: PlacementAccount
   brief: Brief
   name: string
   title?: string

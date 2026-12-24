@@ -112,7 +112,7 @@ const QueuedStartSchema = z.object({
   after: z.array(z.object({ name: z.string(), gate: GateSchema.optional(), child: z.string().optional(), op: z.string().optional() })).optional(),
   refused: z.string().optional(),
   wake: z.string().optional(),
-  away: z.object({ target: PlaceTargetSchema, remote: z.string().optional(), project: PlaceProjectSchema.optional(), sent: z.number().optional(), owner: z.string().optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, at: z.string().optional(), folder: z.string().optional() }).optional() }).optional(),
+  away: z.object({ target: PlaceTargetSchema, remote: z.string().optional(), project: PlaceProjectSchema.optional(), sent: z.number().optional(), owner: z.string().min(1).max(512).optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, at: z.string().optional(), folder: z.string().optional() }).optional() }).optional(),
 }) satisfies z.ZodType<QueuedStart>
 
 /** What a queued start's record still says when it no longer parses whole (an older Mako's): whose it is, and its name. */
