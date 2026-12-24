@@ -64,8 +64,8 @@ interface ApplicationDependencies {
   windows(): string[]
   /** Calls `left` when an older desk (`windows`) ends its last stream; returns what stops the calls. */
   olderLeft(left: (client: string) => void): () => void
-  /** Calls `opened` each time a window opens a stream; returns what stops the calls. */
-  windowOpened(opened: (client: string) => void): () => void
+  /** Calls `started` each time a window opens a stream or a desk boots; returns what stops the calls. */
+  windowStarted(started: (client: string) => void): () => void
   /** Stops this host for a client's quit, restart or update, once its work allows. */
   finish(action: LifecycleAction, install?: () => void): void
   wake: WakeWatch
@@ -108,13 +108,14 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
   ]
   const closeClients = async (action: LifecycleAction) => {
     // An older desk that ends its stream can't answer: its going is its word, so it never holds the quit to the deadline.
-    // A window that opens a stream while the quit waits (one whose stream dropped or the host let go before it read the
-    // request) hears the request again there; without it, the window never answers and the quit fails at the deadline.
+    // A listed window that starts listening while the quit waits hears the request again: one whose stream dropped or
+    // the host let go before it read the request, or whose desk was still loading or reloaded and boots now. Without
+    // it, the window never answers and the quit fails at the deadline.
     let asked: string | undefined
     const windows = new Set(dependencies.windows())
     const stops = [
       dependencies.olderLeft((client) => { if (asked) shutdown.acknowledge(asked, client) }),
-      dependencies.windowOpened((client) => {
+      dependencies.windowStarted((client) => {
         if (asked && windows.has(client)) dependencies.emit({ type: "app-shutdown", requestId: asked, action }, client)
       }),
     ]

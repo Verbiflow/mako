@@ -199,7 +199,7 @@ export async function startWebHost(
   subscribersChanged()
   const releases = new Map<string, ReturnType<typeof setTimeout>>()
   const olderLeft = clientListeners()
-  const windowOpened = clientListeners()
+  const windowStarted = clientListeners()
   const pending = new Set<ServerResponse>()
   const media = new Map<ServerResponse, string>()
   const videoReads = new Map<ServerResponse, string>()
@@ -345,7 +345,7 @@ export async function startWebHost(
         live: saidWindowForm(request.headers[LIVE_FORM_HEADER]?.toString()), openedAt: Date.now(), missedBytes: 0 }
       streams.set(response, stream)
       subscribersChanged()
-      if (isWindow) windowOpened.tell(clientId)
+      if (isWindow) windowStarted.tell(clientId)
       response.once("close", () => {
         streams.delete(response)
         // After the host's close it's the host leaving, which every client hears; any other end is a window re-attaching.
@@ -431,6 +431,10 @@ export async function startWebHost(
         // that a dropped call was settled rather than repeated.
         if (attempt !== undefined && attempt > 1) hostLog("rpc", "replayed call", { channel: isHostChannel(channel) ? channel : "unknown", attempt, correlationId: origin })
         reached = true
+        // A desk that boots has only now begun to listen, though its stream may have been open for a while (a window
+        // still loading, or reloaded with its stream kept): told before the boot is answered, so a stopping host's
+        // request reaches it.
+        if (channel === "mako:boot") windowStarted.tell(clientId)
         const value = await invoke(
           channel,
           args,
@@ -572,8 +576,11 @@ export async function startWebHost(
      * host now. A stream the host ended (its close, or a reader let go for not reading) is never told.
      */
     olderLeft: olderLeft.add,
-    /** Calls `opened` with a window's client each time it opens a window stream, a reconnect or a reload included. */
-    windowOpened: windowOpened.add,
+    /**
+     * Calls `started` with a client each time it may have begun to listen without hearing what came before: a window
+     * opening a stream (a reconnect or a reload included), or any client's desk booting.
+     */
+    windowStarted: windowStarted.add,
     /** The newest real window stream for this client, replaced even when a reload reuses its client ID. */
     windowStream: (client: string): string | undefined => {
       // Anonymous readers share "web"; they cannot own one another's persistent demand.

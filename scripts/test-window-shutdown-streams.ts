@@ -20,7 +20,7 @@ import { localHost } from "../packages/client/src/transport.ts"
  * An older desk's going stands for its word, but only when it ends its last stream itself. Cases here:
  * - two streams open at once (a next stream opened before the last ended): it has gone only after its last;
  * - a reconnect or reload that ends the stream first (what older desks, Electron or browser, do): it has gone at the
- *   gap, and its next stream is told (`windowOpened`), where a stopping host asks again;
+ *   gap, and its next stream is told (`windowStarted`), where a stopping host asks again;
  * - a desk the host lets go for not reading, and every desk when the host closes: neither is its word.
  */
 const root = await mkdtemp(join(tmpdir(), "mako-shutdown-streams-"))
@@ -30,7 +30,7 @@ const stops: (() => void)[] = []
 const left: string[] = []
 stops.push(host.olderLeft((client) => left.push(client)))
 const opened: string[] = []
-stops.push(host.windowOpened((client) => opened.push(client)))
+stops.push(host.windowStarted((client) => opened.push(client)))
 let hostClosed = false
 /**
  * A reader from an older build: it sends no role, as none did; a desk asked for history. `id` opens another stream for
