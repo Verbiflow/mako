@@ -32,7 +32,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { zstdCompressSync } from "node:zlib"
-import { MAX_EVENT_BYTES, NUMBERED_LIVE_VERSION, serveRuntime, type Payload } from "@mako/protocol"
+import { MAX_EVENT_BYTES, NUMBERED_LIVE_VERSION, serveRuntime, sessionStream, type Payload } from "@mako/protocol"
 import { LISTED_FINS, LISTED_PER_OWNER, ListedSessionSchema, ReportedSessionSchema, rowsForLink, type ListedFin, type ListedSession, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
 import { randomUUID } from "node:crypto"
 import { entryState, type ChildState } from "@mako/host/contracts/agents"
@@ -1532,6 +1532,43 @@ test("a watched conversation's updates go out on a link as soon as it's served; 
   publisher.event("event", batch(2_000))
   publisher.watch(third.link, ["c-1"], { "c-1": 1 })
   assert.equal(live.length, 6)
+})
+
+test("a host started again with its clock behind what the gateway relayed of its last run numbers above it, so a watcher on an open link hears its next batch", async () => {
+  const runtimeId = `d-${randomUUID()}`
+  // SAFETY: a batch as a live driver sends one, filled only as far as the publisher and the watcher read it.
+  const batch = (revision: number) => encodeRuntimeEvent({ type: "live-batch", batch: { id: "c-1", revision, epoch: "e-1", updates: [] } } as never)
+  /** A host's publisher on a new runtime link of its own, as a host starting serves one; its numbers begin at `clock`. */
+  const host = async (clock: number) => {
+    const publisher = new SessionPublisher({ rows: () => [row(1)], now: () => clock, schedule: () => {} })
+    const link = await gateway.connectRuntime()
+    const served = await serveRuntime(link, { runtimeId, build: "restart-numbers", handle: async () => { throw new Error("This proof makes no host calls") },
+      watch: (ids, after, forms) => publisher.watch(link, ids, after, forms) })
+    publisher.linked({ link, served })
+    return { publisher, served }
+  }
+  const watching = async (publisher: SessionPublisher) => {
+    for (const end = Date.now() + 5_000; publisher.readings().watched === 0;) {
+      assert.ok(Date.now() < end, "the gateway says the conversation is watched")
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+  }
+  const watcher = (await gateway.connectClient({ kind: "client", client: "web", deviceId: randomUUID() })).subscribe({ stream: sessionStream(runtimeId, "c-1"), after: 0 })
+  await watcher.next(5_000)
+  const heard = async () => SentBatchSchema.parse(JSON.parse(splitRuntimeEventLine((await watcher.next(2_000)).event.text)?.payload ?? "{}")).batch.revision
+  const first = await host(1_000_000)
+  await watching(first.publisher)
+  first.publisher.event("event", batch(1))
+  first.publisher.event("event", batch(2))
+  assert.deepEqual([await heard(), await heard()], [1, 2])
+  // The host goes and starts again, its clock now behind the numbers its last run gave: the gateway's watcher stays.
+  first.served.close()
+  const again = await host(500_000)
+  await watching(again.publisher)
+  again.publisher.event("event", batch(3))
+  assert.equal(await heard().catch(() => "not heard"), 3, "the new run's batch reaches the watcher, not taken for one relayed already")
+  watcher.close?.()
+  again.served.close()
 })
 
 test("what's kept after a resend counts each line kept, its compact one too, so a conversation keeps no more than its bound", async () => {

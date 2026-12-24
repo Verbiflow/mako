@@ -1090,7 +1090,8 @@ export class SessionPublisher {
   readonly #changedAt = new Map<string, number>()
   /**
    * This runtime's number for each update it sends of a watched conversation (`live`'s `n`): from the clock at its start,
-   * up by one each, so a host started again numbers above what it sent before.
+   * up by one each, and above the last the gateway says it relayed (`watch`'s `after`), so a host started again numbers
+   * above what it sent before even when its clock is behind.
    */
   #n: number
   /**
@@ -1651,7 +1652,13 @@ export class SessionPublisher {
     }
     this.#watching = { link, conversations: new Set(conversations), forms }
     for (const conversation of this.#kept.keys()) if (!this.#watching.conversations.has(conversation)) this.#kept.delete(conversation)
-    if (after) this.#after = { link, after }
+    if (after) {
+      this.#after = { link, after }
+      // The gateway takes an update whose number is no higher than the last it relayed of the stream for one it relayed
+      // already, and tells no watcher. A host started again numbers from its clock, which can be behind what its last
+      // run gave (a clock set back, or more updates than milliseconds), so it numbers on above what the gateway says.
+      for (const given of Object.values(after)) this.#n = Math.max(this.#n, given)
+    }
     this.#resend()
     for (const conversation of this.#appsFollowing?.() ?? []) this.appReady(conversation)
   }
