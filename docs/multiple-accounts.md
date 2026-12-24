@@ -426,15 +426,17 @@ signed out again (`SignInWatch`; `docs/access-and-steering.md` has the stores an
 
 ## The default account's home
 
-The default account is the folder Mako lists and reads for it: the harness's home under Node's `homedir()`, which
-is `USERPROFILE` on Windows. Codex is told that folder as `CODEX_HOME` on every launch of the default account (made
-first, since Codex refuses one that doesn't exist), and Grok its `GROK_HOME` on every launch. Left to find their own,
-both take the system's profile folder on Windows whatever `USERPROFILE` says, so a host whose profile variables
-point elsewhere, as a sealed test host's do, would run on the person's own login while listing another. Claude Code,
-Cursor and OpenCode find the home through their runtime, which reads `USERPROFILE`; Claude's default launch still
-leaves `CLAUDE_CONFIG_DIR` unset, since naming it moves Claude's state file and its Keychain item. Antigravity's
-default and Devin's are left as they were: neither has been seen to ignore `USERPROFILE` on Windows, and naming
-Devin's `XDG_DATA_HOME` would change where every tool its agent runs keeps data. `scripts/test-account-routing.ts` launches the default Codex account under a temporary profile.
+The default account is the folder Mako lists and reads for it: the harness's home under Node's `homedir()`, which is
+`USERPROFILE` on Windows. Codex is told that folder as `CODEX_HOME` on every launch of the default account (made
+first, since Codex refuses one that doesn't exist), and Grok its `GROK_HOME` on every launch. Left to find its own, Codex
+takes the system's profile folder on Windows whatever `USERPROFILE` says, so a host whose profile variables point
+elsewhere, as a sealed test host's do, ran on the person's own login while listing another; Grok is named its home
+too rather than trusted to read `USERPROFILE`. Claude Code, Cursor
+and OpenCode find the home through their runtime, which reads `USERPROFILE`; Claude's default launch still leaves
+`CLAUDE_CONFIG_DIR` unset, since naming it moves Claude's state file and its Keychain item. Antigravity's default and
+Devin's are left as they were: neither has been seen to ignore `USERPROFILE` on Windows, and naming Devin's
+`XDG_DATA_HOME` would change where every tool its agent runs keeps data. `scripts/test-codex-default-home.ts` launches
+the default Codex account under a temporary profile.
 
 ## Managed Codex accounts on Windows
 
