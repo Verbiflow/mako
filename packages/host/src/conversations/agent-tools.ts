@@ -61,7 +61,9 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
   const listResults = new AgentListResults()
   const machineAsPerson = (caller: AgentCaller) => caller.kind === "person" && machineCall()
   // A call from another of the person's devices that acts here is held to the grant this device gave its Apex first.
-  // One that says it's another device's Apex (`apex`) comes only that way: from anywhere else it's refused.
+  // One that says it's another device's Apex (`apex`) comes only that way: from anywhere else it's refused. The kind in
+  // the stamp is the caller's own word (the gateway vouches for its device ID alone), so it only sorts calls: what holds
+  // them is the grant's signature on a device, and the account's list of its hosts on a cloud machine.
   const held = async (channel: string, args: readonly AgentCallArgument[], apex: boolean): Promise<AgentRefused | undefined> => {
     const client = hostClient()
     if (!trust || !client.startsWith(`${GATEWAY_CLIENT}desktop:`)) return apex ? APEX_FROM_ITS_DEVICE : undefined

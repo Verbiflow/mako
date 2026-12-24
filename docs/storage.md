@@ -492,7 +492,8 @@ person's review), which would put that Session's brief and work on this account'
 that moved here from another of the account's devices, or came back from the cloud, is the account's here as it was
 there, so it places as it did: a move's handoff carries the one account all the Thread's journals were launched for
 where it left, none still being vouched for (`Handoff.account`), and a device signed in to that same account owns those
-it doesn't hold yet as it claims the Thread (`ThreadStore.claim`). From a cloud machine, which no account signs in to,
+it doesn't hold yet as it claims the Thread (`ThreadStore.claim`): each journal new to it or already in that Thread,
+never one it files under another of its Threads, which stays as it was there. From a cloud machine, which no account signs in to,
 it's the device's own record of the Thread's departure there, never the machine's word. A Thread that left held for no
 one account, or arrives where another account is signed in, is owned by none there, as before. Here the
 Fin is the account's from its start, as a Thread the person starts here is (`startFin`), when the account the call
@@ -516,10 +517,14 @@ moves only from that device (`gateway:desktop:`) and under the grant this device
 account's key list (`held` in `agent-tools.ts`). A call that says it's such an Apex from anywhere else, a browser or a
 phone signed in to the account or this computer's own socket, is refused: nothing holds it to the Apex it names. A
 cloud machine keeps no grants, and a desktop's calls to it carry none, so it holds such a call to its account instead
-(`machineAgentCallTrust`): the gateway that brought the call is the account's and stamped the desktop it came from, and
-the machine reads the account's own list of its desktops on its own credential (`machineDevicesPath`). The call goes on
-only from a desktop on that list, for an Apex on that desktop. Another account's desktop isn't on it, and a machine
-that can't read the list refuses with why. A host with neither (a fixture desk, a proof host) refuses every such call.
+(`machineAgentCallTrust`, installed by `hostAgentCallTrust`). The gateway that brought the call is the account's, and
+it vouches for the device ID in the caller's stamp alone, which it took from the token the caller connected with; the
+`desktop` before it is the caller's own word, which every host says and a browser could too, so nothing trusts it. The
+machine reads the account's own list of its devices on its own credential (`machineDevicesPath`), which holds only
+those enrolled to run Mako's host: a Mac with its app (`desktop`) or a machine of the person's own with no window
+(`runtime`), never a browser, a terminal or a cloud machine. The call goes on only from a device on that list, for an
+Apex on that device. Another account's device isn't on it, and a machine that can't read the list refuses with why.
+The list is read again once 30 s old (by a monotonic clock), so a device taken off it is refused from then on. A host with neither (a fixture desk, a proof host) refuses every such call.
 Nothing places on a device for a cloud Apex: a machine's runtime can't call `mako:agents-place` (`runtimeAllows`), and
 the account relays a cloud Apex's start only to a cloud machine (`relayedCloud`), calling it directly. Without an owner
 a placed Fin's row never left its device, and its Apex's device listed it with nothing to open.
