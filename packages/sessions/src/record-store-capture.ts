@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import { stat } from "node:fs/promises"
 import type { DatabaseSync, StatementSync } from "node:sqlite"
 import { z } from "zod"
-import { Chunker, chunkHash, HASH_BYTES } from "./record-chunks.js"
+import { Chunker, chunkHash, FINE_MOST, fineChunks, HASH_BYTES, MAX_CHUNK } from "./record-chunks.js"
 import { plainRecordPath, recordChunks, statRecord } from "./record-files.js"
 import type { RecordDatabase, RecordLines, RecordRoot, RecordRow, RecordTable, RecordValue, SessionRecords } from "./harness-records.js"
 import { checkRoots, placeIn, qualify, rootFolders } from "./record-roots.js"
@@ -27,7 +27,7 @@ import { extendLayout, HELD_STAMP, RecordStoreCrossing, WholeVersionSchema } fro
 /** How far back from an append cursor a capture checks that nothing before it was rewritten. */
 const TAIL_BYTES = 64 * 1024
 
-/** A rewritten file is read this much at a time (`storeRewritten`): most of the time, the first chunk or two are all it cuts before it takes the rest as it was. */
+/** A rewritten copy is read this much at a time (`storeRewritten`): most of the time, its bytes from its last coarse cut on are less. */
 const REWRITE_PIECE = 64 * 1024
 
 /** A capture that found nothing new is logged only when it took this long. */
@@ -253,6 +253,8 @@ export class RecordStoreCapture extends RecordStoreCrossing {
   private readonly takings = new WeakMap<CaptureReport, Taking>()
   /** `RecordStoreOptions.fileDigests`. */
   private readonly fileDigests: boolean
+  /** `RecordStoreOptions.copyLayout`. */
+  private readonly copyLayout: boolean
   /** `RecordStoreOptions.held`. */
   protected readonly held: HeldPrints | null
   /** What each capture in progress hides, read as it began. */
@@ -261,6 +263,7 @@ export class RecordStoreCapture extends RecordStoreCrossing {
   constructor(folder: string, options: RecordStoreOptions) {
     super(folder, options)
     this.fileDigests = options.fileDigests ?? true
+    this.copyLayout = options.copyLayout ?? false
     this.held = options.held === undefined ? new HeldPrints(folder) : options.held
   }
 
@@ -405,10 +408,10 @@ export class RecordStoreCapture extends RecordStoreCrossing {
       } else report.unchanged += 1
     } else {
       // The writer's word on what it kept is taken only for the version the store holds of the file as the writer found it.
-      const kept = rewritten && !redaction && !this.fileDigests && !scan && head?.kind === "replace" && head.size === rewritten.was.bytes && unit.seen_path === seenPath && sameSeen(rewritten.was, unit.seen_identity, unit.seen_mtime, unit.seen_bytes) && sameSeen(rewritten.is, info.identity, info.mtimeMs, info.bytes)
+      const kept = rewritten && !redaction && !this.fileDigests && this.copyLayout && !scan && head?.kind === "replace" && head.size === rewritten.was.bytes && unit.seen_path === seenPath && sameSeen(rewritten.was, unit.seen_identity, unit.seen_mtime, unit.seen_bytes) && sameSeen(rewritten.is, info.identity, info.mtimeMs, info.bytes)
         ? await this.storeRewritten(path, info.bytes, head, rewritten, report)
         : null
-      const { chunks, digest, tail } = kept ?? (await this.storeStream(take(0, size), report, true, this.fileDigests, scan))
+      const { chunks, digest, tail } = kept ?? (await this.storeStream(take(0, size), report, true, this.fileDigests, scan, this.copyLayout))
       if (head && head.kind !== "delete" && head.size === size && (digest ? head.digest?.equals(digest) : this.sameChunks(head, chunks))) report.unchanged += 1
       else {
         this.addVersion(unit, "replace", 0, size, digest, tail, chunks, { path: seenPath }, this.stamped(report, unit.id, scan, stream))
@@ -796,90 +799,109 @@ export class RecordStoreCapture extends RecordStoreCrossing {
    * Chunks a stream of bytes, storing each chunk not yet stored; the chunk
    * list, the whole digest where it's `digested`, and the tail hash. A long
    * stream is `sliced`: what it stored so far commits, and waiting work runs,
-   * between its chunks.
+   * between its chunks. A reading copy (`RecordStoreOptions.copyLayout`) is cut as `storeRewritten` cuts it again.
    */
-  private async storeStream(source: AsyncIterable<{ bytes: Buffer }> | Iterable<{ bytes: Buffer }>, report: CaptureReport, sliced: boolean, digested: boolean, scan: WriterScan | null = null): Promise<{ chunks: Buffer; digest: Buffer | null; tail: Buffer }> {
+  private async storeStream(source: AsyncIterable<{ bytes: Buffer }> | Iterable<{ bytes: Buffer }>, report: CaptureReport, sliced: boolean, digested: boolean, scan: WriterScan | null = null, copy = false): Promise<{ chunks: Buffer; digest: Buffer | null; tail: Buffer }> {
     const chunker = new Chunker()
     const digest = digested ? createHash("sha256") : null
     const hashes: Buffer[] = []
     let size = 0
     let window: Buffer = Buffer.alloc(0)
+    // A copy's first line, while it's being read: a chunk of its own once it ends within a chunk's most.
+    let head: Buffer[] | null = copy ? [] : null
+    let headBytes = 0
     for await (const { bytes } of source) {
       digest?.update(bytes)
       scan?.push(bytes)
       size += bytes.length
       window = keepTail(window, bytes)
-      for (const chunk of chunker.push(bytes)) await this.storeChunk(chunk, hashes, report, sliced)
+      let rest = bytes
+      if (head) {
+        const line = rest.indexOf(0x0a)
+        const ends = line === -1 ? null : headBytes + line + 1
+        if (ends !== null && ends <= MAX_CHUNK) {
+          await this.storeChunk(Buffer.concat([...head, rest.subarray(0, line + 1)]), hashes, report, sliced)
+          rest = rest.subarray(line + 1)
+          head = null
+        } else if (ends === null && headBytes + rest.length < MAX_CHUNK) {
+          head.push(rest)
+          headBytes += rest.length
+          continue
+        } else {
+          // A first line longer than a chunk is cut with what follows it.
+          for (const part of head) for (const chunk of chunker.push(part)) await this.storeChunk(chunk, hashes, report, sliced)
+          head = null
+        }
+      }
+      for (const chunk of chunker.push(rest)) await this.storeChunk(chunk, hashes, report, sliced)
     }
-    for (const chunk of chunker.end()) await this.storeChunk(chunk, hashes, report, sliced)
+    if (head) for (const part of head) for (const chunk of chunker.push(part)) await this.storeChunk(chunk, hashes, report, sliced)
+    for (const rest of chunker.end()) for (const chunk of copy ? fineChunks(rest) : [rest]) await this.storeChunk(chunk, hashes, report, sliced)
     return { chunks: Buffer.concat(hashes), digest: digest?.digest() ?? null, tail: windowHash(window, size) }
   }
 
   /**
-   * A rewritten file's chunk list (`RewrittenFile`), cutting only the bytes that changed. Cut from the start, the file
-   * is cut as the version before it was from where a cut falls on one of that version's cuts inside the kept bytes:
-   * each cut depends only on the bytes since the one before. From there each of that version's chunks that ends inside
-   * the kept bytes is taken as it was (its last, cut by the file's end, never), and cutting goes on after the last.
-   * Null when the version's chunks can't be measured.
+   * A reading copy's chunk list after its writer wrote it again (`RewrittenFile`), hashing only what changed. A copy is
+   * cut as `storeStream` cuts it whole (`RecordStoreOptions.copyLayout`): its first line a chunk of its own, its body
+   * coarsely from there, and its bytes past the body's last coarse cut finely. A cut falls only by the bytes since the
+   * one before it, so each chunk of the version before that ends within the bytes the writer kept is the copy's own
+   * still, a coarse chunk's length saying which it is (`FINE_MOST`). Only the bytes from the last coarse cut kept on are
+   * read again, to find whether the bytes after them make a coarse cut, and only those after the last chunk kept are
+   * hashed, or the coarse chunks they made: a copy that grew a line sends that line and its head, not its last 16 KiB
+   * cut again. Null when the version wasn't cut this way (a build before cut a copy's head with its body), or its
+   * chunks can't be measured: the copy is read whole.
    */
   private async storeRewritten(path: string, size: number, head: Head, rewritten: RewrittenFile, report: CaptureReport): Promise<{ chunks: Buffer; digest: null; tail: Buffer } | null> {
     const { from, to, shift } = rewritten.kept
     const list = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND seq = ?").get(head.unit, head.seq))
-    if (!list) return null
-    const before: Buffer[] = []
-    for (let at = 0; at < list.chunks.length; at += HASH_BYTES) before.push(Buffer.from(list.chunks.subarray(at, at + HASH_BYTES)))
+    if (!list || from > MAX_CHUNK) return null
     const sized = this.prepared("SELECT size FROM chunks WHERE hash = ?")
-    const sizeOf = (index: number): number | null => {
-      // SAFETY: every caller passes an index below `before.length`.
-      const row = sized.get(before[index]!)
+    const hashAt = (index: number) => Buffer.from(list.chunks.subarray(index * HASH_BYTES, (index + 1) * HASH_BYTES))
+    const sizeOf = (hash: Buffer): number | null => {
+      const row = sized.get(hash)
       return row ? ChunkSizeSchema.parse(row).size : null
     }
-    const hashes: Buffer[] = []
-    // The version's chunk `index` starts at `start` in the file as it was.
-    let index = 0
-    let start = 0
-    let cutAt = 0
-    let synced = false
-    while (cutAt < size) {
-      const chunker = new Chunker()
-      let resumeAt: number | null = null
-      read: for await (const { bytes } of recordChunks(path, cutAt, size, undefined, REWRITE_PIECE)) {
-        for (const chunk of chunker.push(bytes)) {
-          await this.storeChunk(chunk, hashes, report, true)
-          cutAt += chunk.length
-          if (synced || cutAt < from) continue
-          while (index < before.length && start + shift < cutAt) {
-            const each = sizeOf(index)
-            if (each === null) return null
-            start += each
-            index += 1
-          }
-          // A chunk of the version starts here, so the one before it was cut by its bytes, not by the file's end.
-          if (index >= before.length || start + shift !== cutAt) continue
-          synced = true
-          while (index < before.length - 1) {
-            const each = sizeOf(index)
-            if (each === null) return null
-            if (start + each + shift > to) break
-            // SAFETY: `index` is below `before.length`.
-            hashes.push(before[index]!)
-            start += each
-            index += 1
-          }
-          resumeAt = start + shift
-          break read
-        }
+    const count = list.chunks.length / HASH_BYTES
+    if (count === 0 || sizeOf(hashAt(0)) !== from - shift) return null
+    // The chunks of the body before that end within the kept bytes, by where they end in the copy now.
+    const coarse: Buffer[] = []
+    const fine: Buffer[] = []
+    let keptTo = from
+    let lastCut = from
+    for (let index = 1; index < count; index++) {
+      const hash = hashAt(index)
+      const each = sizeOf(hash)
+      if (each === null) return null
+      // The last fine chunk ended where the copy did, not where its bytes cut: it's cut again with what follows it.
+      if (keptTo + each > to || (index === count - 1 && each <= FINE_MOST)) break
+      keptTo += each
+      if (each <= FINE_MOST) fine.push(hash)
+      else if (fine.length) return null
+      else {
+        coarse.push(hash)
+        lastCut = keptTo
       }
-      if (resumeAt === null) {
-        for (const chunk of chunker.end()) {
-          await this.storeChunk(chunk, hashes, report, true)
-          cutAt += chunk.length
-        }
-        break
-      }
-      cutAt = resumeAt
     }
-    if (cutAt !== size) return null
+    const hashes: Buffer[] = []
+    const heads: Buffer[] = []
+    for await (const { bytes } of recordChunks(path, 0, from)) heads.push(bytes)
+    await this.storeChunk(Buffer.concat(heads), hashes, report, true)
+    hashes.push(...coarse)
+    const chunker = new Chunker()
+    let cut = false
+    for await (const { bytes } of recordChunks(path, lastCut, size, undefined, REWRITE_PIECE)) {
+      for (const chunk of chunker.push(bytes)) {
+        cut = true
+        await this.storeChunk(chunk, hashes, report, true)
+      }
+    }
+    // The bytes past the last coarse cut: cut finely after the fine chunks kept, or wholly where a coarse cut moved it.
+    let [rest] = chunker.end()
+    if (!cut) {
+      hashes.push(...fine)
+      rest = rest?.subarray(keptTo - lastCut)
+    }
+    if (rest?.length) for (const chunk of fineChunks(rest)) await this.storeChunk(chunk, hashes, report, true)
     return { chunks: Buffer.concat(hashes), digest: null, tail: await tailHash(path, size) }
   }
 

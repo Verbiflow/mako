@@ -341,7 +341,7 @@ export class ReadingCopies {
 
   #open(): RecordStore {
     // Each copy's newest version only, and the one the account holds: every write supersedes the one before.
-    this.#store ??= new RecordStore(join(this.#folder, "store"), new NativeStores(true, join(this.#folder, "restored")), { newestOnly: true, fileDigests: false })
+    this.#store ??= new RecordStore(join(this.#folder, "store"), new NativeStores(true, join(this.#folder, "restored")), { newestOnly: true, fileDigests: false, copyLayout: true })
     return this.#store
   }
 
