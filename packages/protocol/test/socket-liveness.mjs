@@ -465,6 +465,25 @@ test("a connection opening beside others that have shown the gateway's round tri
   assert.deepEqual([sockets.near.closes, sockets.far.closes], [[], []])
 })
 
+test("a session's first connection is given a dial at a round trip measured outside it, its token's request, no longer than the ceiling allows", async (t) => {
+  const tick = clock(t)
+  for (const [measuredMs, roundTripMs] of [[300, 300], [60_000, ROUND_TRIP_MOST_MS]]) {
+    const socket = new Never()
+    const session = clientSessionOverSockets(() => socket, { roundTrip: () => measuredMs })
+    session.subscribe({ stream, after: 0 })
+    await tick(0)
+    const openingMs = 1_500 + 3 * roundTripMs
+    await tick(openingMs)
+    session.probe(stream, 1_500)
+    await tick(0)
+    assert.deepEqual(socket.closes, [], `within three of ${roundTripMs} ms and the slack`)
+    await tick(1)
+    session.probe(stream, 1_500)
+    await tick(0)
+    assert.deepEqual(socket.closes, [4000], `past them, after a measured ${measuredMs} ms`)
+  }
+})
+
 test("a wake ends at once a connection not heard from in a heartbeat, opening or open", async (t) => {
   const tick = clock(t)
   const opening = new Never()

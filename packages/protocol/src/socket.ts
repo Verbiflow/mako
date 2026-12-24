@@ -341,6 +341,12 @@ export type ClientSessionOptions = {
   quietMs?: number
   /** How long a quiet connection has to answer its probe: a phone's network can take seconds. Five unless given. */
   quietProbeMs?: number
+  /**
+   * A round trip to the gateway measured outside this session (a request to the same address for a connection's
+   * token, or another link to it), if any: how long a connection is given to open when none of this session's has
+   * shown one yet, rather than the most a round trip is taken to be.
+   */
+  roundTrip?: () => number | undefined
   /** Renews each connection's token in the socket before it's due, so it's never torn down to renew. */
   credential?: ConnectionCredential
   /**
@@ -403,14 +409,14 @@ export function clientSessionOverSockets(
   const quietCheckMs = options.quietCheckMs ?? 5_000
   const quietProbeMs = options.quietProbeMs ?? 5_000
 
-  /** The round trip this gateway's connections have shown, the longest of them, if any has. */
+  /** The round trip this gateway's connections have shown, the longest of them, or one measured outside the session. */
   const shown = (): number | undefined => {
     let most: number | undefined
     for (const connection of connections.values()) {
       const ms = connection.answer?.roundTrip()
       if (ms !== undefined && (most === undefined || ms > most)) most = ms
     }
-    return most
+    return most ?? options.roundTrip?.()
   }
 
   const connect = (endpoint: ClientEndpoint): Connection => {

@@ -563,6 +563,8 @@ export class CloudAccounts {
   #joining = false
   #token: HeldToken | undefined
   #tokenRequest: Promise<string> | undefined
+  /** How long the last request for a connection token took to be answered: a round trip to the cloud, or a little more. */
+  #tokenMs: number | undefined
   #networkWatch: AbortController | undefined
   #networkBurst: NodeJS.Timeout | undefined
   #networkQuietUntil = 0
@@ -2773,6 +2775,9 @@ export class CloudAccounts {
       {
         credential: this.#credential(),
         heartbeatMs: PING_MS,
+        // Its connections are dialed to the address its token comes from, with that token: before one has shown its
+        // round trip, a dial is timed at what the account's links have shown, or at what asking for the token took.
+        roundTrip: () => this.#accountLink?.roundTrip() ?? this.#runtimeLink?.roundTrip() ?? this.#tokenMs,
         onClosing: (_endpoint, reason) => {
           const ending = endingOf(reason)
           if (ending === "removed") void this.#removed()
@@ -2844,12 +2849,14 @@ export class CloudAccounts {
   async #refresh(): Promise<string> {
     const stored = this.#stored
     if (!stored) throw new Removed()
+    const asked = performance.now()
     const response = await this.#fetch("devices.token", new URL("/v1/devices/token", this.#require()), {
       method: "POST",
       headers: { authorization: `Bearer ${stored.credential}`, accept: "application/json" },
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_MS),
     })
+    this.#tokenMs = performance.now() - asked
     if (response.status === 401) {
       const reused = /used somewhere else/.test(await problemOf(response, ""))
       if (this.#stored !== stored) throw new Removed()

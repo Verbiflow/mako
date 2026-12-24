@@ -54,6 +54,7 @@ import {
   PROBE_ANSWER_MS,
   SILENT_WHILE_WORKING_MS,
   TREE_NOTICES_LINK_VERSION,
+  sessionStream,
 } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { DirectRoutesSchema } from "@mako/protocol/direct-routes"
@@ -142,6 +143,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   const pings = { account: 0, runtime: 0 }
   const clientPings = new Map<ServerSocket, number>()
   const silentClients = new Set<ServerSocket>()
+  /** `clientUpgrades`: a client's upgrade is taken in and never answered, as on a path that died before the 101. */
+  const held = { clientUpgrades: false }
   const eventFrame = (event: { seq: number; at: string; text: string }) =>
     encodeGatewayClientFrame({ type: "event", event: { v: PROTOCOL_VERSION, stream: `account:${account.id}`, seq: event.seq, at: event.at, event: Payload.encoded(event.text) } })
   /** The credential each refresh came with, in order. */
@@ -422,6 +425,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
       socket.end("HTTP/1.1 403 Forbidden\r\n\r\n")
       return
     }
+    if (calling && held.clientUpgrades) return
     wss.handleUpgrade(request, socket, head, (ws) => {
       if (runtime) return bridgeRuntime(ws, device.id)
       if (calling) return bridgeClient(ws, device.id)
@@ -529,6 +533,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     pings,
     clientPings,
     silentClients,
+    held,
     /** Records an event on the account's stream, as the account's object does, and sends it to every follower. */
     announce(event: AccountEvent | { type: string }, at = new Date().toISOString()) {
       const entry = { seq: accountEvents.length + 1, at, text: JSON.stringify(event) }
@@ -2068,6 +2073,32 @@ test("the runtime's link comes back by itself and claims its Threads, so the gat
   while (cloud.enrolments.length < 2) await sleep(10)
   assert.deepEqual(cloud.enrolments[1]?.threads, [{ threadId: "th-1", generation }], "claimed again on the new link")
   assert.ok(connected(mac.accounts.account().state), "and no one saw it")
+})
+
+test("a viewer connection whose upgrade the cloud never answers is given up a dial past the account link's round trip, not half a minute later", async () => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud, { direct: false })
+  try {
+    while (cloud.subscribes.length === 0) await sleep(10)
+    cloud.held.clientUpgrades = true
+    const session = mac.accounts.session()
+    const stream = sessionStream("elsewhere", "first")
+    const watch = session.subscribe({ stream, after: 0 })
+    const ended = watch.next()
+    const began = performance.now()
+    let settled = false
+    ended.then(() => (settled = true), () => (settled = true))
+    // A follower of a conversation at work asks after each silence; here, often, so the bound is what's measured.
+    while (!settled && performance.now() - began < 10_000) {
+      session.probe(stream, PROBE_ANSWER_MS)
+      await sleep(100)
+    }
+    const tookMs = performance.now() - began
+    await assert.rejects(ended, { name: "LinkClosedError" }, "given up")
+    // The account link's round trip on loopback is milliseconds: its slack and three of them, not three of 10 s.
+    assert.ok(tookMs < PROBE_ANSWER_MS + 2_000, `given up ${Math.round(tookMs)} ms after the dial`)
+    session.close()
+  } finally { await mac.accounts.close() }
 })
 
 test("a runtime link silent while it sends what another device watches is asked whether it's alive: one that answers is kept, a stalled one is replaced within seconds", async () => {

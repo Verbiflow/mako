@@ -368,11 +368,14 @@ async function slowPath(): Promise<void> {
     link.start()
     await advance(0)
     const socket = Socket.all[0]!
+    assert.equal(link.roundTrip(), undefined, "nothing shown while it opens")
     await advance(OPEN_MS)
+    assert.equal(link.roundTrip(), OPEN_MS, "its opening bounds its round trip until a pong")
     assert.equal(socket.pings, 1, "ownership waiting probes the new connection at once")
     await advance(ROUND_TRIP_MS - 100)
     await advance(100)
     assert.equal(socket.readyState, Socket.OPEN, "a slow connection's late answer to ownership's probe keeps it")
+    assert.equal(link.roundTrip(), roundTripOf([ROUND_TRIP_MS]), "then its answers give it")
     waiting = false
     link.checkWaiting()
     link.wake("network")

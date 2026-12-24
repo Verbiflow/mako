@@ -316,6 +316,11 @@ export class CloudLink {
     this.#probe(open, answerMs, silentMs)
   }
 
+  /** Its open connection's round trip as its answers have shown it, if it has one. */
+  roundTrip(): number | undefined {
+    return this.#open?.opened ? this.#open.answer.roundTrip() : undefined
+  }
+
   /** A wake and any watched sends share one ping and the original deadline. */
   #probe(open: Open, slackMs: number, silentMs?: number): void {
     if (open.probe || this.#waking) return

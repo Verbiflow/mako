@@ -106,10 +106,11 @@ export class AnswerTime {
 
 /**
  * How long a connection may take to open: `slackMs` past a dial's round trips, each `roundTripMs` (what another
- * connection to the same place has shown), or the most a round trip is taken to be when nothing there has shown one.
+ * connection or request to the same place has shown), or the most a round trip is taken to be when nothing there has
+ * shown one.
  */
 export function openingWithin(slackMs: number, roundTripMs: number | undefined): number {
-  return slackMs + DIAL_ROUND_TRIPS * (roundTripMs ?? ROUND_TRIP_MOST_MS)
+  return slackMs + DIAL_ROUND_TRIPS * Math.min(roundTripMs ?? ROUND_TRIP_MOST_MS, ROUND_TRIP_MOST_MS)
 }
 
 /** What a heartbeat needs of a socket: to send on it, and to hear what comes back. */
