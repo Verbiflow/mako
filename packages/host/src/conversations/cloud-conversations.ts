@@ -621,10 +621,10 @@ export class CloudConversations {
    */
   readonly #relayed = new Map<string, { epoch: string | undefined; revision: number }>()
   /**
-   * When the last control activity relayed of a conversation was, by its machine's clock: a resumed stream's or a direct
-   * tail's repeat of an older one goes no further, so its preview never steps back (an activity has no revision). Held by
-   * the conversation's entry, which is listed anew when it moves to another machine, whose clock says nothing of the
-   * last one's, and goes when it's forgotten.
+   * When the last control activity relayed of a device's conversation was, by the device's clock: a direct tail's
+   * repeat of an older one goes no further, so its preview never steps back (an activity has no revision). Held by the
+   * conversation's entry, which is listed anew when it moves to another device, whose clock says nothing of the last
+   * one's, and goes when it's forgotten. A cloud Thread's isn't held: its one log has nothing to repeat.
    */
   readonly #activityAt = new WeakMap<Entry, number>()
   /** Each cloud Thread's ports, served on this Mac. */
@@ -3926,8 +3926,13 @@ export class CloudConversations {
       if (address && address.conversation === activity.conversationId) activity.conversationId = entry.conversationId
       const shown = this.#entries.get(activity.conversationId)
       if (shown?.threadId !== entry.threadId) return
-      if (activity.updatedAt < (this.#activityAt.get(shown) ?? -Infinity)) return
-      this.#activityAt.set(shown, activity.updatedAt)
+      // A device's two routes can both carry what its agent did, the direct route's tail arriving after the gateway's
+      // newer word: what it did before never shows after what it did since. A cloud Thread's stream is one gap-free log on
+      // one route, which a machine replaced, its clock behind the last one's, goes on writing: it shows as it comes.
+      if (shown.runtime) {
+        if (activity.updatedAt < (this.#activityAt.get(shown) ?? -Infinity)) return
+        this.#activityAt.set(shown, activity.updatedAt)
+      }
       this.controlPreviews.activity(entry.threadId, activity)
       this.#options.emit({ type: "control-activity", payload: address ? JSON.stringify(event.data) : head.payload })
       return
@@ -4032,11 +4037,8 @@ export class CloudConversations {
     }
     const notice = ThreadMachineNoticeSchema.safeParse(parsed)
     if (!notice.success) return
-    const shown = [...this.#entries.values()].filter((each) => each.threadId === entry.threadId)
-    const conversationIds = shown.map((each) => each.conversationId)
+    const conversationIds = [...this.#entries.values()].filter((each) => each.threadId === entry.threadId).map((each) => each.conversationId)
     if (!conversationIds.length) return
-    // Its machine was lost: the next one's clock says when its agent acts, whatever the lost one's said.
-    for (const each of shown) this.#activityAt.delete(each)
     hostLog("cloud-conversations", "the cloud's word on a cloud Thread's work", { stage: "machine", state: notice.data.state, savedAt: notice.data.savedAt ?? -1 })
     if (notice.data.state === "failed") this.#heldForRecovery(entry.threadId, "notice")
     this.#options.emit(encodeRuntimeEvent({ type: "cloud-machine-notice", conversationIds, notice: notice.data }))
