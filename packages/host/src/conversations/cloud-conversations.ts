@@ -3730,7 +3730,7 @@ export class CloudConversations {
       const owner = how.runtime ?? threadId
       const again = this.#sendAgain(threadId, channel, outgoing, how, current, correlationId, gateway)
       const value = answer
-        ? await this.#deliverAnswer(owner, channel, args, { ...answer, conversationId: how.conversationId ?? String(args[0]), correlationId, deviceId }, repeat, { waitWhileOff: true, off: () => this.#answerHeldOff(how) })
+        ? await this.#deliverAnswer(owner, channel, args, { ...answer, conversationId: how.conversationId ?? String(args[0]), correlationId, deviceId }, repeat, { waitWhileOff: true })
         : again ? await this.#writes.deliver(JSON.stringify([owner, channel, args[0], ResentIdSchema.parse(args[1])]), { kind: "message", owner, conversationId: String(args[0]), requestId: ResentIdSchema.parse(args[1]) }, repeat, { again })
         : await repeat()
       if (hostCallReplay(channel) === "read") current()
@@ -3747,16 +3747,13 @@ export class CloudConversations {
 
 
 
-  /**
-   * An answer waits for its device, refused as off. The account says when a device it calls quiet wakes; one it doesn't
-   * was refused while only relinking (the gateway couldn't keep the call), and no such word will come, so it's found
-   * off as any device the cloud refuses is, and the look for devices found off says when it's back.
-   */
-  #answerHeldOff(how: { entry?: Entry; runtime?: string | undefined }): void {
-    const { entry, runtime } = how
-    const peer = runtime && this.#peers.get(runtime)
-    if (!entry || !runtime || !peer || this.#list.quietSince(runtime.slice(2))) return
-    this.#deviceOff(entry, peer, peer.path)
+  /** The account said device `deviceId` linked again: what waits for it goes, and its readers and checks follow. */
+  #deviceLinked(deviceId: string): void {
+    const runtime = "d-" + deviceId
+    this.#writes.back(runtime)
+    this.#reading?.reconnect(deviceId)
+    const peer = this.#peers.get(runtime)
+    if (peer?.off) void this.#checkOwner(runtime, peer)
   }
 
   /**
@@ -4161,6 +4158,11 @@ export class CloudConversations {
       const named = this.#named(heard)
       const event = heard.event
       const returning = event.type === "sessions-listed" ? new Set(event.sessions.filter(row => !this.#takesHere(row.session)).map(row => row.session)) : undefined
+      // The account says a device linked again (`device-quiet` with no `since`) after it went quiet, and after any call
+      // to it the gateway refused as off, whether or not it called it quiet: so a word for a device the list never held
+      // quiet changes nothing listed, yet sends what waits for that device.
+      const seq = this.#list.seq
+      const linked = event.type === "device-quiet" && event.since === null && seq !== undefined && heard.seq > seq ? event.deviceId : undefined
       if (this.#list.heard(heard)) {
         if (event.type === "device-quiet") {
           const peer = this.#peers.get("d-" + event.deviceId)
@@ -4171,13 +4173,6 @@ export class CloudConversations {
         }
         // Only the rows the change names are looked at again: one Session's state, while hundreds are listed.
         this.#reconcile(named)
-        if (event.type === "device-quiet" && event.since === null) {
-          this.#writes.back("d-" + event.deviceId)
-          this.#reading?.reconnect(event.deviceId)
-          const runtime = "d-" + event.deviceId
-          const peer = this.#peers.get(runtime)
-          if (peer?.off) void this.#checkOwner(runtime, peer)
-        }
         if (event.type === "messages-waiting") {
           this.#takeWaiting(new Set([event.session]))
           this.#retoldWaiting(event.session)
@@ -4190,6 +4185,7 @@ export class CloudConversations {
         }
         if (heard.event.type === "device-quiet" && heard.event.deviceId === this.#device) this.#ownerCheck.quiet(this.#heldQuiet())
       } else if (!this.#list.known) void this.#readList()
+      if (linked) this.#deviceLinked(linked)
     })
     void this.#readList()
   }

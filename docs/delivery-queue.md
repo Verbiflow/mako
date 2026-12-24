@@ -204,9 +204,13 @@ its own events come: an answer has no copy to go to, unlike a message, which wai
 The gateway refuses a call to a device only once its link has been down as long as the account takes to call it
 quiet, or once it said it's going, and keeps it for the device's next link before that (`docs/direct-routes.md`). One
 refused while the account doesn't call its device quiet (the gateway couldn't keep it as the device relinked: too
-large, or past what it keeps) gets no such word, so the device is found off as any the cloud refuses is, and the look
-for devices found off (every 15 seconds, while a window has one of its conversations open) says when it's back.
-Before, the answer failed as "is off", and the person answered again once the device woke.
+large, past what it keeps, or its hold couldn't be written) gets the same word: the account says the device linked
+(`device-quiet` with no `since`) at its next link after any call to it the gateway refused as off, whether or not it
+had called it quiet, so the list here may never have held it quiet. Nothing on the watcher looks for the device
+meanwhile. Before, such an answer waited on the look for devices found off, every 15 seconds while a window had one
+of its conversations open, and an answer given from the Inbox, with no conversation open, waited until something
+else came. Before that, the answer failed as "is off", and the person answered again once the device woke. This
+needs the gateway that says so (mako-cloud #765); an older one says it only for a device it called quiet.
 
 An answer on its way is kept on disk from its first try until its owner settles it, it's taken back or it's let go
 (`KeptAnswers`, `cloud/kept-answers.json`), so a host that stops (the person quits Mako, it updates, or it crashes)
