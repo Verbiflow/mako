@@ -9,6 +9,9 @@ import { spawn, type ChildProcess } from "node:child_process"
  */
 export const SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=6", "-o", "ControlMaster=no", "-o", "ControlPath=none"]
 
+/** The arguments of a tunnel's ssh to `host` carrying `forwards`: one whose forward fails ends, rather than going on without it. */
+export const tunnelArgs = (forwards: string[], host: string) => [...SSH_OPTIONS, "-o", "ExitOnForwardFailure=yes", ...forwards, host]
+
 /**
  * A command the scorecard (`scripts/scorecard-sync.ts`) runs on another computer through `program` (ssh), `what` it
  * does, given `input` on its stdin: what it says on stdout, decoded as one UTF-8 stream so a character split between two
@@ -49,7 +52,10 @@ export function boundedCommand(program: string, args: string[], { what, input, w
   })
 }
 
-/** A port asked for on the remote computer was taken there: another can be drawn. */
+/**
+ * A port asked for on the remote computer was taken there, or its ssh server refused to listen on it (ssh says the same
+ * for both): another can be drawn.
+ */
 export class PortTaken extends Error {}
 
 /** A tunnel's ssh session: `up` once its command there has said so, and `ended` with how it ended. */
@@ -78,7 +84,7 @@ export function openTunnel(program: string, args: string[], { run, what, upWithi
     child.once("close", (code, signal) => {
       const last = said.trim().split(/\r?\n/).at(-1) ?? ""
       taken = /remote port forwarding failed for listen port (\d+)/i.exec(said)?.[1]
-      resolve(`${what} ended (${code ?? signal})${taken ? `: port ${taken} on the remote computer is taken` : last ? `: ${last}` : ""}`)
+      resolve(`${what} ended (${code ?? signal})${taken ? `: port ${taken} on the remote computer is taken, or its ssh server refuses to listen there` : last ? `: ${last}` : ""}`)
     })
   })
   const up = new Promise<void>((resolve, reject) => {

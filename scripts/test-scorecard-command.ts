@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { boundedCommand, SSH_OPTIONS } from "./lib/scorecard-command.ts"
+import { boundedCommand, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 
 // How the scorecard (scripts/scorecard-sync.ts) runs a command on another computer: its answer whole, and never longer
 // than its deadline, nor at the cost of the scorecard itself.
@@ -45,5 +45,8 @@ child.stderr.setEncoding("utf8").on("data", (chunk: string) => void (said += chu
 const survivor = await new Promise<{ signal: NodeJS.Signals | null; stdout: string; stderr: string }>((resolve) => child.once("close", (_code, signal) => resolve({ signal, stdout: said, stderr: "" })))
 assert.equal(survivor.signal, null, `a program that can't be started never ends the scorecard (${survivor.signal})`)
 assert.match(survivor.stdout, /^missing: spawn \.\/no-such-scorecard-program ENOENT\nstill here\n$/, survivor.stdout + survivor.stderr)
+
+// A tunnel's ssh ends when a forward fails, rather than going on with only some of them; its host comes last.
+assert.deepEqual(tunnelArgs(["-L", "47001:127.0.0.1:47001", "-R", "48001:127.0.0.1:48001"], "pc.example.com"), [...SSH_OPTIONS, "-o", "ExitOnForwardFailure=yes", "-L", "47001:127.0.0.1:47001", "-R", "48001:127.0.0.1:48001", "pc.example.com"])
 
 console.log("scorecard command: its answer whole, ended at its deadline, and a program that can't start ends nothing")

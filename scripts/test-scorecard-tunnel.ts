@@ -27,8 +27,9 @@ const goneWithin = async (pid: number, withinMs: number) => {
 try {
   // ssh, with cmd.exe running its command there: a forward to a port that's taken there ends it as ExitOnForwardFailure
   // does; `-N` runs no command and never ends by itself; a host that never answers never says anything. Otherwise its
-  // command runs as cmd.exe runs one, each of its `&`-joined commands in turn: `echo` says its words, `more` reads its
-  // input to its end, `type nul` and `rem` read nothing, and cmd goes on past one it doesn't know.
+  // command runs as cmd.exe runs these words of one, each of its `&`-joined commands in turn: `echo` says its words,
+  // `more` reads its input to its end (none from `< nul`), `type nul` reads nothing, `rem` ends the line there, and cmd
+  // goes on past one it doesn't know. Anything else cmd does isn't here; the command's exact words are asserted below.
   const ssh = join(folder, "ssh.mjs")
   writeFileSync(ssh, `const args = process.argv.slice(2)
 const remote = args[args.indexOf("-R") + 1] ?? ""
@@ -40,9 +41,11 @@ if (args.includes("-N") || args.includes("silent.example.com")) setInterval(() =
 else {
   for (const command of args.at(-1).split("&").map((each) => each.trim())) {
     const [verb = "", ...words] = command.split(/\\s+/)
+    if (/^rem$/i.test(verb)) break
     if (/^echo$/i.test(verb)) process.stdout.write(words.join(" ") + "\\r\\n")
-    else if (/^more$/i.test(verb)) await new Promise((resolve) => process.stdin.on("data", () => undefined).once("end", resolve))
-    else if (!/^(type|rem)$/i.test(verb)) process.stderr.write("'" + verb + "' is not recognized as an internal or external command\\r\\n")
+    else if (/^more$/i.test(verb)) {
+      if (!words.includes("<")) await new Promise((resolve) => process.stdin.on("data", () => undefined).once("end", resolve))
+    } else if (!/^type$/i.test(verb)) process.stderr.write("'" + verb + "' is not recognized as an internal or external command\\r\\n")
   }
   process.exit(0)
 }
@@ -99,8 +102,8 @@ else {
 
   // A forward whose port is taken there fails before it's up, and says which port, not what it later breaks.
   const taken = openTunnel(process.execPath, [ssh, "-o", "ExitOnForwardFailure=yes", "-R", "48123:127.0.0.1:48001", "example.com"], { run: "0a1b2c3d", what: "the tunnel -R 48123" })
-  await assert.rejects(taken.up, (error) => error instanceof PortTaken && error.message === "the tunnel -R 48123 ended (255): port 48123 on the remote computer is taken, before it was up")
-  assert.equal(await taken.ended, "the tunnel -R 48123 ended (255): port 48123 on the remote computer is taken")
+  await assert.rejects(taken.up, (error) => error instanceof PortTaken && error.message === "the tunnel -R 48123 ended (255): port 48123 on the remote computer is taken, or its ssh server refuses to listen there, before it was up")
+  assert.equal(await taken.ended, "the tunnel -R 48123 ended (255): port 48123 on the remote computer is taken, or its ssh server refuses to listen there")
 
   // One never up in its time is ended, not left to hold whatever it did set up.
   const silent = openTunnel(process.execPath, [ssh, "silent.example.com"], { run: "0a1b2c3d", what: "the tunnel", upWithinMs: 300 })
