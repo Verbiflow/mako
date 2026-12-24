@@ -1130,9 +1130,12 @@ export function installMockBridge() {
   const landRecord = (id: string, snapshot: LiveSnapshot): Pick<LiveSnapshot, "base" | "baseCoveredBlocks" | "baseLiveStart"> => {
     const path = `/Users/you/.${snapshot.session.harness}/sessions/mock-${id}.jsonl`
     const known = snapshot.base?.entries ?? []
-    const landed = snapshot.blocks.slice(snapshot.baseCoveredBlocks ?? 0).map((block, index): Entry => {
+    // Each entry is stamped with the live block it stands for, and a call with its live id, as a merge stamps them.
+    const covered = snapshot.baseCoveredBlocks ?? 0
+    const landed = snapshot.blocks.slice(covered).map((block, index): Entry => {
       const { stream, ...said } = block
-      return { ...block, id: `${id}:record:${known.length + index}`, record: { file: path, ranges: [appendLine(path, said)] }, ...stream && { stream } }
+      const entry: Entry = { ...block, id: `${id}:record:${known.length + index}`, block: covered + index, record: { file: path, ranges: [appendLine(path, said)] }, ...stream && { stream } }
+      return entry.type === "tool" && block.id !== undefined ? { ...entry, liveId: block.id } : entry
     })
     const entries = [...known, ...landed]
     const ref: ThreadRef = snapshot.base?.ref ?? { harness: snapshot.session.harness, nativeId: `mock-${id}`, path, cwd: snapshot.session.cwd, title: snapshot.session.title }

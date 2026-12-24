@@ -202,19 +202,24 @@ Four rules hold this together, and each has a specific failure it prevents:
   the record holds at the start of a reply opens it under the place of the
   words that follow (a marker or prompt only the record holds takes none). A
   base page that begins after the live part is stamped as the whole base is,
-  so its items keep their names once the pages before it are read in. A call keeps its live id beside its place
-  where the record names it otherwise (OpenCode's `ses_…:call_1`, kept as
-  `call_1`: `liveId`), and a steer names its prompt by the request it streamed
-  with. A merge over a base it stamped before keeps each entry stamped so as
-  the same object, and clears a stamp a slice at a time wherever it places
-  nothing (`test-merged-pair-names.ts` holds every recorded pair to its live
-  names). A call is named by its block's place, not by the turns counted
-  since the record's cover, which a merge restarts. A place moves only where a
-  harness takes back what it streamed (`retract`, Claude's abandoned stream
-  after a steer), and then every later block's moves with it. Before, every row
-  of a covered turn was drawn again under the record's names, and a desk whose
-  base changed sooner named the turn otherwise than one still drawing it live
-  (`test-merged-identity.ts`).
+  so its items keep their names once the pages before it are read in; it is
+  aligned from its end, which is the stream's, so an item of the turn it begins
+  inside of stands for none of an earlier turn's that reads alike. The stream's
+  items before what the page holds cost that alignment nothing, so a page of a
+  long conversation aligns at the cost of the page (one that began thousands of
+  items after the live part couldn't be aligned, and named nothing). A call
+  keeps its live id beside its place where the record names it otherwise
+  (OpenCode's `ses_…:call_1`, kept as `call_1`: `liveId`), and a steer names its
+  prompt by the request it streamed with. A merge over a base it stamped before
+  keeps each entry stamped so as the same object, and clears a stamp a slice at
+  a time wherever it places nothing (`test-merged-pair-names.ts` holds every
+  recorded pair to its live names). A call is named by its block's place, not by
+  the turns counted since the record's cover, which a merge restarts. A place
+  moves only where a harness takes back what it streamed (`retract`, Claude's
+  abandoned stream after a steer), and then every later block's moves with it.
+  Before, every row of a covered turn was drawn again under the record's names,
+  and a desk whose base changed sooner named the turn otherwise than one still
+  drawing it live (`test-merged-identity.ts`).
   A long Fin can have more receipts than fit beside its newest page.
   `readHistoryParts` accepts snapshot frames of up to 524,288 UTF-16
   code units. It uses the first frame’s actual length to ask for the
