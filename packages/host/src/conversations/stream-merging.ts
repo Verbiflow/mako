@@ -133,9 +133,10 @@ function unstamped<List extends readonly Entry[]>(entries: List): List {
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!
     if (entry.block === undefined) continue
-    const { block: _, ...rest } = entry
+    const rest = { ...entry }
+    delete rest.block
     out ??= [...entries]
-    out[index] = rest as Entry
+    out[index] = rest
   }
   return (out ?? entries) as List
 }
