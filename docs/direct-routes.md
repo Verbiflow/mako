@@ -424,7 +424,10 @@ whichever route it moves to, it subscribes after the last update it heard,
 and an update it heard on both reaches its windows once. The owner keeps a
 watched conversation's updates for both routes alike:
 
-- 512 KB or 1,024 updates while the gateway watches it (`GATEWAY_KEPT`);
+- 512 KB or 1,024 updates while the gateway watches it (`GATEWAY_KEPT`),
+  each in its compact form and the one the gateway's watchers read, and whole
+  only while a watcher it went to reads only the whole form: one that reads
+  only that and missed some kept without it reads the conversation again;
 - 256 KB or 512 while only direct watchers do (`DIRECT_KEPT`), what a direct
   tail held before. Each update is kept as they were sent it, one line in the
   form they all read, as the tail kept it, so as many updates fit in it; what's

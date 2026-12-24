@@ -68,12 +68,17 @@ an older build makes the pages go whole for every watcher while it watches.
 Before this, a watcher's every page change crossed the gateway whole: over 30
 turns between two computers, 9 to 10 whole pages were 711 to 937 KB of the 1.47
 to 1.69 MB a watcher was sent. While the gateway watches a conversation, an
-update kept for its next link holds its whole line, its compact one and the one
-its watchers read as it came, never the event; while only direct watchers do, it
-holds the one line they were sent. A link whose watchers read less takes the
-newest of those they read,
-and one that missed more than was kept reads the conversation again rather than
-take a patch on a page it may not hold (`scripts/test-account-threads.ts`). A
+update kept for its next link holds its compact line and the one its watchers
+read as it came, never the event, and its whole line only while a watcher it
+went to reads only that (or it has no other they read); while only direct
+watchers do, it holds the one line they were sent. Kept whole as well, a turn's
+end at a 170-turn history was 342 KB twice over beside its 16 KB patch, about
+1 MB kept per conversation; once no watcher reads only the whole line, the ones
+kept for it go too (`unreadWhole`). A link whose watchers read less takes the
+newest of those they read, or, where it reads none of them (a watcher of an
+older build joining mid-turn), reads the conversation again; and one that
+missed more than was kept reads it again rather than take a patch on a page it
+may not hold (`scripts/test-account-threads.ts`). A
 batch's forms are each written when a reader of that form first asks
 (`encodeRuntimeEvent`, `payloadFor`). A paged window, which read everything it
 held again for every page change (9 of a watcher's 12 reads in six turns), now
