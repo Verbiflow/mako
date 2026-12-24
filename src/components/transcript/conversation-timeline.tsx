@@ -71,7 +71,8 @@ import { wokeAfterRest, type WokeAfterRest } from "@/lib/woke-after-rest"
 import { keptEntries } from "@/lib/kept-entries"
 import { RowHeights, estimateRow, sameFacts, type KeptRow, type RowFacts } from "@/lib/row-heights"
 import { whenIdle } from "@/lib/idle"
-import { readAgainCount, useReadAgain } from "@/state/transcript-owner"
+import { readAgainCount, readBeganAt, useReadAgain, whenReadAgain } from "@/state/transcript-owner"
+import { unrepairedRead } from "@mako/host/contracts/live-conversations"
 
 /** Room to show the jump button, independent of the pixel rounding at the actual end. */
 const JUMP_DISTANCE = 96
@@ -581,19 +582,33 @@ function HistoryEdge({
   )
 }
 
-function ReleasedExchange({ id, label, height, viewport, load }: {
-  id: string; label: string; height: number; viewport: HTMLDivElement | null; load: () => Promise<void>
+function ReleasedExchange({ id, label, height, viewport, liveId, load }: {
+  id: string; label: string; height: number; viewport: HTMLDivElement | null; liveId?: string; load: () => Promise<void>
 }) {
   const element = useRef<HTMLElement>(null)
   const [failed, setFailed] = useState(false)
+  /**
+   * Refused while the host couldn't confirm the conversation (`unrepairedRead`): the count (`readAgainCount`) its read
+   * began at, to ask again by itself once the host says it can (`whenReadAgain`).
+   */
+  const [again, setAgain] = useState<number>()
   const fetch = useCallback(() => {
     setFailed(false)
+    setAgain(undefined)
+    let askedAt = 0
     // Asked again once by itself; still failing, the row offers to load it again, and the host's words go to its log.
-    void quietly("an earlier turn", load).catch(error => {
+    void quietly("an earlier turn", () => {
+      const read = load()
+      askedAt = readBeganAt(liveId, read)
+      return read
+    }).catch(error => {
+      const message = error instanceof Error ? error.message : String(error)
       setFailed(true)
-      console.warn(`An earlier turn didn't load ${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}`)
+      if (unrepairedRead(message)) setAgain(askedAt)
+      console.warn(`An earlier turn didn't load ${JSON.stringify({ error: message })}`)
     })
-  }, [load])
+  }, [load, liveId])
+  useEffect(() => again === undefined ? undefined : whenReadAgain(liveId, again, fetch), [again, liveId, fetch])
   useEffect(() => {
     const node = element.current
     if (!node || !viewport || failed) return
@@ -608,7 +623,7 @@ function ReleasedExchange({ id, label, height, viewport, load }: {
   return (
     <article ref={element} data-exchange={id} data-unloaded className="scroll-mt-6" style={{ height: Math.max(28, height) }}>
       <button type="button" className="pressable text-ui text-faint" onClick={fetch}>
-        {failed ? "Try loading this turn again" : "Loading turn…"}
+        {failed && again === undefined ? "Try loading this turn again" : "Loading turn…"}
       </button>
       <span className="sr-only">{label}</span>
     </article>
@@ -2564,7 +2579,7 @@ function Timeline({
   const findMoves = useCallback(() => movesNow.current(true), [])
   const renderExchange = (exchange: ExchangeData) => exchange.unloaded !== undefined ? (
     <ReleasedExchange key={keys.get(exchange.id) ?? exchange.id} id={exchange.id} label={exchange.unloaded}
-      height={heights.current.get(`${readingSource}:${exchange.id}`) ?? 360} viewport={viewport.current}
+      height={heights.current.get(`${readingSource}:${exchange.id}`) ?? 360} viewport={viewport.current} liveId={source.liveId}
       load={() => source.liveId ? loadReleasedLiveTurn(source.liveId, exchange.id)
         : source.threadPath ? loadReleasedThreadTurn(source.threadPath, exchange.id) : Promise.resolve()} />
   ) : exchange.run ? (
