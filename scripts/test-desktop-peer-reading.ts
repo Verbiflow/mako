@@ -65,7 +65,7 @@ import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-acc
 import { withheldFile } from "@mako/host/contracts/git-workspace-search"
 import { viewer, viewerStore } from "../src/state/viewer"
 import { readTranscriptFile, readTranscriptMedia, forgetTranscriptFiles } from "../src/state/transcript-media"
-import { readAgainCount, transcriptOwner } from "../src/state/transcript-owner"
+import { readAgain, readAgainCount, readBeganAt, transcriptOwner } from "../src/state/transcript-owner"
 import { acpStore } from "../src/state/acp-state"
 import { continueNoticeChoice } from "../src/state/cloud-continues"
 import { overviewChildren } from "../src/state/apex-overview"
@@ -430,7 +430,7 @@ async function pair(t: TestContext, count = 1, options: {
         prompts.push(args)
         return encodeRuntimeValue(undefined)
       }
-      if (channel === "mako:thread-watched") return encodeRuntimeValue(undefined)
+      if (channel === "mako:thread-watched" || channel === "mako:live-close") return encodeRuntimeValue(undefined)
       if (channel === "mako:live-state") {
         await state.before(id)
         return encodeRuntimeValue(value?.session)
@@ -1195,6 +1195,178 @@ test("an image and a page refused while a flapping link kept the listing unrepai
   await t.waitFor(() => assert.ok(reconnected))
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(returnedReaders(d.events.slice(later)).filter(each => each === id), [])
+})
+
+test("a page of an off owner's copy read as the listing's repair begins, before its copy is read, loads once the repair lists its Session", async t => {
+  const { d } = await heldImage(t)
+  await d.offline()
+  // The call has waited out no repair and found its reading authorized; a repair begins before its copy is read.
+  const call = CopyHistory.prototype.call
+  t.after(() => { CopyHistory.prototype.call = call })
+  let repaired: PromiseWithResolvers<void> | undefined
+  const begun = Promise.withResolvers<void>()
+  CopyHistory.prototype.call = async function (...args) {
+    CopyHistory.prototype.call = call
+    repaired = await repairing(d)
+    begun.resolve()
+    return call.apply(this, args)
+  }
+  const page = d.bridge.liveSnapshot(d.row.conversation)
+  await begun.promise
+  repaired!.resolve()
+  assert.equal((await page)?.session.id, d.row.conversation)
+})
+
+/**
+ * Reads of the account's list, each held from when it begins until released, and a tool image refused while a link
+ * that dropped and opened again during the first kept the listing unrepaired: the second read is under way, held.
+ */
+async function refusedUnrepaired(t: TestContext, d: Awaited<ReturnType<typeof heldImage>>["d"], path: string, count = 2) {
+  const passes = Array.from({ length: count }, () => ({ began: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }))
+  let reads = 0
+  d.state.beforeList = async () => {
+    const held = passes[reads++]
+    if (!held) return
+    held.began.resolve()
+    await held.release.promise
+  }
+  let waiting = 0
+  t.after(followHostLog(line => {
+    if (line.fields?.stage === "repair" && line.fields.outcome === "waiting") waiting++
+  }))
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await passes[0]!.began.promise
+  const image = d.bridge.readLiveFile(d.row.conversation, path, "preview")
+  await t.waitFor(() => assert.equal(waiting, 1))
+  d.notice("linked")
+  passes[0]!.release.resolve()
+  await passes[1]!.began.promise
+  await assert.rejects(image, /couldn't read the account's Threads again/)
+  return { passes, waiting: () => waiting }
+}
+
+/** Waits for the next read of the list to complete, and for what it tells windows. */
+async function repairCompletes(t: TestContext, release: PromiseWithResolvers<void>) {
+  let reconnected = false
+  t.after(followHostLog(line => {
+    if (line.scope === "peer-reading" && line.fields?.outcome === "reconnect") reconnected = true
+  }))
+  release.resolve()
+  await t.waitFor(() => assert.ok(reconnected))
+  await new Promise(resolve => setImmediate(resolve))
+}
+
+test("reads that wait on a later read of the list than reads still waiting are said once more", async t => {
+  const { d, path } = await heldImage(t)
+  const passes = [0, 1].map(() => ({ began: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }))
+  let reads = 0
+  d.state.beforeList = async () => {
+    const held = passes[reads++]
+    if (!held) return
+    held.began.resolve()
+    await held.release.promise
+  }
+  let waiting = 0
+  t.after(followHostLog(line => {
+    if (line.fields?.stage === "repair" && line.fields.outcome === "waiting") waiting++
+  }))
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await passes[0]!.began.promise
+  const first = [d.bridge.readLiveFile(d.row.conversation, path, "preview"), d.bridge.readLiveFile(d.row.conversation, path)]
+  for (const read of first) void read.catch(() => undefined)
+  await t.waitFor(() => assert.equal(waiting, 1))
+  // The link drops and opens again: what's asked now waits for the read of the list that begins next, while the first
+  // reads still wait on the one under way.
+  d.notice("linked")
+  const later = readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(d.row.conversation, part))
+  void later.catch(() => undefined)
+  await t.waitFor(() => assert.equal(waiting, 2))
+  passes[0]!.release.resolve()
+  await passes[1]!.began.promise
+  passes[1]!.release.resolve()
+  await Promise.allSettled([...first, later])
+  assert.equal(waiting, 2)
+})
+
+test("an owner back while the listing is repaired has its windows told once the repair completes, not before", async t => {
+  const { d, path } = await heldImage(t)
+  assert.ok((await d.bridge.readLiveFile(d.row.conversation, path, "preview")).previewUrl)
+  await d.offline()
+  const { passes } = await refusedUnrepaired(t, d, imageReference(path))
+  // A window reads another of the owner's conversations from this desktop while the owner is off, and waits for the repair.
+  const id = d.sibling.conversation
+  const page = d.bridge.liveSnapshot(id)
+  void page.catch(() => undefined)
+  const cursor = d.events.length
+  let back = false
+  t.after(followHostLog(line => {
+    if (line.fields?.stage === "route" && line.fields.outcome === "recovered") back = true
+  }))
+  await d.online()
+  await t.waitFor(() => assert.ok(back), { timeout: 10_000 })
+  // No read of theirs is answered until the repair completes: telling them now would only be refused.
+  assert.deepEqual(returnedReaders(d.events.slice(cursor)).filter(each => each === id), [])
+  await repairCompletes(t, passes[1]!.release)
+  assert.deepEqual(returnedReaders(d.events.slice(cursor)).filter(each => each === id), [id])
+})
+
+test("a conversation refused while the listing was repaired isn't told to read again once its window closed it", async t => {
+  const { d, path } = await heldImage(t)
+  const id = d.row.conversation
+  const { passes } = await refusedUnrepaired(t, d, path)
+  assert.ok((await d.router.route("mako:live-close", [id])).handled)
+  // Opened again: its newest page waits for the repair and loads once it completes, as any read asked now does.
+  const page = readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  const cursor = d.events.length
+  await repairCompletes(t, passes[1]!.release)
+  assert.equal((await page).session.id, id)
+  assert.deepEqual(returnedReaders(d.events.slice(cursor)).filter(each => each === id), [])
+})
+
+test("a conversation refused while the listing was repaired isn't told to read again once it's forgotten here", async t => {
+  const { d, path } = await heldImage(t)
+  const id = d.row.conversation
+  const { passes } = await refusedUnrepaired(t, d, path)
+  await d.router.arrived([id])
+  const cursor = d.events.length
+  await repairCompletes(t, passes[1]!.release)
+  // The repaired listing places it here again, as a conversation this window never asked for.
+  await t.waitFor(() => assert.ok(d.router.has(id)))
+  assert.deepEqual(returnedReaders(d.events.slice(cursor)).filter(each => each === id), [])
+})
+
+test("a conversation refused while the listing was repaired isn't told to read again after its account signed out and in", async t => {
+  const { d, path } = await heldImage(t)
+  const id = d.row.conversation
+  const { passes } = await refusedUnrepaired(t, d, path, 3)
+  d.state.enrolled = false
+  d.notice("account-changed")
+  passes[1]!.release.resolve()
+  d.state.enrolled = true
+  d.notice("account-changed")
+  await passes[2]!.began.promise
+  const cursor = d.events.length
+  await repairCompletes(t, passes[2]!.release)
+  assert.deepEqual(returnedReaders(d.events.slice(cursor)).filter(each => each === id), [])
+})
+
+test("a read that joins one already out is asked again past the count that one began at", async t => {
+  const id = randomUUID()
+  const answered = Promise.withResolvers<never>()
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: { readLiveFile: () => answered.promise } } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    forgetTranscriptFiles()
+  })
+  const first = readTranscriptFile({ path: "chart.png", liveId: id })
+  void first.catch(() => undefined)
+  const began = readAgainCount(id)
+  // The window is told the conversation can be read again while the first read is out; a second preview mounts then.
+  readAgain([id])
+  const joined = readTranscriptFile({ path: "chart.png", liveId: id })
+  assert.equal(joined, first)
+  assert.equal(readBeganAt(id, joined), began)
+  assert.notEqual(readAgainCount(id), began)
 })
 
 test("a desktop sees journal images inside a refreshed native history and its offline pages", async t => {

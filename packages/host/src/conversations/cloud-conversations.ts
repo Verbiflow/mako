@@ -1738,12 +1738,15 @@ export class CloudConversations {
    * probes or follows per listing.
    */
   #resumeReaders(device?: string): void {
-    const summaries: LiveSummary[] = []
     const ids = new Set(this.#reading?.interrupted(device))
-    if (!device && !this.#reading?.repairing) {
-      for (const id of this.#unrepaired) ids.add(id)
-      this.#unrepaired.clear()
+    // While the listing is repaired no read of theirs is answered (`#afterRepair`): they're told once it completes.
+    if (this.#reading?.repairing) {
+      for (const id of ids) this.#unrepaired.add(id)
+      return
     }
+    for (const id of this.#unrepaired) ids.add(id)
+    this.#unrepaired.clear()
+    const summaries: LiveSummary[] = []
     for (const id of ids) {
       const entry = this.#entries.get(id)
       if (entry?.summary && !entry.readerClosed) summaries.push(this.#overview(entry.summary))
@@ -1855,7 +1858,9 @@ export class CloudConversations {
       this.#reading?.release(entry.conversationId)
       this.#copyHistory.released(entry.conversationId)
       peer.answeredQuiet?.readers.set(entry, "reading")
-      summaries.push({ ...entry.summary, quietSince: undefined, quietWhy: undefined, cloudContinue: undefined })
+      // While the listing is repaired no read of theirs is answered (`#afterRepair`): they're told once it completes.
+      if (this.#reading?.repairing) this.#unrepaired.add(entry.conversationId)
+      else summaries.push({ ...entry.summary, quietSince: undefined, quietWhy: undefined, cloudContinue: undefined })
     }
     hostLog("cloud-conversations", "another device is back; its conversations are read there again", { stage: "route", outcome: "recovered", open: summaries.length })
     if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries, ownerBack: true }))
@@ -1958,7 +1963,7 @@ export class CloudConversations {
     if (this.#listing) {
       const generation = this.#ownerCheck.generation()
       // Once for the reads that wait on a pass, however many (a transcript's every picture); `#passEnded` says how many.
-      if (!this.#passWaiters.size) hostLog("cloud-conversations", "reads wait for the account's Threads to be read again", { stage: "repair", outcome: "waiting" })
+      if (![...this.#passWaiters].some(waiter => waiter.generation === generation)) hostLog("cloud-conversations", "reads wait for the account's Threads to be read again", { stage: "repair", outcome: "waiting" })
       await new Promise<void>(ended => this.#passWaiters.add({ generation, ended }))
     }
     if (!held) return
