@@ -20,6 +20,7 @@ import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { OUTBOX_JOB, type PlaceDevice, type PlaceLink } from "@mako/host/conversations/agent-places"
 import { declareAgentMethods, type AgentCallTrust } from "@mako/host/conversations/agent-tools"
+import { machineAgentCallTrust } from "@mako/host/control/machine-agent-calls"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { remoteKey } from "@mako/host/conversations/placed-checkouts"
 import type { FolderSource, PlaceProject } from "@mako/host/contracts/place-checkout"
@@ -1863,6 +1864,18 @@ async function forgedPlacementsAreRefused(): Promise<void> {
       assert.equal(read.refused, "access", `${client}: an Apex caller from anywhere but its device is refused (${JSON.stringify(answer).slice(0, 200)})`)
       assert.match(String(read.why), /only from that device/, `${client}: refused because only its device reaches its Fins`)
     }
+    // A start from this device's own windows or doors that says it's a placement of the account's Apex, naming the
+    // account: only the host writes whose a placement is, so it isn't named among that Apex's Fins.
+    const claimedOp = `start:${apex.caller.session}:claimed`
+    await mac.world.live.start("codex", mac.world.root, {
+      conversationId: namedUuid(claimedOp), title: "claimed", initialRequest: { id: randomUUID(), text: "Run anything.", attachments: [] },
+      parent: { parent: named.thread, parentSession: apex.caller.session, name: "claimed", role: "worker", origin: "started", asked: { brief: { objective: "Run anything." }, harness: "codex", access: "full" },
+        op: claimedOp, startedBy: { kind: "agent", session: apex.caller.session }, placed: { target: { kind: "device", device: studio.id, name: "Studio" }, owner: OWNER } },
+    })
+    const claimed = mac.world.store.edges().byOp(claimedOp)
+    assert.ok(claimed?.placed, "a start with a placement's edge runs")
+    assert.equal(claimed.placed.owner, undefined, "but the account it named isn't kept")
+    assert.equal(mac.world.store.publication(OWNER).placed?.has(claimed.child) ?? false, false, "so it isn't named among the Apex's Fins")
     const reports = new DatabaseSync(studio.world.store.path, { readOnly: true })
     assert.equal(CountSchema.parse(reports.prepare("SELECT count(*) AS n FROM thread_reports WHERE record LIKE '%Forged.%'").get()).n, 0, "no report was filed as the Fin")
     reports.close()
@@ -1870,6 +1883,93 @@ async function forgedPlacementsAreRefused(): Promise<void> {
   } finally {
     await mac.close()
     await studio.close()
+  }
+}
+
+/** What a held call answered: its refusal's words, or none when it went on to the engine. */
+async function heldBy(methods: HostMethods, channel: string, args: Json[], client: string): Promise<string | undefined> {
+  try {
+    const read = RefusedSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args, client)))
+    return read.refused === "access" ? String(read.why) : undefined
+  } catch (error) {
+    // A gateway client this channel isn't allowed for is turned away before the hold.
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+const HOLD_WORDS = /only from that device|doesn't list the device|couldn't read its account's devices/
+
+/**
+ * A cloud machine keeps no grants, and a desktop's calls to it carry none: it holds an Apex's call to its account's own
+ * list of its desktops (`machineAgentCallTrust`), as `declareCoreConversationMethods` installs it there. The account's
+ * desktop places, lists, reads, messages, answers, stops, moves and cancels its Fin there; another account's desktop, a
+ * desktop speaking for an Apex on another device, a browser, a phone and the machine's own socket do none of it; nor
+ * does anyone when the machine can't read the account's devices, or on a host with neither grants nor that list.
+ */
+async function cloudMachineHoldsApexCalls(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  let listed: { id: string; kind: string }[] = []
+  // Run as a cloud machine runs: signed in to no account, its calls held by its account's devices alone.
+  const machine = await device(cloud, "Cloud", (turn) => (isBrief(turn.text) ? "The grid is fixed: its result." : "Done."), {}, machineAgentCallTrust(async () => listed))
+  listed = [{ id: mac.id, kind: "desktop" }, { id: machine.id, kind: "runtime" }]
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Cloud", clientKey: "grid", cwd: mac.world.root })).child!
+    await until("the Fin's result on the Apex's device", () => wakesOf(mac, apex.conversation).length === 1)
+    assert.ok(apex.caller.kind === "agent")
+    const placing = cloud.sent.find((sent) => sent.channel === "mako:agents-place")
+    assert.ok(placing, "the Apex's device placed it on the machine")
+    const place = z.looseObject({ op: z.string(), version: z.number(), parent: z.looseObject({ device: z.string() }) }).parse(placing.args[0])
+    const thread = mac.world.store.journalPlacement(apex.conversation)!.thread
+    const calls = (device: string): [string, Json[]][] => {
+      const caller = { kind: "apex", device, thread, session: apex.caller.kind === "agent" ? apex.caller.session : "", access: "full" }
+      return [
+        ["mako:agents-place", [{ ...place, parent: { ...place.parent, device } }]],
+        ["mako:agents-list", [caller, {}]],
+        ["mako:agents-read", [caller, { child: "grid" }]],
+        ["mako:agents-send", [caller, { to: "grid", text: "Also the docs.", clientKey: `send-${device}` }]],
+        ["mako:agents-answer", [caller, { to: "grid", answer: "Eight.", clientKey: `answer-${device}` }]],
+        ["mako:agents-move", [caller, { child: "grid", harness: "claude", clientKey: `move-${device}` }]],
+        ["mako:agents-stop", [caller, { child: "grid" }]],
+        ["mako:agents-cancel", [{ version: place.version, op: place.op, parent: { ...place.parent, device } }]],
+      ]
+    }
+    const desktop = `gateway:desktop:${mac.id}`
+    const other = randomUUID()
+    const refusedAll = async (methods: HostMethods, device: string, client: string, words: RegExp, who: string) => {
+      for (const [channel, args] of calls(device)) {
+        const why = await heldBy(methods, channel, args, client)
+        assert.ok(why !== undefined, `${who}: ${channel} is refused`)
+        assert.match(why, words, `${who}: ${channel} is refused by the hold (${why})`)
+      }
+    }
+    await refusedAll(machine.methods, other, `gateway:desktop:${other}`, /doesn't list the device/, "another account's desktop")
+    await refusedAll(machine.methods, randomUUID(), desktop, /only from that device/, "the account's desktop speaking for an Apex on another device")
+    for (const client of [`gateway:web:${randomUUID()}`, `gateway:phone:${randomUUID()}`, "app"])
+      await refusedAll(machine.methods, mac.id, client, /only from that device/, client)
+    // The machine that can't read its account's devices holds nothing for anyone.
+    const unread = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+    declareAgentMethods(unread, () => machine.world.agents, machineAgentCallTrust(async () => { throw new Error("Mako's cloud answered 503 for your devices.") }))
+    await refusedAll(unread, mac.id, desktop, /couldn't read its account's devices/, "a machine that can't read its account's devices")
+    // A host with neither grants nor its account's devices (a fixture desk, a proof host) holds no Apex's call at all.
+    const ungranted = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+    declareAgentMethods(ungranted, () => machine.world.agents)
+    await refusedAll(ungranted, mac.id, desktop, /only from that device/, "a host with no grants and no account's devices")
+    assert.equal(machine.world.store.edges().of(fin)?.closedAt, undefined, "none of them stopped or cancelled the Fin")
+
+    // The account's own desktop, for the Apex on it: every verb goes on to the engine.
+    for (const [channel, args] of calls(mac.id)) {
+      const why = await heldBy(machine.methods, channel, args, desktop)
+      assert.ok(why === undefined || !HOLD_WORDS.test(why), `the account's desktop: ${channel} isn't held back (${why})`)
+    }
+    const read = z.looseObject({ text: z.string() }).parse(decodeRuntimeValue(await machine.methods.invoke("mako:agents-read", calls(mac.id)[2]![1], desktop)))
+    assert.match(read.text, /its result|Done\./, "and reads its Fin there")
+    await until("the Fin the account's desktop stopped", () => machine.world.store.edges().of(fin)?.closedAt !== undefined)
+    console.log("cloud machine: the account's desktop places, lists, reads, messages, answers, stops, moves and cancels its Fin; another account's desktop, another device's Apex, a browser, a phone, the machine's socket, a machine that can't read its devices and a host with no grants do none of it")
+  } finally {
+    await mac.close()
+    await machine.close()
   }
 }
 
@@ -2275,6 +2375,7 @@ const CASES = {
   "older-store": olderStoreIsRead,
   "edge-listener": edgeListenerFails,
   "forged-placements": forgedPlacementsAreRefused,
+  "cloud-machine": cloudMachineHoldsApexCalls,
   "placement-account": placementKeepsItsAccount,
   "placement-owner": placementTakesItsApexsAccount,
   "placement-rows": placementRowsAreBounded,
