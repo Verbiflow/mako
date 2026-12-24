@@ -230,8 +230,7 @@ host). Once the link is back it sends `mako:live-resend` with that epoch and the
 (`contracts/live-resend.ts`). Only that same process takes it. That process holds every message and steer it took, so
 it answers a repeat by its id as it answered the first, or refuses it before taking it and says why. A refusal of
 one it holds under that id (a workspace rewind under way refuses every message) says nothing of the first, so it's
-`unproven`. Any other host
-answers `unproven`, unread. So does one too old to know the call, which fails it. Then the message ends as a lost
+`unproven`. Any other host answers `unproven`, unread. So does one too old to know the call, which fails it. Then the message ends as a lost
 reply, as it did before, and the outbox follows it by its receipt. So a message or steer reaches its harness at most
 once, and a held one goes on its own unless its owner's host changed while it waited.
 
@@ -251,7 +250,14 @@ moved away from that process since, to another device or a cloud Thread, answers
 as itself to its new owner, which may lack the first's receipt. The check is made where every call is routed
 (`CloudConversations.route` with `here`), so a move between the epoch check and the routing can't slip through. A
 resend lost on its way is held again and goes once more under its one operation id at the next sign its owner may be
-back, which the gateway and the owner answer as they answered the first (`CarriedOperations`).
+back, which the gateway and the owner answer as they answered the first (`CarriedOperations`). One the gateway
+answers as unknown while its owner may already be back (a call it couldn't keep across the owner's relink) goes again
+once at once, since no later sign may come; still away, its owner refuses it unapplied, and it waits.
+
+A Thread's held writes go again in the order they were made: each waits for the try before it to end, so two messages
+from two windows, or an answer and a message, reach the owner as they were sent. A message made again while one with
+its id was dismissed but its resend still out goes after that resend, as itself if the resend may have landed, so it's
+never taken twice.
 
 A held message shows in its outbox row as on its way once the link to its device is back, in place of "Mako won't
 send this again", and the host's word on how it ended reaches every window (`held-writes`): taken, or still unknown,

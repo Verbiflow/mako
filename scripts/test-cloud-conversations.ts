@@ -66,7 +66,7 @@ import { TURN_CHANGES_VERSION } from "@mako/host/contracts/turn-changes"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { HostMethods } from "@mako/host/transport/methods"
-import { runtimeArgs } from "@mako/host/contracts/runtime"
+import { decodeRuntimeArgs, runtimeArgs } from "@mako/host/contracts/runtime"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostOperationHandler, serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { CloudAccount } from "@mako/host/usage/cloud-account-methods"
@@ -3149,7 +3149,11 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
      * The owner takes the next call, and the gateway answers it unknown with the owner already back: as the hosted one
      * does a call it couldn't keep across the owner's relink (past what it keeps, or one a repeat could do twice).
      */
-    unknownAtRelink: false }
+    unknownAtRelink: false,
+    /** Holds the next resend on its way until this settles: a slow link for that one call. */
+    slowResend: undefined as Promise<void> | undefined }
+  /** The message ids resends asked the owner about, in the order they reached it. */
+  const resent: string[] = []
   /** The messages the owner's harness got, in order: what a duplicate would show twice. */
   const prompts: string[] = []
   /** The message ids this owner process holds receipts for: a restored one starts with none. */
@@ -3199,6 +3203,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
       if (channel === "mako:live-resend") {
         if (control.older) throw new Error("Unknown Mako host method")
         const [id, epoch, inner, carried] = hostCallSchema("mako:live-resend").parse(args)
+        resent.push(String(decodeRuntimeArgs(carried)[1]))
         return encodeRuntimeValue(await takeResent(control.epoch, id, epoch, carried, (call) => ownerInvoke(inner, call), (request) => receipts.has(request)))
       }
       if (channel === "mako:live-state") {
@@ -3238,6 +3243,11 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
         // This Mac's own link is down: nothing reaches the gateway.
         if (control.linkDown) throw new Error("The link closed")
         if (control.gatewayClosing) return { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: problem("unavailable", "Unavailable", operation.correlationId, "not-applied", { status: 503 }) }
+        if (operation.op === "host.live-resend" && control.slowResend) {
+          const slow = control.slowResend
+          control.slowResend = undefined
+          await slow
+        }
         if (control.online && control.unknownAtRelink) {
           await client.call(operation)
           control.unknownAtRelink = false
@@ -3291,7 +3301,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
   }
   const listings = () => events.filter((event) => event.type === "live-listed").map((event) =>
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
-  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, answers, prompts, receipts, batch, events, gatewayCalls, gatewayIds, direct, proof, refused,
+  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, answers, prompts, receipts, resent, batch, events, gatewayCalls, gatewayIds, direct, proof, refused,
     other: laptop && { conversation: other.conversation, batch: () => batch(laptop, other.conversation) },
     relocate: () => notify?.({ seq: 2, event: { type: "sessions-listed", sessions: [{ ...first, generation: 2 }] } }),
     hear: (seq: number, messages: WaitingMessage[]) => notify?.({ seq, event: { type: "messages-waiting", session: first.session, messages } }),
@@ -3917,6 +3927,35 @@ test("a message made again behind one dismissed while its resend was out goes th
   assert.ok((await again).handled, "the one made again went")
   assert.deepEqual(peer.prompts, ["request"], "the harness gets it once")
   assert.equal(peer.gatewayCalls.filter((call) => call === "host.live-prompt").length, 1, "never as itself again")
+})
+
+test("held messages for one conversation go again in the order they were made, each after the one before it", async (t) => {
+  const peer = await heardPeer(t)
+  const sent: Array<Promise<unknown>> = []
+  for (const request of ["first", "second"]) {
+    // Each reaches the owner and its answer is lost: each is held to go again.
+    peer.control.online = peer.control.loseReply = true
+    const message = peer.router.route("mako:live-prompt", [peer.first.conversation, request, request, []])
+    void message.catch(() => undefined)
+    sent.push(message)
+    await soon("tried", () => peer.gatewayIds.length > 0 && !peer.control.loseReply)
+    await outlastRepeats(t)
+    await outlastRepeats(t)
+  }
+  assert.deepEqual(peer.router.heldWrites().map((held) => held.requestId), ["first", "second"])
+  const before = peer.resent.length
+  // The link is back, and the first one's resend is slow on its way.
+  const slow = Promise.withResolvers<void>()
+  peer.control.slowResend = slow.promise
+  peer.control.online = true
+  peer.link()
+  await soon("the first one's resend on its way", () => peer.control.slowResend === undefined)
+  for (let turn = 0; turn < 50; turn++) await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.deepEqual(peer.resent.slice(before), [], "the second waits for the first")
+  slow.resolve()
+  for (const each of sent) assert.ok(((await each) as { handled: boolean }).handled)
+  assert.deepEqual(peer.resent.slice(before), ["first", "second"], "in the order they were made")
+  assert.deepEqual(peer.prompts, ["first", "second"])
 })
 
 test("a resend for a conversation that moved away from the process it named is unproven where it's routed, never sent on to its new owner", async () => {
