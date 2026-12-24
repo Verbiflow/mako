@@ -7,7 +7,7 @@ import { AGY } from "./scripted-agy.ts"
 import { RecordStore } from "../packages/sessions/src/record-store.ts"
 import { newestWriter } from "../packages/sessions/src/record-writers.ts"
 import { storeReader } from "./decode-compare.ts"
-import { assertSealed, type Sandbox } from "./harness-sandbox.ts"
+import { assertSealed, sealedHomeEnv, type Sandbox } from "./harness-sandbox.ts"
 import { harnessNamed, nativePath, run, type Harness } from "./native-harnesses.ts"
 import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
 import { restoringResume } from "@mako/host/conversations/kept-resume"
@@ -93,7 +93,7 @@ const reply = (heard: string): ScriptedReply => {
 const model = await (harness === "devin" ? scriptedWindsurf : scriptedModel)({ answers: SCRIPTED_GETS, aside: "Title", reply })
 
 /** Credentials, endpoints and homes a harness would otherwise take from this shell. */
-const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_|npm_)/
+const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|GEMINI_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_|npm_)/
 
 /** A home of its own for one build, its harness pointed at the scripted model, its PATH finding that build first. */
 async function homeFor(name: string, exe: string): Promise<{ home: string; env: NodeJS.ProcessEnv }> {
@@ -101,11 +101,7 @@ async function homeFor(name: string, exe: string): Promise<{ home: string; env: 
   await mkdir(join(root, `${name}-tmp`), { recursive: true })
   await mkdir(home, { recursive: true })
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !INHERITED.test(key)))
-  Object.assign(env, {
-    HOME: home, TMPDIR: join(root, `${name}-tmp`), PATH: [exe, env.PATH].filter(Boolean).join(delimiter),
-    XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"),
-    XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"),
-  })
+  Object.assign(env, await sealedHomeEnv(home), { TMPDIR: join(root, `${name}-tmp`), PATH: [exe, env.PATH].filter(Boolean).join(delimiter) })
   assertSealed(env, root, `${harness} ${name}`)
   await pointAt(harness, { root, home, project, env, scrub: (text) => text } satisfies Sandbox, model.url, env, `key-${name}`)
   // OpenCode ignores PATH order for its own binary.

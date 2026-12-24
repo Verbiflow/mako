@@ -11,7 +11,7 @@ import { parseVersion } from "@mako/host/contracts/runtime-version"
 import { buildTarget, PinnedArtifactSchema } from "@mako/host/contracts/harness-builds"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { nodePlatform } from "@mako/host/base/platform"
-import { assertSealed, type Sandbox } from "./harness-sandbox.ts"
+import { assertSealed, sealedHomeEnv, type Sandbox } from "./harness-sandbox.ts"
 import { harnessNamed, run, type Harness } from "./native-harnesses.ts"
 import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
 import { AGY } from "./scripted-agy.ts"
@@ -113,7 +113,7 @@ const model = await (harness === "devin" ? scriptedWindsurf : scriptedModel)({
   },
 })
 
-const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_|npm_)/
+const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|GEMINI_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_|npm_)/
 const home = join(root, "home")
 const project = join(root, "project")
 await mkdir(join(project, ".git"), { recursive: true })
@@ -123,11 +123,9 @@ await mkdir(home, { recursive: true })
 /** The one home's environment, with `build`'s folder first on PATH. */
 async function envFor(build: string): Promise<NodeJS.ProcessEnv> {
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !INHERITED.test(key)))
-  Object.assign(env, {
+  Object.assign(env, await sealedHomeEnv(home), {
     // OpenCode files a session under `$PWD` when it's set, not the working folder it runs in.
-    HOME: home, PWD: project, TMPDIR: join(root, "tmp"), PATH: [build, env.PATH].filter(Boolean).join(delimiter),
-    XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"),
-    XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"),
+    PWD: project, TMPDIR: join(root, "tmp"), PATH: [build, env.PATH].filter(Boolean).join(delimiter),
   })
   assertSealed(env, root, `${harness} shared home`)
   await pointAt(harness, { root, home, project, env, scrub: (text) => text } satisfies Sandbox, model.url, env, "key-shared")
