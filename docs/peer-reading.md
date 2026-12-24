@@ -22,8 +22,9 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   Carry live epoch and revision when known. A changed revision queues one newest read. A repaired
   stream gap that invalidates a previously complete revision sets `repair` instead: it queues the
   same read, but it is the desktop's own mark, not the owner's word, so saved files stay valid.
-  The mark holds until the owner's revision moves: a listing that only says the owner woke, slept
-  or got busy keeps it, so the copy is still checked once the owner answers.
+  The mark holds until the owner's revision moves: a listing that only says the owner woke or slept
+  keeps it, so the copy is still checked once the owner answers. (An owner at work again is a new
+  revision, since a Session's state is part of it, so its copy is read again anyway.)
   Set `online` false for a disconnected owner. Call `reconnect(device)` on a new link to resume
   interrupted reads. Reserve `read = beginRead()` just before a foreground newest request and
   pass `observe(row, snapshot, read)` the same number and the original row on completion.
