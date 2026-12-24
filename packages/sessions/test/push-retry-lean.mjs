@@ -4,7 +4,7 @@
 // record again; against one that takes them, each turn's push spent 1.8 KB of its 10 KB on a head the remote kept.
 import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -284,21 +284,73 @@ test("a device's lanes share what they know: a Session whose push went unanswere
   }
 })
 
-test("a part too big to carry with its bundle asks once at the try after one that went unanswered", async () => {
+test("a part too big to carry with its bundle asks once at the try after one that went unanswered, about every chunk", async () => {
   const { file, store, capture, close } = await world("push-retry-big")
   try {
-    // A record past what one push carries with its bundle: its chunks go in packs, after asking which the remote lacks.
-    await writeFile(file, `${JSON.stringify({ text: randomBytes(4_500_000).toString("base64") })}\n`)
+    const lines = Array.from({ length: 20 }, () => `${JSON.stringify({ text: randomBytes(20_000).toString("base64") })}\n`)
+    await writeFile(file, lines.join(""))
     await capture()
     const remote = new CountingRemote("account/devices/d1/originals")
     const sync = new RecordSync(store, remote, { soleWriter: true })
+    await sync.push("codex", "s1")
+    // The record written again, past what one push carries with its bundle: the new version names the chunks the one
+    // before named, which the remote holds, and new ones, which go in packs after asking which the remote lacks.
+    const before = await readFile(file, "utf8")
+    await writeFile(file, `${JSON.stringify({ again: true })}\n${before}${JSON.stringify({ text: randomBytes(4_500_000).toString("base64") })}\n`)
+    await capture()
     // The connection drops as the packs go: nothing taken, the push unanswered, and still more than one push carries.
     remote.putting = "dropped"
+    const asked = { calls: remote.asked, hashes: remote.hashesAsked }
     await failing(sync.push("codex", "s1"))
-    assert.equal(remote.asked, 1, "the first try asked once")
+    assert.equal(remote.asked - asked.calls, 1, "the first try asked once")
     remote.putting = "answered"
+    const retry = { calls: remote.asked, hashes: remote.hashesAsked }
     await sync.push("codex", "s1")
-    assert.equal(remote.asked, 2, "the next asked once too: too big to carry, it asks about every chunk, not about some and then all")
+    assert.equal(remote.asked - retry.calls, 1, "the next asked once too: too big to carry, it asks about every chunk, not about some and then all")
+    // What a push of its bundle alone can't name missing, the ask covers: the chunks the version before named too.
+    const [held] = [...remote.units.values()].filter((versions) => versions.length > 1)
+    const names = new Set(held.at(-1).chunks.match(/.{64}/g))
+    const named = names.size
+    assert.ok(held.at(-2).chunks.match(/.{64}/g).some((hash) => names.has(hash)), "the new version names chunks the one before did")
+    assert.equal(remote.hashesAsked - retry.hashes, named, `it asked about all ${named} chunks the version names`)
+  } finally {
+    await close()
+  }
+})
+
+test("a push the remote refuses for a gap sends the head whole again", async () => {
+  const { store, turn, close } = await world("push-gap-head")
+  try {
+    // A remote whose holdings say what it holds of each unit, as the account's do.
+    class Holding extends CountingRemote {
+      async holdings(harness, nativeId) {
+        const holdings = {}
+        for (const [key, versions] of this.units) {
+          const [h, n, unit] = key.split("\n")
+          if (h === harness && n === nativeId) holdings[unit] = versions.length - 1
+        }
+        return { holdings, next: null }
+      }
+    }
+    const remote = new Holding("account/devices/d1/originals")
+    const sync = new RecordSync(store, remote, { soleWriter: true })
+    await sync.push("codex", "s1")
+    const layout = structuredClone(remote.layout)
+    assert.ok(Object.keys(layout.roots).length)
+    for (let n = 0; n < 3; n++) {
+      await turn()
+      await sync.push("codex", "s1")
+    }
+    assert.deepEqual(remote.bundles.at(-1).layout.roots, {}, "a later push left the head out")
+    // The remote holds less than was believed: only each unit's first version, and not the session's layout or marks.
+    for (const [key, versions] of remote.units) remote.units.set(key, versions.slice(0, 1))
+    Object.assign(remote, { layout: undefined, marks: undefined })
+    await turn()
+    await sync.push("codex", "s1")
+    const again = remote.bundles.at(-1)
+    assert.ok(again.units.every((unit) => (unit.versions[0]?.seq ?? 1) > 0), "the retry goes on from what the remote holds")
+    assert.deepEqual(again.layout, layout, "and carries the head whole")
+    assert.deepEqual(remote.layout, layout, "so the remote has the session's layout again")
   } finally {
     await close()
   }
