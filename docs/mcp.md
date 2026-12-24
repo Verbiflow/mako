@@ -9,15 +9,21 @@ link issues and change appearance. Fins can report to the Thread that started
 them. Both keep the tools to lead Fins because they can start one after a
 harness has cached its listing. An automation run also gets `automation_run`.
 Simulator tools depend on setup or borrowing and project consent. A listing
-before the first turn can precede that consent check. The host checks access
-again when a tool runs. Their inputs are built once and shared by every
+before the first turn reads consent from the Session its grant names, as a
+turn would, so a harness that lists once at launch (agy) isn't handed eight
+tools its project never allowed. A server built before its Session is known
+(Claude's in-process one) lists them and leaves consent to the call. The host
+checks access again when a tool runs. Their inputs are built once and shared by every
 server: an HTTP harness's server is made for each request, and converting the
 simulator inputs each time cost 12 ms (`npm run bench:mako-mcp -- --simulators`).
 
 A harness with a tool budget gets a shorter listing (`fields=0`). Each tool
 keeps its description, field names, types and choices. The listing keeps
 field guidance for retry keys, rules, settings and the person's choice to
-use an app for a pull request. Put conditions that the schema cannot express
+use an app for a pull request. It leaves out the bounds the server checks
+anyway (lengths, numbers, item counts) and `additionalProperties: false`
+(`LEAN_DROPPED`): a call past one is refused by the field's name, and they
+were 2.3 KB of a Fin's 43 KB on agy. Put conditions that the schema cannot express
 in the tool description. For example, `worktree_bring` takes at most one of
 `entries`, `stayed` and `putBack`. Starting a `wait` needs a description even
 though listing and cancelling a wait do not. All three require a `clientKey`.
@@ -43,8 +49,10 @@ its `$schema` as well: 520 → 417 tokens. `test:tool-budget` holds it under 550
 first `js` answer carries under 1,300 (986 today).
 
 `npm run test:tool-budget` measures each role and checks the UTF-8 bytes
-counted by `fitTools`, including a run with simulators, `mako-computer` and
-room for `more_tools` and `call_tool`. Those last two appear only when a
+counted by `fitTools`: each role's lean listing with `mako-computer` and
+room for `more_tools` and `call_tool` within 85% of agy's budget, so 15% is
+the person's (`OWN_SHARE`; 18.5–22.9% left, 2026-12-23), and with a run's
+simulators too within the whole of it (7.7–12.2% left). Those last two appear only when a
 launch has servers that did not fit. The host validates calls against the
 same schemas for both listings.
 
