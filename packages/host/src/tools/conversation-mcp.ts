@@ -14,7 +14,7 @@ import { heavy } from "../base/heavy-packages.js"
 import { MAKO_SERVER_INSTRUCTIONS } from "../contracts/primer.js"
 import { FIELD_WORDS_PARAM, INSTRUCTIONS_PARAM } from "../contracts/mcp-reach.js"
 import { hostLog } from "../base/host-log.js"
-import { compactToolLists } from "./compact-schema.js"
+import { compactToolLists, hideMergedTools } from "./compact-schema.js"
 import { fitsReply, retainText } from "../base/retained-output.js"
 import { retainMakoReply } from "./retained-json.js"
 import type { McpProxy } from "./mcp-proxy.js"
@@ -193,6 +193,7 @@ export async function startConversationMcp(
       calls.heard({ door: "mcp", tool, conversation, ...(code !== undefined && { code }), ...(harness && { harness }) })
     })
     if (scope) noteListing(mako, scope)
+    hideMergedTools(mako)
     const overflow = scope?.overflow
     for (const register of makoTools) register(mako, conversationId, conversation)
     if (overflow?.names.length) registerOverflowTools(mako, overflow, conversationId)

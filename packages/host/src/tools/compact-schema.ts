@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
+import { MERGED_TOOLS } from "../contracts/merged-tools.js"
 
 /** A JSON Schema as a tools/list sends it: JSON, read as such (`z.json()`). */
 export type JsonSchema = z.core.util.JSONType
@@ -126,6 +127,26 @@ export function compactToolLists(server: McpServer, options: { fieldWords?: bool
           inputSchema: compactSchema(tool.inputSchema, true, options.fieldWords !== false),
         }
       }) })
+    })
+  return server
+}
+
+const ListedNames = z.lazy(() => z.looseObject({ tools: z.array(z.looseObject({ name: z.string() })) }))
+
+/**
+ * Lists `server`'s tools without the old names of those merged into another (`MERGED_TOOLS`), which still answer a
+ * call: a session that listed them before keeps reaching them, and a new listing pays for the one tool they became.
+ * Call after every other listing wrapper and before registering any tool, so what they read is what's listed.
+ */
+export function hideMergedTools(server: McpServer): McpServer {
+  const inner = server.server
+  const set = inner.setRequestHandler.bind(inner)
+  inner.setRequestHandler = (schema, handler) =>
+    set(schema, async (request, extra) => {
+      const result = await handler(request, extra)
+      const listed = request.method === "tools/list" ? ListedNames.safeParse(result) : undefined
+      if (!listed?.success) return result
+      return Object.assign(result, { tools: listed.data.tools.filter((tool) => !MERGED_TOOLS.has(tool.name)) })
     })
   return server
 }
