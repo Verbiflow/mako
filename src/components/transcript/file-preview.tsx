@@ -3,7 +3,8 @@ import { ChevronDownIcon, ExpandIcon, RotateCwIcon } from "lucide-react"
 import { FileIcon } from "@/components/ui/file-icon"
 import { ExpandedFilePreview } from "@/components/viewer/expanded-file-preview"
 import { heldTranscriptFile, readTranscriptFile } from "@/state/transcript-media"
-import { readAgainCount, whenReadAgain } from "@/state/transcript-owner"
+import { CATCHING_UP, readBeganAt, whenReadAgain } from "@/state/transcript-owner"
+import { hostWords } from "@/lib/mend"
 import { viewer } from "@/state/viewer"
 import { formatBytes } from "@/lib/attachments"
 import { filePreviewFormat } from "@mako/host/contracts/file-preview"
@@ -102,25 +103,25 @@ export function InlineFilePreview({
     if (!element || resolvedFile || held || loaded?.key === key) return
     let current = true
     const read = () => {
-        const askedAt = readAgainCount(context.liveId)
-        void readTranscriptFile({
+        const asked = readTranscriptFile({
           path,
           liveId: context.liveId,
           threadPath: context.threadPath,
           purpose,
-        }, { fresh: attempt > 0 }).then(
+        }, { fresh: attempt > 0 })
+        // The count the read began at, which may be one already out that this preview joined.
+        const askedAt = readBeganAt(context.liveId, asked)
+        void asked.then(
           (file) => {
             if (current) setLoaded({ key, file })
           },
           (error) => {
             if (!current) return
-            const message = error instanceof Error
-              ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")
-              : "This file could not be read"
+            const message = error instanceof Error ? hostWords(error) : "This file could not be read"
             // Only a read refused while the host couldn't confirm the conversation is asked again when it can
             // (`whenReadAgain` below, at once if it was said so while this read was out); any other failure stays
             // until the person asks.
-            setLoaded({ key, error: message, ...unrepairedRead(message) && { again: askedAt } })
+            setLoaded(unrepairedRead(message) ? { key, error: CATCHING_UP, again: askedAt } : { key, error: message })
           }
         )
     }

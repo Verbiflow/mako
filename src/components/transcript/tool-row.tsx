@@ -43,7 +43,8 @@ import { TranscriptAttachment } from "./attachment"
 import { viewer } from "@/state/viewer"
 import { loadThreadEntry } from "@/state/thread-viewing"
 import { loadLiveHistoryDetail } from "@/state/live-history"
-import { readAgainCount, whenReadAgain } from "@/state/transcript-owner"
+import { CATCHING_UP, readBeganAt, whenReadAgain } from "@/state/transcript-owner"
+import { hostWords } from "@/lib/mend"
 import {
   ChevronRightIcon,
   CheckIcon,
@@ -98,17 +99,19 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
     if (!rest) return
     let active = true
     let unwatch = () => {}
-    const askedAt = readAgainCount(liveId)
     const read = "live" in rest && liveId
       ? loadLiveHistoryDetail(liveId, rest.live.token, rest.live.at)
       : "entry" in rest && threadPath ? loadThreadEntry(threadPath, rest.entry)
       : Promise.reject(new Error("The source of this output is unavailable."))
+    // The count the read began at, which may be one already out that this row joined.
+    const askedAt = readBeganAt(liveId, read)
     void read.then(() => { if (active) setReadError(null) }, error => {
       if (!active) return
-      const message = error instanceof Error ? error.message : String(error)
-      setReadError(message)
+      const message = hostWords(error)
       // Refused while the host couldn't confirm the conversation: read again once it says it can (`readAgain`).
-      if (unrepairedRead(message)) unwatch = whenReadAgain(liveId, askedAt, () => setReadAttempt(value => value + 1))
+      const waits = unrepairedRead(message)
+      setReadError(waits ? CATCHING_UP : message)
+      if (waits) unwatch = whenReadAgain(liveId, askedAt, () => setReadAttempt(value => value + 1))
     })
     return () => {
       active = false

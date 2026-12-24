@@ -61,6 +61,30 @@ export function readAgainCount(liveId?: string): number {
 }
 
 /**
+ * What a read refused while the host couldn't confirm its conversation (`unrepairedRead`) says while it waits: it asks
+ * again by itself once the host can (`whenReadAgain`), so the host's own words, which ask the person to open it again,
+ * aren't the window's.
+ */
+export const CATCHING_UP = "This computer is catching up with the account. This loads once it has."
+
+/** The count each read in flight began at (`readBegins`), for whoever shares it. */
+const begun = new WeakMap<Promise<unknown>, number>()
+
+/**
+ * Notes that `read` of conversation `liveId` begins now. A caller that joins it later is asked again past the count it
+ * began at (`readBeganAt`), not past when it joined: told in between, the refusal it shares came after.
+ */
+export function readBegins<T>(liveId: string | undefined, read: Promise<T>): Promise<T> {
+  begun.set(read, readAgainCount(liveId))
+  return read
+}
+
+/** The count `read` began at (`readBegins`); for one not noted (an answer already held), the count now. */
+export function readBeganAt(liveId: string | undefined, read: Promise<unknown>): number {
+  return begun.get(read) ?? readAgainCount(liveId)
+}
+
+/**
  * Calls `then` once conversation `liveId` is said readable again after the `since`-th time (`readAgainCount`): at
  * once (on a microtask) if it already was, as between a read failing and its caller subscribing.
  */
