@@ -188,6 +188,7 @@ const definition: HarnessDefinition = {
   unique: [],
   cloud: cloudMakoLacks("test"),
   modelEndpoint: { via: "test", read: () => placed("http://127.0.0.1:9") },
+  runsAs: { executables: ["example"], folders: [], accountVariables: /^EXAMPLE_/ },
 }
 assert.throws(() => installHarness(host, definition), /example's live capability is filed under codex/)
 // Where its model is, which a sealed host reads before it starts it, is every harness's to say.
@@ -195,6 +196,14 @@ assert.throws(() => installHarness(host, definition), /example's live capability
   const { modelEndpoint: _endpoint, ...unplaced } = definition
   // SAFETY: a definition from an older build, before `modelEndpoint` was required: what `installHarness` must refuse.
   assert.throws(() => installHarness(host, unplaced as HarnessDefinition), /doesn't say where its model is/)
+}
+
+// What its command is called is every harness's to say, so a script's launch guard knows its launches.
+{
+  const { runsAs: _runsAs, ...unnamed } = definition
+  // SAFETY: a definition from an older build, before `runsAs` was required: what `installHarness` must refuse.
+  assert.throws(() => installHarness(host, unnamed as HarnessDefinition), /doesn't say what its command is called/)
+  assert.throws(() => installHarness(host, { ...definition, provider: "codex", runsAs: { ...definition.runsAs } }), /aren't the ones HARNESS_RUNS_AS and HARNESS_MODEL_ENDPOINTS name/)
 }
 
 // Whether a cloud machine runs it is every harness's to say: left out, without words, or claimed with nothing for a

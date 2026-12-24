@@ -1,2 +1,2 @@
-export const ACCOUNT_VARIABLE: RegExp
+export function isAccountVariable(name: string): boolean
 export function withoutAccounts(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv

@@ -41,7 +41,8 @@ export function pointNowhere(harness) {
     case "grok": return { env: { GROK_XAI_API_BASE_URL: `${NOWHERE}/v1`, GROK_CLI_CHAT_PROXY_BASE_URL: `${NOWHERE}/v1` }, args: [] }
     case "opencode": return { env: { OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeStandIn(`${NOWHERE}/v1`, "nowhere")) }, args: [] }
     case "devin": return { env: { WINDSURF_API_SERVER_URL: NOWHERE, DEVIN_API_URL: NOWHERE }, args: [] }
-    case "antigravity": return { env: { GOOGLE_GEMINI_BASE_URL: NOWHERE }, args: [] }
+    // On a key: a Google sign-in talks to Code Assist whatever its base URL says.
+    case "antigravity": return { env: { GOOGLE_GEMINI_BASE_URL: NOWHERE, GEMINI_API_KEY: "nowhere" }, args: [] }
     case "cursor": return { env: { CURSOR_BACKEND_URL: NOWHERE }, args: [] }
     default: throw new Error(`There is no endpoint setting for ${harness}'s model`)
   }

@@ -110,6 +110,7 @@ const seventh: HarnessDefinition = {
   ],
   cloud: cloudMakoLacks("No machine image carries Seven; it runs on this Mac only."),
   modelEndpoint: { via: "`SEVEN_BASE_URL`, Seven's own model's address.", read: ({ env }) => placed(env.SEVEN_BASE_URL || "https://seven.example.com") },
+  runsAs: { executables: ["seven"], folders: [{ variable: "SEVEN_HOME", inHome: [".seven"] }], accountVariables: /^SEVEN_/ },
 }
 
 const detached = detachedHarnessContext(nativeStores)

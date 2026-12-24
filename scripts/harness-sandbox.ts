@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import type { JsonObject } from "@mako/host/contracts/json"
-import { ACCOUNT_VARIABLE, withoutAccounts } from "./lib/account-variables.mjs"
+import { isAccountVariable, withoutAccounts } from "./lib/account-variables.mjs"
 import { removeScratch } from "./lib/scratch-processes.mjs"
 import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/sealed-profile.ts"
 
@@ -20,8 +20,8 @@ import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/se
 
 export const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi
 
-/** Credentials, endpoints and homes a harness would otherwise take from this shell (`ACCOUNT_VARIABLE`), and Mako's own. */
-const fromThisShell = (name: string) => ACCOUNT_VARIABLE.test(name) || name.startsWith("MAKO_")
+/** Credentials, endpoints and homes a harness would otherwise take from this shell (`isAccountVariable`), and Mako's own. */
+const fromThisShell = (name: string) => isAccountVariable(name) || name.startsWith("MAKO_")
 /** Every folder a sealed run must name inside its sandbox. */
 const SEALED = [...PROFILE_VARIABLES, "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const
 

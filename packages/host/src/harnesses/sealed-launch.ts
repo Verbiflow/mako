@@ -88,14 +88,14 @@ export function sameFolder(path: string): string {
   return onMac() || onWindows() ? real.toLowerCase() : real
 }
 
-/** The real user's own home and each harness's folder in it, by the variable that names it; read once. */
-let usersFolders: [string, string][] | undefined
+/**
+ * The real user's own home and each harness's folder in it, by the variable that names it. Read for each launch only
+ * in a sealed host (and a script's launch guard), where a launch is a test's.
+ */
 function personsFolders(): [string, string][] {
-  if (usersFolders) return usersFolders
   const home = userInfo().homedir
   const folders = [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.folders)
-  usersFolders = [["HOME", sameFolder(home)], ["USERPROFILE", sameFolder(home)], ...folders.map(({ variable, inHome }): [string, string] => [variable, sameFolder(join(home, ...inHome))])]
-  return usersFolders
+  return [["HOME", sameFolder(home)], ["USERPROFILE", sameFolder(home)], ...folders.map(({ variable, inHome }): [string, string] => [variable, sameFolder(join(home, ...inHome))])]
 }
 
 /**
