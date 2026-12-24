@@ -1284,7 +1284,8 @@ function webFollower(t: TestContext, ends: { error: () => Error; heard: boolean 
       close: () => {},
     }
   })
-  t.mock.method(gateway.session, "heardOn", (_stream: string, heard: () => void) => {
+  // A fresh gateway's own session: nothing to restore afterwards.
+  gateway.session.heardOn = (_stream, heard) => {
     const hearing = { stops: 0 }
     hearings.push(hearing)
     const timer = ends.heard ? setTimeout(heard, 5) : undefined
@@ -1292,7 +1293,7 @@ function webFollower(t: TestContext, ends: { error: () => Error; heard: boolean 
       hearing.stops++
       clearTimeout(timer)
     }
-  })
+  }
   const quiet = console.warn
   console.warn = () => undefined
   const stop = web.followMac(STUDIO, crypto.randomUUID())
