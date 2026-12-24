@@ -27,7 +27,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after } from "node:test"
 import { test } from "./lib/test-share.ts"
-import diagnosticsChannel from "node:diagnostics_channel"
+import diagnosticsChannel, { type ChannelListener } from "node:diagnostics_channel"
 import { setTimeout as delay } from "node:timers/promises"
 import { Pool, fetch as undiciFetch } from "undici"
 import WebSocket, { WebSocketServer, type WebSocket as ServerSocket } from "ws"
@@ -680,6 +680,9 @@ async function sleepyProxy(port: number) {
   }
 }
 
+/** What the HTTP client says as a request's headers go out: the request, and the connection they went on. */
+const SentHeadersSchema = z.lazy(() => z.object({ request: z.object({ path: z.string() }).loose(), socket: z.instanceof(Socket) }))
+
 /**
  * A TCP proxy in front of the fake cloud that holds each chunk `delay` ms each way, as a far-off cloud is, while a
  * connection the cloud closes closes at once, as the scorecard's link does. `dropKeptOnce` makes the next call put on a
@@ -761,8 +764,8 @@ test("on a path whose round trip outlasts what the cloud keeps a connection, no 
   try {
     // Which connection each read of the account's sign-ins goes out on.
     const went: Socket[] = []
-    const sent = (message: unknown) => {
-      const { request, socket } = z.object({ request: z.object({ path: z.string() }).loose(), socket: z.instanceof(Socket) }).parse(message)
+    const sent: ChannelListener = (message) => {
+      const { request, socket } = SentHeadersSchema.parse(message)
       if (request.path.endsWith("/sign-ins")) went.push(socket)
     }
     diagnosticsChannel.subscribe("undici:client:sendHeaders", sent)
