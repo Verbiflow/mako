@@ -1037,8 +1037,9 @@ async function driver(): Promise<void> {
         for (const deadline = Date.now() + 30_000; Date.now() < deadline && !ended; await sleep(2_000))
           ended = await ssh(`if exist ${runner} (exit 1)`).then(() => true, () => false)
         if (!ended) leftBehind(`${task}'s device was still running; ending its task`)
-        // A failed run's device log comes here, beside the report (or in the temp folder), before it goes from there.
-        if (runFailed || values.keep) {
+        // The device's log comes here, beside the report (or in the temp folder), before it goes from there, when the
+        // run failed or something stayed: what explains it is in there.
+        if (runFailed || cleanupFailed || values.keep) {
           const here = values.out ? `${values.out}.${task}.log` : join(tmpdir(), `${task}.log`)
           await ssh("type", log).then((text) => {
             writeFileSync(here, text)
