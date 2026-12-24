@@ -776,8 +776,10 @@ function threadKey(account: string, thread: string): string {
 
 /**
  * How long an ended lease and the answers naming it are kept before they're let go, so a broker's state stays the
- * size of what's live: a replayed need older than this is decided afresh. The log keeps the history. An ended Thread
- * is never let go: ending is terminal, and its mark (one key and a time) is all a broker keeps of it.
+ * size of what's live: a replayed need older than this is decided afresh. The log keeps the history. A grant scoped
+ * to a Thread that has ended is let go as long after it ends, once nothing kept names it: the Thread's mark refuses
+ * every need it could reach, so no answer changes. Every other ended grant stays, as its refusal is still its answer.
+ * An ended Thread is never let go: ending is terminal, and its mark (one key and a time) is all a broker keeps of it.
  */
 export const RETIRE_MS = 7 * 24 * 60 * 60_000
 
@@ -797,6 +799,14 @@ function retire(state: BrokerState, at: number): void {
     const ended = state.leases[id]!.ended
     if (ended && at - ended.at >= (ended.why === "released" ? RELEASED_RETIRE_MS : RETIRE_MS)) { delete state.leases[id]; retired = true }
   }
+  // A grant goes after its leases, so one ended with them goes in the same pass.
+  let named: Set<string> | undefined
+  for (const id in state.grants) {
+    const { grant, ended } = state.grants[id]!
+    if (!ended || at - ended.at < RETIRE_MS || grant.scope.level !== "thread" || state.endedThreads[threadKey(grant.scope.account, grant.scope.thread)] === undefined) continue
+    named ??= namedGrants(state)
+    if (!named.has(id)) delete state.grants[id]
+  }
   // Every lease answer `clone` keeps names a lease it holds, and only this lets one go: with none let go, no answer
   // names a lease that's gone, and the answers needn't be read.
   if (!retired) return
@@ -804,6 +814,15 @@ function retire(state: BrokerState, at: number): void {
     const answer = state.answers[key]!
     if ("lease" in answer && !state.leases[answer.lease.id]) delete state.answers[key]
   }
+}
+
+/** The grants a kept lease, ask or wait names. */
+function namedGrants(state: BrokerState): Set<string> {
+  const named = new Set<string>()
+  for (const id in state.leases) named.add(state.leases[id]!.lease.grant)
+  for (const id in state.asks) named.add(state.asks[id]!.grant)
+  for (const key in state.waiting) named.add(state.waiting[key]!.grant)
+  return named
 }
 
 /** The grant that decides a need, by the narrowest scope and then the newest; or why none does. */
@@ -1010,6 +1029,9 @@ function advance(state: BrokerState, input: BrokerInput, lapsing: boolean): Brok
       if (grant.scope.account !== state.account) return done({ rejected: "A grant of another account" })
       const known = state.grants[grant.id]
       if (known?.ended) return done({ rejected: "That grant has ended; a new grant takes a new ID" })
+      // One let go after its Thread ended can't come back under its ID: nothing would ever lend it, or let it go.
+      if (!known && grant.scope.level === "thread" && state.endedThreads[threadKey(grant.scope.account, grant.scope.thread)] !== undefined)
+        return done({ rejected: "That Thread has ended" })
       if (known && grant.version <= known.grant.version) return done({ rejected: `Grant ${grant.id} is at version ${known.grant.version} already` })
       state.grants[grant.id] = { grant, consented: known && sameReach(known.grant, grant) ? known.consented : [] }
       if (known)

@@ -783,6 +783,60 @@ describe("borrowing: exact cases", () => {
     assert.equal(again.answer.lease?.id, "l-again")
   })
 
+  test("a grant of a Thread that ended leaves the state a week after it ends; every other ended grant stays", () => {
+    const content = { version: sha("x"), size: 1 }
+    const thread = (id, thread, lifetime = { until: "thread-ends" }) => base({ id, scope: { level: "thread", account: ACCOUNT, thread }, lifetime })
+    let state = emptyBroker(ACCOUNT)
+    const logged = []
+    const at = (input) => {
+      const result = step(state, input)
+      state = result.state
+      for (const effect of result.effects) if (effect.effect === "log") logged.push(`${effect.event.event}:${effect.event.lease ?? effect.event.grant}`)
+      return result
+    }
+    at({ type: "grant", grant: thread("t1-app", "t1"), at: 1 })
+    at({ type: "grant", grant: thread("t1-kept", "t1", { until: "revoked" }), at: 1 })
+    at({ type: "grant", grant: thread("t2-revoked", "t2", { until: "revoked" }), at: 1 })
+    at({ type: "grant", grant: base({ id: "project-revoked" }), at: 1 })
+    at({ type: "borrow", need: need(), at: 2, lease: "l1", ask: "a1", content })
+    at({ type: "revoke", grant: "t2-revoked", at: 3, by: { kind: "person", account: ACCOUNT } })
+    at({ type: "revoke", grant: "project-revoked", at: 3, by: { kind: "person", account: ACCOUNT } })
+    at({ type: "thread-ended", account: ACCOUNT, thread: "t1", at: 4 })
+    assert.equal(state.grants["t1-app"].ended.why, "thread-ended")
+    at({ type: "tick", at: 4 + RETIRE_MS - 1 })
+    assert.ok(state.grants["t1-app"], "kept until its week is up")
+    at({ type: "tick", at: 4 + RETIRE_MS })
+    assert.equal(state.grants["t1-app"], undefined, "a grant of a Thread that ended is let go a week after it ends")
+    assert.equal(state.leases.l1, undefined, "with the lease that named it")
+    assert.ok(state.grants["t1-kept"] && !state.grants["t1-kept"].ended, "one that stands stays, though its Thread ended")
+    assert.ok(state.grants["t2-revoked"], "an ended grant of a Thread that goes on stays")
+    assert.ok(state.grants["project-revoked"], "and one of a project: its refusal is still its answer")
+    assert.equal(state.endedThreads[`${ACCOUNT}\0t1`], 4, "the Thread's mark stays")
+    assert.equal(at({ type: "borrow", need: need({ correlationId: "c9" }), at: 4 + RETIRE_MS, lease: "l9", ask: "a9", content }).answer.refusal.refused, "thread-ended", "its Thread is still refused")
+    assert.equal(at({ type: "borrow", need: need({ for: { ...mac, thread: "t3" }, correlationId: "c10" }), at: 4 + RETIRE_MS, lease: "l10", ask: "a10", content }).answer.refusal.refused, "revoked", "another Thread meets the project's revoke")
+    assert.equal(at({ type: "grant", grant: thread("t1-app", "t1"), at: 5 + RETIRE_MS }).rejected, "That Thread has ended", "and its ID isn't given again")
+    assert.equal(at({ type: "grant", grant: thread("t1-new", "t1"), at: 5 + RETIRE_MS }).rejected, "That Thread has ended", "nor a new one for it")
+    assert.ok(at({ type: "grant", grant: thread("t1-kept", "t1", { until: "revoked" }), at: 5 + RETIRE_MS }).rejected, "one standing keeps its own version rule")
+    assert.ok(logged.includes("granted:l1") && logged.some((line) => line.startsWith("released:")), "the log keeps the lend and its end")
+  })
+
+  test("a grant of a Thread that ended stays while a kept lease names it", () => {
+    const content = { version: sha("x"), size: 1 }
+    const grant = base({ id: "t1-app", scope: { level: "thread", account: ACCOUNT, thread: "t1" }, lifetime: { until: "revoked" } })
+    let state = step(emptyBroker(ACCOUNT), { type: "grant", grant, at: 1 }).state
+    state = step(state, { type: "revoke", grant: "t1-app", at: 2, by: { kind: "person", account: ACCOUNT } }).state
+    state = step(state, { type: "grant", grant: base({ id: "other" }), at: 2 }).state
+    state = step(state, { type: "thread-ended", account: ACCOUNT, thread: "t1", at: 3 }).state
+    // A lease kept in state that names it, as one a step before this build could leave.
+    state = { ...state, leases: { kept: { lease: { ...step(state, { type: "borrow", need: need({ for: { ...mac, thread: "t2" } }), at: 4, lease: "kept", ask: "a", content }).state.leases.kept.lease, grant: "t1-app" }, correlation: "c" } } }
+    state = step(state, { type: "tick", at: 2 + RETIRE_MS }).state
+    assert.ok(state.grants["t1-app"], "named by a lease, it stays")
+    const leaseEnded = state.leases.kept.ended.at
+    state = step(state, { type: "tick", at: leaseEnded + RETIRE_MS }).state
+    assert.equal(state.leases.kept, undefined)
+    assert.equal(state.grants["t1-app"], undefined, "and goes with it")
+  })
+
   test("a cloud Thread's simulator waits for a busy Mac, starts the moment a slot frees, runs on heartbeats and is lost without them", () => {
     const simulators = GrantSchema.parse({
       id: "sims", resource: { kind: "operation", ref: "ios-simulator.*" }, source: { kind: "capable", requires: [{ capability: "ios-simulator", where: { runtime: "iOS 26.*" } }] },
