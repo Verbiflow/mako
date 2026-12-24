@@ -813,11 +813,12 @@ test("a whole line kept for a direct watcher that reads only it goes once that w
   publisher.direct(watchers)
   const opened = watchers.watch("c", "older", 0)
   const first = opened[0]?.type === "event" ? readStreamNotice(opened[0].event.event.text)?.n ?? 0 : 0
+  const compact = "{\"id\":\"c\",\"c\":1}"
+  const rostered = "{\"id\":\"c\",\"rosterPatch\":{}}"
   // SAFETY: a batch with every form, filled only as far as the publisher reads it.
-  const event = { type: "live-batch", conversation: "c", payload: "{\"id\":\"c\",\"revision\":1}", compact: "{\"id\":\"c\",\"c\":1}", rostered: "{\"id\":\"c\",\"rosterPatch\":{}}" } as never
+  const event = { type: "live-batch", conversation: "c", payload: "{\"id\":\"c\",\"revision\":1}", compact, rostered } as never
   publisher.event("event", event)
   const whole = runtimeEventLine("event", event).length - 1
-  const { compact, rostered } = event as { compact: string; rostered: string }
   assert.equal(publisher.kept().bytes, whole + compact.length + rostered.length, "whole, for the direct watcher that reads only that, and the gateway's lines")
   // The gateway says again what its watchers read: the direct watcher still may read only the whole line, so it stays.
   publisher.watch(link, ["c"], undefined, { c: ROSTER_LIVE_FORM })
