@@ -210,8 +210,9 @@ for (const [name, text] of texts) {
 // harness source's launch it then spawns, the harnesses' own drivers it starts, or a host it runs and starts sessions in.
 const LAUNCH_GUARD = "lib/harness-launch-guard.mjs"
 const SPAWNS = /\b(?:spawn|execFile|exec|spawnSync|execFileSync|execSync|execa|fork)\(/
-/** Each harness's command, by the names it declares (`runsAs.executables`), quoted as a script names one. */
-const HARNESS_NAME = `["'\`](?:${[...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables).map((name) => name.replace(/[-.]/g, "\\$&")).join("|")})["'\`]`
+/** Each harness's command, by the names it declares (`runsAs.executables`), as a pattern. */
+const EXECUTABLES = [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables).map((name) => name.replace(/[-.]/g, "\\$&")).join("|")
+const HARNESS_NAME = `["'\`](?:${EXECUTABLES})["'\`]`
 const STARTS_A_HARNESS: ((text: string) => boolean)[] = [
   (text) => /\bfrom\s+["']@anthropic-ai\/claude-agent-sdk["']/.test(text) && /\bquery\(/.test(text),
   (text) => /\bcreateCodexEngine\(/.test(text),
@@ -455,6 +456,69 @@ assert.equal(bareImportsIn(`\`import { x } from ${written}join(scripts, "x.mjs")
 assert.equal(bareImportsIn(`\`await import(${written}resolve(root, "x.mjs"))})\``), 1, "a dynamic import of one")
 assert.equal(bareImportsIn("`import { x } from ${JSON.stringify(pathToFileURL(join(scripts, \"x.mjs\")).href)}`"), 0, "an import of its URL")
 for (const [name, text] of texts) if (bareImportsIn(text)) faults.push(`scripts/${name}: code it writes imports a bare path, which Windows reads as a URL with scheme c:; import pathToFileURL(path).href`)
+
+// What the launch guard can't hold (docs/development.md), kept out of the repository's own scripts: a shell line that
+// puts a folder before the shims and then starts a harness through `exec`, `command`, `env` or `xargs`, which look
+// past the guard's function, and a harness run in a shell that reads none of the guard's startup files (fish, dash,
+// PowerShell with its profile, `sh` as a login shell, which is dash on Linux, and an interactive bash, whose alias
+// comes before a function). This file runs each on purpose, on stand-ins, to show what the guard holds.
+const A_HARNESS = String.raw`(?:[\w./~$-]*/)?(?:${EXECUTABLES})(?![\w-])`
+const LOOKS_PAST = new RegExp(String.raw`\b(?:exec|command|xargs)(?:\s+-\S+)*\s+${A_HARNESS}|\benv(?:\s+(?:-\S+|\w+=\S*))*\s+${A_HARNESS}`)
+const PUTS_A_FOLDER_FIRST = /(?<![.\w$])PATH=/
+const NAMES_A_HARNESS = new RegExp(String.raw`(?<![\w./-])(?:${EXECUTABLES})(?![\w-])`)
+const SHELL_CALL = /\b(?:spawn|spawnSync|execFile|execFileSync|execa)\(\s*["'`](?:[^"'`\s]*[\\/])?(fish|dash|pwsh|powershell|sh|bash)(?:\.exe)?["'`]\s*,\s*\[([^\]]*)\]/g
+const SHELL_LINE = /(?:^|["'`;&|(]\s*)(?:[^\s"'`]*\/)?(fish|dash|pwsh|powershell|sh|bash)(?:\.exe)?((?:\s+-[-\w]+)+)/g
+/** Whether `shell`, started with `flags`, reads none of the guard's startup files, or reads its own after them. */
+function readsNoGuardFile(shell: string | undefined, flags: string): boolean {
+  if (shell === "fish" || shell === "dash") return true
+  if (shell === "pwsh" || shell === "powershell") return !/(?:^|\s)-no(?:p|profile)\b/i.test(flags)
+  if (shell === "sh") return /(?:^|\s)(?:-[a-z]*l|--login)/.test(flags)
+  return shell === "bash" && /(?:^|\s)-[a-z]*i/.test(flags)
+}
+/** Each line of `text` that starts a harness in one of the forms the guard can't hold. */
+function unheldShellsIn(text: string): string[] {
+  const lines = text.split("\n").map((line) => (/^\s*(?:#|\/\/|\*|\/\*)/.test(line) ? "" : line))
+  const code = lines.join("\n")
+  const found: string[] = []
+  if (PUTS_A_FOLDER_FIRST.test(code)) lines.forEach((line, index) => { if (LOOKS_PAST.test(line)) found.push(`${index + 1}: puts a folder first on its PATH and starts a harness through exec, command, env or xargs, which look past the guard's shims`) })
+  for (const call of code.matchAll(SHELL_CALL)) {
+    const flags = [...(call[2] ?? "").matchAll(/["'`](-[-\w]+)["'`]/g)].map((flag) => flag[1]).join(" ")
+    if (readsNoGuardFile(call[1], flags) && NAMES_A_HARNESS.test(code)) found.push(`${code.slice(0, call.index).split("\n").length}: starts ${call[1]} ${flags}, which reads none of the guard's startup files, in a script that names a harness`)
+  }
+  lines.forEach((line, index) => {
+    for (const shell of line.matchAll(SHELL_LINE)) if (readsNoGuardFile(shell[1], shell[2] ?? "") && NAMES_A_HARNESS.test(line)) found.push(`${index + 1}: runs a harness in ${shell[1]}${shell[2]}, which reads none of the guard's startup files`)
+  })
+  return found
+}
+const unheldIn = (text: string) => unheldShellsIn(text).length
+assert.equal(unheldIn(`spawnSync("sh", ["-c", 'PATH="$HOME/.local/bin:$PATH" exec claude -p hi'])`), 1, "exec after a folder put first")
+assert.equal(unheldIn(`export PATH=/opt/tools/bin:$PATH\ncommand -p opencode run hi`), 1, "command, in a shell script")
+assert.equal(unheldIn(`execSync("env PATH=/opt/tools/bin:$PATH codex exec hi")`), 1, "env, which takes the PATH it's given")
+assert.equal(unheldIn(`PATH=/opt/tools/bin:$PATH\necho hi | xargs -0 ~/.grok/bin/grok -p`), 1, "xargs, a harness by its path")
+assert.equal(unheldIn(`execSync("exec claude -p hi")`), 0, "exec with the shims first, which hold it")
+assert.equal(unheldIn(`spawn("fish", ["-c", "claude -p hi"])`), 1, "fish")
+assert.equal(unheldIn(`spawn(\n  "pwsh",\n  ["-Command", "opencode run hi"],\n)`), 1, "PowerShell with its profile")
+assert.equal(unheldIn(`spawn("powershell.exe", ["-NoProfile", "-Command", "opencode run hi"])`), 0, "PowerShell without it")
+assert.equal(unheldIn(`execSync("dash -c 'devin -p hi'")`), 1, "dash")
+assert.equal(unheldIn(`execSync("sh -lc 'opencode run hi'")`), 1, "sh as a login shell, dash on Linux")
+assert.equal(unheldIn(`spawnSync("/bin/bash", ["-ic", "grok -p hi"])`), 1, "an interactive bash, whose alias comes first")
+assert.equal(unheldIn(`spawnSync("bash", ["-lc", "grok -p hi"])`), 0, "a login bash, which reads the guard's BASH_ENV")
+assert.equal(unheldIn(`spawn("fish", ["-c", "ls"])`), 0, "fish running no harness")
+assert.equal(unheldIn(`// spawn("fish", ["-c", "claude -p hi"])`), 0, "a comment")
+const SHELL_SOURCES = [
+  ...[...texts].map(([name, text]) => [`scripts/${name}`, text] as const),
+  ...readdirSync(scripts).filter((name) => name.endsWith(".sh")).map((name) => [`scripts/${name}`, readFileSync(join(scripts, name), "utf8")] as const),
+  ...ciFiles.filter((file) => !file.startsWith("scripts")).map((file) => [file, readFileSync(join(root, file), "utf8")] as const),
+  ["package.json", readFileSync(join(root, "package.json"), "utf8")] as const,
+]
+const SHOWS_EACH_FORM = "scripts/test-real-model-guard.ts"
+let shownForms = 0
+for (const [where, text] of SHELL_SOURCES) {
+  const unheld = unheldShellsIn(text)
+  if (where === SHOWS_EACH_FORM) shownForms = unheld.length
+  else faults.push(...unheld.map((line) => `${where}:${line}; start it by name with the shims first, in zsh, sh or bash (not interactive), or in PowerShell with -NoProfile`))
+}
+assert.ok(shownForms > 0, "this file, which runs each form on stand-ins, is read and found")
 
 assert.deepEqual(faults, [], `Reach a real model only through the chokepoints (scratch-harness-home.ts, lib/real-models.mjs, opencode-free-models.ts), and never beside other tests without ${IF_REAL_MODELS_FLAG}. Or name a script in this test's exemptions with why it sends nothing:\n${faults.join("\n")}`)
 
