@@ -258,6 +258,14 @@ status, pull request and live reads share a pending answer only for the same own
 permission. A write, a batch, a wake or a different connection ends sharing. Focus renewals and releases each reach
 the gateway as passive calls. They neither wake a machine nor start a conversation capture.
 
+Viewing a cloud Thread never leaves anything waiting in its queue, where it would keep the Thread from being archived
+("A message is on its way"). What a window asks by itself as it shows the Thread goes passive: the files its
+transcript names, the place a limit moved it from, and the machine's last setup, as well as the app tab and focus.
+The transcript and changes still wake the machine. They go as reads that won't wait out a failed start
+(`whenUnstarted: "refuse"`), so a machine that can't start answers them as soon as its wake fails, and the desk asks
+again when it answers. Before this, opening a Thread whose machine couldn't start kept each of those calls queued for
+up to half an hour. `WINDOW_LOOKS` in `CloudConversations` lists them, and `test:cloud-conversations` holds it.
+
 An unavailable device can use its saved copy only after a definite refusal. A cloud disconnect stays a cloud
 disconnect even if it names a conversation. The host preserves the existing conversation and delivery fields when
 forwarding it. Desktop main returns a structured failure to its own preload so Electron cannot add an exception
