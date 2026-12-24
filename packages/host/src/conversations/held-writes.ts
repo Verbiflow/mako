@@ -8,7 +8,8 @@ import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/ho
  * `mako:live-permission`: an approval keeps one answer by its digest and a host that restarted refuses one it didn't
  * raise; a question's answer goes as the request of the question's id. It goes again as itself, the same operation.
  * Before, a watcher's answer given while its link was down failed as "check that your last action went through", and
- * the person had to answer again once it was back.
+ * the person had to answer again once it was back. An answer to a device that's off (asleep, or its app quit) has
+ * nowhere else to wait, so it waits here until the device wakes (`waitWhileOff`).
  *
  * A message or a steer (`resentOnLoss`) goes again through the host the first went to (`mako:live-resend`), which a
  * restored or restarted owner refuses unread: a repeat of it as itself could reach an owner without the first's receipt.
@@ -23,6 +24,13 @@ type HeldLog = (message: string, fields: Record<string, string | number>) => voi
  * receipt.
  */
 export type SendAgain<T> = () => Promise<{ value: T } | undefined>
+
+/**
+ * How a held write goes. `waitWhileOff`: refused by the cloud because its device is off, before anything reached it, it
+ * waits for the device to wake rather than failing as off; a message isn't, as the account keeps it for its device by
+ * its id. `again`: what goes in its place after a loss that may have reached the owner.
+ */
+export type HeldDelivery<T> = { waitWhileOff?: true; again?: SendAgain<T> }
 
 /** `T`: what the owner answers a write with, as its caller takes it. */
 export class HeldWrites<T> {
@@ -46,19 +54,18 @@ export class HeldWrites<T> {
    * Sends `send` until it's answered. A loss (`RuntimeDisconnectedError`: the link dropped, or the owner's did with the
    * write on its way) keeps it until `back` is next called, and it goes again; the owner's answer, a value or a
    * refusal, settles it. An owner the cloud found off before anything reached it refuses it as that, as any call to a
-   * device that's off is, unless an earlier try may have reached it: then it waits for the owner too. `send` is one
-   * operation: every call of it carries the same id. After a loss that may have reached the owner, `again`, when given,
-   * goes in its place. `key` names what it sends.
+   * device that's off is, unless an earlier try may have reached it or it `waitWhileOff`: then it waits for the owner
+   * too. `send` is one operation: every call of it carries the same id. `key` names what it sends.
    */
-  deliver(key: string, send: () => Promise<T>, again?: SendAgain<T>): Promise<T> {
+  deliver(key: string, send: () => Promise<T>, how: HeldDelivery<T> = {}): Promise<T> {
     const joined = this.#held.get(key)
     if (joined) return joined
-    const delivered = this.#deliver(send, again).finally(() => this.#held.delete(key))
+    const delivered = this.#deliver(send, how).finally(() => this.#held.delete(key))
     this.#held.set(key, delivered)
     return delivered
   }
 
-  async #deliver(send: () => Promise<T>, again: SendAgain<T> | undefined): Promise<T> {
+  async #deliver(send: () => Promise<T>, { waitWhileOff, again }: HeldDelivery<T>): Promise<T> {
     let lost: RuntimeDisconnectedError | undefined
     for (let held = 0; ; held++) {
       // Armed before the try: a link that comes back while it fails still sends it again.
@@ -81,8 +88,10 @@ export class HeldWrites<T> {
         if (!(error instanceof RuntimeDisconnectedError) || this.#closed || error === lost) throw error
         // A loss that may have reached the owner stays the write's loss: a later one before anything did can't undo it.
         if (!lost?.unconfirmed) lost = error
-        if (error instanceof OwnerUnavailableError && !lost.unconfirmed) throw error
-        this.#log("a write waits for the link to its owner", { stage: "send", outcome: "held", held, delivery: lost.unconfirmed ? "unconfirmed" : "not-applied" })
+        const off = error instanceof OwnerUnavailableError && !lost.unconfirmed
+        if (off && !waitWhileOff) throw error
+        this.#log(off ? "a write waits for its owner to wake" : "a write waits for the link to its owner",
+          { stage: "send", outcome: "held", held, delivery: lost.unconfirmed ? "unconfirmed" : "not-applied" })
         if (!(await back)) throw lost
       } finally {
         this.#waiting.delete(hear)
@@ -92,7 +101,7 @@ export class HeldWrites<T> {
 
   /**
    * A link may be back: the gateway's opened again, the Mac woke, a direct route opened or closed, or a device was heard
-   * (it answered, the account said it's reachable, or its events came).
+   * (it answered, the account said it woke, or its events came).
    */
   back(): void {
     for (const hear of this.#waiting) hear(true)
