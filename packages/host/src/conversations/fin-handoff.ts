@@ -123,7 +123,7 @@ export function handoffLines(facts: HandoffFacts, now: number): string[] {
     ...(branch && !landed ? [`- ${files ? `Its change is on branch ${branch}, not landed yet` : `It worked on branch ${branch}`}${facts.onIt ? ", which you start from" : `: if your work uses it, merge ${facts.readable ? "that branch" : `origin/${branch}`} into yours first`}.${files ? ` It changed ${someOf(files, uncommitted ? FILES / 2 : FILES)}.` : ""}`] : []),
     ...uncommittedLine(facts, merged),
     facts.readable
-      ? `- For more, ${result && result.summary.length > RESULT ? `agents_read child ${name} gives its whole report, and ` : ""}thread_history with thread "fin:${name}" searches what it read, did and said: search for what you need, never read it whole.`
+      ? `- For more, ${result && result.summary.length > RESULT ? `agents_read child ${name} gives its whole report, and ` : ""}thread_search with thread "fin:${name}" finds what it read, did and said: search for what you need, never read it whole.`
       : `- For more, ask your lead: its history is on another device.`,
   ]
 }

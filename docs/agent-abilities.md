@@ -353,7 +353,7 @@ reach their Apex and the person once.
     limits left and resets. What's missing is machine slots: add `room.machines` (used of allowed).
 12. **Versioned `show` artifacts.** `show {files, name}`: the same name records a new version (`media/show-tool.ts`'s
     `shown` table gains `name`, `version`), and the earlier card links the newer.
-13. **Cross-Thread search.** `thread_history` with `action: "search", thread: "project"` searches this device's
+13. **Cross-Thread search.** `thread_search` with `thread: "project"` searches this device's
     project with the same `SEARCH_CHARS` budget, reading first the Threads the Thread index ranks for the words
     (`docs/thread-index.md`); ranked Threads past the budget are named with their snippet. For a date range or work on
     other devices, use the project pages below.
@@ -407,22 +407,22 @@ from a scratch HOME, kept local.
 
 ## Project history pages
 
-Use `thread_history` with `thread: "project"` for both steps. The current Session supplies the project. The agent
+Use `thread_read` with `thread: "project"` for both steps. The current Session supplies the project. The agent
 cannot supply a path, device or account. Archived Sessions stay out of the results.
 
-1. `action: "list"` reads the local listing, the signed-in account's recent rows and a page of older backed-up Sessions, without opening transcripts.
+1. `thread: "project"` alone lists Sessions: it reads the local listing, the signed-in account's recent rows and a page of older backed-up Sessions, without opening transcripts.
    Optional ISO timestamps `since` (inclusive) and `until` (exclusive) select each Session by its **last activity**.
    A Session created in March and active yesterday belongs to yesterday. The range selects Sessions, not messages.
    The list includes each Session once, with its Thread ID. It orders by last activity, then Session ID. Pass
    `next` as `cursor` without dates to continue the same selection. A new arrival appears on a fresh list.
    The default and maximum `limit` are 20; a larger one reads as 20. Narrow the dates if the local and recent selection exceeds 8,192 Sessions.
 
-`limit` counts on the other actions too: `search` shows that many hits a page (at most 25) and `turns` lists that many
-of the newest turns (at most 80). Only `since`, `until`, `cursor` and `sessions` belong to `list` and `batch`, and the
-refusal names the one sent. A range like `12.7-9`, whose end is below its turn, reads entries 7–9 of turn 12, as agents
-write it; `12.7-14` still reads from entry 7 of turn 12 to turn 14. A payload ref naming a field its entry lacks
+`limit` counts on the other calls too: `thread_search` shows that many hits a page (at most 25) and `thread_read`'s
+index lists that many of the newest turns (at most 80). Only `since`, `until`, `cursor` and `sessions` belong to the
+project's pages; `thread_read` refuses two reads at once (`turns` and `ref`, say) by name. A range like `12.7-9`, whose end is below its turn, reads entries 7–9 of turn 12, as agents
+write it; `12.7-14` still reads from entry 7 of turn 12 to turn 14. A `ref` naming a field its entry lacks
 (`/input` of a reply) reads the field it has and says so (`test-thread-history.ts`).
-2. `action: "batch"` accepts `sessions: [{session: "…"}, {session: "…"}]` with up to four IDs. Each returns a page
+2. `sessions: [{session: "…"}, {session: "…"}]` reads up to four of them. Each returns a page
    of newest-first excerpts. An optional literal `query` matches case-insensitively. For each Session with a
    `next`, pass it as that item's `cursor` and repeat the same query. An empty page can have a next page.
    Results say `limited` when a tool preview left content out. `unavailable` means the page could not be read.
@@ -430,7 +430,7 @@ write it; `12.7-14` still reads from entry 7 of turn 12 to turn 14. A payload re
    for five minutes, scoped to the calling conversation, project and account. Each page checks access again.
 
 A person can attach a conversation listed by another desktop without granting the agent file access.
-For an exact attachment in the same project, `thread_history` explains when the Thread or its Apex needs
+For an exact attachment in the same project, `thread_read` explains when the Thread or its Apex needs
 a current file grant. It checks access again before returning any text. An unresolved project or placement
 stays ambiguous. The attachment never reads a sibling or a backup.
 

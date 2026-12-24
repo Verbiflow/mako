@@ -57,7 +57,7 @@ const localCalls = installBridge(() => ({
 const local = await send(`Compare ${localToken} before editing.`, [localThread])
 assert.equal(words(local), "Compare [Conversation 1: Exact local reference] before editing.", "the words carry the marker, never the raw token")
 assert.match(local, /history \(codex, 2 turns\) is in a bundle on the preparing host/)
-assert.match(local, /thread_history.*ref as thread/)
+assert.match(local, /thread_read.*ref as thread/)
 assert.doesNotMatch(local, /content-addressed|exact\.jsonl/, "a portable reference carries no local paths")
 assert.ok(local.includes("newest first"))
 assert.deepEqual(localCalls, [{ paths: [localThread.path], options: undefined }])

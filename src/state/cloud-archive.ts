@@ -1,5 +1,6 @@
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
+import { archiveAnywayWords } from "@mako/host/contracts/cloud-archive"
 import type { CloudArchiveOutcome, CloudArchiveStep } from "@mako/host/contracts/thread-lifecycle"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -15,7 +16,18 @@ const STEP_WORDS = {
   bringing: { title: "Restoring thread", description: localWords("Bringing its checkout and history to this Mac") },
 } satisfies Record<CloudArchiveStep["kind"], { title: string; description: string }>
 
-const toastId = (thread: string) => `cloud-archive:${thread}`
+/**
+ * How many times each cloud Thread's archive was asked again from its toast. A toast whose button was pressed is
+ * removed a moment later by its ID, with whatever toast took that ID since, so the next ask's steps and outcome need
+ * an ID of their own.
+ */
+const asked = new Map<string, number>()
+const toastId = (thread: string) => `cloud-archive:${thread}:${asked.get(thread) ?? 0}`
+/** `ask`, in a toast of its own. */
+const anew = (thread: string, ask: () => void) => () => {
+  asked.set(thread, (asked.get(thread) ?? 0) + 1)
+  ask()
+}
 
 /** A step the host said: the cloud Thread's toast shows it. */
 export function cloudArchiveStepped(step: CloudArchiveStep): void {
@@ -24,10 +36,10 @@ export function cloudArchiveStepped(step: CloudArchiveStep): void {
 }
 
 /**
- * The outcome, in the same toast. `archiving`: what the person asked, archiving or restoring. `anyway`: archive it once
- * more without its checkout, offered when its machine couldn't start.
+ * The outcome, in the same toast. `archiving`: what the person asked, archiving or restoring. When its machine couldn't
+ * start: `again` asks once more, and `anyway` archives it without its machine, keeping what the toast says it keeps.
  */
-export function cloudArchiveSettled(outcome: CloudArchiveOutcome, archiving: boolean, anyway: () => void): void {
+export function cloudArchiveSettled(outcome: CloudArchiveOutcome, archiving: boolean, anyway: () => void, again: () => void): void {
   const id = toastId(outcome.thread)
   if (outcome.kind === "archived") {
     toast.success("Thread archived", { id, description: "Its cloud machine is gone and its history is kept. Restore it from Archived." })
@@ -40,9 +52,11 @@ export function cloudArchiveSettled(outcome: CloudArchiveOutcome, archiving: boo
   if (outcome.anyway) {
     toast.error("The thread wasn't archived", {
       id,
-      description: `${outcome.reason} Archived anyway, its history is kept but not its checkout's changes since it moved, and it can't be restored.`,
+      description: archiveAnywayWords(outcome.reason),
       duration: ACTION_TOAST_MS,
-      action: { label: "Archive anyway", onClick: anyway },
+      // Losing work is never the only way out: trying again comes first.
+      action: { label: "Try again", onClick: anew(outcome.thread, again) },
+      cancel: { label: "Archive anyway", onClick: anew(outcome.thread, anyway) },
     })
     return
   }

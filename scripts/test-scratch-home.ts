@@ -8,7 +8,7 @@ import { dirname, join, relative } from "node:path"
 import { createInterface } from "node:readline"
 import { PackagedApp } from "./lib/packaged-app.mjs"
 import { run as runHarness } from "./native-harnesses.ts"
-import { assertSealed, sandboxed } from "./harness-sandbox.ts"
+import { assertSealed, sandboxed, sealedHomeEnv } from "./harness-sandbox.ts"
 import { SECRET_FILES, assertScratchEnvironment, readPersonSignIns, scratchHostHome, scratchInstall, seedScratchHome, sweepScratchHomes } from "./scratch-harness-home.ts"
 
 /**
@@ -55,7 +55,7 @@ try {
   // A sealed run takes nothing that names this Mac's Mako: a harness started with a Thread's MAKO_SESSION_ID
   // is linked to that Thread as its Fin (the 0.3.326 bump's self-report once was).
   const box = join(root, "box")
-  const sealedEnv = { PATH: scratch.PATH, HOME: join(box, "home"), TMPDIR: join(box, "tmp"), XDG_CONFIG_HOME: join(box, "home", ".config"), XDG_DATA_HOME: join(box, "home", ".local", "share"), XDG_STATE_HOME: join(box, "home", ".local", "state"), XDG_CACHE_HOME: join(box, "home", ".cache") }
+  const sealedEnv = { PATH: scratch.PATH, ...await sealedHomeEnv(join(box, "home")), TMPDIR: join(box, "tmp") }
   assertSealed(sealedEnv, box, "a sealed run")
   assert.throws(() => assertSealed({ ...sealedEnv, MAKO_SESSION_ID: "a-thread" }, box, "a sealed run"), /still holds MAKO_SESSION_ID/)
   assert.throws(() => assertSealed({ ...sealedEnv, CLAUDECODE: "1" }, box, "a sealed run"), /still holds CLAUDECODE/)
@@ -155,7 +155,7 @@ try {
     const kept = seedScratchHome(join(root, "kept"), readPersonSignIns(person), { keep: true }, person)
     writeFileSync(join(kept.home, "session.jsonl"), "{}\n")
     kept.dispose()
-    assert.deepEqual(readdirSync(kept.home).filter((name) => !name.startsWith(".")).sort(), ["session.jsonl"], "a kept home keeps its sessions")
+    assert.deepEqual(readdirSync(kept.home).filter((name) => !name.startsWith(".")).sort(), ["AppData", "session.jsonl"], "a kept home keeps its sessions, and its Windows profile folders")
     assert.deepEqual(SECRET_FILES.filter((parts) => existsSync(join(kept.home, ...parts))), [], "and loses every sign-in")
     // A home in a Git checkout could have a copy committed.
     execFileSync("git", ["init", "-q", join(root, "checkout")])
@@ -257,3 +257,5 @@ try {
 } finally {
   await rm(root, { recursive: true, force: true })
 }
+
+await import("./test-sealed-homes.ts")

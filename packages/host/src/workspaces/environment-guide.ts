@@ -3,7 +3,7 @@ import { RECIPE_PATH } from "./thread-recipe.js"
 
 /**
  * How an agent sets up, or repairs, a project's recipe. Served by the
- * `recipe_guide` tool.
+ * `recipe_save` tool's guide.
  */
 export const ENVIRONMENT_GUIDE = `# Setting up this project's recipe
 
@@ -28,7 +28,7 @@ Call app_status with recipe: true first. Its recipe section says where the recip
 - If it's broken or doesn't work, repair it. Start from what it says, keep what works, change only what's wrong, and save it again.
 - A recipe committed with the project (${RECIPE_PATH}) is used when Mako has none saved, once the person approved its commands as they're written; app_status says when it waits for that. The person approves it on the card above the composer, or recipe_approve does on full access. Saving a recipe of your own in Mako puts yours first; below full access each draft you save waits for the person's approval the same way before it runs, even in this Thread.
 
-Changing a working recipe for a change of your own, such as a new install step, a renamed script, a new port or value, or a new ignored file the app reads (a new env file goes in carry), doesn't need this whole guide: take the recipe app_status with recipe: true shows, edit it, pass the whole of it to recipe_save, try it with app_restart, then recipe_publish. Do it in the same turn as the change, so the next Thread doesn't start from a stale recipe.
+Changing a working recipe for a change of your own, such as a new install step, a renamed script, a new port or value, or a new ignored file the app reads (a new env file goes in carry), doesn't need this whole guide: take the recipe app_status with recipe: true shows, edit it, pass the whole of it to recipe_save, try it with app_start restart: true, then recipe_publish. Do it in the same turn as the change, so the next Thread doesn't start from a stale recipe.
 
 ## 1. Learn how the project runs from what it already has
 
@@ -104,7 +104,7 @@ The fields:
   - "ready": a command that succeeds once the process can serve, for a process whose port answers before it's ready (a database in Docker) or that has no port (a worker, a desktop app). Mako runs it every half second while the process starts, and the process counts as running once it passes. Use the tool's own readiness command, such as pg_isready -h 127.0.0.1 -p "$DB_PORT", or a check of the app's log or health endpoint. Leave it out when the port is enough.
 - targets: only for a project that builds several things that run differently, such as web, desktop and ios. Each names the processes it needs, and can have its own full check and verify:
   "targets": { "web": { "processes": ["api", "web"] }, "desktop": { "processes": ["api", "desktop"], "full": "npm run e2e:desktop" } }.
-  app_start, app_restart and app_check take a target. The first target is what a start without one runs, so put the one most work needs first. A project that builds one thing has no targets.
+  app_start (with restart too) and app_check take a target. The first target is what a start without one runs, so put the one most work needs first. A project that builds one thing has no targets.
   A desktop or mobile app beside a web app or a server it loads is such a project, even when one needs the other: the web target runs without the desktop app, so an agent changing a page doesn't open a window at every start, and the desktop target runs both. Each target's verify proves that target.
 - checks.quick: what an agent runs after an edit, with no running app: typecheck and lint, and unit tests if they take seconds. About a minute at most.
 - checks.full: that the running app works, such as a smoke test or a short end-to-end test against it. Mako starts the app first. A few minutes at most.
@@ -147,12 +147,12 @@ Never run the app with & or nohup in your own shell. Use the tools, so it stays 
 1. Call app_status: the recipe is ready, and the values resolved as you meant. If it has carry or outputs, saving it said what each found in the main checkout, what copying it costs each new worktree, and what links share; check that's what you meant, and link or copy as it suggests where nothing writes, or where something does.
 2. Call app_start: every process is running, on its port if it has one. If one isn't, call app_logs, fix the cause, and try again.
 3. Show that this copy is the one running. An app with a URL: fetch it at MAKO_THREAD_URL, or at 127.0.0.1 on its port, from your shell, and check that it's this copy answering, such as the page title or a health endpoint. An app without one, such as a desktop or mobile app, a terminal program or a worker: its log (app_logs) shows it started with this Thread's values, such as its data folder, or look at it through Mako's computer control.
-4. Show it keeps out of the way, with app_probe while it runs:
+4. Show it keeps out of the way, with app_status probe: true while it runs:
    - listening: every port is inside this Thread's block; one with a note is a fixed port a second copy would fight over.
    - connectsTo: each local service it uses, with who runs it. A service another Thread's copy uses too is shared, so the copy needs its own database, namespace or prefix there (section 6).
    - writing and changedFolders: nothing of the project's in the usual data folder or profile, such as ~/Library/Application Support/<app>. Other apps write to these folders too; look for this project's names.
 5. Call app_check "quick", then app_check "full" if the recipe has one. Each result says how long it took; if the start or a check is slower than the targets at the top, make it faster, or tell the user what it costs.
-6. Call app_stop, then app_probe again: nothing is listening, and leftovers is empty. A leftover is a process the app left behind, such as a daemon it started, which the next copy would find.
+6. Call app_stop, then app_status with probe: true again: nothing is listening, and leftovers is empty. A leftover is a process the app left behind, such as a daemon it started, which the next copy would find.
 
 ### Publish it
 
@@ -228,7 +228,7 @@ If something needs human eyes, such as a sign-in flow you can't complete or a vi
 
 export { GUIDE_CHOICES, type GuideSection } from "./environment-guide-choices.js"
 
-/** The guide's sections in order: the name recipe_guide takes, the heading it opens with, and one line on what it holds. */
+/** The guide's sections in order: the name recipe_save's guide takes, the heading it opens with, and one line on what it holds. */
 export const GUIDE_SECTIONS: readonly { name: GuideSection; heading: string; about: string }[] = [
   { name: "thread", heading: "## What each Thread already has", about: "the ports, host, data folders and app_* tools every Thread gets" },
   { name: "existing", heading: "## 0. Is there a recipe already?", about: "start from app_status; keep a recipe that works, repair one that doesn't" },
@@ -243,7 +243,7 @@ export const GUIDE_SECTIONS: readonly { name: GuideSection; heading: string; abo
 ]
 
 /**
- * What recipe_guide returns: with no section, the guide's opening and an
+ * What recipe_save's guide returns: with no section, the guide's opening and an
  * index of its sections; with one, that section whole; with "all", the
  * whole guide.
  */
@@ -263,7 +263,7 @@ export function guideText(section?: GuideSection | "all"): string {
   return [
     ENVIRONMENT_GUIDE.slice(0, starts[0]).trimEnd(),
     "## Sections",
-    `Call recipe_guide with section set to a name below for its text, in order when setting up from nothing, or section "all" for the whole guide. A small change to a working recipe needs only "existing" and "save".`,
+    `Call recipe_save with guide set to a name below for its text, in order when setting up from nothing, or guide "all" for the whole guide. A small change to a working recipe needs only "existing" and "save".`,
     index.join("\n"),
   ].join("\n\n")
 }

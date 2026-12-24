@@ -34,6 +34,8 @@ try {
       ? ["OPENAI_API_KEY", "CODEX_HOME"]
       : ["ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR"]
     const ordinary = Object.fromEntries(Object.entries(base).filter(([key]) => !overrides.includes(key)))
+    // Codex is told its default home, the one Mako lists and reads, rather than left to find one from the system.
+    if (capability.provider === "codex") Object.assign(ordinary, { CODEX_HOME: join(sandbox, ".codex") })
     assert.deepEqual(await capability.accountEnv(null, base), ordinary, "the default is the CLI's ordinary login, whatever the shell exported")
     await assert.rejects(
       capability.accountEnv("missing", base),
@@ -203,4 +205,5 @@ try {
   await rm(sandbox, { recursive: true, force: true })
 }
 
+await import("./test-codex-default-home.ts")
 await import("./test-windows-codex-stores.js")

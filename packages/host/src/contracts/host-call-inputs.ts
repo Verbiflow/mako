@@ -2240,7 +2240,8 @@ const inputs = {
         sidebar: z.string().optional(),
         look: z.string().optional(),
         save: z.boolean().optional(),
-        clientKey: z.string(),
+        tokens: z.boolean().optional(),
+        clientKey: z.string().optional(),
       }),
     ]),
   "mako:appshot-capture": () =>
@@ -6212,7 +6213,12 @@ const inputs = {
       sharedInput1(),
       z.object({
         action: z
-          .union([z.literal("list"), z.literal("start"), z.literal("cancel")])
+          .union([
+            z.literal("list"),
+            z.literal("start"),
+            z.literal("cancel"),
+            z.literal("hold"),
+          ])
           .optional(),
         description: z.string().optional(),
         on: z
@@ -6254,6 +6260,7 @@ const inputs = {
         returnWhen: z.union([z.literal("any"), z.literal("all")]).optional(),
         conversation: z.string().optional(),
         clientKey: z.string().optional(),
+        after: z.number().optional(),
       }),
     ]),
   "mako:unopened-conversations": () => z.tuple([]),

@@ -139,10 +139,14 @@ describe("Session order and borrowing version migration", () => {
     assert.equal(rowsForLink([rich], 9)[0].waitingFor, undefined)
     assert.equal(rowsForLink([{ ...row, capture: "terminal" }], 5).length, 0)
   })
-  test("current main window roster exports survive, while network live forms still stop at 2", () => {
+  test("current main window roster and page patch exports survive, while network live forms still stop at 2", () => {
     assert.equal(migrationForms.ROSTER_LIVE_FORM, 3)
-    assert.equal(migrationForms.WINDOW_LIVE_FORM, 3)
-    assert.equal(migrationForms.saidWindowForm("3"), 3)
+    assert.equal(migrationForms.BASE_PATCH_LIVE_FORM, 4)
+    assert.equal(migrationForms.WINDOW_LIVE_FORM, 4)
+    assert.equal(migrationForms.saidWindowForm("3"), 3, "a window or host from before page patches keeps reading rosters")
+    assert.equal(migrationForms.saidWindowForm("4"), 4)
+    assert.equal(migrationForms.saidWindowForm("9"), 4, "a newer reader reads the newest form this build writes")
+    assert.equal(migrationForms.saidWindowForm(null), 1)
     assert.equal(migrationForms.saidLiveForm("3"), 2)
     assert.equal(migrationForms.LIVE_FORM, 2)
     assert.equal(migrationForms.declaredLiveForm(new URL("https://example.invalid?live=3")), 2)

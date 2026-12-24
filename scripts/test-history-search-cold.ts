@@ -8,7 +8,7 @@ import type { ColdRefused } from "@mako/host/conversations/thread-history"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /**
- * A search reads no journal in (`npm run test:agents-doors`): `agents_read`'s search, and `thread_history`'s, read a
+ * A search reads no journal in (`npm run test:agents-doors`): `agents_read`'s search, and `thread_search`, read a
  * conversation no host holds in memory cold (`ColdJournal`), at most `SEARCH_CHARS` of it, newest first, giving way to
  * the host between turns, and name the older turns they left as a range to search next.
  */
@@ -137,7 +137,7 @@ try {
   assert.match(rewritten, /\[(?:\d+:)?2001\.0[\]/]/, `a rewrite is counted again: the newest turn is 2001 now: ${rewritten.slice(0, 300)}`)
   console.log(`paged record: ${recordChars} characters; the first search parsed ${firstServed} (its count, once), later ones at most ${SEARCH_CHARS + 2 * PAGE_CHARS}`)
   const unsearchable = await refusing({ kind: "structural", why: "its journal keeps its own copy of its history" }).answer(apex.conversation, { action: "search", thread: started.child!, query: "marker" })
-  assert.ok(unsearchable.includes("can't be searched here") && unsearchable.includes("thread_history read") && !unsearchable.includes("search again in a moment"), unsearchable)
+  assert.ok(unsearchable.includes("can't be searched here") && unsearchable.includes("thread_read shows") && !unsearchable.includes("search again in a moment"), unsearchable)
   const busy = await refusing({ kind: "busy" }).answer(apex.conversation, { action: "search", thread: started.child!, query: "marker" })
   assert.ok(busy.includes("search again in a moment"), busy)
   // The cache of records read whole keeps none past its cap: one bigger serves the search that opened it and goes.

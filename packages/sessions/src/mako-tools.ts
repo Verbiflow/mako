@@ -154,6 +154,22 @@ function fin(given: string | undefined, answer: Fields | undefined): string {
   return named ? `fin:${named}` : "a Fin"
 }
 
+/** A history call, as `action` names it: `thread_search`'s search, `thread_read`'s export or read, or `thread_history`'s any. */
+function historySaid(action: string | undefined, args: Fields): Said {
+  const other = text(args["thread"]) === "tree" ? "the whole tree" : text(args["thread"]) ? "a referenced thread" : undefined
+  const turns = text(args["turns"])
+  const query = text(args["query"])
+  if (action === "export") return { verb: verb("Export", "Exporting", "Exported"), what: other ?? "this Thread" }
+  if (action === "search") return { verb: verb("Search", "Searching", "Searched"), what: `${other ?? "earlier turns"}${query ? ` for ${query}` : ""}` }
+  return { verb: READ, what: other ?? (turns ? `turns ${turns}` : "earlier turns") }
+}
+
+/** A wait held in the call for the named Fins' reports, all of them when it names none. */
+function heldWait(children: readonly string[]): Said {
+  const what = children.length === 1 ? fin(children[0], undefined) : children.length ? count(children.length, "Fin", "Fins") : "all Fins"
+  return { verb: verb("Wait on", "Waiting on", "Waited on"), what }
+}
+
 function count(amount: number, one: string, many: string): string {
   return `${amount} ${amount === 1 ? one : many}`
 }
@@ -292,14 +308,8 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
       return { verb: kept, what: fin(child, answer) }
     },
   }],
-  ["agents_wait", {
-    group: "agents",
-    say: ({ args }) => {
-      const children = texts(args["children"])
-      const what = children.length === 1 ? fin(children[0], undefined) : children.length ? count(children.length, "Fin", "Fins") : "all Fins"
-      return { verb: verb("Wait on", "Waiting on", "Waited on"), what }
-    },
-  }],
+  // In saved history: a held wait (`wait` with action hold) since the two merged.
+  ["agents_wait", { group: "agents", say: ({ args }) => heldWait(texts(args["children"])) }],
   ["pull_request_open", {
     group: "pull-request",
     say: ({ args, text: answer }) => {
@@ -345,17 +355,9 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
       ? { verb: verb("Rerun", "Rerunning", "Found no failed"), what: `checks${inRepository(args)}` }
       : { verb: verb("Rerun", "Rerunning", "Reran"), what: `checks${inRepository(args)}` },
   }],
-  ["thread_history", {
-    group: "history",
-    say: ({ args }) => {
-      const other = text(args["thread"]) === "tree" ? "the whole tree" : text(args["thread"]) ? "a referenced thread" : undefined
-      const turns = text(args["turns"])
-      const query = text(args["query"])
-      if (text(args["action"]) === "export") return { verb: verb("Export", "Exporting", "Exported"), what: other ?? "this Thread" }
-      if (text(args["action"]) === "search") return { verb: verb("Search", "Searching", "Searched"), what: `${other ?? "earlier turns"}${query ? ` for ${query}` : ""}` }
-      return { verb: READ, what: other ?? (turns ? `turns ${turns}` : "earlier turns") }
-    },
-  }],
+  ["thread_history", { group: "history", say: ({ args }) => historySaid(text(args["action"]), args) }],
+  ["thread_search", { group: "history", say: ({ args }) => historySaid("search", args) }],
+  ["thread_read", { group: "history", say: ({ args }) => historySaid(args["export"] === true ? "export" : undefined, args) }],
   ["show", {
     group: "media",
     say: ({ args }) => {
@@ -379,14 +381,15 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
   ["recipe_save", {
     group: "recipe",
     say: ({ args }) => {
+      if (args["guide"] !== undefined) return { verb: READ, what: "the recipe guide" }
       const version = text(args["version"])
       return { verb: verb("Save", "Saving", "Saved"), what: version ? `version ${version} as a draft` : "a recipe draft" }
     },
   }],
   ["recipe_publish", { group: "recipe", say: () => ({ verb: verb("Publish", "Publishing", "Published"), what: "the recipe" }) }],
   ["recipe_approve", { group: "recipe", say: () => ({ verb: verb("Approve", "Approving", "Approved"), what: "the committed recipe" }) }],
-  ["app_status", { group: "app", say: () => ({ verb: READ, what: "the app's status" }) }],
-  ["app_start", { group: "app", say: ({ args }) => ({ verb: START, what: app(args) }) }],
+  ["app_status", { group: "app", say: ({ args }) => args["probe"] === true ? { verb: verb("Probe", "Probing", "Probed"), what: "the app" } : { verb: READ, what: "the app's status" } }],
+  ["app_start", { group: "app", say: ({ args }) => ({ verb: args["restart"] === true ? RESTART : START, what: app(args) }) }],
   ["app_stop", { group: "app", say: ({ args }) => ({ verb: STOP, what: app(args) }) }],
   ["app_restart", { group: "app", say: ({ args }) => ({ verb: RESTART, what: app(args) }) }],
   ["app_logs", { group: "app", say: ({ args }) => ({ verb: READ, what: ["app logs", aimed(text(args["process"]) ?? text(args["check"]), text(args["step"]))].filter(Boolean).join(" ") }) }],
@@ -407,6 +410,7 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
       const action = text(args["action"])
       if (action === "cancel") return { verb: verb("Stop waiting", "Stopping the wait", "Stopped waiting") }
       if (action === "list") return { verb: READ, what: "the wait" }
+      if (action === "hold") return heldWait(Array.isArray(args["on"]) ? args["on"].flatMap((item) => text(fields(item)?.["fin"]) ?? []) : [])
       const description = text(args["description"])
       const what = description ? description.replace(/^Waiting (?:for |on )?/i, "for ") : "for its work"
       // The call returns once the wait is armed, long before it ends: the waiting line says when it does.

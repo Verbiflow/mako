@@ -31,7 +31,7 @@ import { runCases } from "./lib/cases.ts"
  * of the others from idle, from stopped and from out of usage; the Fin keeps its Thread, name, edge and worktree, its
  * waiting message arrives once, a Stop still wins, its report reaches its Apex. A caller that goes around `continueOn`
  * fails here. So do a reference an agent attaches that differs from a person's chip, and a Thread outside the tree
- * that `thread_history` would read.
+ * that `thread_read` would read.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-fin-move-"))
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -1197,7 +1197,7 @@ async function callersShareIt(): Promise<void> {
   await cut.close()
 }
 
-/** An agent's `context` writes what a person's chip writes, and the Fin reads the Thread whole through `thread_history`. */
+/** An agent's `context` writes what a person's chip writes, and the Fin reads the Thread whole through `thread_read`. */
 async function attaching(): Promise<void> {
   const path = join(root, "native-other")
   const row: ThreadRef = { harness: "codex", nativeId: "other-session", path, title: "Fix the login redirect", cwd: root, updatedAt: new Date().toISOString() }
@@ -1218,7 +1218,7 @@ async function attaching(): Promise<void> {
   assert.equal(read.items[0]?.attrs.ref, raw.slice(1))
   assert.deepEqual(request.grants, [raw.slice(1)])
   const visible = f.prompts().find((prompt) => prompt.text.includes("Read it"))!.text
-  assert.match(visible, /thread_history.*ref as thread/)
+  assert.match(visible, /thread_read.*ref as thread/)
   assert.match(visible, /Turn origin is unknown/)
   assert.ok(!visible.includes(file))
   const unknown = await f.world.agents.send(f.apex.caller, { to: "labels", text: "No", clientKey: "bad", context: [{ thread: "not-a-thread" }] })
@@ -1281,7 +1281,7 @@ async function reading(): Promise<void> {
   assert.match(await tools.answer(f.apex.conversation, { action: "search", thread: "tree", query: "objective: Next|^Next$", regex: true }), /hit|No match/)
   assert.doesNotMatch(await tools.answer(f.apex.conversation, { action: "search", thread: "tree", query: "A private matter" }).catch((error: Error) => error.message), /fin:|hit for/, "its tree, and nothing else")
   assert.match(await tools.answer(conversation, { action: "search", thread: "tree", query: "Next" }), /fin:second/, "a Fin searches the tree it's in too")
-  await assert.rejects(tools.answer(f.apex.conversation, { action: "read", thread: "tree" }), /is for search/)
+  await assert.rejects(tools.answer(f.apex.conversation, { action: "read", thread: "tree" }), /is for thread_search/)
   const exported = await tools.answer(f.apex.conversation, { action: "export", thread: child })
   const file = /: (\/\S+transcript\.md)/.exec(exported)?.[1]
   assert.ok(file, exported)

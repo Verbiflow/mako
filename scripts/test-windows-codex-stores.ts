@@ -72,7 +72,7 @@ try {
     await mkdir(account(name), { recursive: true })
     await writeFile(join(account(name), "auth.json"), JSON.stringify({ OPENAI_API_KEY: "fixture-" + name }))
   }
-  assert.deepEqual(await accounts.accountEnv(null, {}), {})
+  assert.deepEqual(await accounts.accountEnv(null, {}), { CODEX_HOME: home }, "the default account names its home to Codex, which on Windows ignores USERPROFILE")
   const one = account("one")
   const two = account("two")
   const first = await launch("one")

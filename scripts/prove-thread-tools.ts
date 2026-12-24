@@ -23,7 +23,7 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * `.mako/harness-builds`) whose model is the scripted model. Its agent calls Mako's tools as it calls any, through
  * Code Mode, and what Mako says ahead of each prompt is read where the model reads it:
  *
- * - `thread_history search {thread: "project"}` finds words in another Thread of the same project, names it by its
+ * - `thread_search {thread: "project"}` finds words in another Thread of the same project, names it by its
  *   ID, `read` opens it, and another project's Thread stays out of reach;
  * - a turn that ends with a Fin started `wake: never` at work, and no wait, is told so once at its next turn's start;
  * - `memory_save` keeps the person's words and a decision, `replaces` an older lesson, and the next prompt's rules
@@ -171,13 +171,13 @@ async function runProof() {
   await thread(other, "Elsewhere", "The codename ZEPHYR-41 is used here too.")
   const lead = await thread(app, "Lead", "Say OK.")
 
-  // ── thread_history over the project ──
-  const found = await tool(lead, "thread_history", { action: "search", thread: "project", query: "ZEPHYR-41" })
+  // ── thread_search and thread_read over the project ──
+  const found = await tool(lead, "thread_search", { thread: "project", query: "ZEPHYR-41" })
   console.log(found)
   const notesThread = (await snapshot(notes)).threadId!
   check("search with thread: project finds the other Thread of this project, by its title and ID", found.includes(`"Release notes" (${notesThread})`), found)
   check("another project's Thread isn't searched", !found.includes("Elsewhere"), found)
-  const opened = await tool(lead, "thread_history", { action: "read", thread: notesThread, turns: "1" })
+  const opened = await tool(lead, "thread_read", { thread: notesThread, turns: "1" })
   check("read opens it by that ID", opened.includes("ZEPHYR-41"), opened.slice(0, 400))
 
   // ── a turn that ends with work it doesn't wait on ──

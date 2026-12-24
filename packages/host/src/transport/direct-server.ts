@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream"
 import type { RawData, WebSocket, WebSocketServer } from "ws"
 import {
   CLOSE_CODES,
+  BASE_PATCH_LIVE_FORM,
   COMPACT_LIVE_FORM,
   LiveTail,
   ROSTER_LIVE_FORM,
@@ -466,7 +467,8 @@ export interface DirectSink {
   watches(conversation: string): boolean
   /**
    * `compact`: the update in the compact live form, where it has one; `rostered`, in the rosters' form, where its roster
-   * goes as what changed. Each goes so to watchers that all read it.
+   * goes as what changed; `patched`, in the page patches' form, where its history page does. Each goes so to watchers
+   * that all read it.
    */
   live(conversation: string, text: string, options: LiveForms): void
   ephemeral(conversation: string, text: string): void
@@ -475,13 +477,14 @@ export interface DirectSink {
 type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof setTimeout> | undefined }
 
 /** An update's number on its runtime, its trace, and the forms it has besides whole. */
-type LiveForms = { n: number; correlationId?: string; compact?: string; rostered?: string }
+type LiveForms = { n: number; correlationId?: string; compact?: string; rostered?: string; patched?: string }
 
 /** An update as written for its watchers, and its form when above 1. */
 type Written = { line: string; form?: WindowLiveForm }
 
 /** `text`, or the newest of its other forms that `reads`, the form every watcher reads, takes. */
 function writtenFor(text: string, forms: LiveForms, reads: WindowLiveForm): Written {
+  if (forms.patched !== undefined && readsLiveForm(reads, BASE_PATCH_LIVE_FORM)) return { line: forms.patched, form: BASE_PATCH_LIVE_FORM }
   if (forms.rostered !== undefined && readsLiveForm(reads, ROSTER_LIVE_FORM)) return { line: forms.rostered, form: ROSTER_LIVE_FORM }
   if (forms.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM)) return { line: forms.compact, form: COMPACT_LIVE_FORM }
   return { line: text }

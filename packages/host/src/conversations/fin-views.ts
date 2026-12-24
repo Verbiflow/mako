@@ -581,7 +581,7 @@ export class FinViews {
       text: bounded.text,
       ...(bounded.truncated && { truncated: true as const }),
       ...(next && { next }),
-      ...(input.view === "transcript" && !unconfirmed && { whole: `That's the last ${READ_ENTRIES} entries of its newest session at most. thread_history with thread: "${edge.child}" reads every turn of every harness it ran on (turns, read, search, payload), and action export writes it to a file.` }),
+      ...(input.view === "transcript" && !unconfirmed && { whole: `That's the last ${READ_ENTRIES} entries of its newest session at most. thread_read with thread: "${edge.child}" reads every turn of every harness it ran on, thread_search finds words in them, and export: true writes it to a file.` }),
     }
   }
 
@@ -593,7 +593,7 @@ export class FinViews {
     const mate = this.callers.siblingIn(apex, input.child)?.edge
     if (!mate) return undefined
     if (input.view === "transcript" || input.search !== undefined || input.report !== undefined || input.afterAsk !== undefined || input.afterAction !== undefined)
-      return { refused: "access", why: `fin:${mate.name} is another ${FIN_WORD} of your lead: you read its last result (agents_read with child alone). thread_history with thread "fin:${mate.name}" searches the rest.` }
+      return { refused: "access", why: `fin:${mate.name} is another ${FIN_WORD} of your lead: you read its last result (agents_read with child alone). thread_search with thread "fin:${mate.name}" searches the rest.` }
     const report = this.notes.resultOf(mate.child)
     const state = this.states.stateOf(mate)
     const text = report ? [report.summary, ...reportedArtifacts(report.artifacts ?? [])].join("\n") : `No result yet. It is ${state.kind}.`
@@ -603,17 +603,17 @@ export class FinViews {
 
   /**
    * `agents_read`'s `search`: words found in one Fin's whole history, every Session and harness it ran on, through
-   * `thread_history`'s search of its Thread as its Apex would ask it, a page of hits at a time. A placed Fin's history is
-   * on its own device, where `thread_history` reads it.
+   * `thread_search` of its Thread as its Apex would ask it, a page of hits at a time. A placed Fin's history is
+   * on its own device, where `thread_search` reads it.
    */
   private async searchFin(apex: Apex, edge: ThreadParent, input: AgentsReadInput): Promise<AgentsReadResult> {
     const query = input.search?.trim()
     if (!query) return { refused: "conflict", why: "search needs words to find." }
     if (input.view !== undefined || input.report !== undefined || input.afterAsk !== undefined || input.afterAction !== undefined || input.snapshot !== undefined)
       return { refused: "conflict", why: "search reads only the Fin's history: leave out view, report, afterAsk, afterAction and snapshot; offset pages on." }
-    if (edge.placed) return { refused: "unsupported", why: `${edge.name}'s history is on ${placeName(edge.placed.target)}: thread_history there searches it.` }
+    if (edge.placed) return { refused: "unsupported", why: `${edge.name}'s history is on ${placeName(edge.placed.target)}: thread_search there searches it.` }
     const history = this.deps.history?.()
-    if (!history || !apex.conversation) return { refused: "unavailable", why: "This host can't search a Fin's history: thread_history isn't open here." }
+    if (!history || !apex.conversation) return { refused: "unavailable", why: "This host can't search a Fin's history: thread_search isn't open here." }
     let text: string
     try {
       text = await history.answer(apex.conversation, { action: "search", thread: edge.child, query: query.slice(0, 400), ...(input.offset !== undefined && { offset: input.offset }) })

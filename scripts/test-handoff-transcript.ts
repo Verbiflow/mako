@@ -80,7 +80,7 @@ try {
   const { file, manifest } = await capture(blocks)
   assert.equal(manifest.turns, 5005)
   assert.match(file, /entries omitted/)
-  assert.match(file, /thread_history read/)
+  assert.match(file, /thread_read with turns/)
   let previous = -1
   for (const text of ["Build the parser", "objective end", "1.2 · agent", "streaming reader", "src/parse.ts:33", "Check this branch", "Context compacted", "5002.3", "diagram.png", "Latest steer", "latest end", "Start scan", "42 passed", "Latest answer", "[hidden] end answer"]) {
     const at = file.indexOf(text)

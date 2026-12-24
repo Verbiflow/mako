@@ -571,7 +571,22 @@ one of its profiles, and checks that host's catalog lists nothing from the
 person's harness stores (`harnessStoreRoots`). `scripts/test-scratch-home.ts`
 holds every script to it: one that starts a harness session in a host, app or
 SDK it runs, or spawns a harness CLI, does so in a scratch or sealed home, or
-is named there with why no real harness runs. `SessionCatalog.remove` still
+is named there with why no real harness runs.
+
+A home is sealed on Windows only if every variable a program finds a home from
+points into it, so both helpers set them on every platform
+(`scripts/lib/sealed-profile.ts`): `HOME` and `USERPROFILE`, `APPDATA` and
+`LOCALAPPDATA` under its `AppData`, and `CODEX_HOME` and `GROK_HOME`, made in
+advance. Node and most CLIs take the home from `USERPROFILE` on Windows, and
+Codex takes its home from the system's profile folder there whatever
+`USERPROFILE` says. A sealed home that set only `HOME` once let a scorecard
+run on Windows reach the person's own `.codex` and a real model. `assertSealed`
+(`scripts/harness-sandbox.ts`) refuses a sealed run with any of those unset or
+outside its sandbox; `assertScratchEnvironment` refuses one outside the scratch
+home, and on Windows one unset. Both refuse a harness folder a definition reads
+(`CLAUDE_CONFIG_DIR`, `GEMINI_HOME`, `CURSOR_DATA_DIR` and the others in
+`HARNESS_FOLDERS`) pointing outside. `scripts/test-sealed-homes.ts` simulates
+the Windows variables, so it runs the same on every platform. `SessionCatalog.remove` still
 takes a run's sessions out of its scratch stores (`--keep-native` retains
 them); each `SessionProvider.remove` deletes only its own session under its
 own roots and never a Cursor Desktop chat.

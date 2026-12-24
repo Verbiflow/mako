@@ -12,7 +12,8 @@ import { capturedPage, navigate } from "./lib/test-window.mjs"
  * signed in with the cloud. The host's side is played through the window's own bridge and event path: archiving
  * reports its steps (its machine packing, its machine ending), then the cloud's outcome, and the account's word that it's
  * archived. The row leaves the current threads at once and shows with the archived ones; restoring brings it back. A
- * Thread at work can't be archived yet and says so; one whose machine can't start offers to archive it anyway.
+ * Thread at work can't be archived yet and says so; one whose machine can't start offers to try again first, and to
+ * archive it anyway beside that, in the cloud's own words of what archiving anyway leaves out.
  * Screenshots of each, dark and light, stay in the printed directory (`MAKO_UI_SHOTS` copies them there too).
  */
 
@@ -129,7 +130,8 @@ async function checkWindow() {
   })
   const rowOf = (text) => `[...document.querySelectorAll('[data-thread-row]')].find(row => row.innerText.includes(${JSON.stringify(text)}))`
   const row = rowOf(title)
-  const toast = `document.querySelector('[data-sonner-toast]')`
+  // A toast whose button was pressed lingers a moment as it leaves (`data-removed`): only the one still standing counts.
+  const toast = `document.querySelector('[data-sonner-toast]:not([data-removed="true"])')`
   /** The host's side of an archive, played through the window's own bridge: its steps, then the cloud's outcome. */
   const playHost = (script) => evaluate(`(() => {
     const emit = globalThis.makoMockHost.emit
@@ -142,13 +144,15 @@ async function checkWindow() {
     return true
   })()`)
   const openMenu = async (text) => {
-    await evaluate(`(() => { ${rowOf(text)}.setAttribute('data-shot-row', ''); return true })()`)
     // Hovered first: a row at work shows its Stop beside the menu only then, which moves the menu's button.
-    const at = await evaluate(`(() => { const box = document.querySelector('[data-shot-row]').getBoundingClientRect(); return { x: box.left + 40, y: box.top + box.height / 2 } })()`)
+    const at = await evaluate(`(() => { const box = ${rowOf(text)}.getBoundingClientRect(); return { x: box.left + 40, y: box.top + box.height / 2 } })()`)
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...at })
     await settle()
-    await click(`[data-shot-row] [aria-label^="Actions for"]`)
+    // The row renders again as it's hovered, which drops a mark set on it before: its button is found by its own label.
+    await click(`[aria-label=${JSON.stringify(`Actions for ${text}`)}]`)
     await until(`Boolean(document.querySelector('[data-thread-action="archive"]'))`, "the row's menu")
+    // Marked once its menu is open, for the screenshots around both.
+    await evaluate(`(() => { ${rowOf(text)}.setAttribute('data-shot-row', ''); return true })()`)
   }
   const closeMenu = async () => {
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
@@ -225,7 +229,9 @@ async function checkWindow() {
   await both("restored", ["[data-sonner-toast]"])
   await clearToasts()
 
-  // 4. Its machine can't start: nothing changed, and archiving it anyway is offered, saying what it keeps.
+  // 4. Its machine can't start: nothing changed. Trying again comes first; archiving it anyway is offered beside that,
+  // saying exactly what it leaves out, as the cloud said it.
+  const partial = "This Thread couldn't start in the cloud. Its last save is from 2026-12-13 02:41 UTC, and it may have changed its checkout after it: archived from that save, its history is kept, but not what changed in its checkout after 2026-12-13 02:41 UTC."
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'recent'}))`)
   await until(`Boolean(${row})`, "back with the current threads")
   await playHost(`
@@ -235,22 +241,33 @@ async function checkWindow() {
       return { ...snapshot, cloud: { kind: "archived", thread: "${THREAD}" } }
     }
     emit({ type: "cloud-archive-step", step: { thread: "${THREAD}", kind: "packing" } })
-    return { revision: 51, keys: [], cloud: { kind: "refused", thread: "${THREAD}", reason: "This Thread couldn't start in the cloud. Try again in a moment.", anyway: true } }
+    return { revision: 51, keys: [], cloud: { kind: "refused", thread: "${THREAD}", reason: ${JSON.stringify(partial)}, anyway: true } }
   `)
   await openMenu(title)
   await click(`[data-thread-action="archive"]`)
   await until(`${toast}?.innerText.includes("The thread wasn't archived")`, "the refusal")
-  assert.match(await evaluate(`${toast}.innerText`), /couldn't start in the cloud[\s\S]*Archived anyway, its history is kept but not its checkout's changes since it moved, and it can't be restored\./)
+  assert.ok((await evaluate(`${toast}.innerText`)).includes(partial), "what archiving anyway leaves out, in the cloud's words")
+  assert.doesNotMatch(await evaluate(`${toast}.innerText`), /since it moved/, "never the most it could lose, once the cloud said what")
+  assert.equal(await evaluate(`${toast}.querySelector("[data-action]")?.innerText`), "Try again", "trying again comes first")
+  assert.equal(await evaluate(`${toast}.querySelector("[data-cancel]")?.innerText`), "Archive anyway")
   assert.ok(Boolean(await evaluate(`Boolean(${row})`)), "nothing changed: the row stays")
   await away()
   await both("refused-anyway", ["[data-sonner-toast]", "[data-thread-row]"])
-  await click(`[data-sonner-toast] [data-button]`)
+  const standing = '[data-sonner-toast]:not([data-removed="true"])'
+  await click(`${standing} [data-action]`)
+  await until(`globalThis.cloudArchive.asked.length === 2`, "tried again")
+  // Its steps and outcome in a toast of their own: the one pressed is going, and would take a toast reusing its ID.
+  await until(`${toast}?.innerText.includes("The thread wasn't archived")`, "refused again, said again")
+  // Pressed once it has come in: a toast still sliding in isn't where it's measured.
+  await settle()
+  await click(`${standing} [data-cancel]`)
+  await until(`${toast}?.innerText.includes("Thread archived")`, "the anyway archive's outcome, said")
   await until(`!${row}`, "archived anyway")
   const asked = await evaluate(`globalThis.cloudArchive.asked.map(command => [command.archived, command.anyway === true])`)
-  assert.deepEqual(asked, [[true, false], [true, true]], "the second ask is anyway, under its own ID")
-  assert.notEqual(await evaluate(`globalThis.cloudArchive.asked[0].id`), await evaluate(`globalThis.cloudArchive.asked[1].id`))
+  assert.deepEqual(asked, [[true, false], [true, false], [true, true]], "tried again as before, then anyway, each under its own ID")
+  assert.equal(new Set(await evaluate(`globalThis.cloudArchive.asked.map(command => command.id)`)).size, 3)
 
   clearTimeout(watchdog)
-  console.log("PASS: a cloud Thread is archived from its row, step by step, and leaves the current threads; it shows with the archived ones and is restored from there; one at work waits for its turn, and one whose machine can't start offers to archive it anyway")
+  console.log("PASS: a cloud Thread is archived from its row, step by step, and leaves the current threads; it shows with the archived ones and is restored from there; one at work waits for its turn, and one whose machine can't start offers to try again, and to archive it anyway saying what that leaves out")
   app.exit(0)
 }

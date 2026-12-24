@@ -171,8 +171,9 @@ async function readCompleteLiveAnswer(id: string | undefined, exchange: Exchange
  */
 export function readLiveOriginal(id: string, entry: ShownEntry, saved?: { path: string; id: string }): Promise<OriginalReading> {
   const live = (async () => {
-    const { recaptureLive, withLiveView } = await import("@/state/live-recovery")
-    if (entry.at.kind === "live") await recaptureLive(id)
+    const { recaptureLive, viewSpliced, withLiveView } = await import("@/state/live-recovery")
+    // A live entry may be newer than the view, as may a saved one the window took into its page since (`splicedBase`).
+    if (entry.at.kind === "live" || viewSpliced(id)) await recaptureLive(id)
     return withLiveView(id, () => {
       const held = acpStore.get().conversations[id]
       if (held?.kind !== "live" || !held.history) throw new Error("This conversation's history isn't open in this window.")

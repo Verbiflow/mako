@@ -82,7 +82,7 @@ boot-time run ahead, so a host reads only the harnesses it starts. Inside a
 part, code only one use reads loads at that use: OpenCode's client at its first
 catalog read, a video poster's helper at the first video, a locally signed
 Mac's builder in `Updates.start`, the calls to another device (`RemoteControl`)
-with browser and computer use, the recipe guide's text at `recipe_guide`.
+with browser and computer use, the recipe guide's text at `recipe_save`'s guide.
 `check:host-headless` fails one change that adds 150 KB or more to what every
 start loads, judged against the commit it started from without building that
 commit (`scripts/lib/start-growth.mjs`): an absolute budget failed again every
@@ -528,7 +528,7 @@ it. A new behavior goes in the part whose state it changes.
 | `fin-owed.ts` | What a Thread still owes its Fins and its Apex |
 | `fin-turns.ts` | What a Fin's turn ending means |
 | `cut-turns.ts` | Turns an exit, a crash or a lost process cut short |
-| `fin-waits.ts` | `wait` and `agents_wait`, and Mako's own check-in on a Shiver |
+| `fin-waits.ts` | `wait`, its held wait (`agents_wait` before), and Mako's own check-in on a Shiver |
 | `fin-ends.ts` | Stopping a Fin, and archiving one |
 | `fin-closing.ts` | Closing Fins that finished long ago |
 | `agent-moves.ts` | `agents_move`: a Fin going on elsewhere |

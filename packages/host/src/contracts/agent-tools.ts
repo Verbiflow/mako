@@ -70,7 +70,7 @@ export interface AgentsStartInput extends DoorFilled {
   proceed?: string
   /** False: refused when its place has no room, instead of waiting its turn there. True: waits even for the cloud's spend or a reading of its limits. */
   queue?: boolean
-  /** Threads its brief refers to, each attached to it as a person's chip attaches one: it reads them whole with thread_history. */
+  /** Threads its brief refers to, each attached to it as a person's chip attaches one: it reads them whole with thread_read. */
   context?: AgentContextInput[]
   /** The caller's own key for this spawn: a repeat with the same key answers the same Fin. */
   clientKey: string
@@ -193,7 +193,7 @@ export interface AgentsListFolded {
 }
 export const LIST_ENDED_FOR_MS = 24 * 60 * 60_000
 export const LIST_BUDGET_CHARS = 16 * 1024
-/** The conversations `agents_list` with `scope: threads` found, each by the ref `context` and `thread_history` take. */
+/** The conversations `agents_list` with `scope: threads` found, each by the ref `context` and `thread_read` take. */
 export interface AgentsThreads {
   threads: { ref: string; title?: string; harness: string; updatedAt?: string }[]
 }
@@ -342,7 +342,7 @@ export interface AgentsReadInput {
   child: string
   /** `outcome`: its latest result (done, failed, blocked or needs-input) and how it stands, without later progress or a transcript. */
   view?: "report" | "outcome" | "transcript" | "pulls" | "actions" | "saved"
-  /** Words to find in its whole history, every harness it ran on (`thread_history`'s search of its Thread), a page at a time; `offset` pages on. */
+  /** Words to find in its whole history, every harness it ran on (`thread_search` of its Thread), a page at a time; `offset` pages on. */
   search?: string
   /** With pulls: the exact snapshot returned by agents_list, held for 30 minutes or until this host restarts. */
   snapshot?: string
@@ -1094,7 +1094,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         "Every PR fact stays inline by default. Set presentation to summary for a read object for agents_read view pulls. After expiry (at most 30 minutes) the original facts cannot be recovered.",
       ].join(" "),
       fields: {
-        scope: `children (default): your ${FIN_WORD}s at work, waiting or needing a decision, and those that ended or went idle in the last day; what needs you is always listed, older ones counted in folded. all: every one. tree: adds every ${FIN_WORD} below them, folded the same way. shiver (from a ${FIN_WORD}): your ${SHIVER_WORD}: your lead (the Thread that started you) and the other ${FIN_WORD}s it started, what each was asked and last reported. apexes: the person's ${APEX_WORD}es on every device and in the cloud, each with what it handles (line, covers, not), where it runs, whether it's working, and what of yours it holds unread (held) or hasn't answered (owes). threads: this device's conversations, with the refs context and thread_history take.`,
+        scope: `children (default): your ${FIN_WORD}s at work, waiting or needing a decision, and those that ended or went idle in the last day; what needs you is always listed, older ones counted in folded. all: every one. tree: adds every ${FIN_WORD} below them, folded the same way. shiver (from a ${FIN_WORD}): your ${SHIVER_WORD}: your lead (the Thread that started you) and the other ${FIN_WORD}s it started, what each was asked and last reported. apexes: the person's ${APEX_WORD}es on every device and in the cloud, each with what it handles (line, covers, not), where it runs, whether it's working, and what of yours it holds unread (held) or hasn't answered (owes). threads: this device's conversations, with the refs context and thread_read take.`,
         query: `With scope threads: words of a title, a Thread ID or a ${FIN_WORD}'s name.`,
         since: "The mark an earlier list answered: only the Fins that changed since (state, report, open questions or pull requests) are listed, the rest counted in unchanged. One waiting on you is always listed. A mark from another host or an earlier host life lists every Fin.",
         ended: `With children, tree or shiver: also list the ${FIN_WORD}s that ended or went idle over a day ago, which folded counts.`,
@@ -1150,7 +1150,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     mcp: {
       name: "agents_read",
       description: `For a source ${FIN_WORD}'s report and follow-ups, pass child and omit view. Use view actions only for actions delegated to you, with your exact Thread ID as child. Use outcome to skip later progress, transcript to read or search to find text across Sessions. For pulls pass the agents_list read object, then pulls.next as offset. Access is checked each page. Unconfirmed reads show parent records only. For saved use the original parent Session and exact child ID. No wake or answer.`,
-      fields: { child: "Its name or Thread ID, or start:<clientKey> for a launch receipt from this Session. With view actions, your own exact Thread ID only, to page delegated custody without accessing source transcripts. PR details require the exact ID in the list's read object.", view: "report (default): its last report and pending follow-ups; outcome: its latest result (done, failed, blocked or needs-input) and how it stands, without later progress; transcript; saved for the parent’s own cloud Fin records and a passive account check; pulls with the list's snapshot; or actions for your own delegated custody.", search: "Words to find in its whole history, every Session and harness it ran on, as thread_history searches its Thread; leave view out, and use offset to page on.", snapshot: "With view pulls: explicit summary's same-Session snapshot, lost at expiresAt or host restart. Unavailable snapshots refuse; relisting gives current facts, not the original array.", offset: "With pulls: the preceding page's pulls.next; with search, the hit to start at, as its More line says. Zero by default.", limit: "With pulls: integer from 1 to 20, 20 by default; each page also fits 16000 UTF-8 bytes of JSON. Records are never cut; an array with an oversized fact stays inline in the list.", maxChars: "Report, transcript and saved text use at most this many characters (default 8000).", report: "Exact stored report ID to inspect instead of latest narration. Reading never resolves its question.", afterAction: "Page pending action-only follow-ups after this exact report ID, including an already resolved cursor. Reads never resolve them.", afterAsk: "Page pending report questions after this exact report ID. Reading does not answer them." },
+      fields: { child: "Its name or Thread ID, or start:<clientKey> for a launch receipt from this Session. With view actions, your own exact Thread ID only, to page delegated custody without accessing source transcripts. PR details require the exact ID in the list's read object.", view: "report (default): its last report and pending follow-ups; outcome: its latest result (done, failed, blocked or needs-input) and how it stands, without later progress; transcript; saved for the parent’s own cloud Fin records and a passive account check; pulls with the list's snapshot; or actions for your own delegated custody.", search: "Words to find in its whole history, every Session and harness it ran on, as thread_search searches its Thread; leave view out, and use offset to page on.", snapshot: "With view pulls: explicit summary's same-Session snapshot, lost at expiresAt or host restart. Unavailable snapshots refuse; relisting gives current facts, not the original array.", offset: "With pulls: the preceding page's pulls.next; with search, the hit to start at, as its More line says. Zero by default.", limit: "With pulls: integer from 1 to 20, 20 by default; each page also fits 16000 UTF-8 bytes of JSON. Records are never cut; an array with an oversized fact stays inline in the list.", maxChars: "Report, transcript and saved text use at most this many characters (default 8000).", report: "Exact stored report ID to inspect instead of latest narration. Reading never resolves its question.", afterAction: "Page pending action-only follow-ups after this exact report ID, including an already resolved cursor. Reads never resolve them.", afterAsk: "Page pending report questions after this exact report ID. Reading does not answer them." },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
   },

@@ -3186,7 +3186,7 @@ export function installMockBridge() {
       STAGED_TEXT.set(file, [
         `# The conversation so far, from ${snapshot.session.harness}`,
         "",
-        `${asked.length} turn${asked.length === 1 ? "" : "s"}, newest first after this index. Search this folder with rg, or call thread_history.`,
+        `${asked.length} turn${asked.length === 1 ? "" : "s"}, newest first after this index. Search this folder with rg, or call thread_search.`,
         "",
         "## Index",
         ...asked.map((block, index) => `${index + 1}. ${block.type === "user" ? block.text.split("\n")[0] : ""}`),

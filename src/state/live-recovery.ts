@@ -14,7 +14,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { noteFinAsks, noteListedOutcome, syncThreadStatus } from "@/state/acp-live"
 import { threadsStore } from "@/state/thread-store"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
-import { changesSession, expandLiveBatch, isCompactBatch, requestsAfter, sameListedFolder, sessionAfter, type HeardLiveBatch, type LiveAhead } from "@mako/host/contracts/live-conversations"
+import { changesSession, expandLiveBatch, isCompactBatch, requestsAfter, sameListedFolder, sessionAfter, splicePage, type HeardLiveBatch, type LiveAhead } from "@mako/host/contracts/live-conversations"
 import { laterPrompt, personPromptedAt, promptedAfter } from "@mako/host/contracts/worked-at"
 import { projectAcp, projectLive, shownBlocks } from "@/state/live-projection"
 import { windowShown } from "@/lib/window-shown"
@@ -863,7 +863,7 @@ export function drawUndrawn(): void {
  * a gap in the numbering, or numbering from another host, means the blocks on screen aren't what it was reduced
  * against; history it changed lies outside the window held, or under a turn let go of or a preview.
  */
-function unmerged(current: AcpConversation | undefined, batch: LiveBatch, unread: boolean): LiveReadCause | undefined {
+function unmerged(current: AcpConversation | undefined, batch: LiveBatch, unread: boolean, spliced: boolean): LiveReadCause | undefined {
   if (!current?.hydrated || current.kind !== "live") return "unhydrated"
   if (!sameEpoch(current, batch)) return "epoch"
   if (unread) return "unread-form"
@@ -871,13 +871,55 @@ function unmerged(current: AcpConversation | undefined, batch: LiveBatch, unread
   if (current.releasedTurns?.length && batch.updates.length &&
       (batch.changedFrom === undefined || current.releasedTurns.some(turn => batch.changedFrom! < turn.blocks.end))) return "released-turns"
   if (current.history) {
-    if (batch.base !== undefined || batch.baseCoveredBlocks !== undefined) return "base-changed"
+    if ((batch.base !== undefined || batch.baseCoveredBlocks !== undefined) && !spliced) return "base-changed"
     if (batch.changedFrom !== undefined && batch.changedFrom < current.history.blockStart) return "before-window"
     if (batch.updates.some(update => update.kind === "tool-update" && current.blocks.some(block =>
       block.type === "tool" && block.id === update.id && block.historyRest))) return "preview-tool"
   }
   if (batch.revision > (current.revision ?? 0) + 1) return "revision-gap"
   return undefined
+}
+
+/**
+ * The conversations whose window took a page change into the view it holds (`splicedBase`), by the view's token: entries
+ * that view never held, which a read of one of them by the view (its original bytes) reads a current view for first.
+ */
+const splicedViews = new Map<string, string>()
+
+/** Whether the view this window holds of `id` has entries in its page the host's view of it doesn't. */
+export function viewSpliced(id: string): boolean {
+  const held = acpStore.get().conversations[id]
+  return held?.kind === "live" && held.history !== undefined && splicedViews.get(id) === held.history.token
+}
+
+/**
+ * A paged window's page after `batch` changed it or the blocks it covers, taken into what the window holds
+ * (`splicePage`) in place of reading everything it holds again, where that shows what the read would:
+ * - it holds every live block from where the page covers them on, before the change and after, so it numbers its turns
+ *   from there as a read does (`turnStart`, nothing counted before it) and keeps the requests before it it held;
+ * - the page is of the same history, and begins within what it holds; its earlier entries stay, and with them the view
+ *   it reads earlier pages and a large call's whole from, whose places are where they were;
+ * - no turn it let go of (`releasedTurns`) has entries that changed, or blocks the page now covers or no longer does.
+ * Undefined anywhere else: it reads the conversation again, as it did for every change of its page.
+ */
+function splicedBase(current: LiveAcpConversation, history: NonNullable<LiveAcpConversation["history"]>, batch: LiveBatch): { base: LiveSnapshot["base"] } | undefined {
+  const covered = current.baseCoveredBlocks ?? 0
+  const next = batch.baseCoveredBlocks ?? covered
+  const low = Math.min(covered, next), high = Math.max(covered, next)
+  if (history.blockStart > low) return undefined
+  const held = current.base ?? null
+  let base = held
+  let from = Infinity
+  if (batch.base !== undefined) {
+    const taken = held && batch.base ? splicePage(held, batch.base) : undefined
+    if (!taken) return undefined
+    base = taken.page
+    from = taken.from
+  }
+  const touched = (current.releasedTurns ?? []).some((turn) =>
+    (turn.base.end > turn.base.start && turn.base.end > from) ||
+    (turn.blocks.end > turn.blocks.start && turn.blocks.end > low && turn.blocks.start < high))
+  return touched ? undefined : { base }
 }
 
 function takeBatch(heard: HeardLiveBatch): void {
@@ -887,7 +929,8 @@ function takeBatch(heard: HeardLiveBatch): void {
   else {
     const current = acpStore.get().conversations[heard.id]
     const held = current?.kind === "live" && sameEpoch(current, heard) && heard.revision === (current.revision ?? 0) + 1 ? current : undefined
-    const read = expandLiveBatch(heard, held ? { blocks: held.hydrated ? held.blocks : [], requests: held.requests ?? [], ...(held.control && { control: held.control }), ...(held.nativeAgents && { nativeAgents: held.nativeAgents }) } : { blocks: [] })
+    const read = expandLiveBatch(heard, held ? { blocks: held.hydrated ? held.blocks : [], requests: held.requests ?? [], ...(held.control && { control: held.control }),
+      ...(held.nativeAgents && { nativeAgents: held.nativeAgents }), ...(held.hydrated && { base: held.base ?? null }) } : { blocks: [] })
     for (const patch of read.unheld) settleMessage(patch.id, true)
     applyBatch(read.batch, heard, read.unread)
     // A listed Session can read the rest without its roster. If the seal failed, read it whole as a gap is.
@@ -967,7 +1010,9 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
     if (batch.nativeAgents) noteFinAsks(next)
     return
   }
-  const why = unmerged(current, batch, unread)
+  const spliced = current?.kind === "live" && current.hydrated && current.history && (batch.base !== undefined || batch.baseCoveredBlocks !== undefined)
+    ? splicedBase(current, current.history, batch) : undefined
+  const why = unmerged(current, batch, unread, spliced !== undefined)
   if (why) {
     // A bounded buffer is only an optimization. The host snapshot remains authoritative.
     const buffered = pending.get(batch.id) ?? []
@@ -981,8 +1026,9 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
   const blocks = reduceLiveUpdates(current.blocks, batch.updates)
   const history = current.history ? { ...current.history,
     blockEnd: batch.blockCount ?? current.history.blockStart + blocks.length } : undefined
-  const base = batch.base === undefined ? (current.base ?? null) : batch.base
+  const base = spliced ? spliced.base : batch.base === undefined ? (current.base ?? null) : batch.base
   const baseCoveredBlocks = batch.baseCoveredBlocks ?? current.baseCoveredBlocks
+  if (spliced && history && base !== (current.base ?? null)) splicedViews.set(batch.id, history.token)
   const changedRequests = requestsAfter(current.requests, batch)
   const requests = changedRequests ?? current.requests
   const pendingPrompts = changedRequests || batch.control

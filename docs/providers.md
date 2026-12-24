@@ -1149,7 +1149,7 @@ running `FOCUS_MS` (2 minutes) after the first of it, when that digest is
 steered in once (`asksApex`, `armFocus`); at most `WAKES_PER_MINUTE` digests
 an Apex (`agent-wakes.ts`): the Apex never polls. What it reads says so
 where it reads it: `agents_list` with Fins at work and none waiting on it,
-`agents_read` of one at work, an `agents_wait` that held its window for
+`agents_read` of one at work, a held `wait` that held its window for
 nothing, and `pull_request_status` while its head's checks run carry a
 `next` (`contracts/poll-words.ts`: their reports wake you; the exact `wait`
 on the pull request's checks), and the same read again in the same turn,
@@ -2951,23 +2951,23 @@ and each message's `LiveRequest.grants`, never items an agent's text spells out
 isn't a sandbox. A Fin's shell runs as the person, so `mako send` from it reaches the
 host as them, and whatever it reads on disk it reads as them.
 `@mako/sessions/thread-references` resolves and
-writes both, and `thread_history` reads the caller's referenced threads and
+writes both, and `thread_read` and `thread_search` read the caller's referenced threads and
 its own tree (`thread-tree.ts`): its Fins, its Apex and the Fins beside it, each
-by Thread ID or a Fin's name. `thread: "tree"` searches all of them, and `export`
+by Thread ID or a Fin's name. `thread_search` with `thread: "tree"` searches all of them, and `thread_read`'s `export`
 writes a Thread out through the bundle a switch and a chip hand over.
 `thread: "project"` searches every Thread of the caller's project on this
 device, newest worked first: a Thread with a conversation here, not archived
 nor run elsewhere, whose folder's project (`projectFolder` over the store's
 worktrees) is the caller's or inside it, read from the listing alone. Each hit
-names its Thread's title and ID, which `read` then opens; another project's
+names its Thread's title and ID, which `thread_read` then opens; another project's
 Thread stays unreadable. One `SEARCH_CHARS` covers them all, and the Threads
 past it aren't opened, only counted (`test-thread-history.ts`).
 `agents_read`'s transcript is a quick tail, and says where the whole is. Its
 `view: "outcome"` is the Fin's latest result (done, failed, blocked or
 needs-input) and how it stands, without the progress after it, and its `search`
-finds words in the Fin's whole history through `thread_history`'s search of its
+finds words in the Fin's whole history through `thread_search` of its
 Thread, a page at a time (`AgentsDeps.history`, `test-agents-read-views.ts`).
-A search, `thread_history`'s own too, reads no journal in: a conversation no
+A search, `thread_search`'s own too, reads no journal in: a conversation no
 host holds in memory is read where it lies (`ThreadHistoryDeps.cold`, a
 `ColdJournal` closed once read, one still being let go of included), a
 session's record paged newest first as its viewer pages it (`recordWindow`),
@@ -2986,21 +2986,21 @@ Sessions. On 420 turns (4.6M characters) the newest took 45 ms, the loop held
 15 ms at most, nothing read in (`test-history-search-cold.ts`).
 
 A conversation chip or a Fin's `context` may travel to another computer.
-Each names the reference to pass as `thread` to `thread_history`. Use
-`turns` to see the Sessions available there and `export` to request a bundle
+Each names the reference to pass as `thread` to `thread_read`. Its
+index shows the Sessions available there and `export` requests a bundle
 there. The preparing host's absolute bundle path stays out of the item.
 The composer resolves a draft against the catalog again when it sends.
 An old prefetch cannot attach a record that disappeared or resolve a
 prefix that has become ambiguous.
 
-At read time `thread_history` checks the exact reference against the catalog
+At read time `thread_read` checks the exact reference against the catalog
 past the rail's limit and the conversations' current and earlier bindings.
 A provider's distinct store identity takes precedence over a bare native ID.
 Conflicting Sessions, a missing tab and a record replaced at the same path
 do not select another history. A resume path alone grants no history.
 
 A live tool input or output may end in a marker naming an attachment.
-`thread_history` pages just the retained preview, labels it partial and
+`thread_read` pages just the retained preview, labels it partial and
 points to the surrounding turn. A marker and a filename cannot prove
 ownership of the original bytes. A shortened native page can still be
 expanded by the catalog when the record, entry and output head agree.
@@ -3014,7 +3014,7 @@ seen only part of the moves. Those facts neither place an individual turn
 nor establish that a checkout, a retained artifact or scratch still exists.
 The latest working directory is omitted from the handoff transcript header.
 
-For newer requests, `thread_history read` can also show the dispatch host.
+For newer requests, `thread_read` with `turns` can also show the dispatch host.
 At the driver’s send gate the journal records the executing host’s kind
 and system alongside the delivery attempt’s Session and owner generation.
 Submission proves only that the host reached that gate. Acceptance is a
@@ -3075,7 +3075,7 @@ The excerpt marks gaps, clipped fields and incomplete captures. It omits
 thinking, raw records, tool inputs, attached context and attachment bytes.
 It masks held values and screens selected text for credentials before
 clipping. It never opens other histories or child files. To check a source,
-use `thread_history` with the source Session and turn where access permits.
+use `thread_read` with the source Session and turn where access permits.
 An incomplete capture may have different numbering, so search by the quoted
 words first. `scripts/test-handoff-transcript.ts` covers selection and limits.
 
@@ -3088,7 +3088,7 @@ the latest 24), then the turns newest first, a payload past `PAYLOAD_LIMITS` mov
 folder is noted for the session that was given it (`noteCarried`,
 `@mako/sessions/record-carried`) and captured with its records, so a
 restore writes it back where the first turn names it. A running agent reads
-the rest with the `thread_history` tool on the `mako` server
+the rest with the `thread_read` and `thread_search` tools on the `mako` server
 (`conversations/thread-history.ts`), in the transcript's numbering
 (`12.3/output`), from views, never from the transcript's files. The
 transcript draws as "Continued from Codex · 12 turns" above the prompt it
@@ -3100,7 +3100,7 @@ the tool and the line. On the real CLIs, `npm run test:session-flows` runs
 each harness as the destination of the next selected one
 (`scripts/session-flows-continuations.mjs`: `switch`, `switch-back`,
 `fork-other`, `reference`, `history-tool`, each recording whether the agent
-read the transcript, a payload file or `thread_history`), and `--carry
+read the transcript, a payload file or the history tools), and `--carry
 <dir>` measures recall against the old pointer (`session-flows-carry.mjs`,
 fed by the audit's `carry-prepare.mts`). A switch back resumes a session only
 if its record hasn't moved, so a harness that writes bookkeeping after the

@@ -37,7 +37,25 @@ window to its frame. A batch says `activityAt` only when
 it moved into another second, and carries a whole value (a control, a request,
 a roster) only when its content changed (`sharedFields`); a message whose
 record lands on what streamed travels as its frames alone
-(`deliverLiveUpdates`). On the
+(`deliverLiveUpdates`). A turn's end reads the harness's record back, and
+the conversation's history page (`base`, up to 512 entries) it makes is the
+page before with the turn's entries added: a window or another host over a
+direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)
+hears it as what changed (`BasePatch`, `basePatchedLiveBatch`): the index from
+which it keeps what it holds, the entries from there on, and the ids of the
+entries it keeps nearest there, which it checks (`applyBasePatch`). A reader
+whose page differs reads the conversation again. A reader of form 3 or less,
+and the gateway's link, hear the page whole, as before. A paged window, which
+read everything it held again for every page change (9 of a watcher's 12 reads
+in six turns), now takes the new page into what it holds (`splicedBase`,
+`splicePage`): its earlier entries stay, the page's replace the rest from where
+it began, and its view and page start stay, so its earlier pages read back from
+the same places. It does so only where the read would show the same: it holds
+every live block from the page's covered point on, the page is of the same
+history and begins within what it holds, and no turn it let go of changed.
+Anywhere else it reads again (`base-changed`). An entry it took in this way
+that its view never held reads a current view before its original bytes are
+read (`viewSpliced`). `scripts/test-live-base-patch.ts` holds both. On the
 renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 

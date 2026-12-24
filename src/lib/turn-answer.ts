@@ -50,7 +50,7 @@ const HOUSEKEEPING = new Map([
  */
 const MAKO_HOUSEKEEPING: ReadonlySet<string> = new Set([
   "agents_list", "agents_status", "agents_read", "agents_wait", "agents_report",
-  "pull_request_status", "worktree_status", "workspace_status", "app_status", "app_logs", "port_holder", "thread_history",
+  "pull_request_status", "worktree_status", "workspace_status", "app_status", "app_logs", "port_holder", "thread_history", "thread_search", "thread_read",
   "wait", "thread",
 ])
 

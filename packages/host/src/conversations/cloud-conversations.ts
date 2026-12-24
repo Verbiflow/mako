@@ -42,12 +42,12 @@ import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepa
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
 import { AdmissionRefusedError, CloudRecoveryError, FIN_SESSION_UNAVAILABLE, HostCallTimeoutError, OwnerUnavailableError, PEER_FILES_DENIED, PEER_REFUSALS, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
-import { sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
+import { heardForm, isCompactBatch, sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
 import { sameWaiting, type WaitingMessage } from "@mako/protocol/waiting"
 import { IntakeFull, WaitingIntake, type PendingIntake } from "./waiting-intake.js"
 import type { ListedContinue } from "@mako/protocol/continues"
 import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, readEventLine, type EncodedValue, type RuntimeEvent } from "../contracts/runtime-value.js"
-import { COMPACT_LIVE_FORM, ROSTER_LIVE_FORM } from "@mako/protocol/live-form"
+import { COMPACT_LIVE_FORM } from "@mako/protocol/live-form"
 import { DeviceIdSchema, type ExecutionOwner, type SessionExecution } from "../contracts/thread-execution.js"
 import type { CloudMachineState, ThreadAppView } from "../contracts/thread-app.js"
 import { SessionIdSchema, type Actor as StoreActor, type SessionId, type ThreadPlacement } from "../contracts/thread-identity.js"
@@ -3832,8 +3832,8 @@ export class CloudConversations {
       this.#endHeard.add(target.conversationId)
       this.#options.turnEnded?.(target.conversationId, entry.threadId)
     } else if (before === "running" && after !== "running" && !this.#endHeard.delete(target.conversationId)) this.#options.turnEnded?.(target.conversationId, entry.threadId)
-    // A roster as what changed came over a direct route, and goes on so to the windows that read it (`DIRECT_LIVE_FORM`).
-    const form = !compact ? undefined : "rosterPatch" in batch && batch.rosterPatch ? ROSTER_LIVE_FORM : COMPACT_LIVE_FORM
+    // A roster or a page as what changed came over a direct route, and goes on so to the windows that read it (`DIRECT_LIVE_FORM`).
+    const form = compact && isCompactBatch(batch) ? heardForm(batch) : undefined
     this.#options.emit({ type: "live-batch", conversation: target.conversationId, payload: address ? JSON.stringify({ type: "live-batch", batch }) : head.payload, ...(form && { form }) })
     this.#noteChange(target.conversationId)
   }

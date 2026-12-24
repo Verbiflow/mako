@@ -355,6 +355,13 @@ other side never gave. It gets a reread and reads the conversation again,
 once. It never skips an update or applies one twice. On the device, the
 Session publisher sends a watched conversation's updates to its gateway
 watchers, its direct watchers, or both (`SessionPublisher.direct`).
+A host says the live form it reads on its direct connection (`DIRECT_LIVE_FORM`,
+4: rosters and history pages as what changed). The owner writes each update in
+the newest form every direct watcher of the conversation reads, so a host from
+before page patches, which says 3, makes it write pages whole for every watcher
+while it watches. The reading host relays each update to its windows in the form
+it came in (`heardForm`). The gateway's link stays at form 2: it carries whole
+pages until the gateway reads form 4.
 
 ## Turning it off
 

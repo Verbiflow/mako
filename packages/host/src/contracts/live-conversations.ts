@@ -4,7 +4,7 @@ import type { RequestRetry } from "./delivery-retry.js"
 import type { Notice } from "./agents.js"
 import type { ListedFin, QuietWhy, ReportedSession } from "@mako/protocol/thread-listing"
 import { TRACE_PREFIX } from "@mako/protocol/live-tail"
-import { COMPACT_LIVE_FORM } from "@mako/protocol/live-form"
+import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, type WindowLiveForm } from "@mako/protocol/live-form"
 import type { AttentionKind, WaitingFor } from "@mako/protocol/attention"
 import type {
   NativeAgent,
@@ -1154,7 +1154,8 @@ function bindingPatches(held: ConversationControl, next: ConversationControl): F
  * - `bindingPatches`: the control's bindings that changed, likewise, when nothing else of the control did;
  * - no `changedFrom` when only the last block changed (it's `blockCount - 1`), and neither it nor `blockCount` when no
  *   block did;
- * - `rosterPatch`, in place of `nativeAgents`, only as a host's own windows hear it (`rosteredLiveBatch`).
+ * - `rosterPatch`, in place of `nativeAgents`, only as a host's own windows hear it (`rosteredLiveBatch`);
+ * - `basePatch`, in place of `base`, only as readers of `BASE_PATCH_LIVE_FORM` hear it (`basePatchedLiveBatch`).
  */
 export type CompactLiveBatch = Omit<LiveBatch, "updates"> & {
   form: typeof COMPACT_LIVE_FORM
@@ -1162,6 +1163,7 @@ export type CompactLiveBatch = Omit<LiveBatch, "updates"> & {
   requestPatches?: FieldPatch<LiveRequest>[]
   bindingPatches?: FieldPatch<ConversationBinding>[]
   rosterPatch?: RosterPatch
+  basePatch?: BasePatch
 }
 
 /**
@@ -1278,6 +1280,106 @@ export function rosteredLiveBatch(batch: CompactLiveBatch, held: NativeAgentRost
   return patch && { ...rest, rosterPatch: patch }
 }
 
+/**
+ * What changed of a conversation's history page (`base`) against the one its reader holds at the revision before: the
+ * page's own fields as they are now, the absolute index `from` which the reader keeps what it holds before, and the
+ * page's entries from there on. A turn's end reads the harness's record back, and the page it makes is the one before
+ * with that turn's entries added: sent whole, it was up to 512 entries to every reader on every device at each turn's
+ * end, 62 KB of one, 40% of all a watcher was sent in a run of 104 batches.
+ *
+ * `kept` names the entries the reader keeps nearest `from` (at most `SEALED_KEPT`, last nearest), each its id hashed,
+ * which the reader checks against what it holds there: a held page that isn't the one this was written against (another
+ * history, or the same one at other places) fails it, and the reader reads the conversation again. It names the
+ * entries rather than their every field, as a roster's seal does, since readers hold the same entries differently: a
+ * window's page carries a large call's head alone, and a window lets a far turn's body go, each keeping its id. What
+ * changed of an entry is found by its every field (`sameCanonical`) where the host writes this, so it's never kept.
+ */
+export type BasePatch = Omit<ThreadPage, "entries"> & { from: number; entries: Entry[]; kept: number[] }
+
+/** How many of the entries a reader keeps a page patch names (`BasePatch.kept`). */
+const SEALED_KEPT = 8
+
+/** An entry's id as one number (FNV-1a): what a page patch names it by. */
+function idSeal(entry: Entry): number {
+  const text = entry.id ?? ""
+  let hash = 0x811c9dc5
+  for (let at = 0; at < text.length; at += 1) hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193)
+  return hash >>> 0
+}
+
+/** Whether two pages are of the same history: the same harness's same session, in the same record. */
+export function sameHistory(left: ThreadPage["ref"], right: ThreadPage["ref"]): boolean {
+  return left.harness === right.harness && left.nativeId === right.nativeId && left.path === right.path
+}
+
+/** `next` as what changed of `held`, where it can be said so in fewer characters than `next` whole. */
+function basePatch(held: ThreadPage | null | undefined, next: ThreadPage): BasePatch | undefined {
+  if (!held || held.preview || next.preview || !sameHistory(held.ref, next.ref)) return undefined
+  const heldEnd = held.start + held.entries.length
+  if (next.start < held.start || next.start > heldEnd) return undefined
+  const end = Math.min(heldEnd, next.start + next.entries.length)
+  let from = next.start
+  while (from < end && sameCanonical(next.entries[from - next.start], held.entries[from - held.start])) from += 1
+  const { entries, ...page } = next
+  const keptFrom = Math.max(next.start, from - SEALED_KEPT)
+  const patch: BasePatch = { ...page, from, entries: entries.slice(from - next.start), kept: entries.slice(keptFrom - next.start, from - next.start).map(idSeal) }
+  return JSON.stringify(patch).length < JSON.stringify(next).length ? patch : undefined
+}
+
+/**
+ * `held` with `patch` applied: the page from where `held` and the patched page both begin, the entries before `from`
+ * the very ones `held` holds. Undefined where `held` isn't what it was written against: another history, a page that
+ * doesn't reach `from`, or entries before it `kept` doesn't name.
+ */
+export function applyBasePatch(held: ThreadPage | null | undefined, patch: BasePatch): ThreadPage | undefined {
+  if (!held || held.preview || patch.preview || !sameHistory(held.ref, patch.ref)) return undefined
+  const start = Math.max(held.start, patch.start)
+  if (start > patch.from || patch.from > held.start + held.entries.length) return undefined
+  const keptFrom = patch.from - patch.kept.length
+  if (keptFrom < patch.start) return undefined
+  for (let at = Math.max(keptFrom, held.start); at < patch.from; at += 1)
+    if (idSeal(held.entries[at - held.start]!) !== patch.kept[at - keptFrom]) return undefined
+  const page: ThreadPage = { ...patch, start, hasEarlier: start > patch.start || patch.hasEarlier,
+    entries: [...held.entries.slice(start - held.start, patch.from - held.start), ...patch.entries] }
+  Reflect.deleteProperty(page, "from")
+  Reflect.deleteProperty(page, "kept")
+  return page
+}
+
+/**
+ * `next` taken into `held`, a window's page that may begin before `next` or after it: what `held` holds before `next`
+ * begins stays, and `next`'s entries from where `held` begins replace the rest, so the window keeps its own start, the
+ * place its earlier pages are read back from. `from` is the first index whose entry isn't the one `held` held there.
+ * Undefined where they're of other histories or `next` begins past what `held` holds.
+ */
+export function splicePage(held: ThreadPage, next: ThreadPage): { page: ThreadPage; from: number } | undefined {
+  if (held.preview || next.preview || !sameHistory(held.ref, next.ref)) return undefined
+  const heldEnd = held.start + held.entries.length
+  const at = Math.max(held.start, next.start)
+  if (at > heldEnd) return undefined
+  const entries = [...held.entries.slice(0, at - held.start), ...next.entries.slice(at - next.start)]
+  let from = at
+  while (from < Math.min(heldEnd, held.start + entries.length) && entries[from - held.start] === held.entries[from - held.start]) from += 1
+  return { from, page: { ...next, start: held.start, entries,
+    hasEarlier: held.start < next.start ? held.hasEarlier : held.start > next.start || next.hasEarlier } }
+}
+
+/**
+ * `batch` with its page as what changed of `held`, the one its readers hold at the revision before (`BasePatch`), for
+ * readers of `BASE_PATCH_LIVE_FORM`; undefined where it carries no page or a whole one says it better. A reader that
+ * can't read it reads the conversation again through its guarded snapshot path.
+ */
+export function basePatchedLiveBatch(batch: CompactLiveBatch, held: ThreadPage | null | undefined): CompactLiveBatch | undefined {
+  const { base, ...rest } = batch
+  const patch = base ? basePatch(held, base) : undefined
+  return patch && { ...rest, basePatch: patch }
+}
+
+/** The form a batch line is in, as each reader is sent it: what the newest of its fields says. */
+export function heardForm(batch: CompactLiveBatch): WindowLiveForm {
+  return batch.basePatch ? BASE_PATCH_LIVE_FORM : batch.rosterPatch ? ROSTER_LIVE_FORM : COMPACT_LIVE_FORM
+}
+
 /** A batch as a reader hears it: whole, or in the compact form where it said it reads that. */
 export type HeardLiveBatch = LiveBatch | CompactLiveBatch
 
@@ -1322,13 +1424,14 @@ export function compactLiveBatch(batch: LiveBatch, before: LiveBatchBase): Compa
 type ExpandedLiveBatch = { batch: LiveBatch; unread: boolean; unheld: FieldPatch<LiveRequest>[]; unreadRoster?: RosterPatch }
 
 /**
- * A compact batch read against what its reader holds (`held`), as the whole batch its owner wrote it from. What `held`
+ * A compact batch read against what its reader holds (`held`), as the whole batch its owner wrote it from (a patched page
+ * as the page from where `held`'s begins, `applyBasePatch`). What `held`
  * doesn't hold to read it against is left out and `unread`: a reader that holds the conversation reads it again; one that
  * only lists it takes the rest. `unheld` are the patches of requests `held` doesn't hold; `unreadRoster`, the change to a
  * roster it can't read, which one that only lists it reads whole, since the rail draws from it.
  */
-export function expandLiveBatch(batch: CompactLiveBatch, held: { blocks: Entry[]; requests?: readonly LiveRequest[]; control?: ConversationControl; nativeAgents?: NativeAgentRoster }): ExpandedLiveBatch {
-  const { updates, changedFrom, requestChanges, requestPatches, control, bindingPatches: bindings, rosterPatch: roster, ...rest } = batch
+export function expandLiveBatch(batch: CompactLiveBatch, held: { blocks: Entry[]; requests?: readonly LiveRequest[]; control?: ConversationControl; nativeAgents?: NativeAgentRoster; base?: ThreadPage | null }): ExpandedLiveBatch {
+  const { updates, changedFrom, requestChanges, requestPatches, control, bindingPatches: bindings, rosterPatch: roster, basePatch: page, ...rest } = batch
   const expanded = expandLiveUpdates(held.blocks, updates)
   let unread = expanded === undefined
   const whole: LiveBatch = { ...rest, updates: expanded ?? [] }
@@ -1346,6 +1449,12 @@ export function expandLiveBatch(batch: CompactLiveBatch, held: { blocks: Entry[]
     }
     if (changes.length) whole.requestChanges = changes
     if (unheld.length) unread = true
+  }
+  // A page it can't read leaves it to read the conversation again; one that only lists it holds no page.
+  if (page) {
+    const base = applyBasePatch(held.base, page)
+    if (base) whole.base = base
+    else unread = true
   }
   if (control) whole.control = control
   else if (bindings) {

@@ -232,6 +232,11 @@ async function accountEnv(root: AccountRoot, selection: string | null, base: Nod
   // The default account is Grok's own sign-in, the one its row names: a key left in the environment would run every
   // session as someone the person never chose. A key they mean is an account of its own (`withApiKeyAccounts`).
   for (const key of AUTH_ENV) delete env[key]
+  // Every account shares the home Mako reads, named to Grok: left unset, a CLI that takes its home from the system's
+  // profile folder (on Windows the known folder, whatever USERPROFILE says) could run in another home than the one
+  // Mako lists and reads sessions from.
+  env.GROK_HOME = grokHome(base)
+  await mkdir(env.GROK_HOME, { recursive: true })
   if (!selection || selection === "default") return env
   if (!existsSync(root.dir("grok", selection)))
     throw new Error("The selected Grok account no longer exists. Choose another account in Settings → Agents.")

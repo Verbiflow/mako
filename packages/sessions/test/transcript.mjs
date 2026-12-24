@@ -144,7 +144,7 @@ assert.deepEqual(again.files.map((file) => file.name), built.files.map((file) =>
 // The header says what it is, how it's laid out and how to search it.
 assert.ok(markdown.startsWith("# Fix the flaky test\n\nA conversation's transcript: Claude Code in /work · 3 turns"))
 assert.match(markdown, /`rg -n <pattern>` over this file's folder/)
-assert.match(markdown, /`thread_history` tool/)
+assert.match(markdown, /`thread_read` lists and reads turns, and `thread_search` searches them/)
 assert.match(markdown, /Missing from the history itself: Earlier history not shown: 4 earlier turns remain in the native session file\./)
 assert.deepEqual(built.losses, ["Earlier history not shown: 4 earlier turns remain in the native session file"])
 
@@ -155,7 +155,7 @@ assert.equal(index[0], '- 3: Third turn, first chunk → "Last answer."')
 assert.match(index[2], /^- 1: \(1 attachment\) user text stays verbatim → Bash exec Write \+2 more; "Fence proof follows:" · \d+ files$/)
 assert.equal(index[1], '- 2: (the harness: Agent "Helper" finished) (+1 message sent while it worked, below) → "Done, one file changed." · 1 file', "what the person said while the agent worked is counted in its turn's line")
 {
-  // and listed under it: its ref in `thread_history`'s notation, the line its heading stands at, its first words.
+  // and listed under it: its ref in `thread_read`'s notation, the line its heading stands at, its first words.
   const lines = markdown.split("\n")
   const sub = lines[lines.indexOf(index[1]) + 1]
   const [, ref, line] = /^  - (2\.\d+) \(line (\d+)\): "also check the tests"$/.exec(sub) ?? []
@@ -165,7 +165,7 @@ assert.equal(index[1], '- 2: (the harness: Agent "Helper" finished) (+1 message 
   const k = Number(ref.split(".")[1])
   const openings = input.entries.flatMap((entry, at) => (opensTurn(entry, input.entries[at - 1]) ? [at] : []))
   const turn2 = input.entries.slice(openings[1], openings[2])
-  assert.equal(turn2[k].text, "also check the tests", "the ref counts from the turn's prompt, as thread_history does")
+  assert.equal(turn2[k].text, "also check the tests", "the ref counts from the turn's prompt, as thread_read does")
 }
 
 // Newest first; inside a turn, in order.
@@ -255,7 +255,7 @@ const floodLines = flooded.markdown.split("\n")
 const listed = floodLines.filter((line) => /^  - 1\.\d+ \(line \d+\): /.test(line))
 assert.equal(listed.length, STEER_LINES)
 assert.match(listed.at(-1), /"Steer 299\."$/, "the latest are listed")
-assert.ok(floodLines.includes(`  - ${300 - STEER_LINES} earlier messages not listed: \`thread_history\` turns="1" lists every one`))
+assert.ok(floodLines.includes(`  - ${300 - STEER_LINES} earlier messages not listed: \`thread_read\` turns="1" index=true lists every one`))
 for (const line of listed) {
   const [, k, at] = /^  - 1\.(\d+) \(line (\d+)\)/.exec(line)
   assert.equal(floodLines[Number(at)], flood[Number(k)].text)
@@ -280,7 +280,7 @@ assert.match((await buildTranscript({ entries: [], harness: "Codex" }, { folded:
 // The note the first turn carries, and how history readers take it off again.
 const note = transcriptNote("/t/abc/transcript.md", built, "Claude Code")
 assert.match(note, /^<mako_transcript>\nThis conversation's history \(Claude Code, 3 turns\) is in \/t\/abc\/transcript\.md\./)
-assert.match(note, /`thread_history`/)
+assert.match(note, /`thread_search`.*`thread_read`/)
 assert.match(note, /Missing from the history itself: Earlier history not shown/)
 const control = "<mako-local-control>\nBrowser and computer use: fixture\n</mako-local-control>\n\n"
 assert.equal(withoutMakoFraming(withTranscriptNote(note, "Review the implementation")), "Review the implementation")

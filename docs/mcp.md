@@ -9,15 +9,36 @@ link issues and change appearance. Fins can report to the Thread that started
 them. Both keep the tools to lead Fins because they can start one after a
 harness has cached its listing. An automation run also gets `automation_run`.
 Simulator tools depend on setup or borrowing and project consent. A listing
-before the first turn can precede that consent check. The host checks access
-again when a tool runs. Their inputs are built once and shared by every
-server: an HTTP harness's server is made for each request, and converting the
-simulator inputs each time cost 12 ms (`npm run bench:mako-mcp -- --simulators`).
+before the first turn reads consent from the Session its grant names, as a
+turn would, so a harness that lists once at launch (agy) isn't handed eight
+tools its project never allowed. A server built before its Session is known
+(Claude's in-process one) lists them and leaves consent to the call. The host
+checks access again when a tool runs. Their inputs are built once and shared by every
+server: converting the simulator inputs each time cost 12 ms (`npm run bench:mako-mcp -- --simulators`).
+
+An HTTP harness's requests are stateless, each answered by a server of its own.
+That server isn't registered each time: a grant registers the `mako` server once
+for each set of inputs its requests have (`RegisteredFrom`), and each request
+answers with a bare server carrying that registration's handlers and, once
+listed, its listing. The inputs are everything a registrar reads as it registers,
+not only as a tool runs: the URL's listing options, the Thread's role, whether
+it's in an automation run, full access as a turn reads it, whether its
+simulators are offered. A new fit of the person's servers registers again, since
+`more_tools` reaches the servers it was registered with. A registrar that comes
+to read something new as it registers adds it to the host's `RegisteredFrom`
+(`core-conversation-tools.ts`), or its listing goes stale. Built per request, a
+call took 2.2–3.6 ms of the host's CPU and a listing 10–14 ms; kept, 0.5–1 ms and
+0.9–2 ms (`npm run bench:mako-mcp`, which fails past 1.5 and 3.5 ms;
+`test-mako-registrations.ts`). Claude's in-process server is built once per grant
+already.
 
 A harness with a tool budget gets a shorter listing (`fields=0`). Each tool
 keeps its description, field names, types and choices. The listing keeps
 field guidance for retry keys, rules, settings and the person's choice to
-use an app for a pull request. Put conditions that the schema cannot express
+use an app for a pull request. It leaves out the bounds the server checks
+anyway (lengths, numbers, item counts) and `additionalProperties: false`
+(`LEAN_DROPPED`): a call past one is refused by the field's name, and they
+were 2.3 KB of a Fin's 43 KB on agy. Put conditions that the schema cannot express
 in the tool description. For example, `worktree_bring` takes at most one of
 `entries`, `stayed` and `putBack`. Starting a `wait` needs a description even
 though listing and cancelling a wait do not. All three require a `clientKey`.
@@ -43,8 +64,10 @@ its `$schema` as well: 520 → 417 tokens. `test:tool-budget` holds it under 550
 first `js` answer carries under 1,300 (986 today).
 
 `npm run test:tool-budget` measures each role and checks the UTF-8 bytes
-counted by `fitTools`, including a run with simulators, `mako-computer` and
-room for `more_tools` and `call_tool`. Those last two appear only when a
+counted by `fitTools`: each role's lean listing with `mako-computer` and
+room for `more_tools` and `call_tool` within 85% of agy's budget, so 15% is
+the person's (`OWN_SHARE`; 18.5–22.9% left, 2026-12-23), and with a run's
+simulators too within the whole of it (7.7–12.2% left). Those last two appear only when a
 launch has servers that did not fit. The host validates calls against the
 same schemas for both listings.
 
@@ -449,10 +472,31 @@ The tools a Thread sees depend on its role, access and setup. The full
 | Tools | Text in a successful reply |
 | --- | --- |
 | All `agents_*` and `simulator_*` tools | One JSON object |
-| `thread_move`, `thread`, `settings`, `appearance_get`, `appearance_set`, `harness`, `machine`, `automation`, `automation_run`, `wait`, `apex`, `memory_save`, `memory_recall`, `skill`, `hook`, `mcp` | One JSON object |
+| `thread_move`, `thread`, `settings`, `appearance_set`, `harness`, `machine`, `automation`, `automation_run`, `wait`, `apex`, `memory_save`, `memory_recall`, `skill`, `hook`, `mcp` | One JSON object |
 | `worktree_status`, `worktree_bring`, `worktree_update`, `app_status`, `pull_request_status` | YAML reports or a short message |
-| Other `worktree_*`, `app_*` and `pull_request_*` tools, `recipe_*`, `port_holder`, `diff_comments`, `issue_link`, `thread_history`, `show`, `environment_variables` | Text for the reader, including logs, recipes or requested history |
+| Other `worktree_*`, `app_*` and `pull_request_*` tools, `recipe_*`, `port_holder`, `diff_comments`, `issue_link`, `thread_search`, `thread_read`, `show`, `environment_variables` | Text for the reader, including logs, recipes or requested history |
 | `more_tools` and `call_tool` when other servers exceed the listing budget | Tool descriptions and schemas, or the other server's own content |
+
+### Merged tools
+
+A tool that was only a mode of another is that tool's mode, so a listing pays for one tool, not two, and
+`thread_history`, whose seven actions shared one schema, is two tools with a small schema each
+(`contracts/merged-tools.ts`, 2026-12-23):
+
+| Old tool | Now |
+| --- | --- |
+| `agents_wait` | `wait` with `action: "hold"`, its Fins in `on` |
+| `app_restart` | `app_start` with `restart: true` |
+| `app_probe` | `app_status` with `probe: true` |
+| `appearance_get` | `appearance_set` naming nothing to change |
+| `recipe_guide` | `recipe_save` with `guide` (`index`, a section or `all`) |
+| `thread_history` | `thread_search` for `action: "search"`; `thread_read` for the rest, picked by what the call names: nothing or `index: true` for `turns`, `turns` for `read`, `ref` for `payload`, `export: true`, `thread: "project"` for `list`, `sessions` for `batch`; `read` without `turns`, the newest turn, is `turns: "last"` |
+
+No listing names the old tools (`hideMergedTools`), and each still answers a call as it did: a harness session
+listed before an update, or a model that read an old name in its transcript, may call one. They go once the link
+version reaches `MERGED_TOOLS_KEPT_UNTIL_LINK`, and `test-merged-tools.ts` fails then until they're removed. A mode
+that does what a read-only tool did asks nobody, at any access, as that tool didn't (`readsOnly`, read by
+`asksNobody` and agy's `readOnlyMakoOption`).
 
 Simulator replies put the JSON on one line so indentation in a console or
 accessibility tree doesn't push a complete reading out of the reply.

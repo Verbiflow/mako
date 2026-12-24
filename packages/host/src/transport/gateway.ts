@@ -206,6 +206,11 @@ export function directRosteredLine(sent: RuntimeEvent): string | undefined {
   return olderReadable(sent.rostered)
 }
 
+/** `sent` with its history page as what changed (`BASE_PATCH_LIVE_FORM`), as another host reads it over a direct route (`directRosteredLine`). */
+export function directPatchedLine(sent: RuntimeEvent): string | undefined {
+  return olderReadable(sent.patched)
+}
+
 /** An event as another device's build reads it, whatever it predates (`olderReadable`). */
 function forOtherDevices(event: RuntimeEvent): RuntimeEvent {
   const payload = olderReadable(event.payload)

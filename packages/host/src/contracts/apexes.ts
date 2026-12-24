@@ -1,3 +1,4 @@
+import { ReadModeFieldsSchema, readsOnly } from "./merged-tools.js"
 import { z } from "zod"
 import { LISTED_PLAN_CHARS, type ListedApex } from "@mako/protocol/thread-listing"
 import { APEX_WORD, FIN_WORD, SHIVER_WORD } from "./agents.js"
@@ -168,7 +169,8 @@ type AskedCall = z.infer<typeof AskedCallSchema>
  * person approved the refused call, so its retry under the same key (with `proceed` or `after`) isn't asked again.
  */
 export function asksNobody(tool: string, call: AskedCall, retries?: readonly string[]): boolean {
-  if (tool === "memory_save" || tool === "memory_recall" || WITHIN_THE_TREE.has(tool)) return true
+  // A merged tool's read-only mode asks no more than the read-only tool it replaced (`MERGED_TOOLS`).
+  if (tool === "memory_save" || tool === "memory_recall" || WITHIN_THE_TREE.has(tool) || readsOnly(tool, ReadModeFieldsSchema.catch({}).parse(call))) return true
   if (tool === "agents_start") return call.clientKey !== undefined && retries?.includes(call.clientKey) === true
   // A message is agents talking, to a Fin or another Apex alike, bounded by its own limits: no access mode asks for it.
   if (tool === "agents_send") return call.to !== undefined

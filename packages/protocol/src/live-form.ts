@@ -8,6 +8,7 @@
  * - 3, rosters: form 2, with a roster as the entries that changed (`ROSTER_LIVE_FORM`), which a reader of form 2 would
  *   miss and go on showing the old one. Only a host's own windows read it, and another host over a direct route, so
  *   it's no form of the gateway's link (`LiveForm`): a window says `WINDOW_LIVE_FORM`, a host `DIRECT_LIVE_FORM` (`direct-routes.ts`).
+ * - 4, page patches: form 3, with a history page as what changed of it (`BASE_PATCH_LIVE_FORM`), read by the readers of form 3.
  *
  * A client says the form it reads when it connects (`LIVE_FORM_PARAM` on its connection's URL), for every subscription
  * of that connection; one that says nothing reads form 1. From link version 13 (`COMPACT_LIVE_VERSION`), the gateway
@@ -24,15 +25,16 @@ export type LiveForm = 1 | 2
 export const WHOLE_LIVE_FORM = 1 satisfies LiveForm
 export const COMPACT_LIVE_FORM = 2 satisfies LiveForm
 export const ROSTER_LIVE_FORM = 3
+export const BASE_PATCH_LIVE_FORM = 4
 
-/** The forms of a host's event stream, which only its own windows read past `LiveForm`. */
-export type WindowLiveForm = LiveForm | typeof ROSTER_LIVE_FORM
+/** The forms of a host's event stream, which only its own windows and other hosts read past `LiveForm`. */
+export type WindowLiveForm = LiveForm | typeof ROSTER_LIVE_FORM | typeof BASE_PATCH_LIVE_FORM
 
 /** The newest form this build reads and writes. */
 export const LIVE_FORM: LiveForm = COMPACT_LIVE_FORM
 
 /** The newest form a window reads from its own host. */
-export const WINDOW_LIVE_FORM: WindowLiveForm = ROSTER_LIVE_FORM
+export const WINDOW_LIVE_FORM: WindowLiveForm = BASE_PATCH_LIVE_FORM
 
 /** The query parameter a client's connection says the form it reads in. */
 export const LIVE_FORM_PARAM = "live"
@@ -57,7 +59,9 @@ export function saidLiveForm(said: string | null | undefined): LiveForm {
 
 /** The form a reader of a host's event stream says it reads (`saidLiveForm`). */
 export function saidWindowForm(said: string | null | undefined): WindowLiveForm {
-  return said && Number.isInteger(Number(said)) && Number(said) >= ROSTER_LIVE_FORM ? ROSTER_LIVE_FORM : saidLiveForm(said)
+  const form = Number(said)
+  if (!said || !Number.isInteger(form)) return WHOLE_LIVE_FORM
+  return form >= BASE_PATCH_LIVE_FORM ? BASE_PATCH_LIVE_FORM : form === ROSTER_LIVE_FORM ? ROSTER_LIVE_FORM : saidLiveForm(said)
 }
 
 /** The form a connection's URL says its client reads (`saidLiveForm`). */

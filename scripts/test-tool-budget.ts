@@ -5,8 +5,9 @@ import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { AGENT_TOOL_ROLES, AGENT_TOOLS, ROLE_HIDES, type AgentToolRole } from "@mako/host/contracts/agent-tools"
 import { SIMULATOR_TOOLS } from "@mako/host/contracts/simulators"
 import { THREAD_TOOLS } from "@mako/host/contracts/thread-tools"
+import { MERGED_TOOLS } from "@mako/host/contracts/merged-tools"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
-import { compactSchema } from "@mako/host/tools/compact-schema"
+import { compactSchema, compactToolLists } from "@mako/host/tools/compact-schema"
 import { COMPUTER_MANIFEST } from "@mako/host/tools/computer-manifest"
 import { listedBytes, OVERFLOW_RESERVE } from "@mako/host/tools/tool-overflow"
 import { agentToolSchema } from "@mako/host/conversations/agent-tools"
@@ -58,15 +59,16 @@ async function measure(role: AgentToolRole): Promise<RoleCost> {
 
 const measured = Object.fromEntries(await Array.fromAsync(AGENT_TOOL_ROLES, async (role) => [role, await measure(role)] as const))
 
-// Each role is offered every agents_* tool but those it hides, and every other tool alike.
-const everyAgentTool = AGENT_TOOLS.map((tool) => tool.mcp.name)
+// Each role is offered every agents_* tool but those it hides, and every other tool alike, but for the old names of the
+// tools merged into another (`MERGED_TOOLS`), which answer a call and are never listed.
+const everyAgentTool = AGENT_TOOLS.map((tool) => tool.mcp.name).filter((name) => !MERGED_TOOLS.has(name))
 const others = Object.keys(measured["fin-lead"].tools).filter((name) => !name.startsWith("agents_"))
 for (const role of AGENT_TOOL_ROLES) {
   const hidden = new Set(ROLE_HIDES[role].map((verb) => `agents_${verb}`))
   // Every role is listed apex: a Fin's role is read once, and a Fin that starts Fins later keeps notes it writes with it.
   // A Fin links no issue: the Thread its work is for does (`registerIssueTools`).
   // Nor is a Fin listed the person's look (`notForFins`): the Thread the person talks to changes it.
-  const theirs = role === "fin" || role === "fin-lead" ? others : [...others, "issue_link", "appearance_get", "appearance_set"]
+  const theirs = role === "fin" || role === "fin-lead" ? others : [...others, "issue_link", "appearance_set"]
   assert.deepEqual(Object.keys(measured[role].tools).sort(), [...theirs, ...everyAgentTool.filter((name) => !hidden.has(name))].sort(), `${role}'s tools`)
 }
 assert.deepEqual(ROLE_HIDES.thread, ["report"], "a top-level Thread has nobody above it to report to")
@@ -97,7 +99,7 @@ async function sdkAnnotations(role: AgentToolRole): Promise<Map<string, ToolAnno
   const { tools } = await client.listTools()
   await client.close()
   await server.close()
-  return new Map(tools.map((tool) => [tool.name, { ...tool.annotations }]))
+  return new Map(tools.filter((tool) => !MERGED_TOOLS.has(tool.name)).map((tool) => [tool.name, { ...tool.annotations }]))
 }
 
 // Annotations leave out each hint equal to what MCP says its absence means (`DEFAULT_HINTS`: readOnlyHint false,
@@ -162,6 +164,13 @@ console.log(`mako-computer: ${COMPUTER_MANIFEST.tools.length} tools, ${computer.
 // agents_start first.
 const budget = antigravityAcp.layer.toolBudget!.bytes
 const LEAN_SHARE = 0.87
+/**
+ * What Mako's own servers may take of agy's budget with every tool a role has in every Thread, mako-computer and the
+ * overflow tools' reserve, so at least 15% of it is left for the person's servers. The optional groups (simulators
+ * where the project allows them, `automation_run` in a run) are on top of it, within the whole budget.
+ */
+const OWN_SHARE = 0.85
+const pct = (bytes: number) => `${Math.round((1 - bytes / budget) * 1000) / 10}%`
 const Json = z.json()
 const Input = z.looseObject({ type: z.literal("object") })
 const optional = ["automation_run", ...SIMULATOR_TOOLS.map((tool) => tool.mcp.name)]
@@ -181,8 +190,8 @@ for (const role of [...AGENT_TOOL_ROLES, undefined]) {
   if (role === undefined) {
     assert.match(description("pull_request_merge"), /^Call only when the user asks/, "before the turn, full access cannot yet be confirmed")
   }
-  assert.match(description("thread_history"), /search requires query/i)
-  assert.match(description("thread_history"), /thread to project.*list.*batch.*next/i)
+  assert.match(description("thread_search"), /thread_read.*tree or project/i)
+  assert.match(description("thread_read"), /thread project.*sessions.*next as cursor/i)
   assert.match(description("worktree_move"), /In this Thread's worktree already, it moves that worktree onto the new branch/)
   assert.match(description("agents_start"), /workspace\.base.*workspace\.branch/)
   assert.match(description("agents_read"), /omit view.*actions.*exact Thread ID/)
@@ -191,8 +200,27 @@ for (const role of [...AGENT_TOOL_ROLES, undefined]) {
   assert.match(description("pull_request_merge"), /queued.*nothing was queued.*uncertain/)
   const lean = listedBytes(regular)
   assert.ok(lean <= budget * LEAN_SHARE, `${label}'s lean listing is ${lean} bytes, over ${Math.round(LEAN_SHARE * 100)}% of agy's ${budget}: shorten the largest descriptions`)
+  assert.doesNotMatch(JSON.stringify(compact.map((tool) => tool.inputSchema)), /"(maxLength|minLength|maximum|minimum|exclusiveMinimum|maxItems|minItems)"|"additionalProperties":false/, `${label}'s lean listing leaves out the bounds the server checks`)
+  const always = lean + listedBytes(COMPUTER_MANIFEST.tools) + OVERFLOW_RESERVE
+  assert.ok(always <= budget * OWN_SHARE, `${label}'s lean listing with mako-computer and more_tools comes to ${always} bytes, over ${Math.round(OWN_SHARE * 100)}% of agy's ${budget}: the person's servers lose their room`)
   // Count UTF-8 bytes exactly as fitTools does. Optional tools also compete with the two overflow tools.
   const own = listedBytes(compact) + listedBytes(COMPUTER_MANIFEST.tools) + OVERFLOW_RESERVE
   assert.ok(own <= budget, `${label}'s lean listing with optional tools, mako-computer and more_tools comes to ${own} bytes, past agy's ${budget}`)
-  console.log(`${label} for agy: ${lean} bytes without field words, ${own} with optional tools, mako-computer and more_tools (budget ${budget})`)
+  console.log(`${label} for agy: ${lean} bytes without field words, ${always} with mako-computer and more_tools (${pct(always)} left), ${own} with optional tools too (${pct(own)} left; budget ${budget})`)
+}
+
+// A bound left out of the lean listing is still the server's: a call past it is refused, saying which.
+{
+  const server = compactToolLists(new McpServer({ name: "mako", version: "test" }), { fieldWords: false })
+  server.registerTool("bounded", { inputSchema: z.object({ name: z.string().min(1).max(3), count: z.int().positive().max(4).optional() }).strict() }, () => ({ content: [{ type: "text", text: "ok" }] }))
+  const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair()
+  const client = new Client({ name: "test", version: "1.0.0" })
+  await Promise.all([server.connect(serverEnd), client.connect(clientEnd)])
+  const [listed] = (await client.listTools()).tools
+  assert.deepEqual(listed?.inputSchema, { type: "object", properties: { name: { type: "string" }, count: { type: "integer" } }, required: ["name"] }, "the lean listing says each field's type alone")
+  for (const [args, said] of [[{ name: "four" }, /<=3 characters at name/], [{ name: "ok", count: 9 }, /<=4 at count/], [{ name: "ok", extra: 1 }, /Unrecognized key.*extra/]] as const) {
+    const refused = await client.callTool({ name: "bounded", arguments: args })
+    assert.ok(refused.isError && said.test(JSON.stringify(refused.content)), `${JSON.stringify(args)} is refused by name: ${JSON.stringify(refused.content)}`)
+  }
+  await client.close()
 }
