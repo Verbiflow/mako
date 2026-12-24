@@ -159,6 +159,10 @@ reference the device reads when it draws it, checked against the records and its
 bytes (`PeerArtifacts.lookup`). A browser or phone has no pairing, so that picture is
 all of a desktop's grant it gets. A shared page's viewer is whoever has the link, not
 the person (`personalDevice`): its pages carry pictures inline as before and name nothing.
+Its reads of a turn's kept copies are refused on the host too, not only at the gateway.
+An answer is kept by the answer as it landed. While its turn is held in memory, the same answer is also there
+as it streamed, with no time. That copy never takes the landed answer's place, or the copy would be made but
+not saved as the conversation's, and the device's read of it refused.
 The window asks about an answer's picture only once it is near the screen
 (`useVisible`), so a loaded page that is scrolled past asks for no thumbnails
 (`scripts/test-desktop-peer-reading.ts`).
