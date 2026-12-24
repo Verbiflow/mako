@@ -452,7 +452,7 @@ test("a direct tail too large for one gateway message is read again instead, by 
   // A character outside ASCII is one unit and three bytes: 300,000 of them weigh 900 KB.
   assert.equal(told(`{"text":"${"中".repeat(300_000)}"}`), undefined, "over the bound in bytes: read again")
   assert.deepEqual(told("small")?.lines, ["small"], "under it: told")
-  assert.ok(800_000 > DIRECT_TAIL_BYTES && 400_000 < DIRECT_TAIL_BYTES && 300_000 < DIRECT_TAIL_BYTES)
+  assert.ok(400_000 < DIRECT_TAIL_BYTES && DIRECT_TAIL_BYTES < 800_000)
   watchers.close()
 })
 
@@ -634,7 +634,7 @@ for (const gatewayAnswers of [false, true]) test(`a lookup of a device's routes 
     assert.equal(asked.length, 1, "the gateway asked once whether it's alive")
     // The network comes back: the gateway is heard, and the routes are asked for at once.
     down = false
-    for (const heard of [...listeners]) heard()
+    for (const heard of listeners) heard()
     await until(() => routed.routeOf(runtimeId)?.via === "direct", "the routes asked for again and the direct one taken")
     assert.equal(lookups, 2)
     assert.equal(listeners.size, 0)

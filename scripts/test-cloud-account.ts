@@ -58,6 +58,7 @@ import {
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { DIRECT_LIVE_FORM, DirectRoutesSchema } from "@mako/protocol/direct-routes"
 import { DirectWatchers, type DirectSink } from "@mako/host/transport/direct-server"
+import { DirectTailSchema } from "@mako/host/contracts/direct-routes"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, noticeIdOf, type TreeEdge } from "@mako/protocol/tree-notices"
 import { QuietNoteSchema, type QuietNote } from "@mako/protocol/handoff"
@@ -2538,7 +2539,7 @@ test("a device answers what its direct route sent, through its registered call, 
   assert.ok(head?.type === "event")
   const place = head.event.seq
   direct.live("c", "one", { n: 1 })
-  const asked = async (): Promise<unknown> => JSON.parse(String(await methods.invoke("mako:direct-tail", ["c", place, DIRECT_LIVE_FORM])))
+  const asked = async () => DirectTailSchema.nullable().parse(JSON.parse(String(await methods.invoke("mako:direct-tail", ["c", place, DIRECT_LIVE_FORM]))))
   assert.deepEqual(await asked(), { head: place + 1, lines: ["one"] })
   // Archived, or no longer shared, while it's kept: the call says nothing of it.
   published.delete("c")
