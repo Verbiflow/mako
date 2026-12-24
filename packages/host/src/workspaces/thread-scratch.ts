@@ -18,22 +18,42 @@ export const ThreadScratchSettingsSchema = z.lazy(() => z.object({
 const RecordSchema = z.lazy(() => z.object({
   thread: ThreadIdSchema, generation: z.string().uuid(), usedAt: z.number().finite(),
   retiring: z.boolean().optional(),
-  identity: z.object({ device: z.string().regex(/^\d+$/), inode: z.string().regex(/^\d+$/) }).strict().optional(),
+  identity: z.object({ device: z.string().regex(/^\d+$/), inode: z.string().regex(/^\d+$/), born: z.string().regex(/^\d+$/).optional() }).strict().optional(),
 }).strict())
 type Record = z.infer<typeof RecordSchema>
+/** When `folder` was made, to the nanosecond, where its disk says (APFS, NTFS, ext4 through statx); none where it doesn't. */
+function bornAt(folder: BigIntStats): string | undefined {
+  return folder.birthtimeNs > 0n ? String(folder.birthtimeNs) : undefined
+}
 function identityOf(folder: BigIntStats): NonNullable<Record["identity"]> {
-  return { device: String(folder.dev), inode: String(folder.ino) }
+  const born = bornAt(folder)
+  return { device: String(folder.dev), inode: String(folder.ino), ...born !== undefined && { born } }
 }
 /**
- * Whether `folder` is the one registered. A disk's number can change when the computer restarts: a Mac's went from
- * 16777233 to 16777232 on 2026-12-19, and 516 Threads' folders were taken for replaced ones. A folder with the
- * registered inode under another disk number is still it when it was made before the record was last written, since the
- * folder was looked at then; one made since is a replacement.
+ * Whether `folder` is the one registered. An inode alone doesn't say: ext4 gives the next folder made the inode of one
+ * just removed (20 of 20 in an Ubuntu container), so a folder removed and made again in its place has the registered
+ * one's number. When it was made does say, and a record names it once its folder was looked at since 2026-12-24: the
+ * inode and that time are the folder, whatever the disk's number. A disk's number can change when the computer
+ * restarts (a Mac's went from 16777233 to 16777232 on 2026-12-19, and 516 Threads' folders were taken for replaced
+ * ones). An older record has no such time, so a folder made after the record was last written is a replacement, since
+ * the registered one was looked at then; one made before is still it, on either disk number, and is named in full the
+ * next time its Thread uses it.
  */
 function sameFolder(record: Record, folder: BigIntStats): boolean {
-  if (record.identity?.inode !== String(folder.ino)) return false
-  return record.identity.device === String(folder.dev) || (folder.birthtimeMs > 0n && folder.birthtimeMs <= BigInt(Math.trunc(record.usedAt)))
+  const identity = record.identity, born = bornAt(folder)
+  if (identity?.inode !== String(folder.ino)) return false
+  if (identity.born !== undefined) return identity.born === born
+  if (born !== undefined) return folder.birthtimeMs <= BigInt(Math.trunc(record.usedAt))
+  return identity.device === String(folder.dev)
 }
+/**
+ * Whether `folder` is the registered one surely enough to remove: where its disk keeps no time it was made, a folder
+ * made in the registered one's place can't be told from it (`sameFolder`), so it's kept rather than risked.
+ */
+function removableFolder(record: Record, folder: BigIntStats): boolean {
+  return bornAt(folder) !== undefined && sameFolder(record, folder)
+}
+const UNDATED = "This disk doesn't keep when a folder was made, so this folder can't be told from one made in its place; it is kept."
 const OwnerReceiptSchema = z.lazy(() => z.object({ pid: z.number().int().positive().max(2_147_483_647) }))
 class ScratchRefused extends Error {}
 /** A guard the person may waive (Settings › Maintenance, "Needs your OK"): a waiting period, or an ancestor still open. */
@@ -270,7 +290,9 @@ export class ThreadScratch {
       }
       if (!record?.identity) throw new ScratchRefused("No complete ownership record; legacy and incomplete scratch are kept.")
       entry.generation = record.generation; entry.usedAt = record.usedAt
-      if (!sameFolder(record, await this.#folder(thread))) throw new ScratchRefused("The owned scratch folder was replaced.")
+      const folder = await this.#folder(thread)
+      if (!sameFolder(record, folder)) throw new ScratchRefused("The owned scratch folder was replaced.")
+      if (!removableFolder(record, folder)) throw new ScratchRefused(UNDATED)
       if (settings.kept.includes(thread) || await lstat(join(entry.path, ".keep")).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return false; throw error }))
         throw new ScratchRefused("Explicitly kept.")
       const owner = this.#deps.owner(thread)
@@ -295,7 +317,7 @@ export class ThreadScratch {
       if (await this.#receiptHeld(entry.path)) throw new ScratchRefused("A scratch receipt's process is live or its absence is unknown.")
       entry.privateBytes = await this.#deps.privateBytes(entry.path)
       if (JSON.stringify(this.#deps.owner(thread)) !== JSON.stringify(owner) || JSON.stringify(await this.#record(thread)) !== JSON.stringify(record) ||
-        !sameFolder(record, await this.#folder(thread))) throw new ScratchRefused("The Thread or scratch changed during inspection.")
+        !removableFolder(record, await this.#folder(thread))) throw new ScratchRefused("The Thread or scratch changed during inspection.")
       if (this.kind === "data" && !waive && !archived && this.#deps.ancestorsClosed?.(thread) !== true) throw new ScratchRefused("An ancestor reopened during inspection.")
       if ((this.#deps.archived?.(thread) === true) !== archived) throw new ScratchRefused("The Thread or scratch changed during inspection.")
       if (waits && !waive) throw new ScratchWaits(waits)
@@ -433,7 +455,7 @@ export class ThreadScratch {
       if (this.kind === "data" && waive !== true && this.#deps.archived?.(planned.thread) !== true && this.#deps.ancestorsClosed?.(planned.thread) !== true) throw new ScratchRefused("An ancestor reopened after retirement intent; the generation is kept for review.")
       await rename(planned.path, retired)
       const info = await lstat(retired, { bigint: true })
-      if (!sameFolder(record, info) || !info.isDirectory() || info.isSymbolicLink())
+      if (!removableFolder(record, info) || !info.isDirectory() || info.isSymbolicLink())
         throw new ScratchRefused("Scratch retirement identity is unknown; it is kept for review.")
       // The registered generation only: never an app or legacy Thread folder. Nested links are not followed.
       await removeTree(retired)
@@ -459,7 +481,7 @@ export class ThreadScratch {
         const retired = join(dirname(this.path(thread)), `.${this.kind}-retiring-${record.generation}`)
         const info = await lstat(retired, { bigint: true }).catch(() => undefined)
         const back = await lstat(this.path(thread)).then(() => true, () => false)
-        if (!info || back || !info.isDirectory() || info.isSymbolicLink() || !sameFolder(record, info)) return
+        if (!info || back || !info.isDirectory() || info.isSymbolicLink() || !removableFolder(record, info)) return
         await removeTree(retired)
         await rm(this.#note(thread))
       }).catch(() => undefined)
