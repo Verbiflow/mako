@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { setImmediate } from "node:timers/promises"
-import { Payload, PING, PONG, PROTOCOL_VERSION, clientSessionOverSockets, encodeGatewayClientFrame, sessionStream } from "../dist/index.js"
+import { AnswerTime, Payload, PING, PONG, PROTOCOL_VERSION, clientSessionOverSockets, encodeGatewayClientFrame, sessionStream } from "../dist/index.js"
 
 class Socket extends EventTarget {
   readyState = 1
@@ -226,4 +226,59 @@ test("a call made while its socket is being asked whether it's alive waits: it's
   assert.equal((await answered).ok, true)
   await tick(1000)
   assert.deepEqual(answering.closes, [])
+})
+
+test("a connection seconds from the gateway answers its checks late and stays, and one that stops answering still ends past its round trip", async (t) => {
+  const tick = clock(t)
+  const roundTripMs = 3_200
+  class Slow extends Socket {
+    readyState = 0
+    answers = true
+    constructor() {
+      super()
+      setTimeout(() => {
+        this.readyState = 1
+        this.dispatchEvent(new Event("open"))
+      }, roundTripMs)
+    }
+    send(data) {
+      super.send(data)
+      if (data === PING && this.answers) setTimeout(() => this.readyState === 1 && this.hear(PONG), roundTripMs)
+    }
+  }
+  const socket = new Slow()
+  const session = clientSessionOverSockets(() => socket)
+  session.subscribe({ stream, after: 0 })
+  await tick(0)
+  await tick(roundTripMs)
+  session.probe(stream, 1_500)
+  await tick(0)
+  await tick(1_600)
+  await tick(1_600)
+  assert.deepEqual(socket.closes, [], "a follower's probe is answered a round trip later")
+  session.wake()
+  await tick(0)
+  await tick(3_100)
+  await tick(100)
+  assert.deepEqual(socket.closes, [], "a wake's probe is answered a round trip later")
+  socket.answers = false
+  session.probe(stream, 1_500)
+  await tick(0)
+  await tick(1_500 + roundTripMs - 1)
+  assert.deepEqual(socket.closes, [])
+  await tick(1)
+  assert.deepEqual(socket.closes, [4000])
+})
+
+test("pings out together are each answered in turn: a later ping's pong never measures from an earlier one's answer", () => {
+  const answer = new AnswerTime()
+  answer.opened(3_000)
+  answer.pinged(0)
+  answer.pinged(1_000)
+  answer.answered(3_000)
+  answer.pinged(3_500)
+  answer.answered(4_000)
+  assert.equal(answer.within(1_500), 4_500, "the second pong answers the ping sent at 1 s, not the one at 3.5 s")
+  answer.answered(6_000)
+  assert.equal(answer.within(1_500), 4_000, "the shortest round trip shown is the connection's")
 })
