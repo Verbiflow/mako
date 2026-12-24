@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite"
 import { parseArgs, promisify } from "node:util"
 import { z } from "zod"
 import { holdHostLease } from "@mako/host/base/host-idle"
+import { SessionProofs, sessionProofKeyFile } from "@mako/host/base/session-proof"
 import { invokeRuntime, runtimeInfo } from "@mako/host/transport/connection"
 import type { RuntimeValue } from "@mako/host/contracts/runtime"
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
@@ -233,6 +234,12 @@ try {
   const apex = await snapshot(conversation)
   if (!apex.sessionId || !apex.threadId) throw new Error("the Apex's conversation has no Thread")
   const caller = { kind: "agent", session: apex.sessionId }
+  // What only the Apex may do (stopping its Fin) takes its proof, as its agent's process carries it in
+  // MAKO_SESSION_PROOF: made under this host's own key, kept at its data root, which is its own user root since it's
+  // outside the application-data folder (`userRootFor`).
+  const sessionProof = new SessionProofs(sessionProofKeyFile(dataRoot)).prove(apex.sessionId)
+  if (!sessionProof) throw new Error("the proof host keeps no key to prove its Apex's Session with")
+  const asApex = (channel: string, args: unknown[]) => invokeRuntime(socket, client, channel, [caller, ...args], 1, { sessionProof })
   say("READY", { gateway: cloud.origin, dataRoot, project, repository: values.repository, commit, commits, apex: { conversation, session: apex.sessionId, thread: apex.threadId } })
 
   /** The Apex's device's store, read only: its placings and its Fins' edges as they stand. */
@@ -252,10 +259,10 @@ try {
     const argument = rest.join(" ")
     try {
       if (word === "quit") break
-      else if (word === "start") say("STARTED", await call("mako:agents-start", [caller, JSON.parse(argument)]))
-      else if (word === "list") say("LISTED", await call("mako:agents-list", [caller, {}]))
-      else if (word === "read") say("READ", await call("mako:agents-read", [caller, { child: argument }]))
-      else if (word === "stop") say("STOPPED", await call("mako:agents-stop", [caller, { child: argument, reason: "the proof stops it" }]))
+      else if (word === "start") say("STARTED", await asApex("mako:agents-start", [JSON.parse(argument)]))
+      else if (word === "list") say("LISTED", await asApex("mako:agents-list", [{}]))
+      else if (word === "read") say("READ", await asApex("mako:agents-read", [{ child: argument }]))
+      else if (word === "stop") say("STOPPED", await asApex("mako:agents-stop", [{ child: argument, reason: "the proof stops it" }]))
       else if (word === "placings") say("PLACINGS", readStore<{ op: string; record: string; at: number }>("SELECT op, record, at FROM agent_placings"))
       else if (word === "edges") say("EDGES", readStore<{ child_thread: string; name: string; op: string; record: string; created_at: number; closed_at: number | null }>("SELECT child_thread, name, op, record, created_at, closed_at FROM thread_parents"))
       else if (word === "digests") say("DIGESTS", (await snapshot(conversation)).requests.filter((request) => request.digest).map(({ id, status, text, digest }) => ({ id, status, text: text?.slice(0, 2_000) ?? "", notices: digest?.notices.map((notice) => notice.id) ?? [] })))
