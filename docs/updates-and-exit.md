@@ -13,6 +13,15 @@ client (on a Mac, to the menu bar); explicit Stop closes managed agents and hold
 Do not close a window with failed draft persistence or interpret a missing
 acknowledgement as consent.
 
+A window is a stream that says it is one: a desk window or the browser desk subscribes to `/events` with
+`x-mako-window-stream: 1` (`WINDOW_STREAM_HEADER`, `subscribeRuntime`'s `window`). Only those are asked to save and
+acknowledge, may own their window's sampling demand, or hold a profile host. Every other reader (a `@mako/client`
+script, the CLI, an agent view, another host, and a reader from before the header) is followed and never waited on.
+Until 2026-12-24 the host counted every stream not marked an observer as a window, so one `events()` from
+`@mako/client` held a quit for 15 s and then failed it. A reader that never draws anything can't forget a step it
+doesn't owe. A non-window reader still sends `x-mako-observer: 1`, so a host from before the header doesn't wait for
+it either. `scripts/test-window-shutdown-streams.ts` holds this.
+
 A Thread's composer keeps its words under the Thread's path, however it is on screen: viewed, resumed, started, or
 a Session the host lists (`listedDraftKey` in `src/state/drafts.ts`). After a restart the Thread can open by its path
 before the host lists its Session, and the send then opens that Session. Until 2026-12-18 a listed Session kept its
