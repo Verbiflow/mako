@@ -903,12 +903,12 @@ test("an owner that's off still opens its saved tool image after the listing is 
 function keptReading(t: TestContext): () => DesktopPeerReading {
   const update = DesktopPeerReading.prototype.update
   t.after(() => { DesktopPeerReading.prototype.update = update })
-  let reading: DesktopPeerReading | undefined
+  const readings = new Set<DesktopPeerReading>()
   DesktopPeerReading.prototype.update = function (...args) {
-    reading = this
+    readings.add(this)
     return update.apply(this, args)
   }
-  return () => reading!
+  return () => [...readings].at(-1)!
 }
 
 test("an owner that's off still opens its saved tool image after its conversation's own stream was read again", async t => {
