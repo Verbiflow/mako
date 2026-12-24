@@ -12,12 +12,15 @@ import { GatewayHttpError } from "@mako/protocol/gateway-http"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { RecordStore } from "../dist/record-store.js"
 import { PushMemory, RecordSync } from "../dist/record-sync.js"
+import { ScopedUploads } from "../dist/scoped-uploads.js"
 import { MemoryRemote } from "./memory-remote.mjs"
 
 /** The account's records routes, counting the chunk bytes each call carried and the bundles pushed. */
 class CountingRemote extends MemoryRemote {
   carried = 0
   asked = 0
+  /** Every hash the asks named, all told. */
+  hashesAsked = 0
   bundles = []
   /** How the next pushes carrying chunks end: `answered`, `lost` (taken, the answer lost), `absent` (a 404, nothing taken). */
   carrying = "answered"
@@ -25,6 +28,7 @@ class CountingRemote extends MemoryRemote {
   asking = "answered"
   async missing(hashes) {
     this.asked += 1
+    this.hashesAsked += hashes.length
     if (this.asking === "absent") throw new GatewayHttpError(404, "Not found", { method: "POST", path: "/chunks/missing", tries: 1 })
     return super.missing(hashes)
   }
@@ -63,7 +67,7 @@ async function world(name) {
   }
   await writeFile(file, `${JSON.stringify({ text: randomBytes(30_000).toString("base64") })}\n`)
   await capture()
-  return { root, store, turn, close: async () => { await store.close(); await rm(root, { recursive: true, force: true }) } }
+  return { root, home, file, store, capture, turn, close: async () => { await store.close(); await rm(root, { recursive: true, force: true }) } }
 }
 
 const failing = (promise) => promise.then(() => assert.fail("the push should have failed"), (error) => error)
@@ -191,6 +195,87 @@ test("a push leaves out the layout and marks the remote took, and a late reader 
     } finally {
       await reader.close()
     }
+  } finally {
+    await close()
+  }
+})
+
+test("after a push that went unanswered, a file rewritten whole asks only about its new chunks", async () => {
+  const { file, store, capture, close } = await world("push-ask-rewritten")
+  try {
+    // A file rewritten whole at each write (a reading copy, a record a harness writes anew): each version names every
+    // chunk of it, all but its first held from the version before.
+    const body = randomBytes(1_500_000).toString("base64")
+    const rewrite = async (n) => {
+      await writeFile(file, `${JSON.stringify({ at: "write ".repeat(n) })}\n${body}\n`)
+      await capture()
+    }
+    await rewrite(1)
+    const remote = new CountingRemote("account/devices/d1/records")
+    const sync = new RecordSync(store, remote, { soleWriter: true })
+    await sync.push("codex", "s1")
+    const named = remote.chunks.size
+    assert.ok(named > 20, `the file is ${named} chunks`)
+    await rewrite(2)
+    remote.carrying = "absent"
+    await failing(sync.push("codex", "s1"))
+    remote.carrying = "answered"
+    await rewrite(3)
+    const asked = remote.hashesAsked
+    await sync.push("codex", "s1")
+    assert.ok(remote.hashesAsked - asked > 0, "it asked")
+    assert.ok(remote.hashesAsked - asked <= 4, `it asked about the new chunks alone, not the ${named} the version names: ${remote.hashesAsked - asked}`)
+  } finally {
+    await close()
+  }
+})
+
+test("a push in many parts after one that went unanswered asks before its first part alone", async () => {
+  const { store, turn, close } = await world("push-ask-parts")
+  try {
+    // Parts of one version each, as a long session's push goes in parts.
+    const exportSteps = store.exportSteps.bind(store)
+    store.exportSteps = (remote, harness, nativeId, page) => exportSteps(remote, harness, nativeId, { ...page, limit: 1 })
+    const remote = new CountingRemote("account/devices/d1/originals")
+    const sync = new RecordSync(store, remote, { soleWriter: true })
+    await sync.push("codex", "s1")
+    remote.carrying = "absent"
+    remote.asking = "absent"
+    await turn()
+    await failing(sync.push("codex", "s1"))
+    for (let n = 0; n < 3; n++) await turn()
+    remote.carrying = "answered"
+    remote.asking = "answered"
+    const asked = remote.asked
+    const pushes = remote.bundles.length
+    await sync.push("codex", "s1")
+    assert.ok(remote.bundles.length - pushes >= 4, `it went in parts: ${remote.bundles.length - pushes}`)
+    assert.equal(remote.asked - asked, 1, "once answered, the parts after carry their chunks without asking")
+  } finally {
+    await close()
+  }
+})
+
+test("a device's lanes share what they know: a Session whose push went unanswered at work isn't carried whole once it's caught up", async () => {
+  const { file, store, turn, close } = await world("push-ask-lanes")
+  try {
+    const remote = new CountingRemote("account/devices/d1/originals")
+    remote.carrying = "absent"
+    remote.asking = "absent"
+    // A pace for catching up: a Session not at work goes through a lane of its own.
+    const uploads = new ScopedUploads(store, remote, () => {}, { bytesPerSecond: 1e9 })
+    const session = (busy) => ({ harness: "codex", nativeId: "s1", path: file, thread: "t-1", busy, tier: busy ? "now" : "day" })
+    uploads.scope({ sessions: [session(true)], paused: false })
+    await uploads.settled()
+    const once = remote.carried
+    assert.ok(once > 30_000, `at work, the push carried the record (${once} bytes)`)
+    uploads.scope({ sessions: [session(false)], paused: false })
+    await turn()
+    uploads.look()
+    await uploads.settled()
+    assert.ok(remote.asked > 0, "caught up, it asked what the account lacks")
+    assert.equal(remote.carried, once, "and carried nothing again")
+    uploads.stop()
   } finally {
     await close()
   }

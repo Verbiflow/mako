@@ -263,11 +263,10 @@ export class RecordSync {
       if (state?.whole) return { versions: 0, held: 0, chunks: 0, bytes: 0, requests: 0, ms: 0 }
       // Held whole at an earlier count: only the units changed since can have anything to send, and only they are read.
       const units = state?.wholeAt === undefined ? undefined : this.#store.changedUnits(harness, nativeId, state.wholeAt)
-      const key = `${harness}\n${nativeId}`
-      const asking = this.#memory.unanswered.has(key)
+      const key = sessionKey(harness, nativeId)
       let report: SyncReport
       try {
-        report = await this.#push(harness, nativeId, true, asking, units)
+        report = await this.#push(harness, nativeId, true, units)
         this.#memory.unanswered.delete(key)
       } catch (error) {
         if (error instanceof RecordSyncConflictError || (error instanceof Error && refusedBy(error))) this.#memory.unanswered.delete(key)
@@ -292,9 +291,8 @@ export class RecordSync {
 
   /**
    * `units`: the only units with anything to send (`RecordStore.changedUnits`); every unit of the session without it.
-   * `asking`: the last push of the session went unanswered, so no chunk is carried before the remote says it lacks it.
    */
-  async #push(harness: string, nativeId: string, retry: boolean, asking: boolean, units?: readonly number[]): Promise<SyncReport> {
+  async #push(harness: string, nativeId: string, retry: boolean, units?: readonly number[]): Promise<SyncReport> {
     const started = performance.now()
     const report: SyncReport = { versions: 0, held: 0, chunks: 0, bytes: 0, requests: 0, ms: 0 }
     // Units held back by a chunk the remote refused: their versions from that chunk's on wait, the rest go.
@@ -316,20 +314,20 @@ export class RecordSync {
         const part = withoutUnits(whole, heldBack)
         if (!part) continue
         const lean = this.#lean(part)
-        const { answer, sent } = await this.#pushPart(lean.bundle, report, heldBack, asking)
+        const { answer, sent } = await this.#pushPart(lean.bundle, report, heldBack)
         if (!answer || !sent) continue
         if (!answer.ok) {
           if (answer.conflict === "gap" && retry) {
             // The remote holds less than was believed (it was reset): its own holdings say what, and the head goes whole.
             this.#memory.headsTaken.delete(lean.session)
             await this.#store.remoteHolds(this.#remote.id, harness, nativeId, { holdings: await this.#holdings(harness, nativeId, report) })
-            const again = await this.#push(harness, nativeId, false, asking)
+            const again = await this.#push(harness, nativeId, false)
             return sumReports(report, again, started)
           }
           const sides = await this.#sides(harness, nativeId, answer.key, answer.seq)
           if (answer.conflict === "diverged" && this.#soleWriter && !rebased.has(answer.key)) {
             rebased.add(answer.key)
-            await this.#rebase(harness, nativeId, answer.key, answer.head, sides, report, heldBack, asking)
+            await this.#rebase(harness, nativeId, answer.key, answer.head, sides, report, heldBack)
             // From the first batch again: the unit now goes on past the version that took its content.
             cursor = undefined
             restart = true
@@ -338,6 +336,8 @@ export class RecordSync {
           throw new RecordSyncConflictError(harness, nativeId, answer.key, answer.seq, `${answer.message} (${sides})`)
         }
         moved = true
+        // Answered: whatever an unanswered push left, the remote now holds what this part named.
+        this.#memory.unanswered.delete(lean.session)
         this.#tookHead(lean)
         report.versions += answer.versions
         report.held += answer.held
@@ -379,11 +379,11 @@ export class RecordSync {
    * `replace` past the remote's head (`RecordStore.rebasing`), and what's captured after goes on from it. Nothing of
    * this store's is lost; the remote's line stays there as history.
    */
-  async #rebase(harness: string, nativeId: string, key: string, remoteHead: number, sides: string, report: SyncReport, heldBack: Set<string>, asking: boolean): Promise<void> {
+  async #rebase(harness: string, nativeId: string, key: string, remoteHead: number, sides: string, report: SyncReport, heldBack: Set<string>): Promise<void> {
     const taking = await this.#store.rebasing(harness, nativeId, key, remoteHead)
     if (!taking) throw new RecordSyncConflictError(harness, nativeId, key, remoteHead, `The records of ${key} went on in two places, and this store no longer holds the unit (${sides})`)
     await this.#store.durable()
-    const { answer, sent } = await this.#pushPart(taking.bundle, report, heldBack, asking)
+    const { answer, sent } = await this.#pushPart(taking.bundle, report, heldBack)
     if (!answer || !sent) throw new RecordSyncConflictError(harness, nativeId, key, remoteHead + 1, `The records of ${key} went on in two places, and their content now waits on a chunk the remote refused (${sides})`)
     if (!answer.ok) throw new RecordSyncConflictError(harness, nativeId, key, answer.seq, `${answer.message}; taking its content anew was refused too (${sides})`)
     await this.#store.rebased(this.#remote.id, harness, nativeId, key, taking.local, remoteHead + 1)
@@ -397,7 +397,7 @@ export class RecordSync {
    * unit begins: a remote that lost the session takes a part of new units without a gap, and would keep its head.
    */
   #lean(part: RecordBundle): LeanPart {
-    const session = `${part.harness}\n${part.nativeId}`
+    const session = sessionKey(part.harness, part.nativeId)
     const head = headDigest(part)
     const whole = this.#memory.headsTaken.get(session) !== head || part.units.some((unit) => unit.versions[0]?.seq === 0)
     return { bundle: whole ? part : { ...part, layout: { home: part.layout.home, roots: {}, paths: {} }, marks: {} }, session, head }
@@ -414,20 +414,23 @@ export class RecordSync {
   }
 
   /**
-   * One part up: with its chunks in one request when they're a turn's worth, else the chunks the remote lacks first,
-   * as always when `asking` (the last push went unanswered, and the remote may hold what it carried).
+   * One part up: with its chunks in one request when they're a turn's worth, else the chunks the remote lacks first.
    * What went (`sent`) is the part but for the versions that name a chunk the remote refused, and their units' after
    * them, whose keys join `heldBack`; nothing went when every version waits.
    */
-  async #pushPart(part: RecordBundle, report: SyncReport, heldBack: Set<string>, asking: boolean): Promise<{ answer?: RecordPushAnswer; sent?: RecordBundle }> {
+  async #pushPart(part: RecordBundle, report: SyncReport, heldBack: Set<string>): Promise<{ answer?: RecordPushAnswer; sent?: RecordBundle }> {
     const hashes = recordChunks(part.units.flatMap((unit) => unit.versions))
     let small: { chunks: PackedChunk[]; bytes: number } | undefined
     let sent: RecordPushAnswer | { missing: string[] } | undefined
-    if (!asking && !hashes.some((hash) => this.#refused.has(hash))) {
+    if (!hashes.some((hash) => this.#refused.has(hash))) {
+      let carrying = withoutHeld(hashes, await inSlices(this.#heldBefore(part)))
+      // The session's last push went unanswered, so the remote may hold what it carried: of what this one would carry,
+      // only what the remote says it lacks goes. Any other chunk it lacks, the push's own answer names.
+      if (this.#memory.unanswered.has(sessionKey(part.harness, part.nativeId))) carrying = await this.#lacking(carrying, report)
       // A turn's worth, reserved as one: it never waits behind packs for room (`UploadBudget.take`).
       const reservation = await this.#budget.take(RECORD_PUSH_WITH_BYTES, { turn: true })
       try {
-        small = await this.#small(withoutHeld(hashes, await inSlices(this.#heldBefore(part))))
+        small = await this.#small(carrying)
         reservation.trim(small?.bytes ?? 0)
         const carried = small
         if (carried)
@@ -514,12 +517,17 @@ export class RecordSync {
    * that wait on a chunk it refused.
    */
   async #pushAsking(part: RecordBundle, hashes: string[], report: SyncReport, heldBack: Set<string>): Promise<{ answer?: RecordPushAnswer; sent?: RecordBundle }> {
+    return this.#pushLacking(part, await this.#lacking(hashes, report), report, heldBack)
+  }
+
+  /** Which of the chunks named the remote lacks, asked a list at a time. */
+  async #lacking(hashes: readonly string[], report: SyncReport): Promise<string[]> {
     const lacking: string[] = []
     for (let at = 0; at < hashes.length; at += RECORD_ASK_HASHES) {
       lacking.push(...(await timed(report, "missing", (trace) => this.#remote.missing(hashes.slice(at, at + RECORD_ASK_HASHES), trace))))
       report.requests += 1
     }
-    return this.#pushLacking(part, lacking, report, heldBack)
+    return lacking
   }
 
   /** The chunks the remote lacks, in packs, then the bundle, but for the versions that wait on a chunk it refused. */
@@ -749,6 +757,8 @@ export class RecordSync {
 function packed(hash: string, stored: StoredChunk): PackedChunk {
   return { hash, codec: stored.codec, size: stored.size, body: new Uint8Array(stored.body.buffer, stored.body.byteOffset, stored.body.byteLength) }
 }
+
+const sessionKey = (harness: string, nativeId: string) => `${harness}\n${nativeId}`
 
 /**
  * A digest of what of a bundle's head a remote could take: its session's layout, and which marks it names. A mark's

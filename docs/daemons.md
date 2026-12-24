@@ -156,7 +156,8 @@ passes `RecordStore.changedUnits` to the export. A push of a turn of the
 A push sends each byte of a Session once. A turn's chunks go with its bundle in
 one request; when that request got no answer (a dropped connection, a busy
 account, a route that isn't there), the remote may hold them or not, so the
-Session's next push asks which it lacks before carrying any
+Session's next push asks which of the chunks it would carry the remote
+lacks, and carries only those, until a part is answered
 (`PushMemory.unanswered`, shared by a device's upload lanes). Carried again at each try, a scorecard whose
 stand-in answered the records routes 404 counted 1.12 MB of the owner's
 originals in 30 turns, each try the whole record. A push also leaves out the
