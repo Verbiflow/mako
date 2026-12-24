@@ -224,7 +224,7 @@ try {
 // The chokepoints: each refuses without the opt-in before it makes or reads anything. The person's own sign-ins aren't
 // read, nor through a stand-in folder while this process's HOME (where their keychain is found) is theirs; a stand-in
 // person with a HOME of its own is read.
-const saved = { optIn: process.env[REAL_MODELS_VARIABLE], home: process.env["HOME"] }
+const saved = { optIn: process.env[REAL_MODELS_VARIABLE], home: process.env["HOME"], cursor: process.env["CURSOR_API_KEY"] }
 const nobody = join(tmpdir(), "mako-real-model-guard-nobody")
 delete process.env[REAL_MODELS_VARIABLE]
 try {
@@ -234,11 +234,24 @@ try {
   const refusal = /refused a run signed in as the person: it sends prompts to the person's own harness accounts\. It runs only with MAKO_REAL_MODELS=1/
   assert.throws(() => readPersonSignIns(userInfo().homedir), refusal, "their home")
   if (process.platform !== "win32") {
+    const link = join(tmpdir(), `mako-real-model-guard-link-${process.pid}`)
+    symlinkSync(userInfo().homedir, link)
+    try {
+      assert.throws(() => readPersonSignIns(link), refusal, "their home through a link")
+    } finally {
+      rmSync(link, { force: true })
+    }
+    if (process.platform === "darwin") assert.throws(() => readPersonSignIns(userInfo().homedir.toUpperCase()), refusal, "their home in another case")
     assert.throws(() => readPersonSignIns(nobody), refusal, "a stand-in folder under their HOME")
     process.env["HOME"] = nobody
-    assert.equal(readPersonSignIns(nobody).codex, undefined, "a stand-in person's home is read")
+    process.env["CURSOR_API_KEY"] = "this-shell's-cursor-key"
+    const standIn = readPersonSignIns(nobody)
+    assert.equal(standIn.codex, undefined, "a stand-in person's home is read")
+    assert.equal(standIn.cursor, undefined, "and takes no Cursor key from this shell, whose key is the person's")
   }
 } finally {
+  if (saved.cursor === undefined) delete process.env["CURSOR_API_KEY"]
+  else process.env["CURSOR_API_KEY"] = saved.cursor
   if (saved.optIn !== undefined) process.env[REAL_MODELS_VARIABLE] = saved.optIn
   if (saved.home === undefined) delete process.env["HOME"]
   else process.env["HOME"] = saved.home

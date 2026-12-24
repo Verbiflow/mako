@@ -105,13 +105,14 @@ try {
   })
   try {
     const claude = { claudeAiOauth: { accessToken: "claude-access", refreshToken: "claude-refresh", expiresAt: Date.now() + 3_600_000, scopes: ["user:inference"] } }
-    const seeded = seedScratchHome(join(root, "seeded"), { ...readPersonSignIns(person), claude }, {}, person)
+    const seeded = seedScratchHome(join(root, "seeded"), { ...readPersonSignIns(person), claude, cursor: "cursor-api-key-0123456789" }, {}, person)
     const own = join(root, "seeded", "home")
     assert.equal(seeded.home, own)
     assertScratchEnvironment(seeded.env, "a seeded home", person)
     for (const name of ["ANTHROPIC_API_KEY", "XDG_DATA_HOME", "npm_config_prefix", "MAKO_DATA_ROOT"]) assert.equal(seeded.env[name], undefined, `${name} isn't inherited`)
     assert.equal(seeded.env["CLAUDE_CONFIG_DIR"], join(own, ".claude"))
     assert.equal(seeded.env["CODEX_HOME"], join(own, ".codex"))
+    assert.equal(seeded.env["CURSOR_API_KEY"], "cursor-api-key-0123456789", "a Cursor key handed to it goes with the home")
     assert.deepEqual(JSON.parse(readFileSync(join(own, ".claude", ".credentials.json"), "utf8")), { claudeAiOauth: { accessToken: "claude-access", expiresAt: claude.claudeAiOauth.expiresAt, scopes: ["user:inference"] } }, "a host's Claude finds the access token, and no refresh token")
     assert.equal(JSON.parse(readFileSync(join(own, ".codex", "auth.json"), "utf8")).tokens.refresh_token, "")
     const path = (seeded.env["PATH"] ?? "").split(":")
@@ -127,7 +128,7 @@ try {
     scratchHostHome(join(root, "host"))
     assert.equal(JSON.parse(readFileSync(join(host.home, ".grok", "auth.json"), "utf8")).xai.refresh_token, "", "Grok's copy can't renew itself")
     assert.equal(readFileSync(join(host.home, ".local", "share", "devin", "credentials.toml"), "utf8"), "api_key = \"devin\"\n")
-    assert.equal(host.env["CURSOR_API_KEY"], "cursor-api-key-0123456789")
+    assert.equal(host.env["CURSOR_API_KEY"], undefined, "a stand-in person takes no Cursor key from this shell, whose key is the person's")
     if (process.platform === "darwin") {
       const keychain = join(host.home, "Library", "Keychains", "scratch.keychain-db")
       assert.ok(existsSync(keychain), "the home has a keychain of its own")

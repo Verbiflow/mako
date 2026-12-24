@@ -1,13 +1,14 @@
 import "./lib/harness-launch-guard.mjs"
 import { execFile, execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir, userInfo } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { executableCandidates } from "@mako/host/base/executable"
 import { CURSOR_CLI_KEYCHAIN_ACCOUNT, CURSOR_CLI_KEYCHAIN_SERVICE } from "@mako/host/harnesses/cursor/sdk/cli-keychain"
+import { ACCOUNT_VARIABLE } from "./lib/account-variables.mjs"
 import { assertRealModels } from "./lib/real-models.mjs"
 import { removeScratchSync } from "./lib/scratch-processes.mjs"
 import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/sealed-profile.ts"
@@ -62,8 +63,11 @@ import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/se
 const run = promisify(execFile)
 const SECURITY = "/usr/bin/security"
 
-/** Credentials, endpoints, homes and the parent Claude Code session a harness would otherwise take from this shell, and where npm installs globals (a harness's own updater installs there). */
-const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|GEMINI_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_|XDG_|npm_config_prefix$|NPM_CONFIG_PREFIX$)/
+/**
+ * Credentials, endpoints, homes and the parent Claude Code session a harness would otherwise take from this shell
+ * (`ACCOUNT_VARIABLE`), Mako's own, and where npm installs globals (a harness's own updater installs there).
+ */
+const fromThisShell = (name: string) => ACCOUNT_VARIABLE.test(name) || /^(MAKO_|XDG_|npm_config_prefix$|NPM_CONFIG_PREFIX$)/.test(name)
 
 const ClaudeKeychain = z.object({ claudeAiOauth: z.object({ accessToken: z.string(), expiresAt: z.number() }).loose() }).loose()
 /** Who the person is signed in to Claude as, from Claude's state file: names the account, holds no secret. */
@@ -124,19 +128,34 @@ function readJsonFile<T>(path: string, schema: z.ZodType<T>): T | undefined {
 }
 
 /**
+ * Whether `folder` is the person's own home, however it's spelled: through a link, or in another case where the file
+ * system ignores case (macOS, Windows).
+ */
+export function isPersonsHome(folder: string): boolean {
+  const canonical = (path: string) => {
+    let real = resolve(path)
+    try { real = realpathSync(real) } catch { /* a folder not made yet is no one's home */ }
+    return process.platform === "darwin" || process.platform === "win32" ? real.toLowerCase() : real
+  }
+  return canonical(folder) === canonical(userInfo().homedir)
+}
+
+/**
  * The person's sign-ins, read once; nothing here writes anywhere. A harness given them sends to the person's accounts,
  * so reading their own home's takes the real-model opt-in (`lib/real-models.mjs`): every scratch home and packaged app
  * signed in as them comes through here. A test's stand-in person, with a home and HOME of its own, needs none.
  */
 export function readPersonSignIns(real = homedir()): PersonSignIns {
   // Their keychain is read under this process's HOME whatever `real` is, so a stand-in person needs a HOME of its own too.
-  const person = resolve(userInfo().homedir)
-  if (resolve(real) === person || resolve(homedir()) === person) assertRealModels("a run signed in as the person", "prompts to the person's own harness accounts")
+  const theirs = isPersonsHome(real) || isPersonsHome(homedir())
+  if (theirs) assertRealModels("a run signed in as the person", "prompts to the person's own harness accounts")
   const claude = ClaudeKeychain.safeParse(JSON.parse(keychainSecret("Claude Code-credentials") ?? "null")).data
   const claudeAccount = readJsonFile(join(real, ".claude.json"), ClaudeState)?.oauthAccount
   const codex = readJsonFile(join(real, ".codex", "auth.json"), CodexAuth)
   const grok = readJsonFile(join(real, ".grok", "auth.json"), GrokAuth)
-  const key = process.env["CURSOR_API_KEY"] || keychainSecret(CURSOR_CLI_KEYCHAIN_SERVICE, CURSOR_CLI_KEYCHAIN_ACCOUNT)
+  // This shell's Cursor key is the person's whoever the run stands for: only their own run, opted in above, takes it.
+  // A stand-in person's is in its own keychain, or handed to `seedScratchHome`.
+  const key = (theirs ? process.env["CURSOR_API_KEY"] : undefined) || keychainSecret(CURSOR_CLI_KEYCHAIN_SERVICE, CURSOR_CLI_KEYCHAIN_ACCOUNT)
   const cursor = key && CURSOR_KEY.test(key) ? key : undefined
   const devinPath = join(real, ".local", "share", "devin", "credentials.toml")
   const devin = existsSync(devinPath) ? readFileSync(devinPath) : undefined
@@ -290,7 +309,7 @@ export function seedScratchHome(root: string, signIns: PersonSignIns, options: S
   assertOutsideRepository(home)
   sweepScratchHomes()
   const expiries: number[] = []
-  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !INHERITED.test(name)))
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !fromThisShell(name)))
   const profile = profileEnv(home)
   Object.assign(env, {
     // The XDG folders are left to default under the home: `cursor-agent` keeps its chats under `XDG_CONFIG_HOME` when it's set, where Mako's reader doesn't look.
