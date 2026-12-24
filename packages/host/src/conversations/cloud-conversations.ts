@@ -1850,6 +1850,7 @@ export class CloudConversations {
     if (entry.runtime && !entry.readerClosed && (channel === "mako:live-read" || channel === "mako:live-snapshot")) this.#peers.get(entry.runtime)?.off?.readers.add(entry)
     const key = entry.finOf ? this.finKey(entry.conversationId) : undefined
     if (entry.finOf && !key) throw new Error("This Fin’s Session has changed. Open it again from its Thread.")
+    if (channel === "mako:read-live-file") await this.#reading?.repaired()
     const row = this.#reading?.current(entry.conversationId)
     const valid = () => !this.#closed && this.#entries.get(entry.conversationId) === entry && (!key || this.finAuthorized(key)) &&
       (!this.#reading || !!entry.runtime && this.#reading.member(entry.runtime.slice(2))) &&
@@ -3439,10 +3440,13 @@ export class CloudConversations {
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
     const correlationId = hostCorrelation()
     const ask = async (pending?: Map<string, Promise<EncodedValue>>) => {
-      const path = peer?.path
-      const off = peer?.off
       const { conversationId, runtime, threadId } = entry
       const reading = runtime && peerRead(channel) ? this.#reading : undefined
+      // A file asked for while the listing is repaired is judged by the repaired listing, not refused as it catches up.
+      const file = channel === "mako:read-live-file"
+      if (file) await reading?.repaired()
+      const path = peer?.path
+      const off = peer?.off
       const row = reading?.current(conversationId)
       if (row && !reading?.authorized(row)) throw new Error("This Session has changed. Open it again from its Thread.")
       // The same fences that retire joined requests also retire answers. A new subscription
@@ -3467,9 +3471,11 @@ export class CloudConversations {
         return true
       } : undefined
       const head = reading?.foreground(conversationId, channel, args, watched, restored)
-      const accepts = channel === "mako:read-live-file" && row && reading?.beginOutput(row)
+      const accepts = file && row && reading?.beginOutput(row)
       const value = await this.#callThread(threadId, channel, args, { entry, conversationId, runtime, correlationId, ...passive && { passive }, ...refuseUnstarted && { refuseUnstarted } }, connection)
         .finally(head?.resume)
+      // And one answered as a repair began: only what the repaired listing says can withdraw it.
+      if (accepts) await reading?.repaired()
       if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row) || accepts && !accepts(value)))
         throw new Error("This Session has changed. Open it again from its Thread.")
       // A batch can retire the joined reads even when the listing still has the same revision.
