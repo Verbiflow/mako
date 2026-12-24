@@ -234,9 +234,11 @@ try {
     continueTurn: (_conversation: string, input: { continues: string }) => void olderContinued.push(input.continues),
   })
   // Its harness can't open the session: the error names the step, which a machine that gives up tells its Thread.
-  await assert.rejects(restoreSave(olderDeps(async () => {
+  const refused = await restoreSave(olderDeps(async () => {
     throw new Error("no rollout found")
-  }), link, "m-2", 9), (error: unknown) => error instanceof RestoreStepError && error.step === "sessions" && /^opening its sessions: codex couldn't start in the cloud: no rollout found/.test(error.message))
+  }), link, "m-2", 9).then(() => undefined, (error: Error) => error)
+  assert.ok(refused instanceof RestoreStepError && refused.step === "sessions", `the step it failed in: ${refused?.message}`)
+  assert.ok(refused.message.startsWith("opening its sessions: codex couldn't start in the cloud: no rollout found"), refused.message)
   assert.deepEqual(olderContinued, [], "nothing continued before its sessions opened")
   const fromOlder = await restoreSave(olderDeps(async () => {}), link, "m-2", 9)
   assert.deepEqual(fromOlder && { from: fromOlder.from, conversations: fromOlder.conversations, continued: fromOlder.continued, checkout: fromOlder.checkout }, { from: 1, conversations: 1, continued: 1, checkout: "arrived" })
