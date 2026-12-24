@@ -321,7 +321,8 @@ try {
     // An answer that embeds or names a picture by its path, on either system's style, has it kept as the records state
     // it, so another device draws it; a path the answer never names, or a hidden one it does, stays unkept.
     const answered = join(shots, "answered.png")
-    await writeFile(answered, Buffer.from("89504e470d0a1a0a0000000d49484452000000020000000308060000009d74666b", "hex"))
+    // Bytes of its own: the store keeps one copy per content, and the shown copy above was swapped for a link.
+    await writeFile(answered, Buffer.from("89504e470d0a1a0a0000000d49484452000000040000000408060000009d74666b", "hex"))
     const prose = join(shots, "prose.png")
     await writeFile(prose, Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489", "hex"))
     const windowsStyle = answered.replaceAll("\\", "/")
