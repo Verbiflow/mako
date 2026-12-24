@@ -541,6 +541,9 @@ if (!reloaded) {
       assert.ok(row && !row.waiting && !row.checking, "its row reads Sending… meanwhile")
       // Cancelled after its first try may have reached its device: its row is followed by its receipt, which it has.
       heldMessagesChanged([], { ...open.write, outcome: "cancelled", reason: "You dismissed your message before it was sent again.", perhapsTaken: true })
+      // Its row isn't removed on the host's word alone: it may be in the transcript already, so its receipt decides.
+      assert.ok(outbox().includes(open.write.requestId), "followed by its receipt, not removed as unsent")
+      assert.ok(pending().some((prompt) => prompt.id === open.write.requestId))
       open.call.reject(new RuntimeDisconnectedError(true, conversation, "You dismissed your message before it was sent again."))
       assert.equal(await open.sent, true)
       await until(() => !outbox().includes(open.write.requestId))
