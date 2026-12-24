@@ -38,10 +38,16 @@ the quit asks, or reloaded during the quit, hears it when it boots. Each saves a
 hears one request (`application.shutdown`). Without this the quit waited out its 15 s and failed. Nothing waits for
 the window: one that never comes back or boots fails the quit at the deadline, as before.
 
-A browser page that reloads is a new client, so the host doesn't ask it; the quit still waits for the page that went,
-which can't answer now, and fails at the deadline. When the desktop closes its own windows and leaves the host running
-(`closeClient` in `electron/client-main.ts`, macOS's Quit included), it asks them itself, and a window loading or
-reloading as it asks still misses that request.
+A browser page reloaded during a quit keeps that quit waiting until the 15 s deadline, and the quit then fails. This
+is kept on purpose. Each page load is a new client, so the host doesn't ask the new page, and the page that went can't
+answer. Dropping a client when its streams close wouldn't save the quit: the new page is a window the quit didn't
+list, so it fails anyway ("Another Mako window opened"). It would also lose drafts, because a page whose stream
+dropped may only be waiting to reconnect, with drafts it hasn't saved yet. Only a window's word counts, so a quit
+never goes on before a draft is safe.
+
+When the desktop closes its own windows and leaves the host running (`closeClient` in `electron/client-main.ts`,
+macOS's Quit included), it asks them itself and does the same: it asks again any window whose desk boots while it
+closes, so a window still loading when it asked, or reloaded since, answers without waiting for the deadline.
 
 An older desk, Electron or browser, closes a stream it lost before it opens the next, and a reloading page's stream
 ends with the old page, so an older desk that reconnects or reloads during a quit has gone at that gap. It has gone
