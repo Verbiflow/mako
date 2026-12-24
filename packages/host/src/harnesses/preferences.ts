@@ -119,6 +119,8 @@ export class PreferenceStore {
   #syncing: Promise<void> = Promise.resolve()
   /** Settles each time the link comes back (`linked`, `bind`): see `#behind`. */
   #relink = relinkSignal()
+  /** The link count (`#links`) the last request queued under: the first after a relink doesn't queue behind earlier ones. */
+  #syncingLinks = 0
   #queued = false
   #last: string | undefined
   #refused: PreferenceRefusal[] = []
@@ -205,13 +207,16 @@ export class PreferenceStore {
   }
 
   /**
-   * What a new read or write waits for: the ones before it, or the link coming back, whichever is first. A request made
+   * What a new read or write waits for: the ones before it, or the link coming back, whichever is first; the first one
+   * asked after the link came back waits for none. A request made
    * before a machine paused can hang on its dead connection until it times out (20 s), and a move's check queued behind
    * it would wait as long after the machine resumed. Going on beside it is safe: the account settles edits by their IDs,
    * and an older answer arriving after a newer one is skipped (`heard`).
    */
   #behind(): Promise<void> {
-    return Promise.race([this.#syncing, this.#relink.promise])
+    const behind = this.#syncingLinks === this.#links ? Promise.race([this.#syncing, this.#relink.promise]) : Promise.resolve()
+    this.#syncingLinks = this.#links
+    return behind
   }
 
   /** Every preference in effect: for each, the later of the account's and an edit made here it hasn't taken yet. */

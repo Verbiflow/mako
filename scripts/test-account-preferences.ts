@@ -666,6 +666,26 @@ test("a move's check queued behind a request the link lost goes on once the link
   assert.equal(preferences.value("theme"), "dark", "the lost request's older answer, arriving late, is skipped")
 })
 
+test("a move's check asked after the link came back doesn't queue behind a request the link lost", async () => {
+  const cloud = account()
+  const stalled = Promise.withResolvers<AccountPreferences>()
+  const read = cloud.end.read
+  let reads = 0
+  const end = { ...cloud.end, read: () => ++reads === 1 ? stalled.promise : read() }
+  const preferences = new PreferenceStore({ file: join(scratch(), "preferences.json"), account: end, announce: () => {} })
+  const lost = preferences.sync()
+  while (reads === 0) await new Promise((resolve) => setImmediate(resolve))
+  // The read is on the wire as the link drops. The link comes back first, as a machine's renewal does
+  // (`followMachineLink`: linked, then a sync), then the check.
+  preferences.linked()
+  const again = preferences.sync()
+  const move = preferences.syncForMove()
+  const outcome = await Promise.race([move.then(() => "checked"), new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting"))])
+  assert.equal(outcome, "checked")
+  stalled.resolve({ account: "ana", preferences: {}, revision: 0 })
+  await Promise.all([lost, again])
+})
+
 test("a move's check that timed out says so in the log", async () => {
   const logged: Array<string | number | boolean | undefined> = []
   const end = { ...account().end, read: () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError")) }
