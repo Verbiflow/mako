@@ -16,6 +16,7 @@ import type { CursorSdkLiveClient } from "@mako/host/harnesses/cursor/sdk/driver
 import type { CursorSdkSpawnOptions } from "@mako/host/harnesses/cursor/sdk/auth"
 import type { ProviderStartOptions } from "@mako/host/harnesses/live-driver"
 import { admitted } from "./fixtures/admitted-start.ts"
+import { shellApiKey } from "./lib/real-models.mjs"
 
 type Answers = { [M in SdkMethod]?: () => SdkResult<M> }
 
@@ -82,12 +83,12 @@ try {
   decoding()
   await driverMeters()
   if (live) {
-    const apiKey = process.env.CURSOR_API_KEY
+    const apiKey = shellApiKey("CURSOR_API_KEY", "a turn to Cursor's model")
     if (!apiKey) throw new Error("--live needs CURSOR_API_KEY")
     await liveTurn(apiKey)
   } else console.log("cursor context: pass --live for a real turn")
   if (liveCompaction) {
-    const apiKey = process.env.CURSOR_API_KEY
+    const apiKey = shellApiKey("CURSOR_API_KEY", "turns to Cursor's model until it compacts")
     if (!apiKey) throw new Error("--live-compaction needs CURSOR_API_KEY")
     await liveSummary(apiKey)
   }

@@ -60,6 +60,7 @@ import { scriptedModel, type ScriptedRequest } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 import { planFile, SCENARIOS, script, stagedFolder, STOP_AFTER_MS, type Call, type Control, type Need, type Scenario, type Script, type ToolVocabulary, type Turn } from "./decode-scenarios.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { shellApiKey } from "./lib/real-models.mjs"
 
 const nativeStores = new NativeStores(false)
 const devinAcpSource = createDevinAcpSource(nativeStores)
@@ -1266,7 +1267,8 @@ async function cursorChild(): Promise<string> {
 
 /** The key Mako's resolver would hand a child (`CursorSdkAuth`), minus the one Mako keeps encrypted, which needs Electron. */
 async function cursorKey(): Promise<string> {
-  const key = process.env.CURSOR_API_KEY || await readCursorCliApiKey()
+  // Either is the person's own key: the shell's, or the one `cursor-agent login` keeps. Both take the opt-in.
+  const key = shellApiKey("CURSOR_API_KEY", "the decode pairs' turns to Cursor's model") || await readCursorCliApiKey()
   if (!key) throw new Error("Cursor isn't signed in; set CURSOR_API_KEY or run `cursor-agent login`")
   return key
 }

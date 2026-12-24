@@ -15,6 +15,7 @@ import { CURSOR_SDK_WIRE_VERSION, SdkOpenParamsSchema, type SdkEvent, type SdkMe
 import { z } from "zod"
 import type { CursorSdkLiveClient } from "@mako/host/harnesses/cursor/sdk/driver"
 import { admitted } from "./fixtures/admitted-start.ts"
+import { shellApiKey } from "./lib/real-models.mjs"
 
 /**
  * A Cursor fork at a run is a native fork: a new SDK agent whose store is a
@@ -64,7 +65,7 @@ try {
   await fixtureFork()
   await driverDeclares()
   if (live) {
-    const apiKey = process.env.CURSOR_API_KEY
+    const apiKey = shellApiKey("CURSOR_API_KEY", "turns to Cursor's model")
     if (!apiKey) throw new Error("--live needs CURSOR_API_KEY")
     await liveFork(apiKey)
   } else console.log("cursor fork: pass --live for real turns")
