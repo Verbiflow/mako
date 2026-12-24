@@ -72,6 +72,8 @@ export interface FakeBenchCloud extends BenchCloud {
   linkOf(device: string): { up: boolean } | undefined
   /** What clients were sent of their subscriptions so far, and how much of it was a batch's history page (`base`). */
   delivered(): Delivered
+  /** How long the records routes' answers held this process's event loop so far, in all and the longest (`RecordsStandIn.busy`). */
+  recordsBusy(): RecordsStandIn["busy"]
 }
 
 /** Event frames a client was sent: how many and their bytes, and of them the frames carrying a history page whole. */
@@ -85,8 +87,9 @@ export interface Delivered {
   /** What runtimes sent up their links, by frame type, and for an event, its type: how many and their bytes. */
   uploaded: Record<string, { n: number; bytes: number }>
   /**
-   * What the account's records routes took (`RecordsStandIn`): each form's bundles taken and the bytes sent to it
-   * (`originals`, `copies`), and the chunks carried up that it already held (`resent`), whose bytes bought nothing.
+   * What the account's records routes took from each device (`RecordsStandIn`), keyed `<device id> <what>`: each
+   * form's bundles taken and the bytes sent to it (`originals`, `copies`), and the chunks carried up that it already
+   * held (`resent`), whose bytes bought nothing.
    */
   records: Record<string, { n: number; bytes: number }>
 }
@@ -233,7 +236,8 @@ export async function fakeCloud(options: { links?: boolean; records?: boolean } 
   const delivered: Omit<Delivered, "records"> = { frames: 0, bytes: 0, baseFrames: 0, baseBytes: 0, replies: {}, uploaded: {} }
   // Each device's records as the account keeps them: a push it takes is held, so the next sends only what's new.
   // Without them every records route answers 404, as this cloud did before it kept any.
-  const records = options.records === false ? undefined : new RecordsStandIn(0)
+  // It doesn't read the chunks for marks: this process relays every link too, and a large upload mustn't hold them.
+  const records = options.records === false ? undefined : new RecordsStandIn(0, 0, { marks: false })
   // Each device's runtime links open now, and when its last one opened or closed: its `link` on the list.
   const linked = new Map<string, { open: number; at: string }>()
   const wakeSaid = new Map<string, WakeFacts>()
@@ -498,12 +502,13 @@ export async function fakeCloud(options: { links?: boolean; records?: boolean } 
     reported: () => ({ ...counted }),
     delivered: () => ({
       ...delivered, replies: structuredClone(delivered.replies), uploaded: structuredClone(delivered.uploaded),
-      records: Object.fromEntries(records ? [
-        ["originals", { n: records.pushes.originals, bytes: records.sent.originals }],
-        ["copies", { n: records.pushes.copies, bytes: records.sent.copies }],
-        ["resent", { n: records.resent.chunks, bytes: records.resent.bytes }],
-      ] : []),
+      records: Object.fromEntries([...(records?.devices ?? [])].flatMap(([id, tally]) => [
+        [`${id} originals`, { n: tally.pushes.originals, bytes: tally.sent.originals }],
+        [`${id} copies`, { n: tally.pushes.copies, bytes: tally.sent.copies }],
+        [`${id} resent`, { n: tally.resent.chunks, bytes: tally.resent.bytes }],
+      ])),
     }),
+    recordsBusy: () => ({ ...(records?.busy ?? { ms: 0, longestMs: 0 }) }),
     wakeSaid: (id) => wakeSaid.get(id),
     pinWake: (id, facts) => void wakePinned.set(id, facts),
     linkOf: (id) => {
