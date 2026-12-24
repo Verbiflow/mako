@@ -17,6 +17,7 @@ import { decodeRuntimeEvent, decodeRuntimeValue } from "@mako/host/contracts/run
 import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscribeRuntime } from "@mako/host/transport/connection"
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
+import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
@@ -53,6 +54,12 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * direct route is taken only where it beats the cloud. The report also says what the watcher was sent through the
  * cloud, how much of it was a batch's whole history page, its host's calls through the cloud, and its desk's rereads.
  *
+ * With `--write-while-down` the watcher's writes (its approval answer, its question answer and its message) are made
+ * while its link is down: each disturbance starts a second before the write, and a cut keeps the link refusing for as
+ * long as a stall lasts. The write must land once the link is back (`writes`: its outcome and `writeMs`, from the
+ * person's click to the owner's desk drawing what it caused). Without it, the question is left unanswered and the
+ * approval is answered once the disturbance is over.
+ *
  * Before it measures anything the owner's first turn must reach the stand-in model, or the run stops: a harness that
  * found a real sign-in would answer it instead.
  *
@@ -80,6 +87,8 @@ const { values } = parseArgs({
     direct: { type: "boolean", default: false },
     /** Milliseconds each way the cloud is from both devices: a real gateway is tens off, which a direct route beats. */
     "cloud-delay": { type: "string", default: "0" },
+    /** The watcher writes while its link is down (see above). */
+    "write-while-down": { type: "boolean", default: false },
   },
 })
 
@@ -434,6 +443,17 @@ async function device(): Promise<void> {
       const held = acp?.acpStore.get().conversations[conversation]
       return held?.kind === "live" ? held.permission : null
     },
+    /** The question the desk shows as waiting for an answer, as its form draws it. */
+    question: async (args) => {
+      const held = acp?.acpStore.get().conversations[z.string().parse(args.conversation)]
+      return held?.kind === "live" && held.control ? latestPendingQuestion(held.control, held.requests ?? []) ?? null : null
+    },
+    /** Whether the desk holds the request `request`: a question's answer goes as the request of its id. */
+    holds: async (args) => {
+      const held = acp?.acpStore.get().conversations[z.string().parse(args.conversation)]
+      const request = z.string().parse(args.request)
+      return held?.kind === "live" && (held.requests ?? []).some((each) => each.id === request)
+    },
     status: async (args) => {
       const held = acp?.acpStore.get().conversations[z.string().parse(args.conversation)]
       return held?.kind === "live" ? { status: held.session.status, revision: held.revision } : null
@@ -505,10 +525,12 @@ function link(name: string, upstreamPort: number, delayMs = 0) {
   type Pair = { a: Socket; b: Socket }
   const pairs = new Set<Pair>()
   let frozen = false
+  let refusing = false
   const bytes = { up: 0, down: 0 }
   // Timers of one length fire in the order they were set, so a delayed stream keeps its order.
   const carry = (to: Socket, chunk: Buffer) => (delayMs ? void setTimeout(() => void (to.destroyed || to.write(chunk)), delayMs) : void to.write(chunk))
   const server: Server = createServer({ noDelay: true }, (a) => {
+    if (refusing) return void a.resetAndDestroy()
     const b = connect({ port: upstreamPort, host: "127.0.0.1", noDelay: true })
     const pair: Pair = { a, b }
     pairs.add(pair)
@@ -560,6 +582,14 @@ function link(name: string, upstreamPort: number, delayMs = 0) {
         b.resetAndDestroy()
       }
       pairs.clear()
+    },
+    /** Cuts the link and refuses it until `up`: a network gone for a while, not just a dropped connection. */
+    down() {
+      refusing = true
+      this.cut()
+    },
+    up() {
+      refusing = false
     },
     close() {
       for (const { a, b } of pairs) {
@@ -790,7 +820,7 @@ async function driver(): Promise<void> {
   await sleep(2_000)
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; error?: string; outcome?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -815,10 +845,17 @@ async function driver(): Promise<void> {
     const sample: Sample = { kind, round, disturbance, markers, ownerAt: [], watcherAt: [], complete: null }
     try {
       let answeredAt: number | undefined
-      const sentAt = now()
       const text = `CARD-${kind}-${n} ${kind === "watcher-send" ? `mksent${n}w1 from the watcher` : "please"}`
+      // The watcher's write is made while its link is down: the disturbance starts with it rather than after the prompt.
+      const during = values["write-while-down"] && disturbance !== "none" && (kind === "approval" || kind === "question" || kind === "watcher-send")
       const disturb = async () => {
-        if (disturbance === "cut") {
+        if (disturbance === "cut" && during) {
+          watcherLink.down()
+          directLink?.down()
+          await sleep(8_000)
+          watcherLink.up()
+          directLink?.up()
+        } else if (disturbance === "cut") {
           watcherLink.cut()
           directLink?.cut()
         }
@@ -837,9 +874,38 @@ async function driver(): Promise<void> {
           directLink?.thaw()
         }
       }
-      const disturbed = disturbance === "none" ? Promise.resolve() : sleep(200).then(disturb)
-      if (kind === "watcher-send") await watcher.ask("call", { channel: "mako:live-prompt", args: [id, randomUUID(), text, []] })
+      let disturbed = disturbance === "none" || during ? Promise.resolve() : sleep(200).then(disturb)
+      /** The watcher's write, a second into the disturbance when `during`: whether it went through, and when it was made. */
+      const write = async (channel: string, args: JsonValue[]) => {
+        if (during) {
+          disturbed = disturb()
+          await sleep(1_000)
+        }
+        const at = now()
+        sample.outcome = await watcher.ask("call", { channel, args }).then(() => "applied", (error: Error) => error.message.split("\n")[0]!)
+        if (sample.outcome !== "applied") sample.error = `the watcher's write: ${sample.outcome}`
+        return at
+      }
+      let sentAt = now()
+      if (kind === "watcher-send") sentAt = await write("mako:live-prompt", [id, randomUUID(), text, []])
       else await owner.ask("call", { channel: "mako:live-prompt", args: [id, randomUUID(), text, []] })
+      let questionLanded: Promise<number | undefined> | undefined
+      if (kind === "question" && values["write-while-down"]) {
+        // Asked on the owner; answered from the watcher's question form, as the person would. It goes as the request of its id.
+        const QuestionSchema = z.object({ id: z.string(), native: z.object({ questions: z.array(z.object({ id: z.string(), options: z.array(z.object({ label: z.string(), value: z.string().optional() }).loose()) }).loose()) }).loose() }).loose()
+        let question: z.infer<typeof QuestionSchema> | undefined
+        for (const deadline = Date.now() + 60_000; !(question = QuestionSchema.nullable().parse(await watcher.ask("question", { conversation: id })) ?? undefined); await sleep(50))
+          if (Date.now() > deadline) throw new Error("the watcher never drew the question")
+        const asked = question
+        const answers = Object.fromEntries(asked.native.questions.map((each) => [each.id, [each.options[0]?.value ?? each.options[0]?.label ?? "yes"]]))
+        const answering = write("mako:live-permission", [id, asked.id, { kind: "answers", answers }])
+        questionLanded = (async () => {
+          for (const deadline = Date.now() + 90_000; Date.now() < deadline; await sleep(50))
+            if (await owner.ask("holds", { conversation: id, request: asked.id })) return now()
+          return undefined
+        })()
+        answeredAt = await answering
+      }
       if (kind === "approval") {
         // Asked on the owner; answered from the watcher once its desk draws it and its computer is awake, as the person would.
         await disturbed
@@ -851,8 +917,7 @@ async function driver(): Promise<void> {
         for (const deadline = Date.now() + 30_000; !(permission = PermissionSchema.nullable().parse(await watcher.ask("approval", { conversation: id })) ?? undefined); await sleep(50))
           if (Date.now() > deadline) throw new Error("the watcher drew the command but never its approval")
         const allow = permission.options.find((option) => option.kind === "allow_once") ?? permission.options[0]!
-        answeredAt = now()
-        await watcher.ask("call", { channel: "mako:live-permission", args: [id, permission.id, { kind: "choice", optionId: allow.optionId }] })
+        answeredAt = await write("mako:live-permission", [id, permission.id, { kind: "choice", optionId: allow.optionId }])
       }
       await disturbed
       await sleep(500)
@@ -862,8 +927,9 @@ async function driver(): Promise<void> {
       await sleep(1_000)
       // A write from the watcher: from its call to the owner's desk drawing what it caused.
       const caused = kind === "approval" ? { from: answeredAt, marker: `mkask${n}w2` } : kind === "watcher-send" ? { from: sentAt, marker: `mksent${n}w1` } : undefined
-      const landed = caused?.from !== undefined ? owner.seen.get(caused.marker) : undefined
-      if (caused?.from !== undefined && landed !== undefined) sample.writeMs = Math.round(landed - caused.from)
+      const landed = caused?.from !== undefined ? owner.seen.get(caused.marker) : questionLanded && await questionLanded
+      const from = caused?.from ?? answeredAt
+      if (from !== undefined && landed !== undefined) sample.writeMs = Math.round(landed - from)
       // A long output's rest is read when its row opens: opened on both, its last line is shown once it's read.
       if (kind === "large-output") {
         const opened = now()
@@ -938,6 +1004,9 @@ async function driver(): Promise<void> {
       ownerStall: survived("owner-stall"),
       writeMs: steady.flatMap((sample) => (sample.writeMs === undefined ? [] : [sample.writeMs])),
       openMs: steady.flatMap((sample) => (sample.openMs === undefined ? [] : [sample.openMs])),
+      // Each write the watcher made under a disturbance: whether it went through, and how long until the owner drew it.
+      writes: samples.filter((sample) => sample.kind === kind && sample.disturbance !== "none" && sample.outcome !== undefined)
+        .map(({ disturbance, outcome, writeMs }) => ({ disturbance, outcome, writeMs })),
       errors: steady.flatMap((sample) => (sample.error ? [sample.error] : [])),
     }
   })
@@ -956,6 +1025,7 @@ async function driver(): Promise<void> {
     table,
   }
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}\n`)
+  for (const row of card) for (const each of row.writes) process.stdout.write(`write ${row.kind} (${each.disturbance}): ${each.outcome}${each.writeMs === undefined ? "" : ` in ${each.writeMs} ms`}\n`)
   if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
   await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
   await sleep(2_000)
