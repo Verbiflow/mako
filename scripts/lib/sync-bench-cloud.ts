@@ -62,6 +62,11 @@ export interface BenchCloud {
 export interface FakeBenchCloud extends BenchCloud {
   wakeSaid(device: string): WakeFacts | undefined
   pinWake(device: string, facts: WakeFacts): void
+  /**
+   * The host's own sign-in callback, with a code this cloud will take, for the page it opened: what `signIn` fetches.
+   * A host on another computer listens for it on that computer's loopback, so a bench there fetches it itself.
+   */
+  signInCallback(page: string): string
   /** A device's link as the list says it (with `links`), undefined before it ever linked. */
   linkOf(device: string): { up: boolean } | undefined
 }
@@ -399,14 +404,17 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
     presence: false,
     account: async () => ({ email: account.email }),
     async signIn(page) {
+      const answered = await fetch(this.signInCallback(page), { redirect: "manual" })
+      if (answered.status >= 400) throw new Error(`the host's sign-in refused its code: ${answered.status}`)
+    },
+    signInCallback(page) {
       const asked = new URL(page)
       const code = `code-${randomUUID()}`
       codes.set(code, { challenge: asked.searchParams.get("code_challenge") ?? "", name: asked.searchParams.get("device_name") ?? "Mac", platform: asked.searchParams.get("platform") ?? "macOS", appVersion: asked.searchParams.get("app_version") })
       const callback = new URL(asked.searchParams.get("redirect_uri") ?? "")
       callback.searchParams.set("code", code)
       callback.searchParams.set("state", asked.searchParams.get("state") ?? "")
-      const answered = await fetch(callback, { redirect: "manual" })
-      if (answered.status >= 400) throw new Error(`the host's sign-in refused its code: ${answered.status}`)
+      return callback.href
     },
     async phone() {
       const browser = [...devices.values()].find((entry) => entry.kind === "browser") ?? device("browser", "Phone", "iOS", null)
