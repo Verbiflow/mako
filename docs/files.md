@@ -176,7 +176,10 @@ picture read while a watcher catches up after its link came back still loads
 (`DesktopPeerReading.beginOutput`). While the account's list is read again after it missed an update,
 a read of another device's conversation, a file or a page of history, waits for that list read and
 is judged by what it left: refused as changed if the Session is gone, refused saying so if the list
-couldn't be read again.
+couldn't be read again. It waits for one read of the list, the first begun since the link last came
+back: a link that keeps dropping begins another each time, and a read doesn't join those. A page
+read from this computer's copy of an owner that's off is judged the same way, after the copy is read
+as well as before, so a relist of the same Session or a repair begun meanwhile doesn't refuse it.
 
 The URLs the owner signs for such a read are signed again by the reading host for that owner
 (`ownerFileRead`, `ownedFilePreviewUrl`), and its windows load them from it (`OwnedFiles`). Nothing

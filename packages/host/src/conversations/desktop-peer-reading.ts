@@ -268,6 +268,7 @@ export class DesktopPeerReading {
     const known = previous && this.#confirmed.get(previous)
     if (previous && known && sameReading(previous, row) && previous.online && row.online)
       this.#confirmed.set(row, { ...known, current: () => false })
+    // Callers remove another reading before they publish its replacement; checking here keeps the lineage its own anyway.
     this.#lineage.set(row, (previous && sameReading(previous, row) && this.#lineage.get(previous)) || {})
     this.#rows.set(row.conversation, row)
     if (!this.#repair && !this.#restoring) this.#window.update(this.#effective(row))
