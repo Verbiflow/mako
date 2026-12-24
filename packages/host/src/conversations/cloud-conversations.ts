@@ -593,6 +593,11 @@ export class CloudConversations {
   readonly #endHeard = new Set<string>()
   /** By conversation, its requests still to end as its batches said them, by ID: which one a turn that begins carries. */
   readonly #open = new Map<string, Map<string, Pick<LiveRequest, "status" | "actor">>>()
+  /**
+   * By conversation, the last batch relayed: a stream resumed on another route from its place there sends again what
+   * came meanwhile on the first (`StreamCursor.places`), which is relayed once.
+   */
+  readonly #relayed = new Map<string, { epoch: string | undefined; revision: number }>()
   /** Each cloud Thread's ports, served on this Mac. */
   readonly #previews: CloudPreviews
   /** Another device's Threads' apps, served here through its port tunnel or the gateway. */
@@ -2985,6 +2990,7 @@ export class CloudConversations {
     this.#ended.delete(entry.conversationId)
     this.#endHeard.delete(entry.conversationId)
     this.#open.delete(entry.conversationId)
+    this.#relayed.delete(entry.conversationId)
     if (![...this.#entries.values()].some((other) => other.threadId === entry.threadId)) this.#following.get(entry.threadId)?.subscription?.close()
   }
 
@@ -3657,7 +3663,8 @@ export class CloudConversations {
           const stream = entry.runtime ? entry.threadId : threadStream(entry.threadId)
           const after = entry.runtime ? cursor.resumeAfter() : (cursor.last ?? (this.#fromHead.has(entry.threadId) ? Number.MAX_SAFE_INTEGER : entry.seq))
           readings = this.#options.readings?.follow(stream, entry.summary?.session.title)
-          const subscription = session.subscribe({ stream, after })
+          // A runtime's stream resumes on the route it's taken from its place there (`StreamCursor.places`).
+          const subscription = session.subscribe({ stream, after }, entry.runtime ? cursor.places() : undefined)
           follow.ready = false
           follow.subscription = subscription
           let openingHead = Infinity
@@ -3799,6 +3806,9 @@ export class CloudConversations {
       batch.id = entry.conversationId
       if (batch.session) batch.session.id = entry.conversationId
     }
+    const relayed = this.#relayed.get(target.conversationId)
+    if (relayed && relayed.epoch === batch.epoch && batch.revision <= relayed.revision) return
+    this.#relayed.set(target.conversationId, { epoch: batch.epoch, revision: batch.revision })
     const compact = head.form === COMPACT_LIVE_FORM
     this.#options.readings?.follow(entry.runtime ? entry.threadId : threadStream(entry.threadId)).heard(batch.emittedAt, compact)
     const trace = sampledTrace(batch.trace)

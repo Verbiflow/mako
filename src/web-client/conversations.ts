@@ -622,7 +622,9 @@ export class WebConversations {
     while (!follow.stopped) {
       try {
         const resumes = owner.kind === "cloud" ? cursor.last !== undefined : cursor.numbered
-        const subscription = this.#gateway.session.subscribe({ stream: owner.stream, after: owner.kind === "cloud" ? (cursor.last ?? Number.MAX_SAFE_INTEGER) : cursor.resumeAfter() })
+        // A device's stream resumes on the route it's taken from its place there; the desk drops what it heard already.
+        const subscription = this.#gateway.session.subscribe({ stream: owner.stream, after: owner.kind === "cloud" ? (cursor.last ?? Number.MAX_SAFE_INTEGER) : cursor.resumeAfter() },
+          owner.kind === "cloud" ? undefined : cursor.places())
         follow.subscription = subscription
         if (!first) this.#appsReconnected?.(this.#appOwner(owner))
         // Followed again where the stream can't be picked up (nothing heard yet, or a gateway that keeps nothing): what

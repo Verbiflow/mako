@@ -970,7 +970,7 @@ for (const matches of [true, false])
     send(5)
     send(6)
     await drain()
-    assert.equal(events.filter((event) => event.type === "live-batch").length, 7)
+    assert.equal(events.filter((event) => event.type === "live-batch").length, 6, "the repeated revision isn't relayed again")
     assert.equal(calls.length, 0, "buffered frame, another reader, repeated revision, old sample and replay are not new activity")
     const relists = () => events.filter((event) => event.type === "live-listed").length
     for (let revision = 7; revision < 47; revision++) send(revision)
@@ -1061,6 +1061,41 @@ test("another device's conversation followed here picks up where it was: a dropp
   assert.equal(reading.rereads, 1)
   assert.ok(reading.probes >= 1, "a probe while it was silent")
   assert.deepEqual([...new Set(reading.reconnects.map((reconnect) => reconnect.why))].sort(), ["closed", "silent"], "a dropped link and a silent one, told apart")
+})
+
+test("a batch a route sends again, as a follower resumed on the other route hears what it heard meanwhile, reaches its windows once", async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "8c4e1a7b-2d9f-4b3e-a5c6-7d8e9f0a1b2c"
+  const conversation = randomUUID()
+  const watched: string[][] = []
+  const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${studio}`, build: "test", invoke: async (channel) => JSON.stringify({ channel }), watch: (conversations) => watched.push([...conversations]) })
+  after(() => studioRuntime.close())
+  const row: ListedSession = { session: randomUUIDFor(conversation), thread: "9d3f2b84-3e6a-4c1d-b7e8-5f4a3b2c1d0e", conversation, harness: "claude", title: "Trim the logs", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  machine.account.onThreadListings = () => () => {}
+  const { router, events, ended } = conversations(machine.account, join(scratch, "relayed-once", "conversations.json"))
+  await router.start()
+  await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  await until("the Studio told it's watched", () => watched.at(-1)?.includes(conversation) === true)
+  let n = 0
+  // SAFETY: a batch as the Studio's live driver sends it, filled only as far as the router and summary read it.
+  const send = (revision: number, status: string) => studioRuntime.live(conversation, Payload.encoded(runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, epoch: "e-1", updates: [], sessionChanges: { status } } } as never)).slice(0, -1)), { n: ++n })
+  const revisions = () => events.filter((event) => event.conversation === conversation)
+    .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "live-batch" }>>(event.payload).batch.revision)
+  send(2, "running")
+  send(3, "idle")
+  await until("its batches relayed", () => revisions().length === 2)
+  assert.equal(ended.length, 1, "its turn ended")
+  // The same two again, as a route resumed from its place there sends them, then the next.
+  send(2, "running")
+  send(3, "idle")
+  send(4, "running")
+  await until("the next relayed", () => revisions().includes(4))
+  assert.deepEqual(revisions(), [2, 3, 4], "each once: its windows hold them already")
+  assert.equal(ended.length, 1, "and its turn's end is said once")
+  assert.equal(router.summaries().find((summary) => summary.session.id === conversation)?.session.status, "running", "where it stands is the newest batch's")
 })
 
 test("a followed conversation whose stream lost what it can't replay takes where it stands from the account's row until its next batch", async () => {

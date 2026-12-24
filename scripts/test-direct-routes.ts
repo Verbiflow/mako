@@ -34,7 +34,7 @@ import {
 } from "@mako/protocol"
 import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } from "@mako/protocol/connection-token"
 import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
-import { readStreamNotice } from "@mako/protocol/live-tail"
+import { StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { DirectWatchers } from "@mako/host/transport/direct-server"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
@@ -406,7 +406,7 @@ test("the Session publisher sends a conversation watched only directly to its di
 function standInGateway(routes: () => DirectRoutes | { runtimeId: string; routes: Array<{ kind: string; url: string }> }) {
   const calls: string[] = []
   const subscribed: string[] = []
-  const streams = new Set<Inbox<EventFrame>>()
+  const streams: Array<Inbox<EventFrame>> = []
   const session: ClientSessionOverSockets = {
     async call(operation) {
       calls.push(operation.op)
@@ -416,7 +416,7 @@ function standInGateway(routes: () => DirectRoutes | { runtimeId: string; routes
     subscribe(request): Subscription {
       subscribed.push(request.stream)
       const inbox = new Inbox<EventFrame>()
-      streams.add(inbox)
+      streams.push(inbox)
       return { next: (ms) => inbox.next(ms), close: () => inbox.close() }
     },
     watch: () => { throw new Error("no media here") },
@@ -426,8 +426,63 @@ function standInGateway(routes: () => DirectRoutes | { runtimeId: string; routes
     wake: () => undefined,
     probe: () => undefined,
   }
-  return { session, calls, subscribed }
+  return { session, calls, subscribed, streams }
 }
+
+test("a follower back on the direct route from the gateway resumes from its place there, rather than reading again", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  const sockets: WebSocket[] = []
+  const routed = directRoutedSession(gateway.session, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => {
+      const socket = connect(route, clientsPath, token(phone))
+      sockets.push(socket)
+      return socket
+    },
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [1_500],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route taken")
+  const conversation = randomUUID()
+  const stream = sessionStream(runtimeId, conversation)
+  // A follower as a host's is: its cursor says where to resume, and on which route.
+  const cursor = new StreamCursor("live")
+  const follow = () => routed.subscribe({ stream, after: cursor.resumeAfter() }, cursor.places())
+  const heard = async (subscription: ReturnType<typeof follow>) => {
+    const frame = await subscription.next(3_000)
+    return { verdict: cursor.heard({ seq: frame.seq, text: frame.event.text }).kind, text: frame.event.text }
+  }
+  let subscription = follow()
+  assert.equal((await heard(subscription)).verdict, "notice")
+  sink!.live(conversation, "{\"revision\":1}", { n: 201 })
+  assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":1}" })
+  // The direct connection drops (a network blip): the follower follows on the gateway, which numbers the stream its own
+  // way and can't place a direct number, so it reads again there, then hears the next update through it.
+  for (const socket of sockets) socket.terminate()
+  await assert.rejects(subscription.next(3_000))
+  await until(() => routed.routeOf(runtimeId)?.via === "gateway", "on the gateway")
+  subscription = follow()
+  const onGateway = gateway.streams.at(-1)!
+  onGateway.push({ v: PROTOCOL_VERSION, stream, seq: 5_000, at: new Date().toISOString(), event: Payload.encoded(streamNoticeText({ streamNotice: "reread", head: 5_000 })) })
+  assert.equal((await heard(subscription)).verdict, "reread")
+  // The owner sends each update to its direct watchers too while their stream lingers, and the gateway relays it.
+  sink!.live(conversation, "{\"revision\":2}", { n: 202 })
+  onGateway.push({ v: PROTOCOL_VERSION, stream, seq: 5_001, at: new Date().toISOString(), event: Payload.encoded("{\"revision\":2}") })
+  assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":2}" })
+  sink!.live(conversation, "{\"revision\":3}", { n: 203 })
+  // The direct route comes back: the follower moves onto it and resumes from its place there, hearing what came since,
+  // the update it heard on the gateway among it (a host drops that by its revision), with nothing read again.
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back", 8_000)
+  await assert.rejects(subscription.next(3_000), "the gateway's subscription ends so the follower moves")
+  subscription = follow()
+  assert.equal((await heard(subscription)).verdict, "notice", "the direct route's head, not the notice to read again")
+  assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":2}" })
+  assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":3}" })
+  subscription.close()
+  routed.close()
+})
 
 test("a client reaches the device directly, falls back to the gateway when it stops, and comes back when it starts", bounded, async () => {
   const gateway = standInGateway(() => host.routes())
