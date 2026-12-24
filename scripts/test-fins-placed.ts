@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { mock } from "node:test"
 import { z } from "zod"
 import { PROTOCOL_VERSION, problem, serveRuntime, type Actor, type ClientSession, type Json, type ServedRuntime } from "@mako/protocol"
 import { createFakeGateway, type FakeGateway } from "@mako/protocol/fake-gateway"
@@ -1919,7 +1920,8 @@ async function cloudMachineHoldsApexCalls(): Promise<void> {
   const cloud = account()
   const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
   const headless = randomUUID()
-  let listed: { id: string; kind: "desktop" | "runtime" }[] = []
+  const tablet = randomUUID()
+  let listed: { id: string; kind: string }[] = []
   let devicesAnswer = 200
   let clock = 0
   const link = { gatewayUrl: "https://gateway.test", machine: "m-0123456789abcdef", credential: "machine-secret" }
@@ -1934,7 +1936,8 @@ async function cloudMachineHoldsApexCalls(): Promise<void> {
   })
   // Run as a cloud machine runs: signed in to no account, with no grants, and a runner on the account's credential.
   const machine = await device(cloud, "Cloud", (turn) => (isBrief(turn.text) ? "The grid is fixed: its result." : "Done."), {}, machineHold(accountAnswers))
-  listed = [{ id: mac.id, kind: "desktop" }, { id: headless, kind: "runtime" }]
+  // A device of a kind a newer account adds is listed too: it counts for nothing, and the rest of the list stands.
+  listed = [{ id: tablet, kind: "tablet" }, { id: mac.id, kind: "desktop" }, { id: headless, kind: "runtime" }]
   try {
     const apex = await mac.world.apex("codex", "full")
     const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Cloud", clientKey: "grid", cwd: mac.world.root })).child!
@@ -1974,6 +1977,7 @@ async function cloudMachineHoldsApexCalls(): Promise<void> {
     const browser = randomUUID()
     await refusedAll(machine.methods, browser, `gateway:desktop:${browser}`, /doesn't list the device/, "a browser calling itself a desktop")
     await refusedAll(machine.methods, machine.id, `gateway:desktop:${machine.id}`, /doesn't list the device/, "the cloud machine calling itself a desktop")
+    await refusedAll(machine.methods, tablet, `gateway:desktop:${tablet}`, /doesn't list the device/, "a device of a kind this build doesn't know")
     for (const client of [`gateway:web:${randomUUID()}`, `gateway:phone:${randomUUID()}`, "app"])
       await refusedAll(machine.methods, mac.id, client, /only from that device/, client)
     // The machine that can't read its account's devices holds nothing for anyone.
@@ -2016,6 +2020,22 @@ async function cloudMachineHoldsApexCalls(): Promise<void> {
     assert.ok(cached === undefined || !HOLD_WORDS.test(cached), `within the read's 30 s it still stands (${cached})`)
     clock = 31_000
     assert.match(await heldBy(machine.methods, listChannel, listArgs, desktop) ?? "", /doesn't list the device/, "once that read is old, the Mac taken off the list is refused")
+    // The hold's own clock is the monotonic one: a device taken off the list is refused once 30 s pass by it, whatever
+    // the wall clock says.
+    let monotonic = performance.now()
+    const ticking = mock.method(performance, "now", () => monotonic)
+    try {
+      let shown = [{ id: mac.id, kind: "desktop" }]
+      const own = fresh()
+      declareAgentMethods(own, () => machine.world.agents, machineAgentCallTrust(async () => shown))
+      const first = await heldBy(own, listChannel, listArgs, desktop)
+      assert.ok(first === undefined || !HOLD_WORDS.test(first), `listed: not held back (${first})`)
+      shown = []
+      monotonic += 31_000
+      assert.match(await heldBy(own, listChannel, listArgs, desktop) ?? "", /doesn't list the device/, "30 s on the monotonic clock: the device taken off is refused")
+    } finally {
+      ticking.mock.restore()
+    }
     console.log("cloud machine: the account's Mac and its machine with no window place, list, read, message, answer, stop, move and cancel their Fin; another account's desktop, another device's Apex, a browser or the machine calling itself a desktop, a phone, the machine's socket, a machine that can't read its devices and a host with no grants do none of it; a device taken off the list is refused once the read is old")
   } finally {
     await mac.close()
