@@ -1312,24 +1312,33 @@ export function sameHistory(left: ThreadPage["ref"], right: ThreadPage["ref"]): 
   return left.harness === right.harness && left.nativeId === right.nativeId && left.path === right.path
 }
 
+/** What of a page a batch can carry: at most `most` of its entries, each one `carries`. */
+export interface CarriedEntries {
+  most: number
+  carries: (entry: Entry) => boolean
+}
+
 /**
  * `next` as what changed of `held`, where it can be said so in fewer characters than `next` whole. A page that can't go
- * whole (`whole` false) is compared entry by entry by identity alone: its entries are paged, read back from the journal
+ * whole (`carried` given) is compared entry by entry by identity alone: its entries are paged, read back from the journal
  * to be compared, or there are thousands of them, which the loop can't afford to compare field by field. A refresh keeps
- * each entry it didn't change as the one held (`sharedEntries`), so what changed begins where they part.
+ * each entry it didn't change as the one held (`sharedEntries`), so what changed begins where they part; it's patched
+ * only where a batch can carry what changed, counted before anything is copied.
  */
-function basePatch(held: ThreadPage | null | undefined, next: ThreadPage, whole = true): BasePatch | undefined {
+function basePatch(held: ThreadPage | null | undefined, next: ThreadPage, carried?: CarriedEntries): BasePatch | undefined {
   if (!held || held.preview || next.preview || !sameHistory(held.ref, next.ref)) return undefined
   const heldEnd = held.start + held.entries.length
   if (next.start < held.start || next.start > heldEnd) return undefined
-  const end = Math.min(heldEnd, next.start + next.entries.length)
-  const same = whole ? sameCanonical<Entry> : (now: Entry, was: Entry) => now === was
+  const nextEnd = next.start + next.entries.length
+  const end = Math.min(heldEnd, nextEnd)
+  const same = carried ? (now: Entry, was: Entry) => now === was : sameCanonical<Entry>
   let from = next.start
   while (from < end && same(next.entries[from - next.start]!, held.entries[from - held.start]!)) from += 1
+  if (carried && (nextEnd - from > carried.most || !next.entries.slice(from - next.start).every(carried.carries))) return undefined
   const { entries, ...page } = next
   const keptFrom = Math.max(next.start, from - SEALED_KEPT)
   const patch: BasePatch = { ...page, from, entries: entries.slice(from - next.start), kept: entries.slice(keptFrom - next.start, from - next.start).map(idSeal) }
-  return !whole || JSON.stringify(patch).length < JSON.stringify(next).length ? patch : undefined
+  return carried || JSON.stringify(patch).length < JSON.stringify(next).length ? patch : undefined
 }
 
 /**
@@ -1377,18 +1386,18 @@ export function splicePage(held: ThreadPage, next: ThreadPage): { page: ThreadPa
  *
  * A page too large to go whole goes as the notice that the history changed (`historyChanged`), which every reader of
  * the whole page answers by reading the conversation again. `changed` is that page: its readers of patches hear what
- * changed of it in the notice's place, where `carried` says the entries that changed can go in a batch.
+ * changed of it in the notice's place, where `carried` says a batch can carry the entries that changed.
  */
 export function basePatchedLiveBatch(batch: CompactLiveBatch, held: ThreadPage | null | undefined,
-  changed?: { page: ThreadPage; carried: (entries: readonly Entry[]) => boolean }): CompactLiveBatch | undefined {
+  changed?: { page: ThreadPage; carried: CarriedEntries }): CompactLiveBatch | undefined {
   const { base, ...rest } = batch
   if (base) {
     const patch = basePatch(held, base)
     return patch && { ...rest, basePatch: patch }
   }
   if (!changed || !batch.historyChanged) return undefined
-  const patch = basePatch(held, changed.page, false)
-  if (!patch || !changed.carried(patch.entries)) return undefined
+  const patch = basePatch(held, changed.page, changed.carried)
+  if (!patch) return undefined
   Reflect.deleteProperty(rest, "historyChanged")
   return { ...rest, basePatch: patch }
 }

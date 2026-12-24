@@ -38,6 +38,7 @@ import {
   compactLiveBatch,
   rosteredLiveBatch,
   basePatchedLiveBatch,
+  type CarriedEntries,
   sessionDelta,
   sharedFields,
   sharedSession,
@@ -69,7 +70,6 @@ import type { RewindInput } from "../contracts/workspace-snapshots.js"
 import type { Relocation } from "../workspaces/index.js"
 import { changedEntryStart, compactLiveUpdates, deliverLiveUpdates, queueLiveUpdate, reduceLiveUpdates } from "@mako/sessions/live-content"
 import type { DirectRoute } from "@mako/sessions/events"
-import type { Entry } from "@mako/sessions/entries"
 import { bareCommand } from "@mako/sessions/tool-identity"
 import { questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
 import { askedWaiting } from "../contracts/agent-asks.js"
@@ -131,6 +131,8 @@ const BeforeRunSchema = z.lazy(() => z.object({ kind: z.literal("before-run"), r
 const SETTLE_AFTER_START_MS = 60_000
 /** The most entries a batch carries of a changed base: a window's page (`carriesBase`). */
 const BATCH_BASE_ENTRIES = 512
+/** What of a page a batch can carry: at most a window's page of entries, none read back from the journal. */
+const CARRIED_ENTRIES: CarriedEntries = { most: BATCH_BASE_ENTRIES, carries: (entry) => !isPaged(entry) }
 const SETTLE_EVERY_MS = 15 * 60_000
 /** How often Mako tries again to write a conversation it couldn't save (`saveAgain`): soon after space comes back. */
 const SAVE_AGAIN_MS = 5_000
@@ -3527,7 +3529,7 @@ export class LiveConversations {
     // too large to go whole too, where only its newest entries changed: a long conversation's page holds paged entries,
     // and its every reader read the conversation again each time a read of its record moved it.
     const patched = basePatchedLiveBatch(rostered ?? compact, previous.base,
-      batch.historyChanged && snapshot.base ? { page: snapshot.base, carried: carriesEntries } : undefined)
+      batch.historyChanged && snapshot.base ? { page: snapshot.base, carried: CARRIED_ENTRIES } : undefined)
     emittedBatches.publish(batch)
     this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }), ...(patched && { patched }) })
     this.relocations.changed(resident)
@@ -3659,12 +3661,7 @@ function activityMoved(before: number | undefined, after: number | undefined): b
  * took that notice instead anyway (`historyChangedNotice`, past 512KB).
  */
 function carriesBase(base: LiveSnapshot["base"]): boolean {
-  return !base || carriesEntries(base.entries)
-}
-
-/** Whether a batch can carry `entries` of a page: at most a window's page of them, none read back from the journal. */
-function carriesEntries(entries: readonly Entry[]): boolean {
-  return entries.length <= BATCH_BASE_ENTRIES && !entries.some(isPaged)
+  return !base || (base.entries.length <= CARRIED_ENTRIES.most && base.entries.every(CARRIED_ENTRIES.carries))
 }
 
 /** `snapshot` with its waiting `transfer` replaced, flushed by the caller: `LiveTransfers.save` tells nobody of one unsettled. */
