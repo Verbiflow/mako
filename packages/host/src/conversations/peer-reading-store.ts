@@ -253,12 +253,16 @@ export class PeerReadingStore {
         `)
       })
     }
-    // A copy saved before the owner's revision was kept apart from this desktop's repairs, here or by an older build
-    // after a rollback: outside a repair the two were one, and a copy saved during one will not match, so its outputs
-    // wait for the owner as they did. Taken up on every open, since an older build saves copies without it.
     if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name='listed'").get())
       this.#write(() => this.#db.exec("ALTER TABLE copies ADD COLUMN listed TEXT"))
-    this.#write(() => this.#db.exec("UPDATE copies SET listed=revision WHERE listed IS NULL"))
+    // A copy saved before the owner's revision was kept apart from this desktop's repairs, here or by an older build
+    // after a rollback: outside a repair the two were one, and a copy saved during one will not match, so its outputs
+    // wait for the owner as they did. Looked for on every open, since an older build saves copies without it. Another
+    // connection holding the file leaves it to the next open: meanwhile such a copy counts only by its own revision.
+    if (this.#db.prepare("SELECT 1 FROM copies WHERE listed IS NULL LIMIT 1").get()) {
+      try { this.#write(() => this.#db.exec("UPDATE copies SET listed=revision WHERE listed IS NULL")) }
+      catch (error) { if (!ReadingBusy.safeParse(error).success) throw error }
+    }
     this.#db.exec(`CREATE TEMP VIEW readable AS SELECT * FROM copies
       WHERE retired=0 AND NOT EXISTS (SELECT 1 FROM access.pending p WHERE p.id=copies.id)`)
   }

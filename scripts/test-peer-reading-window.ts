@@ -797,6 +797,25 @@ for (const start of ["before removal", "between statements"]) test(`a query-only
   assert.equal(reader.prepare("SELECT count(*) AS n FROM copies WHERE retired=0").get()?.n, 1)
 })
 
+test("a copy an older build saved with no listed revision is given its own when the file is next free", t => {
+  const path = folder(t)
+  const row = { ...listed(), online: false }
+  const store = new PeerReadingStore(path)
+  store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now())
+  store.close()
+  const db = new DatabaseSync(join(path, "peer-reading.db"))
+  cleanup(t).defer(() => db.close())
+  const listedOf = () => db.prepare("SELECT listed, revision FROM copies").get()
+  db.exec("UPDATE copies SET listed=NULL")
+  // Another connection holds the file: the store opens anyway and leaves the copy as it was.
+  db.exec("BEGIN IMMEDIATE")
+  new PeerReadingStore(path).close()
+  db.exec("COMMIT")
+  assert.equal(listedOf()?.listed, null)
+  new PeerReadingStore(path).close()
+  assert.equal(listedOf()?.listed, listedOf()?.revision)
+})
+
 for (const lock of ["old reader", "writer"]) test(`a blocked retirement survives a restart with a pinned ${lock}`, async t => {
   const advance = clock(t)
   const path = folder(t)
