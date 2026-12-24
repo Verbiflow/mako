@@ -11,12 +11,21 @@ import { statSync, type BigIntStats } from "node:fs"
 export interface FileIdentity {
   id: string
   bytes: number
-  /** Its modification time in nanoseconds: a rewrite in place at the same size moves only this. */
+  /**
+   * Its modification time in nanoseconds: a rewrite in place at the same size moves only this, where the file system's
+   * clock is finer than the time between the two writes (FAT keeps 2 s, HFS+ 1 s, exFAT 10 ms).
+   */
   written: string
 }
 
 export function identityOf(info: BigIntStats): FileIdentity | null {
-  return info.nlink === 0n ? null : { id: `${info.dev}:${info.ino}:${info.birthtimeNs}`, bytes: Number(info.size), written: String(info.mtimeNs) }
+  if (info.nlink === 0n) return null
+  return { id: `${info.dev}:${info.ino}:${info.birthtimeNs}`, bytes: Number(info.size), written: String(info.mtimeNs) }
+}
+
+/** The same file, as long and last written at the same time: nothing seen moved it. */
+export function sameContents(a: FileIdentity, b: FileIdentity): boolean {
+  return a.id === b.id && a.bytes === b.bytes && a.written === b.written
 }
 
 /** The file at `path` now, or null when none is. */
