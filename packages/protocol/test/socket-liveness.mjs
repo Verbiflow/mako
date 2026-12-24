@@ -355,14 +355,81 @@ test("pings out together are each answered in turn, and the round trip follows t
   assert.equal(answer.within(0), roundTripOf([3_200, 3_200, 3_200]), "a pong with no ping out measures nothing")
   now = 20_000
   answer.pinged()
-  now += 3_600_000
+  now += ROUND_TRIP_MOST_MS
   answer.answered()
-  assert.equal(answer.within(1_500), 1_500 + ROUND_TRIP_MOST_MS, "a ping that spanned a sleep counts for no more than the ceiling")
+  assert.equal(answer.within(0), roundTripOf([3_200, 3_200, 3_200]), "a ping answered at the ceiling measured a pause, not the path, and counts for nothing")
   const slept = new AnswerTime(() => now)
   slept.dialed()
   now += 3_600_000
   slept.opened()
-  assert.equal(slept.within(1_500), 1_500 + ROUND_TRIP_MOST_MS, "nor does a dial that spanned one")
+  assert.equal(slept.within(1_500), 1_500 + ROUND_TRIP_MOST_MS, "a dial that spanned a pause bounds the round trip at the ceiling")
+})
+
+test("each answer moves the round trip as RFC 6298 says: the variation from the round trip before it, then an eighth of the way to the new one", () => {
+  let now = 0
+  const answer = new AnswerTime(() => now)
+  const samples = [100, 3_200, 400, 9_000, 50]
+  for (const [i, ms] of samples.entries()) {
+    answer.pinged()
+    now += ms
+    answer.answered()
+    assert.equal(answer.roundTrip(), Math.min(roundTripOf(samples.slice(0, i + 1)), ROUND_TRIP_MOST_MS), `after ${samples.slice(0, i + 1).join(", ")} ms`)
+  }
+})
+
+test("a wake measures the round trip afresh: one slow answer before it doesn't keep later deadlines long", () => {
+  let now = 0
+  const answer = new AnswerTime(() => now)
+  const answeredIn = (ms) => {
+    answer.pinged()
+    now += ms
+    answer.answered()
+  }
+  for (let i = 0; i < 4; i++) answeredIn(50)
+  answeredIn(8_000)
+  const slow = answer.within(0)
+  assert.ok(slow > 5_000, `one 8 s answer lengthens the deadline: ${slow} ms`)
+  answer.restart()
+  assert.equal(answer.within(0), slow, "until the next answer, a deadline runs past the last estimate")
+  answeredIn(50)
+  assert.equal(answer.within(0), roundTripOf([50]), "the first answer after a wake is the round trip")
+  answeredIn(60)
+  assert.equal(answer.within(0), roundTripOf([50, 60]), "and later ones smooth from it")
+})
+
+test("round trips are read on the monotonic clock: a wall clock moved forward measures nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] })
+  const answer = new AnswerTime()
+  answer.pinged()
+  t.mock.timers.tick(5_000)
+  answer.answered()
+  assert.ok(answer.within(0) < 1_000, `the wall clock's 5 s aren't a round trip: ${answer.within(0)} ms`)
+})
+
+test("a wake measures each connection's round trip afresh from its answer", async (t) => {
+  const tick = clock(t)
+  const socket = new Slow(100, 100)
+  const session = clientSessionOverSockets(() => socket)
+  session.subscribe({ stream, after: 0 })
+  await tick(0)
+  await tick(100)
+  // A stalled main process times one answer at 8 s.
+  socket.roundTripMs = 8_000
+  session.probe(stream, 9_000)
+  await tick(0)
+  await tick(8_000)
+  socket.roundTripMs = 100
+  session.wake()
+  await tick(0)
+  await tick(100)
+  socket.answers = false
+  session.probe(stream, 1_500)
+  await tick(0)
+  const answerMs = 1_500 + roundTripOf([100])
+  await tick(Math.ceil(answerMs) - 1)
+  assert.deepEqual(socket.closes, [])
+  await tick(1)
+  assert.deepEqual(socket.closes, [4000], "the answer after the wake, not the slow one before it, gives the deadline")
 })
 
 test("a runtime link's heartbeat and the probes of what keeps its connection are counted on one socket: neither's pong is taken for the other's", async (t) => {

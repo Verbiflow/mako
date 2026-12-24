@@ -737,6 +737,8 @@ export function clientSessionOverSockets(
           connection.drop()
           continue
         }
+        // The network may have changed under it: its next answer measures its round trip afresh.
+        connection.answer?.restart()
         checkConnection(connection, answerMs ?? options.wakeProbeMs ?? 3_000, onPong)
       }
     },

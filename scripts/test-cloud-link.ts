@@ -337,6 +337,7 @@ async function slowPath(): Promise<void> {
     readyState = Socket.CONNECTING
     answers = true
     pings = 0
+    roundTripMs = ROUND_TRIP_MS
     constructor() {
       super()
       Socket.all.push(this)
@@ -349,7 +350,7 @@ async function slowPath(): Promise<void> {
     send(data: string): void {
       if (data !== PING) return
       this.pings += 1
-      if (this.answers) setTimeout(() => this.readyState === Socket.OPEN && this.dispatchEvent(new MessageEvent("message", { data: PONG })), ROUND_TRIP_MS)
+      if (this.answers) setTimeout(() => this.readyState === Socket.OPEN && this.dispatchEvent(new MessageEvent("message", { data: PONG })), this.roundTripMs)
     }
     close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
   }
@@ -391,15 +392,43 @@ async function slowPath(): Promise<void> {
     assert.equal(await woken, "kept", "a slow connection that survived a pause is kept")
     assert.equal(Socket.all.length, 2, "only the pause's spare was opened beside it")
     assert.equal(socket.pings, 4)
+    // The network changes to a faster one: the wake's answer measures the round trip afresh, not smoothed into the old.
+    socket.roundTripMs = 400
+    link.wake("network")
+    await advance(400)
+    assert.equal(socket.pings, 5)
     socket.answers = false
     link.wake("network")
-    // Its four pongs, not its opening, give the deadline.
-    const replacedMs = WAKE_SLACK_MS + roundTripOf([ROUND_TRIP_MS, ROUND_TRIP_MS, ROUND_TRIP_MS, ROUND_TRIP_MS])
-    assert.notEqual(Math.ceil(replacedMs), WAKE_SLACK_MS + OPEN_MS)
+    // The wake's answer, measured afresh, gives the deadline: not the slower ones before it, nor the opening.
+    const replacedMs = WAKE_SLACK_MS + roundTripOf([400])
+    assert.notEqual(Math.ceil(replacedMs), Math.ceil(WAKE_SLACK_MS + roundTripOf([ROUND_TRIP_MS, ROUND_TRIP_MS, ROUND_TRIP_MS, ROUND_TRIP_MS, 400])))
     await advance(Math.ceil(replacedMs) - 1)
     assert.equal(socket.readyState, Socket.OPEN)
     await advance(1)
     assert.equal(socket.readyState, Socket.CLOSED, "one that stops answering is replaced its slack past its round trip")
+    // Its replacement is dialed after the backoff's first step, and opens; a watched send's probe measures it at the old
+    // round trip.
+    await advance(1_000)
+    await advance(OPEN_MS)
+    const next = Socket.all.at(-1)!
+    assert.equal(next.readyState, Socket.OPEN)
+    link.probeIfSilent(SILENT_WHILE_WORKING_MS, PROBE_ANSWER_MS)
+    await advance(SILENT_WHILE_WORKING_MS)
+    await advance(ROUND_TRIP_MS)
+    // The machine pauses and comes back on a faster network: the pause's answer measures the round trip afresh.
+    next.roundTripMs = 200
+    const back = link.reconnect()
+    await advance(200)
+    assert.equal(await back, "kept")
+    next.answers = false
+    link.probeIfSilent(SILENT_WHILE_WORKING_MS, PROBE_ANSWER_MS)
+    await advance(SILENT_WHILE_WORKING_MS)
+    const lostMs = PROBE_ANSWER_MS + roundTripOf([200])
+    assert.notEqual(Math.ceil(lostMs), Math.ceil(PROBE_ANSWER_MS + roundTripOf([ROUND_TRIP_MS, 200])))
+    await advance(Math.ceil(lostMs) - 1)
+    assert.equal(next.readyState, Socket.OPEN)
+    await advance(1)
+    assert.equal(next.readyState, Socket.CLOSED, "the deadline runs past the round trip measured since the pause")
   } finally {
     link.stop()
     Reflect.set(globalThis, "WebSocket", original)
