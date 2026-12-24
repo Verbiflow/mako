@@ -1724,7 +1724,7 @@ export class SessionPublisher {
    */
   #send(current: SessionLink, conversation: string, update: KeptUpdate): void {
     const reads = linkLiveForm(this.#formOf(conversation), current.served.version)
-    const formed = update.formed && readsLiveForm(reads, update.formed.form) ? update.formed
+    const formed: KeptUpdate["formed"] = update.formed && readsLiveForm(reads, update.formed.form) ? update.formed
       : update.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM) ? { line: update.compact, form: COMPACT_LIVE_FORM }
       : undefined
     current.served.live(conversation, Payload.encoded(formed?.line ?? update.text), { n: update.n, ...(update.correlationId && { correlationId: update.correlationId }), ...(formed && { form: formed.form }) })
