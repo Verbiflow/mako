@@ -125,7 +125,8 @@ export interface RecordStoreOptions {
    * 1.5 GB of copies on one Mac. A version a capture supersedes goes in the same transaction, unless a remote holds
    * it; one a remote held goes once it holds a newer whole one. A push sends each unit from its newest whole version
    * only, numbered as the remote's next (`exportSteps`), so an offline week goes up as one version a copy. Versions
-   * superseded before (by a build that kept them) stay until `supersede` drops them.
+   * superseded before (by a build that kept them, or kept for a push a quit cut short) stay until `supersede` drops
+   * them, which the copies' store does each time it opens (`ReadingCopies`).
    */
   newestOnly?: boolean
   /**
