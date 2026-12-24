@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { appendFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -55,7 +55,10 @@ try {
   state.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT, title TEXT, cwd TEXT, updated_at_ms INTEGER, thread_source TEXT, rollout_path TEXT)")
   const busy = "01a0f000-0000-7000-8000-000000000001"
   const watched = "01a0f000-0000-7000-8000-000000000002"
-  for (const [id, title] of [[busy, "Work through the card"], [watched, "Watch this one"]]) {
+  const run = "01a0f000-0000-7000-8000-000000000004"
+  const mac = "01a0f000-0000-7000-8000-000000000005"
+  const sessions = [[busy, "Work through the card"], [watched, "Watch this one"], [run, "A run reads its own tail"], [mac, "Opened and closed at each write"]]
+  for (const [id, title] of sessions) {
     state.prepare("INSERT INTO threads VALUES (?, NULL, ?, ?, ?, 'user', ?)").run(id, title, home, Date.now(), rollout(id))
     await writeFile(rollout(id), begin(id, title))
   }
@@ -99,7 +102,7 @@ try {
   }
   const span = Date.now() - started
   const last = (await stat(rollout(busy))).size
-  await until(() => moves.get(rollout(busy))?.at(-1)?.bytes === last, "the last write's row move, within a pace", PACE_MS * 4)
+  await until(() => moves.get(rollout(busy))?.at(-1)?.bytes === last, "the last write's row move, within a pace", PACE_MS * 1.5)
   const busyMoves = moves.get(rollout(busy)).length
   // A Mac hears none of these writes and looks at its active sessions every pace: one move a pace, at most.
   const macLike = Math.ceil(span / PACE_MS) + 1
@@ -134,6 +137,86 @@ try {
   unfollow()
   measured.push(`a followed session's items arrived ${latencies.join(", ")} ms after each write`)
 
+  // An agent run watches its session: told of each write within a look (`OBSERVE_MS`, 500 ms), with nothing decoded or
+  // followed for it, while its row and capture keep the pace of a session nobody reads.
+  const told = []
+  const unwatch = catalog.watchWrites(rollout(run), () => told.push(Date.now()))
+  assert.equal(catalog["follows"].has(rollout(run)), false, "a watch is no follow: nothing is decoded for it")
+  await delay(PACE_MS + 50)
+  const runStart = moves.get(rollout(run))?.length ?? 0
+  const runAsked = asked.length
+  const runStarted = Date.now()
+  const toldAfter = []
+  for (let burst = 0; burst < 8; burst++) {
+    const wroteAt = Date.now()
+    const had = told.length
+    for (let item = 0; item < 3; item++) await write(rollout(run), message("assistant", `Run item ${item} of burst ${burst}.`))
+    await until(() => told.length > had, `the run told of burst ${burst}`, 1_000)
+    toldAfter.push(told.at(-1) - wroteAt)
+    await delay(150)
+  }
+  const runSpan = Date.now() - runStarted
+  const runLast = (await stat(rollout(run))).size
+  await until(() => moves.get(rollout(run))?.at(-1)?.bytes === runLast, "the watched run's last write, within a pace", PACE_MS * 1.5)
+  const runMoves = moves.get(rollout(run)).length - runStart
+  const runAsks = asked.slice(runAsked).filter((each) => each.path === rollout(run)).length
+  const runBound = Math.ceil(runSpan / PACE_MS) + 1
+  measured.push(`a watched run told of each burst ${toldAfter.join(", ")} ms after it; ${runMoves} row moves and ${runAsks} captures over ${runSpan} ms (a pace allows ${runBound})`)
+  assert.ok(toldAfter.every((ms) => ms <= 500 + 150), `a watched run was told late: ${toldAfter.join(", ")} ms`)
+  assert.ok(runMoves <= runBound, `a watched run's row moved ${runMoves} times in ${runSpan} ms, more than once a pace (${runBound})`)
+  assert.ok(runAsks <= runBound, `a watched run's capture was asked for ${runAsks} times, more than once a pace`)
+  unwatch()
+  assert.equal(catalog["writeWatches"].has(rollout(run)), false, "a stopped watch goes")
+  assert.ok(![...catalog["observations"].values()].some((each) => each.targets.has(rollout(run))), "and its files are looked at no more")
+
+  // macOS names a write to a file opened and closed at each write a `rename`: the same file, so paced as a `change` is.
+  await delay(PACE_MS + 50)
+  const macStart = moves.get(rollout(mac))?.length ?? 0
+  const macStarted = Date.now()
+  for (let item = 0; item < 30; item++) {
+    await appendFile(rollout(mac), message("assistant", `Mac item ${item}.`))
+    watches.hear(rollout(mac), "rename")
+    await delay(30)
+  }
+  const macSpan = Date.now() - macStarted
+  const macLast = (await stat(rollout(mac))).size
+  await until(() => moves.get(rollout(mac))?.at(-1)?.bytes === macLast, "the renamed file's last write, within a pace", PACE_MS * 1.5)
+  const macMoves = moves.get(rollout(mac)).length - macStart
+  const macBound = Math.ceil(macSpan / PACE_MS) + 1
+  measured.push(`30 writes heard as a \`rename\` each, the same file: ${macMoves} row moves over ${macSpan} ms (a pace allows ${macBound})`)
+  assert.ok(macMoves <= macBound, `writes heard as renames moved the row ${macMoves} times, more than once a pace (${macBound})`)
+
+  // A file replaced inside a pace (written aside and renamed over) is another file: looked at now.
+  await write(rollout(mac), message("assistant", "Inside a pace."))
+  const replacedAt = Date.now()
+  const before2 = moves.get(rollout(mac)).length
+  await writeFile(`${rollout(mac)}.next`, begin(mac, "Opened and closed at each write") + message("assistant", "Rewritten whole."))
+  await rename(`${rollout(mac)}.next`, rollout(mac))
+  watches.hear(rollout(mac), "rename")
+  await until(() => moves.get(rollout(mac)).length > before2, "a replaced file inside a pace", PACE_MS / 2)
+  measured.push(`a file replaced inside a pace moved its row in ${moves.get(rollout(mac)).at(-1).at - replacedAt} ms`)
+
+  // One deleted inside a pace goes from the list at once.
+  await write(rollout(mac), message("assistant", "Before it goes."))
+  await write(rollout(mac), message("assistant", "Held by the pace."))
+  const removed = []
+  catalog.onEvent((event) => {
+    if (event.type === "removed") removed.push({ at: Date.now(), path: event.path })
+  })
+  const goneAt = Date.now()
+  await unlink(rollout(mac))
+  watches.hear(rollout(mac), "rename")
+  await until(() => removed.some((each) => each.path === rollout(mac)), "a file deleted inside a pace", PACE_MS / 2)
+  measured.push(`a file deleted inside a pace went from the list in ${removed.find((each) => each.path === rollout(mac)).at - goneAt} ms`)
+
+  // A look that takes in the writes a pace held ends that wait (`looked`): no second look for them.
+  await delay(PACE_MS + 50)
+  await write(rollout(busy), message("assistant", "Looked at now."))
+  await write(rollout(busy), message("assistant", "Held for the pace."))
+  assert.ok(catalog["paced"].get(rollout(busy))?.later, "a write inside a pace waits")
+  await catalog.reconcileActive()
+  assert.equal(catalog["paced"].get(rollout(busy))?.later, null, "a look that took the write in ends its wait")
+
   // A session that appears is listed at once.
   const fresh = "01a0f000-0000-7000-8000-000000000003"
   const appearedAt = Date.now()
@@ -163,6 +246,11 @@ try {
   assert.ok(streamAsks <= streamBound, `a held stream asked for ${streamAsks} captures in ${streamSpan} ms, more than once a pace (${streamBound})`)
   assert.equal(asked.at(-1).path, rollout(busy), "a stream's capture is its session's")
   assert.ok(asked.at(-1).at >= streamStarted + streamSpan - 50, "and the last one comes after the last frame")
+
+  // What a pace kept of a file is let go a pace after its last look.
+  await delay(PACE_MS + 100)
+  await catalog.reconcileActive()
+  assert.equal(catalog["paced"].size, 0, `the paces of files no longer written are let go (${[...catalog["paced"].keys()].join(", ")})`)
 
   await catalog.stop()
   console.log(`held writes: paced to one look a pace, first and last writes heard, followed and new sessions at once\n  ${measured.join("\n  ")}`)
