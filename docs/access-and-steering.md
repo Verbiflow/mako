@@ -1459,7 +1459,10 @@ only direct watchers do (`DIRECT_KEPT`), none once nobody does. Its publisher
 learns its link when the link is served (`linked`), not at the next tick, and
 a new link's `watch` says what the gateway last relayed of each (`after`), so
 what went into a dead link's last moments is sent again, relayed once, or past
-the bound replaced by the notice to read it again. A Mac's runtime link silent
+the bound replaced by the notice to read it again, at the newest batch kept or
+given up, though a move's steps went after it (what's given up keeps only that
+notice, a line of a few hundred bytes). Where only a move's steps went by past
+the bound, there's nothing to read again. A Mac's runtime link silent
 while it sends what's watched is probed the same way
 (`CloudLink.probeIfSilent`), and a link that worked for `STABLE_MS` (5 s)
 comes back in a quarter second. A cloud Thread's watchers resume its log after

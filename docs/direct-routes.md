@@ -401,6 +401,13 @@ only where nothing went by since, and reads the conversation again otherwise.
 The host reserves its numbers on its data root before it gives them
 (`numberFloor`, `update-numbers.json`), and a host started again numbers above
 what it reserved, so a clock set back never makes new updates read as repeats.
+Where that reservation was lost or couldn't be written, or another host fed the
+gateway's stream, the gateway's word on a new link (`watch`'s `after`) still
+raises each conversation's numbering above what it relayed
+(`KeptUpdates.relayed`): the gateway takes an update numbered no higher for one
+it relayed already and tells no watcher. The raise numbers nothing, so a
+direct follower that has the last update given here is sent the next one, not
+told to read the conversation again.
 A client that reads these numbers says so as it connects
 (`numbered=1`, `NUMBERED_PARAM`). The direct listener, and a gateway that
 relays them, then put `n` on every update and on the head and reread notices.
