@@ -118,20 +118,21 @@ try {
   console.log("PASS: a shared page's viewer is shown the record's inline copy")
 
   // A view that holds the call as a preview reads it again from the record when its row opens: the record's inline
-  // copy, which still opens as the page showed it, and still named by the live block it merged with.
+  // copy, which still opens as the page showed it, and still named by the live block it merged with (its place, and
+  // its live id where the record names the call otherwise).
   const base = merged.base!
-  const preview = base.entries.map((entry) => entry.type === "tool" && entry.id === "call_img" ? { ...entry, attachments: [], attachmentsOmitted: 1 } : entry)
+  const preview = base.entries.map((entry) => entry.type === "tool" && entry.id === "call_img" ? { ...entry, attachments: [], attachmentsOmitted: 1, liveId: "ses_1:call_img" } : entry)
   const rereads = new LiveHistoryReader(async () => page(), async (_, entryId) => record.find((entry) => entry.id === entryId) ?? null)
   const previewed = async () => ({ ...merged, base: { ...base, entries: preview } })
   const opened = (client: string) => withHostClient(client, async () => {
     const first = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, (part) => rereads.read(id, part, previewed))
     const entry = await readHistoryParts<Entry>({ kind: "detail", token: first.history!.token, at: { kind: "base", id: "call_img" } }, (part) => rereads.read(id, part, previewed))
-    return { block: entry.block, image: entry.type === "tool" ? shown(entry.attachments?.[0]) : undefined }
+    return { block: entry.block, liveId: entry.type === "tool" ? entry.liveId : undefined, image: entry.type === "tool" ? shown(entry.attachments?.[0]) : undefined }
   })
   const block = base.entries.find((entry) => entry.id === "call_img")?.block
   assert.equal(block, 1, "the merge stamps the call with its live block")
-  assert.deepEqual(await opened("gateway:desktop:other-device"), { block, image: fromBatch }, "a reread row keeps its file and its name")
-  assert.deepEqual(await opened("gateway:web:share-0123456789abcdef"), { block, image: shown(inline) }, "and opens inline for a shared page's viewer")
+  assert.deepEqual(await opened("gateway:desktop:other-device"), { block, liveId: "ses_1:call_img", image: fromBatch }, "a reread row keeps its file and its name")
+  assert.deepEqual(await opened("gateway:web:share-0123456789abcdef"), { block, liveId: "ses_1:call_img", image: shown(inline) }, "and opens inline for a shared page's viewer")
   console.log("PASS: a row read again from the record opens with the page's source and keeps the place it merged with")
 
   // A watcher that drew the image from a batch, and never paged it, loads it: the merge says which row holds it.

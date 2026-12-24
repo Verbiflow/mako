@@ -665,8 +665,10 @@ export class LiveHistoryReader {
       const after = await this.nativePage?.(base.ref.path)
       if (!full || full.type !== value.type || isPartial(full) || !after || nativeHistoryRevision(after) !== nativeHistoryRevision(base))
         throw new Error("The whole entry could not be read from the captured native history.")
-      // It keeps what the view added to the record's entry: its stream lines and the live block it merged with.
-      value = { ...full, ...value.stream && { stream: value.stream }, ...value.block !== undefined && { block: value.block } }
+      // It keeps what the view added to the record's entry: its stream lines, and the live place and call id it is
+      // named by (`Entry.block`, `liveId`).
+      const named = { ...full, ...value.stream && { stream: value.stream }, ...value.block !== undefined && { block: value.block } }
+      value = named.type === "tool" && value.type === "tool" && value.liveId !== undefined ? { ...named, liveId: value.liveId } : named
     }
     // An image the merge took from a live row opens as the page showed it, read again from the record or not: the
     // retained file, or inline for a reader that reads no file here.
