@@ -46,16 +46,15 @@ export async function takeResent(own: string, id: string, epoch: string, carried
     return value === undefined ? { kind: "unproven" } : { kind: "taken", value: decodeRuntimeValue(value) }
   } catch (error) {
     if (!(error instanceof AdmissionRefusedError)) throw error
-    return resentIds(args[1]).some(took) ? { kind: "unproven" } : { kind: "refused", reason: error.message }
+    return ResentIdsSchema.parse(args[1]).some(took) ? { kind: "unproven" } : { kind: "refused", reason: error.message }
   }
 }
 
-/** The ids a resent message or steer is kept under: a message's request id; a steer's own, and the message it may become. */
-function resentIds(named: unknown): string[] {
-  if (typeof named === "string") return [named]
-  if (!named || typeof named !== "object") return []
-  return ["id", "requestId"].flatMap((key) => {
-    const value: unknown = Reflect.get(named, key)
-    return typeof value === "string" ? [value] : []
-  })
-}
+/**
+ * The ids a resent message or steer is kept under, from its second argument: a message's request id; a steer's own, and
+ * the message it may become. The call already checked them, so anything else names none.
+ */
+const ResentIdsSchema = z.lazy(() => z.union([
+  z.string().transform((id) => [id]),
+  z.object({ id: z.string(), requestId: z.string().optional() }).transform(({ id, requestId }) => requestId === undefined ? [id] : [id, requestId]),
+]).catch([]))

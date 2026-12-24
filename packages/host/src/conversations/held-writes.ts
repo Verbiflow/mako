@@ -274,7 +274,7 @@ export class HeldWrites<T> {
     void (async () => {
       do {
         round.again = false
-        for (const { held } of [...this.#held.values()]) {
+        for (const { held } of this.#held.values()) {
           const wake = held.wake
           if (held.of.conversationId !== conversation || !wake) continue
           const tried = new Promise<void>((resolve) => (held.tried = resolve))

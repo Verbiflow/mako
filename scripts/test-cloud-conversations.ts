@@ -3116,6 +3116,9 @@ const PromptHeadSchema = z.tuple([z.string(), z.string(), z.string()]).rest(z.un
 /** A steer's own id, as a fake owner reads it. */
 const SteerIdSchema = z.looseObject({ id: z.string() })
 
+/** Holds the next resend on its way until `resend` settles: a slow link for that one call. */
+type SlowResend = { resend?: Promise<void> }
+
 /**
  * The real route picker over an in-memory socket. The gateway can lose the owner while its direct ping is in flight.
  * `elsewhere`: a second device, with a conversation of its own, listed beside the first. `gatewayOptions`: the test
@@ -3150,9 +3153,8 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
      * The owner takes the next call, and the gateway answers it unknown with the owner already back: as the hosted one
      * does a call it couldn't keep across the owner's relink (past what it keeps, or one a repeat could do twice).
      */
-    unknownAtRelink: false,
-    /** Holds the next resend on its way until this settles: a slow link for that one call. */
-    slowResend: undefined as Promise<void> | undefined }
+    unknownAtRelink: false }
+  const slow: SlowResend = {}
   /** The message ids resends asked the owner about, in the order they reached it. */
   const resent: string[] = []
   /** The messages the owner's harness got, in order: what a duplicate would show twice. */
@@ -3244,10 +3246,10 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
         // This Mac's own link is down: nothing reaches the gateway.
         if (control.linkDown) throw new Error("The link closed")
         if (control.gatewayClosing) return { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: problem("unavailable", "Unavailable", operation.correlationId, "not-applied", { status: 503 }) }
-        if (operation.op === "host.live-resend" && control.slowResend) {
-          const slow = control.slowResend
-          control.slowResend = undefined
-          await slow
+        if (operation.op === "host.live-resend" && slow.resend) {
+          const resend = slow.resend
+          slow.resend = undefined
+          await resend
         }
         if (control.online && control.unknownAtRelink) {
           await client.call(operation)
@@ -3302,7 +3304,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
   }
   const listings = () => events.filter((event) => event.type === "live-listed").map((event) =>
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
-  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, answers, prompts, receipts, resent, batch, events, gatewayCalls, gatewayIds, direct, proof, refused,
+  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, answers, prompts, receipts, resent, slow, batch, events, gatewayCalls, gatewayIds, direct, proof, refused,
     other: laptop && { conversation: other.conversation, batch: () => batch(laptop, other.conversation) },
     relocate: () => notify?.({ seq: 2, event: { type: "sessions-listed", sessions: [{ ...first, generation: 2 }] } }),
     hear: (seq: number, messages: WaitingMessage[]) => notify?.({ seq, event: { type: "messages-waiting", session: first.session, messages } }),
@@ -3933,7 +3935,7 @@ test("a message made again behind one dismissed while its resend was out goes th
 
 test("held messages for one conversation go again in the order they were made, each after the one before it", async (t) => {
   const peer = await heardPeer(t)
-  const sent: Array<Promise<unknown>> = []
+  const sent: Array<ReturnType<typeof peer.router.route>> = []
   for (const request of ["first", "second"]) {
     // Each reaches the owner and its answer is lost: each is held to go again.
     peer.control.online = peer.control.loseReply = true
@@ -3948,14 +3950,14 @@ test("held messages for one conversation go again in the order they were made, e
   const before = peer.resent.length
   // The link is back, and the first one's resend is slow on its way.
   const slow = Promise.withResolvers<void>()
-  peer.control.slowResend = slow.promise
+  peer.slow.resend = slow.promise
   peer.control.online = true
   peer.link()
-  await soon("the first one's resend on its way", () => peer.control.slowResend === undefined)
+  await soon("the first one's resend on its way", () => peer.slow.resend === undefined)
   for (let turn = 0; turn < 50; turn++) await new Promise<void>((resolve) => setImmediate(resolve))
   assert.deepEqual(peer.resent.slice(before), [], "the second waits for the first")
   slow.resolve()
-  for (const each of sent) assert.ok(((await each) as { handled: boolean }).handled)
+  for (const each of sent) assert.ok((await each).handled)
   assert.deepEqual(peer.resent.slice(before), ["first", "second"], "in the order they were made")
   assert.deepEqual(peer.prompts, ["first", "second"])
 })
