@@ -50,7 +50,8 @@ import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "@mako/host/contr
 import { ThreadStore } from "@mako/host/threads/store"
 import type { CloudPrepareLaunch, CloudRepository } from "@mako/host/contracts/cloud-threads"
 import { folderUnmade, githubRepositoryUrl, startFailure } from "@mako/host/contracts/cloud-threads"
-import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
+import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type EncodedValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
+import { takeResent } from "@mako/host/contracts/live-resend"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
 import { finLocation } from "@mako/host/conversations/fin-location"
@@ -3125,16 +3126,20 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   account.devices = async () => ({ devices: [{ id: deviceId, name: "Studio" }], current: (await account.deviceId())! })
   let notify: ((change: AccountListHeard | "account-changed" | "linked") => void) | undefined
   account.onThreadListings = (listener) => ((notify = listener), () => {})
-  const control = { holdRefusal: false, holdProof: false, unknown: false, online: false, wrongId: false, loseReply: false, linkDown: false }
+  const control = { holdRefusal: false, holdProof: false, unknown: false, online: false, wrongId: false, loseReply: false, linkDown: false,
+    /** The owner's host process (`LiveConversations.epoch`); `older`: a build before `mako:live-resend`. */
+    epoch: "owner", older: false }
+  /** The messages the owner's harness got, in order: what a duplicate would show twice. */
+  const prompts: string[] = []
+  /** The message ids this owner process holds receipts for: a restored one starts with none. */
+  const receipts = new Set<string>()
   const history = new LiveHistoryReader()
   const ownerCalls: string[] = []
   /** The answers the owner took, as a harness's approval takes one: each approval once, and one that's gone refused. */
   const answers: string[] = []
   const checks: string[] = []
   const missing = new Set<string>()
-  const owner = await serveHostThroughGateway(await gateway.connectRuntime(), {
-    runtimeId, build: "test",
-    invoke: async (channel, args) => {
+  const ownerInvoke = async (channel: string, args: unknown[]): Promise<EncodedValue> => {
       ownerCalls.push(channel)
       const listed = sessions.find((session) => session.conversation === args[0])
       assert.ok(listed)
@@ -3145,16 +3150,35 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
         answers.push(approval)
         return encodeRuntimeValue(null)
       }
+      if (channel === "mako:live-prompt") {
+        const [, request, text] = z.tuple([z.string(), z.string(), z.string()]).rest(z.unknown()).parse(args)
+        if (text === "refuse me") throw new AdmissionRefusedError("A provider switch is pending. Wait for it to settle before sending another message.")
+        // `LiveConversations.submit`: a repeat of an id it took answers as the first did.
+        if (!receipts.has(request)) {
+          receipts.add(request)
+          prompts.push(request)
+        }
+        return encodeRuntimeValue({ id: request, text, status: "queued" })
+      }
+      if (channel === "mako:live-resend") {
+        if (control.older) throw new Error("Unknown Mako host method")
+        const [id, epoch, inner, carried] = hostCallSchema("mako:live-resend").parse(args)
+        return encodeRuntimeValue(await takeResent(control.epoch, id, epoch, carried, (call) => ownerInvoke(inner, call)))
+      }
       if (channel === "mako:live-state") {
         checks.push(listed.conversation)
         if (missing.has(listed.conversation)) return encodeRuntimeValue(null)
         return encodeRuntimeValue(control.wrongId ? { id: unopened.conversation } : summary.session)
       }
-      const live: LiveSnapshot = { ...summary, epoch: "owner", revision: 1, base: null, blocks: [], requests: [], permissions: [] }
+      const live: LiveSnapshot = { ...summary, epoch: control.epoch, revision: 1, base: null, blocks: [], requests: [], permissions: [] }
       if (channel === "mako:live-read") return encodeRuntimeValue(await history.read(listed.conversation, LiveHistoryReadSchema.parse(args[1]), async () => live))
       return encodeRuntimeValue(live)
-    },
-  })
+  }
+  const owner = await serveHostThroughGateway(await gateway.connectRuntime(), { runtimeId, build: "test", invoke: ownerInvoke })
+  let batches = 0
+  /** The owner's events for its first conversation, which say the process it runs in. */
+  const batch = () => owner.live(first.conversation, Payload.encoded(runtimeEventLine("event",
+    encodeRuntimeEvent({ type: "live-batch", batch: { id: first.conversation, epoch: control.epoch, revision: 2 + batches, updates: [] } })).slice(0, -1)), { n: ++batches })
   after(() => owner.close())
   const gatewayCalls: string[] = []
   const gatewayIds: string[] = []
@@ -3223,7 +3247,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   }
   const listings = () => events.filter((event) => event.type === "live-listed").map((event) =>
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
-  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, answers, gatewayCalls, gatewayIds, direct, proof, refused,
+  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, answers, prompts, receipts, batch, events, gatewayCalls, gatewayIds, direct, proof, refused,
     relocate: () => notify?.({ seq: 2, event: { type: "sessions-listed", sessions: [{ ...first, generation: 2 }] } }),
     hear: (seq: number, messages: WaitingMessage[]) => notify?.({ seq, event: { type: "messages-waiting", session: first.session, messages } }),
     link: () => notify?.("linked"), remove: () => routed?.removed(runtimeId), change: () => notify?.("account-changed"), drop: () => socket.emit("close"),
@@ -3306,6 +3330,82 @@ test("an answer to a device the cloud found off is refused as any change there i
   const peer = await peerRoutes("lan")
   await assert.rejects(peer.router.route("mako:live-permission", [peer.first.conversation, "approval", { kind: "choice", optionId: "allow" }]), /is off/)
   assert.deepEqual(peer.gatewayCalls, ["host.live-permission"])
+})
+
+/** A device whose owner this Mac has heard (its epoch), with its link to it about to go down. */
+async function heardPeer(t: TestContext) {
+  const peer = await peerRoutes("lan")
+  peer.control.online = true
+  assert.equal((await peer.read())?.epoch, "owner")
+  peer.batch()
+  await until("the owner's events heard", () => peer.events.some((event) => event.type === "live-batch"))
+  peer.gatewayCalls.length = peer.gatewayIds.length = 0
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  return peer
+}
+
+/** Holds a message sent while the link is down through the call's repeats and more, then brings the link back. */
+async function heldThenBack(t: TestContext, peer: Awaited<ReturnType<typeof heardPeer>>, sent: Promise<unknown>, back = () => {}) {
+  let settled = false
+  void sent.finally(() => (settled = true)).catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  await outlastRepeats(t)
+  assert.equal(settled, false, "the message is held, not failed as one to check")
+  assert.ok(!peer.gatewayCalls.includes("host.live-resend"), "nothing goes again until the link is back")
+  back()
+  peer.control.online = true
+  peer.control.linkDown = false
+  peer.link()
+}
+
+for (const lost of ["before the owner took it", "after the owner took it"] as const)
+  test(`a message sent while the link to its owner is down, ${lost}, is taken once when the link is back`, async (t) => {
+    const peer = await heardPeer(t)
+    if (lost === "after the owner took it") peer.control.loseReply = true
+    else {
+      peer.control.online = false
+      peer.control.linkDown = true
+    }
+    const message = [peer.first.conversation, "request", "hello", []]
+    const sent = peer.router.route("mako:live-prompt", message)
+    // The same message from another window, or the outbox after a reload, joins the one held.
+    const again = peer.router.route("mako:live-prompt", message)
+    await heldThenBack(t, peer, sent)
+    const answer = await sent
+    assert.ok(answer.handled)
+    assert.deepEqual(decodeRuntimeValue(answer.value), { id: "request", text: "hello", status: "queued" }, "the owner's receipt, as the first would have had it")
+    assert.ok((await again).handled)
+    assert.deepEqual(peer.prompts, ["request"], "the harness gets it once")
+    assert.equal(peer.gatewayCalls.filter((call) => call === "host.live-resend").length, 1, "it went again once, checked by its owner")
+  })
+
+for (const owner of ["restored without its receipt", "a build before the resend"] as const)
+  test(`a message whose answer was lost is never taken again by an owner ${owner}`, async (t) => {
+    const peer = await heardPeer(t)
+    peer.control.loseReply = true
+    const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, "request", "hello", []])
+    await heldThenBack(t, peer, sent, () => {
+      if (owner === "a build before the resend") return void (peer.control.older = true)
+      // A cloud machine made again from the Thread's save, taken before the message: a new process with no receipt.
+      peer.control.epoch = "restored"
+      peer.receipts.clear()
+      // Its events reach this Mac first: what the message's first went to stays what it goes again to.
+      peer.batch()
+    })
+    await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed, "it ends as a message to follow by its receipt")
+    assert.deepEqual(peer.prompts, ["request"], "the harness got it once, from the first")
+    assert.equal(peer.ownerCalls.filter((call) => call === "mako:live-prompt").length, 1, "the owner never took it again")
+  })
+
+test("a message held while the link was down says the owner's refusal once it's back", async (t) => {
+  const peer = await heardPeer(t)
+  peer.control.online = false
+  peer.control.linkDown = true
+  const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, "request", "refuse me", []])
+  await heldThenBack(t, peer, sent)
+  await assert.rejects(sent, (error) => error instanceof AdmissionRefusedError && /provider switch is pending/.test(error.message))
+  assert.deepEqual(peer.prompts, [])
 })
 
 for (const resume of ["wake", "linked"] as const)
