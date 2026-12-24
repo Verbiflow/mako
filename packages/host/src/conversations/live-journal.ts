@@ -64,7 +64,7 @@ import { RECLAIM_MIN_BYTES, journalOpened, type Reclaimed } from "./journal-recl
 import { topic } from "../base/topic.js"
 import { APPEND, appended, appendRows, BLOCK_APPENDS_TABLE, prepareRangeWrite } from "./journal-append-ranges.js"
 import { BASE_HEADER_TABLES, baseHeaderOf } from "./journal-base-header.js"
-import type { JournalWriteOp, JournalWriter, JournalWrites } from "./journal-writer.js"
+import type { JournalIndexes, JournalWriteOp, JournalWriter, JournalWrites } from "./journal-writer.js"
 import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
 import { errorMessage } from "../base/error-message.js"
 import { EntrySchema, replyGoesBack, replyRole, type Entry, type ReplyFacts } from "@mako/sessions/entries"
@@ -2812,7 +2812,7 @@ function hasTable(db: DatabaseSync, name: string): boolean {
 }
 
 /** Which of the journal's indexes hold every block: a cold open reads a whole one and walks no row for it. */
-function indexesWhole(db: DatabaseSync): { turns: boolean; replies: boolean } {
+function indexesWhole(db: DatabaseSync): JournalIndexes {
   return { turns: hasTable(db, "turn_index") && turnIndexed(db), replies: hasTable(db, "reply_index") && repliesIndexed(db) }
 }
 
@@ -2821,7 +2821,7 @@ function indexesWhole(db: DatabaseSync): { turns: boolean; replies: boolean } {
  * walk; with its reply index not (a journal a build from before it wrote), a reader builds that one after
  * (`buildReplyIndex`), and the open reads where a reply opened back through its rows in steps meanwhile.
  */
-export function journalIndexes(path: string): { turns: boolean; replies: boolean } {
+export function journalIndexes(path: string): JournalIndexes {
   try {
     const db = new DatabaseSync(path, { readOnly: true })
     try {
