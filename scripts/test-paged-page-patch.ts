@@ -2,9 +2,9 @@
  * A long conversation's history page holds paged entries (`paged-entries.ts`), so it never goes whole in a batch
  * (`carriesBase`): its change went as the notice that the history changed, and every window on every device read its
  * whole window again. A read of the record while the conversation is idle (a window opening it, another device's
- * offline copy taking its newest page every ten seconds while its link came and went) moved the page by the turn the
- * record gained, so each such read cost every watcher its window: 2.4 to 3.3 MB of a watcher's reads in a two-round
- * scorecard run on one computer (`docs/hot-path.md`).
+ * offline copy taking its newest page within 10 s of a turn's end) moved the page by the turn the record gained, so each
+ * such read cost every watcher its window: 2.4 to 3.3 MB of a watcher's reads in a two-round scorecard run on one
+ * computer (`docs/hot-path.md`).
  *
  * Now a reader of page patches (`BASE_PATCH_LIVE_FORM`: the host's own windows, a direct route) hears what changed of the
  * page in the notice's place, and reads it back to exactly the page after; a reader of an older form still hears the
