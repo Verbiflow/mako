@@ -21,6 +21,7 @@ import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, connected, DRIVER_SILENCE_MS, peer, spawned, type Peer } from "./lib/scorecard-peer.ts"
+import { LIST_RUNS, RemoteRunsSchema, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -901,23 +902,33 @@ async function driver(): Promise<void> {
   const powershell = (script: string) => ssh("powershell", "-NoProfile", "-EncodedCommand", Buffer.from(`$ProgressPreference = "SilentlyContinue"; ${script}`, "utf16le").toString("base64"))
   const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`
   const dir = values.remote ? TextSchema.parse(values["remote-dir"]) : ""
-  // Tasks a run left when it was killed before its cleanup, with their runners and logs, and runners left without a task.
-  // Never a live run's: one whose tunnel is still up (its session's command names the run). A task that isn't running
-  // has ended if its runner is gone (the runner deletes itself as its device ends) or if it has run at all (a runner
-  // ended by force stays behind); one being set up hasn't run yet (267011). What it can't read it leaves, and a sweep
-  // that fails is said, not a failed run: it removes what earlier runs left, not this one's.
-  if (values.remote) {
-    // Each task's runner as the task itself names it, so a run from another checkout keeps its own.
-    const sweep = `$live = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" -ErrorAction SilentlyContinue | ForEach-Object { if ($_.CommandLine -match 'rem MakoScorecard-([0-9a-f]{8})') { $Matches[1] } })
-      function Ended($name) { -not ($name -match '^MakoScorecard-([0-9a-f]{8})-' -and $live -contains $Matches[1]) }
-      Get-ScheduledTask -TaskName "MakoScorecard-*" -ErrorAction SilentlyContinue | Where-Object { $_.State -ne "Running" -and (Ended $_.TaskName) -and (-not (Test-Path -LiteralPath ($_.Actions[0].Arguments -replace '^--headless\\s+', '')) -or ($_ | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue).LastTaskResult -ne 267011) } | ForEach-Object { $runner = $_.Actions[0].Arguments -replace '^--headless\\s+', ''; Remove-Item -LiteralPath $runner, ($runner -replace '\\.cmd$', '.log') -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue; $_.TaskName }
-      Get-ChildItem -LiteralPath ${quoted(`${dir}\\..`)} -Filter "MakoScorecard-*.cmd" -ErrorAction SilentlyContinue | Where-Object { (Ended $_.BaseName) -and -not (Get-ScheduledTask -TaskName $_.BaseName -ErrorAction SilentlyContinue) } | ForEach-Object { Remove-Item -LiteralPath $_.FullName, ($_.FullName -replace '\\.cmd$', '.log') -ErrorAction SilentlyContinue; $_.BaseName }`
-    await powershell(sweep).then((swept) => {
-      if (swept.trim()) progress(`removed what earlier runs left: ${swept.trim().split(/\s+/).join(", ")}`)
-    }, (error: Error) => progress(`couldn't look for what earlier runs left: ${error.message}`))
+  /**
+   * Removes tasks by name, ending each first, and files and folders by full path from the remote computer, then looks
+   * for each: what's still there.
+   */
+  const removeRemote = async ({ tasks, paths }: Sweep) => {
+    if (!tasks.length && !paths.length) return []
+    const left = (await powershell(`$left = @()
+      foreach ($task in @(${tasks.map(quoted).join(", ")})) { if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }; if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { $left += "its task $task" } }
+      foreach ($path in @(${paths.map(quoted).join(", ")})) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $path) { $left += $path } }
+      $left -join [Environment]::NewLine`)).trim()
+    return left ? left.split(/\r?\n/) : []
   }
+  // What the remote computer has of scorecard runs: where runners go, its temp folder, and what earlier runs left when
+  // they were killed before their cleanup, which `sweep` picks out and this removes. A removal that fails is said, not a
+  // failed run: it's what earlier runs left, not this one's.
+  const remoteRuns = values.remote ? RemoteRunsSchema.parse(JSON.parse(await powershell(LIST_RUNS(quoted(dir))))) : undefined
+  if (remoteRuns) {
+    const swept = sweep(remoteRuns)
+    await removeRemote(swept).then((left) => {
+      if (swept.tasks.length || swept.paths.length) progress(`removed what earlier runs left: ${[...swept.tasks, ...swept.paths].filter((what) => !left.includes(what)).join(", ")}`)
+      if (left.length) progress(`couldn't remove what earlier runs left: ${left.join(", ")}`)
+    }, (error: Error) => progress(`couldn't remove what earlier runs left: ${error.message}`))
+  }
+  /** Where remote runners and their logs go: beside the checkout. */
+  const runnerFolder = remoteRuns?.folder ?? ""
   /** Where a remote device keeps its folders: one of this run's own, which its runner removes once the device has ended. */
-  const remoteHome = values.remote ? (values["remote-root"] ?? (await ssh("echo %TEMP%")).trim()) : ""
+  const remoteHome = values["remote-root"] ?? remoteRuns?.temp ?? ""
   /**
    * Stops a device once it's reached, even one still starting as the run began to end: it answers once its host is
    * stopped and its folders are gone, and then ends. Its channel closing is what says it ended, not a guess at how long
@@ -981,8 +992,8 @@ async function driver(): Promise<void> {
       return reached(name, await reaching)
     }
     const task = `MakoScorecard-${runId}-${name}`
-    const runner = `${dir}\\..\\${task}.cmd`
-    const log = `${dir}\\..\\${task}.log`
+    const runner = `${runnerFolder}\\${task}.cmd`
+    const log = `${runnerFolder}\\${task}.log`
     const home = `${remoteHome}\\${task}`
     /** Reaching the device, from the moment its task is being made: what the cleanup stops. */
     let reaching: Promise<Peer> | undefined
@@ -1007,13 +1018,8 @@ async function driver(): Promise<void> {
         }
       }
       // Each removed, and then looked for: what's still there is named, however the command that removed it ended.
-      const remove = `$task = ${quoted(task)}; $left = @()
-        if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }
-        if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { $left += "its task $task" }
-        foreach ($path in ${[runner, log, ...(values.keep ? [] : [home])].map(quoted).join(", ")}) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $path) { $left += $path } }
-        $left -join [Environment]::NewLine`
-      const left = (await powershell(remove)).trim()
-      for (const what of left ? left.split(/\r?\n/) : []) leftBehind(`${what} stays on the remote computer`)
+      const left = await removeRemote({ tasks: [task], paths: [runner, log, ...(values.keep ? [] : [home])] })
+      for (const what of left) leftBehind(`${what} stays on the remote computer`)
     })
     // The device's loopback port: free here, which the tunnel forwards to the port it listens on there. Another run's
     // device that drew the same port there turns this driver away (the run's identity goes first), so one run can't stop
@@ -1026,7 +1032,7 @@ async function driver(): Promise<void> {
     // `call`, so the runner goes on once the device ends however it ended: it removes the device's folder (a device
     // killed with its process tree can't) and then deletes itself, which is what says its task has ended. (The task
     // can't delete itself: it runs without the right to.)
-    await ssh(`echo cd /d ${dir} ^&^& call node_modules\\.bin\\tsx.cmd ${remoteArgs.join(" ")} ^> ..\\${task}.log 2^>^&1 ${values.keep ? "" : `^& rmdir /s /q ${home} 2^>nul `}^& del "%~f0" > ${runner}`)
+    await ssh(`echo cd /d ${dir} ^&^& call node_modules\\.bin\\tsx.cmd ${remoteArgs.join(" ")} ^> ${log} 2^>^&1 ${values.keep ? "" : `^& rmdir /s /q ${home} 2^>nul `}^& del "%~f0" > ${runner}`)
     if (ending) throw new Error("the run is ending")
     let tunnelCode: number | null | undefined
     void tunnelEnded.then((code) => void (tunnelCode = code))
