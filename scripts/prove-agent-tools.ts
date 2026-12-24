@@ -15,6 +15,7 @@ import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { assertScratchEnvironment, scratchInstall, scratchKeychain, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 /**
  * The `thread`, `settings`, `harness` and `automation` tools on a real host of this checkout's build, in a scratch home:
@@ -79,7 +80,7 @@ const model = await scriptedModel({
   },
 })
 await mkdir(join(home, ".config", "opencode"), { recursive: true })
-await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "tools-proof" } } } }, null, 2))
+await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify(openCodeStandIn(`${model.url}/v1`, "tools-proof"), null, 2))
 
 // The project, with an automation of its own.
 const project = join(home, "projects", "tools-proof")

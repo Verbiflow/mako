@@ -16,6 +16,7 @@ import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { assertScratchEnvironment, scratchInstall, scratchKeychain, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel } from "./scripted-model.ts"
 import { pinnedProof, type PinnedProof } from "./lib/pinned-proof.ts"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 /**
  * A Fin placed in the cloud, from a real Apex on a host of this checkout: the Apex's half of the proof that opens
@@ -151,7 +152,7 @@ try {
     aside: "Cloud Fins proof",
   })
   await mkdir(join(home, ".config", "opencode"), { recursive: true })
-  await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "cloud-fins-proof" } } } }, null, 2))
+  await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify(openCodeStandIn(`${model.url}/v1`, "cloud-fins-proof"), null, 2))
 
   // The project: a clone of the repository at its default branch's tip, committed and pushed as it stands; with
   // `--other`, a folder holding a clone of each, by its name.

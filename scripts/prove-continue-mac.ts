@@ -21,6 +21,7 @@ import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { assertScratchEnvironment, scratchInstall, scratchKeychain, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { ACCESS_TIER_NAMES, accessModeId } from "@mako/host/contracts/access"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 /**
  * The Mac's half of a "Continue in the cloud" proof against a deployed cloud: a host of this checkout's build on a
@@ -186,7 +187,7 @@ const model = await scriptedModel({
   aside: "Continue proof",
 })
 await mkdir(join(home, ".config", "opencode"), { recursive: true })
-await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "continue-proof" } } } }, null, 2))
+await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify(openCodeStandIn(`${model.url}/v1`, "continue-proof"), null, 2))
 /**
  * `--claude-accounts`: the two accounts' stand-in sign-ins, made for this run and never printed, and their digests as
  * the stand-in model records them. Who each is names a reserved domain, never a person's.

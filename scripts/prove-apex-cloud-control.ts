@@ -16,6 +16,7 @@ import { runtimeLocation } from "@mako/host/transport/service"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { assertScratchEnvironment, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel } from "./scripted-model.ts"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 /**
  * An Apex that moves to the cloud with a Fin it placed on another device (S9), live against a deployed cloud, set up
@@ -120,7 +121,7 @@ async function makeDevice(key: string, name: string): Promise<ProofDevice> {
     aside: "Apex cloud control proof",
   })
   await mkdir(join(home, ".config", "opencode"), { recursive: true })
-  await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "apex-cloud-proof" } } } }, null, 2))
+  await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify(openCodeStandIn(`${model.url}/v1`, "apex-cloud-proof"), null, 2))
   const dataRoot = join(home, "mako-data")
   const env: NodeJS.ProcessEnv = {
     ...scratch.env,

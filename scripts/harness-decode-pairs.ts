@@ -61,6 +61,7 @@ import { scriptedWindsurf } from "./scripted-windsurf.ts"
 import { planFile, SCENARIOS, script, stagedFolder, STOP_AFTER_MS, type Call, type Control, type Need, type Scenario, type Script, type ToolVocabulary, type Turn } from "./decode-scenarios.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { shellApiKey } from "./lib/real-models.mjs"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 const nativeStores = new NativeStores(false)
 const devinAcpSource = createDevinAcpSource(nativeStores)
@@ -764,7 +765,7 @@ const opencode: Recorder = {
     const launchAccess = openCodeLaunchAccess(OPENCODE_DEFAULT_MODE)
     const env: NodeJS.ProcessEnv = {
       ...sandbox.env, ...scenario.env,
-      OPENCODE_CONFIG_CONTENT: JSON.stringify({ provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "mako-decode-pair" } } } }),
+      OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeStandIn(`${model.url}/v1`, "mako-decode-pair")),
       OPENCODE_DISABLE_MODELS_FETCH: "1",
       OPENCODE_DISABLE_AUTOUPDATE: "1",
     }

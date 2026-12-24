@@ -37,6 +37,7 @@ import { RpcMessage, rpcPeer, sandboxed as sandboxedIn, stop, strayStores, type 
 import { warmUpAnswer, webSocket } from "./scripted-model.ts"
 import { connectMessage, modelConfigs, requestEncoding, windsurfTools } from "./scripted-windsurf.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 const nativeStores = new NativeStores(false)
 const devinAcpSource = createDevinAcpSource(nativeStores)
@@ -607,7 +608,7 @@ async function openCodeDefinitions(): Promise<Captures> {
         const endpoint = await modelEndpoint()
         const env: NodeJS.ProcessEnv = {
           ...sandbox.env,
-          OPENCODE_CONFIG_CONTENT: JSON.stringify({ provider: { [providerID]: { options: { baseURL: `${endpoint.url}/v1`, apiKey: CAPTURE_KEY } } } }),
+          OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeStandIn(`${endpoint.url}/v1`, CAPTURE_KEY, providerID)),
         }
         configureOpenCodePermissions(env, openCodeLaunchAccess(mode))
         const api = await startOpenCodeApi({ servers, command: installation.command, cwd: sandbox.project, env, conversationId: randomUUID(), trace: trace("opencode") })

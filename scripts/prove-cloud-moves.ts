@@ -15,6 +15,7 @@ import { scratchHostHome } from "./scratch-harness-home.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import type { JsonObject } from "@mako/host/contracts/json"
 import { holdHostLease } from "@mako/host/base/host-idle"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 /**
  * 4.4's live proof: a Thread of this Mac's own host moved to the cloud, on each harness, through the calls the window
@@ -1433,7 +1434,7 @@ async function scriptedOpenCode(cwd: string, reply: (heard: string) => ScriptedR
   const address = at ? "127.0.0.1" : Object.values(networkInterfaces()).flat().find((each) => each?.family === "IPv4" && !each.internal)?.address
   if (!address) throw new Error("this computer has no network address a cloud machine reaches it at")
   const model = await scriptedModel({ reply, host: address, ...at && { port: Number(values["scripted-port"]) } })
-  await writeFile(join(cwd, "opencode.json"), `${JSON.stringify({ provider: { anthropic: { options: { baseURL: `${at?.replace(/\/$/, "") ?? model.url}/v1`, apiKey: "mako-moves-proof" } } } }, null, 2)}\n`)
+  await writeFile(join(cwd, "opencode.json"), `${JSON.stringify(openCodeStandIn(`${at?.replace(/\/$/, "") ?? model.url}/v1`, "mako-moves-proof"), null, 2)}\n`)
   await git(cwd, "add", "opencode.json")
   await git(cwd, "-c", "user.name=Mako proof", "-c", "user.email=proof@mako.invalid", "commit", "-q", "-m", "OpenCode answered by the proof's scripted model")
   const profile = z.object({ models: z.array(z.object({ id: z.string() }).loose()).default([]) }).loose().parse(await call("mako:harness-tuning", ["opencode", cwd]))

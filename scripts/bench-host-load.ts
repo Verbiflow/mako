@@ -17,7 +17,7 @@ import { bySource } from "./lib/host-load-sources.ts"
 import { ownedScratch } from "./lib/owned-scratch.mjs"
 import { once } from "node:events"
 import { scriptedModel } from "./scripted-model.ts"
-import { SCRIPTED_GETS } from "./scripted-harness-env.ts"
+import { SCRIPTED_GETS, openCodeStandIn } from "./scripted-harness-env.ts"
 import { hostLoadOutcome, type HostLoadExit } from "./lib/host-load-exit.ts"
 import { fakeCloud, type AccountReports } from "./lib/sync-bench-cloud.ts"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
@@ -443,7 +443,7 @@ if (model) {
     env: { ...env, ...runtimeEnv, HOME: world.home, TMPDIR: world.temporary, MAKO_DATA_ROOT: world.dataRoot, ...harness === "claude" && { CLAUDE_CONFIG_DIR: join(world.home, ".claude") },
       // A sealed OpenCode (`--harness opencode`): Anthropic's models only, through the stand-in, as `pointAt` points it.
       ...harness === "opencode" && model && {
-        OPENCODE_CONFIG_CONTENT: JSON.stringify({ enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "mako-host-load" } } } }),
+        OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeStandIn(`${model.url}/v1`, "mako-host-load")),
         OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_AUTOUPDATE: "1",
       },
       // A sealed Grok (`--harness grok`): its home the world's, its key and every endpoint the stand-in's, as `pointAt` points it.

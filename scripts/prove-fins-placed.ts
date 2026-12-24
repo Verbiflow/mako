@@ -19,6 +19,7 @@ import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { assertScratchEnvironment, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { allowed, containerExec, localExec, markerOn, rejected, type Searched } from "./lib/placed-proof-evidence.ts"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 /**
  * A Fin placed on another device, live against a deployed cloud: two hosts of this checkout's build (`mako-host`, as a
@@ -236,7 +237,7 @@ async function makeContainer(name: string, of: string): Promise<ContainerDevice>
   }
   try {
     // Its OpenCode answers from the scripted model on this computer, set before its host starts.
-    const settings = JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `http://host.docker.internal:${new URL(model.url).port}/v1`, apiKey: "placed-fins-proof" } } } }, null, 2)
+    const settings = JSON.stringify(openCodeStandIn(`http://host.docker.internal:${new URL(model.url).port}/v1`, "placed-fins-proof"), null, 2)
     await docker(["exec", "-i", container, "sh", "-c", "mkdir -p ~/.config/opencode && cat > ~/.config/opencode/opencode.json"], settings)
     // It joins as its entrypoint does (`mako-host join --name`): the code is in its log, for whoever drives the proof to confirm.
     const joined = await until(`${name}'s code`, async () => {
@@ -312,7 +313,7 @@ async function makeDevice(key: string, name: string, reach: string): Promise<Pro
     aside: "Placed Fins proof",
   })
   await mkdir(join(home, ".config", "opencode"), { recursive: true })
-  await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "placed-fins-proof" } } } }, null, 2))
+  await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify(openCodeStandIn(`${model.url}/v1`, "placed-fins-proof"), null, 2))
   // Outside any application-data folder, so the host is isolated: its stores, its projects and its sign-in are its own.
   const dataRoot = join(home, "mako-data")
   const env: NodeJS.ProcessEnv = {
