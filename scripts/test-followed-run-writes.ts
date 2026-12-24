@@ -68,9 +68,10 @@ try {
   const ended = "01a0f000-0000-7000-8000-00000000000c"
   const endedElsewhere = "01a0f000-0000-7000-8000-00000000000d"
   const released = "01a0f000-0000-7000-8000-00000000000e"
+  const elsewhere = "01a0f000-0000-7000-8000-00000000000f"
   const state = new DatabaseSync(join(home, ".codex", "state_5.sqlite"))
   state.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT, title TEXT, cwd TEXT, updated_at_ms INTEGER, thread_source TEXT, rollout_path TEXT)")
-  const titles = [[linked, "A linked run"], [unfollowed, "Nobody reads this"], [ended, "Stopped here"], [endedElsewhere, "Ended by another host"], [released, "Let go of"]] as const
+  const titles = [[linked, "A linked run"], [unfollowed, "Nobody reads this"], [ended, "Stopped here"], [endedElsewhere, "Ended by another host"], [released, "Let go of"], [elsewhere, "Run on another device"]] as const
   for (const [id, title] of titles) {
     state.prepare("INSERT INTO threads VALUES (?, NULL, ?, ?, ?, 'user', ?)").run(id, title, root, Date.now(), rollout(id))
     writeFileSync(rollout(id), line("session_meta", { id, cwd: root }) + line("turn_context", { model: "gpt-5.6-sol" }) + message("user", title))
@@ -198,9 +199,9 @@ try {
   await until(() => !watched(ended), "a stopped run's watch to end", 2_000)
 
   // A run another host ended: the next write takes in what the store keeps and ends the watch (`sync`).
-  const elsewhere = await link(endedElsewhere, "ended-elsewhere")
+  const endedThere = await link(endedElsewhere, "ended-elsewhere")
   await until(() => watched(endedElsewhere), "the run's watch")
-  const kept = world.store.edges().of(elsewhere.child)
+  const kept = world.store.edges().of(endedThere.child)
   assert.ok(kept?.run)
   assert.ok(world.store.keepRun(kept, { ...kept.run, ended: { at: Date.now(), kind: "done" } }), "another host keeps its end")
   write(rollout(endedElsewhere), message("assistant", "A last line after its end."))
@@ -212,6 +213,21 @@ try {
   assert.ok(world.store.releaseEdge(letGo.child, ["linked"]), "the run is let go of")
   write(rollout(released), message("assistant", "Written after it was let go of."))
   await until(() => !watched(released), "a run let go of to end its watch", 2_000)
+
+  // A run on another device: no process of it here is checked, so only a write takes in the end its host keeps. Moved
+  // there once the last run with a process here is stopped, and once a liveness check has taken that in and stopped.
+  const remote = await link(elsewhere, "on-another-device")
+  await until(() => watched(elsewhere), "the run's watch")
+  await world.agents.stop(apex.caller, { child: "linked" })
+  await until(() => !watched(linked), "the last run with a process here to end")
+  const local = world.store.edges().of(remote.child)
+  assert.ok(local?.run && world.store.keepRun(local, { ...local.run, device: "0b7e1c2a-4d5f-4a6b-8c9d-0e1f2a3b4c5d" }), "its run moves to another device")
+  await pause(2_500)
+  assert.ok(watched(elsewhere), "a run on another device is watched here too")
+  const moved = world.store.edges().of(remote.child)
+  assert.ok(moved?.run && world.store.keepRun(moved, { ...moved.run, ended: { at: Date.now(), kind: "done" } }), "its own host keeps its end")
+  write(rollout(elsewhere), message("assistant", "A last line from the other device."))
+  await until(() => !watched(elsewhere), "the watch of a run ended on another device to end at its next write", 1_000)
 
   // The host's runs end with it, and their watches with them (`dispose`).
   await world.close()
