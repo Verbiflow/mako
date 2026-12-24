@@ -12,7 +12,7 @@ import { proofDataRoot } from "./lib/proof-host.ts"
 import { IF_REAL_MODELS_FLAG, REAL_MODELS_VARIABLE, shellApiKey } from "./lib/real-models.mjs"
 import { HARNESSES, modelEndpoint } from "./lib/stand-in-endpoints.mjs"
 import { openCodeFreeModels } from "./opencode-free-models.ts"
-import { pointAt } from "./scripted-harness-env.ts"
+import { openCodeStandIn, pointAt, type OpenCodeStandIn } from "./scripted-harness-env.ts"
 import { enterScratchHome, personSignInFile, readPersonSignIns, scratchHarnessHome, scratchHostHome } from "./scratch-harness-home.ts"
 
 /**
@@ -138,7 +138,7 @@ const CHAIN_SAFE = {
   "test-cursor-fork.ts": "Cursor's key is read only with --live",
   "probe-steer-semantics.ts": "the person's Cursor key is read only with --cursor; the rest runs on the scripted model",
   "eval-orch-tools/run.ts": "keys and sign-ins are read only with --replay or --live; --dry-run sends nothing",
-  "bench-desk-start.mjs": "its packaged app gets a HOME of its own with no sign-ins",
+  "bench-desk-start.mjs": "its packaged app gets a HOME of its own: no sign-ins, and none of this shell's keys or tokens",
 } satisfies Record<string, string>
 
 function walk(folder: string): string[] {
@@ -164,9 +164,10 @@ assert.equal(readsIn(`function f() { assertRealModels("x", "y") }\nfunction g() 
 assert.equal(readsIn(`// process.env.OPENAI_API_KEY`), 0, "a comment")
 
 // No way around the chokepoints: each read is guarded where it's made, or counted in EXEMPT.
+const exempt = new Map(Object.entries(EXEMPT))
 for (const [name, text] of texts) {
   const reads = unguardedReads(name, text)
-  const allowed = name in EXEMPT ? EXEMPT[name as keyof typeof EXEMPT].reads : 0
+  const allowed = exempt.get(name)?.reads ?? 0
   if (reads.length > allowed) faults.push(...reads.map((read) => `scripts/${read}`))
   else if (reads.length < allowed) faults.push(`scripts/${name}: EXEMPT allows ${allowed} unguarded reads and it has ${reads.length}; lower the count`)
 }
@@ -205,6 +206,39 @@ function loadsLaunchGuard(name: string, seen = new Set<string>()): boolean {
 const starters = [...sources].filter(([, text]) => STARTS_A_HARNESS.some((starts) => starts(text))).map(([name]) => name)
 for (const name of starters) if (!loadsLaunchGuard(name)) faults.push(`scripts/${name}: can start a harness, so it loads the launch guard: import "${relative(dirname(join(scripts, name)), join(scripts, LAUNCH_GUARD)).replace(/^(?!\.)/, "./")}" first`)
 
+// OpenCode stand-ins: a config that points a provider at a stand-in comes from openCodeStandIn, which enables that
+// provider alone and names its small model on it. A config written by hand without enabled_providers leaves OpenCode
+// Zen's hosted models on beside the stand-in, and the session's title or a model it picks goes to them. Each such
+// config is an object with a provider and a baseURL, or enabled_providers, or JSON text with a "baseURL".
+// The helper's own, and this test's: a sample of JSON text, and a provider list with no stand-in that must be refused.
+const STAND_IN_CONFIGS = { "scripted-harness-env.ts": 1, "test-real-model-guard.ts": 2 } satisfies Record<string, number>
+const keyOf = (property: ts.ObjectLiteralElementLike) => property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : undefined
+function openCodeConfigsIn(name: string, text: string): number {
+  const source = parsed(name, text)
+  let count = 0
+  const visit = (node: ts.Node) => {
+    const keys = ts.isObjectLiteralExpression(node) ? node.properties.map(keyOf) : []
+    const config = keys.includes("enabled_providers") || (keys.includes("provider") && /\bbaseURL\b/.test(node.getText(source)))
+      || ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)) && /"baseURL"\s*:/.test(node.getText(source)))
+    if (config) count++
+    else ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return count
+}
+assert.equal(openCodeConfigsIn("probe.ts", `JSON.stringify({ provider: { anthropic: { options: { baseURL: url, apiKey: "k" } } } })`), 1, "a provider pointed by hand")
+assert.equal(openCodeConfigsIn("probe.ts", `const config = { enabled_providers: ["anthropic"] }`), 1, "a provider list by hand")
+assert.equal(openCodeConfigsIn("probe.ts", `writeFile(path, '{"provider": {"anthropic": {"options": {"baseURL": "http://127.0.0.1:9"}}}}')`), 1, "a config's JSON text")
+assert.equal(openCodeConfigsIn("probe.ts", `JSON.stringify(openCodeStandIn(url, "k"))`), 0, "the helper")
+assert.equal(openCodeConfigsIn("probe.ts", `trace({ provider: "opencode", conversation: "c" })`), 0, "a provider named elsewhere")
+const standInConfigs = new Map(Object.entries(STAND_IN_CONFIGS))
+for (const [name, text] of sources) {
+  const found = openCodeConfigsIn(name, text)
+  const allowed = standInConfigs.get(name) ?? 0
+  if (found > allowed) faults.push(`scripts/${name}: writes ${found} OpenCode provider config${found === 1 ? "" : "s"} by hand; point a stand-in with openCodeStandIn (scripts/scripted-harness-env.ts), which enables its provider alone`)
+  else if (found < allowed) faults.push(`scripts/${name}: STAND_IN_CONFIGS allows ${allowed} config${allowed === 1 ? "" : "s"} it no longer writes; lower the count`)
+}
+
 // No file in the repository opts in: only the person does, for a run of their own. A suite, workflow or script that
 // set MAKO_REAL_MODELS would run real models whoever ran it. In code (comments aside) an assignment, an object key or
 // a command line that sets it; in any other file (package.json, a workflow, a config) any mention. Markdown is where
@@ -231,9 +265,10 @@ function optInsIn(file: string, text: string): number {
 const tracked = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n")
   .filter((file) => file && !/\.(?:md|png|jpe?g|gif|ico|icns|webp|woff2?|ttf|otf|pdf|zip|gz|tgz|sqlite|db|wasm|node|mp4|mov|webm|wav|mp3)$/i.test(file) && existsSync(join(root, file)) && statSync(join(root, file)).isFile())
 for (const file of Object.keys(OPT_IN_EXEMPT)) assert.ok(tracked.includes(file), `the opt-in exemption for ${file} names a file in the repository`)
+const optInExempt = new Map(Object.entries(OPT_IN_EXEMPT))
 const optIns = tracked.flatMap((file) => {
   const sets = optInsIn(file, readFileSync(join(root, file), "utf8"))
-  const allowed = file in OPT_IN_EXEMPT ? OPT_IN_EXEMPT[file as keyof typeof OPT_IN_EXEMPT].sets : 0
+  const allowed = optInExempt.get(file)?.sets ?? 0
   return sets > allowed ? [`${file}: sets ${REAL_MODELS_VARIABLE} (${sets}); only the person sets it, for a run of their own`]
     : sets < allowed ? [`${file}: OPT_IN_EXEMPT allows ${allowed} and it sets ${REAL_MODELS_VARIABLE} ${sets} times; lower the count`] : []
 })
@@ -411,7 +446,12 @@ try {
 const launchRefusal = (harness: string) => new RegExp(`refused starting ${harness} \\(.*\\) with no stand-in for its model .*: it sends prompts to .*, which isn't on this computer\\. It runs only with MAKO_REAL_MODELS=1`)
 const EXECUTABLES = { claude: "claude", codex: "codex", grok: "grok", opencode: "opencode", devin: "devin", antigravity: "agy", cursor: "cursor-agent" } satisfies Record<string, string>
 assert.deepEqual(Object.keys(EXECUTABLES).sort(), [...HARNESSES].sort(), "each harness the launch guard reads has an executable here")
-const executableOf = (harness: string) => z.enum(Object.keys(EXECUTABLES) as [keyof typeof EXECUTABLES]).transform((key) => EXECUTABLES[key]).parse(harness)
+const executables = new Map(Object.entries(EXECUTABLES))
+function executableOf(harness: string): string {
+  const executable = executables.get(harness)
+  assert.ok(executable, `an executable for ${harness}`)
+  return executable
+}
 let launches = 0
 if (process.platform !== "win32") {
   const shelf = mkdtempSync(join(tmpdir(), "mako-launch-guard-"))
@@ -463,6 +503,14 @@ if (process.platform !== "win32") {
     await sandboxed("mako-launch-guard", "each", async (sandbox) => {
       const env = (extra: NodeJS.ProcessEnv) => ({ ...sandbox.env, ...extra })
       const local = "http://127.0.0.1:9"
+      const standIn = openCodeStandIn(`${local}/v1`, "launch-guard", "openai")
+      assert.deepEqual([standIn.enabled_providers, standIn.small_model], [["openai"], "openai/gpt-5-mini"], "OpenCode's stand-in enables its provider alone and names its small model there")
+      const openCode = (config: OpenCodeStandIn & { model?: string }, args: string[] = []) => modelEndpoint("opencode", { args, env: env({ OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }) }).standIn
+      assert.equal(openCode(standIn), true, "OpenCode's stand-in reads as one")
+      assert.equal(openCode({ ...standIn, model: "opencode/big-pickle" }), false, "OpenCode with a model on a provider that isn't enabled")
+      assert.equal(openCode({ ...standIn, small_model: "anthropic/claude-haiku-4-5" }), false, "OpenCode with a small model on a provider that isn't enabled")
+      assert.equal(openCode(standIn, ["run", "-m", "opencode/big-pickle", "hi"]), false, "OpenCode run on a model of a provider that isn't enabled")
+      assert.equal(openCode(standIn, ["run", "--model=openai/gpt-5", "hi"]), true, "OpenCode run on the stand-in's provider")
       assert.equal(modelEndpoint("codex", { args: ["-c", 'model_provider="standin"', "-c", `model_providers.standin.base_url="${local}/v1"`], env: env({}) }).standIn, true, "Codex's provider from -c overrides")
       mkdirSync(join(sandbox.home, ".codex"), { recursive: true })
       writeFileSync(join(sandbox.home, ".codex", "config.toml"), `openai_base_url = "${local}/v1"\n`)

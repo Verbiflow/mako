@@ -112,13 +112,25 @@ command-line overrides), and refuses unless that is on this computer: `<script>:
 hi) with no stand-in for its model (pointAt in scripts/scripted-harness-env.ts sets one): it sends prompts to OpenCode
 Zen's hosted free models, which isn't on this computer. …`. `pointAt` points each harness at a scripted model.
 `--version` and `--help` start anyway, and so does a script a test wrote into the temporary folder in a harness's name,
-its own stand-in. A packaged app doesn't take the guard through `NODE_OPTIONS`; it runs on the person's sign-ins only
-through `readPersonSignIns`.
+its own stand-in. An OpenCode stand-in's config comes from `openCodeStandIn` (`scripts/scripted-harness-env.ts`), which
+enables the stand-in's provider alone and names its small model there: with another provider left on, Zen's among
+them, the session's title or a model OpenCode picks goes there instead. The guard refuses a config that enables a
+provider with no base URL on this computer, or names a model on a provider it doesn't enable.
 
-`npm run test:real-model-guard` (in the pull request gate) holds all of this: no script reads a credential, API key or
-keychain item around the chokepoints, every chain and CI list skips its real parts, every script that can start a
-harness loads the launch guard, each harness is refused with nothing pointing it at a stand-in and starts once
-`pointAt` points it at one, and the guard refuses and skips as it says. No CI job runs a real model; one that must would set `MAKO_REAL_MODELS=1` on its own command line.
+A packaged app doesn't take the guard through `NODE_OPTIONS`: Electron ignores it once packaged. Given a `HOME` of its
+own, it takes none of the shell's account variables, the list in `scripts/lib/account-variables.mjs` that a sealed home
+strips too (each harness's keys and tokens, Google's, Vertex's, OpenRouter's, AWS's and any `*_API_KEY` or `*_TOKEN`),
+and it runs on the person's sign-ins only through `readPersonSignIns`. That refuses the person's home however it is
+named: through a link, or in another case on macOS.
+
+`npm run test:real-model-guard` (in the pull request gate) holds all of this. No script reads a credential, API key,
+token or keychain item unless a guard call comes before the read in the same function (or a counted exemption says
+why it sends nothing). Every chain and CI list skips its real parts, including a script that reaches a chokepoint only
+through a helper it imports. Every script that can start a harness loads the launch guard, and every OpenCode stand-in
+config comes from `openCodeStandIn`. Each harness is refused with nothing pointing it at a stand-in and starts once
+`pointAt` points it at one, and the guard refuses and skips as it says. No file in the repository sets
+`MAKO_REAL_MODELS`, not a suite, a workflow or a script: only the person does, on the command line of a run of their
+own. No CI job runs a real model.
 
 ## Testing a host or desk change
 
