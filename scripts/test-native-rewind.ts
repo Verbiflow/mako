@@ -48,11 +48,13 @@ try {
       emit = options.emit
       return session(options.conversationId)
     },
-    prompt: async (bindingId, _text, _attachments, _settings, dispatch) => {
+    prompt: async (bindingId, text, _attachments, _settings, dispatch) => {
       dispatch.report({ kind: "submitted", source: "transport-call" })
       const turn = turns++
       emit?.({ type: "live-session", session: session(bindingId, "running", `run-${turn}`) })
       emit?.({ type: "live-update", id: bindingId, update: { kind: "text", text: answers[turn] ?? "" } })
+      // The store holds the turn as it ends, and no turn before it runs: its copy lands as the turn ends.
+      store = { revision: store.revision + 1, entries: [...store.entries, { type: "user", id: `u${turn}`, text }, { type: "text", id: `a${turn}`, text: answers[turn]! }] }
       emit?.({ type: "live-session", session: session(bindingId) })
     },
     permission: async () => {}, cancel: async () => {}, close: async () => {}, setMode: async () => {},
@@ -62,7 +64,7 @@ try {
     { type: "user", id: `u${index}`, text: prompts[index]! },
     { type: "text", id: `a${index}`, text: answers[index]! },
   ]
-  let store = { revision: 1, entries: [...turn(0), ...turn(1)] }
+  let store: { revision: number; entries: ThreadPage["entries"] } = { revision: 1, entries: [] }
   let reads = 0
   const owner = new LiveConversations({
     appPath: root, root: join(root, "journals"), driver: () => driver, emit: () => {},
@@ -83,13 +85,15 @@ try {
     }
     const covered = () => owner.snapshot(id)?.control?.bindings[0]?.coveredBlocks
     await waitFor(() => covered() === owner.snapshot(id)?.blocks.length, "the finished turns were not checkpointed")
+    // Each turn's record copy lands as it ends.
+    await waitFor(() => owner.snapshot(id)?.baseCoveredBlocks === covered() && owner.snapshot(id)?.base?.entries.length === 4, "the finished turns' record copies did not land")
     const drawn = () => projectLive(owner.snapshot(id)!).messages.map((message) =>
       message.blocks.map((block) => block.type === "text" ? `${message.role}: ${block.text}` : block.type).join(" "))
     assert.deepEqual(drawn(), [`user: ${prompts[0]}`, `assistant: ${answers[0]}`, `user: ${prompts[1]}`, `assistant: ${answers[1]}`])
     const before = owner.snapshot(id)!
     assert.equal(before.requests[1]?.nativeRun?.runId, "run-1", "the second turn knows its native run")
 
-    store = { revision: 2, entries: turn(0) }
+    store = { revision: store.revision + 1, entries: turn(0) }
     const readsBefore = reads
     emit?.({ type: "live-rewound", id: before.control!.activeBindingId!, run: "run-1" })
     await waitFor(() => owner.snapshot(id)?.base?.entries.length === 2, "the rewind did not read the store back")
