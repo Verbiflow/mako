@@ -92,8 +92,9 @@ const MARKER = /\bmk([a-z]+)(\d+)w(\d+)\b/g
 
 /** The item kinds a round produces, in order, each in one turn of the owner's Thread. */
 const KINDS = ["text", "thinking", "command", "large-output", "edit", "plan", "image", "question", "approval", "watcher-send"] as const
+type Kind = (typeof KINDS)[number]
 
-// Each schema is made once here: zod compiles a schema as it's made, so one made in a function is compiled each call.
+// Each schema is made once here: one made in a function is made and compiled again on every call.
 const TextSchema = z.string()
 const CountSchema = z.number()
 const MaybeCountSchema = z.number().optional()
@@ -110,9 +111,9 @@ const StatusSchema = z.object({ status: z.string() }).loose().nullable()
 const AttachmentSchema = z.object({ name: z.string(), source: z.union([z.object({ kind: z.literal("inline"), data: z.string() }).loose(), z.object({ kind: z.literal("file"), path: z.string() }).loose()]) }).loose()
 const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().optional(), name: z.string().optional(), tools: z.array(z.object({ name: z.string().optional() }).loose()).optional(), parameters: z.object({ properties: z.record(z.string(), z.unknown()).optional() }).loose().optional() }).loose()) }).loose()
 const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
+const MaybePermissionSchema = PermissionSchema.nullable()
 const ItemsSchema = z.record(z.string(), z.string())
 const MediaSchema = z.object({ kind: z.string().optional(), sha256: z.string().optional(), size: z.number().optional(), error: z.string().optional() })
-type Kind = (typeof KINDS)[number]
 /** Each kind's marker family: what the owner's desk and the watcher's both draw of it. */
 const FAMILY = {
   text: "text", thinking: "thk", command: "out", "large-output": "big", edit: "edit", plan: "plan", image: "img", question: "quest", approval: "ask", "watcher-send": "sent",
@@ -866,7 +867,7 @@ async function driver(): Promise<void> {
           if (Date.now() > deadline) throw new Error(`the watcher never drew the approval; the owner ${owner.seen.has(`mkask${n}w1`) ? "drew" : "never drew"} it, asking ${JSON.stringify(await owner.ask("approval", { conversation: id }))}, status ${JSON.stringify(await owner.ask("status", { conversation: id }))}`)
         // The command shows in its call as its approval is asked: what's answered is the approval the watcher holds.
         let permission: z.infer<typeof PermissionSchema> | undefined
-        for (const deadline = Date.now() + 30_000; !(permission = PermissionSchema.nullable().parse(await watcher.ask("approval", { conversation: id })) ?? undefined); await sleep(50))
+        for (const deadline = Date.now() + 30_000; !(permission = MaybePermissionSchema.parse(await watcher.ask("approval", { conversation: id })) ?? undefined); await sleep(50))
           if (Date.now() > deadline) throw new Error("the watcher drew the command but never its approval")
         const allow = permission.options.find((option) => option.kind === "allow_once") ?? permission.options[0]!
         answeredAt = now()
