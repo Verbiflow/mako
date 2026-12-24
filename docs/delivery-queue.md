@@ -202,29 +202,29 @@ whose own call stopped waiting (45 seconds) hears how the answer ended from its 
 and the card asks again; or gone with a host that stopped, said, and asked again. The card's Take back shows only
 while the answer waits for its owner (`waiting`), with no try on its way: a try out may still land, so one taken back
 then stays on its way until that try ends, and the same answer given again goes after it rather than joining the one
-taken back. One taken back after a try may have reached the owner ends `unconfirmed`, and the window reads it back and
+taken back. One taken back after a try may have reached the owner ends `perhapsTaken`, and the window reads it back and
 says it may have been taken. An answer held for a Thread the account no longer lists here, one that moved to another
 device or a cloud Thread, and every one when this Mac signs in to another account is let go, and the card says why.
 A take-back the host can't answer (it's away) changes nothing; the window reads what's held again as it's back.
-Before, the card waited for the approval to leave the
-conversation, so a refusal, a host restart or an owner found off left it on "Sending…" with its buttons off until a
+Before, the card waited for the approval to leave the conversation, so a refusal, a host restart or an owner found off left it on "Sending…" with its buttons off until a
 reload. Before that, the answer failed as "check that your last action went through", and the person had to look
 and answer again once the link was back (`test:cloud-conversations`, `scripts/test-live-door.ts`, and the scorecard's
 `--write-while-down`).
 
 ### Messages and steers whose answer was lost
 
-A message or a steer sent from one device to a Thread another runs is held the same way (`HeldWrites`), but only
-when its answer was lost after it may have reached its owner, and it never goes again as itself. One lost before its
-owner took it, known unsent, goes back to its outbox at once, which sends it again in order as it did before. A repeat of one could reach an owner without the first one's receipt and be taken twice:
-a cloud machine made again from the Thread's save, a host started again, or the device the Thread moved to. Before it
-first goes, the sender notes the owner's host process, the `epoch` its live events carry (`LiveConversations.epoch`,
-drawn anew by each start of a host). Once the link is back it sends `mako:live-resend` with that epoch and the first
-call's arguments (`contracts/live-resend.ts`). Only that same process takes it. That process holds every message and
-steer it took, so it answers a repeat by its id as it answered the first, or refuses it before taking it and says why.
-Any other host answers `unproven`, unread. So does one too old to know the call, which fails it. Then the message ends
-as a lost reply, as it did before, and the outbox follows it by its receipt. So a message or steer reaches its harness
-at most once, and a held one goes on its own unless its owner's host changed while it waited.
+A message or a steer sent from one device to a Thread another runs is held the same way (`HeldWrites`), but only when
+its answer was lost after it may have reached its owner, and it never goes again as itself. One lost before its owner
+took it, known unsent, goes back to its outbox at once, which sends it again in order as it did before. A repeat of
+one could reach an owner without the first one's receipt and be taken twice: a cloud machine made again from the
+Thread's save, a host started again, or the device the Thread moved to. Before it first goes, the sender notes the
+owner's host process, the `epoch` its live events carry (`LiveConversations.epoch`, drawn anew by each start of a
+host). Once the link is back it sends `mako:live-resend` with that epoch and the first call's arguments
+(`contracts/live-resend.ts`). Only that same process takes it. That process holds every message and steer it took, so
+it answers a repeat by its id as it answered the first, or refuses it before taking it and says why. Any other host
+answers `unproven`, unread. So does one too old to know the call, which fails it. Then the message ends as a lost
+reply, as it did before, and the outbox follows it by its receipt. So a message or steer reaches its harness at most
+once, and a held one goes on its own unless its owner's host changed while it waited.
 
 The sender only knows the epoch from the owner's live events, which every open Thread follows. A message to a Thread
 whose events it hasn't heard is followed by its receipt, as before. A cloud machine's epoch isn't its data root's name:
@@ -242,7 +242,9 @@ A held message shows in its outbox row as on its way once the link to its device
 send this again", and the host's word on how it ended reaches every window (`held-writes`): taken, or still unknown,
 the row reads its receipt at once; refused before it was taken, the row says it wasn't sent and Send now sends it
 again. Dismissing the row stops the host sending it again; its first try may still have reached the owner. One held
-for a Thread the account no longer lists here is let go. Before, the row said "won't send this again" while the host
+for a Thread the account no longer lists here, one that moved, and every one when this Mac signs in to another account
+is let go; since its first try may have reached its owner, the row then reads its receipt as for one still unknown.
+While it waits, its device is watched as for a held answer. Before, the row said "won't send this again" while the host
 did send it, and a refusal after the window stopped waiting left the row checking for a receipt that never came
 (`test:cloud-conversations`, `scripts/test-durable-outbox.ts`).
 
