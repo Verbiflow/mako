@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, readFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
@@ -28,6 +28,38 @@ export function diskWriteReader(folder: string): ((pids: readonly number[]) => M
       return []
     }
   }))
+}
+
+/** One process a library started, by its arguments, and what it wrote: as the system counts it, and to the disk. */
+export type ChildWrites = { args: string[]; bytes: number; disk: number }
+
+/**
+ * Runs `program` through a recorder that counts each of its processes' writes, for a bench to give as the program a
+ * library starts (`new Git({ resolveExecutable })`): a process's own count never takes in its children's. `take` answers
+ * those finished since it was last asked. Undefined where the system doesn't say (all but macOS). `folder` holds the
+ * recorder and its log.
+ */
+export function childWriteRecorder(folder: string, program: string): { executable: string; take(): ChildWrites[] } | undefined {
+  if (process.platform !== "darwin") return undefined
+  mkdirSync(folder, { recursive: true })
+  const executable = resolve(folder, "written-by"), log = resolve(folder, "written-by.log")
+  execFileSync("cc", ["-O2", "-o", executable, resolve(dirname(fileURLToPath(import.meta.url)), "../written-by.c")])
+  writeFileSync(log, "")
+  process.env.WRITTEN_BY_REAL = program
+  process.env.WRITTEN_BY_LOG = log
+  let read = 0
+  return {
+    executable,
+    take() {
+      const text = readFileSync(log, "utf8")
+      const lines = text.slice(read).split("\n").filter(Boolean)
+      read = text.length
+      return lines.map((line) => {
+        const [bytes = "0", disk = "0", ...args] = line.split("\t")
+        return { args, bytes: Number(bytes), disk: Number(disk) }
+      })
+    },
+  }
 }
 
 /** What the processes read `before` have written by `after`, and those started since in all. */

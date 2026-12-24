@@ -67,7 +67,59 @@ export type CheckpointTrees = { index: string; work: string }
  * A capture made earlier of the same checkout, with its trees: one that finds the same HEAD, branch and trees answers
  * with it (`reused`), the whole cost then being Git reading the index and the files' stat once.
  */
-export type CapturedBefore = { checkpoint: MoveCheckpoint; trees: CheckpointTrees; verifyOnly?: boolean }
+export type CapturedBefore = { checkpoint: MoveCheckpoint; trees: CheckpointTrees; verifyOnly?: boolean; kept?: KeptIndex }
+
+/**
+ * A capture's files index, kept beside its bundle (`CaptureScreen.keep`) so a later capture of the same checkout can
+ * start from it rather than from the live index. Git then writes nothing when nothing changed: `add` leaves an index it
+ * doesn't change alone, and an index whose bytes are the same names the same tree, so neither is written again.
+ *
+ * The two starts agree only where staging didn't move a path in or out of the index, so these are kept too: `added`,
+ * the paths staging added that no ignore rule hid, and `deleted`, the tracked paths it took out because they were gone.
+ * A later start from here holds while each added path is still not ignored and each deleted one is still gone.
+ */
+export type KeptIndex = {
+  /** The kept files index, in the caller's folder. */
+  file: string
+  /** sha256 of the kept file, and of the live index's bytes as this capture copied them. */
+  digest: string
+  live: string
+  /** The ignored paths carried, as asked (`ignored`). */
+  forced: string
+  added: readonly string[]
+  deleted: readonly string[]
+}
+
+/** Past this many paths staging moved, a later capture starts from the live index again. */
+const KEPT_PATHS = 20_000
+
+async function gone(path: string): Promise<boolean> {
+  return lstat(path).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT")
+}
+
+/** Whether starting from `kept` still stages what starting from the live index would (`KeptIndex`). */
+async function keptHolds(git: Git, checkout: string, kept: KeptIndex, live: string, ignored: readonly string[]): Promise<boolean> {
+  if (live !== kept.live || ignored.join("\0") !== kept.forced) return false
+  for (const path of kept.deleted) if (!await gone(join(checkout, path))) return false
+  if (!kept.added.length) return true
+  // Ignore rules alone, as `add --all` weighs an untracked path; this reads no index.
+  const hidden = await git.run({ cwd: checkout, args: ["-c", "core.fsmonitor=false", "check-ignore", "--no-index", "-z", "--stdin"], input: `${kept.added.join("\0")}\0`, timeoutMs: TIMEOUT_MS, codes: [0, 1], read: true, maxBytes: 1024 })
+  return hidden.code === 1 && !hidden.truncated && hidden.stdout.length === 0
+}
+
+/** What staging moved in and out of the index between its two trees, for `KeptIndex`; undefined past `KEPT_PATHS`. */
+async function stagingMoved(git: Git, checkout: string, env: Record<string, string>, trees: CheckpointTrees, ignored: readonly string[]): Promise<Pick<KeptIndex, "added" | "deleted"> | undefined> {
+  const forced = ignored.map((each) => each.replace(/^:\(literal\)/, ""))
+  const covered = (path: string) => forced.some((each) => path === each || path.startsWith(each + "/"))
+  const fields = (await run(git, { cwd: checkout, args: ["diff-tree", "-r", "-z", "--no-renames", "--name-status", trees.index, trees.work], env })).split("\0")
+  const added: string[] = [], deleted: string[] = []
+  for (let at = 0; at + 1 < fields.length; at += 2) {
+    const [status, path] = [fields[at], fields[at + 1]!]
+    if (status === "A" && !covered(path)) added.push(path)
+    else if (status === "D") deleted.push(path)
+  }
+  return added.length + deleted.length > KEPT_PATHS ? undefined : { added, deleted }
+}
 
 /** Where capture writes: a private bare repository that reads the checkout's objects through an alternate. */
 export interface PrivateStore {
@@ -150,6 +202,9 @@ export type CaptureScreen = {
   base?: string | null
   skip?: readonly string[]
   screen?: (blobs: readonly ScreenedBlob[], read: (blobs: readonly string[], maxBytes: number) => AsyncIterable<[string, Buffer]>) => Promise<readonly string[]>
+  /** Keep the files index beside the bundle (`kept`) for a later capture's `previous`. Only a capture that leaves
+   * nothing out and weighs no other checkpoint keeps one. */
+  keep?: boolean
 }
 
 /** Size first, then at most one file limit of payload at a time. Never treat an incomplete read
@@ -212,7 +267,7 @@ async function portableTree(git: Git, cwd: string, tree: string, env?: Record<st
  * `previous`: an earlier capture of it, which stands when nothing changed since (`reused`, with no bundle written).
  * `ignored`: ignored paths of the checkout carried in its files all the same.
  */
-export async function captureMoveCheckpoint(git: Git, checkout: string, folder: string, maxBytes = MOVE_CHECKPOINT_MAX_BYTES, like?: MoveCheckpoint, previous?: CapturedBefore, ignored: readonly string[] = [], leave: readonly string[] = [], screening: CaptureScreen = {}): Promise<{ checkpoint: MoveCheckpoint; file: string; trees: CheckpointTrees; reused?: true; screened: readonly string[] }> {
+export async function captureMoveCheckpoint(git: Git, checkout: string, folder: string, maxBytes = MOVE_CHECKPOINT_MAX_BYTES, like?: MoveCheckpoint, previous?: CapturedBefore, ignored: readonly string[] = [], leave: readonly string[] = [], screening: CaptureScreen = {}): Promise<{ checkpoint: MoveCheckpoint; file: string; trees: CheckpointTrees; reused?: true; screened: readonly string[]; kept?: KeptIndex }> {
   const head = await run(git, { cwd: checkout, args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], codes: [0, 1] })
   if (!head) throw new MoveCheckpointError("no-commits", "This checkout has no commits yet, so there's nothing to start a clone from.")
   const branch = await run(git, { cwd: checkout, args: ["symbolic-ref", "--short", "--quiet", "HEAD"], codes: [0, 1] })
@@ -222,26 +277,51 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
     // Take the live index once. Copy it before write-tree refreshes its timestamp so Git still
     // detects same-size edits made in the second the original was written.
     const index = join(scratch, "index"), work = join(scratch, "work")
-    if (await present(store.index)) await copyGitIndex(store.index, index)
-    else await run(git, { cwd: checkout, args: ["read-tree", head], env: { ...store.env, GIT_INDEX_FILE: index } })
-    await copyGitIndex(index, work)
-    const tree = async (indexFile: string, stage: boolean): Promise<string> => {
+    const hasLive = await present(store.index)
+    const plain = !like && !leave.length && !screening.skip && !screening.screen
+    const stage = async (indexFile: string) => {
       const at = { ...store.env, GIT_INDEX_FILE: indexFile }
-      if (stage) {
-        await run(git, { cwd: checkout, args: ["add", "--all", "--", ".", ...screening.skip ?? []], env: at })
-        if (like) await addIgnoredOf(git, checkout, like, at)
-        // Ignored files only this checkout holds, carried too where the caller names them (a cold Thread's worktree
-        // going to the account): what isn't made again goes with it, whatever Git ignores.
-        if (ignored.length) await run(git, { cwd: checkout, args: ["add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${ignored.join("\0")}\0`, env: at })
-      }
-      // Both trees go in the bundle. What stays local must be absent from both, even when staged.
-      if (leave.length) await run(git, { cwd: checkout, args: ["reset", "--quiet", head, "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${leave.join("\0")}\0`, env: { ...at, GIT_LITERAL_PATHSPECS: "1" } })
-      if (screening.skip?.length) await run(git, { cwd: checkout, args: ["reset", "--quiet", head, "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${screening.skip.map((each) => each.replace(":(exclude,", ":(")).join("\0")}\0`, env: at })
-      const written = await git.run({ cwd: checkout, args: ["-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "write-tree"], env: at, timeoutMs: TIMEOUT_MS, codes: [0, 128] })
-      if (written.code !== 0) throw new MoveCheckpointError("conflicts", "This checkout has conflicts to resolve first: Git can't record an index with unmerged files.")
-      return written.stdout.toString("utf8").trim()
+      await run(git, { cwd: checkout, args: ["add", "--all", "--", ".", ...screening.skip ?? []], env: at })
+      if (like) await addIgnoredOf(git, checkout, like, at)
+      // Ignored files only this checkout holds, carried too where the caller names them (a cold Thread's worktree
+      // going to the account): what isn't made again goes with it, whatever Git ignores.
+      if (ignored.length) await run(git, { cwd: checkout, args: ["add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${ignored.join("\0")}\0`, env: at })
     }
-    const trees = { index: await tree(index, false), work: await tree(work, true) }
+    // The last capture's files index, where it still stages as the live index would (`KeptIndex`), answers only
+    // that nothing changed: staging leaves it byte for byte, so it names the same trees. The live index is then only
+    // read, and Git writes no index. Anything else is answered from the live index, as without one.
+    let trees: CheckpointTrees | undefined
+    const seen = hasLive && plain && previous?.kept ? await fileSha256(store.index) : undefined
+    if (previous?.kept && seen && await keptHolds(git, checkout, previous.kept, seen, ignored)) {
+      await copyGitIndex(previous.kept.file, work)
+      await stage(work)
+      if (await fileSha256(work) === previous.kept.digest) trees = { ...previous.trees }
+      else await rm(work)
+    }
+    let kept: KeptIndex | undefined
+    if (!trees) {
+      if (hasLive) await copyGitIndex(store.index, index)
+      else await run(git, { cwd: checkout, args: ["read-tree", head], env: { ...store.env, GIT_INDEX_FILE: index } })
+      const live = plain && hasLive && screening.keep ? await fileSha256(index) : undefined
+      await copyGitIndex(index, work)
+      const tree = async (indexFile: string, staged: boolean): Promise<string> => {
+        const at = { ...store.env, GIT_INDEX_FILE: indexFile }
+        if (staged) await stage(indexFile)
+        // Both trees go in the bundle. What stays local must be absent from both, even when staged.
+        if (leave.length) await run(git, { cwd: checkout, args: ["reset", "--quiet", head, "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${leave.join("\0")}\0`, env: { ...at, GIT_LITERAL_PATHSPECS: "1" } })
+        if (screening.skip?.length) await run(git, { cwd: checkout, args: ["reset", "--quiet", head, "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${screening.skip.map((each) => each.replace(":(exclude,", ":(")).join("\0")}\0`, env: at })
+        const written = await git.run({ cwd: checkout, args: ["-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "write-tree"], env: at, timeoutMs: TIMEOUT_MS, codes: [0, 128] })
+        if (written.code !== 0) throw new MoveCheckpointError("conflicts", "This checkout has conflicts to resolve first: Git can't record an index with unmerged files.")
+        return written.stdout.toString("utf8").trim()
+      }
+      trees = { index: await tree(index, false), work: await tree(work, true) }
+      const moved = live ? await stagingMoved(git, checkout, store.env, trees, ignored) : undefined
+      if (live && moved) {
+        const file = join(folder, "files.index")
+        await rename(work, file)
+        kept = { file, digest: await fileSha256(file), live, forced: ignored.join("\0"), ...moved }
+      }
+    }
     // A staged file can differ from both HEAD and the worktree. Screen both immutable versions.
     let screened: readonly string[] = []
     if (screening.screen) {
@@ -263,13 +343,13 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
     }
     // Nothing changed since `previous`: its checkpoint stands, and no commits, refs or bundle are made again (no `file`).
     if (previous && previous.checkpoint.head === head && (previous.checkpoint.branch ?? "") === branch && previous.trees.index === trees.index && previous.trees.work === trees.work)
-      return { checkpoint: previous.checkpoint, file: "", trees, reused: true, screened }
+      return { checkpoint: previous.checkpoint, file: "", trees, reused: true, screened, ...kept && { kept } }
     // A returning device needs a comparison only. Never bundle local changes just to refuse a replacement.
     if (previous?.verifyOnly) throw new MoveCheckpointError("mismatch", "The worktree changed while the Thread was away.")
     if (screening.base !== undefined) for (const tree of new Set([trees.index, trees.work])) await portableTree(git, checkout, tree, store.env)
     const indexCommit = await commitIn(git, store, trees.index, head, "index")
     const workCommit = await commitIn(git, store, trees.work, head, "work")
-    return { ...await writeCheckpoint(git, checkout, store, folder, { head, index: indexCommit, work: workCommit, ...branch && { branch } }, maxBytes, false, screening.base), trees, screened }
+    return { ...await writeCheckpoint(git, checkout, store, folder, { head, index: indexCommit, work: workCommit, ...branch && { branch } }, maxBytes, false, screening.base), trees, screened, ...kept && { kept } }
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }

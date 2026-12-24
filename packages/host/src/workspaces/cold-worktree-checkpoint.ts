@@ -7,7 +7,7 @@ import type { Git } from "@mako/git"
 import { MOVE_CHECKPOINT_MAX_BYTES, type MoveCheckpoint } from "@mako/protocol/moves"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, type ThreadWorktree } from "../contracts/thread-worktrees.js"
 import { copyBytes } from "./cloud-carry-read.js"
-import { captureMoveCheckpoint, MoveCheckpointError, verifyReturningWorktree, type CheckpointTrees } from "./move-checkpoint.js"
+import { captureMoveCheckpoint, MoveCheckpointError, verifyReturningWorktree, type CheckpointTrees, type KeptIndex } from "./move-checkpoint.js"
 import { rebuildable, type Rebuildable } from "./worktree-rebuildable.js"
 
 type Repository = Pick<ThreadWorktree, "path" | "repoRoot">
@@ -28,7 +28,7 @@ export interface ColdCapture {
 
 // Keep machine-specific proof off the wire and out of the durable checkpoint.
 // The same object travels to the last verification after Git moves the folder.
-const proofs = new WeakMap<MoveCheckpoint, { trees: CheckpointTrees; identity: string; ignored: string }>()
+const proofs = new WeakMap<MoveCheckpoint, { trees: CheckpointTrees; identity: string; ignored: string; kept?: KeptIndex }>()
 const changed = () => new Error("The repository changed or couldn't be checked. Its checkout stays local.")
 
 async function identity(git: Git, { path, repoRoot }: Repository): Promise<string> {
@@ -107,10 +107,11 @@ export async function captureColdRepository(git: Git, worktree: Repository, fold
   try {
     const before = await identity(git, worktree)
     const { own, leftOut } = await ignoredFiles(git, worktree, outputs)
-    const { checkpoint, file, trees } = await captureMoveCheckpoint(git, worktree.path, folder, MOVE_CHECKPOINT_MAX_BYTES, undefined, undefined, own)
+    // Each verification starts from this capture's files index, so one that finds nothing changed writes no index.
+    const { checkpoint, file, trees, kept } = await captureMoveCheckpoint(git, worktree.path, folder, MOVE_CHECKPOINT_MAX_BYTES, undefined, undefined, own, [], { keep: true })
     if (await identity(git, worktree) !== before) throw changed()
     Object.freeze(checkpoint)
-    proofs.set(checkpoint, { trees, identity: before, ignored: own.join("\0") })
+    proofs.set(checkpoint, { trees, identity: before, ignored: own.join("\0"), ...kept && { kept } })
     return { checkpoint, file, leftOut: { entries: leftOut.slice(0, LEFT_OUT_LISTED), count: leftOut.length }, verify: () => verifyColdRepository(git, worktree, folder, outputs, checkpoint) }
   } catch (error) {
     if (error instanceof MoveCheckpointError) throw error
@@ -124,7 +125,7 @@ export async function verifyColdRepository(git: Git, worktree: Repository, folde
     if (!proof || await identity(git, worktree) !== proof.identity) throw changed()
     const { own } = await ignoredFiles(git, worktree, outputs)
     if (own.join("\0") !== proof.ignored) throw changed()
-    const previous = { checkpoint, trees: proof.trees, verifyOnly: true }
+    const previous = { checkpoint, trees: proof.trees, verifyOnly: true, ...proof.kept && { kept: proof.kept } }
     const result = await captureMoveCheckpoint(git, worktree.path, folder, MOVE_CHECKPOINT_MAX_BYTES, undefined, previous, own)
     if (!result.reused || await identity(git, worktree) !== proof.identity) throw changed()
   } catch {

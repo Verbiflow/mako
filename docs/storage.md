@@ -248,6 +248,17 @@ new files and private ignored files. It checks Git settings, repository identity
 or incomplete comparison keeps the checkout. Verification uses temporary Git objects and the original capture’s in-memory
 proof. It doesn’t send a second bundle. A lost reply doesn’t count as confirmation.
 
+Each repository is verified twice, after upload and again once Git has moved it aside, and each look stages the whole
+checkout on a private copy of its index, which Git writes whole every time it changes it. The capture keeps its own
+staged index beside the bundle (`KeptIndex` in `workspaces/move-checkpoint.ts`), and a verification starts from it
+while the live index is byte for byte the one captured, every path staging added is still not ignored, and every
+tracked file it found deleted is still gone. Git's `add` then leaves an index it doesn't change alone, so a checkout
+that hasn't changed writes no index and its bytes name the captured trees without `write-tree`. Anything else, an
+index Git only refreshed included, is verified from the live index as before. `npm run bench:worktree-retire` counts
+what each of Git's processes writes; on an 8,000-file repository staging went from 15.7 times the index to 5.2 (to
+disk, 8.4 MB to 2.9 MB), and `--budget` fails past 6. Git's removal writes too: the file system's bookkeeping for
+each file it deletes, about 560 bytes a file on APFS, which no retirement can skip.
+
 On the cloud plan the checkpoint is also sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The held size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message, or Bring back in Settings › Storage › Saved worktrees, makes the checkout again from its branch, lays the checkpoint back and links installs from the main checkout as a new worktree's are. If no copy can be read, nothing is made and the record waits.
 
 Restoring a fixture worktree with staged, unstaged, untracked and ignored work, and its `node_modules` linked again, took 0.5–1.2 s on this Mac (`scripts/test-worktree-retire-local.ts`, which fails past 5 s). `scripts/worktree-retire-dry-run.ts` shows what a pass would retire, keep and free, and which scratch and Thread data would go, without changing anything.
