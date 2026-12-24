@@ -3,9 +3,6 @@ import { existsSync } from "node:fs"
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import { join } from "node:path"
-import { execFile } from "node:child_process"
-import { fileURLToPath } from "node:url"
-import { promisify } from "node:util"
 import { syncBuiltinESMExports } from "node:module"
 import { mock } from "node:test"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
@@ -15,7 +12,6 @@ import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { claudeAccountCapability } from "@mako/host/harnesses/claude/accounts"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 
-const execFileAsync = promisify(execFile)
 const sandbox = await mkdtemp(join(os.tmpdir(), "mako-account-routing-"))
 const accounts = new AccountRoot(join(sandbox, ".mako"))
 const accountDir = (provider: string, name: string) => accounts.dir(provider, name)
@@ -209,21 +205,5 @@ try {
   await rm(sandbox, { recursive: true, force: true })
 }
 
-// A host whose profile is a temporary folder (USERPROFILE on Windows, HOME elsewhere, as Node's homedir() reads them)
-// launches the default Codex account in that folder's `.codex`, named, so Codex can't take the system's profile
-// folder instead: on Windows it would, whatever USERPROFILE says, and a sealed test would run on the person's login.
-const profile = await mkdtemp(join(os.tmpdir(), "mako-codex-profile-"))
-try {
-  const fixture = fileURLToPath(new URL("./fixtures/codex-default-home.ts", import.meta.url))
-  const { stdout } = await execFileAsync(process.execPath, ["--import", "tsx", fixture, join(profile, ".mako")], {
-    cwd: join(import.meta.dirname, ".."),
-    env: { ...process.env, HOME: profile, USERPROFILE: profile },
-  })
-  assert.equal(JSON.parse(stdout), join(profile, ".codex"), "the default account's CODEX_HOME is inside the host's own profile")
-  assert.ok(existsSync(join(profile, ".codex")), "and exists, as Codex requires of a CODEX_HOME it's given")
-  console.log("The default Codex account launches with CODEX_HOME named inside the host's profile folder")
-} finally {
-  await rm(profile, { recursive: true, force: true })
-}
-
+await import("./test-codex-default-home.ts")
 await import("./test-windows-codex-stores.js")
