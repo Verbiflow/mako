@@ -36,6 +36,55 @@ cloudAccountStore.subscribe(() => {
 })
 hostConnectionStore.subscribe(() => owners.clear())
 
+const readsAgain = new Map<string, number>()
+const readAgainListeners = new Set<() => void>()
+
+/**
+ * The host can read these conversations again: their owner is back, or the account's list was read again after a read
+ * was refused because it wasn't yet (`live-listed` with `ownerBack`). A preview or an earlier page refused meanwhile
+ * asks once more each time this is said; what already loaded keeps what it holds.
+ */
+export function readAgain(ids: readonly string[]): void {
+  if (!ids.length) return
+  for (const id of ids) {
+    const count = (readsAgain.get(id) ?? 0) + 1
+    readsAgain.delete(id)
+    readsAgain.set(id, count)
+  }
+  while (readsAgain.size > 2_000) readsAgain.delete(readsAgain.keys().next().value!)
+  for (const listener of readAgainListeners) listener()
+}
+
+/** How many times conversation `liveId` was said to be readable again (`readAgain`). */
+export function readAgainCount(liveId?: string): number {
+  return liveId ? readsAgain.get(liveId) ?? 0 : 0
+}
+
+/** Calls `then` once conversation `liveId` is said readable again after the `since`-th time (`readAgainCount`). */
+export function whenReadAgain(liveId: string | undefined, since: number, then: () => void): () => void {
+  const listener = () => {
+    if (readAgainCount(liveId) === since) return
+    readAgainListeners.delete(listener)
+    then()
+  }
+  readAgainListeners.add(listener)
+  return () => {
+    readAgainListeners.delete(listener)
+  }
+}
+
+/** `readAgainCount`, for a component to ask again what it was refused when it changes. */
+export function useReadAgain(liveId?: string): number {
+  const subscribe = useCallback((listener: () => void) => {
+    readAgainListeners.add(listener)
+    return () => {
+      readAgainListeners.delete(listener)
+    }
+  }, [])
+  const read = () => readAgainCount(liveId)
+  return useSyncExternalStore(subscribe, read, read)
+}
+
 /** Even a return from a saved copy to the same host epoch needs fresh answers, including for already mounted rows. */
 export function transcriptOwner(liveId?: string): TranscriptOwner {
   const live = liveId ? acpConversations.get(liveId) : undefined

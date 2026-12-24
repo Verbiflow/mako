@@ -647,6 +647,11 @@ export class CloudConversations {
   #listing: Promise<void> | undefined
   /** Reads waiting out a repair (`#afterRepair`), each for the first pass of `#readList` begun at or after its generation. */
   readonly #passWaiters = new Set<{ generation: number; ended: () => void }>()
+  /**
+   * Conversations a read of was refused because the listing couldn't be repaired yet (`UNREPAIRED`): once a repair
+   * completes, their windows are told to read again (`#resumeReaders`), once, and the set is emptied.
+   */
+  readonly #unrepaired = new Set<string>()
   #repairThrough = 0
   #completeListing = false
   #recent?: RecentProjects
@@ -1728,10 +1733,19 @@ export class CloudConversations {
     return !!since && (since !== peer.answeredQuiet?.since || this.#list.quietWhy(device) === "sign-out")
   }
 
-  /** Resume only windows that took a local page during an interrupted read. No probes or follows per listing. */
+  /**
+   * Resume only windows that took a local page during an interrupted read, and, once the listing is repaired, those
+   * refused a read because it wasn't yet: once each, so a link that keeps dropping never has them read in a loop. No
+   * probes or follows per listing.
+   */
   #resumeReaders(device?: string): void {
     const summaries: LiveSummary[] = []
-    for (const id of this.#reading?.interrupted(device) ?? []) {
+    const ids = new Set(this.#reading?.interrupted(device))
+    if (!device && !this.#reading?.repairing) {
+      for (const id of this.#unrepaired) ids.add(id)
+      this.#unrepaired.clear()
+    }
+    for (const id of ids) {
       const entry = this.#entries.get(id)
       if (entry?.summary && !entry.readerClosed) summaries.push(this.#overview(entry.summary))
     }
@@ -1948,7 +1962,10 @@ export class CloudConversations {
       await new Promise<void>(ended => this.#passWaiters.add({ generation, ended }))
     }
     if (!held) return
-    if (reading.repairing) throw new Error(UNREPAIRED)
+    if (reading.repairing) {
+      this.#unrepaired.add(id)
+      throw new Error(UNREPAIRED)
+    }
     if (!reading.current(id)) throw new Error("This Session has changed. Open it again from its Thread.")
   }
 

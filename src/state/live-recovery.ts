@@ -28,6 +28,7 @@ import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mak
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
 import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
+import { readAgain } from "@/state/transcript-owner"
 import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
 type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean }
@@ -1167,6 +1168,7 @@ export function unlistLive(ids: readonly string[]): void {
  */
 export function listLive(summaries: LiveListing[], ownerBack = false): void {
   const refresh = admitLiveSummaries(summaries, ownerBack ? "reconnect" : "listing")
+  if (ownerBack) readAgain(summaries.map(summary => summary.session.id))
   const { activeKey, conversations } = acpStore.get()
   const active = activeKey && conversations[activeKey]
   if (active && active.kind === "live" && !active.readRefusal && active.hydrated && active.key === refresh) rereadLive(active.key, "listed-again")

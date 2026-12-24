@@ -63,8 +63,8 @@ import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
 import { withheldFile } from "@mako/host/contracts/git-workspace-search"
 import { viewer, viewerStore } from "../src/state/viewer"
-import { readTranscriptFile, forgetTranscriptFiles } from "../src/state/transcript-media"
-import { transcriptOwner } from "../src/state/transcript-owner"
+import { readTranscriptFile, readTranscriptMedia, forgetTranscriptFiles } from "../src/state/transcript-media"
+import { readAgainCount, transcriptOwner } from "../src/state/transcript-owner"
 import { acpStore } from "../src/state/acp-state"
 import { continueNoticeChoice } from "../src/state/cloud-continues"
 import { overviewChildren } from "../src/state/apex-overview"
@@ -1103,6 +1103,60 @@ test("a tool image asked for during a repair is judged by the list read it waite
   await t.waitFor(() => assert.ok(settled), { timeout: 5_000 })
   await assert.rejects(answer, /couldn't read the account's Threads again/)
   pass(1).release.resolve()
+})
+
+test("an image and a page refused while a flapping link kept the listing unrepaired load by themselves once a repair completes", async t => {
+  const { d, path, expected } = await heldImage(t)
+  const id = d.row.conversation
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
+    forgetTranscriptFiles()
+    unlistLive([id, d.sibling.conversation])
+  })
+  listLive(d.router.summaries())
+  acpStore.set({ activeKey: id })
+  const passes = [0, 1].map(() => ({ began: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }))
+  const pass = (n: number) => passes[n]!
+  let reads = 0
+  d.state.beforeList = async () => {
+    const held = passes[reads++]
+    if (!held) return
+    held.began.resolve()
+    await held.release.promise
+  }
+  let waiting = 0
+  t.after(followHostLog(line => {
+    if (line.fields?.stage === "repair" && line.fields.outcome === "waiting") waiting++
+  }))
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await pass(0).began.promise
+  // The desk's preview and its newest page, both asked while the listing is repaired.
+  const askedAt = readAgainCount(id)
+  const image = readTranscriptMedia({ path, liveId: id, settled: true })
+  const page = hydrateLive(id)
+  await t.waitFor(() => assert.ok(waiting >= 2))
+  d.notice("linked")
+  pass(0).release.resolve()
+  await pass(1).began.promise
+  await assert.rejects(image, /couldn't read the account's Threads again/)
+  await page
+  assert.equal(acpStore.get().conversations[id]?.hydrated, false)
+  // The repair the link began completes. The window is told once, as the session tells it, and nothing else asks.
+  const cursor = d.events.length
+  pass(1).release.resolve()
+  await t.waitFor(() => assert.ok(returnedReaders(d.events.slice(cursor)).includes(id)))
+  for (const event of d.events.slice(cursor)) if (event.type === "live-listed") {
+    const listing = decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload)
+    listLive(listing.summaries, listing.ownerBack)
+  }
+  await t.waitFor(() => assert.ok(acpStore.get().conversations[id]?.hydrated))
+  // What the preview does when the count moves past the one its failed read began at.
+  assert.notEqual(readAgainCount(id), askedAt)
+  assert.equal((await readTranscriptMedia({ path, liveId: id, settled: true }, { fresh: true })).previewUrl, expected)
+  assert.equal(returnedReaders(d.events.slice(cursor)).filter(each => each === id).length, 1)
 })
 
 test("a desktop sees journal images inside a refreshed native history and its offline pages", async t => {
