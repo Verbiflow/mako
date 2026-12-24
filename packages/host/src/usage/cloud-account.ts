@@ -148,6 +148,7 @@ import { accountEventClock, type AccountEventClock, type AccountEventCursors, ty
 import { RequestTraces } from "./request-trace.js"
 import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { CloudAccountError, type CloudFailure } from "./cloud-failure.js"
 import { DIRECT_LIVE_FORM, directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { Agent as HttpsAgent } from "node:https"
 import type WebSocketClient from "ws"
@@ -503,12 +504,8 @@ const TakenKeySchema = z.lazy(() => z.object({
 /** The account's switch to move a quiet device's Threads to the cloud by itself (`/v1/handoff/auto-continue`). */
 const AutoContinueSchema = z.lazy(() => z.object({ on: z.boolean() }))
 
-class CloudAccountError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = "CloudAccountError"
-  }
-}
+/** A 4xx is the request's refusal, a 5xx the cloud's own failure. */
+const answered = (status: number): CloudFailure => status >= 500 ? "failed" : "refused"
 
 class Removed extends Error {}
 
@@ -851,7 +848,7 @@ export class CloudAccounts {
    * follows the stream after it, and misses nothing between.
    */
   async sessionListings(): Promise<SessionListings> {
-    return SessionListingsSchema.parse(await (await this.#call("sessions.list", "GET", "/v1/sessions")).json())
+    return this.#answer("sessions.list", await this.#call("sessions.list", "GET", "/v1/sessions"), SessionListingsSchema)
   }
 
   async retainedHistory(request: RetainedRequest) {
@@ -2894,7 +2891,7 @@ export class CloudAccounts {
       await this.#removed(reused ? REUSED : REMOVED)
       throw new Removed()
     }
-    if (!response.ok) throw new CloudAccountError(await problemOf(response, "The Mako cloud didn't answer."))
+    if (!response.ok) throw new CloudAccountError(await problemOf(response, "The Mako cloud didn't answer."), answered(response.status))
     const refreshed = RefreshSchema.parse(await response.json())
     let next: Stored = { ...stored, account: refreshed.account, device: refreshed.device }
     if (this.#stored !== stored || !this.#enrollment || !hasEventScope(next, this.#enrollment)) throw new Removed()
@@ -2977,9 +2974,29 @@ export class CloudAccounts {
         const problem = GatewayProblemSchema.safeParse(document).data
         if (problem && isRecoveryProblem(problem)) throw new CloudRecoveryError(problem.outcome === "unknown", problem.conversationId)
       }
-      throw new CloudAccountError(problemWords(ProblemSchema.safeParse(document).data, "The Mako cloud refused that."))
+      throw new CloudAccountError(problemWords(ProblemSchema.safeParse(document).data, "The Mako cloud refused that."), answered(response.status))
     }
     return response
+  }
+
+  /**
+   * A call's answer, read by its schema. One this build can't read fails the call, said as its request's failure:
+   * the request line alone would say it went well.
+   */
+  async #answer<T>(route: CloudRoute, response: CloudResponse, schema: z.ZodType<T>): Promise<T> {
+    const text = await response.text()
+    let document: unknown
+    try {
+      document = JSON.parse(text)
+    } catch {
+      document = undefined
+    }
+    const read = schema.safeParse(document)
+    if (read.success) return read.data
+    const at = read.error.issues[0]?.path.join(".") ?? ""
+    const said = this.#requestLines.say([route, "unreadable", response.status].join("/"))
+    if (said) this.#options.log?.("cloud request", { route, stage: "answer", outcome: "failed", reason: "unreadable", status: response.status, at, repeats: said.repeats })
+    throw new CloudAccountError(localWords("This version of Mako can't read the Mako cloud's answer."), "unreadable")
   }
 
   /**
@@ -3035,7 +3052,7 @@ export class CloudAccounts {
         // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.
         report("unreachable", undefined, { reached: trace.describe() })
         if (admitting) throw new CloudRecoveryError(true)
-        if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`)
+        if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`, "unreachable")
         throw error
       } finally {
         void fresh?.close().catch(() => undefined)

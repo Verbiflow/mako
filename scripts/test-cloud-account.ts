@@ -69,6 +69,7 @@ import { GrantedSecrets } from "@mako/host/base/secret-grants"
 import { memorySecrets, secretGrantId } from "@mako/host/base/secrets"
 import { CloudAccounts, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
 import { declareCloudAccountMethods } from "@mako/host/usage/cloud-account-methods"
+import { cloudFailure } from "@mako/host/usage/cloud-failure"
 import { RequestTraces } from "@mako/host/usage/request-trace"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
@@ -158,6 +159,10 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   let deviceLink: boolean | null | undefined
   let authorshipAnswers: number | undefined
   let authorshipUnreadable = false
+  /** What the account's list is answered with instead of an empty list: a server error, a refusal, a body this build can't read. */
+  let listAnswer: { status: number; body: string } | undefined
+  /** The body of each ask for the heads of a Mac's history, as the cloud read it. */
+  const askedHeads: unknown[] = []
   const account = { id: "u1", name: "Ada Lovelace", email: "ada@example.com", image: null, entitlements: ["cloud"] }
   /** The gateway a runtime's link reaches: the protocol's fake, which answers renewals with the same check. */
   const gateway = createFakeGateway({ renew: (value) => (verify(value) ? Math.floor(Date.now() / 1000) + options.tokenSeconds : undefined) })
@@ -298,7 +303,12 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     if (withdrawal && request.method === "DELETE" && url.pathname === `/v1/accounts/${account.id}/sign-ins/claude/accounts/work`)
       return send(await withdrawal(), "")
     if (request.method === "GET" && url.pathname === `/v1/accounts/${account.id}/sign-ins`) return send(200, JSON.stringify({ signIns: [], kept: [] }))
-    if (url.pathname === "/v1/sessions" && request.method === "GET") return send(200, JSON.stringify({ sessions: [], seq: 0 }))
+    if (url.pathname === "/v1/sessions" && request.method === "GET") return listAnswer ? send(listAnswer.status, listAnswer.body) : send(200, JSON.stringify({ sessions: [], seq: 0 }))
+    // A cloud without the history: the ask is read, as the cloud's strict reader does, and answered 404.
+    if (url.pathname === "/v1/sessions/history/heads" && request.method === "POST") {
+      askedHeads.push(await json(request))
+      return send(404, "")
+    }
     if (url.pathname === `/v1/accounts/${account.id}/github-account`) {
       if (deviceLink !== undefined) return send(200, JSON.stringify({ github: null, deviceLink: deviceLink ?? undefined }))
       return send(200, JSON.stringify({ github, projectRead: project.device ? caller.id === project.device : undefined }))
@@ -518,6 +528,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     answerDisconnect: (status: number) => { disconnectStatus = status },
     offerDeviceLink: (enabled: boolean | null) => { deviceLink = enabled },
     answerAuthorship: (status: number) => { authorshipAnswers = status },
+    answerListings: (answer: { status: number; body: string } | undefined) => { listAnswer = answer },
+    askedHeads,
     loseAuthorshipAnswers: (lost: boolean) => { authorshipUnreadable = lost },
     url,
     moves,
@@ -767,8 +779,10 @@ test("a read sent as a POST, such as the heads of this Mac's history, is sent on
     const device = await mac.accounts.deviceId()
     network.dropKept()
     // A cloud without the history answers 404, which this read takes as its answer.
-    assert.equal(await mac.accounts.historyHeads({ account: cloud.account.id, device: device!, rows: [] }), undefined)
+    const check = { account: cloud.account.id, device: device!, rows: [] }
+    assert.equal(await mac.accounts.historyHeads(check), undefined)
     assert.deepEqual(outcomes(), ["retry"])
+    assert.deepEqual(cloud.askedHeads, [check], "the cloud read the ask itself, once: the first went on the connection that closed")
   } finally { await mac.accounts.close() }
 })
 
@@ -784,6 +798,29 @@ test("a write put on a kept connection the cloud closed as it arrived is never s
     assert.equal(wrote, "failed")
     assert.deepEqual(outcomes(), ["unreachable"])
     assert.equal(cloud.calls.filter((call) => call === "PUT /v1/sessions/history").length, 0, "the cloud never heard it")
+  } finally { await mac.accounts.close() }
+})
+
+test("a list read that fails says how: refused, the cloud's own failure, or an answer this build can't read", async () => {
+  const cloud = await fakeCloud()
+  const logged: Array<Record<string, string | number | boolean>> = []
+  const mac = await signedIn(cloud, { log: (message, fields) => message === "cloud request" && fields && void logged.push(fields) })
+  try {
+    const listed = () => mac.accounts.sessionListings().then(() => "listed", (error: Error) => cloudFailure({ error }))
+    cloud.answerListings({ status: 503, body: JSON.stringify({ title: "Down for a moment" }) })
+    assert.equal(await listed(), "failed")
+    cloud.answerListings({ status: 403, body: JSON.stringify({ title: "Not this account's" }) })
+    assert.equal(await listed(), "refused")
+    cloud.answerListings({ status: 200, body: JSON.stringify({ sessions: "not a list", seq: 1 }) })
+    assert.equal(await listed(), "unreadable")
+    assert.equal(await listed(), "unreadable")
+    cloud.answerListings({ status: 200, body: "<html>" })
+    assert.equal(await listed(), "unreadable")
+    cloud.answerListings(undefined)
+    assert.equal(await listed(), "listed")
+    // Its request went well as HTTP goes; the line says the call failed, once while it repeats.
+    assert.deepEqual(logged.filter((fields) => fields.stage === "answer").map((fields) => [fields.route, fields.outcome, fields.reason, fields.status, fields.at]),
+      [["sessions.list", "failed", "unreadable", 200, "sessions"]])
   } finally { await mac.accounts.close() }
 })
 
@@ -2779,6 +2816,40 @@ test("a grant or a revoke while signed in reads the sign-ins again, with nothing
   await until("no-cloud", "the revoke")
 })
 
+test("the cloud answering the account's link reaches each listener the host's account gives it to, until it lets go", async () => {
+  const cloud = await fakeCloud()
+  delete process.env.MAKO_CLOUD_URL
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  const opened: string[] = []
+  const unused = async (): Promise<never> => {
+    throw new Error("Not used by the account")
+  }
+  const machine: Machine = { kind: "present", offer: unused, reveal: unused, open: unused, openUrl: async (url) => void opened.push(url), chooseFolder: unused, defaultBrowser: unused, thumbnail: unused }
+  const account = declareCloudAccountMethods(methods, {
+    environment: { dataRoot: join(scratch, randomUUID()), version: "0.4.0", build: { makoCloud: cloud.url } },
+    secrets: { secrets: secrets(), adoptLegacy: () => {} },
+    machine,
+    emit: () => {},
+    fixture: false,
+    jobs: new HostJobs(),
+    // Ownership waits, so the link is pinged when asked, as while away notes are held.
+    waitingForAccount: () => true,
+  })
+  after(() => account.stop())
+  let answered = 0
+  const stop = account.onAccountAnswered?.(() => { answered += 1 })
+  await methods.invoke("mako:cloud-sign-in", [])
+  await cloud.approve(opened[0] ?? "")
+  await waitFor(() => cloud.pings.account > 0, "the account's link pinged")
+  await waitFor(() => answered > 0, "its pong heard by the listener")
+  stop?.()
+  const heard = answered
+  const pinged = cloud.pings.account
+  account.checkAccountWaiting?.()
+  await waitFor(() => cloud.pings.account > pinged, "pinged again")
+  await sleep(100)
+  assert.equal(answered, heard, "a listener let go hears no more")
+})
 
 test("cloud Fin limits come from the signed-in account and clear on sign-out; an old gateway grants nothing", async (t) => {
   let now = Date.now()
