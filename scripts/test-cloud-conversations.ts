@@ -3442,6 +3442,24 @@ test("an answer held as its host stops goes again as that host starts, once and 
   assert.equal(peer.gatewayCalls.filter((op, at) => at >= calls && op === "host.live-permission").length, 0)
 })
 
+test("an answer waiting for an asleep device as its host stops still goes once the device wakes, taken once", async () => {
+  const peer = await peerRoutes("lan")
+  await asleep(peer, 2)
+  const sent = peer.router.route("mako:live-permission", [peer.first.conversation, "approval", { kind: "choice", optionId: "allow" }])
+  sent.catch(() => undefined)
+  await until("held for the device", () => peer.router.heldWrites().some((held) => held.waiting))
+  // The person quits Mako on this Mac (or it updates) while the device sleeps, perhaps for hours.
+  const started = await peer.restart()
+  await assert.rejects(sent)
+  assert.deepEqual(started.router.heldWrites().map((held) => held.requestId), ["approval"], "the card still shows it on its way")
+  await until("sent again and held for the device", () => started.router.heldWrites().some((held) => held.waiting) && peer.gatewayCalls.filter((op) => op === "host.live-permission").length > 1)
+  assert.deepEqual(peer.answers, [])
+  peer.control.online = true
+  peer.wake(3)
+  await until("taken once it woke", () => peer.answers.length > 0)
+  assert.deepEqual(peer.answers, ["approval"])
+})
+
 test("an answer taken back isn't sent after the host starts again, while one still held is", async (t) => {
   const peer = await peerRoutes("lan")
   t.mock.timers.enable({ apis: ["setTimeout"] })
