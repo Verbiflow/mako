@@ -16,6 +16,7 @@ import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sess
 import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import { historyReading, type HistorySource, type ProofMiss, type ViewLoss } from "./owner-history-log.js"
 import { retainedPreview, toolImages } from "./tool-images.js"
+import { answerMedia, type ServedAnswer } from "../media/index.js"
 import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
 import { markPrefix, prefixGap, VIEWS_PER_CONVERSATION } from "./peer-history-prefix.js"
 import { pagedOf, pagedWeight } from "./paged-entries.js"
@@ -186,6 +187,24 @@ export class LiveHistoryReader {
     }
   }
 
+  // The answers with media in pages a peer actually saw, so its window can ask for their pictures (`ConversationMedia`).
+  private readonly answers = new Map<string, ServedAnswer & { conversation: string }>()
+
+  /** The answers of conversation `id` with media in pages a peer saw, oldest seen first. */
+  servedAnswers(id: string): ServedAnswer[] {
+    return [...this.answers.values()].filter((answer) => answer.conversation === id)
+  }
+
+  private rememberAnswer(id: string, entry: Entry) {
+    if (entry.type !== "text" || !entry.id) return
+    const paths = answerMedia(entry.text)
+    if (!paths.size) return
+    const key = JSON.stringify([id, entry.id])
+    this.answers.delete(key)
+    this.answers.set(key, { conversation: id, id: entry.id, ...(entry.at !== undefined && { at: entry.at }), paths: [...paths] })
+    if (this.answers.size > IMAGE_ROWS) this.answers.delete(this.answers.keys().next().value!)
+  }
+
   private pageBlocks(view: View): HistoryBlocks {
     const live = blocksOf(view)
     const before = view.cold ? live.before.bind(live) : (index: number, covered: number) => this.counted(view, index, covered)
@@ -195,11 +214,15 @@ export class LiveHistoryReader {
       length: live.length,
       at: index => {
         const entry = live.at(index)
-        if (entry) this.rememberImages(view.id, entry, index)
+        if (entry) {
+          this.rememberImages(view.id, entry, index)
+          this.rememberAnswer(view.id, entry)
+        }
         return entry
       },
       before,
       saved: (entry, index) => {
+        this.rememberAnswer(view.id, entry)
         const row = rows?.get(index)
         if (row === undefined) return entry
         const preview = retainedPreview(entry, live.at(row))
