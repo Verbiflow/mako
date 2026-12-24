@@ -181,11 +181,11 @@ async function checkRuntime() {
   }
   listen(one)
   const twoStream = listen(two)
-  const wait = async (test: () => boolean) => {
+  const wait = async (test: () => boolean, what = "Runtime condition") => {
     const until = Date.now() + 5000
     while (!test()) {
       if (Date.now() > until)
-        throw new Error("Runtime condition did not settle")
+        throw new Error(`${what} did not settle`)
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
   }
@@ -213,9 +213,15 @@ async function checkRuntime() {
       { kind: "cancel" },
     ])
     const closing = invokeRuntime(socket, one, "mako:lifecycle-command", [
-      { kind: "stop", action: "quit", revision: snapshot.revision },
+      { kind: "stop", action: "restart", revision: snapshot.revision },
     ])
     await wait(() => notifications.size === 2)
+    // Said again for the action the host is taking: Electron main takes it as its own, and a restart isn't a quit.
+    const restarting = { requestId: notifications.get(two), action: "restart" }
+    const twoHeard = heard.get(two)?.length ?? 0
+    listen(two)
+    await wait(() => (heard.get(two)?.length ?? 0) > twoHeard, "a window reconnecting during a restart hearing it")
+    assert.deepEqual(heard.get(two)?.slice(twoHeard, twoHeard + 1), [restarting], "a window that reconnects during a restart hears a restart")
     assert.throws(
       () => live.submit(id, randomUUID(), "must not send"),
       /preparing to close/
@@ -244,11 +250,27 @@ async function checkRuntime() {
     assert.deepEqual(completed, [])
     lateStream.off()
     await wait(() => host.windows().length === 2)
+    // A window whose stream is open but whose desk is still loading, when the quit asks.
+    const loading = randomUUID()
+    listen(loading)
+    await wait(() => host.windows().length === 3)
     notifications.clear()
     const retry = invokeRuntime(socket, one, "mako:lifecycle-command", [
       { kind: "wait", action: "quit" },
     ])
-    await wait(() => notifications.size === 2)
+    await wait(() => notifications.size === 3, "every listed window hearing the quit")
+    // A desk listens only from its boot, which may come after the request: a window still loading, or one reloaded
+    // while its stream stayed (Electron main keeps it). Booting, a listed window hears the live request again.
+    const boots = async (client: string) => {
+      const before = heard.get(client)?.length ?? 0
+      await invokeRuntime(socket, client, "mako:boot", []).catch(() => undefined)
+      await wait(() => (heard.get(client)?.length ?? 0) > before, "a booting window hearing the request again")
+      return heard.get(client)?.slice(before)
+    }
+    const loadingAsked = { requestId: notifications.get(loading), action: "quit" }
+    assert.deepEqual(await boots(loading), [loadingAsked], "a window still loading when the quit asked hears it when it boots")
+    await invokeRuntime(socket, loading, "mako:shutdown-ack", [loadingAsked.requestId])
+    assert.deepEqual(await boots(one), [{ requestId: notifications.get(one), action: "quit" }], "a window reloaded during the quit hears it when it boots")
     // A listed window that opens a stream while the quit waits hears this request again there, and only it does.
     const asked = { requestId: notifications.get(one), action: "quit" }
     const heardBefore = { one: heard.get(one)?.length ?? 0, two: heard.get(two)?.length ?? 0 }
@@ -268,6 +290,11 @@ async function checkRuntime() {
     ])
     await retry
     assert.deepEqual(completed, ["quit"])
+    // Nor does a desk that boots after it.
+    const bootedAfter = heard.get(two)?.length
+    await invokeRuntime(socket, two, "mako:boot", []).catch(() => undefined)
+    await settled(two, twoStream)
+    assert.equal(heard.get(two)?.length, bootedAfter, "a desk that boots after the quit isn't asked")
     // Once the quit has ended nothing asks again: a window that hears a finished request can't answer it.
     const heardAfter = heard.get(two)?.length
     const after = listen(two)
@@ -279,7 +306,7 @@ async function checkRuntime() {
       /no longer active/
     )
     console.log(
-      "Real Electron host and private-socket clients: shared deferred operation, cross-window cancellation, exact-run stop, held queue, blocked new sends, all-window shutdown acknowledgements, a request said again only to a listed window that reconnects while it waits, and a stale word refused passed"
+      "Real Electron host and private-socket clients: shared deferred operation, cross-window cancellation, exact-run stop, held queue, blocked new sends, all-window shutdown acknowledgements, a request said again, for its action, only to a listed window that reconnects or boots while it waits (one still loading, one reloaded), and a stale word refused passed"
     )
   } catch (error) {
     console.error(error)
