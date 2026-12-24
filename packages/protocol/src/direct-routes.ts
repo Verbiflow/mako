@@ -346,10 +346,13 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       return
     }
     if (!asked) {
-      // Not asked, as through a cut or a stall: tried again on the backoff, as a route that didn't answer, not after
-      // `DIRECT_RELEARN_MS` as a device that says it has none.
+      // Not asked, as through a cut or a stall: tried again at its step, not after `DIRECT_RELEARN_MS` as a device that
+      // says it has none. Like a connection that ended young, it counts against the route only where the gateway is
+      // heard right after (`judge`): a stall says nothing of the route, so one that lasts doesn't push the step up.
       device.pending = undefined
-      return down(device, "unreachable")
+      retry(device, "unreachable")
+      judge(device)
+      return
     }
     const routes = (said?.runtimeId === device.runtimeId ? said.routes : []).filter((route) => eligible(route) && options.usable(route))
     // Try one of each kind before a second interface on the same network.
