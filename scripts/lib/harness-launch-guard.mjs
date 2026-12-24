@@ -18,6 +18,10 @@ import { tmpdir } from "node:os"
 import { basename, delimiter, resolve, sep } from "node:path"
 import { assertRealModels, realModelsAllowed } from "./real-models.mjs"
 import { harnessOf, modelEndpoint } from "./stand-in-endpoints.mjs"
+import { z } from "zod"
+
+/** A shell named in a launch's options (`shell: "/bin/zsh"`), rather than `true` for the default. */
+const SHELL = z.string()
 
 const INSTALLED = Symbol.for("mako.harnessLaunchGuard")
 const SELF = import.meta.url
@@ -136,7 +140,7 @@ if (!globalThis[INSTALLED] && !realModelsAllowed()) {
   const guarded = (run, shell) => function guardedSync(file, maybeArgs, maybeOptions) {
     const { args, options } = shell ? { args: ["-c", file], options: maybeArgs ?? {} } : normalized(maybeArgs, maybeOptions)
     const env = options.env ?? process.env
-    const command = shell || options.shell ? (typeof options.shell === "string" ? options.shell : "sh") : file
+    const command = shell || options.shell ? (SHELL.safeParse(options.shell).data ?? "sh") : file
     check(command, shell || options.shell ? ["-c", shell ? file : [file, ...args].join(" ")] : args, env, options.cwd)
     const nodeChild = !shell && !options.shell && runsOnNode(located(file, env, options.cwd ?? undefined))
     const next = nodeChild ? { ...options, env: { ...env, NODE_OPTIONS: withGuard(env.NODE_OPTIONS) } } : options

@@ -11,6 +11,7 @@ import { userInfo } from "node:os"
 import { basename, join } from "node:path"
 import { parse as parseJsonc } from "jsonc-parser"
 import { parse as parseToml } from "smol-toml"
+import { z } from "zod"
 
 /** Executable names each harness runs as, by harness. */
 const EXECUTABLES = new Map([
@@ -42,8 +43,12 @@ const readJsonc = (path) => {
   const text = readText(path)
   return text === undefined ? {} : parseJsonc(text) ?? {}
 }
-const record = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {})
-const text = (value) => (typeof value === "string" && value ? value : undefined)
+// What a settings file holds is whatever the person wrote: a table where a table belongs, or nothing; a non-empty
+// string where a URL or a name belongs, or nothing.
+const TABLE = z.record(z.string(), z.unknown())
+const TEXT = z.string().min(1)
+const record = (value) => TABLE.safeParse(value).data ?? {}
+const text = (value) => TEXT.safeParse(value).data
 
 /** The value after `name` (`--model x`, `--model=x`, or one of several names). */
 function flag(args, ...names) {
@@ -122,7 +127,7 @@ function grok({ args, env, home }) {
  * OpenCode: every provider it may use. Unless `enabled_providers` lists them, that includes OpenCode Zen's hosted free
  * models, which need no sign-in, so each enabled provider must name a base URL on this computer.
  */
-function opencode({ env, home, cwd }) {
+function opencode({ args, env, home, cwd }) {
   const sources = [
     readJsonc(join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode", "opencode.json")),
     readJsonc(join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode", "opencode.jsonc")),
@@ -136,6 +141,10 @@ function opencode({ env, home, cwd }) {
   const enabled = sources.map((source) => source.enabled_providers).findLast(Array.isArray)
   if (!enabled?.length) return { endpoint: "OpenCode Zen's hosted free models" }
   const providers = Object.assign({}, ...sources.map((source) => record(source.provider)))
+  // A model or small model named on a provider that isn't enabled means the config isn't the stand-in it looks like.
+  const named = [flag(args, "--model", "-m"), ...sources.flatMap((source) => [source.model, source.small_model])].map(text).filter(Boolean)
+  const elsewhere = named.find((model) => !enabled.includes(model.split("/")[0]))
+  if (elsewhere) return { endpoint: `OpenCode's ${elsewhere.split("/")[0]} provider, for ${elsewhere}` }
   for (const name of enabled) {
     const url = text(record(record(providers[name]).options).baseURL)
     if (!url || !onThisComputer(url)) return { endpoint: url ?? `OpenCode's ${name} provider` }
