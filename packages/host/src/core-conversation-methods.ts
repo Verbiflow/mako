@@ -12,8 +12,7 @@ import { WorkspaceClients, ConversationFiles } from "./workspaces/index.js"
 import { type MachineGatewayLink, MachineWorkspace, declareMachineSetupMethods, declareDeviceSlotMethods, declareMachineThreadsChoice } from "./usage/index.js"
 import { AccessChoiceStore, FinDefaultsStore } from "./harnesses/index.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
-import type { Json } from "@mako/protocol"
-import { agentCallTrust, machineAgentCallTrust, machineDeviceReach, type MachineRunner } from "./control/load.js"
+import { hostAgentCallTrust, type MachineRunner } from "./control/load.js"
 import { declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, declareAgentAskMethods, declareThreadActMethods, type MoveArrivalDeps, declareConversationMethods, CloudConversations, CloudHandOffs, SessionPublisher, declareThreadMoveMethods, type Conversations, SlotFolders, type SlotFolder, DeviceArrivals, JournalBackups } from "./conversations/index.js"
 import { declareSkillToolMethods, declareMcpToolMethods, declareHookToolMethods, declareConfigProposalMethods } from "./tools/index.js"
 import { ConversationMedia, TurnMedia } from "./media/index.js"
@@ -125,14 +124,13 @@ export function declareCoreConversationMethods({ methods, toolRefusals, late, cl
     },
     heldRedaction: () => variableValues.redaction(),
     // An Apex on another of the person's devices on its Fins here: held to this device's grant first. A cloud machine
-    // keeps no grants: it holds the call to its account's own list of its desktops instead (`machineAgentCallTrust`).
-    ...(deviceTrust ? {
-      agentCallTrust: (via: string, channel: string, args: Json[]) => agentCallTrust(deviceTrust, via, channel, args, (apex) => {
+    // keeps no grants: it holds the call to its account's own list of its devices instead (`hostAgentCallTrust`).
+    agentCallTrust: hostAgentCallTrust({
+      deviceTrust, machineRunner, machineLink,
+      label: (apex) => {
         const named = accountApexesOf(late.cloudConversations).find((each) => each.thread === apex)?.name
         return named ? `Apex ${named}` : "a Thread on another of your devices"
-      }),
-    } : machineRunner && {
-      agentCallTrust: machineAgentCallTrust(async () => (await machineDeviceReach(machineLink, machineRunner).devices()).devices),
+      },
     }),
     shownFile: (conversation, path) => turnMedia.shownFile(conversation, path),
     keptMedia: (conversation, real) => conversationMedia.kept(conversation, real),
