@@ -968,8 +968,8 @@ test("a picture an earlier page's answer links is named once a peer reads that p
   assert.ok(journal)
   const reader = d.reader
   reader.released(id)
+  // Closed before the pair's folder goes: Windows won't remove an open database.
   const media = new TurnMedia(join(root, "answer-media"), () => Date.now())
-  t.after(() => media.close())
   // The history in memory holds only the newest page: the answer is there only as a peer reads its page.
   const conversations = new ConversationMedia(media, async () => ({ harness: "claude", entries: snapshot.blocks.slice(100) }), (conversation) => reader.servedAnswers(conversation))
   const asked = [{ callId: "answer:old-answer", path: shot }]
@@ -993,6 +993,7 @@ test("a picture an earlier page's answer links is named once a peer reads that p
     assert.deepEqual(await conversations.confirm("another", asked), [{ kind: "dropped", reason: NOT_THIS_CONVERSATIONS }], "never another conversation's")
   } finally {
     reader.released(id)
+    media.close()
   }
 })
 
