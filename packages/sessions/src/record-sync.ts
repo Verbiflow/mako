@@ -177,10 +177,29 @@ const UPLOADS = 4
  */
 const REFUSED_SPLIT = 16
 /**
- * Sessions whose layout and marks the remote took that are remembered (`#headsTaken`), the least recently pushed going
+ * Sessions whose layout and marks the remote took that are remembered (`PushMemory.headsTaken`), the least recently pushed going
  * first: a busy Session pushes every few captures, and one forgotten only sends its head once more.
  */
 const HEADS_KEPT = 256
+
+/**
+ * What a store's pushes to one remote know of its answers, shared by each sync that pushes there (a device's urgent,
+ * paced and whole-history lanes take turns with one Session), so a Session going from one lane to another keeps it.
+ */
+export class PushMemory {
+  /**
+   * Sessions whose last push ended without the remote's answer to it (a dropped connection, a busy or absent route):
+   * what it carried may be there or not, so the next push asks which chunks the remote lacks before sending any, rather
+   * than carrying them all again at every try. Each key goes once a push of its session ends.
+   */
+  readonly unanswered = new Set<string>()
+  /**
+   * The layout and marks the remote took of each Session, as a digest (`headDigest`), by Session: a push of one whose
+   * head is unchanged leaves them out (`RecordSync.#lean`). Every receiver keeps the layout a session first came with
+   * and the marks it holds, so sent again they bought nothing: 1.8 KB of each 10 KB push of a busy Session's turn.
+   */
+  readonly headsTaken = new Map<string, string>()
+}
 
 export class RecordSync {
   readonly #store: RecordStore
@@ -194,18 +213,7 @@ export class RecordSync {
   readonly #budget: UploadBudget
   readonly #soleWriter: boolean
   readonly #log: ((level: "info" | "warn", message: string, fields: Record<string, string | number>) => void) | undefined
-  /**
-   * Sessions whose last push ended without the remote's answer to it (a dropped connection, a busy or absent route):
-   * what it carried may be there or not, so the next push asks which chunks the remote lacks before sending any, rather
-   * than carrying them all again at every try. Each key goes once a push of its session ends.
-   */
-  readonly #unanswered = new Set<string>()
-  /**
-   * The layout and marks the remote took of each Session, as a digest (`headDigest`), by Session: a push of one whose
-   * head is unchanged leaves them out (`#lean`). Every receiver keeps the layout a session first came with and the marks
-   * it holds, so sent again they bought nothing: 1.8 KB of each 10 KB push of a busy Session's turn.
-   */
-  readonly #headsTaken = new Map<string, string>()
+  readonly #memory: PushMemory
 
   /**
    * `describesStore`: whether a unit of a harness's records describes its store rather than any session (a database's
@@ -228,8 +236,11 @@ export class RecordSync {
        */
       soleWriter?: boolean
       log?: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void
+      /** What's known of the remote's answers, shared by every sync of one store to it (`PushMemory`); one of its own by default. */
+      memory?: PushMemory
     } = {}
   ) {
+    this.#memory = options.memory ?? new PushMemory()
     this.#store = store
     this.#stream = options.stream ?? false
     this.#remote = remote
@@ -250,14 +261,14 @@ export class RecordSync {
       // Held whole at an earlier count: only the units changed since can have anything to send, and only they are read.
       const units = state?.wholeAt === undefined ? undefined : this.#store.changedUnits(harness, nativeId, state.wholeAt)
       const key = `${harness}\n${nativeId}`
-      const asking = this.#unanswered.has(key)
+      const asking = this.#memory.unanswered.has(key)
       let report: SyncReport
       try {
         report = await this.#push(harness, nativeId, true, asking, units)
-        this.#unanswered.delete(key)
+        this.#memory.unanswered.delete(key)
       } catch (error) {
-        if (error instanceof RecordSyncConflictError || (error instanceof Error && refusedBy(error))) this.#unanswered.delete(key)
-        else this.#unanswered.add(key)
+        if (error instanceof RecordSyncConflictError || (error instanceof Error && refusedBy(error))) this.#memory.unanswered.delete(key)
+        else this.#memory.unanswered.add(key)
         throw error
       }
       // As of what it read as it began: what changed meanwhile counts past it, and the next push reads the session again.
@@ -307,7 +318,7 @@ export class RecordSync {
         if (!answer.ok) {
           if (answer.conflict === "gap" && retry) {
             // The remote holds less than was believed (it was reset): its own holdings say what, and the head goes whole.
-            this.#headsTaken.delete(lean.session)
+            this.#memory.headsTaken.delete(lean.session)
             await this.#store.remoteHolds(this.#remote.id, harness, nativeId, { holdings: await this.#holdings(harness, nativeId, report) })
             const again = await this.#push(harness, nativeId, false, asking)
             return sumReports(report, again, started)
@@ -385,16 +396,16 @@ export class RecordSync {
   #lean(part: RecordBundle): { bundle: RecordBundle; session: string; head: string } {
     const session = `${part.harness}\n${part.nativeId}`
     const head = headDigest(part)
-    const whole = this.#headsTaken.get(session) !== head || part.units.some((unit) => unit.versions[0]?.seq === 0)
+    const whole = this.#memory.headsTaken.get(session) !== head || part.units.some((unit) => unit.versions[0]?.seq === 0)
     return { bundle: whole ? part : { ...part, layout: { home: part.layout.home, roots: {}, paths: {} }, marks: {} }, session, head }
   }
 
   /** The remote took a part: its session's head is held there as the part said it. */
   #tookHead({ session, head }: { session: string; head: string }): void {
-    this.#headsTaken.delete(session)
-    this.#headsTaken.set(session, head)
-    if (this.#headsTaken.size > HEADS_KEPT) for (const oldest of this.#headsTaken.keys()) {
-      this.#headsTaken.delete(oldest)
+    this.#memory.headsTaken.delete(session)
+    this.#memory.headsTaken.set(session, head)
+    if (this.#memory.headsTaken.size > HEADS_KEPT) for (const oldest of this.#memory.headsTaken.keys()) {
+      this.#memory.headsTaken.delete(oldest)
       break
     }
   }

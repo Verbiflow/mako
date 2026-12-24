@@ -157,11 +157,11 @@ A push sends each byte of a Session once. A turn's chunks go with its bundle in
 one request; when that request got no answer (a dropped connection, a busy
 account, a route that isn't there), the remote may hold them or not, so the
 Session's next push asks which it lacks before carrying any
-(`RecordSync.#unanswered`). Carried again at each try, a scorecard whose
+(`PushMemory.unanswered`, shared by a device's upload lanes). Carried again at each try, a scorecard whose
 stand-in answered the records routes 404 counted 1.12 MB of the owner's
 originals in 30 turns, each try the whole record. A push also leaves out the
 session's layout and marks where this process saw the remote take the same
-ones (`#headsTaken`, the last 256 Sessions pushed): the account keeps the
+ones (`PushMemory.headsTaken`, the last 256 Sessions pushed): the account keeps the
 layout a session first came with and the marks it holds, and a store extends
 its own, so sent again they bought 1.8 KB of each 10 KB push of a busy
 Session's turn. They go whole where they changed, after a restart, where a

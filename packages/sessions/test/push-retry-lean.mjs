@@ -11,7 +11,7 @@ import { test } from "node:test"
 import { GatewayHttpError } from "@mako/protocol/gateway-http"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { RecordStore } from "../dist/record-store.js"
-import { RecordSync } from "../dist/record-sync.js"
+import { PushMemory, RecordSync } from "../dist/record-sync.js"
 import { MemoryRemote } from "./memory-remote.mjs"
 
 /** The account's records routes, counting the chunk bytes each call carried and the bundles pushed. */
@@ -72,7 +72,10 @@ test("a push the remote didn't answer is never carried whole again: the next ask
   const { store, turn, close } = await world("push-retry")
   try {
     const remote = new CountingRemote("account/devices/d1/originals")
-    const sync = new RecordSync(store, remote, { soleWriter: true })
+    // A device's lanes (a Session at work, one catching up) push to one remote with one memory of its answers.
+    const memory = new PushMemory()
+    const sync = new RecordSync(store, remote, { soleWriter: true, memory })
+    const paced = new RecordSync(store, remote, { soleWriter: true, memory, uploads: 1 })
 
     // The route answers nothing (a stand-in without it, an older gateway): the record is carried once, then only asked about.
     remote.carrying = "absent"
@@ -82,9 +85,9 @@ test("a push the remote didn't answer is never carried whole again: the next ask
     assert.ok(once > 30_000, `the first push carried the record (${once} bytes)`)
     for (let attempt = 0; attempt < 4; attempt++) {
       await turn()
-      await failing(sync.push("codex", "s1"))
+      await failing((attempt % 2 ? paced : sync).push("codex", "s1"))
     }
-    assert.equal(remote.carried, once, "four more tries carried no chunk again")
+    assert.equal(remote.carried, once, "four more tries, in either lane, carried no chunk again")
 
     // The route back: what it lacks goes, once.
     remote.carrying = "answered"
@@ -103,8 +106,8 @@ test("a push the remote didn't answer is never carried whole again: the next ask
     remote.carrying = "answered"
     await turn()
     const asked = remote.asked
-    await sync.push("codex", "s1")
-    assert.ok(remote.asked > asked, "it asked what the remote lacks")
+    await paced.push("codex", "s1")
+    assert.ok(remote.asked > asked, "the other lane asked what the remote lacks")
     assert.ok(remote.carried - before - lost < lost * 2, `only the new turn's chunks went (${remote.carried - before - lost} bytes after ${lost})`)
     // And once answered, the next push carries its chunks with it again, asking nothing.
     await turn()
