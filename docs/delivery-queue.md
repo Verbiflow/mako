@@ -181,7 +181,11 @@ answer by its digest and answers a repeat of it as it answered the first, a host
 it didn't raise, and a question's answer goes as the request of the question's id. So the answer is held in the
 watcher's host with its operation id and sent again as that same operation each time something says its owner may be
 back: this computer's own link to the gateway opening again or a wake (every owner), or, for that owner alone, a
-direct route to it opening or closing, the account saying it woke, or its own events arriving. Another device's
+direct route to it opening or closing, the account saying it woke, its own events arriving, or a check of it
+answering. An owner back within the account's quiet threshold is never said quiet, so the account never says it woke,
+and one whose agent waits for this very answer sends no events: so while an answer waits, its device is watched as one
+found off is, read from its copy and checked on that watch's cadence (`#ownerAway`, `#checkOwner`), and a cloud
+Thread's machine counts as back once it answers or the account says it's awake. Another device's
 events say nothing of it: before, every followed Thread's event sent every held answer again, one gateway call each
 while their owner slept. A repeat joins the first run while the owner keeps it (`CarriedOperations`, ten minutes
 after it settles); the owner's own receipt answers one after that. Nothing is timed or capped beyond the repeats any
@@ -195,9 +199,14 @@ The host tells its windows which answers it's sending, and how each ended (`held
 a window reads the list with `mako:held-answers` as it starts and after a reconnect). Every window's card says
 "Sending your answer…" while its own call is out or its host has the answer, and takes no second click. A window
 whose own call stopped waiting (45 seconds) hears how the answer ended from its host: taken, read back; refused, said,
-and the card asks again; or gone with a host that stopped, said, and asked again. The card's Take back stops a held
-answer before it's sent again; one whose try may have reached the owner is said as possibly taken. An answer held for
-a Thread the account no longer lists here is let go and said so. Before, the card waited for the approval to leave the
+and the card asks again; or gone with a host that stopped, said, and asked again. The card's Take back shows only
+while the answer waits for its owner (`waiting`), with no try on its way: a try out may still land, so one taken back
+then stays on its way until that try ends, and the same answer given again goes after it rather than joining the one
+taken back. One taken back after a try may have reached the owner ends `unconfirmed`, and the window reads it back and
+says it may have been taken. An answer held for a Thread the account no longer lists here, one that moved to another
+device or a cloud Thread, and every one when this Mac signs in to another account is let go, and the card says why.
+A take-back the host can't answer (it's away) changes nothing; the window reads what's held again as it's back.
+Before, the card waited for the approval to leave the
 conversation, so a refusal, a host restart or an owner found off left it on "Sending…" with its buttons off until a
 reload. Before that, the answer failed as "check that your last action went through", and the person had to look
 and answer again once the link was back (`test:cloud-conversations`, `scripts/test-live-door.ts`, and the scorecard's

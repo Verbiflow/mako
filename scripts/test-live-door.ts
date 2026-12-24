@@ -187,6 +187,35 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   await takeBackAnswer("held")
   assert.deepEqual(takenBack, [held])
   assert.equal(answerSending("held"), false)
+
+  // Taken back while its host is away: nothing throws, and the card shows what its host last said until it's back.
+  const holds = legacy.heldAnswers
+  legacy.heldAnswers = async () => { throw new Error("The host stopped") }
+  heldAnswersChanged([{ ...held, waiting: true }])
+  await takeBackAnswer("held")
+  assert.equal(answerSending("held"), true, "still on its way, as its host last said")
+  legacy.heldAnswers = holds
+  heldAnswersChanged([])
+
+  // Taken back after a try may have reached the device: a window that stopped waiting for it reads it back, since it may
+  // have been taken. One taken back before any try could land is the person's own doing, and asks again as it is.
+  let readBack = 0
+  const reading = legacy.liveSnapshot
+  legacy.liveSnapshot = (asked: string) => (readBack++, reading(asked))
+  for (const unconfirmed of [true, false]) {
+    const given = answerLiveApproval(id, "held", allow)
+    await settle()
+    heldAnswersChanged([held])
+    assert.equal(calls.length, unconfirmed ? 4 : 5, "sent")
+    calls.at(-1)!.reject(new HostCallTimeoutError(true))
+    await given
+    readBack = 0
+    heldAnswersChanged([], { ...held, outcome: "cancelled", reason: "You took your answer back before it was sent.", ...unconfirmed && { unconfirmed } })
+    await settle()
+    assert.equal(answerSending("held"), false)
+    assert.equal(readBack, unconfirmed ? 1 : 0, unconfirmed ? "perhaps taken: read back" : "not sent: nothing to read")
+  }
+  legacy.liveSnapshot = reading
   legacy.livePermission = permission
   recovery.unlistLive([id])
   answer = undefined
