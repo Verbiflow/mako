@@ -153,7 +153,7 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
       let entry = merged
       if (entry.type === "tool" && block?.type === "tool" && block.attachments?.length) {
         rows.set(base.start + from + index, row!)
-        entry = retainedPreview(entry, block)
+        entry = retainedPreview(entry, block, base.ref.path)
       }
       if (place === undefined) return unplaced(entry)
       // A call is named by its live id too, where the record's differs.

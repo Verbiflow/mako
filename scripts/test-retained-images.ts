@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
-import { createHash, randomUUID } from "node:crypto"
+import crypto, { createHash, randomUUID } from "node:crypto"
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { syncBuiltinESMExports } from "node:module"
 import { basename, join } from "node:path"
 import { serveRuntime, sessionStream, type Subscription } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
@@ -123,7 +124,24 @@ const reader = new LiveHistoryReader()
 const shown = (attachment: AttachmentContent | undefined) => {
   if (!attachment) return undefined
   const { name, mimeType, source } = attachment
-  return { name, mimeType, ...source.kind === "inline" ? { inline: createHash("sha256").update(source.data).digest("hex") } : { source } }
+  return { name, mimeType, ...source.kind === "inline" ? { inline: createHash("sha512").update(source.data).digest("hex") } : { source } }
+}
+/** How many times `work` hashes bytes to find what a retained file is named by. */
+const hashed = async (work: () => unknown) => {
+  const real = crypto.createHash
+  let count = 0
+  crypto.createHash = (algorithm, options) => {
+    if (algorithm === "sha256") count++
+    return real(algorithm, options)
+  }
+  syncBuiltinESMExports()
+  try {
+    await work()
+  } finally {
+    crypto.createHash = real
+    syncBuiltinESMExports()
+  }
+  return count
 }
 const call = (entries: readonly Entry[] | undefined) =>
   entries?.find((entry): entry is Extract<Entry, { type: "tool" }> => entry.type === "tool" && entry.id === "call_img")
@@ -220,6 +238,23 @@ try {
   assert.equal(retainedPreview(record[1]!, lost[1]), record[1], "the record's call stays as it is")
   assert.deepEqual(image([retainedPreview(record[1]!, blocks[1])]), fromBatch, "and takes the file where it is here")
   console.log("PASS: a merge keeps the record's inline copy where the retained file isn't on this computer")
+
+  // Each merge reads the record afresh, and each page a shared page's viewer reads gives the file's bytes again: the
+  // image is hashed once for each, not at every refresh or page.
+  const reread = (): ThreadPage => ({ ...page(), entries: structuredClone(record) })
+  assert.equal(await hashed(() => mergedBase(reread(), blocks, covered, 0)), 1, "a merge finds the record's copy is the file's bytes")
+  assert.equal(await hashed(() => assert.deepEqual(image(mergedBase(reread(), blocks, covered, 0).base.entries), fromBatch)), 0,
+    "and a merge of the record read again finds it where it was, without hashing it again")
+  const other = Buffer.concat([bytes, Buffer.alloc(3, 1)]).toString("base64")
+  const changed = (): ThreadPage => ({ ...page(), entries: record.map((entry) => entry.type === "tool" && entry.id === "call_img"
+    ? { ...entry, attachments: [{ ...inline, source: { kind: "inline" as const, data: other } }] } : entry) })
+  assert.equal(await hashed(() => assert.equal(call(mergedBase(changed(), blocks, covered, 0).base.entries)?.attachments?.[0]?.source.kind, "inline")), 1,
+    "a copy that differs where the record held it is hashed again, and keeps its bytes")
+  const share = "gateway:web:share-0123456789abcdef"
+  await read(share)
+  assert.equal(await hashed(async () => assert.deepEqual(await read(share), { page: "left out", opened: shown(inline) })), 0,
+    "a shared page's viewer reading the image again is given the file's bytes without their hash taken again")
+  console.log("PASS: each covered image is hashed once, not at each merge or page")
 
   // A view that holds the call as a preview reads it again from the record when its row opens: the record's inline
   // copy, which still opens as the page showed it, and still named by the live block it merged with (its place, and
