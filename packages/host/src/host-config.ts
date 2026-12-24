@@ -1,5 +1,6 @@
 import { basename, dirname, resolve } from "node:path"
 import { DEV_HOST_BUILD_ENV } from "./base/dev-host-build.js"
+import { MACHINE_RUNTIME_ENV } from "./contracts/machine-start.js"
 import { processHostEnvironment, type HostEnvironment } from "./base/host-environment.js"
 import { onWindows } from "./base/platform.js"
 import type { KeptPipe } from "./base/kept-pipe.js"
@@ -7,8 +8,6 @@ import { drawHostPipe, publishedHostPipe, runtimeIdentity, windowsRuntimeDirecto
 
 /** Set by a cloud machine's agent, which starts the host with its channel on this descriptor (`contracts/machine-agent.ts`). */
 const MACHINE_AGENT_FD_ENV = "MAKO_MACHINE_AGENT_FD"
-/** Set by a cloud machine's agent once the machine is booted: the machine runtime it starts the host as (`HostStart.runtime`). */
-const MACHINE_RUNTIME_ENV = "MAKO_MACHINE_RUNTIME_ID"
 
 /** What a host is started with: where it keeps its data, where clients reach it, and what it may launch. */
 export interface HostConfig {

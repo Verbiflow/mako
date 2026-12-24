@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import crypto from "node:crypto"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { childProcessEnv } from "@mako/host/base/child-environment"
+import { MACHINE_RUNTIME_ENV } from "@mako/host/contracts/machine-start"
 import { takeHostStart } from "@mako/host/base/host-start"
 import { takeResent } from "@mako/host/contracts/live-resend"
 import { processHostConfig } from "@mako/host/host-config"
@@ -17,6 +20,34 @@ import { LiveConversations } from "@mako/host/conversations/live-conversations"
  * window orders against the old. Its epoch says both (`LiveConversations.epoch`), and one without a start says neither.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-host-start-"))
+const HOST_MAIN = join(dirname(fileURLToPath(import.meta.url)), "../packages/host/src/host-main.ts")
+
+/**
+ * `host-main` started on a data root of its own as a cloud machine's agent starts it (its channel on fd 3, the runtime
+ * in `MACHINE_RUNTIME_ENV`), stopped with everything it started as soon as its start is kept: that record, but its name.
+ */
+async function startedHostRecord(folder: string): Promise<{ generation: number; runtime?: string }> {
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("MAKO_")))
+  Object.assign(env, { HOME: join(folder, "home"), MAKO_DATA_ROOT: join(folder, "data"), MAKO_WEB_SOCKET: join(folder, "run", "host.sock"), MAKO_TELEMETRY: "off", MAKO_MACHINE_AGENT_FD: "3", [MACHINE_RUNTIME_ENV]: "m-1.g2" })
+  const host = spawn(process.execPath, [...process.execArgv, HOST_MAIN], { env, stdio: ["ignore", "ignore", "pipe", "pipe"], detached: true })
+  let said = ""
+  host.stderr!.on("data", (chunk: Buffer) => (said += chunk))
+  const record = join(folder, "data", "host-start.json")
+  try {
+    for (const deadline = Date.now() + 60_000; !existsSync(record); await new Promise((resolve) => setTimeout(resolve, 20)))
+      if (host.exitCode !== null || Date.now() > deadline) assert.fail(`host-main kept no start (exit ${host.exitCode}): ${said}`)
+    const { generation, runtime } = JSON.parse(readFileSync(record, "utf8"))
+    return { generation, ...(runtime && { runtime }) }
+  } finally {
+    // Its process group: the host and anything it began.
+    try {
+      process.kill(-host.pid!, "SIGKILL")
+    } catch (error) {
+      // Nothing of it left to stop: it had ended, with all it began.
+      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error
+    }
+  }
+}
 /** A host's start on `dataRoot`, as one started as `machineRuntime` (none: a host no machine agent started). */
 const take = (dataRoot: string, machineRuntime?: string) => takeHostStart({ environment: { dataRoot }, machineRuntime })
 try {
@@ -113,6 +144,8 @@ try {
   mkdirSync(configured.environment.dataRoot, { recursive: true })
   assert.equal(takeHostStart(configured).runtime, "m-1.g2", "a cloud machine's host's start is its runtime's")
   assert.equal(childProcessEnv({ MAKO_MACHINE_RUNTIME_ID: "m-1.g2", MAKO_MACHINE_AGENT_FD: "3", KEPT: "1" }).MAKO_MACHINE_RUNTIME_ID, undefined, "a harness the host starts never inherits its runtime")
+  // And host-main itself, started as a cloud machine's agent starts it: what it keeps on its data root is its runtime's.
+  assert.deepEqual(await startedHostRecord(join(root, "started")), { generation: 1, runtime: "m-1.g2" }, "the host a machine's agent starts takes its start as its runtime")
   console.log("Host start: one past the last on its data root, kept before it's used, begun again under a new name when lost or on another machine runtime, and said in every epoch")
 } finally {
   rmSync(root, { recursive: true, force: true })
