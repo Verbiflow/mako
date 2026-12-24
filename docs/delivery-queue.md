@@ -180,6 +180,15 @@ When a cloud owner requires explicit recovery, even a definite refusal cannot sc
 keeps unsent words, or the outbox keeps them if the composer has already moved on. A possibly delivered message
 still needs its own receipt after recovery. A status check never sends a message or Stop.
 
+A cloud Thread whose move to a new machine failed takes nothing Mako sends on its own. Once its stream carries the
+`failed` machine notice, or the cloud refuses a call to it as needing recovery, this Mac refuses Mako's own sends to it
+without calling the cloud: a cut turn's continuation (`mako:live-continue-turn`) and any message whose options name a
+service as its sender, such as Fix failing checks telling the Thread its pull request failed. The person's own
+message still goes, because it's what tries the move again. An Apex's `agents_send` or answer goes through its Fin's
+place as before. The hold ends once the Thread is heard at work again. Before this, Fix failing checks told one such
+Thread again every 8 minutes for days, each time as a new call (`CloudConversations.#moveFailed`,
+`test:cloud-conversations`).
+
 ## The rules
 
 1. **A Stop holds everything that hasn't gone.** Nothing sends after a Stop until
