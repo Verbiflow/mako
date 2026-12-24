@@ -621,10 +621,12 @@ export class CloudConversations {
    */
   readonly #relayed = new Map<string, { epoch: string | undefined; revision: number }>()
   /**
-   * By conversation, when the last control activity relayed was its machine's: a resumed stream's or a direct tail's
-   * repeat of an older one goes no further, so its preview never steps back (an activity has no revision).
+   * When the last control activity relayed of a conversation was, by its machine's clock: a resumed stream's or a direct
+   * tail's repeat of an older one goes no further, so its preview never steps back (an activity has no revision). Held by
+   * the conversation's entry, which is listed anew when it moves to another machine, whose clock says nothing of the
+   * last one's, and goes when it's forgotten.
    */
-  readonly #activityAt = new Map<string, number>()
+  readonly #activityAt = new WeakMap<Entry, number>()
   /** Each cloud Thread's ports, served on this Mac. */
   readonly #previews: CloudPreviews
   /** Another device's Threads' apps, served here through its port tunnel or the gateway. */
@@ -3074,7 +3076,6 @@ export class CloudConversations {
     this.#endHeard.delete(entry.conversationId)
     this.#open.delete(entry.conversationId)
     this.#relayed.delete(entry.conversationId)
-    this.#activityAt.delete(entry.conversationId)
     if (![...this.#entries.values()].some((other) => other.threadId === entry.threadId)) this.#following.get(entry.threadId)?.subscription?.close()
   }
 
@@ -3922,9 +3923,10 @@ export class CloudConversations {
       if (!event.success) return
       const { activity } = event.data
       if (address && address.conversation === activity.conversationId) activity.conversationId = entry.conversationId
-      if (this.#entries.get(activity.conversationId)?.threadId !== entry.threadId) return
-      if (activity.updatedAt < (this.#activityAt.get(activity.conversationId) ?? -Infinity)) return
-      this.#activityAt.set(activity.conversationId, activity.updatedAt)
+      const shown = this.#entries.get(activity.conversationId)
+      if (shown?.threadId !== entry.threadId) return
+      if (activity.updatedAt < (this.#activityAt.get(shown) ?? -Infinity)) return
+      this.#activityAt.set(shown, activity.updatedAt)
       this.controlPreviews.activity(entry.threadId, activity)
       this.#options.emit({ type: "control-activity", payload: address ? JSON.stringify(event.data) : head.payload })
       return
