@@ -476,12 +476,13 @@ test("a fresh capture in flight cannot starve the other eligible Sessions", asyn
         sessions: recent ? names.slice(0, 2).map(name => window(name)) : [], paused: false,
         inventory: { originals: remote.id, copies: "copies", history: "on", keys: names.map(name => "synthetic\n" + name) },
       })
-      await started.promise
+      await reaching(started.promise, "the first Session's push never reached the account, so nothing held it in flight")
       await at.capture("first")
       uploads.look()
       release.resolve()
       await uploads.reconciled()
-      const requests = remote.requests.map(request => request.nativeId)
+      // The order the Sessions' bundles went in: a pack, sent before a bundle that goes alone, names no Session.
+      const requests = remote.requests.filter(request => request.nativeId).map(request => request.nativeId)
       assert.deepEqual(requests.slice(0, 2), ["first", "next"])
       assert.deepEqual(requests.slice(2).sort(), ["first", "old"])
       assert.equal(uploads.status().history.whole, names.length)
@@ -492,6 +493,19 @@ test("a fresh capture in flight cannot starve the other eligible Sessions", asyn
     }
   }
 })
+
+/**
+ * `promise`, or a failure saying `why` if it hasn't settled in a minute: a wait on something the code under test should
+ * do, which a change that stops it doing so would leave waiting for good, the uploads' timers keeping the process up.
+ */
+async function reaching(promise, why) {
+  let timer
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(why)), 60_000)))])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 async function pairedUploads(nativeId) {
   const at = await scratch(["old", "live"])

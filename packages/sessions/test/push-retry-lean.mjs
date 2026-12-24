@@ -303,6 +303,8 @@ test("a part too big to carry with its bundle asks once at the try after one tha
     const asked = { calls: remote.asked, hashes: remote.hashesAsked }
     await failing(sync.push("codex", "s1"))
     assert.equal(remote.asked - asked.calls, 1, "the first try asked once")
+    const versions = store.exportFor(`${remote.id}/check`, "codex", "s1").bundle.units[0].versions
+    assert.equal(remote.hashesAsked - asked.hashes, new Set(versions.at(-1).chunks.match(/.{64}/g)).size, "about every chunk the version names")
     remote.putting = "answered"
     const retry = { calls: remote.asked, hashes: remote.hashesAsked }
     await sync.push("codex", "s1")
@@ -332,16 +334,26 @@ test("a push the remote refuses for a gap sends the head whole again", async () 
         return { holdings, next: null }
       }
     }
+    // Marks as a capture writes them, the same at every turn.
+    const marks = { listing: "row", linked: "1" }
+    const exportSteps = store.exportSteps.bind(store)
+    store.exportSteps = function* (...args) {
+      const page = yield* exportSteps(...args)
+      if (page) page.bundle.marks = { ...page.bundle.marks, ...marks }
+      return page
+    }
     const remote = new Holding("account/devices/d1/originals")
     const sync = new RecordSync(store, remote, { soleWriter: true })
     await sync.push("codex", "s1")
     const layout = structuredClone(remote.layout)
     assert.ok(Object.keys(layout.roots).length)
+    assert.deepEqual(remote.marks, marks)
     for (let n = 0; n < 3; n++) {
       await turn()
       await sync.push("codex", "s1")
     }
     assert.deepEqual(remote.bundles.at(-1).layout.roots, {}, "a later push left the head out")
+    assert.deepEqual(remote.bundles.at(-1).marks, {})
     // The remote holds less than was believed: only each unit's first version, and not the session's layout or marks.
     for (const [key, versions] of remote.units) remote.units.set(key, versions.slice(0, 1))
     Object.assign(remote, { layout: undefined, marks: undefined })
@@ -350,7 +362,9 @@ test("a push the remote refuses for a gap sends the head whole again", async () 
     const again = remote.bundles.at(-1)
     assert.ok(again.units.every((unit) => (unit.versions[0]?.seq ?? 1) > 0), "the retry goes on from what the remote holds")
     assert.deepEqual(again.layout, layout, "and carries the head whole")
+    assert.deepEqual(again.marks, marks, "its marks too")
     assert.deepEqual(remote.layout, layout, "so the remote has the session's layout again")
+    assert.deepEqual(remote.marks, marks, "and its marks")
   } finally {
     await close()
   }
