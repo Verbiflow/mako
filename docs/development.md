@@ -407,10 +407,12 @@ would only bring the same batches back inside a second whole window. It goes
 to the read's own taker, as a current answer does: a start answered behind
 its own first batches is adopted as the start's (`adoptStart`: the binding it
 replies on, the follow-ups typed while it started), where it used to be taken
-without being adopted, and a prompt it held that a replayed batch carries isn't
-staged again beside its request. A capture or a conditional take that wants
-none of it no longer has it applied for it: the held batches already read the
-conversation again. This also covers reopening a listed Thread
+without being adopted, and a prompt it held that the window then holds, as a
+request, a transfer or a steer the host took, isn't staged again beside it
+(`holdsPrompt`). A capture or a conditional take that leaves the window behind
+it still has it applied through the door, as an older answer was before: the
+held batches start no read of their own while a permanent failure is on
+record, so nothing else would bring the window forward. This also covers reopening a listed Thread
 whose owner keeps answering behind the listing, even when there is no
 buffered batch. Leaving it cancels that listing’s next retry.
 A client making the same call about the same thing 40 times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
