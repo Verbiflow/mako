@@ -15,9 +15,9 @@ const KEEP_ALIVE_SLACK_MS = 2_000
  * from a call going out to its answer, which is never less than the path's (the server's own time is in it too).
  *
  * The first pool is made before any round trip is known, so it's replaced by one made for the first measured, and the
- * measure starts over whenever it's shown wrong (a call on a kept connection heard nothing back: a slower path). The
- * cloud's own gateway says no keep-alive and keeps an idle connection minutes, so there undici's own few seconds stand
- * and this changes nothing; it holds a server that does say, however far off.
+ * measure starts over whenever it's shown wrong (a call on a kept connection heard nothing back: a slower path). A
+ * server that says no keep-alive keeps undici's own few idle seconds, and this changes nothing there; it holds a server
+ * that does say, however far off.
  */
 export class CloudPool {
   #agent: Agent | undefined
