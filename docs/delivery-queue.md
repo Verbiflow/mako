@@ -182,13 +182,17 @@ it didn't raise, and a question's answer goes as the request of the question's i
 watcher's host with its operation id and sent again as that same operation each time something says its owner may be
 back: this computer's own link to the gateway opening again or a wake (every owner), or, for that owner alone, a
 direct route to it opening or closing, the account saying it woke (`device-quiet` with no `since`), its own events
-arriving, or a check of it answering, and a cloud Thread's machine once it answers. Nothing on the watcher polls for an
-owner that's back. A device whose link blips for less than the account's quiet threshold is never said quiet, so never
+arriving, or a check of it answering, and a cloud Thread's machine once it answers. Nothing on the watcher polls while an
+answer waits. A device whose link blips for less than the account's quiet threshold is never said quiet, so never
 said awake, and one whose agent waits for this very answer sends no events, so the gateway covers that case: it keeps a
 call for a device whose link just dropped until its next link and sends it there, and carries an answer already on its
-way as the link dropped to the next link too, since the device settles a repeat by its key. So an answer meets an
-unknown outcome only once the device has been away past that threshold, and the account then says when it woke; a
-watcher without that gateway would wait here until something else said the owner was back. Another device's events
+way as the link dropped to the next link too, since the device settles a repeat by its key. One it couldn't keep (past
+what it keeps for a device) it answers as unknown at once, and the try repeats it under its id, which the gateway then
+keeps for the next link. So an answer waits here only once its device has been away past that threshold, and the
+account then says when it woke; a watcher without that gateway would wait here until something else said the owner
+was back. A cloud Thread has no such word, and needs none: the gateway keeps a call whose machine dropped it, and
+queues a repeat of its id until the machine runs, waking it, so the answer's own repeats hand it over; its delivery
+brings the Thread's events, which send it once more to read the answer kept by its id. Another device's events
 say nothing of it: before, every followed Thread's event sent every held answer again, one gateway call each while
 their owner slept. A repeat joins the first run while the owner keeps it (`CarriedOperations`, ten minutes
 after it settles); the owner's own receipt answers one after that. Nothing is timed or capped beyond the repeats any

@@ -200,15 +200,23 @@ export function gatewayCompactLine(sent: RuntimeEvent, maxBytes = MAX_EVENT_BYTE
 
 /**
  * `sent` with its roster as what changed (`ROSTER_LIVE_FORM`), as another host reads it over a direct route; undefined
- * where it has no such form. The gateway carries no such form, so it has no size of the gateway's to keep to.
+ * where it has no such form, or none under `MAX_EVENT_BYTES`, the size its whole and compact lines keep to: a direct
+ * watcher then gets the next form every watcher reads, down to the whole line, which says to read the conversation
+ * again where it can't carry the batch.
  */
-export function directRosteredLine(sent: RuntimeEvent): string | undefined {
-  return olderReadable(sent.rostered)
+export function directRosteredLine(sent: RuntimeEvent, maxBytes = MAX_EVENT_BYTES): string | undefined {
+  const text = olderReadable(sent.rostered)
+  return text !== undefined && fits(text, maxBytes) ? text : undefined
 }
 
-/** `sent` with its history page as what changed (`BASE_PATCH_LIVE_FORM`), as another host reads it over a direct route (`directRosteredLine`). */
-export function directPatchedLine(sent: RuntimeEvent): string | undefined {
-  return olderReadable(sent.patched)
+/**
+ * `sent` with its history page as what changed (`BASE_PATCH_LIVE_FORM`), as another host reads it over a direct route
+ * (`directRosteredLine`). A page too large to go whole is patched with the newest turn's entries in full, which a turn
+ * with a long output can take past the size: its watchers read the conversation again instead.
+ */
+export function directPatchedLine(sent: RuntimeEvent, maxBytes = MAX_EVENT_BYTES): string | undefined {
+  const text = olderReadable(sent.patched)
+  return text !== undefined && fits(text, maxBytes) ? text : undefined
 }
 
 /** An event as another device's build reads it, whatever it predates (`olderReadable`). */

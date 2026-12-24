@@ -11,9 +11,14 @@ export class Foreground {
   #waiters: Array<() => void> = []
   #firstStart: (() => void) | undefined
   #firstDesk: (() => void) | undefined
+  #deskAnswered: Promise<void> = Promise.resolve()
 
   /** Holds the foreground for `name` until the returned function is called, or `capMs` has passed. */
   hold(name: string, capMs = 60_000): () => void {
+    return this.#hold(name, capMs)
+  }
+
+  #hold(name: string, capMs: number, ended?: () => void): () => void {
     const key = Symbol(name)
     this.#holds.set(key, { name, since: performance.now() })
     const timer = setTimeout(() => release(true), capMs)
@@ -21,6 +26,7 @@ export class Foreground {
     const release = (capped = false) => {
       if (!this.#holds.delete(key)) return
       clearTimeout(timer)
+      ended?.()
       if (capped) hostLog("foreground", "a hold reached its cap; routine work goes on", { name, capMs })
       if (!this.#holds.size) {
         const waiters = this.#waiters
@@ -51,7 +57,19 @@ export class Foreground {
    * the core loaded, behind 12 s of Fins read in to resume, while it took 0.1 s on its own.
    */
   awaitFirstDesk(capMs: number): void {
-    this.#firstDesk ??= this.hold("the first window's desk", capMs)
+    if (this.#firstDesk) return
+    let answered = () => {}
+    this.#deskAnswered = new Promise((resolve) => (answered = resolve))
+    this.#firstDesk = this.#hold("the first window's desk", capMs, answered)
+  }
+
+  /**
+   * Resolves once the first window's desk is answered, or its hold reached its cap: at once on a host that awaits no
+   * desk (a cloud machine). Unlike `idle`, no other hold delays it, a start's included: what waits here can be what a
+   * start waits for (`takeUpLeft`).
+   */
+  firstDeskAnswered(): Promise<void> {
+    return this.#deskAnswered
   }
 
   /** A window's desk was answered: the first desk, if awaited, is over. */
