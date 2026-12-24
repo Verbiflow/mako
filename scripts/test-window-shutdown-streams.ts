@@ -1,98 +1,86 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
+import { request, type ClientRequest } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { WindowShutdown } from "@mako/host/application/window-shutdown"
-import { invokeRuntime, subscribeRuntime } from "@mako/host/transport/connection"
+import { subscribeRuntime } from "@mako/host/transport/connection"
 import { startWebHost } from "@mako/host/transport/server"
 import { localHost } from "../packages/client/src/transport.ts"
 
 /**
- * A stopping host asks every reader to save and close, and waits only for its desk windows; who holds the host up is a
- * separate question. A reader that says nothing about itself (a `@mako/client` script, the CLI following a
- * conversation, a desk from before windows said so) follows the host: it holds it up as a client, hears the request,
- * and its word is taken but never waited for. An observer (another host, an agent view) holds nothing. Before this, a
- * host waited at quit for every stream not marked an observer, so one `events()` from `@mako/client` held a quit for
- * the 15 s timeout and then failed it ("A Mako window could not save and close safely").
+ * What the host makes of each reader of its events (docs/updates-and-exit.md). A stopping host waits for windows: a
+ * desk that says it's one, or a desk from an older build, which says nothing and asks for history as every desk did.
+ * Everything else is followed and never waited for: a follower (`@mako/client`, the CLI; this build says so), an older
+ * script that says nothing and asks for no history, and an observer, which also holds nothing. Before this, a host
+ * waited at quit for every stream not marked an observer, so one `events()` from `@mako/client` held a quit for the
+ * 15 s timeout and then failed it ("A Mako window could not save and close safely").
  */
 const root = await mkdtemp(join(tmpdir(), "mako-shutdown-streams-"))
 const socket = join(root, "host.sock")
-const shutdown = new WindowShutdown()
-const acknowledged: string[] = []
-const host = await startWebHost(socket, async (channel, args, client) => {
-  if (channel !== "mako:shutdown-ack" || !client) return "null"
-  // As the host's own handler (`application/index.ts`): a word it won't take is an error the window shows.
-  if (!shutdown.acknowledge(String(args[0]), client)) throw new Error("The shutdown request is no longer active.")
-  acknowledged.push(client)
-  return "null"
-}, async () => new Response(""), undefined, { protocol: 1, instanceId: randomUUID(), pid: process.pid, version: "fixture", methods: [] })
+const host = await startWebHost(socket, async () => "null", async () => new Response(""), undefined, { protocol: 1, instanceId: randomUUID(), pid: process.pid, version: "fixture", methods: [] })
 const stops: (() => void)[] = []
-const ackFailures: string[] = []
-/** A reader that saves and acknowledges when asked, as a desk does: `role` says whether it declares itself. */
-const desk = (role?: "window") => {
-  const client = randomUUID()
-  const state = { client: `web:${client}`, ready: false, asked: 0 }
-  stops.push(subscribeRuntime(socket, client, (packet) => {
-    if (packet.channel === "ready") state.ready = true
-    else if (packet.type === "app-shutdown") {
-      state.asked++
-      invokeRuntime(socket, client, "mako:shutdown-ack", [JSON.parse(packet.payload).requestId])
-        .catch((error: Error) => ackFailures.push(`${state.client}: ${error.message}`))
-    }
-  }, () => undefined, { history: true, ...role && { role } }))
+const left: string[] = []
+stops.push(host.olderLeft((client) => left.push(client)))
+/** A reader from an older build: it sends no role, as none did; a desk asked for history. */
+function older(history: boolean) {
+  const id = randomUUID()
+  const state = { client: `web:${id}`, text: "", request: undefined as ClientRequest | undefined }
+  state.request = request({ agent: false, socketPath: socket, path: "/events", method: "POST", headers: { "x-mako-window": id, ...history && { "x-mako-history": "1" } } }, (response) => {
+    response.setEncoding("utf8").on("data", (chunk: string) => { state.text += chunk })
+    response.on("error", () => {})
+  })
+  state.request.on("error", () => {})
+  state.request.end()
+  stops.push(() => state.request?.destroy())
+  return state
+}
+/** A reader of this build in `role`. */
+function current(role: "window" | "observer") {
+  const id = randomUUID()
+  const state = { client: `web:${id}`, ready: false }
+  stops.push(subscribeRuntime(socket, id, (packet) => { if (packet.channel === "ready") state.ready = true }, () => undefined, { role, history: true }))
   return state
 }
 try {
-  // A script following the host through @mako/client, as the CLI does.
   const script = localHost({ socket })
   const heard: string[] = []
   stops.push(script.events((event) => heard.push(event.type)), () => script.close())
-  // A desk from before windows said so: it says nothing, and acknowledges when asked.
-  const older = desk()
-  // Another host watching for its own windows: an observer.
-  const observer = randomUUID()
-  let observerReady = false
-  stops.push(subscribeRuntime(socket, observer, (packet) => { if (packet.channel === "ready") observerReady = true }, () => undefined, { role: "observer" }))
-
-  for (let tries = 0; !(older.ready && observerReady && heard.includes("notice")); tries++) {
+  const window = current("window")
+  const observer = current("observer")
+  const olderDesk = older(true)
+  const olderScript = older(false)
+  for (let tries = 0; !(window.ready && observer.ready && heard.includes("notice") && olderDesk.text.includes("notice") && olderScript.text.includes("notice")); tries++) {
     assert.ok(tries < 400, "every reader attaches")
     host.event({ type: "notice", level: "info", message: "attached" })
     await delay(5)
   }
-  assert.deepEqual(host.windows(), [], "no stream said it's a window")
-  assert.equal(host.clients().length, 2, "the script and the older desk hold the host up")
-  assert.ok(!host.clients().includes(`web:${observer}`), "an observer doesn't")
 
-  // With no window, the host goes on at once, and every reader still hears it's stopping.
-  let began = performance.now()
-  await shutdown.request(host.windows(), (requestId) => host.event({ type: "app-shutdown", requestId, action: "quit" }))
-  assert.ok(performance.now() - began < 100, "nothing is waited for")
-  for (let tries = 0; !(heard.includes("app-shutdown") && acknowledged.includes(older.client)); tries++) {
-    assert.ok(tries < 400, `the script and the older desk hear the request, and the older desk's word is taken (${ackFailures.join("; ")})`)
+  assert.deepEqual(new Set(host.windows()), new Set([window.client, olderDesk.client]), "a declared window and an older desk are waited for")
+  assert.ok(!host.windows().includes(olderScript.client), "an older script that asked for no history isn't")
+  assert.equal(host.clients().length, 4, "the window, the script, the older desk and the older script hold the host up")
+  assert.ok(!host.clients().includes(observer.client), "an observer doesn't")
+  assert.equal(host.windowStream(olderDesk.client) !== undefined, true, "an older desk owns its sampling demand, as a window")
+
+  host.event({ type: "app-shutdown", requestId: "fixture-request", action: "quit" })
+  for (let tries = 0; !(heard.includes("app-shutdown") && olderScript.text.includes("app-shutdown") && olderDesk.text.includes("app-shutdown")); tries++) {
+    assert.ok(tries < 400, "every reader hears the host is stopping")
     await delay(5)
   }
 
-  // Beside a window that says so, the older desk is asked too, and its word doesn't fail.
-  const window = desk("window")
-  for (let tries = 0; !window.ready; tries++) {
-    assert.ok(tries < 400, "the window attaches")
+  // An older desk that goes can't answer: the host hears it went, once its last stream has ended.
+  assert.deepEqual(left, [])
+  olderScript.request?.destroy()
+  olderDesk.request?.destroy()
+  for (let tries = 0; !left.length; tries++) {
+    assert.ok(tries < 400, "the host hears the older desk went")
     await delay(5)
   }
-  assert.deepEqual(host.windows(), [window.client], "only the stream that said it's a window is one")
-  acknowledged.length = 0
-  began = performance.now()
-  await shutdown.request(host.windows(), (requestId) => host.event({ type: "app-shutdown", requestId, action: "quit" }))
-  const tookMs = performance.now() - began
-  assert.ok(acknowledged.includes(window.client), "the quit went on when the window said it had saved")
-  assert.ok(tookMs < 2_000, `the quit waited only for the window, not the script or the older desk (${Math.round(tookMs)} ms)`)
-  for (let tries = 0; !acknowledged.includes(older.client); tries++) {
-    assert.ok(tries < 400, `the older desk's word is taken beside the window's (${ackFailures.join("; ")})`)
-    await delay(5)
-  }
-  assert.deepEqual(ackFailures, [], "no reader's word was refused")
-  console.log(`Window shutdown over the host socket: every reader hears the request, with or without a window; only a declared window is waited for (${Math.round(tookMs)} ms); an older desk's word is taken, never refused; a @mako/client stream and an older desk hold the host as clients, an observer holds nothing`)
+  await delay(20)
+  assert.deepEqual(left, [olderDesk.client], "only the older desk's going is told, not the older script's")
+  assert.deepEqual(host.windows(), [window.client])
+  console.log("Event readers: a declared window and an older desk (no role, history) are waited for at quit, and an older desk's going is told; a @mako/client follower and an older script are followed and never waited for; an observer holds nothing; every reader hears app-shutdown")
 } finally {
   for (const stop of stops) stop()
   host.close()
