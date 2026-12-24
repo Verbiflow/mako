@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { appendFileSync, existsSync, readdirSync, renameSync, writeFileSync } from "node:fs"
+import fs, { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { syncBuiltinESMExports } from "node:module"
 import { setTimeout as delay } from "node:timers/promises"
 import { SessionCatalog } from "../dist/catalog.js"
 import { identityOf } from "../dist/file-identity.js"
@@ -88,7 +89,7 @@ try {
 
   // A file replaced as its watch is made (in the same turn of the event loop, before macOS registers the watch) left
   // the watch on the file that went: a run heard none of its session's writes again.
-  const [replaced, shared, quiet, missing, failed] = ids
+  const [replaced, shared, quiet, missing, failed, refused] = ids
   const early = watchRun(replaced)
   writeFileSync(`${rollout(replaced)}.next`, begin(replaced) + message("Rewritten whole as it was watched."))
   renameSync(`${rollout(replaced)}.next`, rollout(replaced))
@@ -104,6 +105,15 @@ try {
   measured.push(`a write made as its file's watch was made: told in ${appended.told[0] - appendedAt} ms`)
   appended.stop()
 
+  // And one rewritten in place at the same size then: the same file, as long, written later.
+  const rewritten = watchRun(replaced)
+  const text = readFileSync(rollout(replaced), "utf8")
+  const rewrittenAt = Date.now()
+  writeFileSync(rollout(replaced), text.replace("Rewritten whole", "REWRITTEN WHOLE"))
+  await until(() => rewritten.told.length > 0, "a same-size rewrite made as the file's watch was made")
+  measured.push(`a same-size rewrite made as its file's watch was made: told in ${rewritten.told[0] - rewrittenAt} ms`)
+  rewritten.stop()
+
   // The state database every Codex session shares holds their names, none of their entries: a write there tells no run.
   const named = watchRun(shared)
   const others = [quiet, missing].map(watchRun)
@@ -118,6 +128,45 @@ try {
   assert.deepEqual([named, ...others].map((run) => run.told.length), [0, 0, 0], "a write to the shared database tells no run")
   assert.deepEqual([...catalog["writeFiles"].keys()].filter((file) => file.startsWith(database)), [], "as no run watches it")
   measured.push(`${await toldOf(named, () => appendFile(rollout(shared), message("A step.")), "a run's own write")} ms to tell a run of its own write`)
+
+  // Changes heard close together are told once at once and once when the interval ends, on the monotonic clock.
+  await delay(150)
+  const toldBefore = named.told.length
+  for (let change = 0; change < 10; change++) catalog["fileWritten"](rollout(shared))
+  assert.equal(named.told.length - toldBefore, 1, "ten changes heard at once are told once at once")
+  await delay(200)
+  assert.equal(named.told.length - toldBefore, 2, "and once more when the interval ends")
+  // A clock set back an hour doesn't hold the next telling for that hour.
+  const realNow = Date.now
+  Date.now = () => realNow() - 3_600_000
+  try {
+    const toldThen = named.told.length
+    catalog["fileWritten"](rollout(shared))
+    await delay(150)
+    assert.equal(named.told.length - toldThen, 1, "a change after the clock was set back is told")
+  } finally {
+    Date.now = realNow
+  }
+
+  // A file replaced while its watch hears nothing (as one replaced before macOS registered the watch) is watched again
+  // when the root hears the rename, and at the active look: what was there is no longer the file watched.
+  const deaf = others[0]
+  const deafen = () => catalog["writeFiles"].get(rollout(quiet)).watcher.close()
+  const replace = (text) => {
+    writeFileSync(`${rollout(quiet)}.next`, begin(quiet) + message(text))
+    renameSync(`${rollout(quiet)}.next`, rollout(quiet))
+  }
+  deafen()
+  replace("Replaced while its watch heard nothing.")
+  watches.hear(rollout(quiet), "rename")
+  await until(() => deaf.told.length > 0, "a file the root heard replaced")
+  await toldOf(deaf, () => appendFile(rollout(quiet), message("Written after the root heard it replaced.")), "a write to a file the root heard replaced")
+  deafen()
+  replace("Replaced again, heard by nothing.")
+  const toldDeaf = deaf.told.length
+  await catalog.reconcileActive()
+  await until(() => deaf.told.length > toldDeaf, "a file the active look found replaced")
+  await toldOf(deaf, () => appendFile(rollout(quiet), message("Written after the active look found it replaced.")), "a write to a file the active look found replaced")
 
   // A session file that went and came back is watched again when the root hears it come: its writes are heard.
   const gone = others[1]
@@ -145,13 +194,36 @@ try {
   assert.notEqual(held.watcher, broken, "a failed watch is made again")
   await toldOf(failing, () => appendFile(rollout(failed), message("Written after the watch failed.")), "a write after the watch failed")
 
+  // A watch that can't be made on a file that's there (out of file handles, inotify's watches used up) is made at the
+  // active look once it can be.
+  const realWatch = fs.watch
+  fs.watch = (path, ...rest) => {
+    if (path !== rollout(refused)) return realWatch(path, ...rest)
+    fs.watch = realWatch
+    syncBuiltinESMExports()
+    throw Object.assign(new Error("EMFILE: too many open files, watch"), { code: "EMFILE" })
+  }
+  syncBuiltinESMExports()
+  const starved = watchRun(refused)
+  assert.equal(fs.watch, realWatch, "the watch was refused once")
+  assert.equal(catalog["writeFiles"].get(rollout(refused)).watcher, null, "a watch that couldn't be made is none")
+  await catalog.reconcileActive()
+  assert.ok(catalog["writeFiles"].get(rollout(refused)).watcher, "the active look makes it")
+  await toldOf(starved, () => appendFile(rollout(refused), message("Written once it could be watched.")), "a write once the file could be watched")
+
   // Every watch made along the way is let go: a run's watch of a file it replaced, failed or lost leaks no handle.
-  for (const run of [named, failing, ...others]) run.stop()
+  for (const run of [named, failing, starved, ...others]) run.stop()
   assert.equal(catalog["writeFiles"].size, 0, "no watched file is kept")
   if (fdFolder) assert.equal(openFiles(), baselineFiles, "and no file handle")
   state.close()
 
   await catalog.stop()
+  // A watch asked for once the catalog has stopped watches nothing.
+  const stoppedFiles = openFiles()
+  const late = catalog.watchWrites(rollout(shared), () => {})
+  assert.equal(catalog["writeFiles"].get(rollout(shared))?.watcher ?? null, null, "a stopped catalog makes no watch")
+  if (fdFolder) assert.equal(openFiles(), stoppedFiles, "nor holds a file handle for one")
+  late()
   console.log(`write watches: on the file that's there, only the files a session's entries are in, no handle kept\n  ${measured.join("\n  ")}`)
 } finally {
   await rm(home, { recursive: true, force: true })
