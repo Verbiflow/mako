@@ -141,6 +141,103 @@ assert.deepEqual(drawnFrom(later, "native-assistant-@s2"), drawnFrom(whole, "nat
 const steer = whole.messages.find((message) => message.requestId === "s2")
 assert.equal(steer?.steeringFor, steeredLive.messages.find((message) => message.requestId === "s2")?.steeringFor, "the steer names its prompt as live")
 
+// Turns whose record says them otherwise than the stream: each live name is kept once the record covers the turn.
+const turnFrames = (n: number) => frames(n * 10, n * 10 + 10)
+const coveredNames = (live: Entry[], kept: Entry[]) => {
+  const merge = mergedBase({ ...page, entries: kept, total: kept.length }, live, live.length, 0)
+  assert.ok(merge.merge && !merge.merge.unaligned)
+  return {
+    live: projectLive({ blocks: live, base: null, session }).messages,
+    covered: projectLive({ blocks: live, base: merge.base, baseCoveredBlocks: live.length, session }).messages,
+  }
+}
+const holding = (messages: ChatMessage[], text: string) => messages.find((message) => message.blocks.some((block) =>
+  (block.type === "text" && block.text === text) || (block.type === "thinking" && block.thinking === text)))?.id
+{
+  // A marker only the record holds before a reply's words is no reply: the words keep the reply's place.
+  const { live, covered } = coveredNames(
+    [{ type: "user", requestId: "n1", text: "Go", stream: turnFrames(0) }, { type: "text", id: "m_n1", text: "Answer.", stream: turnFrames(1) }],
+    [{ type: "user", id: "@n0", text: "Go", record: { ranges: [[0, 10]] } }, { type: "event", id: "@n1", label: "Context compacted", record: { ranges: [[10, 12]] } },
+      { type: "text", id: "@n2", text: "Answer.", record: { ranges: [[12, 20]] } }])
+  assert.equal(holding(covered, "Answer."), holding(live, "Answer."), "a record-only marker leaves the reply its name")
+  assert.ok(!covered.some((message) => message.id === "acp-event-1"), "and takes no live place")
+}
+{
+  // The record keeps the empty thinking that opened the reply live: it opens it under that place.
+  const { live, covered } = coveredNames(
+    [{ type: "user", requestId: "n2", text: "Go", stream: turnFrames(0) }, { type: "thinking", id: "th_n2", text: "", stream: turnFrames(1) },
+      { type: "text", id: "m_n2", text: "Answer.", stream: turnFrames(2) }],
+    [{ type: "user", id: "@k0", text: "Go", record: { ranges: [[0, 10]] } }, { type: "thinking", id: "@k1", text: "", record: { ranges: [[10, 20]] } },
+      { type: "text", id: "@k2", text: "Answer.", record: { ranges: [[20, 30]] } }])
+  assert.deepEqual(covered.map((message) => message.id), live.map((message) => message.id), "the kept empty thinking opens the reply under its live name")
+}
+{
+  // Empty thinking at the very first block opened the reply live.
+  const { live, covered } = coveredNames(
+    [{ type: "thinking", id: "th_n4", text: "", stream: turnFrames(0) }, { type: "text", id: "m_n4", text: "Answer.", stream: turnFrames(1) }],
+    [{ type: "text", id: "@q0", text: "Answer.", record: { ranges: [[0, 20]] } }])
+  assert.equal(holding(covered, "Answer."), "acp-assistant-0")
+  assert.equal(holding(covered, "Answer."), holding(live, "Answer."), "words walk back to the first block")
+}
+{
+  // An empty block that ended a reply with its usage: the thinking after it opened the next reply live, at its own place.
+  const { live, covered } = coveredNames(
+    [{ type: "user", requestId: "n5", text: "Go", stream: turnFrames(0) }, { type: "text", id: "m_a", text: "First.", stream: turnFrames(1) },
+      { type: "text", id: "m_end", text: "", usage, stream: turnFrames(2) }, { type: "thinking", id: "th_next", text: "Next.", stream: turnFrames(3) }],
+    [{ type: "user", id: "@e0", text: "Go", record: { ranges: [[0, 10]] } }, { type: "text", id: "@e1", text: "First.", usage, record: { ranges: [[10, 30]] } },
+      { type: "thinking", id: "@e2", text: "Next.", record: { ranges: [[30, 40]] } }])
+  assert.equal(holding(covered, "Next."), "acp-assistant-3")
+  assert.equal(holding(covered, "Next."), holding(live, "Next."), "words don't walk back past a block that ended its reply")
+}
+{
+  // Words that name their model opened a reply of their own live, after empty thinking that opened another.
+  const { live, covered } = coveredNames(
+    [{ type: "user", requestId: "n6", text: "Go", stream: turnFrames(0) }, { type: "thinking", id: "th_n6", text: "", stream: turnFrames(1) },
+      { type: "text", id: "m_n6", text: "Answer.", model: "gpt-test", stream: turnFrames(2) }],
+    [{ type: "user", id: "@m0", text: "Go", record: { ranges: [[0, 10]] } }, { type: "text", id: "@m1", text: "Answer.", model: "gpt-test", record: { ranges: [[10, 30]] } }])
+  assert.equal(holding(covered, "Answer."), "acp-assistant-2")
+  assert.equal(holding(covered, "Answer."), holding(live, "Answer."), "words that open their own reply keep their own place")
+}
+{
+  // Reasoning only the record holds, then a warning only the stream shows (Codex keeps none), then the reply's words:
+  // the warning ends the run before it, so the run opens no reply under the words' place and the warning keeps its own.
+  const { live, covered } = coveredNames(
+    [{ type: "user", requestId: "n7", text: "Go", stream: turnFrames(0) }, { type: "event", label: "Warning", detail: "Slow network", stream: turnFrames(1) },
+      { type: "text", id: "m_n7", text: "Answer.", stream: turnFrames(2) }],
+    [{ type: "user", id: "@w0", text: "Go", record: { ranges: [[0, 10]] } }, { type: "thinking", id: "@w1", text: "Thinking it over.", record: { ranges: [[10, 15]] } },
+      { type: "text", id: "@w2", text: "Answer.", record: { ranges: [[20, 30]] } }])
+  assert.ok(covered.some((message) => message.id === "acp-event-1"), "the warning keeps its live name")
+  assert.equal(holding(covered, "Answer."), holding(live, "Answer."), "and the words theirs")
+}
+{
+  // A base an earlier merge stamped, which no longer aligns with the blocks (they differ past what is compared): no
+  // stamp stays, since none of its places names what it did.
+  const many = 1100
+  const stamped: Entry[] = Array.from({ length: many }, (_, n) => ({ type: n % 2 ? "text" : "thinking", id: `@u${n}`, text: `Recorded ${n}.`, block: n }))
+  const other: Entry[] = Array.from({ length: many }, (_, n) => ({ type: "user", requestId: `x${n}`, text: `Streamed ${n}` }))
+  const unaligned = mergedBase({ ...page, entries: stamped, total: stamped.length }, other, other.length, 0)
+  assert.ok(unaligned.merge?.unaligned, "the two don't align")
+  assert.ok(unaligned.base.entries.every((entry) => entry.block === undefined), "and no stamp stays")
+}
+{
+  // A base page that begins after the live part does (its earlier pages unread): stamped as the whole is, so a reader
+  // holding it names each item as one holding the whole base does, and reading the pages before it renames nothing.
+  const turns: Entry[] = [], kept: Entry[] = []
+  for (let n = 0; n < 6; n++) {
+    turns.push({ type: "user", requestId: `t${n}`, text: `Ask ${n}`, stream: turnFrames(3 * n) },
+      { type: "tool", id: `c${n}`, name: "exec_command", status: "completed", input: `ls ${n}`, output: "ok", stream: turnFrames(3 * n + 1) },
+      { type: "text", id: `m${n}`, text: `Done ${n}.`, stream: turnFrames(3 * n + 2) })
+    kept.push({ type: "user", id: `@u${n}`, text: `Ask ${n}`, record: { ranges: [[30 * n, 30 * n + 10]] } },
+      { type: "tool", id: `c${n}`, name: "exec_command", status: "completed", input: `ls ${n}`, output: "ok", record: { ranges: [[30 * n + 10, 30 * n + 20]] } },
+      { type: "text", id: `@t${n}`, text: `Done ${n}.`, record: { ranges: [[30 * n + 20, 30 * n + 30]] } })
+  }
+  const whole = mergedBase({ ...page, entries: kept, total: kept.length }, turns, turns.length, 0)
+  const later = mergedBase({ ...page, entries: kept.slice(10), start: 10, total: kept.length, hasEarlier: true }, turns, turns.length, 0)
+  assert.deepEqual(later.base.entries.map((entry) => entry.block), whole.base.entries.slice(10).map((entry) => entry.block), "the page is stamped as the whole is")
+  const drawn = (base: ThreadPage) => names(projectLive({ blocks: turns, base, baseCoveredBlocks: turns.length, session }).messages)
+  assert.deepEqual(drawn(later.base), drawn({ ...whole.base, entries: whole.base.entries.slice(10), start: 10, hasEarlier: true }), "a reader of the page names its items as a reader of the whole")
+}
+
 // The stamp crosses builds either way, as the journal, the daemon's copies and the wire carry entries: a build from
 // before reads a stamped entry and drops the field it doesn't know, and this one reads an entry with none.
 const stamped = merged.base.entries.find((entry) => entry.type === "text")!
