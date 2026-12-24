@@ -1,7 +1,7 @@
 import { promptDelivery, type PendingPrompt } from "@/state/prompt-delivery"
 import type { AcpConversation } from "@/state/acp-state"
 import type { LiveSnapshot, ChatMessage } from "@/lib/types"
-import { entriesToMessages, type PlanStep } from "@/lib/entry-messages"
+import { entriesToMessages, streamPlace, type LivePlaces, type PlanStep } from "@/lib/entry-messages"
 import { reconcileMessages } from "@/lib/reconcile"
 import { foldTools } from "@/lib/tools"
 import { toExchanges, type Exchange } from "@/lib/exchanges"
@@ -27,7 +27,7 @@ interface ProjectionCache {
   input: ProjectionInput
   pending?: PendingPrompt[]
   starting: boolean
-  cursor: { start: number; turn: number; plan: PlanStep[] }
+  cursor: { start: number; plan: PlanStep[] }
   messageStart: number
   exchangeStart: number
   /** The projection's newest turn is one exchange from `cursor.start` on, so the next can re-project only that tail. */
@@ -115,8 +115,7 @@ export function projectLive(
     kind: "live",
     running: snapshot.session.status === "running",
     provider: snapshot.session.harness,
-    cursor: { start: localCovered(snapshot), turn: snapshot.history?.turnStart ?? 0, plan: [],
-      offset: snapshot.history?.blockStart, token: snapshot.history?.token },
+    cursor: { start: localCovered(snapshot), plan: [], offset: snapshot.history?.blockStart, token: snapshot.history?.token },
   })
   const base = snapshot.base
     ? entriesToMessages(snapshot.base.entries, {
@@ -125,6 +124,7 @@ export function projectLive(
         provider: snapshot.base.ref.harness,
         token: snapshot.history?.token,
         path: snapshot.base.ref.path,
+        live: coveredPlaces(snapshot),
       }).messages
     : []
   if (snapshot.base && snapshot.requests) {
@@ -223,11 +223,9 @@ function remember(
     localCovered(input),
     input.blocks.findLastIndex(opensTurn)
   )
-  let turn = previous?.cursor.turn ?? input.history?.turnStart ?? 0
   let plan = previous?.cursor.plan ?? []
   for (let index = previous?.cursor.start ?? localCovered(input); index < start; index++) {
     const block = input.blocks[index]
-    if (isTurnStart(block)) turn++
     if (block?.type === "plan") plan = block.entries
   }
   const opener = input.blocks[start]
@@ -254,7 +252,7 @@ function remember(
     input: { ...input, session: { ...input.session } },
     pending,
     starting,
-    cursor: { start, turn, plan },
+    cursor: { start, plan },
     messageStart,
     tools: toolInputs(result.messages.slice(messageStart)),
     exchangeStart: opened !== undefined
@@ -314,4 +312,25 @@ export function projectAcp(conversation: AcpConversation): LiveProjection {
 
 function localCovered(input: ProjectionInput): number {
   return Math.max(0, (input.baseCoveredBlocks ?? 0) - (input.history?.blockStart ?? 0))
+}
+
+/**
+ * Where each live block the base now covers stands, for the base's entries merged with them (`streamPlace`): the record's
+ * copy of an item is drawn under the live item's name, so a turn the record comes to cover, after a read or as its
+ * session settles, keeps its rows rather than drawing each again under another, and every desk that holds the block
+ * names it alike, however soon its base changed.
+ */
+function coveredPlaces(input: ProjectionInput): LivePlaces | undefined {
+  const covered = Math.min(localCovered(input), input.blocks.length)
+  if (!covered) return undefined
+  const offset = input.history?.blockStart ?? 0
+  const places = new Map<string, number>()
+  for (let index = 0; index < covered; index++) {
+    const key = streamPlace(input.blocks[index]!)
+    if (key !== undefined && !places.has(key)) places.set(key, offset + index)
+  }
+  return places.size ? (entry) => {
+    const key = streamPlace(entry)
+    return key === undefined ? undefined : places.get(key)
+  } : undefined
 }

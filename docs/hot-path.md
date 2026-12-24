@@ -184,6 +184,16 @@ Four rules hold this together, and each has a specific failure it prevents:
   its own (`acp.openThread`), never its owner's as well; one it holds nothing
   of is read at its newest page, and a place a pane was reading further back
   is read after that page is drawn, in one read (`loadEarlierLive`).
+  Reconciling keeps an object only under the same name, so an item keeps its
+  name when the record comes to cover it: once a turn's record lands, a read
+  or the session settling merges it over the live blocks (`baseCoveredBlocks`),
+  and each record entry merged with a block the view still holds is named as
+  that block was (`coveredPlaces`, by its first stream frame or its request).
+  A call is named by its block's place, which nothing moves, not by the turns
+  counted since the record's cover, which a merge restarts. Before, every row
+  of a covered turn was drawn again under the record's names, and a desk whose
+  base changed sooner named the turn otherwise than one still drawing it live
+  (`test-merged-identity.ts`).
   A long Fin can have more receipts than fit beside its newest page.
   `readHistoryParts` accepts snapshot frames of up to 524,288 UTF-16
   code units. It uses the first frame’s actual length to ask for the
