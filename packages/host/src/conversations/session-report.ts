@@ -1772,10 +1772,10 @@ export class SessionPublisher {
     // that's the one up.
     if (this.#passed(conversation)) return
     // A direct watch or a subscription from before an account change is not a history grant.
-    if (event.type === "live-batch" && this.#publication && !this.#publication().conversations.has(conversation)) return this.#kept.pass(conversation)
+    if (event.type === "live-batch" && this.#publication && !this.#publication().conversations.has(conversation)) return this.#kept.skip(conversation)
     const line = gatewayEventLine(channel, event)
     if (line.fit === "too-large") {
-      this.#kept.pass(conversation)
+      this.#kept.skip(conversation)
       return hostWarn("sessions", "a watched conversation's event too large for the gateway wasn't sent", { conversation, type: line.type, bytes: line.bytes })
     }
     const n = this.#kept.number(conversation)

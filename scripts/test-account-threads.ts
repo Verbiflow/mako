@@ -1610,6 +1610,50 @@ test("past what's kept on a new link, its watchers read the conversation again a
   }
 })
 
+for (const [what, skipped] of [
+  ["an event too large for the gateway", "too-large"],
+  ["a batch of a conversation no longer published", "unpublished"],
+] as const) test(`${what} while the gateway's link is down isn't sent, and a new link's watchers are told to read the conversation again, not resent what's kept as if nothing were missing`, () => {
+  const sent: Array<{ link: string; revision?: number; historyChanged?: boolean }> = []
+  let relayed = 0
+  const published = new Set(["c"])
+  const publication = { review: true, sessions: new Set<string>(), threads: new Set<string>(), conversations: published, natives: new Map<string, string>() }
+  const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined, publication: () => publication })
+  const served = (name: string) => ({ version: BASE_PATCH_LIVE_VERSION, sessions: () => true, ephemeral: () => false, live: (_conversation: string, event: Payload, numbered?: { n: number }) => {
+    if (name === "first") relayed = numbered!.n
+    const line = readEventLine(event.text)
+    // SAFETY: a batch as this publisher wrote it, read only for its revision and whether it says to read again.
+    const batch = line?.type === "live-batch" ? (JSON.parse(line.payload) as { batch: { revision: number; historyChanged?: true } }).batch : undefined
+    sent.push({ link: name, ...(batch && { revision: batch.revision, ...(batch.historyChanged && { historyChanged: true }) }) })
+    return true
+  } })
+  // SAFETY: links the publisher only compares.
+  const [first, second] = [{} as never, {} as never]
+  publisher.linked({ link: first, served: served("first") } as never)
+  publisher.watch(first, ["c"], undefined, { c: COMPACT_LIVE_FORM })
+  let revision = 0
+  // SAFETY: a batch as a live driver sends one, filled only as far as the publisher reads it.
+  const batch = () => publisher.event("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: "c", revision: ++revision, epoch: "e-1", updates: [] } } as never))
+  batch()
+  // The host's link drops and a new one comes up; the gateway hasn't said what it watches on it yet.
+  publisher.linked({ link: second, served: served("second") } as never)
+  batch()
+  if (skipped === "too-large") {
+    // SAFETY: a move's step as the moves emit it, with more bytes than the gateway carries.
+    publisher.own({ type: "thread-move-step", conversationId: "c", move: "m-1", step: { kind: "packing", detail: "x".repeat(MAX_EVENT_BYTES + 1) } } as never)
+    batch()
+  } else {
+    published.delete("c")
+    batch()
+    published.add("c")
+    batch()
+  }
+  assert.deepEqual(sent, [{ link: "first", revision: 1 }])
+  publisher.watch(second, ["c"], { c: relayed }, { c: COMPACT_LIVE_FORM })
+  assert.deepEqual(sent.filter((one) => one.link === "second"), [{ link: "second", revision, historyChanged: true }], "one notice, at the newest batch")
+  publisher.close()
+})
+
 test("past what's kept on a new link where only a move's steps went by, its watchers aren't told to read the conversation again, and no notice is counted", async () => {
   const live: string[] = []
   const served = { version: 11, sessions: () => true, ephemeral: () => false, live: (_conversation: string, event: Payload) => (live.push(readEventLine(event.text)?.type ?? "unread"), true) }

@@ -125,7 +125,16 @@ export class KeptUpdates {
     return numbered.head
   }
 
-  /** An update of `conversation` nobody is sent: it takes a number, and nothing kept before it can be served. */
+  /**
+   * An update of a watched `conversation` its watchers aren't sent (too large for the gateway, or of a conversation no
+   * longer published): it takes a number and isn't kept, so the next update kept follows a gap, and a follower further
+   * back than it is told to read the conversation again (`keep`), not resent what's kept as if nothing were missing.
+   */
+  skip(conversation: string): void {
+    this.number(conversation)
+  }
+
+  /** An update of `conversation` nobody watches: it takes a number, and its numbering and what's kept of it go. */
   pass(conversation: string): void {
     this.#given(this.head(conversation) + 1)
     this.#numbered.delete(conversation)
