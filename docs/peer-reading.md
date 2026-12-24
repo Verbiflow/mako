@@ -601,7 +601,11 @@ says which causes cost the most. An owner older than the window ignores `why`; o
 `base-changed` is now only a page change the window couldn't take into what it holds (`splicedBase`, `docs/hot-path.md`):
 a page of another history, one that begins past what it holds, a window that doesn't hold every live block from the
 page's covered point on, or a change under a turn it let go of. A page patch it couldn't read against its page is
-`unread-form`.
+`unread-form`. `history-changed` is a page too large to go whole whose change a window couldn't hear as a patch: one
+that reads form 3 or less, one that hears the gateway's link, or a change that reaches back into paged entries
+(`docs/hot-path.md`). The offline copy here reads another device's newest page within 10 s of its turn ending; that
+read of an idle conversation moves its page by the turn its record gained, which a window of form 4 now hears as that
+turn's entries.
 
 ### Diagnosing a shallow offline copy
 
