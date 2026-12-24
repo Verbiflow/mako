@@ -18,6 +18,7 @@ import { openCodeSkillSource } from "./skills.js"
 import { openCodeUpdateSource } from "./updates.js"
 import { openCodeUsageHistory } from "./usage-history.js"
 import { openCodePresentation } from "./presentation.js"
+import { openCodeModelEndpoint } from "./model-endpoint.js"
 
 /**
  * OpenCode v2 runs through its native API: `opencode serve --stdio`, shared by
@@ -85,6 +86,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
     },
     unique: [],
     cloud: cloudAvailable("Mako's pinned build is in the machine image, and the person's OpenCode providers' keys reach the machine (`cloudSignIn`).", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."),
+    modelEndpoint: openCodeModelEndpoint,
     hooks: createOpenCodePlugins(),
     commands: createOpenCodeCommands(),
     toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),

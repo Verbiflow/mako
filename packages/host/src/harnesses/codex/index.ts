@@ -19,6 +19,7 @@ import { CODEX_VERSIONS } from "./versions.js"
 import { codexPlatformPackages } from "./platform-packages.js"
 import { codexUsageHistory } from "./usage-history.js"
 import { codexPresentation } from "./presentation.js"
+import { codexModelEndpoint } from "./model-endpoint.js"
 
 export const installCodex: ProviderModule = (host, context) => {
   const probe = createCodexProcessProbe()
@@ -80,6 +81,7 @@ export const installCodex: ProviderModule = (host, context) => {
     },
     unique: [],
     cloud: cloudAvailable("Mako's pinned build is in the machine image, and the person's ChatGPT sign-in reaches the machine, refresh token withheld (`cloudSignIn`).", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."),
+    modelEndpoint: codexModelEndpoint,
     hooks: createCodexHooks(),
     commands: lacks("Codex 0.159 reads no prompt files: ~/.codex/prompts is retired, and its commands are skills, under Skills"),
     toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),

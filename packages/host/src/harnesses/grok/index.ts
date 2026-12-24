@@ -25,6 +25,7 @@ import {
 } from "../../base/executable.js"
 import { grokPresentation } from "./presentation.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { grokModelEndpoint } from "./model-endpoint.js"
 
 /** xAI's installer, which takes a version as its argument. */
 const GROK_INSTALLER = "https://x.ai/cli/install.sh"
@@ -92,6 +93,7 @@ export const installGrok: ProviderModule = (host, context) => {
       { name: "Announcements", native: "`_x.ai/announcements/update`", mako: noOp("They're xAI's product news for Grok's own pager, so Mako ignores them.") },
     ],
     cloud: cloudAvailable("Mako's pinned build is in the machine image, and the person's Grok sign-in reaches the machine (`cloudSignIn`).", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."),
+    modelEndpoint: grokModelEndpoint,
     hooks: createGrokHooks(),
     commands: createGrokCommands(),
     toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),

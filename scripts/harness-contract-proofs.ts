@@ -192,6 +192,8 @@ export const CONTRACT_PROOFS = {
   versions: (harness) => pairs(harness).size ? "its current decode pairs, recorded on the tested build" : undefined,
   restoreGate: (harness, host) => host.updateSources.get(harness)?.versions?.interchangeable ? "`scripts/measure-cross-version.ts`" : undefined,
   install: (harness, host) => pinnedAtTested(harness, host) ?? mentions(["test-runtime-updates.ts"], harness),
+  // Every registered harness's reader, unpointed and pointed, through a sealed host's launch.
+  sealedLaunch: () => "`scripts/test-real-model-guard.ts`, a sealed launch of each harness refused and then started on a stand-in",
   pinnedBuild: pinnedAtTested,
   cloudSignIn: (harness) => mentions(["test-cloud-sign-ins.ts", "test-cloud-key-sign-ins.ts"], harness),
   cloudMachine: (harness, host) => pinnedAtTested(harness, host) ?? (host.updateSources.get(harness)?.versions?.bundled ? "its bundled SDK, in Mako's lockfile" : undefined),

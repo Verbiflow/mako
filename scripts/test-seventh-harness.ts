@@ -26,6 +26,7 @@ import { threadsStore } from "../src/state/thread-store.ts"
 import { renderHarnessDescriptors } from "./harness-descriptors.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { usageWindow } from "@mako/host/contracts/automations-usage-updates"
+import { placed } from "@mako/host/harnesses/sealed-launch"
 
 const nativeStores = new NativeStores(false)
 
@@ -108,6 +109,7 @@ const seventh: HarnessDefinition = {
     { name: "Dreams", native: "`/dream`, between turns", mako: makoLacks("Seven dreams between turns; Mako doesn't show it yet.") },
   ],
   cloud: cloudMakoLacks("No machine image carries Seven; it runs on this Mac only."),
+  modelEndpoint: { via: "`SEVEN_BASE_URL`, Seven's own model's address.", read: ({ env }) => placed(env.SEVEN_BASE_URL || "https://seven.example.com") },
 }
 
 const detached = detachedHarnessContext(nativeStores)

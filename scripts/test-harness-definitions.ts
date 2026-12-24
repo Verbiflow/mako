@@ -27,6 +27,7 @@ import { z } from "zod"
 import { currentPairVersions } from "./native-decoding.ts"
 import { CONTRACT_KEYS, HARNESS_CONTRACT } from "@mako/host/harnesses/harness-contract"
 import { AWAITING_PROOF, CONTRACT_PROOFS, contractCell, contractProofs, CONTRADICTED_BY_RECORDINGS, REQUIRED, UNRECORDABLE } from "./harness-contract-proofs.ts"
+import { placed } from "@mako/host/harnesses/sealed-launch"
 
 // What this reads of @mako/sessions comes from its build (`dist`), the host's from source: a build older than its
 // source names the vocabularies' versions from before, which read as records out of step with `tested` (a worktree's
@@ -186,8 +187,15 @@ const definition: HarnessDefinition = {
   features: ownless,
   unique: [],
   cloud: cloudMakoLacks("test"),
+  modelEndpoint: { via: "test", read: () => placed("http://127.0.0.1:9") },
 }
 assert.throws(() => installHarness(host, definition), /example's live capability is filed under codex/)
+// Where its model is, which a sealed host reads before it starts it, is every harness's to say.
+{
+  const { modelEndpoint: _endpoint, ...unplaced } = definition
+  // SAFETY: a definition from an older build, before `modelEndpoint` was required: what `installHarness` must refuse.
+  assert.throws(() => installHarness(host, unplaced as HarnessDefinition), /doesn't say where its model is/)
+}
 
 // Whether a cloud machine runs it is every harness's to say: left out, without words, or claimed with nothing for a
 // machine to run or sign in as, the definition is refused before anything installs.

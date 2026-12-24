@@ -190,6 +190,8 @@ export async function installStandIn({ load, providerHost, context, store }) {
     severalAccounts: { several: { kind: "unsupported", reason: "The stand-in has one account." }, limits: { refusal: "The stand-in is never refused.", reading: "The stand-in has no plan to read.", scopes: "The stand-in has one account.", throttle: "The stand-in is never throttled." } },
     unique: [],
     cloud: { kind: "unavailable", lacks: "harness", reason: "No machine image carries the stand-in; it runs on this Mac only." },
+    // It runs no model: its replies are the fixture's own.
+    modelEndpoint: { via: "The stand-in runs no model.", read: () => ({ at: "the stand-in harness's own replies", here: true }) },
   })
 
   /**

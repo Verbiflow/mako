@@ -517,6 +517,13 @@ export const HARNESS_CONTRACT = {
         : updates.install.length ? implemented(`Installed at its tested build by Mako (${updates.install.length} way${updates.install.length === 1 ? "" : "s"}, the first that runs here).`)
           : makoLacks("Mako has no way to install it.")),
   },
+  sealedLaunch: {
+    area: "install", label: "Sealed launches",
+    asks: "Where its model is, read from a launch's environment and the files it reads, so a sealed host (a test's, a bench's or a development world's, `MAKO_SEALED=1`) starts it only on a stand-in on this computer.",
+    declared: "`modelEndpoint`",
+    proof: "`test:real-model-guard`",
+    read: ({ definition }) => implemented(definition.modelEndpoint.via),
+  },
   pinnedBuild: {
     area: "install", label: "Pinned build",
     asks: "Where the vendor publishes each release's build per target, so Mako runs its own copy of `tested`, and the switch that keeps that copy from updating itself.",

@@ -21,6 +21,7 @@ import { claudeUsageHistory } from "./usage-history.js"
 import { claudePresentation } from "./presentation.js"
 import { CLAUDE_AUTH_LOG } from "./auth-diagnostics.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { claudeModelEndpoint } from "./model-endpoint.js"
 
 export const installClaude: ProviderModule = (host, context) => installHarness(host, {
   provider: "claude",
@@ -78,6 +79,7 @@ export const installClaude: ProviderModule = (host, context) => installHarness(h
   },
   unique: [],
   cloud: cloudAvailable("Mako's pinned build is in the machine image, and the person's Claude sign-in reaches the machine, refresh token withheld (`cloudSignIn`).", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."),
+  modelEndpoint: claudeModelEndpoint,
   hooks: createClaudeHooks(),
   commands: createClaudeCommands(),
   toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),

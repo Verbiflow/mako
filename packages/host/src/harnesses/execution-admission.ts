@@ -17,7 +17,8 @@ export interface AccountAdmission {
    * Holds the account for `binding` until the launch's `hold` is released; `pinned` runs it on that account instead of
    * the selected one. `launching`: the Thread it's for, which the keys its routes take are lent to until `lent` ends.
    */
-  resolve(provider: string, binding: string, pinned?: string, launching?: LaunchingThread): Promise<AccountLaunch>
+  /** `cwd`: the folder the session starts in, whose own settings a sealed host reads too. */
+  resolve(provider: string, binding: string, pinned?: string, launching?: LaunchingThread, cwd?: string): Promise<AccountLaunch>
   assertCurrent(provider: string, launch: AccountLaunch, pinned?: string): Promise<void>
   /** The email listed for the launch account, compared with what the native process reports. */
   principal(provider: string, launch: AccountLaunch): Promise<string | undefined>
@@ -29,7 +30,7 @@ export interface AccountAdmission {
 /** Admission as the host's accounts decide it. */
 export function accountAdmission(accounts: HarnessAccounts): AccountAdmission {
   return {
-    resolve: (provider, binding, pinned, launching) => accounts.launch(provider, process.env, { holder: { kind: "session", binding }, ...(pinned !== undefined && { account: pinned }), ...(launching && { thread: launching }) }),
+    resolve: (provider, binding, pinned, launching, cwd) => accounts.launch(provider, process.env, { holder: { kind: "session", binding }, ...(cwd !== undefined && { cwd }), ...(pinned !== undefined && { account: pinned }), ...(launching && { thread: launching }) }),
     assertCurrent: (provider, launch, pinned) => accounts.assertLaunch(provider, launch, pinned),
     principal: async (provider, launch) => launch.selection.kind === "unavailable" ? undefined : accounts.principal(provider, launch.account.name),
     mismatch: (principal, expected) => new ExecutionIdentityMismatch(principal, expected),
@@ -176,7 +177,7 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
       const tooOld = floor && await trace.step("runtime-discovery", () => floor.before(driver.provider))
       if (tooOld) throw new Error(tooOld)
       const thread = options.threadEnvironment?.thread
-      const launch = await trace.step("account", () => admission.resolve(driver.provider, id, options.pinnedAccount?.(), thread ? { thread, repository: cwd } : undefined))
+      const launch = await trace.step("account", () => admission.resolve(driver.provider, id, options.pinnedAccount?.(), thread ? { thread, repository: cwd } : undefined, cwd))
       // Kept before any check can throw, so a superseded open still releases its hold.
       owner.launch = launch
       current(id, owner)

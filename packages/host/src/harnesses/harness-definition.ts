@@ -28,6 +28,7 @@ import type { OneShotCapability } from "./one-shot.js"
 import type { ProviderProcessProbe } from "../threads/index.js"
 import type { ProviderProfileLoader } from "./profile-loader.js"
 import type { ProviderRegistry, ProviderCapability } from "./registry.js"
+import type { ModelEndpoint } from "./sealed-launch.js"
 import type { ProviderUpdateSource } from "./update-source.js"
 import type { ProviderUsageHistory } from "../usage/index.js"
 import { harnessContract, type HarnessContract, type ModelCatalogDeclaration, type RenderingDeclaration } from "./harness-contract.js"
@@ -86,6 +87,11 @@ export interface HarnessDefinition {
    * expectation, and `unavailable` a gap the checklist names until it's closed.
    */
   cloud: CloudPlacement
+  /**
+   * Where its model is, read from a launch's environment and the files it reads: a sealed host (`MAKO_SEALED=1`, a
+   * test's, a bench's or a development world's) starts it only when that is on this computer (`sealed-launch.ts`).
+   */
+  modelEndpoint: ModelEndpoint
   hooks: ProviderAuthoringCapability | Absent
   commands: ProviderAuthoringCapability | Absent
   toolEditing: ProviderAuthoringCapability | Absent
@@ -107,7 +113,7 @@ export interface HarnessDefinition {
   artifactPreview: ProviderArtifactPreview | Absent
 }
 
-export type HarnessFamily = Exclude<keyof HarnessDefinition, "provider" | "presentation" | "diagnostics" | "usage" | "rendering" | "models" | "severalAccounts" | "features" | "unique" | "cloud">
+export type HarnessFamily = Exclude<keyof HarnessDefinition, "provider" | "presentation" | "diagnostics" | "usage" | "rendering" | "models" | "severalAccounts" | "features" | "unique" | "cloud" | "modelEndpoint">
 
 /** What each family is, in the words the new-harness checklist (`npm run harness:checklist`) shows. */
 export const HARNESS_FAMILIES = {
@@ -319,7 +325,8 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   // Validate every family before registering anything: an incomplete adapter
   // must not leave half of its capabilities installed.
   if (harness.diagnostics.runsInSdk && !harness.diagnostics.sdk) throw new Error(`${harness.provider} runs in an SDK it does not name`)
-  const { provider, presentation, diagnostics, usage, rendering, models, severalAccounts, features: declaredFeatures, unique, cloud, ...declarations } = harness
+  const { provider, presentation, diagnostics, usage, rendering, models, severalAccounts, features: declaredFeatures, unique, cloud, modelEndpoint, ...declarations } = harness
+  if (!modelEndpoint?.via.trim()) throw new Error(`${provider} doesn't say where its model is (\`modelEndpoint\`), so a sealed host couldn't start it`)
   const several = severalAccountsProblem(severalAccounts, harness)
   if (several) throw new Error(`${provider} ${several}`)
   const cloudRefusal = cloudProblem(cloud, harness)
@@ -408,5 +415,6 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   install(host.updateSources, "updates", harness.updates)
   install(host.usageHistories, "usageHistory", harness.usageHistory)
   install(host.artifactPreviews, "artifactPreview", harness.artifactPreview)
+  host.accounts.readsModelAt(provider, modelEndpoint)
   host.harnesses.register({ provider: harness.provider, presentation, diagnostics, absent, ...declared, unique, cloud, contract })
 }
