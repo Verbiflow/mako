@@ -170,6 +170,10 @@ its retained prompt attachments, gallery copies and verified outputs. A file nam
 transcript grants no access to the current file. The owner answers `mako:read-live-file`
 without searching the checkout, Git root or Thread data folder. A remote attachment preview
 covers only that file. A saved gallery page can also load the assets kept in its own folder.
+The reading host keeps an answer only while the reading it was asked for still holds: a refusal,
+a withdrawal or another owner retires it. A batch or a relist of the same reading doesn't, so a
+picture read while a watcher catches up after its link came back still loads
+(`DesktopPeerReading.beginOutput`).
 
 The URLs the owner signs for such a read are signed again by the reading host for that owner
 (`ownerFileRead`, `ownedFilePreviewUrl`), and its windows load them from it (`OwnedFiles`). Nothing
