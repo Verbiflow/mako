@@ -10,6 +10,7 @@ import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
  */
 const progress = (line: string) => process.stderr.write(`${line}\n`)
 const JsonSchema = z.json()
+const AddressSchema = z.object({ port: z.number() })
 
 /**
  * A device ends through its own stop once its driver has sent nothing for this long: a link that dropped without
@@ -129,17 +130,19 @@ export function connected(port: number, run: string, { withinMs = HANDSHAKE_MS }
 /**
  * The device's side of its port: the first connection on loopback that, told this run first, says it is this run's
  * driver. Another run's driver (the two drew the same port) turns away by itself, and a connection that doesn't say
- * its run within `confirmWithinMs` is closed, so neither can ever stop this device. A driver that hasn't come in five
- * minutes is gone (killed between starting this device and connecting): none, so this device ends rather than wait.
+ * its run within `confirmWithinMs` is closed, so neither can ever stop this device. A driver that hasn't come in
+ * `noDriverWithinMs` (five minutes) is gone (killed between starting this device and connecting): none, so this device
+ * ends rather than wait. `listening` is told the port once it listens (port 0 draws one).
  */
-export function accepted(port: number, run: string, { confirmWithinMs = HANDSHAKE_MS } = {}): Promise<{ input: Socket; output: Socket } | undefined> {
+export function accepted(port: number, run: string, { confirmWithinMs = HANDSHAKE_MS, noDriverWithinMs = 5 * 60_000, listening = (_port: number) => undefined } = {}): Promise<{ input: Socket; output: Socket } | undefined> {
   const hello = JSON.stringify({ run })
   return new Promise((resolve, reject) => {
     let taken = false
+    let bound = port
     const timer = setTimeout(() => {
       server.close()
       resolve(undefined)
-    }, 5 * 60_000)
+    }, noDriverWithinMs)
     const server = createServer((connection) => {
       if (taken) return void connection.destroy()
       connection.setNoDelay(true)
@@ -153,7 +156,7 @@ export function accepted(port: number, run: string, { confirmWithinMs = HANDSHAK
         server.close()
         resolve({ input: connection, output: connection })
       }).catch((error: Error) => {
-        progress(`turned away a connection to port ${port}: ${error.message}`)
+        progress(`turned away a connection to port ${bound}: ${error.message}`)
         connection.destroy()
       })
     })
@@ -162,7 +165,7 @@ export function accepted(port: number, run: string, { confirmWithinMs = HANDSHAK
       clearTimeout(timer)
       reject(new Error(`couldn't listen on port ${port}: ${error.message}`))
     })
-    server.listen(port, "127.0.0.1")
+    server.listen(port, "127.0.0.1", () => listening((bound = AddressSchema.parse(server.address()).port)))
   })
 }
 
