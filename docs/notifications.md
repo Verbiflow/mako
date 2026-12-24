@@ -176,7 +176,9 @@ A push already on its way can still show the earlier name.
 
 Clicking a banner surfaces the window that asked (`app.focus({steal:true})`
 on macOS) and sends `notification-activated` with the subject; the renderer
-opens the thread the way the rail would.
+opens the thread the way the rail would, once this window lists it: another
+device's conversation can reach its list seconds after the notice, and the
+open waits for the listing (`docs/renderer-loading.md`).
 
 ### macOS authorization, verified
 
