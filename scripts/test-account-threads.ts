@@ -1630,6 +1630,7 @@ for (const [what, skipped] of [
   } })
   // SAFETY: links the publisher only compares.
   const [first, second] = [{} as never, {} as never]
+  // SAFETY: a link the gateway served, holding only what the publisher sends on.
   publisher.linked({ link: first, served: served("first") } as never)
   publisher.watch(first, ["c"], undefined, { c: COMPACT_LIVE_FORM })
   let revision = 0
@@ -1637,6 +1638,7 @@ for (const [what, skipped] of [
   const batch = () => publisher.event("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: "c", revision: ++revision, epoch: "e-1", updates: [] } } as never))
   batch()
   // The host's link drops and a new one comes up; the gateway hasn't said what it watches on it yet.
+  // SAFETY: as the first, a served link holding only what the publisher sends on.
   publisher.linked({ link: second, served: served("second") } as never)
   batch()
   if (skipped === "too-large") {
