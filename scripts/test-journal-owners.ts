@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId } from "@mako/host/contracts/thread-identity"
+import { MoveIdSchema } from "@mako/host/contracts/thread-execution"
 import { ENROLLMENT_MARGIN_MS } from "@mako/host/threads/journal-owners"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 
@@ -22,9 +23,10 @@ const now = () => clock++
 
 interface Placed { thread: ThreadId; session: SessionId; conversation: string }
 
-function world(name: string) {
+/** `oneConversation`: a Thread is one conversation; off, a Thread's `+` tab is a Session of the same Thread. */
+function world(name: string, oneConversation = true) {
   const path = join(root, `${name}.sqlite`)
-  const store = new ThreadStore(path, { now, realPath: (file: string) => file, oneConversation: true })
+  const store = new ThreadStore(path, { now, realPath: (file: string) => file, oneConversation })
   const elsewhere = new Set<string>()
   const register = (facts: JournalFacts, creator?: string): Placed => {
     const placed = store.registerJournal(facts, store.person(), creator)
@@ -141,4 +143,50 @@ test("a Fin placed here for an Apex on another device is never the pass's to own
   const published = store.publication(owner)
   assert.ok(!published.threads.has(since.thread) && !published.threads.has(before.thread) && !published.threads.has(followed.thread))
   store.close()
+})
+
+test("a move carries the account its Thread's journals were all launched for, and none when one of them isn't that one's", () => {
+  const source = world("carried-from", false)
+  const ownedBy = (placed: Placed, account: string) => {
+    const db = new DatabaseSync(source.path)
+    db.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(placed.conversation, placed.session, placed.thread, account)
+    db.close()
+  }
+  // A Thread of two conversations, each in a Session of its own, owned as given (`undefined`: by none).
+  const thread = (first: string, second: string | undefined): Placed[] => {
+    const one = source.launch()
+    const session = source.store.createSession({ operationId: randomUUID(), thread: one.thread, actor: source.store.person() }).session
+    const two = source.register(source.facts({ session }))
+    ownedBy(one, first)
+    if (second) ownedBy(two, second)
+    return [one, two]
+  }
+  const same = world("carried-same")
+  const other = world("carried-other")
+  const released = (placed: Placed, to: ReturnType<typeof world>) => {
+    const move = MoveIdSchema.parse(randomUUID())
+    source.store.beginMove({ move, thread: placed.thread, target: to.store.self, actor: source.store.person() })
+    return source.store.release({ operationId: randomUUID(), move, actor: source.store.person() })
+  }
+  const toSame = thread(owner, owner)
+  const toOther = thread(owner, owner)
+  const carried = released(toSame[0]!, same)
+  assert.equal(carried.account, owner, "every journal its account's: the move carries that account")
+  assert.equal(released(thread(owner, undefined)[0]!, same).account, undefined, "one held for no account: none")
+  assert.equal(released(thread(owner, "other")[0]!, same).account, undefined, "one of another account's: none")
+  // Claimed where the same account is signed in, its journals are that account's; where another is, no one's.
+  const ownersAt = (at: ReturnType<typeof world>, placed: Placed[]) => {
+    const db = new DatabaseSync(at.path, { readOnly: true })
+    const owners = placed.map((each) => {
+      const row = db.prepare("SELECT owner FROM journal_accounts WHERE conversation = ?").get(each.conversation)
+      return typeof row?.owner === "string" ? row.owner : undefined
+    })
+    db.close()
+    return owners
+  }
+  same.store.claim({ operationId: randomUUID(), handoff: carried, actor: same.store.person(), owner })
+  assert.deepEqual(ownersAt(same, toSame), [owner, owner], "its account's where it arrived signed in to that account")
+  other.store.claim({ operationId: randomUUID(), handoff: released(toOther[0]!, other), actor: other.store.person(), owner: "other" })
+  assert.deepEqual(ownersAt(other, toOther), [undefined, undefined], "and no one's where another account is")
+  for (const each of [source, same, other]) each.store.close()
 })
