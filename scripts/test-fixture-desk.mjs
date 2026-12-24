@@ -17,6 +17,7 @@ import { publishDevRendererRegistration } from "@mako/host/control/dev-renderer-
 import { registeredDeskBrowsers } from "../packages/control-runtime/dist/desk-browser-registration.js"
 import { webHostProxy } from "../electron/web-dev-proxy.mjs"
 import { spawnHost } from "./lib/host-launch.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { AGENT_VIEWS_ENV } from "@mako/host/contracts/desktop-channel"
 import { desktopLaunchEnvironment } from "@mako/host/application/local-update-installer"
 
@@ -54,7 +55,11 @@ const server = await createServer({
 await server.listen()
 const url = server.resolvedUrls.local[0]
 const origin = new URL(url).origin
-const env = { ...process.env, MAKO_DATA_ROOT: dataRoot, MAKO_PROFILE: profile, MAKO_FIXTURE_DESK: "1", MAKO_WEB_SOCKET: location.socket }
+// A home of its own and none of this shell's account variables: the fixture host is sealed, and nothing of the
+// person's (their harness folders, keychain items or keys) is in its reach.
+const home = join(scratch, "home")
+await mkdir(home)
+const env = { ...withoutAccounts(process.env), HOME: home, USERPROFILE: home, MAKO_DATA_ROOT: dataRoot, MAKO_PROFILE: profile, MAKO_FIXTURE_DESK: "1", MAKO_WEB_SOCKET: location.socket }
 for (const key of ["MAKO_PROD", "VITE_DEV_SERVER_URL"]) delete env[key]
 // --app=<Mako.app> runs the same checks against a packaged bundle's host.
 const app = process.argv.find((arg) => arg.startsWith("--app="))?.slice("--app=".length)

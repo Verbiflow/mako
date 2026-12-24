@@ -28,8 +28,8 @@ import { currentPairVersions } from "./native-decoding.ts"
 import { CONTRACT_KEYS, HARNESS_CONTRACT } from "@mako/host/harnesses/harness-contract"
 import { AWAITING_PROOF, CONTRACT_PROOFS, contractCell, contractProofs, CONTRADICTED_BY_RECORDINGS, REQUIRED, UNRECORDABLE } from "./harness-contract-proofs.ts"
 import { placed } from "@mako/host/harnesses/sealed-launch"
+import { HARNESS_RUNS_AS } from "@mako/host/harnesses/harness-list"
 import { HARNESS_MODEL_ENDPOINTS } from "@mako/host/harnesses/model-endpoints"
-import { HARNESS_RUNS_AS } from "@mako/host/harnesses/runs-as"
 
 // What this reads of @mako/sessions comes from its build (`dist`), the host's from source: a build older than its
 // source names the vocabularies' versions from before, which read as records out of step with `tested` (a worktree's
@@ -205,7 +205,7 @@ assert.throws(() => installHarness(host, definition), /example's live capability
   const { runsAs: _runsAs, ...unnamed } = definition
   // SAFETY: a definition from an older build, before `runsAs` was required: what `installHarness` must refuse.
   assert.throws(() => installHarness(host, unnamed as HarnessDefinition), /doesn't say what its command is called/)
-  assert.throws(() => installHarness(host, { ...definition, provider: "codex", runsAs: { ...definition.runsAs } }), /aren't the ones HARNESS_RUNS_AS and HARNESS_MODEL_ENDPOINTS name/)
+  assert.throws(() => installHarness(host, { ...definition, provider: "codex", runsAs: { ...definition.runsAs } }), /aren't the ones HARNESSES and HARNESS_MODEL_ENDPOINTS name/)
 }
 
 // Whether a cloud machine runs it is every harness's to say: left out, without words, or claimed with nothing for a
@@ -244,7 +244,7 @@ for (const [features, refusal] of [
   assert.throws(() => installHarness(host, { ...definition, features }), refusal)
 }
 const codexRunsAs = HARNESS_RUNS_AS.get("codex")
-const codexEndpoint = HARNESS_MODEL_ENDPOINTS.get("codex")
+const codexEndpoint = HARNESS_MODEL_ENDPOINTS.codex
 assert.ok(codexRunsAs && codexEndpoint, "codex's declarations")
 assert.throws(() => installHarness(host, { ...definition, provider: "codex", runsAs: codexRunsAs, modelEndpoint: codexEndpoint, features: { ...ownless, webSearch: { mako: harnessLacks("test") } } }),
   /says it lacks Web search, but its vocabulary offers `web_search`/)

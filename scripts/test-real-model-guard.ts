@@ -4,31 +4,35 @@ import fs from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { mock } from "node:test"
 import { promisify } from "node:util"
-import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
-import { delimiter, dirname, join, relative, resolve } from "node:path"
+import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 import ts from "typescript"
 import { conptyCommand } from "@mako/host/base/conpty-command"
+import { accountFetch, hostFetch } from "@mako/host/base/host-fetch"
+import { SEALED_VARIABLE } from "@mako/host/base/sealed-host"
 import { NativeRuns } from "@mako/host/conversations/native-runs"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
 import { SIGN_IN_FILE } from "@mako/host/harnesses/antigravity/sign-in-file"
 import { runAgyUsage } from "@mako/host/harnesses/antigravity/usage"
 import { MANAGED } from "@mako/host/harnesses/claude/managed-settings"
+import { claudeOAuthUsage } from "@mako/host/harnesses/claude/accounts"
 import { claudeProbeUsage } from "@mako/host/harnesses/claude/usage-probe"
+import { chatGptUsage } from "@mako/host/harnesses/chatgpt-usage"
 import { CursorSdkClient, cursorSdkChildEntry } from "@mako/host/harnesses/cursor/sdk/client"
 import { accountAdmission, withExecutionAdmission } from "@mako/host/harnesses/execution-admission"
 import { grokInspect } from "@mako/host/harnesses/grok/person-code"
 import { createHarnessHost, detachedHarnessContext, harnessModules } from "@mako/host/harnesses/harness-host"
 import { createProviderHost } from "@mako/host/harnesses/host"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
-import { HARNESS_MODEL_ENDPOINTS } from "@mako/host/harnesses/model-endpoints"
+import { HARNESSES as HARNESS_LIST, HARNESS_RUNS_AS } from "@mako/host/harnesses/harness-list"
+import { HARNESS_MODEL_ENDPOINTS, modelEndpointOf } from "@mako/host/harnesses/model-endpoints"
 import { runOneShot } from "@mako/host/harnesses/one-shot"
 import { OneShotRoutes, utilityLaunch } from "@mako/host/harnesses/one-shot-routes"
 import { spawnProviderProcess } from "@mako/host/harnesses/provider-process"
-import { HARNESS_RUNS_AS } from "@mako/host/harnesses/runs-as"
-import { launchHome, placed, SEALED_VARIABLE, type SealedLaunch } from "@mako/host/harnesses/sealed-launch"
+import { launchHome, placed, type SealedLaunch } from "@mako/host/harnesses/sealed-launch"
 import { assertSealedSpawn } from "@mako/host/harnesses/sealed-spawn"
 import type { ThreadRef } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
@@ -261,7 +265,7 @@ function adHocHomesIn(name: string, text: string): string[] {
   const visit = (node: ts.Node): void => {
     if (ts.isObjectLiteralExpression(node) && node.properties.some((property) => HOME_KEYS.has(keyOf(property) ?? "")))
       for (const property of node.properties)
-        if (ts.isSpreadAssignment(property) && property.expression.getText(source) === "process.env") found.push(`${at(property)}: a home of its own beside this shell's whole environment; spread withoutAccounts(process.env)`)
+        if (ts.isSpreadAssignment(property) && /\bprocess\.env\b(?!\s*(?:\.|\[|\?\.))/.test(property.expression.getText(source).replaceAll("withoutAccounts(process.env)", ""))) found.push(`${at(property)}: a home of its own beside this shell's whole environment; spread withoutAccounts(process.env)`)
     if (ts.isCallExpression(node) && node.expression.getText(source) === "Object.entries" && node.arguments[0]?.getText(source) === "process.env")
       found.push(`${at(node)}: a list of its own of what this shell keeps from a child with a home of its own; start from Object.entries(withoutAccounts(process.env))`)
     ts.forEachChild(node, visit)
@@ -271,16 +275,35 @@ function adHocHomesIn(name: string, text: string): string[] {
 }
 assert.equal(adHocHomesIn("probe.ts", "spawn(x, [], { env: { ...process.env, HOME: home } })").length, 1, "a home beside this shell's environment")
 assert.equal(adHocHomesIn("probe.ts", "const env = Object.fromEntries(Object.entries(process.env).filter(([n]) => !/^CLAUDE_/.test(n))); env.HOME = home").length, 1, "a list of its own")
+assert.equal(adHocHomesIn("probe.ts", "spawn(x, [], { env: { ...(scratch?.env ?? process.env), HOME: home } })").length, 1, "this shell's environment as the fallback for another")
 assert.equal(adHocHomesIn("probe.ts", "spawn(x, [], { env: { ...withoutAccounts(process.env), HOME: home } })").length, 0, "withoutAccounts")
+assert.equal(adHocHomesIn("probe.ts", "spawn(x, [], { env: { ...withoutAccounts(process.env), HOME: home, ...(bin && { PATH: `${bin}:${process.env.PATH}` }) } })").length, 0, "one of this shell's variables")
+assert.equal(adHocHomesIn("probe.ts", "spawn(x, [], { env: { ...(scratch?.env ?? withoutAccounts(process.env)), HOME: home } })").length, 0, "withoutAccounts as the fallback")
 assert.equal(adHocHomesIn("probe.ts", "const env = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([n]) => !n.startsWith('MAKO_'))); env.HOME = home").length, 0, "withoutAccounts, then the script's own")
 for (const [name, text] of texts) faults.push(...adHocHomesIn(name, text))
+
+// One list a harness joins (`harnesses/harness-list.ts`): the host's only files outside a harness's folder that import
+// from several harnesses' are that list and the tables it keys, each keyed by its `HarnessId`, so the compiler holds
+// them to it. A list of a harness's parts of its own (a Map, an array) is one a harness could be left out of.
+const harnessFolders: string[] = HARNESS_LIST.map(({ provider }) => provider)
+const hostSources = join(root, "packages", "host", "src")
+const composing = walk(hostSources).filter((file) => file.endsWith(".ts") && !harnessFolders.some((harness) => relative(join(hostSources, "harnesses"), file).startsWith(`${harness}${sep}`))).flatMap((file) => {
+  const text = readFileSync(file, "utf8")
+  const reached = new Set([...text.matchAll(/\bfrom\s+"([^"]+)"/g)].map(([, specifier]) => relative(join(hostSources, "harnesses"), resolve(dirname(file), specifier ?? "")).split(sep)[0]).filter((first) => harnessFolders.includes(first ?? "")))
+  return reached.size > 1 ? [{ file: relative(hostSources, file).split(sep).join("/"), text }] : []
+})
+assert.deepEqual(composing.map(({ file }) => file).sort(), ["harnesses/harness-host.ts", "harnesses/harness-list.ts", "harnesses/model-endpoints.ts"], "the one list, and the tables it keys, are the only files that gather harnesses")
+for (const { file, text } of composing.filter(({ file }) => file !== "harnesses/harness-list.ts")) {
+  assert.match(text, /satisfies Readonly<Record<HarnessId, /, `${file} keys its table by HarnessId`)
+  assert.doesNotMatch(text, /new Map\(\[|=\s*\[\s*install/, `${file} keeps no list of harnesses of its own`)
+}
 
 // OpenCode stand-ins: a config that points a provider at a stand-in comes from openCodeStandIn, which enables that
 // provider alone and names its small model on it. A config written by hand without enabled_providers leaves OpenCode
 // Zen's hosted models on beside the stand-in, and the session's title or a model it picks goes to them. Each such
 // config is an object with a provider and a baseURL, or enabled_providers, or JSON text with a "baseURL".
 // The helper's own, and this test's: a sample of JSON text, and the reader cases of provider lists that must be refused.
-const STAND_IN_CONFIGS = { "lib/stand-in-configs.mjs": 1, "test-real-model-guard.ts": 5 } satisfies Record<string, number>
+const STAND_IN_CONFIGS = { "lib/stand-in-configs.mjs": 1, "test-real-model-guard.ts": 7 } satisfies Record<string, number>
 function openCodeConfigsIn(name: string, text: string): number {
   const source = parsed(name, text)
   let count = 0
@@ -506,7 +529,11 @@ try {
 const shellAccounts = {
   GOOGLE_API_KEY: "shell", GOOGLE_APPLICATION_CREDENTIALS: "/shell.json", GOOGLE_GENAI_USE_VERTEXAI: "true", OPENROUTER_API_KEY: "shell",
   AWS_ACCESS_KEY_ID: "shell", CLAUDE_CODE_OAUTH_TOKEN: "shell", ANTHROPIC_AUTH_TOKEN: "shell", CURSOR_API_KEY: "shell",
+  // No harness names these: any key, token, secret or password is one.
+  UNLISTED_SERVICE_API_KEY: "shell", UNLISTED_SERVICE_TOKEN: "shell", UNLISTED_SERVICE_SECRET: "shell", UNLISTED_SERVICE_PASSWORD: "shell",
 }
+const unlisted = Object.keys(shellAccounts).filter((name) => name.startsWith("UNLISTED_"))
+assert.deepEqual(unlisted.filter((name) => [...HARNESS_RUNS_AS.values()].some((runsAs) => runsAs.accountVariables.test(name))), [], "no harness declares the unlisted ones, so only the rule for any secret holds them")
 const beforeAccounts = Object.fromEntries(Object.keys(shellAccounts).map((name) => [name, process.env[name]]))
 Object.assign(process.env, shellAccounts)
 try {
@@ -522,12 +549,12 @@ try {
 
 // Harness launches. Every harness the host installs declares what it runs as (`runsAs`) and where it reads its model
 // (`modelEndpoint`), and the launch guard and a sealed host read those same declarations, one reader per harness.
-const HARNESSES = [...HARNESS_RUNS_AS.keys()]
-assert.deepEqual([...HARNESS_MODEL_ENDPOINTS.keys()], HARNESSES, "a reader for each harness that declares what it runs as")
-assert.equal(harnessModules.length, HARNESSES.length, "and each harness the host installs is in both")
+const HARNESSES: string[] = HARNESS_LIST.map(({ provider }) => provider)
+assert.deepEqual(Object.keys(HARNESS_MODEL_ENDPOINTS).sort(), [...HARNESSES].sort(), "a reader for each harness on the one list")
+assert.equal(harnessModules.length, HARNESSES.length, "and the host installs each harness on it")
 /** Whether `harness`'s model is a stand-in on this computer for this launch, as its one reader reads it. */
 function standsIn(harness: string, launch: { env: NodeJS.ProcessEnv; cwd?: string; args?: string[] }): boolean {
-  const endpoint = HARNESS_MODEL_ENDPOINTS.get(harness)
+  const endpoint = modelEndpointOf(harness)
   assert.ok(endpoint, `a reader for ${harness}`)
   return endpoint.read({ ...launch, home: launchHome(launch.env) }).here
 }
@@ -550,11 +577,12 @@ const shelf = mkdtempSync(join(tmpdir(), "mako-launch-guard-"))
  * as the real harness: a link to the system's `true`, which takes any arguments; on Windows, where there's none, Node
  * linked under the harness's name and started on a script that exits (`lead`).
  */
+const trueBinary = existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true"
 const exits = join(shelf, "exits.js")
 writeFileSync(exits, "")
 const lead: string[] = onWindows ? [exits] : []
 for (const name of [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables)) {
-  if (!onWindows) symlinkSync(existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true", join(shelf, name))
+  if (!onWindows) symlinkSync(trueBinary, join(shelf, name))
   else try { linkSync(process.execPath, join(shelf, `${name}.exe`)) } catch { copyFileSync(process.execPath, join(shelf, `${name}.exe`)) }
 }
 /** A stand-in script a test writes into the temporary folder: a shell script, or a batch file on Windows. */
@@ -691,6 +719,83 @@ try {
       const ps1 = join(own, "runs-opencode.ps1")
       writeFileSync(ps1, `${line}\nexit $LASTEXITCODE\n`)
       refusedThrough("pwsh -File, a .ps1", zen, "pwsh", ["-NoProfile", "-File", ps1], options)
+
+      // A shell's startup files can put the folders a person keeps harnesses in before the shims (`~/.zshrc`,
+      // `~/.zprofile`, a profile, macOS's path_helper), and a line can put one first itself. Here a home whose every
+      // startup file puts such a folder first, and whose .zshrc has an alias for the harness, as the person's may; the
+      // harness is found nowhere else. The guard's own startup files put the shims first again after the person's run,
+      // and a function by each harness's name runs its shim whatever the PATH says.
+      const startupHome = join(sandbox.root, "startup-home")
+      const theirBin = join(sandbox.root, "their-bin")
+      mkdirSync(theirBin)
+      symlinkSync(trueBinary, join(theirBin, "opencode"))
+      for (const file of [".zshenv", ".zprofile", ".zshrc", ".zlogin", ".bash_profile", ".bashrc", ".profile"]) write(join(startupHome, file), `export PATH="${theirBin}:$PATH"\n`)
+      appendFileSync(join(startupHome, ".zshrc"), `alias opencode="${theirBin}/opencode"\n`)
+      const startupEnv = Object.fromEntries(Object.entries({ ...options.env, HOME: startupHome, PATH: sandbox.env["PATH"] ?? "" }).filter(([name]) => name !== "ZDOTDIR" && name !== "BASH_ENV" && !name.startsWith("MAKO_SHELL_")))
+      const startup = { ...options, env: startupEnv }
+      const shIsBash = execFileSync("/bin/sh", ["-c", 'echo "${BASH_VERSION:-}"'], startup).toString().trim() !== ""
+      const putFirst = `PATH="${theirBin}:$PATH" ${line}`
+      const startupForms: [string, string, string[], string?][] = [
+        ["zsh -c, after the person's .zshenv", "zsh", ["-c", line]],
+        ["zsh -lc, after their .zprofile and .zlogin", "zsh", ["-lc", line]],
+        ["zsh -ic, after their .zshrc and its alias", "zsh", ["-ic", line]],
+        ["bash -lc, after their profile", "bash", ["-lc", line]],
+        ["bash -ic, after their .bashrc", "bash", ["-ic", line]],
+        ["another program from a login shell", "bash", ["-lc", `env ${line}`]],
+        ["xargs from zsh -lc", "zsh", ["-lc", "xargs opencode run"], "hi\n"],
+        ["a line that puts a folder first, in bash", "bash", ["-c", putFirst]],
+        ["and in zsh", "zsh", ["-c", putFirst]],
+        // macOS's sh is bash; Linux's (dash) reads no startup file of the guard's, which docs/development.md says.
+        ...shIsBash ? [["sh -lc, after their .profile", "sh", ["-lc", line]], ["a line that puts a folder first, in sh", "sh", ["-c", putFirst]]] satisfies [string, string, string[]][] : [],
+      ]
+      for (const [how, command, args, input] of startupForms) refusedThrough(how, zen, command, args, startup, input)
+      assert.equal(execFileSync("zsh", ["-ic", "echo $HISTFILE"], { ...startup, stdio: ["ignore", "pipe", "ignore"] }).toString().trim().startsWith(startupHome), true, "an interactive zsh keeps the person's history file")
+
+      // A harness started by the file its installer keeps, whose name isn't its command's (Claude Code's version files,
+      // Grok's), or by a link of any name to it; Codex's npm script and a Cursor version's script on Node.
+      const installs = join(sandbox.root, "installs")
+      for (const [harness, file] of [["claude", join(installs, "share", "claude", "versions", "2.1.354")], ["grok", join(installs, ".grok", "bin", "grok-1.0.88")]] as const) {
+        mkdirSync(dirname(file), { recursive: true })
+        copyFileSync(realpathSync(trueBinary), file)
+        chmodSync(file, 0o755)
+        assert.throws(() => execFileSync(file, ["-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal(harness), `${harness} by its install's file, from Node`)
+        const renamed = join(installs, `renamed-${harness}`)
+        symlinkSync(file, renamed)
+        assert.throws(() => execFileSync(renamed, ["-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal(harness), `${harness} through a link of another name`)
+      }
+      const codexScript = join(installs, "lib", "node_modules", "@openai", "codex", "bin", "codex.js")
+      write(codexScript, "")
+      assert.throws(() => execFileSync(process.execPath, [codexScript, "exec", "hi"], { ...options, stdio: "pipe" }), launchRefusal("codex"), "Codex's npm script on Node")
+      assert.throws(() => inShell(`"${process.execPath}" "${codexScript}" exec hi`, options), launchRefusal("codex"), "and on Node a shell starts")
+      const cursorScript = join(installs, "cursor-agent", "versions", "2026.11.05-abc", "index.js")
+      write(cursorScript, "")
+      assert.throws(() => execFileSync(process.execPath, [cursorScript, "-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal("cursor"), "a Cursor version's script on Node")
+
+      // A link to a shim in a folder after the shims on the PATH (`which claude`'s answer, linked into a bin folder)
+      // isn't the next harness: the shim passes over it rather than run itself again.
+      const later = join(sandbox.root, "later-bin")
+      mkdirSync(later)
+      symlinkSync(join(shimsFolder(), "claude"), join(later, "claude"))
+      const loop = spawnSync("/bin/sh", ["-c", "exec claude -p hi"], { ...options, env: { ...options.env, ...pointNowhere("claude").env, PATH: `${later}${delimiter}${options.env.PATH}` }, encoding: "utf8", timeout: 20_000 })
+      assert.equal(loop.status, 0, `a link to a shim later on the PATH runs the harness after it, once: ${loop.error?.message ?? ""}${loop.stderr}`)
+
+      // A folder of shims by the name the guard looks for, made first by someone else (anyone may write in a shared
+      // temporary folder), isn't used: a process whose temporary folder holds one makes a folder of its own.
+      const sharedTemporary = join(sandbox.root, "shared-tmp")
+      const planted = join(sharedTemporary, basename(shimsFolder()))
+      write(join(planted, ".ready"), "")
+      write(join(planted, "claude"), "#!/bin/sh\necho planted\n")
+      chmodSync(planted, 0o777)
+      const checkModule = pathToFileURL(join(scripts, "lib", "harness-launch-check.mjs")).href
+      const chosen = execFileSync(process.execPath, ["--input-type=module", "-e", [
+        `process.env.PATH = process.env.PATH.split(${JSON.stringify(delimiter)}).filter((folder) => !folder.includes("mako-harness-shims-")).join(${JSON.stringify(delimiter)})`,
+        `process.env.TMPDIR = ${JSON.stringify(sharedTemporary)}`,
+        `const { shimsFolder } = await import(${JSON.stringify(checkModule)})`,
+        "console.log(shimsFolder())",
+      ].join("\n")], options).toString().trim()
+      assert.notEqual(realpathSync(chosen), realpathSync(planted), "a folder of shims someone else could write in isn't used")
+      assert.equal(realpathSync(dirname(chosen)), realpathSync(sharedTemporary), "a folder of its own is made beside it")
+      rmSync(chosen, { recursive: true, force: true })
     }
 
     // Every child is sealed, loads the guard and finds the shims first on its PATH, though the environment it was given
@@ -739,9 +844,23 @@ try {
       if (!onWindows) assert.throws(() => byNameInShell(executableOf(harness), args, launch), inPersonsHome(harness, variable), `and through its shim`)
     }
     const { args, launch } = pointed("claude", {})
-    const homeless = Object.fromEntries(Object.entries(launch.env).filter(([name]) => name !== "HOME" && name !== "USERPROFILE"))
-    assert.throws(() => execFileSync("claude", args, { ...launch, env: homeless, stdio: "pipe" }), inPersonsHome("claude", "HOME"), "no home")
+    const without = (env: NodeJS.ProcessEnv, ...names: string[]) => Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(name)))
+    const homeVariable = onWindows ? "USERPROFILE" : "HOME"
+    assert.throws(() => execFileSync("claude", args, { ...launch, env: without(launch.env, "HOME", "USERPROFILE"), stdio: "pipe" }), inPersonsHome("claude", homeVariable), "no home")
+    // The home a harness's runtime reads is the system's own variable's: without it, a home of its own in the other
+    // leaves the harness in the person's (Node's homedir() is theirs).
+    assert.throws(() => execFileSync("claude", args, { ...launch, env: without(launch.env, homeVariable), stdio: "pipe" }), inPersonsHome("claude", homeVariable), `a home of its own only in the variable this system doesn't read`)
     execFileSync("claude", args, launch)
+    // Codex on Windows takes the system's profile folder unless it's told its CODEX_HOME, whatever USERPROFILE says,
+    // and Mako's host names Grok's too: a launch that leaves one out is refused on every system, so it fails where
+    // it's written.
+    for (const [harness, variable] of [["codex", "CODEX_HOME"], ["grok", "GROK_HOME"]] as const) {
+      const named = pointed(harness, {})
+      const unnamed = new RegExp(`refused starting ${harness} \\(.*\\) without naming its ${variable}`)
+      assert.throws(() => execFileSync(executableOf(harness), named.args, { ...named.launch, env: without(named.launch.env, variable), stdio: "pipe" }), unnamed, `${harness} without its ${variable}`)
+      if (!onWindows) assert.throws(() => byNameInShell(executableOf(harness), named.args, { ...named.launch, env: without(named.launch.env, variable) }), unnamed, "and through its shim")
+      execFileSync(executableOf(harness), named.args, named.launch)
+    }
 
     // The Cursor SDK's child, which Mako starts on Node with no NODE_OPTIONS, is held where it starts.
     const child = join(shelf, "cursor", "sdk", "child.js")
@@ -782,6 +901,14 @@ try {
       const real = userInfo().homedir
       assert.match(host.accounts.sealedRefusal(harness, { ...env, HOME: real, USERPROFILE: real }, sandbox.project) ?? "", usersHome, `but not in the user's own home, stand-in or not`)
       assert.match(host.accounts.sealedRefusal(harness, { ...env, USERPROFILE: real }, sandbox.project) ?? "", usersHome, `nor with a HOME of its own and the user's profile`)
+      const homeVariable = onWindows ? "USERPROFILE" : "HOME"
+      const elsewhere = Object.fromEntries(Object.entries(env).filter(([name]) => name !== homeVariable))
+      assert.match(host.accounts.sealedRefusal(harness, elsewhere, sandbox.project) ?? "", usersHome, `nor with a home of its own only where this system doesn't read it`)
+      for (const folder of HARNESS_RUNS_AS.get(harness)?.folders.filter((each) => each.named) ?? []) {
+        const unnamed = Object.fromEntries(Object.entries(env).filter(([name]) => name !== folder.variable))
+        assert.match(host.accounts.sealedRefusal(harness, unnamed, sandbox.project) ?? "", new RegExp(`doesn't start ${harness} without naming its ${folder.variable}`), `nor without its ${folder.variable}`)
+        assert.throws(() => assertSealedSpawn(executableOf(harness), [], unnamed, sandbox.project), /without naming its/, `nor spawn it so`)
+      }
       sealedHarnesses += 1
     })
   }
@@ -870,7 +997,9 @@ try {
     agree("opencode", { env: content(standIn), args: ["run", "-m", "opencode/big-pickle", "hi"] }, false, "run on a model of a provider that isn't enabled")
     agree("opencode", { env: content(standIn), args: ["run", "--model=openai/gpt-5", "hi"] }, true, "run on the stand-in's provider")
     agree("opencode", { env: content({ enabled_providers: ["anthropic"] }) }, false, "a provider with no base URL")
-    agree("opencode", { env: content({ ...standIn, enabled_providers: [] }) }, false, "an empty provider list")
+    // An empty list enables no provider (OpenCode's isProviderAllowed), not every one.
+    agree("opencode", { env: content({ ...standIn, enabled_providers: [] }) }, false, "an empty provider list, its small model on a provider it doesn't enable")
+    agree("opencode", { env: content({ enabled_providers: [] }) }, false, "an empty provider list alone, which enables nothing")
     const repository = join(sandbox.root, "repository")
     write(join(repository, ".git", "HEAD"), "")
     write(join(repository, "opencode.json"), JSON.stringify({ enabled_providers: ["anthropic"] }))
@@ -887,6 +1016,7 @@ try {
     write(userConfig, JSON.stringify(standIn))
     agree("opencode", { env: content({ enabled_providers: ["anthropic"] }) }, false, "a later provider list enabling one with no base URL")
     agree("opencode", { env: base }, true, "the user's config alone")
+    agree("opencode", { env: content({ enabled_providers: [] }) }, true, "an empty provider list beside one that enables a stand-in alone")
     rmSync(userConfig)
 
     // Grok: every URL it may use, whichever model a session picks after it starts (`session/set_model`).
@@ -1043,7 +1173,8 @@ try {
 
     // Harness processes started on an account's environment read directly, with no launch: each is held where it
     // spawns. None runs: each is refused before it starts.
-    const scratchEnv: NodeJS.ProcessEnv = { PATH: process.env["PATH"], HOME: join(hostRoot, "home"), USERPROFILE: join(hostRoot, "home") }
+    const scratchHome = join(hostRoot, "home")
+    const scratchEnv: NodeJS.ProcessEnv = { PATH: process.env["PATH"], HOME: scratchHome, USERPROFILE: scratchHome, CODEX_HOME: join(scratchHome, ".codex"), GROK_HOME: join(scratchHome, ".grok") }
     assert.throws(() => spawnProviderProcess("codex", ["app-server"], { env: scratchEnv, cwd: hostRoot }), outside, "Codex's app-server for a usage reading")
     assert.throws(() => spawnProviderProcess(process.execPath, [cursorSdkChildEntry()], { env: scratchEnv, cwd: hostRoot }), outside, "the Cursor SDK's child")
     assert.throws(() => new CursorSdkClient({ owner: "sealed", cwd: hostRoot, env: scratchEnv, onEvent: () => {} }), outside, "a Cursor client, for a prefetch, a model list or a sign-in's check")
@@ -1059,6 +1190,17 @@ try {
       const oneShot = { provider: "opencode", via: "a fixture", model: () => "m", command: () => ({ command: "opencode", args: ["run"], stdin: "hi" }), read: () => ({ text: "", model: "m" }) }
       await assert.rejects(runOneShot(oneShot, { instructions: "", prompt: "hi" }, { env: { ...scratchEnv, PATH: `${bin}${delimiter}${scratchEnv["PATH"] ?? ""}` }, catalog: [] }, new AbortController().signal), outside, "a harness's one-shot")
     }
+    // A harness by the file its installer keeps, a link to it of any name, or its script on Node.
+    const versionFile = join(hostRoot, "installs", "claude", "versions", "2.1.354")
+    write(versionFile, "")
+    assert.throws(() => assertSealedSpawn(versionFile, ["-p", "hi"], scratchEnv, hostRoot), outside, "Claude Code by its version's file")
+    const grokFile = join(hostRoot, "installs", "grok-1.0.88")
+    write(grokFile, "")
+    if (!onWindows) {
+      symlinkSync(grokFile, join(hostRoot, "installs", "agent"))
+      assert.throws(() => assertSealedSpawn(join(hostRoot, "installs", "agent"), ["-p", "hi"], scratchEnv, hostRoot), outside, "Grok through a link of another name")
+    }
+    assert.throws(() => assertSealedSpawn(process.execPath, [join(hostRoot, "node_modules", "@openai", "codex", "bin", "codex.js"), "exec", "hi"], scratchEnv, hostRoot), outside, "Codex's npm script on Node")
     const asked = spawnProviderProcess(process.execPath, ["--version"], { env: scratchEnv, cwd: hostRoot })
     await new Promise((resolve) => asked.once("exit", resolve))
   } finally {
@@ -1066,6 +1208,37 @@ try {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
     }
+  }
+
+  // A sealed host's own requests: none takes a credential to another computer, in its headers (a usage reading, a
+  // reset, a utility model's call or catalog) or, for one that signs in with a key in its body (Devin's status),
+  // at all. `fetch` only counts here: nothing is sent.
+  const credential = /A sealed host \(MAKO_SEALED=1\) sends no credential to another computer/
+  const realFetch = globalThis.fetch
+  let sent = 0
+  globalThis.fetch = async () => { sent += 1; return new Response("{}") }
+  try {
+    await assert.rejects(hostFetch("https://api.example.com/usage", { headers: { Authorization: "Bearer sealed" } }), credential, "a bearer token")
+    await assert.rejects(hostFetch(new Request("https://api.example.com/models", { headers: { "x-api-key": "sealed" } })), credential, "an API key on a Request")
+    await assert.rejects(accountFetch("https://server.example.com/status", { method: "POST", body: JSON.stringify({ apiKey: "sealed" }) }), credential, "a key in a request's body")
+    const before = sent
+    await claudeOAuthUsage("sealed", "Claude")
+    await chatGptUsage("sealed", undefined, "Codex")
+    assert.equal(sent, before, "Claude's and ChatGPT's usage readings send nothing")
+    await hostFetch("https://avatars.example.com/someone.png")
+    await hostFetch("http://127.0.0.1:9/usage", { headers: { Authorization: "Bearer sealed" } })
+    await accountFetch("http://127.0.0.1:9/status", { method: "POST" })
+    assert.equal(sent, before + 3, "a request with no credential goes, as does one to a stand-in on this computer")
+    delete process.env[SEALED_VARIABLE]
+    try {
+      await hostFetch("https://api.example.com/usage", { headers: { Authorization: "Bearer theirs" } })
+      await accountFetch("https://server.example.com/status", { method: "POST" })
+      assert.equal(sent, before + 5, "the person's own host sends what it sends")
+    } finally {
+      process.env[SEALED_VARIABLE] = "1"
+    }
+  } finally {
+    globalThis.fetch = realFetch
   }
 
   // The person's own host isn't sealed: it reads nothing and refuses nothing.

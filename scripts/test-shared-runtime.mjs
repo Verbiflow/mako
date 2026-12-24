@@ -7,6 +7,7 @@ import { join, resolve } from "node:path"
 import { once } from "node:events"
 import { createRequire } from "node:module"
 import { createServer } from "vite"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { runtimeLocation } from "@mako/host/transport/service"
 import { runtimeInfo, invokeRuntime } from "@mako/host/transport/connection"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
@@ -33,7 +34,7 @@ const transportOnly = process.argv.includes("--transport-only")
 const scratch = transportOnly ? undefined : (await import("./scratch-harness-home.ts")).scratchHostHome(root)
 const home = scratch?.home ?? join(root, "home")
 if (transportOnly) await mkdir(home)
-const env = {...(scratch?.env ?? process.env), HOME:home, MAKO_DATA_ROOT:dataRoot, VITE_DEV_SERVER_URL:url}
+const env = {...(scratch?.env ?? withoutAccounts(process.env)), HOME:home, MAKO_DATA_ROOT:dataRoot, VITE_DEV_SERVER_URL:url}
 for (const key of ["ELECTRON_RUN_AS_NODE","MAKO_PROFILE","MAKO_PROD","MAKO_WEB_SOCKET"]) delete env[key]
 const processes = []
 const connectId=randomUUID()
