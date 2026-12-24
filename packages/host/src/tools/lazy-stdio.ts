@@ -5,7 +5,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog } from "../base/host-log.js"
 import type { McpFailures } from "./mcp-failures.js"
 import type { HostStdioTransport } from "./stdio-server.js"
-import { KEPT_LISTS, stdioKey, type KeptAnswer, type StdioDefinition, type StdioListings } from "./stdio-listings.js"
+import { KEPT_LISTS, stdioKey, type KeptAnswer, type KeptReply, type StdioDefinition, type StdioListings } from "./stdio-listings.js"
 
 /**
  * One grant's stdio server, started when its agent first needs it rather than as its harness connects. A harness
@@ -113,6 +113,7 @@ export class LazyStdio {
     }
     const each = message
     if (each.method === "initialize") return this.#initialize(each, signal)
+    if (!this.#hello) return this.#early(each, signal)
     if (!this.running) {
       const kept = await this.#kept(each)
       if (kept) return keptAnswer(each.id, kept)
@@ -154,7 +155,8 @@ export class LazyStdio {
     this.#hello = request
     this.#initialized = false
     const kept = (await this.#deps.listings.get(this.#key))?.hello[versionOf(request)]
-    if (kept) return keptAnswer(request.id, kept)
+    // A process started for what was asked before (`#early`) hears this handshake itself.
+    if (kept && !this.running) return keptAnswer(request.id, kept)
     try {
       const process = await this.#start(signal, { hello: false })
       const answer = await this.#greet(process, request, signal)
@@ -164,6 +166,27 @@ export class LazyStdio {
       if (error instanceof StartFailed) return { jsonrpc: "2.0", id: request.id, error: { code: NOT_STARTED, message: `${this.#name} didn't start: ${error.message}.` } }
       throw error
     }
+  }
+
+  /**
+   * A request before the client's `initialize`: answered as its server answered it last, or by its server, which starts
+   * for it without a handshake (as it would under its harness) and is greeted when the client's comes.
+   */
+  async #early(request: Request, signal: AbortSignal): Promise<JSONRPCMessage> {
+    if (!this.running) {
+      const kept = (await this.#deps.listings.get(this.#key))?.early?.[request.method]
+      if (kept) return { jsonrpc: "2.0", id: request.id, ...kept }
+    }
+    let answer: JSONRPCMessage
+    try {
+      answer = await this.#ask(await this.#start(signal, { hello: false }), request, AbortSignal.any([signal, AbortSignal.timeout(HELLO_MS)]))
+    } catch (error) {
+      if (error instanceof StartFailed) return { jsonrpc: "2.0", id: request.id, error: { code: NOT_STARTED, message: `${this.#name} didn't start: ${error.message}.` } }
+      throw error
+    }
+    const reply: KeptReply | undefined = isAnswer(answer) ? { result: answer.result } : "error" in answer ? { error: { code: answer.error.code, message: answer.error.message } } : undefined
+    if (reply) void this.#deps.listings.update(this.#key, (listing) => ({ ...listing, early: { ...listing.early, [request.method]: reply } }))
+    return answer
   }
 
   /** Its process, started if it isn't, and past its handshake unless `hello` is false (the client's own is under way). */

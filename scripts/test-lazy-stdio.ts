@@ -59,7 +59,12 @@ async function launch(handed: HandedStdio) {
     await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
     return client
   }
-  return { url, connect, close: () => endpoint.revoke(binding, conversation) }
+  /** One request as a harness posts it before connecting (Claude Code asks `server/discover` first). */
+  const post = async (method: string) => {
+    const response = await fetch(url!, { method: "POST", headers: { Authorization: `Bearer ${grant.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 7, method, params: {} }) })
+    return { status: response.status, body: await response.json() }
+  }
+  return { url, connect, post, close: () => endpoint.revoke(binding, conversation) }
 }
 async function until(done: () => Promise<boolean>, what: string): Promise<void> {
   for (const started = Date.now(); !(await done()); await new Promise((resolve) => setTimeout(resolve, 20)))
@@ -74,6 +79,8 @@ try {
   // The first launch: nothing is kept, so it starts as its harness connects, and what it answers is kept.
   const first = await launch(lazy.handed)
   await until(async () => (await lazy.starts()) === 1, "the first launch starts it")
+  const discovered = await first.post("server/discover")
+  assert.equal(discovered.status, 200)
   const firstClient = await first.connect()
   const tools = (await firstClient.listTools()).tools.map((tool) => tool.name)
   assert.deepEqual(tools, ["echo", "roots", "ask"])
@@ -86,6 +93,7 @@ try {
 
   // Every launch after: the handshake and the listing come from what was kept, and nothing starts until a call.
   const second = await launch(lazy.handed)
+  assert.deepEqual(await second.post("server/discover"), discovered, "what's asked before the handshake is answered as the server answered it")
   const client = await second.connect()
   assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name), tools, "the same tools")
   assert.equal(client.getInstructions(), instructions, "the same instructions")

@@ -37,11 +37,19 @@ export const KEPT_LISTS: ReadonlySet<string> = new Set(["tools/list", "prompts/l
 /** A JSON-RPC result a server answered with, kept as it came. */
 export type KeptAnswer = Result
 
+/** What a server answered a request its client made before `initialize`: a result, or its error. */
+export type KeptReply = { result: KeptAnswer } | { error: { code: number; message: string } }
+
 export interface StdioListing {
   /** `initialize`'s result, by the `protocolVersion` the client asked for. */
   hello: Record<string, KeptAnswer>
   /** Each list's first page, by method. */
   lists: Record<string, KeptAnswer>
+  /**
+   * What it answered, by method, to what its client asks before `initialize` (Claude Code asks `server/discover`, which
+   * most servers refuse), so that too is answered without starting it.
+   */
+  early?: Record<string, KeptReply>
   at: number
   /**
    * It asked its client something Mako's endpoint can't pass on (sampling, elicitation): a harness's own server that
@@ -54,9 +62,11 @@ export interface StdioListing {
 const ListingSchema = z.lazy(() => z.object({
   hello: z.record(z.string(), z.json()),
   lists: z.record(z.string(), z.json()),
+  early: z.record(z.string(), z.json()).optional(),
   at: z.number(),
   asks: z.literal(true).optional(),
 }))
+const ErrorSchema = z.object({ error: z.object({ code: z.number(), message: z.string() }) })
 const FileSchema = z.lazy(() => z.object({ version: z.literal(1), listings: z.record(z.string(), z.unknown()) }))
 
 /** Servers kept, the most recently answered staying. */
@@ -99,7 +109,15 @@ export class StdioListings {
         }
         for (const [key, value] of Object.entries(file.listings)) {
           const listing = ListingSchema.safeParse(value)
-          if (listing.success) kept.set(key, { ...listing.data, hello: answers(listing.data.hello), lists: answers(listing.data.lists) })
+          if (!listing.success) continue
+          const early: Record<string, KeptReply> = {}
+          for (const [method, reply] of Object.entries(listing.data.early ?? {})) {
+            const refused = ErrorSchema.safeParse(reply)
+            const answered = ResultSchema.safeParse(typeof reply === "object" && reply !== null && "result" in reply ? reply.result : undefined)
+            if (refused.success) early[method] = { error: refused.data.error }
+            else if (answered.success) early[method] = { result: answered.data }
+          }
+          kept.set(key, { ...listing.data, hello: answers(listing.data.hello), lists: answers(listing.data.lists), early })
         }
       } catch {
         // No file yet, or a torn one: each server's next start answers again.
