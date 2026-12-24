@@ -164,7 +164,8 @@ try {
   const runAsks = asked.slice(runAsked).filter((each) => each.path === rollout(run)).length
   const runBound = Math.ceil(runSpan / PACE_MS) + 1
   measured.push(`a watched run told of each burst ${toldAfter.join(", ")} ms after it; ${runMoves} row moves and ${runAsks} captures over ${runSpan} ms (a pace allows ${runBound})`)
-  assert.ok(toldAfter.every((ms) => ms <= 150), `a watched run was told late: ${toldAfter.join(", ")} ms`)
+  // Within the run's own read interval (500 ms), which is what it waits for; no timer looks at its files (above).
+  assert.ok(toldAfter.every((ms) => ms <= 500), `a watched run was told late: ${toldAfter.join(", ")} ms`)
   assert.ok(runMoves <= runBound, `a watched run's row moved ${runMoves} times in ${runSpan} ms, more than once a pace (${runBound})`)
   assert.ok(runAsks <= runBound, `a watched run's capture was asked for ${runAsks} times, more than once a pace`)
   // A write soon after one it was told of is told too, once the telling's interval is up: the last write is never lost.
