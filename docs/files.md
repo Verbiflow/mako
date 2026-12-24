@@ -183,10 +183,11 @@ as well as before, so a relist of the same Session or a repair begun meanwhile d
 A read refused because the list couldn't be read again fixes itself: the host remembers the
 conversation, and once a read of the list completes it names it to its windows with the owners that
 came back (`live-listed` with `ownerBack`), once, and forgets it. The window asks again what it was
-refused: a picture or file the transcript shows (`whenReadAgain`) and an earlier page asked for as
-the reader reached the top (`readAgain`), with the reader still where they were. Nothing asks on a
-timer, and a link that keeps dropping refuses again until a read of the list completes, then asks
-once more. An earlier page waits for a read of the conversation already in flight (the one an owner
+refused that way (`UNREPAIRED_READ`), and only that: a picture or file the transcript shows and the
+rest of a long tool output (`whenReadAgain`), and an earlier page asked for as the reader reached the
+top (`readAgain`), with the reader still where they were. A refusal that arrives after the window was
+told is asked again all the same. Nothing asks on a timer, and a link that keeps dropping refuses
+again until a read of the list completes, then asks once more. An earlier page waits for a read of the conversation already in flight (the one an owner
 coming back starts), which draws over the window it began with and would take a page put before it
 meanwhile away.
 

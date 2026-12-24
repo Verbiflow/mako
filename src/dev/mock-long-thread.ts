@@ -1,5 +1,6 @@
 import type { Entry } from "@mako/sessions/entries"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
+import { UNREPAIRED_READ } from "@mako/host/contracts/host-connection"
 import type { LiveRequest, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 import { arrayBlocks, historyCapture, historyPage, historyRange, HistoryVersions, type HistoryValue } from "@mako/host/contracts/history-pages"
 import { promptWords, snapshotPromptIndex } from "@mako/host/contracts/prompt-index"
@@ -11,8 +12,8 @@ import type { ThreadRef } from "@/lib/types"
  * Mako's journal, read a page at a time as a host serves it: the snapshot holds the newest page, earlier pages and
  * ranges come from the same contract functions the host's reader calls, and the prompt index from the same build.
  * What the turn navigator is checked against: a tick for every question, loaded or not.
- * `&repairing`: this desk's host is reading the account's list again after it missed an update, so an earlier page is
- * refused as the host refuses a read it can't confirm yet, until `window.longScene.repaired()` says the repair
+ * `&repairing`: this desk's host is reading the account's list again after it missed an update, so an earlier page, or
+ * the rest of the newest turn's long command output, is refused as the host refuses a read it can't confirm yet, until `window.longScene.repaired()` says the repair
  * completed, as the host says it (`live-listed` with `ownerBack`).
  */
 
@@ -76,7 +77,11 @@ function turnEntries(turn: number): Entry[] {
     input: "{\"path\":\"src/components/transcript/conversation-timeline.tsx\"}", output: "export function ConversationTimeline", status: "completed" }
   if (turn < RECORDED) return [{ ...said, id: `long-user-${turn}` }, { ...read, id: `long-read-${turn}` }, { ...answer, id: `long-text-${turn}` }]
   const steer: Entry[] = turn % 31 === 10 ? [{ type: "user", text: "Also keep the old reader working.", steeringFor: requestId(turn), at: at(turn) + 30_000 }] : []
-  return [{ ...said, requestId: requestId(turn) }, read, ...steer, answer]
+  // The newest turn ran the transcript tests too, whose output is longer than a page carries: its rest is read when its
+  // row opens.
+  const ran: Entry[] = turn === TURNS - 1 ? [{ type: "tool", id: "long-run", toolKind: "execute", title: "npm run test:transcript",
+    input: "{\"command\":\"npm run test:transcript\"}", output: `${"ok: keeps its rows by path\n".repeat(120)}all passed`, status: "completed" }] : []
+  return [{ ...said, requestId: requestId(turn) }, read, ...ran, ...steer, answer]
 }
 
 function requests(): LiveRequest[] {
@@ -122,9 +127,6 @@ export function longSummary(snapshot: LiveSnapshot): LiveSummary {
 export const LONG_TITLE = TITLE
 
 /** A paged reader of the scene's one conversation, answering each read as the host's reader would. */
-/** What the host says of a read while its listing is read again and couldn't be yet (`UNREPAIRED` in the host). */
-const UNREPAIRED = "This computer couldn't read the account's Threads again after it missed an update, so it can't confirm this Session yet. Open it again once it's connected."
-
 export function longReader(snapshot: LiveSnapshot, repairing: () => boolean = () => false): (input: LiveHistoryRead) => HistoryValue {
   const token = "10a90000-0000-4000-8000-00000000703e"
   const versions = new HistoryVersions()
@@ -137,7 +139,7 @@ export function longReader(snapshot: LiveSnapshot, repairing: () => boolean = ()
       return historyCapture(token, snapshot, versions, input.epoch === EPOCH ? input.from : undefined, live)
     }
     if (input.kind === "part" || input.token !== token) throw expired()
-    if (input.kind === "earlier" && repairing()) throw new Error(UNREPAIRED)
+    if ((input.kind === "earlier" || input.kind === "detail") && repairing()) throw new Error(UNREPAIRED_READ)
     if (input.kind === "earlier") return historyPage(token, snapshot, input.before, versions, live)
     if (input.kind === "range") return historyRange(token, snapshot, input.from, input.to, versions, live)
     if (input.kind === "prompts") return snapshotPromptIndex(token, snapshot, live, input.before)

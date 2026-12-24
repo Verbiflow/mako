@@ -11,9 +11,11 @@ import { atSize, capturedPage, navigate, wheelUntil, withMotion } from "./lib/te
  * couldn't confirm the conversation yet, it asks again by itself once the host says the repair completed (`live-listed`
  * with `ownerBack`, `readAgain`): the person presses nothing and scrolls nowhere.
  *
- * - A chart in one of another device's Threads (`?app=away-device&repairing`): refused saying why, then drawn.
+ * - A chart in one of another device's Threads (`?app=away-device&repairing`): refused saying why, then drawn; also when
+ *   the refusal arrives after the repair completed. A chart that failed otherwise isn't asked for again.
  * - An earlier page of a long Thread (`?app=long-thread&repairing`): reaching the top asks for it and is refused, then
- *   it's read in with the reader still where they were.
+ *   it's read in with the reader still where they were; also when the refusal arrives after the repair completed. The
+ *   rest of the newest turn's long command output, read as its row opens, the same way.
  *
  * Screenshots go to the printed directory, or to the directory given as the first argument.
  */
@@ -54,9 +56,9 @@ async function check() {
   withMotion(app)
   await app.whenReady()
   const watchdog = setTimeout(() => {
-    console.error("Read again verification exceeded its 120-second limit")
+    console.error("Read again verification exceeded its 240-second limit")
     app.exit(1)
-  }, 120_000)
+  }, 240_000)
   const window = new BrowserWindow({ width: 1280, height: 800, useContentSize: true, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   atSize(window, 1280, 800)
   const page = window.webContents
@@ -82,16 +84,37 @@ async function check() {
   const words = "[...document.querySelectorAll('[data-live-conversation]')].map((node) => node.innerText).join('\\n')"
   const refusal = /couldn.t read the account.s Threads again/
 
-  // A chart in one of the Studio's Threads, in the call that read it among the turn's reads.
-  await navigate(window, `${base}?mock&cloud=signed-in&app=away-device&repairing&theme=dark`)
-  await until(`Boolean(document.querySelector('[data-thread-row][data-conversation-id="a7a70000-0000-4000-8000-0000000000a3"]'))`, "the Studio's Thread in the rail")
-  await evaluate(`document.querySelector('[data-thread-row][data-conversation-id="a7a70000-0000-4000-8000-0000000000a3"]').click(), true`)
+  // A chart in one of the Studio's Threads, in the call that read it among the turn's reads. `setUp` runs in the page
+  // before the chart is asked for.
   const button = (text) => `[...document.querySelectorAll('[data-live-conversation] button')].find((node) => node.innerText.includes(${JSON.stringify(text)}))`
-  await until(`Boolean(${button("Read a file")})`, "the turn's reads")
-  await evaluate(`${button("Read a file")}.click(), true`)
-  await until(`Boolean(${button("checkout-latency.png")})`, "the call that read the chart")
-  await evaluate(`${button("checkout-latency.png")}.click(), true`)
   const drawn = `Boolean(document.querySelector('[data-live-conversation] img[src^="data:image/png"]'))`
+  const openChart = async (query, setUp = "true") => {
+    await navigate(window, `${base}?mock&cloud=signed-in&app=away-device${query}&theme=dark`)
+    await until(`Boolean(document.querySelector('[data-thread-row][data-conversation-id="a7a70000-0000-4000-8000-0000000000a3"]'))`, "the Studio's Thread in the rail")
+    await evaluate(setUp)
+    await evaluate(`document.querySelector('[data-thread-row][data-conversation-id="a7a70000-0000-4000-8000-0000000000a3"]').click(), true`)
+    await until(`Boolean(${button("Read a file")})`, "the turn's reads")
+    await evaluate(`${button("Read a file")}.click(), true`)
+    await until(`Boolean(${button("checkout-latency.png")})`, "the call that read the chart")
+    await evaluate(`${button("checkout-latency.png")}.click(), true`)
+  }
+  // Each read of a file the desk asks the host for is counted, and while `__holding` its answer (settled as it was
+  // asked) waits for `__release`.
+  const holdFiles = `(() => {
+    const read = window.mako.readLiveFile
+    Object.assign(window, { __fileReads: 0, __released: [], __holding: true })
+    window.mako.readLiveFile = (...args) => {
+      window.__fileReads++
+      const answer = read(...args)
+      if (!window.__holding) return answer
+      answer.catch(() => {})
+      return new Promise((resolve, reject) => window.__released.push(() => answer.then(resolve, reject)))
+    }
+    return true
+  })()`
+  const release = "(window.__holding = false, window.__released.splice(0).forEach((answer) => answer()), true)"
+
+  await openChart("&repairing")
   await until(`${refusal}.test(${words})`, "the chart refused while the listing is repaired")
   // The row enters with motion: the screenshot waits for it to settle.
   await wait(1_000)
@@ -103,18 +126,77 @@ async function check() {
   assert.doesNotMatch(await evaluate(words), refusal, "no refusal left")
   console.log("A chart refused while the listing was repaired draws by itself once the repair completes")
 
-  // An earlier page of a long Thread, asked for as the reader reaches the top.
+  // Refused, but the refusal arrives after the host said the repair completed: asked again all the same.
+  await openChart("&repairing", holdFiles)
+  await until("window.__released.length > 0", "the chart's read on its way")
+  await evaluate("window.awayScene.repaired(), true")
+  await evaluate(release)
+  await until(drawn, "the chart refused as the repair completed drawn")
+  console.log("A chart whose refusal arrives after the repair completed draws by itself")
+
+  // Another failure isn't the host's to fix by reading its list again: it stays until the person asks.
+  await openChart("", `(() => {
+    window.__fileReads = 0
+    window.mako.readLiveFile = async () => {
+      window.__fileReads++
+      throw new Error("This file was not found on the computer running the Thread.")
+    }
+    return true
+  })()`)
+  await until(`/was not found/.test(${words})`, "the chart missing")
+  const missing = await evaluate("window.__fileReads")
+  await evaluate("window.awayScene.repaired(), true")
+  await wait(1_500)
+  assert.equal(await evaluate("window.__fileReads"), missing, "a missing file isn't asked for again when the owner is back")
+  console.log("A chart that failed otherwise isn't asked for again when the owner is back")
+
+  // An earlier page of a long Thread, asked for as the reader reaches the top. `setUp` runs in the page once it's open.
   const long = "10a90000-0001-4000-8000-0000000010a9"
-  await navigate(window, `${base}?mock&app=long-thread&questions=200&repairing&theme=dark`)
-  // Opened as its row opens it: the rail holds many Threads above it.
-  await until(`import('/src/state/acp-state.ts').then(({ acpStore }) => Boolean(acpStore.get().conversations[${JSON.stringify(long)}]))`, "the long Thread listed")
-  await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
   const held = `import('/src/state/acp-state.ts').then(({ acpStore }) => { const held = acpStore.get().conversations[${JSON.stringify(long)}]; return (held?.blocks?.length ?? 0) + (held?.base?.entries.length ?? 0) })`
-  await until(`${held}.then((count) => count > 0)`, "the long Thread's newest page")
-  // Count what the desk asks of the host for earlier pages.
-  await evaluate(`(() => { const read = window.mako.liveRead; window.__earlier = 0; window.mako.liveRead = (id, input) => { if (input?.kind === "earlier") window.__earlier++; return read(id, input) }; return true })()`)
-  const before = await evaluate(held)
-  await wheelUntil(window, "document.querySelector('[data-transcript-viewport]')", "window.__earlier > 0", { timeout: 20_000 })
+  const showLong = async () => {
+    await navigate(window, `${base}?mock&app=long-thread&questions=200&repairing&theme=dark`)
+    // Opened as its row opens it: the rail holds many Threads above it.
+    await until(`import('/src/state/acp-state.ts').then(({ acpStore }) => Boolean(acpStore.get().conversations[${JSON.stringify(long)}]))`, "the long Thread listed")
+    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
+    await until(`${held}.then((count) => count > 0)`, "the long Thread's newest page")
+  }
+  const openLong = async (setUp) => {
+    await showLong()
+    await evaluate(setUp)
+    const before = await evaluate(held)
+    await wheelUntil(window, "document.querySelector('[data-transcript-viewport]')", "window.__earlier > 0", { timeout: 20_000 })
+    return before
+  }
+  // Each earlier page the desk asks the host for is counted, and while `__holding` its answer waits for `__release`.
+  const holdEarlier = (holding) => `(() => {
+    const read = window.mako.liveRead
+    Object.assign(window, { __earlier: 0, __released: [], __holding: ${holding} })
+    window.mako.liveRead = (id, input) => {
+      if (input?.kind !== "earlier") return read(id, input)
+      window.__earlier++
+      const answer = read(id, input)
+      if (!window.__holding) return answer
+      answer.catch(() => {})
+      return new Promise((resolve, reject) => window.__released.push(() => answer.then(resolve, reject)))
+    }
+    return true
+  })()`
+
+  // The rest of the newest turn's long command output, read as its row opens.
+  await showLong()
+  // Its id carries the place of the page it came on.
+  const run = `document.querySelector('[data-transcript-tool$=":long-run"] button')`
+  const group = `[...document.querySelectorAll('[data-live-conversation] button')].filter((node) => node.innerText.includes("Ran a command")).at(-1)`
+  await until(`Boolean(${group})`, "the newest turn's calls")
+  await evaluate(`${group}.click(), true`)
+  await until(`Boolean(${run})`, "the newest turn's command")
+  await evaluate(`${run}.click(), true`)
+  await until(`${refusal}.test(${words})`, "the rest of its output refused while the listing is repaired")
+  await evaluate("window.longScene.repaired(), true")
+  await until(`!${refusal}.test(${words}) && (${words}).split("keeps its rows by path").length > 100`, "the rest of its output read once the repair completed")
+  console.log("The rest of a long output refused while the listing was repaired is read by itself once the repair completes")
+
+  let before = await openLong(holdEarlier(false))
   await wait(1_500)
   const asked = await evaluate("window.__earlier")
   assert.equal(await evaluate(held), before, "the earlier page refused while the listing is repaired")
@@ -126,5 +208,13 @@ async function check() {
   const again = (await evaluate("window.__earlier")) - asked
   assert.ok(again >= 1 && again <= 2, `asked again once the repair completed, not in a loop (${again})`)
   console.log(`An earlier page refused while the listing was repaired is read in by itself once the repair completes (${again} more ask)`)
+
+  // Refused, but the refusal arrives after the host said the repair completed: read in all the same, with no scroll.
+  before = await openLong(holdEarlier(true))
+  await until("window.__released.length > 0", "the earlier page's read on its way")
+  await evaluate("window.longScene.repaired(), true")
+  await evaluate(release)
+  await until(`${held}.then((count) => count > ${before})`, "the earlier page refused as the repair completed read in")
+  console.log("An earlier page whose refusal arrives after the repair completed is read in by itself")
   clearTimeout(watchdog)
 }

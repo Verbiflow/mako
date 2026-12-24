@@ -1,6 +1,7 @@
 import type { ThreadPage } from "@mako/sessions"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import type { LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
+import { UNREPAIRED_READ } from "@mako/host/contracts/host-connection"
 import type { ThreadRef } from "@/lib/types"
 import { MOCK_MACHINES } from "./mock-cloud-account"
 
@@ -29,8 +30,6 @@ const at = (minutes: number) => Date.now() - minutes * 60_000
 /** A chart the Studio's agent read in "Trace the slow checkout", as the Studio's host serves it. */
 export const AWAY_CHART = `${AWAY_FOLDER}/reports/checkout-latency.png`
 const CHART = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPAAAAB4CAMAAAD7aI8VAAAAxlBMVEUfKTcsQl4xSms/Z5ggLDxOgsNKfLlgpfohLT1Mf8BeofUjMUQ5W4UgKjlEcKZdn/AhLTxOgsJTjNM1Unhcn/FUj9ZXlOAmNkofKjhOhMYoOlFdoPEjMUNQiMs3V383Vn07XotbnOxVkNkgKzkqPlhRiM1Eb6RGc6wzT3EuRmRMgL8pPVZId7I+Y5IlM0deoPNWktxKfbpCap4vSGc4WYNHda4rP1siL0EsQ2AkMkUiLkA2VXxSitBFcalWlN9bm+khKzo5W4YIADQ0AAAACXBIWXMAAAsTAAALEwEAmpwYAAABzklEQVR4nO3a6U7CQBSG4akcQSmFgiAqRRYVrKCI+77c/02Z0BKllG5gMnPme/7SP2++mSYEhAAAAAAAAAAAAAAAAAAIZRp7uXztXehSWinMvAldSn09oUvp3LPQpdT3JHQp9b0KXUqL+4fl0taRJRSF0mXYVCX2tFWI12pMb+5um0J9tMv79Cbv5Va6updnaVgv51KPXfVTP7i8kRLuu70jdEDoZY2wL2uEfVkj7MsaYV/WCPuyRtiXNcK+rBH2ZY2wL2uEfVkj7MsaYV/WCPuyRtiXNcK+8nux1v99v2oLVRjDVv2sfHx6osV5dkqN+d9NMlQr12sMg3+QS1WtWK/zO262arV6jaVx01ar1Gt2+4VEKu1BZ2Sp/n52x5OFqn73oTNoV9JVK9PrBG5uMb914H3SPM9d9JKecFXOsxG4udeXV4sPJKxWo9cM3NzJ2A19zhp1Bu165AlX4Ty7SzfXjHo8plr2XmflzY0WfcKlPc9uunGTbi3pvk7GcWO3lnNfI+61nLlaxl5nM+OGVkvY6651c6NZI1uLcaVlbPTmys7Ra1zx9flvN1dSQ33G9Rh63Nw/avqM6/nWaNyZx/vw77kAAAAAAAAAAEItP+fATATDbvJJAAAAAElFTkSuQmCC"
-/** What the host says of a read while its listing is read again and couldn't be yet (`UNREPAIRED` in the host). */
-const UNREPAIRED = "This computer couldn't read the account's Threads again after it missed an update, so it can't confirm this Session yet. Open it again once it's connected."
 let repairing = false
 
 /** Whether this desk's host is reading the account's list again (`&repairing`), until `awayScene.repaired()`. */
@@ -41,7 +40,7 @@ export function awayRepairing(now: boolean): void {
 /** The chart as the Studio's host answers a read of it: refused while the listing is repaired. */
 export function awayChart(path: string) {
   if (path !== AWAY_CHART) return undefined
-  if (repairing) throw new Error(UNREPAIRED)
+  if (repairing) throw new Error(UNREPAIRED_READ)
   return { path, contents: "", size: 750, binary: true, truncated: false, media: "image" as const, mimeType: "image/png", previewUrl: CHART }
 }
 
