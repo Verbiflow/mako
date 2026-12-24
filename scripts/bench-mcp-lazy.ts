@@ -38,11 +38,13 @@ const CALL = `mcp__${SERVER}__echo`
 
 const pinned = await pinnedProof(["claude"])
 const drivers = sealedDrivers()
-const driver = drivers.get("claude")
-assert.ok(driver?.available(process.cwd()), "Claude Code isn't installed here")
+const found = drivers.get("claude")
+if (!found?.available(process.cwd())) throw new Error("Claude Code isn't installed here")
+const driver = found
 
 /** The fixture's processes now: how many, and their resident memory together, in KB. */
-function servers(starts: string): { count: number; rssKb: number } {
+interface ServerProcesses { count: number; rssKb: number }
+function servers(starts: string): ServerProcesses {
   const ps = spawnSync("ps", ["-axww", "-o", "rss=,args="], { encoding: "utf8" })
   const rows = ps.stdout.split("\n").filter((line) => line.includes(FIXTURE) && line.includes(starts))
   return { count: rows.length, rssKb: rows.reduce((sum, line) => sum + Number(line.trim().split(/\s+/, 1)[0]), 0) }

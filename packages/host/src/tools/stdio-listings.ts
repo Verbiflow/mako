@@ -66,7 +66,8 @@ const ListingSchema = z.lazy(() => z.object({
   at: z.number(),
   asks: z.literal(true).optional(),
 }))
-const ErrorSchema = z.object({ error: z.object({ code: z.number(), message: z.string() }) })
+const ErrorSchema = z.lazy(() => z.object({ error: z.object({ code: z.number(), message: z.string() }) }))
+const AnsweredSchema = z.lazy(() => z.object({ result: z.json() }))
 const FileSchema = z.lazy(() => z.object({ version: z.literal(1), listings: z.record(z.string(), z.unknown()) }))
 
 /** Servers kept, the most recently answered staying. */
@@ -113,9 +114,10 @@ export class StdioListings {
           const early: Record<string, KeptReply> = {}
           for (const [method, reply] of Object.entries(listing.data.early ?? {})) {
             const refused = ErrorSchema.safeParse(reply)
-            const answered = ResultSchema.safeParse(typeof reply === "object" && reply !== null && "result" in reply ? reply.result : undefined)
+            const answered = AnsweredSchema.safeParse(reply)
+            const result = answered.success ? ResultSchema.safeParse(answered.data.result) : undefined
             if (refused.success) early[method] = { error: refused.data.error }
-            else if (answered.success) early[method] = { result: answered.data }
+            else if (result?.success) early[method] = { result: result.data }
           }
           kept.set(key, { ...listing.data, hello: answers(listing.data.hello), lists: answers(listing.data.lists), early })
         }
