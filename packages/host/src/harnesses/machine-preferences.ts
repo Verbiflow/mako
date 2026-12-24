@@ -72,8 +72,7 @@ const sameMachine = (one: MachineLink, other: MachineLink) =>
  * What a machine's preferences do each time its link changes (`machineLinked`): linked, or its credential renewed, for
  * the same machine at the same gateway, the store keeps its account and is told it's linked again, so a check under way
  * (a move's `syncForMove`) goes on; a link to another machine or gateway, or none, binds the store anew. Binding anew on
- * every renewal reset the store mid-check, and a continue arriving on a standby as its credential renewed was refused
- * ("The account changed during the move's preferences check", 2026-12-24).
+ * every renewal would reset the store mid-check, refusing a continue that reaches a standby as it resumes.
  */
 export function followMachineLink(store: Pick<PreferenceStore, "bind" | "linked" | "sync">, link: () => MachineLink | null): () => void {
   let bound: { account: PreferencesAccount; link: MachineLink } | undefined

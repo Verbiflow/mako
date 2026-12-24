@@ -467,10 +467,15 @@ It cannot verify that each server is reachable or signed in.
 A cloud machine's check is its read of the account's preferences (`syncForMove`). It holds while the machine's
 credential renews, which a standby does as it resumes, often just as a continue's `host.move-ready` reaches it.
 A renewal is the same machine of the same account, so the store keeps its account and each request goes on the
-credential current then (`followMachineLink`). Only a link to another machine or gateway binds the store anew. Before
-this, a renewal reset the store mid-check and the continue was refused (staging, 2026-12-24). A refused check says
-the Thread stays where it was, without sending the person anywhere. The host's log says why, as `account-changed`,
-`no-answer`, `mcp-changed`, or the account's HTTP status.
+credential current then (`followMachineLink`). Only a link to another machine or gateway binds the store anew. A
+request made before the machine paused can hang on its dead connection until it times out. Once the link is back
+(`PreferenceStore.linked`, on a new link or a renewed credential), a check doesn't wait behind it. A wake that renews
+nothing, or the agent's same link again, does the same through `PreferenceStore.resumed`
+(`MachineRuntimeOptions.resumed`), restoring or not, without the rest of a relink. Nothing is read again: a request
+that had failed before waits for the next sync, and one lost in flight that then fails is retried once, as after a
+relink. A refused check says the Thread stays where it was,
+without sending the person anywhere. The host's log says why, as `account-changed`, `no-answer`, `mcp-changed`,
+`timeout`, or the account's HTTP status.
 
 ### Reading Thread tool results
 
