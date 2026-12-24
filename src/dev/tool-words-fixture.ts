@@ -33,6 +33,8 @@ export const MAKO_CALLS: readonly { tool: string; args: ToolArguments; output: s
   { tool: "pull_request_merge", args: {}, output: "Merged #374 into main (squash). The branch is kept." },
   { tool: "issue_link", args: { issue: "820" }, output: "Linked acme/api#820 (open): Billing webhooks stall after an outage. This Thread is marked Done once every issue linked to it is closed." },
   { tool: "thread_history", args: { action: "search", query: "exit code" }, output: "hits: []" },
+  { tool: "thread_search", args: { query: "exit code" }, output: "hits: []" },
+  { tool: "thread_read", args: { turns: "40-60" }, output: "## Turn 40" },
   { tool: "show", args: { files: [{ path: "/fixture/mako/docs/rows-after.png", caption: "The rows after" }] }, output: "Shown to the person in your reply: rows-after.png. Don't embed these again." },
   { tool: "worktree_status", args: {}, output: "editsIn: this Thread's worktree" },
   { tool: "worktree_move", args: {}, output: "moved: true" },
