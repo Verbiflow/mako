@@ -1434,7 +1434,8 @@ or `reread` past it, the one case that reads a snapshot. Followers
 (`CloudConversations.#follow`, the web client's `#run`) keep their place with
 `StreamCursor`: a skipped number is asked for again at once from the tail, a
 stream that ends is followed again at once with jitter (`followAgainInMs`),
-and a conversation at work that goes silent `SILENT_WHILE_WORKING_MS` (3 s)
+backing off only while it keeps ending before it opens (an idle
+conversation's route moving costs it nothing), and a conversation at work that goes silent `SILENT_WHILE_WORKING_MS` (3 s)
 has its connection pinged (`probe`) and replaced unless it answers in
 `PROBE_ANSWER_MS`. A gateway that sends no notice is read as before. A
 device's direct listener keeps the same tail for its own watchers
