@@ -248,7 +248,9 @@ export class DesktopPeerReading {
       if (old.revision === input.revision && old.activity === input.activity && old.online === input.online &&
           old.busy === input.busy && old.rosterOnly === input.rosterOnly && old.retained?.listedAt === input.retained?.listedAt) return
       if (input.rosterOnly && !old.rosterOnly) this.#release(input.conversation)
-      this.#publish({ ...input, live: old.live })
+      // A repair of this conversation's own (`gap(id)`) holds until the owner says something new: a listing that only
+      // says it woke, slept or got busy would otherwise drop it before its copy is checked again.
+      this.#publish({ ...input, live: old.live, ...old.revision === input.revision && old.repair && { repair: old.repair } })
     } else {
       if (old) this.remove(old)
       this.#publish(input)

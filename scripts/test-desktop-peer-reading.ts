@@ -899,8 +899,8 @@ test("an owner that's off still opens its saved tool image after the listing is 
   assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
 })
 
-test("an owner that's off still opens its saved tool image after its conversation's own stream was read again", async t => {
-  // The reading the host keeps, as its stream's reread marks one conversation (`#reread`).
+/** The reading the host keeps, latest first, for a test to mark one conversation as its stream's reread does (`#reread`). */
+function keptReading(t: TestContext): () => DesktopPeerReading {
   const update = DesktopPeerReading.prototype.update
   t.after(() => { DesktopPeerReading.prototype.update = update })
   let reading: DesktopPeerReading | undefined
@@ -908,8 +908,28 @@ test("an owner that's off still opens its saved tool image after its conversatio
     reading = this
     return update.apply(this, args)
   }
-  const { d, id, path, expected } = await offlineAfterRepair(t, async (_, id) => { reading!.gap(id) })
+  return () => reading!
+}
+
+test("an owner that's off still opens its saved tool image after its conversation's own stream was read again", async t => {
+  const reading = keptReading(t)
+  const { d, id, path, expected } = await offlineAfterRepair(t, async (_, id) => { reading().gap(id) })
   assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
+})
+
+test("a conversation this desktop read again while its owner slept is checked with the owner once it wakes", async t => {
+  const reading = keptReading(t)
+  const d = await pair(t, 1)
+  await d.filled()
+  const id = d.row.conversation
+  d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sleep" })
+  await t.waitFor(() => assert.ok(d.router.summaries().find(row => row.session.id === id)?.quietSince))
+  // Its stream was read again meanwhile: what this desktop holds may have missed something the owner said.
+  reading().gap(id)
+  const from = d.calls.length
+  // The owner waking is a change of the listing's own, which keeps that mark until the copy is checked.
+  d.change({ type: "device-quiet", deviceId: d.mac, since: null })
+  await t.waitFor(() => assert.ok(d.calls.slice(from).some((channel, index) => channel === "mako:live-read" && d.ids[from + index] === id)), { timeout: 30_000 })
 })
 
 test("an owner back after the listing was repaired while it was off has its copy checked again, once", async t => {
