@@ -208,7 +208,10 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     return unit.type === "user" && cut.has(unit.from) && declared(differences, "stream-only", stream[unit.from]!, true)
   }
   const same = (a: number, b: number) => !unkept(b) && sameUnit(record, left[a]!, stream, right[b]!)
-  const steps = yield* align(left.length, right.length, same)
+  // A page of the record that begins after the stream does ends where the stream ends: it is aligned from its end, so
+  // where two alignments find as many items alike, its items stand for the stream's latest rather than for an earlier
+  // turn's that read alike (a page beginning inside a turn, whose words a turn before it said too).
+  const steps = suffix ? yield* alignedFromEnd(left.length, right.length, same) : yield* align(left.length, right.length, same)
   if (!steps) {
     const entries = [...record]
     if (onMerged) for (let index = 0; index < entries.length; index++) {
@@ -675,6 +678,14 @@ function* align(n: number, m: number, same: (a: number, b: number) => boolean): 
   steps.push(...middle)
   for (let index = tail; index > 0; index--) steps.push({ kind: "same", record: n - index, stream: m - index })
   return steps
+}
+
+/** `align` from the two sides' ends: of the shortest scripts, one whose items alike are as late as they can be. */
+function* alignedFromEnd(n: number, m: number, same: (a: number, b: number) => boolean): Steps<Step[] | null> {
+  const steps = yield* align(n, m, (a, b) => same(n - 1 - a, m - 1 - b))
+  if (!steps) return null
+  return steps.reverse().map((step): Step => step.kind === "same" ? { kind: "same", record: n - 1 - step.record, stream: m - 1 - step.stream }
+    : step.kind === "record" ? { kind: "record", record: n - 1 - step.record } : { kind: "stream", stream: m - 1 - step.stream })
 }
 
 function* diff(aFrom: number, aTo: number, bFrom: number, bTo: number, same: (a: number, b: number) => boolean): Steps<Step[] | null> {
