@@ -240,6 +240,9 @@ export class RecordStoreCrossing extends RecordStoreCore {
     }
     const more = rows.length > limit ? rows.pop() : undefined
     const bundled: RecordUnit[] = []
+    const pushed = `${remote}\n${found.id}`
+    const carried = this.pushing.get(pushed) ?? new Map<number, number>()
+    if (this.newestOnly) this.pushing.set(pushed, carried)
     let current: { id: number; unit: RecordUnit; shift: number } | undefined
     for (const row of rows) {
       if (current?.id !== row.id) {
@@ -256,7 +259,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
       // Numbered as the remote numbers the unit: shifted past a line of it this store lost (`rebased`), or past
       // versions a newest-only store dropped.
       current.unit.versions.push(exportedVersion({ ...row, seq: row.seq + current.shift }))
-      if (this.newestOnly) this.pushing.set(row.id, row.seq)
+      if (this.newestOnly) carried.set(row.id, row.seq)
     }
     if (!more) return { bundle: { ...this.sessionHead(found.id, harness, nativeId, found.layout), units: bundled }, cursor: null }
     // A unit taken whole moves the cursor past it; one cut short is the next batch's first, taken up past what the
@@ -335,11 +338,6 @@ export class RecordStoreCrossing extends RecordStoreCore {
               this.noteRemoteHead(remote, session, harness, key, head - shift, shift)
             }
             if (before) this.dropOnceHeldPast(remote, session, before)
-            // The version its push carried is held now, as the remote's head, or a newer one is.
-            if (this.pushing.size && !("holdings" in held)) {
-              const now = this.remoteHeadOf(remote, session, harness, key)
-              if (now && (this.pushing.get(now.unit) ?? Infinity) <= now.head) this.pushing.delete(now.unit)
-            }
           }
         }
         this.db.exec("COMMIT")
@@ -547,6 +545,27 @@ export class RecordStoreCrossing extends RecordStoreCore {
     const bytes = new Map<string, number>()
     for (const row of rows) bytes.set(`${row.harness}\n${row.nativeId}`, (bytes.get(`${row.harness}\n${row.nativeId}`) ?? 0) + row.bytes)
     return { bytes, through: rows.at(-1)?.id ?? null }
+  }
+
+  /**
+   * A push of the session to `remote` ended, however it went (`RecordSync.push`): the versions it carried are kept no
+   * longer for it (`pushing`), and each the remote didn't take, which a capture since superseded, goes as a superseded
+   * version does (`dropVersion`). Kept while it's the unit's head, or a remote holds it, or another push carries it.
+   */
+  pushEnded(remote: string, harness: string, nativeId: string): Promise<void> {
+    const session = this.sessionId(harness, nativeId, false)
+    const pushed = `${remote}\n${session}`
+    const carried = this.pushing.get(pushed)
+    this.pushing.delete(pushed)
+    if (!carried?.size) return Promise.resolve()
+    this.writable()
+    return this.serially(() => this.written(() => {
+      for (const [unit, seq] of carried) {
+        if (this.remoteHeld(unit, seq)) continue
+        const whole = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND seq > ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(unit, seq))
+        if (whole) this.dropVersion(unit, seq, whole.chunks)
+      }
+    }))
   }
 
   /**

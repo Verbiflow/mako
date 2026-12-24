@@ -272,6 +272,9 @@ export class RecordSync {
         if (error instanceof RecordSyncConflictError || (error instanceof Error && refusedBy(error))) this.#memory.unanswered.delete(key)
         else this.#memory.unanswered.add(key)
         throw error
+      } finally {
+        // What the push carried is kept for it no longer: what the remote didn't take, and a capture superseded, goes.
+        await this.#store.pushEnded(this.#remote.id, harness, nativeId)
       }
       // As of what it read as it began: what changed meanwhile counts past it, and the next push reads the session again.
       if (state) await this.#store.noteRemoteWhole(this.#remote.id, harness, nativeId, state.changes)
