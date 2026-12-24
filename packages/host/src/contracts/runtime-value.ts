@@ -1,5 +1,5 @@
 import type { Json } from "@mako/protocol"
-import { COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, type LiveForm, type WindowLiveForm } from "@mako/protocol/live-form"
+import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, type LiveForm, type WindowLiveForm } from "@mako/protocol/live-form"
 import type { HostEvent } from "./host-events-boot.js"
 
 /**
@@ -50,6 +50,8 @@ export interface RuntimeEvent extends RuntimeEventRouting {
   compact?: string
   /** The same event for a host's own windows, its roster as what changed, where it has that form (`ROSTER_LIVE_FORM`). */
   rostered?: string
+  /** The same again with its history page as what changed, where it has that form (`BASE_PATCH_LIVE_FORM`). */
+  patched?: string
   /**
    * The live form `payload` is in, when above 1: a batch heard so from another device, which this host has in no other.
    * A reader of an older form is told to read the conversation again in its place.
@@ -62,6 +64,7 @@ export interface RuntimeEvent extends RuntimeEventRouting {
  * when it has none the reader reads, where the notice that its conversation changed goes instead (`historyChangedNotice`).
  */
 export function payloadFor(event: RuntimeEvent, reads: WindowLiveForm): string | undefined {
+  if (event.patched !== undefined && reads >= BASE_PATCH_LIVE_FORM) return event.patched
   if (event.rostered !== undefined && reads >= ROSTER_LIVE_FORM) return event.rostered
   if (event.compact !== undefined && reads >= COMPACT_LIVE_FORM) return event.compact
   return readsLiveForm(reads, event.form) ? event.payload : undefined
@@ -70,22 +73,23 @@ export function payloadFor(event: RuntimeEvent, reads: WindowLiveForm): string |
 export type RuntimeEventChannel = "event"
 
 /**
- * An event encoded once, for every subscriber of every host and window it reaches. A batch has up to three forms and
+ * An event encoded once, for every subscriber of every host and window it reaches. A batch has up to four forms and
  * each reader takes one, so each is written when the first reader of it asks and kept: with every window on the
- * newest form, writing all three for every batch was twice the encoding any of them read.
+ * newest form, writing all of them for every batch was twice the encoding any of them read.
  */
 export function encodeRuntimeEvent(event: HostEvent): RuntimeEvent {
   if (event.type !== "live-batch") return { type: event.type, conversation: undefined, payload: JSON.stringify(event) }
-  const { compact, rostered, ...whole } = event
+  const { compact, rostered, patched, ...whole } = event
   const encoded: RuntimeEvent = { type: event.type, conversation: event.batch.id, ...(event.batch.trace && { trace: event.batch.trace }), payload: "" }
   writtenWhenRead(encoded, "payload", () => JSON.stringify(whole))
   if (compact) writtenWhenRead(encoded, "compact", () => JSON.stringify({ type: event.type, batch: compact }))
   if (rostered) writtenWhenRead(encoded, "rostered", () => JSON.stringify({ type: event.type, batch: rostered }))
+  if (patched) writtenWhenRead(encoded, "patched", () => JSON.stringify({ type: event.type, batch: patched }))
   return encoded
 }
 
 /** `event[form]` as a field that is written at its first read, then is that text: a copy of the event holds the text. */
-function writtenWhenRead(event: RuntimeEvent, form: "payload" | "compact" | "rostered", write: () => string): void {
+function writtenWhenRead(event: RuntimeEvent, form: "payload" | "compact" | "rostered" | "patched", write: () => string): void {
   Object.defineProperty(event, form, {
     enumerable: true,
     configurable: true,
