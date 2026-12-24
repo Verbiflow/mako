@@ -145,6 +145,7 @@ import { CloudHarnessesSchema, type CloudHarnesses } from "../contracts/cloud-ha
 import { errorMessage } from "../base/error-message.js"
 import { SecretLocked, type LegacyFiles, type SecretRecord, type Secrets } from "../base/secrets.js"
 import { accountEventClock, type AccountEventClock, type AccountEventCursors, type AccountEventScope } from "./account-event-cursor.js"
+import { CloudPool } from "./cloud-pool.js"
 import { RequestTraces } from "./request-trace.js"
 import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -588,9 +589,10 @@ export class CloudAccounts {
   /**
    * Calls to the cloud go through a pool of this Mac's own, replaced at every wake: Node's timers stop while the Mac
    * sleeps, so a pooled connection the network dropped meanwhile still looks fresh, and a call put on it waits out
-   * TCP's retransmissions (seconds) before it's refused and retried on a new one.
+   * TCP's retransmissions (seconds) before it's refused and retried on a new one. Its connections are kept no longer than
+   * the cloud keeps them, as this end sees it across the path's round trip (`CloudPool`).
    */
-  #pool?: Agent
+  readonly #pool = new CloudPool()
   #freshRefresh = false
   /** How far each call got, for the log line of one that fails or is slow. */
   readonly #traces = new RequestTraces(CORRELATION_HEADER)
@@ -2428,7 +2430,7 @@ export class CloudAccounts {
   /** A switch generates several address and route notifications. Batch from the first without extending the window. */
   #pathChanged(): void {
     if (this.#closed || !this.#accountLink || this.#networkBurst || Date.now() < this.#networkQuietUntil) return
-    this.#freshRefresh = Boolean(this.#pool)
+    this.#freshRefresh = this.#pool.used
     this.#networkBurst = setTimeout(() => {
       this.#networkBurst = undefined
       this.#checkLinks("path")
@@ -2457,9 +2459,7 @@ export class CloudAccounts {
       this.#finishSignOutSoon(0)
     }
     if (this.#state.status !== "signed-in" || this.#closed) return
-    const stale = this.#pool
-    this.#pool = undefined
-    void stale?.destroy().catch(() => undefined)
+    this.#pool.reset()
     this.#resetNetworkBurst()
     this.#checkLinks("network")
   }
@@ -2514,7 +2514,7 @@ export class CloudAccounts {
     if (this.#finishing) clearTimeout(this.#finishing)
     if (this.#signIn) this.#endSignIn()
     this.#disconnect()
-    void this.#pool?.close().catch(() => undefined)
+    void this.#pool.close()
     const checkpointWrite = this.#writes
     let timer: ReturnType<typeof setTimeout>
     const deadline = new Promise<void>((resolve) => {
@@ -2966,6 +2966,7 @@ export class CloudAccounts {
     const trace = this.#traces.follow(correlationId)
     let response: CloudResponse
     let fresh: Agent | undefined
+    let dispatcher: Agent | undefined
     let admitting = false
     try {
       const { Agent, fetch: fetchWith } = await heavy.undici.load("a cloud request")
@@ -2977,7 +2978,7 @@ export class CloudAccounts {
         this.#freshRefresh = false
         fresh = new Agent()
       }
-      const dispatcher = fresh ?? (this.#pool ??= new Agent())
+      dispatcher = fresh ?? this.#pool.dispatcher(Agent)
       // Authentication and local validation are complete. A dropped admission may have allocated a machine.
       admitting = finAdmission(route)
       response = await fetchWith(url, { ...init, signal: stoppingSignal(init.signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher })
@@ -2991,6 +2992,9 @@ export class CloudAccounts {
       void fresh?.close().catch(() => undefined)
       trace.end()
     }
+    // How long the cloud took is the round trip the pool's connections allow for (`CloudPool`).
+    const roundTrip = trace.roundTripMs()
+    if (roundTrip !== undefined && dispatcher && !fresh) this.#pool.answered(dispatcher, roundTrip)
     report(response.ok || expected.includes(response.status) ? "ok" : response.status < 500 ? "refused" : "failed", response.status, { reached: trace.describe() })
     return response
   }

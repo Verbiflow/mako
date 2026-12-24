@@ -105,6 +105,11 @@ export class Trace {
     this.end = end
   }
 
+  /** How long its answer took from when it went out; undefined until it's answered. */
+  roundTripMs(): number | undefined {
+    return this.sent && this.answeredAt !== undefined ? this.answeredAt - this.sent.at : undefined
+  }
+
   /**
    * How far it got, in a few words for a log: "waited 15000 ms and never went out", or "went out after 2 ms on a
    * connection kept from 4 calls (open 2100 ms, quiet 120 ms since its last answer); no answer in 15000 ms".
