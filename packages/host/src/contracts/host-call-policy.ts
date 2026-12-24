@@ -484,7 +484,6 @@ const replays = [
   "mako:live-start",
   /** `LiveTransfers.accept`: the transfer id; content is fingerprinted. */
   "mako:live-transfer",
-  /** `LiveConversations.permission`: an approval by its answer's digest, a question as the request of its id. */
   "mako:live-permission",
   /** `LiveActions.submit`: the action id. */
   "mako:live-action",
