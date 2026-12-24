@@ -113,7 +113,6 @@ const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().option
 const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
 const MaybePermissionSchema = PermissionSchema.nullable()
 const ItemsSchema = z.record(z.string(), z.string())
-const ShownSchema = z.object({ role: z.string().optional(), blocks: z.json().optional() })
 const MediaSchema = z.object({ kind: z.string().optional(), sha256: z.string().optional(), size: z.number().optional(), error: z.string().optional() })
 /** Each kind's marker family: what the owner's desk and the watcher's both draw of it. */
 const FAMILY = {
@@ -666,15 +665,15 @@ function peer(name: string, channel: Channel): Promise<Peer> {
   })
 }
 
-/** Where two desks' drawings of an item part: the first character they differ at, and a little of each from there. */
-/**
- * What a family's items show, as `items` wrote them, one JSON line each: each item's role and blocks, ids left out.
- * The same words read from the owner's record and from its live state carry other ids and the record's anchor.
- */
+/** The fields that say how an item is kept, not what a desk draws of it: a record's entry and the live item differ in them. */
+const KEPT_AS = new Set(["id", "anchor", "origin", "timestamp", "requestId"])
+
+/** What a family's items show, as `items` wrote them, one JSON line each, with how each is kept left out. */
 function shownWords(text: string): string {
-  return text.split("\n").map((line) => JSON.stringify(ShownSchema.parse(JSON.parse(line, (key: string, value: JsonValue) => (key === "id" ? undefined : value))))).join("\n")
+  return text.split("\n").map((line) => JSON.stringify(JSON.parse(line, (key: string, value: JsonValue) => (KEPT_AS.has(key) ? undefined : value)))).join("\n")
 }
 
+/** Where two desks' drawings of an item part: the first character they differ at, and a little of each from there. */
 function difference(key: string, mine: string | undefined, theirs: string | undefined): string {
   if (mine === undefined || theirs === undefined) return `${key}: ${mine === undefined ? "the owner" : "the watcher"} drew none of it`
   let at = 0
