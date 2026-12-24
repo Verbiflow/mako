@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { CodexProvider, SessionCatalog } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import type { JsonObject } from "@mako/host/contracts/json"
 import { READ_EVERY_MS } from "@mako/host/conversations/agent-runs"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { removeScratch } from "./lib/remove-scratch.mjs"
@@ -53,7 +54,7 @@ try {
   const home = join(root, "home")
   const dated = join(home, ".codex", "sessions", "2026", "12", "24")
   mkdirSync(dated, { recursive: true })
-  const line = (type: string, payload: object) => `${JSON.stringify({ timestamp: new Date().toISOString(), type, payload })}\n`
+  const line = (type: string, payload: JsonObject) => `${JSON.stringify({ timestamp: new Date().toISOString(), type, payload })}\n`
   const message = (role: "user" | "assistant", text: string) => line("response_item", { type: "message", role, content: [{ type: role === "user" ? "input_text" : "output_text", text }] })
   const rollout = (id: string) => join(dated, `rollout-2026-12-24T10-00-00-${id}.jsonl`)
   const linked = "01a0f000-0000-7000-8000-00000000000a"
