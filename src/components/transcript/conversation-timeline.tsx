@@ -71,6 +71,7 @@ import { wokeAfterRest, type WokeAfterRest } from "@/lib/woke-after-rest"
 import { keptEntries } from "@/lib/kept-entries"
 import { RowHeights, estimateRow, sameFacts, type KeptRow, type RowFacts } from "@/lib/row-heights"
 import { whenIdle } from "@/lib/idle"
+import { useReadAgain } from "@/state/transcript-owner"
 
 /** Room to show the jump button, independent of the pixel rounding at the actual end. */
 const JUMP_DISTANCE = 96
@@ -936,6 +937,14 @@ function Timeline({
   const flight = useRef(0)
   /** The latest proximity check, for callers that outlive one render. */
   const wake = useRef<() => void>(() => {})
+  // An earlier page refused while the host couldn't confirm the conversation (its listing was being read again) is
+  // asked for once more when the host says it can (`readAgain`), as a reader reaching the top again would ask.
+  const readableAgain = useReadAgain(source.liveId)
+  useEffect(() => {
+    if (!stalled.current) return
+    stalled.current = false
+    wake.current()
+  }, [readableAgain])
   const [showJump, setShowJump] = useState(false)
   // Where the transcript ended when the reader left its end, so the way back says how much arrived since.
   const [leftAt, setLeftAt] = useState<LeftAt | null>(null)

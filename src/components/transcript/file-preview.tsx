@@ -3,6 +3,7 @@ import { ChevronDownIcon, ExpandIcon, RotateCwIcon } from "lucide-react"
 import { FileIcon } from "@/components/ui/file-icon"
 import { ExpandedFilePreview } from "@/components/viewer/expanded-file-preview"
 import { heldTranscriptFile, readTranscriptFile } from "@/state/transcript-media"
+import { readAgainCount, whenReadAgain } from "@/state/transcript-owner"
 import { viewer } from "@/state/viewer"
 import { formatBytes } from "@/lib/attachments"
 import { filePreviewFormat } from "@mako/host/contracts/file-preview"
@@ -83,6 +84,8 @@ export function InlineFilePreview({
     key: string
     file?: FileContents
     error?: string
+    /** How many times its conversation had been said readable again when the read that failed began (`readAgain`). */
+    again?: number
   }>()
   // A read this window already holds draws at once: a row scrolled back into view, a Thread opened again. A
   // Retry or Refresh (`attempt`) asks the host again.
@@ -95,6 +98,7 @@ export function InlineFilePreview({
     if (!element || resolvedFile || held || loaded?.key === key) return
     let current = true
     const read = () => {
+        const askedAt = readAgainCount(context.liveId)
         void readTranscriptFile({
           path,
           liveId: context.liveId,
@@ -105,9 +109,13 @@ export function InlineFilePreview({
             if (current) setLoaded({ key, file })
           },
           (error) => {
-            if (current)
+            if (!current) return
+            // Said readable again while this read was refused: ask once more now (see `whenReadAgain` below).
+            if (readAgainCount(context.liveId) !== askedAt) setAttempt((count) => count + 1)
+            else
               setLoaded({
                 key,
+                again: askedAt,
                 error:
                   error instanceof Error
                     ? error.message.replace(
@@ -137,6 +145,11 @@ export function InlineFilePreview({
     }
   }, [path, context.liveId, context.threadPath, key, resolvedFile, held, attempt, galleryOpen, loaded?.key, purpose, tile?.kind])
   const result = loaded?.key === key ? loaded : held ? { key, file: held, error: undefined } : undefined
+  // A read refused while the host couldn't confirm its conversation (its listing was being read again) asks once more
+  // when the host says it can (`readAgain`), with nothing for the person to do.
+  const failedAgain = result?.error === undefined ? undefined : loaded?.again
+  useEffect(() => failedAgain === undefined ? undefined :
+    whenReadAgain(context.liveId, failedAgain, () => setAttempt((count) => count + 1)), [context.liveId, failedAgain])
   const file = resolvedFile ?? result?.file
   const collection = useAssetPreview(file, mode, result?.error)
   const enlarged = collection?.enlarged ?? localEnlarged

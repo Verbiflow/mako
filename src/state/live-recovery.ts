@@ -1562,6 +1562,9 @@ function placeToRead(id: string, held: LiveAcpConversation): LiveHistoryCursor |
 }
 
 async function readEarlierLive(id: string): Promise<void> {
+  // A read of the conversation in flight (an owner back reads it again) applies over the window it began with: a page
+  // put before it meanwhile would be drawn and then taken away. Asked once it has landed, the page goes before it.
+  await fetching.get(id)?.answer
   const held = acpStore.get().conversations[id]
   if (held?.kind === "live" && held.history) {
     const before = held.history.before
