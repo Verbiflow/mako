@@ -46,7 +46,9 @@ import {
  *   (which counts from the clock), so a follower moving between the two never takes one's number for the other's. It
  *   keeps its place on each (`StreamCursor.places`) and resumes the one it moves to from its place there, where that
  *   route still keeps what came after (`LINGER_MS` after it left): what it heard meanwhile on the other comes again, and
- *   is dropped by its revision. Where the route doesn't keep it, the follower reads the conversation again, once.
+ *   is dropped by its revision. A host on the gateway with no place there asks the device for its direct tail through
+ *   the gateway instead (`mako:direct-tail`). Where neither keeps it, the follower reads the conversation again, once.
+ *   One numbering across routes is the end state, which would make both needless.
  */
 
 /** How a device is reached directly: on its local network, or on the person's tailnet. */
@@ -131,7 +133,10 @@ const HEAD_START_MS = 100
 export const DIRECT_RETRY_MS = [2_000, 10_000, 30_000, 60_000, 300_000] as const
 /** A device with no direct route (an older build, or none on this network) is asked again this often. */
 export const DIRECT_RELEARN_MS = 10 * 60_000
-/** A direct connection that lasted less than this before it closed counts as a failure, so a flaky one backs off. */
+/**
+ * A direct connection that lasted less than this before it closed counts as a failure, so a flaky one backs off: where
+ * the gateway answers right after, so this computer's network kept up through it.
+ */
 export const DIRECT_STABLE_MS = 30_000
 
 /** Which way a device's runtime is reached now, and why not directly where it isn't. */
@@ -277,15 +282,36 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     draining?.close()
   }
 
+  const retry = (device: Device, why: "none" | "unreachable") => {
+    const wait = why === "none" ? DIRECT_RELEARN_MS : retryMs[Math.min(Math.max(device.failures, 1) - 1, retryMs.length - 1)]!
+    set(device, { via: "gateway", why, retryAt: now() + wait, failures: device.failures })
+    if (!device.closed && !closed) schedule(device, wait, () => void reach(device))
+  }
+
+  /**
+   * A connection that ended young is the route's failure only where this computer's network kept up through it: the
+   * gateway's connections are asked whether they're alive, and one that answers says it did, so the route failed on its
+   * own and backs off. None answering is a cut or a stall of the network both go over, which says nothing of the route:
+   * it's tried again at the step it was on. Asked before the followers move, so only connections that were there answer.
+   */
+  const judge = (device: Device) => {
+    const judged = device.state
+    gateway.wake(() => {
+      if (device.state !== judged || device.pending || device.session) return
+      device.failures += 1
+      retry(device, "unreachable")
+    }, DIRECT_PROBE_MS)
+  }
+
   const down = (device: Device, why: "none" | "unreachable", stableFor?: number) => {
     disconnect(device)
+    const young = stableFor !== undefined && stableFor < DIRECT_STABLE_MS
     // A connection that lasted counts as a success: the next failure starts the backoff over.
-    if (stableFor !== undefined && stableFor >= DIRECT_STABLE_MS) device.failures = 0
-    device.failures += 1
-    const wait = why === "none" ? DIRECT_RELEARN_MS : retryMs[Math.min(device.failures - 1, retryMs.length - 1)]!
-    set(device, { via: "gateway", why, retryAt: now() + wait, failures: device.failures })
+    if (stableFor !== undefined && !young) device.failures = 0
+    if (!young) device.failures += 1
+    retry(device, why)
+    if (young) judge(device)
     moveStreams(device)
-    if (!device.closed && !closed) schedule(device, wait, () => void reach(device))
   }
 
   const select = (device: Device, next?: Direct) => {

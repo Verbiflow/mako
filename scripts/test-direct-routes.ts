@@ -450,6 +450,44 @@ function standInGateway(routes: () => DirectRoutes | { runtimeId: string; routes
   return { session, calls, subscribed, streams }
 }
 
+for (const gatewayAnswers of [false, true]) test(`a direct connection that ends young ${gatewayAnswers ? "while the gateway answers is the route's failure, and backs off" : "with the gateway, in a cut or a stall of the network both go over, is tried again at its step"}`, bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  const sockets: WebSocket[] = []
+  const asked: number[] = []
+  const routed = directRoutedSession({ ...gateway.session, wake: (onPong, answerMs) => {
+    asked.push(answerMs ?? 0)
+    if (gatewayAnswers) onPong?.(5)
+  } }, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => {
+      const socket = connect(route, clientsPath, token(phone))
+      sockets.push(socket)
+      return socket
+    },
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [100, 20_000],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  for (let cut = 1; cut <= 3; cut++) {
+    await until(() => routed.routeOf(runtimeId)?.via === "direct", `the direct route taken before cut ${cut}`)
+    for (const socket of sockets.splice(0)) socket.terminate()
+    await until(() => routed.routeOf(runtimeId)?.via === "gateway", `on the gateway after cut ${cut}`)
+    if (gatewayAnswers && cut === 2) break
+  }
+  const route = routed.routeOf(runtimeId)
+  assert.ok(route?.via === "gateway")
+  if (gatewayAnswers) {
+    assert.equal(route.failures, 2, "each counted")
+    assert.ok(route.retryAt! - Date.now() > 10_000, "and the route backs off")
+  } else {
+    assert.equal(route.failures, 0, "none counted against the route")
+    await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back at its first step")
+  }
+  assert.equal(asked.length, gatewayAnswers ? 2 : 3, "the gateway asked whether it's alive after each")
+  routed.close()
+})
+
 test("a follower back on the direct route from the gateway resumes from its place there, rather than reading again", bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   const sockets: WebSocket[] = []
