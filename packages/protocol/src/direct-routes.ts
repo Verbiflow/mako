@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { problem, type Operation, type Problem, type Reply } from "./envelope.js"
 import type { MediaWatch } from "./media.js"
-import type { Subscribe } from "./events.js"
+import type { EventFrame, Subscribe } from "./events.js"
 import { LinkClosedError, RouteMovedError, type Subscription } from "./gateway.js"
 import { PING, PONG } from "./heartbeat.js"
 import { BASE_PATCH_LIVE_FORM, type LiveForm } from "./live-form.js"
@@ -560,9 +560,13 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
         async next(timeoutMs) {
           // Its route moved: whatever ended it there, its follower follows again on the new one.
           const moved = () => routed.moved === true && !closed
-          const frame = await routed.inner.next(timeoutMs).catch((error: unknown) => {
-            throw moved() ? new RouteMovedError() : error
-          })
+          let frame: EventFrame
+          try {
+            frame = await routed.inner.next(timeoutMs)
+          } catch (error) {
+            if (moved()) throw new RouteMovedError()
+            throw error
+          }
           // Closing an inbox still permits queued frames. Only the current subscription may deliver them.
           if (closed || device.routed.get(request.stream) !== routed) throw moved() ? new RouteMovedError() : new LinkClosedError()
           return frame
