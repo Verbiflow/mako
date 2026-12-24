@@ -1027,6 +1027,37 @@ test("a tool image of an owner that's off, asked for while the listing's repair 
   await assert.rejects(answer, /couldn't read the account's Threads again/)
 })
 
+test("a tool image asked for during a repair is judged by the list read it waited for, not each one a flapping link begins", async t => {
+  const { d, path } = await heldImage(t)
+  // The account's first two reads of the list, each held from when it begins until released.
+  const passes = [0, 1].map(() => ({ began: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }))
+  const pass = (n: number) => passes[n]!
+  let reads = 0
+  d.state.beforeList = async () => {
+    const held = passes[reads++]
+    if (!held) return
+    held.began.resolve()
+    await held.release.promise
+  }
+  const waiting = Promise.withResolvers<void>()
+  t.after(followHostLog(line => {
+    if (line.fields?.stage === "repair" && line.fields.outcome === "waiting") waiting.resolve()
+  }))
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await pass(0).began.promise
+  const answer = d.bridge.readLiveFile(d.row.conversation, path, "preview")
+  let settled = false
+  void answer.catch(() => undefined).finally(() => { settled = true })
+  await waiting.promise
+  // The link drops and opens again during the repair, which begins another read of the list.
+  d.notice("linked")
+  pass(0).release.resolve()
+  await pass(1).began.promise
+  await t.waitFor(() => assert.ok(settled), { timeout: 5_000 })
+  await assert.rejects(answer, /couldn't read the account's Threads again/)
+  pass(1).release.resolve()
+})
+
 test("a desktop sees journal images inside a refreshed native history and its offline pages", async t => {
   const jpeg = await sharp({ create: { width: 480, height: 300, channels: 3, background: "#326678" } }).jpeg().toBuffer()
   const paths: string[] = []
