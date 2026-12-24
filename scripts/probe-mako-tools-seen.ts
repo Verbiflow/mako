@@ -150,6 +150,9 @@ async function capture(harness: string, sandbox: Sandbox): Promise<Seen> {
     await delay(500)
   } finally {
     await Promise.resolve(driver.close(id)).catch(() => {})
+    // A shared server outlives its last conversation for a while (OpenCode's pool lingers 30 s for the next one), in
+    // this sandbox's folder: it ends now, with the sandbox it runs in, rather than with the whole sweep.
+    driver.stop?.()
     await close()
     servers.revoke(id, id)
   }
