@@ -464,6 +464,14 @@ definitions before warming harnesses. If either host reports a refresh failure, 
 handoff stops before the running turn pauses. This check concerns the list of definitions.
 It cannot verify that each server is reachable or signed in.
 
+A cloud machine's check is its read of the account's preferences (`syncForMove`). It holds while the machine's
+credential renews, which a standby does as it resumes, often just as a continue's `host.move-ready` reaches it.
+A renewal is the same machine of the same account, so the store keeps its account and each request goes on the
+credential current then (`followMachineLink`). Only a link to another machine or gateway binds the store anew. Before
+this, a renewal reset the store mid-check and the continue was refused (staging, 2026-12-24). A refused check says
+the Thread stays where it was, without sending the person anywhere. The host's log says why, as `account-changed`,
+`no-answer`, `mcp-changed`, or the account's HTTP status.
+
 ### Reading Thread tool results
 
 The tools a Thread sees depend on its role, access and setup. The full
