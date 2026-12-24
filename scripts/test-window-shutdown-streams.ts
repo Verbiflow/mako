@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
-import { request, type ClientRequest } from "node:http"
+import { request } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -26,15 +26,15 @@ stops.push(host.olderLeft((client) => left.push(client)))
 /** A reader from an older build: it sends no role, as none did; a desk asked for history. */
 function older(history: boolean) {
   const id = randomUUID()
-  const state = { client: `web:${id}`, text: "", request: undefined as ClientRequest | undefined }
-  state.request = request({ agent: false, socketPath: socket, path: "/events", method: "POST", headers: { "x-mako-window": id, ...history && { "x-mako-history": "1" } } }, (response) => {
-    response.setEncoding("utf8").on("data", (chunk: string) => { state.text += chunk })
+  const heard = { text: "" }
+  const sent = request({ agent: false, socketPath: socket, path: "/events", method: "POST", headers: { "x-mako-window": id, ...history && { "x-mako-history": "1" } } }, (response) => {
+    response.setEncoding("utf8").on("data", (chunk: string) => { heard.text += chunk })
     response.on("error", () => {})
   })
-  state.request.on("error", () => {})
-  state.request.end()
-  stops.push(() => state.request?.destroy())
-  return state
+  sent.on("error", () => {})
+  sent.end()
+  stops.push(() => sent.destroy())
+  return { client: `web:${id}`, request: sent, get text() { return heard.text } }
 }
 /** A reader of this build in `role`. */
 function current(role: "window" | "observer") {
@@ -71,8 +71,8 @@ try {
 
   // An older desk that goes can't answer: the host hears it went, once its last stream has ended.
   assert.deepEqual(left, [])
-  olderScript.request?.destroy()
-  olderDesk.request?.destroy()
+  olderScript.request.destroy()
+  olderDesk.request.destroy()
   for (let tries = 0; !left.length; tries++) {
     assert.ok(tries < 400, "the host hears the older desk went")
     await delay(5)
