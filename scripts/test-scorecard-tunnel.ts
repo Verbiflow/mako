@@ -65,6 +65,8 @@ else {
       ${opening}
       setInterval(() => undefined, 60_000)
     `], { stdio: [input, "pipe", "inherit"] })
+    // Ended once the test is, whatever it found.
+    if (child.pid) started.push(child.pid)
     const { stdout } = child
     assert.ok(stdout, "the stand-in's output is a pipe")
     const pid = new Promise<number>((resolve, reject) => {
