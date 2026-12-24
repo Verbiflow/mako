@@ -49,6 +49,9 @@ export const STEPS = [
   [4, "tsx scripts/test-scorecard-peer.ts"],
   // The scorecard's sweep of a remote computer takes only what an ended run of its own provably made.
   [1, "tsx scripts/test-scorecard-sweep.ts"],
+  // How the scorecard runs a command on another computer: its answer whole, ended at its deadline, and a program that
+  // can't be started never signals the scorecard's own process group.
+  [2, "tsx scripts/test-scorecard-command.ts"],
   // Agents' processes get the person's login shell's PATH, read from a real zsh and bash in a home of their own, a hung profile ended at its bound.
   [3, "npm run test:login-path"],
   // An agent's `computer` server answers its handshake and tools/list from a manifest, byte for byte as Local Control's server does.

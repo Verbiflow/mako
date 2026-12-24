@@ -19,6 +19,7 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
+import { boundedCommand } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, connected, DRIVER_GONE, DRIVER_SILENCE_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
 import { COPY_LOG, LIST_RUNS, MAKE_TASK, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
@@ -921,36 +922,9 @@ async function driver(): Promise<void> {
     await up
     void ended.then((code) => lost(`the ${what} tunnel ended (${code})`))
   }
-  /**
-   * A PowerShell script run on the remote computer, `what` it does, with `input` as its `$v`: its answer. One that
-   * hasn't answered in `withinMs` is ended, and said to have taken too long: a link that drops is ended by the
-   * keepalives, but a command that hangs there (a listing of processes, a removal of a locked tree) would hold the run,
-   * or its cleanup, forever. In a group of its own, so a second Ctrl-C at the terminal doesn't end a cleanup's commands.
-   */
-  const powershell = (what: string, script: string, input: JsonObject, withinMs = 120_000) => new Promise<string>((resolve, reject) => {
-    const child = spawn("ssh", [...sshOptions, TextSchema.parse(values.remote), ...REMOTE_BOOT], { stdio: ["pipe", "pipe", "pipe"], detached: true })
-    child.stdin.end(remoteInput(script, input))
-    // What it says on stdout is its answer; stderr (a shell's progress notes among it) only explains a failure.
-    let text = ""
-    let said = ""
-    // Decoded as a stream, so a character split between two chunks comes through whole.
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => void (text += chunk))
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => void (said += chunk))
-    const late = setTimeout(() => {
-      reject(new Error(`${what} on the remote computer didn't answer in ${withinMs / 1000} s`))
-      try {
-        process.kill(-(child.pid ?? 0), "SIGKILL")
-      } catch {
-        // Ended already.
-      }
-    }, withinMs)
-    child.once("error", reject)
-    child.once("exit", (code) => {
-      clearTimeout(late)
-      if (code === 0) resolve(text.replace(/^\uFEFF/, ""))
-      else reject(new Error(`${what} on the remote computer: ${code} ${text}${said}`))
-    })
-  })
+  /** A PowerShell script run on the remote computer, `what` it does, with `input` as its `$v`: its answer, in time. */
+  const powershell = (what: string, script: string, input: JsonObject, withinMs = 120_000) =>
+    boundedCommand("ssh", [...sshOptions, TextSchema.parse(values.remote), ...REMOTE_BOOT], { what: `${what} on the remote computer`, input: remoteInput(script, input), withinMs })
   /** The port each device reaches its link at, on its own computer. */
   const linkPorts = new Map<string, number>()
   const dir = values.remote ? TextSchema.parse(values["remote-dir"]) : ""
