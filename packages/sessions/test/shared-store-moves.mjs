@@ -223,11 +223,14 @@ for (const make of [opencode, devin, cursor]) {
     held = new Promise((resolve) => (release = resolve))
     world.write(0)
     await delay(100)
-    await toldOf(runs[3], () => {
-      world.write(4)
-      held = null
-      release()
-    }, "a write made while a look ran")
+    // Heard while the look is held, so only the look after it can tell it.
+    const during = runs[3].told.length
+    world.write(4)
+    await delay(200)
+    assert.equal(runs[3].told.length, during, `${world.name}: the held look hasn't told it`)
+    held = null
+    release()
+    await until(() => runs[3].told.length > during, `${world.name}: a write made while a look ran`)
     provider.statShared = real
 
     // A store that can't be read just now tells every run: it can't say which moved.
