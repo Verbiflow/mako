@@ -121,6 +121,10 @@ export class HeldWrites<T> {
   #join(key: string, of: HeldFor, send: () => Promise<T>, how: HeldHow<T>, lost: RuntimeDisconnectedError | undefined): Promise<T> {
     const joined = this.#held.get(key)
     // Taken back while a try was on its way, and made again: it goes once that try ends, as its answer if it landed.
+    // It doesn't keep the first's place among its conversation's writes: the person made it again after the writes
+    // made since, so it goes after them, in the order the person made them (`#older`, `#wakeInOrder`). Kept in the
+    // first's place, a message the person took back and sent again would reach the agent before ones they sent
+    // while it was taken back.
     if (joined?.held.stopped) {
       const stopped = joined.held
       // Its loss as it ended: a try still out as this joins may yet have reached the owner.
