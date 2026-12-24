@@ -73,21 +73,27 @@ const shown = (attachment: AttachmentContent | undefined) => {
   const { name, mimeType, source } = attachment
   return { name, mimeType, ...source.kind === "inline" ? { inline: createHash("sha256").update(source.data).digest("hex") } : { source } }
 }
-const image = (entries: readonly Entry[] | undefined) => {
-  const call = entries?.find((entry): entry is Extract<Entry, { type: "tool" }> => entry.type === "tool" && entry.id === "call_img")
-  return shown(call?.attachments?.[0])
-}
-/** The record's copy of the image as `client` reads the conversation: its newest page, then earlier ones back to the image. */
+const call = (entries: readonly Entry[] | undefined) =>
+  entries?.find((entry): entry is Extract<Entry, { type: "tool" }> => entry.type === "tool" && entry.id === "call_img")
+const image = (entries: readonly Entry[] | undefined) => shown(call(entries)?.attachments?.[0])
+/**
+ * The record's copy of the image as `client` reads the conversation: its newest page, then earlier ones back to the
+ * image's call, as the page shows it and as its row opens (a page leaves out an inline image over its size, and the
+ * desk reads the call whole when the row opens).
+ */
 const read = (client: string) => withHostClient(client, async () => {
   const snapshot = () => owner.windowSnapshot(id)
   const first = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, (part) => reader.read(id, part, snapshot))
-  let found = image(first.base?.entries)
+  const token = first.history!.token
+  let found = call(first.base?.entries)
   for (let before = first.history?.before; !found && before;) {
-    const page = await readHistoryParts<LiveHistoryPage>({ kind: "earlier", token: first.history!.token, before }, (part) => reader.read(id, part, snapshot))
-    found = image(page.base?.entries)
+    const page = await readHistoryParts<LiveHistoryPage>({ kind: "earlier", token, before }, (part) => reader.read(id, part, snapshot))
+    found = call(page.base?.entries)
     before = page.history.before
   }
-  return found
+  assert.ok(found, `${client} pages back to the image's call`)
+  const opened = await readHistoryParts<Entry>({ kind: "detail", token, at: { kind: "base", id: "call_img" } }, (part) => reader.read(id, part, snapshot))
+  return { page: found.attachmentsOmitted ? "left out" : shown(found.attachments?.[0]), opened: opened.type === "tool" ? shown(opened.attachments?.[0]) : undefined }
 })
 
 try {
@@ -98,16 +104,15 @@ try {
 
   // The same image, from a batch and from a read by the person's other device, ends with one source on both desks.
   const fromBatch = image(carried.entries)
-  const fromRead = await read("gateway:desktop:other-device")
-  assert.ok(fromBatch && fromRead, "both hold the image")
-  assert.deepEqual(fromBatch, fromRead, "a batch and a read carry the image the same way")
-  assert.deepEqual(fromBatch, shown(retained), "as the file the stream retained")
-  assert.deepEqual(await read("app"), shown(retained), "this computer's windows read the same file")
+  assert.deepEqual(fromBatch, shown(retained), "a batch carries the file the stream retained")
+  assert.deepEqual(await read("gateway:desktop:other-device"), { page: fromBatch, opened: fromBatch }, "a batch and a read carry the image the same way")
+  assert.deepEqual(await read("app"), { page: fromBatch, opened: fromBatch }, "this computer's windows read the same file")
   assert.ok(!JSON.stringify(merged.base).includes(inline.source.kind === "inline" ? inline.source.data.slice(0, 64) : ""), "memory holds no base64 of it")
   console.log("PASS: a batch, another device's read and this computer's windows hold one retained file for a covered image")
 
-  // A shared page's viewer reads no file here: it is shown the record's bytes, as before.
-  assert.deepEqual(await read("gateway:web:share-0123456789abcdef"), shown(inline), "a shared page's viewer reads the image inline")
+  // A shared page's viewer reads no file here: it is shown the record's bytes, as before: its page leaves the image
+  // out, and the row opens inline.
+  assert.deepEqual(await read("gateway:web:share-0123456789abcdef"), { page: "left out", opened: shown(inline) }, "a shared page's viewer reads the image inline")
   const { inlinedBase } = await import("@mako/host/conversations/stream-merging")
   assert.deepEqual(image(inlinedBase(merged.base!, (row) => merged.blocks[row]).entries), shown(inline), "so does its whole snapshot")
   console.log("PASS: a shared page's viewer is shown the record's inline copy")

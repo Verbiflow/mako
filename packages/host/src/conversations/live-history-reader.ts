@@ -15,7 +15,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sessions/record-original"
 import { GATEWAY_CLIENT, hostClient, personalDevice, readsNoFile } from "../base/host-client.js"
 import { historyReading, type HistorySource, type ProofMiss, type ViewLoss } from "./owner-history-log.js"
-import { inlinedPreview, toolImages } from "./tool-images.js"
+import { inlinedPreview, retainedPreview, toolImages } from "./tool-images.js"
 import { answerMedia, type ServedAnswer } from "../media/index.js"
 import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
 import { markPrefix, prefixGap, VIEWS_PER_CONVERSATION } from "./peer-history-prefix.js"
@@ -654,7 +654,8 @@ export class LiveHistoryReader {
     }
     const base = view.snapshot.base
     const id = at.id
-    let value = base?.entries.find(entry => entry.id === id)
+    const index = base ? base.entries.findIndex(entry => entry.id === id) : -1
+    let value = base?.entries[index]
     const version = value?.type === "tool" ? this.versions.of(value) : undefined
     if (base && value && isPartial(value)) {
       const before = await this.nativePage?.(base.ref.path)
@@ -664,7 +665,15 @@ export class LiveHistoryReader {
       const after = await this.nativePage?.(base.ref.path)
       if (!full || full.type !== value.type || isPartial(full) || !after || nativeHistoryRevision(after) !== nativeHistoryRevision(base))
         throw new Error("The whole entry could not be read from the captured native history.")
-      value = value.stream ? { ...full, stream: value.stream } : full
+      // It keeps what the view added to the record's entry: its stream lines and the live block it merged with.
+      value = { ...full, ...value.stream && { stream: value.stream }, ...value.block !== undefined && { block: value.block } }
+    }
+    // An image the merge took from a live row opens as the page showed it, read again from the record or not: the
+    // retained file, or inline for a reader that reads no file here.
+    const row = base && value ? coveredAttachments(base)?.get(base.start + index) : undefined
+    if (value && row !== undefined) {
+      const block = blocksOf(view).at(row)
+      value = readsNoFile() ? inlinedPreview(value, block) : retainedPreview(value, block)
     }
     return value?.type === "tool" ? { ...value, historyVersion: version } : value
   }
