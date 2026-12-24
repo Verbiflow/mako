@@ -1182,6 +1182,10 @@ describe("the live form", () => {
     assert.equal(BASE_PATCH_LIVE_VERSION, 45)
     assert.deepEqual([1, 2, 3, 4].map((form) => linkLiveForm(form, BASE_PATCH_LIVE_VERSION - 1)), [1, 2, 2, 2])
     assert.deepEqual([1, 2, 3, 4].map((form) => linkLiveForm(form, BASE_PATCH_LIVE_VERSION)), [1, 2, 3, 4])
+    // A form newer than this build knows, as a later one might pass on before it says which link carries it: told as
+    // the newest this build carries on the link, never as itself.
+    assert.deepEqual([BASE_PATCH_LIVE_VERSION - 1, BASE_PATCH_LIVE_VERSION, BASE_PATCH_LIVE_VERSION + 1].map((version) => linkLiveForm(LIVE_FORM + 1, version)),
+      [COMPACT_LIVE_FORM, LIVE_FORM, LIVE_FORM])
   })
 
   test("a client says the form it reads on its connection's route; a gateway reads one it doesn't know as the newest it does, and none as form 1", () => {

@@ -37,9 +37,10 @@ export const WINDOW_LIVE_FORM: LiveForm = BASE_PATCH_LIVE_FORM
 /** The first link version whose gateway may tell a runtime, and take from it, forms 3 and 4 (`version.ts`). */
 export const BASE_PATCH_LIVE_VERSION = 45
 
-/** What a runtime on a link at `version` is told its readers of `form` read: 2 at most before 45. */
+/** What a runtime on a link at `version` is told its readers of `form` read: 2 at most before 45, 4 from it. */
 export function linkLiveForm(form: LiveForm, version: number): LiveForm {
-  return version >= BASE_PATCH_LIVE_VERSION || form <= COMPACT_LIVE_FORM ? form : COMPACT_LIVE_FORM
+  const most = version >= BASE_PATCH_LIVE_VERSION ? BASE_PATCH_LIVE_FORM : COMPACT_LIVE_FORM
+  return form <= most ? form : most
 }
 
 /** The query parameter a client's connection says the form it reads in. */
