@@ -1055,7 +1055,7 @@ test("a page of an off owner's copy read as the listing's repair begins loads on
   const repaired = await repairing(d)
   release.resolve()
   repaired.resolve()
-  assert.equal((await page).session.id, d.row.conversation)
+  assert.equal((await page)?.session.id, d.row.conversation)
 })
 
 test("a page of an off owner's copy read as its Session is relisted still loads", async t => {
@@ -1064,7 +1064,7 @@ test("a page of an off owner's copy read as its Session is relisted still loads"
   const ended = new Date().toISOString()
   d.change({ type: "sessions-listed", sessions: [{ ...d.row, activityAt: ended, changedAt: ended }] })
   release.resolve()
-  assert.equal((await page).session.id, d.row.conversation)
+  assert.equal((await page)?.session.id, d.row.conversation)
 })
 
 test("a page of an off owner's copy read as its Session is placed again is refused", async t => {

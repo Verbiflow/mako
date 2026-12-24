@@ -1981,10 +1981,14 @@ export class CloudConversations {
       throw error
     }
     // A repair begun while the copy was read is waited out as before it, then the answer judged by the repaired listing.
-    if (row && this.#reading) await this.#afterRepair(this.#reading, entry.conversationId).catch((error: unknown) => {
-      this.#copyHistory.released(entry.conversationId)
-      throw error
-    })
+    if (row && this.#reading) {
+      try {
+        await this.#afterRepair(this.#reading, entry.conversationId)
+      } catch (error) {
+        this.#copyHistory.released(entry.conversationId)
+        throw error
+      }
+    }
     this.#reading?.checkRefusal(entry.conversationId)
     if (!valid()) {
       this.#copyHistory.released(entry.conversationId)
