@@ -22,7 +22,7 @@ import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, connected, DRIVER_GONE, DRIVER_SILENCE_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
-import { COPY_LOG, LIST_RUNS, MAKE_TASK, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
+import { COPY_LOG, deviceCleanup, END_PROCESSES, EndedSchema, LIST_PROCESSES, LIST_RUNS, MAKE_TASK, ProcessesSchema, processesToEnd, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, sweep, type Ended, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -928,14 +928,26 @@ async function driver(): Promise<void> {
   /** The port each device reaches its link at, on its own computer. */
   const linkPorts = new Map<string, number>()
   const dir = values.remote ? TextSchema.parse(values["remote-dir"]) : ""
-  /**
-   * Ends the processes of each device named in `ending`, removes tasks by name, ending each first, and files and folders
-   * by full path from the remote computer, then looks for each: what's still there.
-   */
-  const removeRemote = async ({ tasks, paths, ending = [] }: Sweep & { ending?: string[] }) => {
-    if (!tasks.length && !paths.length && !ending.length) return []
-    const left = (await powershell("removing", REMOVE, { tasks, paths, ending }, 300_000)).trim()
+  /** Removes tasks by name, ending each first, and files and folders by full path from the remote computer, then looks for each: what's still there. */
+  const removeRemote = async ({ tasks, paths }: Sweep) => {
+    if (!tasks.length && !paths.length) return []
+    const left = (await powershell("removing", REMOVE, { tasks, paths }, 300_000)).trim()
     return left ? left.split(/\r?\n/) : []
+  }
+  /**
+   * Ends device `task`'s processes on the remote computer, those `processesToEnd` picks, in passes for any they started
+   * meanwhile: what's still there after the last, or undefined when its processes couldn't be listed.
+   */
+  const endDevice = async (task: string, runner: string, home: string) => {
+    const ended: Ended[] = []
+    for (let pass = 1; ; pass++) {
+      const listing = ProcessesSchema.parse(JSON.parse(await powershell("listing processes", LIST_PROCESSES, {})))
+      if (!listing.known) return undefined
+      const targets = processesToEnd(listing.processes, { task, runner, home, ended })
+      if (!targets.length || pass > 3) return targets.map((process) => `its process ${process.pid} (${process.name})`)
+      const { at } = EndedSchema.parse(JSON.parse(await powershell(`ending ${task}'s processes`, END_PROCESSES, { targets: targets.map(({ pid, created }) => ({ pid, created })) })))
+      ended.push(...targets.map(({ pid, created }) => ({ pid, created, at })))
+    }
   }
   /** Whether a file or folder is on the remote computer. */
   const remoteHas = async (path: string) => (await powershell(`looking for ${path}`, "Test-Path -LiteralPath $v.path", { path })).trim() === "True"
@@ -1046,8 +1058,16 @@ async function driver(): Promise<void> {
             }, (error: Error) => leftBehind(`${task}'s log couldn't be copied, so it stays at ${log}: ${error.message}`))
         }
       }
-      // Each removed, and then looked for: what's still there is named, however the command that removed it ended.
-      const left = await removeRemote({ tasks: [task], paths: [runner, log, ...(values.keep ? [] : [home])], ending: ended ? [] : [task] })
+      // A device still running is ended by its own processes first; when they can't be listed, nothing of it is removed,
+      // since it may still be writing there. Each removed, and then looked for: what's still there is named, however the
+      // command that removed it ended.
+      const plan = deviceCleanup({ task, runner, log, home, keep: Boolean(values.keep), ended })
+      if (plan.end) {
+        const running = await endDevice(task, runner, home).catch((error: Error) => [`its processes, which couldn't be ended: ${error.message}`])
+        if (!running) return leftBehind(`${task}'s device may still be running: the remote computer's processes couldn't be listed, so its task, runner, log and folder stay`)
+        for (const what of running) leftBehind(`${task}'s ${what} stays on the remote computer`)
+      }
+      const left = await removeRemote(plan.remove)
       for (const what of left) leftBehind(`${what} stays on the remote computer`)
     })
     // The device's loopback port: free here, which the tunnel forwards to the port it listens on there. Another run's
