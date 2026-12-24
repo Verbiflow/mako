@@ -32,14 +32,17 @@ answers doesn't hold a quit.
 A window that opens a stream while the quit still waits on it hears the request again there. A desk the host let go
 may never have read the request, which can sit in what it didn't read; a desk whose stream dropped may have missed it.
 Either reconnects, hears it, saves and answers. Without this the quit waited out its 15 s and failed. Nothing waits
-for the reconnect: a window that never comes back fails the quit at the deadline, as before.
+for the reconnect: a window that never comes back fails the quit at the deadline, as before. A browser page that loads
+while the quit waits reads the request with `ready`, before the desk's state listens, so the bridge keeps it for each
+listener that attaches until the host settles it or the stream ends (`src/dev/web-bridge.ts`).
 
-How a desk reconnects decides when an older one has gone. A browser desk's reload opens its next stream before its
-last ends, so it has gone only once its last stream has. An older Electron desk closes its stream before opening the
-next, so it has gone at that gap. It reconnects during a quit only if it hadn't yet heard the request. If it was the
-last window the quit waited for, the quit goes on before it saves, and that desk may show its quit was interrupted.
-Otherwise its next stream hears the request again and it saves as usual. This desk build's windows say they are
-windows, so the gap never counts for them.
+An older desk, Electron or browser, closes a stream it lost before it opens the next, and a reloading page's stream
+ends with the old page, so an older desk that reconnects or reloads during a quit has gone at that gap. It has gone
+only after its last stream if two are ever open at once. An older Electron desk reconnects during a quit only if it
+hadn't yet heard the request. If such a desk was the last window the quit waited for, the quit goes on before it
+saves: an older Electron desk may show its quit was interrupted, while a browser tab outlives the host with its drafts,
+which it stores as they're typed. Otherwise its next stream hears the request again and it saves as usual. This
+build's windows say they are windows, so the gap never counts for them.
 
 A few dev scripts from before readers said what they are asked for history too: that checkout's
 `scripts/bench-host-load.ts`, `scripts/bench-vs-bare.ts` and `scripts/scorecard-sync.ts`. Run against a newer host,

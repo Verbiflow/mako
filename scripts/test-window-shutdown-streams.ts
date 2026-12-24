@@ -18,9 +18,9 @@ import { localHost } from "../packages/client/src/transport.ts"
  * 15 s timeout and then failed it ("A Mako window could not save and close safely").
  *
  * An older desk's going stands for its word, but only when it ends its last stream itself. Cases here:
- * - a reload that opens the next stream first (a browser desk): it has gone only after its last;
- * - a reconnect that closes the stream first (an older Electron desk): it has gone at the gap, and its next stream is
- *   told (`windowOpened`), where a stopping host asks again;
+ * - two streams open at once (a next stream opened before the last ended): it has gone only after its last;
+ * - a reconnect or reload that ends the stream first (what older desks, Electron or browser, do): it has gone at the
+ *   gap, and its next stream is told (`windowOpened`), where a stopping host asks again;
  * - a desk the host lets go for not reading, and every desk when the host closes: neither is its word.
  */
 const root = await mkdtemp(join(tmpdir(), "mako-shutdown-streams-"))
@@ -110,7 +110,7 @@ try {
   }
   assert.deepEqual(opened, [stalledDesk.client])
 
-  // A reload opens the desk's next stream before its last ends: it has gone only once its last stream has.
+  // Two streams open at once: the desk has gone only once its last stream has.
   reloaded.request.destroy()
   await delay(50)
   assert.deepEqual(left, [], "an older desk that reloads hasn't gone")
@@ -122,7 +122,7 @@ try {
   assert.deepEqual(left, [reloaded.client], "its going is told once its last stream ends")
   left.length = 0
 
-  // An older Electron desk reconnects by closing its stream before it opens the next: it has gone at the gap, and its
+  // An older desk reconnects or reloads by ending its stream before the next opens: it has gone at the gap, and its
   // next stream is told as it opens.
   reconnecting.request.destroy()
   for (let tries = 0; !left.length; tries++) {
@@ -167,7 +167,7 @@ try {
   }
   await delay(20)
   assert.deepEqual(left, [], "the host's own close isn't any older desk's word")
-  console.log("Event readers: a declared window and an older desk (no role, history) are waited for at quit; an older desk's going is told once it ends its last stream itself (after a reload's last stream, or at the gap of a close-then-open reconnect, whose next stream is told), never when the host let it go for not reading or closed; a @mako/client follower, a follower of this build that asks for history and an older script are followed and never waited for; an observer holds nothing; every reader hears app-shutdown")
+  console.log("Event readers: a declared window and an older desk (no role, history) are waited for at quit; an older desk's going is told once it ends its last stream itself (after the last of two open at once, or at the gap of a reconnect that ends its stream first, whose next stream is told), never when the host let it go for not reading or closed; a @mako/client follower, a follower of this build that asks for history and an older script are followed and never waited for; an observer holds nothing; every reader hears app-shutdown")
 } finally {
   for (const stop of stops) stop()
   if (!hostClosed) host.close()
