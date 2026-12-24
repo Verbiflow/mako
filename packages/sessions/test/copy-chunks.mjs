@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { placeCopy, writeCopy } from "../dist/copy-writes.js"
+import { ReadingCopies } from "../dist/reading-copies.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { statRecord } from "../dist/record-files.js"
 import { Chunker } from "../dist/record-chunks.js"
@@ -189,38 +190,54 @@ test("a copy cut as a copy goes up, and a store that does or doesn't cut copies 
   }
 })
 
+/**
+ * An account whose next `holding` pushes wait at the door until each is let in (`go`) or turned away (`fail`), so a
+ * capture or another push can run while one waits.
+ */
+class Gated extends MemoryRemote {
+  holding = 0
+  /** The pushes waiting, oldest first; one let in or turned away leaves it. */
+  waiting = []
+  #arriving = []
+  async #door() {
+    this.holding -= 1
+    const decided = new Promise((go, fail) => {
+      const door = {
+        go: () => this.waiting.splice(this.waiting.indexOf(door), 1) && go(),
+        fail: () => this.waiting.splice(this.waiting.indexOf(door), 1) && fail(new Error("offline")),
+      }
+      this.waiting.push(door)
+    })
+    for (const resolve of this.#arriving.splice(0)) resolve()
+    return decided
+  }
+  async pushWith(bundle, pack) {
+    if (this.holding > 0) await this.#door()
+    return super.pushWith(bundle, pack)
+  }
+  async push(bundle) {
+    if (this.holding > 0) await this.#door()
+    return super.push(bundle)
+  }
+  /** Resolves once `count` pushes wait. */
+  async arrived(count = 1) {
+    while (this.waiting.length < count) await new Promise((resolve) => this.#arriving.push(resolve))
+  }
+}
+
+/** A push of the copy that waits at the account's door, and is through it once let in or turned away. */
+async function heldPush(sync, remote) {
+  remote.holding += 1
+  const waited = remote.waiting.length
+  const push = sync.push(HARNESS, NATIVE).then((report) => ({ report }), (error) => ({ error }))
+  await remote.arrived(waited + 1)
+  return { push, door: remote.waiting[waited] }
+}
+
 test("a push that fails keeps no version the account didn't take, once a capture supersedes it", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-failed-"))
   try {
-    // An account out of reach for as many pushes as `failing` says, each failing once `fail` is called: a capture can
-    // run while one waits.
-    class Flaky extends MemoryRemote {
-      failing = 0
-      #waiting = []
-      #arriving = []
-      async #refuse() {
-        this.failing -= 1
-        for (const resolve of this.#arriving.splice(0)) resolve()
-        await new Promise((resolve) => this.#waiting.push(resolve))
-        throw new Error("offline")
-      }
-      async pushWith(bundle, pack) {
-        if (this.failing > 0) return this.#refuse()
-        return super.pushWith(bundle, pack)
-      }
-      async push(bundle) {
-        if (this.failing > 0) return this.#refuse()
-        return super.push(bundle)
-      }
-      /** Resolves once a push that fails reaches the account. */
-      arrived() {
-        return new Promise((resolve) => this.#arriving.push(resolve))
-      }
-      fail() {
-        for (const resolve of this.#waiting.splice(0)) resolve()
-      }
-    }
-    const remote = new Flaky("account/devices/d1/copies")
+    const remote = new Gated("account/devices/d1/copies")
     const store = openStore(folder, "store", COPIES)
     const sync = new RecordSync(store, remote, { soleWriter: true })
     const copy = new Copy(folder)
@@ -229,13 +246,10 @@ test("a push that fails keeps no version the account didn't take, once a capture
     /** A push that fails, with a capture while it waits and another after it. */
     const failedPush = async (where) => {
       await copy.write(store, 3)
-      remote.failing = 1
-      const arrived = remote.arrived()
-      const push = sync.push(HARNESS, NATIVE)
-      await arrived
+      const { push, door } = await heldPush(sync, remote)
       await copy.write(store, 3)
-      remote.fail()
-      await assert.rejects(push)
+      door.fail()
+      assert.equal((await push).error?.message, "offline", `${where}: the push's own error`)
       await copy.write(store, 3)
       assert.ok(versionsHeld(store).length <= 2, `${where}: the account's version and the newest, not the one the push carried (${versionsHeld(store)})`)
     }
@@ -248,6 +262,97 @@ test("a push that fails keeps no version the account didn't take, once a capture
     for (let write = 0; write < 20; write++) await failedPush(`failure ${write}`)
     await sync.push(HARNESS, NATIVE)
     assert.equal(versionsHeld(store).length, 1, `${versionsHeld(store)}`)
+    assert.ok((await newest(store)).bytes.equals(await readFile(copy.file)))
+    assert.deepEqual(await store.verify(), [])
+    await store.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a push that fails with no capture meanwhile keeps the copy's newest version, which it carried", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-head-kept-"))
+  try {
+    const remote = new Gated("account/devices/d1/copies")
+    const store = openStore(folder, "store", COPIES)
+    const sync = new RecordSync(store, remote, { soleWriter: true })
+    const copy = new Copy(folder)
+    await copy.write(store, 40)
+    await sync.push(HARNESS, NATIVE)
+    await copy.write(store, 3)
+    const { push, door } = await heldPush(sync, remote)
+    door.fail()
+    assert.equal((await push).error?.message, "offline")
+    assert.deepEqual(versionsHeld(store), [0, 1], "the account's version and the newest")
+    assert.ok((await newest(store)).bytes.equals(await readFile(copy.file)))
+    await store.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("two pushes of a copy to one account at once: the one that fails first keeps what the other carries", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-overlap-"))
+  try {
+    const remote = new Gated("account/devices/d1/copies")
+    const store = openStore(folder, "store", COPIES)
+    // Two syncs of one store to one account, as the copies' uploads are when a link is renewed under a push.
+    const first = new RecordSync(store, remote, { soleWriter: true })
+    const second = new RecordSync(store, remote, { soleWriter: true })
+    const copy = new Copy(folder)
+    await copy.write(store, 40)
+    await first.push(HARNESS, NATIVE)
+    await copy.write(store, 3)
+    const carried = versionsHeld(store).at(-1)
+    const failing = await heldPush(first, remote)
+    const taken = await heldPush(second, remote)
+    await copy.write(store, 3)
+    failing.door.fail()
+    assert.equal((await failing.push).error?.message, "offline")
+    assert.ok(versionsHeld(store).includes(carried), `the version the other push carries stays (${versionsHeld(store)})`)
+    taken.door.go()
+    assert.ok((await taken.push).report, "the other push went through")
+    await copy.write(store, 3)
+    await first.push(HARNESS, NATIVE)
+    assert.equal(versionsHeld(store).length, 1, `${versionsHeld(store)}`)
+    assert.deepEqual(await store.verify(), [])
+    await store.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a version a push carried when the store closed goes once the copies' store opens again, and the account's stays", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-closed-"))
+  try {
+    let store = openStore(folder, "store", COPIES)
+    const remote = new Gated("account/devices/d1/copies")
+    const sync = new RecordSync(store, remote, { soleWriter: true })
+    const copy = new Copy(folder)
+    await copy.write(store, 40)
+    await sync.push(HARNESS, NATIVE)
+    await copy.write(store, 3)
+    // Quitting as `ReadingCopies.stop` does: the store closes while a push waits, after a capture superseded what it carried.
+    const { push, door } = await heldPush(sync, remote)
+    await copy.write(store, 3)
+    assert.deepEqual(versionsHeld(store), [0, 1, 2], "the account's version, the one the push carries, and the newest")
+    const closing = store.close()
+    door.fail()
+    assert.equal((await push).error?.message, "offline", "the push's own error, not the closed store's")
+    await closing
+    store = openStore(folder, "store", COPIES)
+    assert.deepEqual(versionsHeld(store), [0, 1, 2], "nothing let go of the version the push carried")
+    await store.close()
+
+    // The copies' store opened again: its first look drops it, and keeps the account's and the newest.
+    const views = { view: async () => null, stamp: () => null, translator: () => "t-1" }
+    const copies = new ReadingCopies(folder, views, () => {}, { remote: () => new MemoryRemote("account/devices/d1/copies") })
+    copies.scope({ sessions: [], paused: false })
+    copies.link({ id: "d1", base: "https://cloud.test/v1/devices/d1/records", authorization: "Bearer a" })
+    await copies.settled()
+    copies.stop()
+    store = openStore(folder, "store", COPIES)
+    assert.deepEqual(versionsHeld(store), [0, 2], "the account's version, whose chunks a push leaves out, and the newest")
     assert.ok((await newest(store)).bytes.equals(await readFile(copy.file)))
     assert.deepEqual(await store.verify(), [])
     await store.close()
