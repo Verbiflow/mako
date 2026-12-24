@@ -11,6 +11,7 @@ import { askedWords } from "@/lib/question-steps"
 import type { LivePermissionRequest } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
+import { useAnswerSending } from "@/state/live-approvals"
 
 /*
  * An agent's questions over the composer and in the Inbox, read where they're used (`question-form-slot.tsx`): a tab
@@ -194,7 +195,9 @@ export function QuestionPermission({
   permission: LivePermissionRequest
   onAnswer?: (answers: Record<string, string[]> | null) => void | Promise<void>
 }) {
-  const [submitting, setSubmitting] = useState(false)
+  const [answering, setSubmitting] = useState(false)
+  // Answered from another window, or before this card drew again: still on its way to the device that asked.
+  const submitting = useAnswerSending(permission.id) || answering
   const harness = useAcp((state) => activeLiveAcp(state)?.harness)
   const labels = useHarnessLabels()
   const answer = (values: Record<string, string[]> | null) => {
@@ -237,7 +240,7 @@ export function QuestionPermission({
             <AskQuiet data-question-decline title="Answer none of these: the agent goes on without them" disabled={submitting} onClick={() => answer(null)}>
               {DECLINE}
             </AskQuiet>
-            <AskSend label="Send answers" ready={ready} busy={submitting} onSend={send} />
+            <AskSend label={submitting ? "Sending…" : "Send answers"} ready={ready} busy={submitting} onSend={send} />
           </>
         }
       >

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { AdmissionRefusedError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import { AdmissionRefusedError, HostCallTimeoutError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
@@ -35,7 +35,7 @@ Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeo
 const { acpStore, removeAcpConversation, updateAcpConversation } = await import("../src/state/acp-state")
 const recovery = await import("../src/state/live-recovery")
 const { letGoLive, readingLive, receiveLive, receivingLive } = await import("../src/state/live-door")
-const { answerLiveApproval } = await import("../src/state/live-approvals")
+const { answerLiveApproval, answerSending } = await import("../src/state/live-approvals")
 const { answerAgentAsk } = await import("../src/state/agent-ask-cards")
 const { threadMoveStepped, threadReturnStepped } = await import("../src/state/cloud-moves")
 const { threadContinueStepped } = await import("../src/state/cloud-continues")
@@ -122,6 +122,43 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   recovery.unlistLive([id])
   assert.equal(await respond(), false)
   assert.equal(approvalCalls, 1)
+  answer = undefined
+}
+
+// An answer its host holds while the link to the device that asked is down: the card says it's on its way until that
+// device takes it, a second click sends nothing, and a window that stopped waiting before its host did keeps saying so
+// until the approval leaves the conversation.
+{
+  const id = "held-answer", epoch = "g1.doorroot0.h"
+  const live = snapshot(id, epoch, 1, [approval("held")])
+  answer = () => live
+  recovery.applyLiveSnapshot(live)
+  const calls: PromiseWithResolvers<void>[] = []
+  const permission = legacy.livePermission
+  legacy.livePermission = () => {
+    const call = Promise.withResolvers<void>()
+    calls.push(call)
+    return call.promise
+  }
+  const allow = { kind: "choice", optionId: "allow" } as const
+  const first = answerLiveApproval(id, "held", allow)
+  await settle()
+  assert.equal(answerSending("held"), true, "the card says it's sending")
+  assert.equal(await answerLiveApproval(id, "held", allow), false, "a second click while it's on its way")
+  assert.equal(calls.length, 1, "sends nothing")
+  calls[0]!.resolve()
+  assert.equal(await first, true)
+  assert.equal(answerSending("held"), false, "taken")
+  const waited = answerLiveApproval(id, "held", allow)
+  await settle()
+  calls[1]!.reject(new HostCallTimeoutError(true))
+  assert.equal(await waited, false)
+  assert.equal(answerSending("held"), true, "this window stopped waiting; its host holds the answer still")
+  recovery.applyLiveBatch(batch(id, epoch, 2, { permissions: [] }))
+  await settle()
+  assert.equal(answerSending("held"), false, "the approval left: the answer was taken or refused")
+  legacy.livePermission = permission
+  recovery.unlistLive([id])
   answer = undefined
 }
 
