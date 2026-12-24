@@ -126,7 +126,7 @@ async function catchUpCursor(order: number, stand: RecordsStandIn, first: Daemon
   const duplicatesBefore = stand.duplicates
   const scope = { sessions: [{ harness: "cursor", nativeId: chat.id, path: chat.path, thread: `t-${order}`, busy: true, tier: "now" as const }], paused: false }
   await client.scopeSync(scope)
-  const units = () => Object.keys(stand.holdings.get(`originals\n${chat.id}`) ?? {}).length
+  const units = () => stand.units("originals", chat.id)
   let retired: { units: number; puts: number; restartMs: number } | undefined
   // Whole once the daemon says so: every row's unit, the root's and the meta's, in the account.
   const whole = async () => units() >= rows && (await client.syncStatus().then((status) => status.tiers.now.whole >= 1 && !status.originals?.sending.length, () => false))
