@@ -744,6 +744,13 @@ export function installMockBridge() {
         longRepairing = false
         emit({ type: "live-listed", summaries: [longSummary(longThread)], ownerBack: true })
       },
+      // This desk's host restarts during the repair: the new one reads the list whole and never refused anything, so it
+      // names nothing.
+      restarted: () => {
+        longRepairing = false
+        emit({ type: "host-disconnected", message: "The host stopped." })
+        emit({ type: "host-reconnected" })
+      },
     })
     if (new URLSearchParams(window.location.search).has("release"))
       void import("@/state/live-residency").then(({ watchLiveResidency }) => watchLiveResidency(undefined, 64 * 1024))

@@ -31,13 +31,27 @@ cloudAccountStore.subscribe(() => {
   const next = accountKey()
   if (next !== account) {
     for (const [id, entry] of owners) if (entry.owner.remote) owners.delete(id)
+    readAgainEverywhere()
   }
   account = next
 })
-hostConnectionStore.subscribe(() => owners.clear())
+let connected = hostConnectionStore.get().kind === "connected"
+hostConnectionStore.subscribe(() => {
+  owners.clear()
+  const now = hostConnectionStore.get().kind === "connected"
+  if (now && !connected) readAgainEverywhere()
+  connected = now
+})
 
 const readsAgain = new Map<string, number>()
+/** How many times every conversation was said readable again at once (`readAgainEverywhere`). */
+let everywhere = 0
 const readAgainListeners = new Set<() => void>()
+
+/** How many reads and components wait to be told a conversation can be read again; for tests. */
+export function readAgainWaiting(): number {
+  return readAgainListeners.size
+}
 
 /**
  * The host can read these conversations again: their owner is back, or the account's list was read again after a read
@@ -55,9 +69,19 @@ export function readAgain(ids: readonly string[]): void {
   for (const listener of readAgainListeners) listener()
 }
 
-/** How many times conversation `liveId` was said to be readable again (`readAgain`). */
+/**
+ * Every conversation may be readable again: this window reached a host again, which may be a new one, or its account
+ * changed. The host that refused a read names it once it can, but a new one never refused it, and one that changed
+ * account forgot it: what waits on a naming asks once more instead.
+ */
+function readAgainEverywhere(): void {
+  everywhere++
+  for (const listener of readAgainListeners) listener()
+}
+
+/** How many times conversation `liveId` was said to be readable again (`readAgain`, `readAgainEverywhere`). */
 export function readAgainCount(liveId?: string): number {
-  return liveId ? readsAgain.get(liveId) ?? 0 : 0
+  return liveId ? (readsAgain.get(liveId) ?? 0) + everywhere : 0
 }
 
 /**
