@@ -3141,6 +3141,12 @@ export class CloudConversations {
     this.#tellWrites({ kind: "answer", conversationId: answer.conversationId, requestId: String(answer.args[1]), ...ended })
   }
 
+  /** Whether this Mac has a direct route to `runtime`, another device, now. */
+  #overDirect(runtime: string | undefined): boolean {
+    const route = runtime ? this.#peers.get(runtime)?.direct : undefined
+    return !!route && route !== "removed"
+  }
+
   /**
    * An answer to another device's or cloud Thread's approval or question, held while that owner can't be reached, and
    * kept on disk until it's settled, taken back or let go here. A host that stops keeps it there: it goes again as the
@@ -3789,7 +3795,9 @@ export class CloudConversations {
     // An answer goes as one operation from its first try, and after a restart as that same one (`#sendKept`).
     const answerKey = heldOnLoss.has(channel) ? JSON.stringify([how.runtime ?? threadId, channel, args]) : undefined
     const answer = answerKey === undefined ? undefined : { key: answerKey, operationId: this.#left.get(answerKey)?.operationId ?? randomUUID() }
-    const send = gateway.call(channel, outgoing, correlationId, answer?.operationId)
+    let send = gateway.call(channel, outgoing, correlationId, answer?.operationId)
+    // Whether an answer's tries go over a direct route to its device; each operation keeps to the path it first took.
+    let direct = answer && this.#overDirect(how.runtime)
     // A call kept for the machine's next wake (a close) neither wakes it nor, answered by the cloud, says it's awake.
     const wakes = !deferredWhenAsleep.has(channel)
     const ended = wakes && !how.passive ? this.#calling(threadId) : undefined
@@ -3798,10 +3806,20 @@ export class CloudConversations {
       // A held write goes again as the same operation: its tries are numbered on from its first, up to the 8 an
       // operation's envelope counts (the gateway knows a repeat by its id; the number is for the logs).
       let tries = 0
-      const repeat = () => sendWithRepeats(channel, (_attempt, deadline) => {
-        current()
-        return send(Math.min(++tries, 8), signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline)
-      }, { ...how, threadId, correlationId, log: this.#routes })
+      const repeat = () => {
+        // A direct route to its device opened since an answer first went: its next try goes over it, as an operation of
+        // its own, since one keeps to the path it first took (`directRoutedSession`). Its owner settles it by its own
+        // id, an approval's digest or a question's, so it's taken once whichever path gets there.
+        if (answer && !direct && this.#overDirect(how.runtime)) {
+          direct = true
+          tries = 0
+          send = gateway.call(channel, outgoing, correlationId)
+        }
+        return sendWithRepeats(channel, (_attempt, deadline) => {
+          current()
+          return send(Math.min(++tries, 8), signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline)
+        }, { ...how, threadId, correlationId, log: this.#routes })
+      }
       const owner = how.runtime ?? threadId
       const again = this.#sendAgain(threadId, channel, outgoing, how, current, correlationId, gateway)
       const value = answer
