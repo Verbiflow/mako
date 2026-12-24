@@ -29,6 +29,7 @@ import { CURSOR_VERSIONS } from "./versions.js"
 import { cursorPresentation } from "./presentation.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { cursorModelEndpoint } from "./model-endpoint.js"
+import { cursorRunsAs } from "./runs-as.js"
 
 /**
  * Cursor runs through its SDK and nothing else. `cursor-agent acp` was the
@@ -113,6 +114,7 @@ export const installCursor: ProviderModule = (host, context) => {
     ],
     cloud: cloudMakoLacks("Mako hasn't proven it on a cloud machine: its model runs on Cursor's own service, so no test can stand in for it, and a machine would need a Cursor sign-in."),
     modelEndpoint: cursorModelEndpoint,
+    runsAs: cursorRunsAs,
     hooks: createCursorHooks(),
     commands: lacks("Cursor's SDK reads no command folder; Cursor moved its commands into skills, under Skills"),
     toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),

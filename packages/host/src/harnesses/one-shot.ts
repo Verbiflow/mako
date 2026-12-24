@@ -5,6 +5,7 @@ import { closeHostChild, hostExecFile } from "../base/host-command.js"
 import { environmentForExecutable, resolveExecutable } from "../base/executable.js"
 import type { TokenCounts } from "../contracts/providers-acp.js"
 import type { ProviderCapability } from "./registry.js"
+import { assertSealedSpawn } from "./sealed-spawn.js"
 
 /** What a one-shot call asks: fixed instructions of Mako's, and the material they're about. */
 export interface OneShotRequest {
@@ -71,6 +72,7 @@ export async function runOneShot(
   const { command, args, stdin } = capability.command(request, model)
   const executable = resolveExecutable(command, launch.env)
   if (!executable) throw new OneShotError("missing")
+  assertSealedSpawn(executable, args, launch.env, tmpdir())
   let stop = () => {}
   const output = new Promise<string>((resolve, reject) => {
     const child = hostExecFile(executable, args, { cwd: tmpdir(), env: environmentForExecutable(executable, launch.env), maxBuffer: OUTPUT_BYTES }, (error, stdout) => {

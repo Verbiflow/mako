@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util"
 import { VariableValues } from "./base/variable-values.js"
 import { Admission } from "./base/admission.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
-import { followAutoResets, OneShotRoutes, type HelperOrigin } from "./harnesses/index.js"
+import { followAutoResets, OneShotRoutes, utilityLaunch, type HelperOrigin } from "./harnesses/index.js"
 import { ATTRIBUTION_SETTLE_MS } from "./attribution/index.js"
 import { BuildSlots, RecipeAccounts, CloudGlobalInstructions } from "./workspaces/index.js"
 import { accountCall } from "./base/host-client.js"
@@ -126,10 +126,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     order: () => harnessOrder(SavedOrderSchema.parse(preferences.value("harnessOrder")), providerHost.profiles.list().map((loader) => loader.provider)),
     signedIn: (harness) => harnesses.profiles.held(harness) !== undefined,
     catalog: (harness) => harnesses.profiles.held(harness)?.models ?? [],
-    launch: async (harness, account) => {
-      const launch = await providerHost.accounts.launch(harness, process.env, { holder: { kind: "utility" }, ...(account !== undefined && { account }) })
-      return { env: launch.env, ...(launch.hold && { hold: launch.hold }) }
-    },
+    launch: utilityLaunch(providerHost.accounts),
     connection: async (onUsage) => {
       const resolved = await late.utility?.resolve("commit", undefined, onUsage).catch(() => undefined)
       return resolved?.kind === "ready" ? resolved.model : undefined

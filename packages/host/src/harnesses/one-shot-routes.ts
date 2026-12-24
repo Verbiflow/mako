@@ -2,6 +2,7 @@ import type { SessionModel } from "@mako/sessions/settings"
 import { hostWarn } from "../base/host-log.js"
 import type { TokenCounts } from "../contracts/providers-acp.js"
 import type { AccountHold } from "./account-holds.js"
+import type { HarnessAccounts } from "./accounts.js"
 import { runOneShot, type OneShotAnswer, type OneShotCapability, type OneShotRequest } from "./one-shot.js"
 
 /** A small model call as titles and suggestions make it: one completion in plain text. */
@@ -32,6 +33,17 @@ export interface OneShotRoutesDeps {
   connection(onUsage: (tokens: TokenCounts | undefined) => void): Promise<HelperModel | undefined>
   /** Runs a one-shot; a test's stands in for the CLI. */
   run?: typeof runOneShot
+}
+
+/**
+ * The launch a harness's one-shot call goes on: its account, held as a utility call (`HarnessAccounts.launch`), which a
+ * sealed host checks as it does a session's.
+ */
+export function utilityLaunch(accounts: Pick<HarnessAccounts, "launch">): OneShotRoutesDeps["launch"] {
+  return async (harness, account) => {
+    const launch = await accounts.launch(harness, process.env, { holder: { kind: "utility" }, ...(account !== undefined && { account }) })
+    return { env: launch.env, ...(launch.hold && { hold: launch.hold }) }
+  }
 }
 
 /** A route a call can take, in the order it's tried. */

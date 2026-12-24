@@ -19,6 +19,7 @@ import { devinPresentation } from "./presentation.js"
 import { devinUsageHistory } from "./usage-history.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { devinModelEndpoint } from "./model-endpoint.js"
+import { devinRunsAs } from "./runs-as.js"
 
 export const installDevin: ProviderModule = (host, context) => {
   const acp = createDevinAcpSource(context.stores)
@@ -79,6 +80,7 @@ export const installDevin: ProviderModule = (host, context) => {
     unique: [],
     cloud: cloudAvailable("Mako's pinned build is in the machine image, and the person's Devin credentials reach the machine (`cloudSignIn`).", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model, and the moves proof (`moves-e2e`) took its Threads there and back."),
     modelEndpoint: devinModelEndpoint,
+    runsAs: devinRunsAs,
     hooks: createDevinHooks(),
     commands: lacks("Devin's slash commands are its skills, under Skills; 3000.10.23 reads no command folder"),
     toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),

@@ -14,6 +14,7 @@ import type { FailureBoundary } from "../contracts/error-message.js"
 import { onWindows } from "../base/platform.js"
 import { signalProcessTree } from "../base/process-tree.js"
 import { endChildInput } from "@mako/sessions/child-input"
+import { assertSealedSpawn } from "./sealed-spawn.js"
 
 /**
  * A provider was asked to start in a folder that is gone. Node reports that
@@ -44,7 +45,8 @@ type ProviderSpawnOptions = Omit<SpawnOptions, "stdio" | "cwd"> & { cwd?: string
  * process is recorded for reaping from the moment it exists, and what it
  * leaves behind when it exits is ended: its pipes, its process group, and
  * the groups its commands and MCP servers lead (`ProviderGroups`), but for a
- * server its Thread's agent left running (`LeftServers`).
+ * server its Thread's agent left running (`LeftServers`). In a sealed host, a harness's process starts only on a model
+ * on this computer and outside the user's own home (`assertSealedSpawn`), whatever it's for.
  */
 export function spawnProviderProcess(
   command: string,
@@ -54,6 +56,7 @@ export function spawnProviderProcess(
 ): ChildProcessWithoutNullStreams {
   if (options.cwd !== undefined && !workingDirectoryExists(options.cwd))
     throw new MissingWorkingDirectoryError(options.cwd)
+  assertSealedSpawn(command, args, options.env, options.cwd)
   const child = spawnFollowed(command, args, options, tracked, startedFor(options.env))
   watchMemoryKill(child)
   return child

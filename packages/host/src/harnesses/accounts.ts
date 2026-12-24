@@ -32,7 +32,7 @@ import { HostFailureError } from "../contracts/provider-failure.js"
  * admission and the process launchers ask.
  */
 
-import { SEALED_VARIABLE, sealedRefusal, type ModelEndpoint } from "./sealed-launch.js"
+import { sealedHost, sealedRefusal, type ModelEndpoint } from "./sealed-launch.js"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { readdir, rm } from "node:fs/promises"
@@ -217,7 +217,7 @@ export class HarnessAccounts {
   /** Where each harness's model is, which a sealed host reads before it starts one (`readsModelAt`). */
   private readonly modelEndpoints = new Map<string, ModelEndpoint>()
   /** Started by a test, a bench or a development world (`MAKO_SEALED=1`): its harnesses start only on a stand-in. */
-  private readonly sealed = process.env[SEALED_VARIABLE] === "1"
+  private readonly sealed = sealedHost()
   private readonly soleReadAt = new Map<string, number>()
   private gate: ((provider: string) => Promise<void>) | undefined
   private machine: MachineAccounts | undefined
@@ -574,15 +574,18 @@ export class HarnessAccounts {
 
   /**
    * Why a sealed host doesn't start `provider` with this launch, or nothing when it may (and always nothing when the
-   * host isn't sealed): its model isn't on this computer, or it runs in the user's own home. The person's host isn't
-   * sealed, so this is one test of a field there.
+   * host isn't sealed): its model isn't on this computer, or it runs in the user's own home (its home or any harness's
+   * folder there). The person's host isn't sealed, so this is one test of a field there.
    */
   sealedRefusal(provider: string, env: NodeJS.ProcessEnv, cwd: string | undefined): string | undefined {
     if (!this.sealed) return undefined
     return sealedRefusal(provider, this.modelEndpoints.get(provider), { env, ...(cwd !== undefined && { cwd }) })
   }
 
-  /** The check on a launch that can send a prompt: a session's, a run's or a utility call's. */
+  /**
+   * The check on every launch: a session's, a run's or a utility call's, which send a prompt, and a sign-in's, a model
+   * list's or a profile's, which reach the account without one.
+   */
   private assertSealed(provider: string, env: NodeJS.ProcessEnv, cwd: string | undefined): void {
     const refusal = this.sealedRefusal(provider, env, cwd)
     if (refusal) throw new Error(refusal)
@@ -662,11 +665,9 @@ export class HarnessAccounts {
     const capability = this.capabilities.get(provider)
     if (!capability) {
       const routed = await this.routed(provider, env, options.thread)
-      if (options.holder) {
-        try { this.assertSealed(provider, routed.env, options.cwd) } catch (error) {
-          await routed.release?.().catch(() => undefined)
-          throw error
-        }
+      try { this.assertSealed(provider, routed.env, options.cwd) } catch (error) {
+        await routed.release?.().catch(() => undefined)
+        throw error
       }
       return { env: routed.env, account: { name: "default" }, selection: { kind: "unavailable" }, ...(routed.release && { lent: { release: routed.release } }) }
     }
@@ -694,7 +695,7 @@ export class HarnessAccounts {
       const accountEnv = await capability.accountEnv(onMachine ? null : selection, env)
       routed = isApiKeyAccount(name) ? { env: accountEnv } : await this.routed(provider, accountEnv, options.thread)
       const resolved = routed.env
-      if (options.holder) this.assertSealed(provider, resolved, options.cwd)
+      this.assertSealed(provider, resolved, options.cwd)
       const revision = options.trackCredential === false ? undefined : await capability.credentialRevision(store, env, this.revisions.holder(provider))
       if (before !== revision) throw new ExecutionAccountChanged("credentials")
       if (capability.mode === "selectable") this.machine?.confirm(provider, pinned ?? null, capability.label)

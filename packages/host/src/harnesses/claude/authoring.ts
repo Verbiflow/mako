@@ -4,6 +4,7 @@ import { z } from "zod"
 import type { AuthoringEntry } from "../../contracts/native-authoring.js"
 import type { JsonValue } from "../../contracts/json.js"
 import { hostPlatform } from "../../base/platform.js"
+import { MANAGED } from "./managed-settings.js"
 import {
   commandFolderEdit,
   commandSource,
@@ -45,8 +46,6 @@ import { localWords } from "@mako/protocol/computer-words"
  * is what Claude's own `/mcp` toggle writes.
  */
 
-/** Where an administrator's settings for Claude Code are, by platform: they win over every other settings file. */
-export const MANAGED = { darwin: "/Library/Application Support/ClaudeCode/managed-settings.json", linux: "/etc/claude-code/managed-settings.json", win32: "C:\\ProgramData\\ClaudeCode\\managed-settings.json" } as const
 
 /** Claude Code's folder for the selected account: its own folder, `CLAUDE_CONFIG_DIR`, or `~/.claude`. */
 function configDir(context: AuthoringContext): string | undefined {

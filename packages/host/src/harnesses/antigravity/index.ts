@@ -18,6 +18,7 @@ import { antigravityAcp as acp } from "./acp.js"
 import { antigravityProfile } from "./profile.js"
 import { antigravityUsageHistory } from "./usage-history.js"
 import { antigravityModelEndpoint } from "./model-endpoint.js"
+import { antigravityRunsAs } from "./runs-as.js"
 
 const skillRoot = (folder: string) => join(process.env.GEMINI_HOME || join(homedir(), ".gemini"), folder, "skills")
 export const installAntigravity: ProviderModule = (host, context) => {
@@ -84,6 +85,7 @@ export const installAntigravity: ProviderModule = (host, context) => {
     skillEditing: { provider: acp.provider, route: "skill-registry", operations: ["import", "remove"] },
     cloud: cloudAvailable("Mako's pinned build of agy is in the machine image, and the person's Antigravity key is a sign-in the account gives its machines (`cloudSignIn`); a Google, Gemini Enterprise or Agent Platform sign-in stays on the Mac.", "The staging instructions proof of 2026-12-03 ran a cloud Thread of it on a machine from the image, its turns answered by the stand-in model."),
     modelEndpoint: antigravityModelEndpoint,
+    runsAs: antigravityRunsAs,
     hooks: notBuilt("Mako does not edit Antigravity hooks."),
     commands: notBuilt("Antigravity supplies commands to the running session."),
     toolEditing: lacks("The runtime supplies native tools."),

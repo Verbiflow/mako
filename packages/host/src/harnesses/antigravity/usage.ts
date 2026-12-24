@@ -7,6 +7,7 @@ import type { JsonValue } from "../../contracts/json.js"
 import { hostExecFile } from "../../base/host-command.js"
 import { isBoolean, isNumber, isString, objectValue } from "../../base/json-values.js"
 import { parseUsageReset } from "../accounts-common.js"
+import { assertSealedSpawn } from "../sealed-spawn.js"
 
 /**
  * `agy usage --json`, as agy 1.5.22 writes it for a Google sign-in: the reply every `agy` command prints in JSON,
@@ -147,6 +148,10 @@ type AgyUsageRun = { stdout: string } | { failed: string; stderr: string }
 
 /** `agy usage --json` under the account's environment, with agy's own updater held back: Mako installs agy's updates. */
 export function runAgyUsage(executable: string, env: NodeJS.ProcessEnv): Promise<AgyUsageRun> {
+  // A sealed host reads no account's usage unless agy's model is a stand-in, outside the user's own home.
+  try { assertSealedSpawn(executable, ["usage", "--json"], env, homedir()) } catch (refusal) {
+    return Promise.resolve({ failed: refusal instanceof Error ? refusal.message : String(refusal), stderr: "" })
+  }
   return new Promise((resolve) => {
     const child = hostExecFile(executable, ["usage", "--json"], {
       env: { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, cwd: homedir(), timeout: 20_000,
