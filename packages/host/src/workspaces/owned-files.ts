@@ -82,6 +82,8 @@ export class OwnedFiles {
     if (await isFile(path)) {
       const now = new Date()
       await utimes(folder, now, now).catch(() => undefined)
+      // Blocks a reader still held open when the file was put together (Windows keeps an open file's folder).
+      void rm(join(folder, BLOCKS), { recursive: true, force: true }).then(() => rm(join(folder, META), { force: true })).catch(() => undefined)
       return { kind: "kept", path }
     }
     const block = this.#options.blockBytes ?? BLOCK_BYTES
