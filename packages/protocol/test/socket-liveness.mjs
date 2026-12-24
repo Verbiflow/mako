@@ -355,14 +355,189 @@ test("pings out together are each answered in turn, and the round trip follows t
   assert.equal(answer.within(0), roundTripOf([3_200, 3_200, 3_200]), "a pong with no ping out measures nothing")
   now = 20_000
   answer.pinged()
-  now += 3_600_000
+  now += ROUND_TRIP_MOST_MS
   answer.answered()
-  assert.equal(answer.within(1_500), 1_500 + ROUND_TRIP_MOST_MS, "a ping that spanned a sleep counts for no more than the ceiling")
+  assert.equal(answer.within(0), roundTripOf([3_200, 3_200, 3_200]), "a ping answered at the ceiling measured a pause, not the path, and counts for nothing")
   const slept = new AnswerTime(() => now)
   slept.dialed()
   now += 3_600_000
   slept.opened()
-  assert.equal(slept.within(1_500), 1_500 + ROUND_TRIP_MOST_MS, "nor does a dial that spanned one")
+  assert.equal(slept.within(1_500), 1_500 + ROUND_TRIP_MOST_MS, "a dial that spanned a pause bounds the round trip at the ceiling")
+})
+
+test("each answer moves the round trip as RFC 6298 says: the variation from the round trip before it, then an eighth of the way to the new one", () => {
+  let now = 0
+  const answer = new AnswerTime(() => now)
+  const samples = [100, 3_200, 400, 9_000, 50]
+  for (const [i, ms] of samples.entries()) {
+    answer.pinged()
+    now += ms
+    answer.answered()
+    assert.equal(answer.roundTrip(), Math.min(roundTripOf(samples.slice(0, i + 1)), ROUND_TRIP_MOST_MS), `after ${samples.slice(0, i + 1).join(", ")} ms`)
+  }
+})
+
+test("a wake measures the round trip afresh: one slow answer before it doesn't keep later deadlines long", () => {
+  let now = 0
+  const answer = new AnswerTime(() => now)
+  const answeredIn = (ms) => {
+    answer.pinged()
+    now += ms
+    answer.answered()
+  }
+  for (let i = 0; i < 4; i++) answeredIn(50)
+  answeredIn(8_000)
+  const slow = answer.within(0)
+  assert.ok(slow > 5_000, `one 8 s answer lengthens the deadline: ${slow} ms`)
+  answer.restart()
+  assert.equal(answer.within(0), slow, "until the next answer, a deadline runs past the last estimate")
+  answeredIn(50)
+  assert.equal(answer.within(0), roundTripOf([50]), "the first answer after a wake is the round trip")
+  answeredIn(60)
+  assert.equal(answer.within(0), roundTripOf([50, 60]), "and later ones smooth from it")
+})
+
+test("round trips are read on the monotonic clock: a wall clock moved forward measures nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] })
+  const answer = new AnswerTime()
+  answer.pinged()
+  t.mock.timers.tick(5_000)
+  answer.answered()
+  assert.ok(answer.within(0) < 1_000, `the wall clock's 5 s aren't a round trip: ${answer.within(0)} ms`)
+})
+
+/** A socket whose path died before its upgrade was answered: it stays opening. */
+class Never extends Socket {
+  readyState = 0
+}
+
+test("a connection that never opens ends once it has been opening longer than a dial takes, and its socket is closed at once", async (t) => {
+  const tick = clock(t)
+  const socket = new Never()
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+  const subscription = session.subscribe({ stream, after: 0 })
+  let endedAt
+  subscription.next().then(() => {}, () => { endedAt = Date.now() })
+  await tick(0)
+  // With no other connection to the gateway to go by, a dial is given three round trips of the most one is taken to be.
+  const openingMs = 1_500 + 3 * ROUND_TRIP_MOST_MS
+  await tick(2_000)
+  session.wake()
+  // A follower of a conversation at work probes after each 3 s of silence.
+  for (let at = 2_000; at <= openingMs; at += 3_000) {
+    session.probe(stream, 1_500)
+    await tick(3_000)
+  }
+  assert.equal(endedAt, undefined, "still within a dial's time")
+  session.probe(stream, 1_500)
+  await tick(0)
+  assert.ok(endedAt !== undefined && endedAt > openingMs && endedAt <= openingMs + 3_000, `ended by the first probe past ${openingMs} ms: ${endedAt}`)
+  assert.deepEqual(socket.closes, [4000], "its socket is closed though it never opened")
+  assert.equal(socket.pings, 0)
+})
+
+test("a connection opening beside others that have shown the gateway's round trip is given a dial at the longest of theirs", async (t) => {
+  const tick = clock(t)
+  const sockets = { near: new Slow(100, 100), far: new Slow(1_000, 1_000), elsewhere: new Never() }
+  const session = clientSessionOverSockets((endpoint) => sockets[endpoint.runtimeId])
+  for (const runtime of ["near", "far"]) session.subscribe({ stream: sessionStream(runtime, "first"), after: 0 })
+  await tick(0)
+  await tick(1_000)
+  for (const runtime of ["near", "far"]) session.probe(sessionStream(runtime, "first"), 1_500)
+  await tick(0)
+  // Each answer is timed when its tick ends: the nearer one's comes first.
+  await tick(100)
+  await tick(900)
+  assert.notEqual(roundTripOf([100]), roundTripOf([1_000]))
+  const shownMs = roundTripOf([1_000])
+  const elsewhere = sessionStream("elsewhere", "first")
+  session.subscribe({ stream: elsewhere, after: 0 })
+  await tick(0)
+  const openingMs = 1_500 + 3 * shownMs
+  await tick(openingMs)
+  session.probe(elsewhere, 1_500)
+  await tick(0)
+  assert.deepEqual(sockets.elsewhere.closes, [], "within three of the slower connection's round trips and the slack")
+  await tick(1)
+  session.probe(elsewhere, 1_500)
+  await tick(0)
+  assert.deepEqual(sockets.elsewhere.closes, [4000], "past them, it won't open")
+  assert.deepEqual([sockets.near.closes, sockets.far.closes], [[], []])
+})
+
+test("a session's first connection is given a dial at a round trip measured outside it, its token's request, no longer than the ceiling allows", async (t) => {
+  const tick = clock(t)
+  for (const [measuredMs, roundTripMs] of [[300, 300], [60_000, ROUND_TRIP_MOST_MS]]) {
+    const socket = new Never()
+    const session = clientSessionOverSockets(() => socket, { roundTrip: () => measuredMs })
+    session.subscribe({ stream, after: 0 })
+    await tick(0)
+    const openingMs = 1_500 + 3 * roundTripMs
+    await tick(openingMs)
+    session.probe(stream, 1_500)
+    await tick(0)
+    assert.deepEqual(socket.closes, [], `within three of ${roundTripMs} ms and the slack`)
+    await tick(1)
+    session.probe(stream, 1_500)
+    await tick(0)
+    assert.deepEqual(socket.closes, [4000], `past them, after a measured ${measuredMs} ms`)
+  }
+})
+
+test("a wake ends at once a connection not heard from in a heartbeat, opening or open", async (t) => {
+  const tick = clock(t)
+  const opening = new Never()
+  const quiet = new Socket()
+  const session = clientSessionOverSockets((endpoint) => (endpoint.runtimeId === "device" ? quiet : opening))
+  session.subscribe({ stream, after: 0 })
+  session.subscribe({ stream: sessionStream("elsewhere", "first"), after: 0 })
+  await tick(0)
+  await tick(30_000)
+  session.wake()
+  await tick(0)
+  assert.deepEqual([opening.closes, quiet.closes], [[], []], "heard from, or dialed, within a heartbeat and its grace")
+  await tick(1)
+  session.wake()
+  await tick(0)
+  assert.deepEqual([opening.closes, quiet.closes], [[4000], [4000]], "past them, each ends at once, not when the first wake's probe runs out")
+  assert.equal(quiet.pings, 1, "only the first wake asked")
+})
+
+test("a session closed while a connection opens closes its socket at once", async (t) => {
+  const tick = clock(t)
+  const socket = new Never()
+  const session = clientSessionOverSockets(() => socket)
+  session.subscribe({ stream, after: 0 })
+  await tick(0)
+  session.close()
+  await tick(0)
+  assert.deepEqual(socket.closes, [1000])
+})
+
+test("a wake measures each connection's round trip afresh from its answer", async (t) => {
+  const tick = clock(t)
+  const socket = new Slow(100, 100)
+  const session = clientSessionOverSockets(() => socket)
+  session.subscribe({ stream, after: 0 })
+  await tick(0)
+  await tick(100)
+  // A stalled main process times one answer at 8 s.
+  socket.roundTripMs = 8_000
+  session.probe(stream, 9_000)
+  await tick(0)
+  await tick(8_000)
+  socket.roundTripMs = 100
+  session.wake()
+  await tick(0)
+  await tick(100)
+  socket.answers = false
+  session.probe(stream, 1_500)
+  await tick(0)
+  const answerMs = 1_500 + roundTripOf([100])
+  await tick(Math.ceil(answerMs) - 1)
+  assert.deepEqual(socket.closes, [])
+  await tick(1)
+  assert.deepEqual(socket.closes, [4000], "the answer after the wake, not the slow one before it, gives the deadline")
 })
 
 test("a runtime link's heartbeat and the probes of what keeps its connection are counted on one socket: neither's pong is taken for the other's", async (t) => {
