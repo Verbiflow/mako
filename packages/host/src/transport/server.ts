@@ -52,6 +52,20 @@ const STREAM_BEHIND_BYTES = 8 * 1024 * 1024
  * batches add only a notice, so only a reader that has stopped reading gets here.
  */
 const STREAM_LOST_BYTES = 64 * 1024 * 1024
+
+/** Who to tell a client's moment to: `add` returns what removes the listener again. */
+function clientListeners() {
+  const listeners = new Set<(client: string) => void>()
+  return {
+    add(listener: (client: string) => void): () => void {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    tell(client: string) {
+      for (const listener of listeners) listener(client)
+    },
+  }
+}
 /**
  * What a window's stream may hold unsent and still be told what waits ahead of a batch (`windowEvent`). A window that
  * reads as it's written holds nothing; one that doesn't hears the batches alone, at their own pace, until it has caught
@@ -184,8 +198,8 @@ export async function startWebHost(
   const subscribersChanged = () => subscribed.set(streams.size > 0 || outlet !== undefined)
   subscribersChanged()
   const releases = new Map<string, ReturnType<typeof setTimeout>>()
-  const olderLeft = new Set<(client: string) => void>()
-  const windowOpened = new Set<(client: string) => void>()
+  const olderLeft = clientListeners()
+  const windowOpened = clientListeners()
   const pending = new Set<ServerResponse>()
   const media = new Map<ServerResponse, string>()
   const videoReads = new Map<ServerResponse, string>()
@@ -331,7 +345,7 @@ export async function startWebHost(
         live: saidWindowForm(request.headers[LIVE_FORM_HEADER]?.toString()), openedAt: Date.now(), missedBytes: 0 }
       streams.set(response, stream)
       subscribersChanged()
-      if (isWindow) for (const opened of windowOpened) opened(clientId)
+      if (isWindow) windowOpened.tell(clientId)
       response.once("close", () => {
         streams.delete(response)
         // After the host's close it's the host leaving, which every client hears; any other end is a window re-attaching.
@@ -344,7 +358,7 @@ export async function startWebHost(
         // Only the desk's own going is its word. A stream the host ended, closing or letting go a reader that stopped
         // reading, says nothing of the desk, which may still be saving or reconnect and hear the request again.
         if (stream.older && !stream.ending && !closed && ![...streams.values()].some((entry) => entry.client === clientId && entry.window))
-          for (const left of olderLeft) left(clientId)
+          olderLeft.tell(clientId)
         if (!closed && client.data && ![...streams.values()].some((entry) => entry.client === clientId)) {
           const timer = setTimeout(() => { releases.delete(clientId); disconnected?.(clientId) }, 5_000)
           timer.unref()
@@ -557,15 +571,9 @@ export async function startWebHost(
      * Calls `left` with an older desk's client once it ends its last window stream itself: it can't answer a stopping
      * host now. A stream the host ended (its close, or a reader let go for not reading) is never told.
      */
-    olderLeft(left: (client: string) => void): () => void {
-      olderLeft.add(left)
-      return () => olderLeft.delete(left)
-    },
+    olderLeft: olderLeft.add,
     /** Calls `opened` with a window's client each time it opens a window stream, a reconnect or a reload included. */
-    windowOpened(opened: (client: string) => void): () => void {
-      windowOpened.add(opened)
-      return () => windowOpened.delete(opened)
-    },
+    windowOpened: windowOpened.add,
     /** The newest real window stream for this client, replaced even when a reload reuses its client ID. */
     windowStream: (client: string): string | undefined => {
       // Anonymous readers share "web"; they cannot own one another's persistent demand.
