@@ -200,6 +200,15 @@ What a page loads beside it comes through its signed URL's folder grant
 (`verifyFilePreview`): styles, scripts and modules, data, pictures, fonts,
 media, WebAssembly, and what a 3-D page fetches (models, their buffers and
 textures, shaders), each with its type (`text/javascript`, `application/wasm`).
+Both go by one list of types, `PAGE_ASSETS` in `base/page-assets.ts`. A shown
+page is drawn from the copy the host kept of it (`keepPage`), on its own device
+and every other, so that copy takes what the page loads, not only what its
+markup links: it follows names from the page to its stylesheets, scripts and
+modules, JSON and glTF files, and from each to what it names in turn, keeping
+those that are files of the page's folder, at most 200 and 50 MB. A name in a
+script is looked for beside the page, where `fetch` resolves it, and beside the
+script, where `import` does. A page kept by an older build keeps the copy it
+had, since its original folder may have changed since.
 A name below the page's folder may be a link elsewhere in the Thread's folder
 the page was read in (`lib -> ../shared/lib`, the grant's `root`), never
 outside it and never to a hidden file. A window loads the page on its own
