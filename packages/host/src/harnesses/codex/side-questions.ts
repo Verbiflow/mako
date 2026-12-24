@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { JsonRpcId } from "../../base/json-values.js"
+import { stringValue, type JsonRpcId } from "../../base/json-values.js"
 import type { JsonObject } from "../../contracts/json.js"
 import { untilStopped, type EarlierExchange } from "../../contracts/live-side-questions.js"
 import type { RpcParams, RpcResults } from "../codex-app-types.js"
@@ -57,7 +57,6 @@ interface SideThread {
   listener?: (method: string, params: JsonObject) => void
 }
 
-const ThreadSchema = z.lazy(() => z.looseObject({ threadId: z.string() }))
 const DeveloperSchema = z.lazy(() => z.looseObject({ config: z.looseObject({ developer_instructions: z.string().nullable().optional() }) }))
 const DeltaSchema = z.lazy(() => z.looseObject({ itemId: z.string(), delta: z.string() }))
 const TurnCompletedSchema = z.lazy(() => z.looseObject({
@@ -89,7 +88,11 @@ export class CodexSideQuestions {
 
   /** Whether a notification or server request belongs to a side thread, which then handles it. */
   route(method: string, params: JsonObject, requestId?: JsonRpcId): boolean {
-    const thread = ThreadSchema.safeParse(params).data?.threadId
+    // Asked of every line Codex sends, nearly all of them token deltas, and side threads are rare: with none open
+    // nothing is read, and the id is read off the params as they are. A loose parse of each line's params copied every
+    // one of them (0.3 s of a 10-Fin load run's host thread).
+    if (!this.threads.size) return false
+    const thread = stringValue(params.threadId)
     const side = thread === undefined ? undefined : this.threads.get(thread)
     if (!side) return false
     if (requestId !== undefined) this.refuse(requestId)
