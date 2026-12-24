@@ -418,11 +418,11 @@ try {
   const builds: { path: string; before: boolean[] }[] = []
   const posted: string[] = []
   const realPost = StoppableWorker.prototype.postMessage
-  StoppableWorker.prototype.postMessage = function (message: unknown) {
+  StoppableWorker.prototype.postMessage = function (message, ...rest) {
     const ask = AskSeenSchema.safeParse(message).data
     if (ask?.replies) builds.push({ path: ask.path, before: posted.map((path) => journalIndexes(path).replies) })
     if (ask?.replies) posted.push(ask.path)
-    return realPost.call(this, message)
+    return realPost.call(this, message, ...rest)
   }
   try {
     const paths = searched.map((id) => join(host, `${id}.sqlite`))
@@ -444,9 +444,9 @@ try {
   {
     const readers = new JournalReaders()
     const seen: { replies: boolean; worker: unknown; asked: number }[] = []
-    StoppableWorker.prototype.postMessage = function (message: unknown) {
+    StoppableWorker.prototype.postMessage = function (message, ...rest) {
       seen.push({ replies: Boolean(AskSeenSchema.safeParse(message).data?.replies), worker: this, asked: readers["asked"].size })
-      return realPost.call(this, message)
+      return realPost.call(this, message, ...rest)
     }
     try {
       const [first, second] = queued.map((id) => join(host, `${id}.sqlite`))

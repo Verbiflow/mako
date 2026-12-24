@@ -2851,6 +2851,17 @@ export interface ReplyIndexBuild {
   revision: number
 }
 
+/** What a build of the reply index reads, in one read transaction: the lines only where they're to be built. */
+function replyIndexRead(db: DatabaseSync) {
+  db.exec("BEGIN")
+  try {
+    const whole = indexesWhole(db)
+    return { revision: journalRevision(db), replies: whole.replies, lines: whole.turns && !whole.replies ? replyLines(db) : undefined }
+  } finally {
+    db.exec("COMMIT")
+  }
+}
+
 /**
  * Builds the reply index of the open journal `db` when its turn index is whole and its reply index isn't (a journal a
  * build from before it wrote): its lines read in one read transaction (`replyLines`), then written in a short one
@@ -2858,16 +2869,8 @@ export interface ReplyIndexBuild {
  * can't be written (a read-only file, a full disk): then `built` is false at the revision it read.
  */
 export function indexReplies(db: DatabaseSync): ReplyIndexBuild {
-  db.exec("BEGIN")
-  let read: { revision: number; replies: boolean; lines?: ReplyRow[] }
-  try {
-    const whole = indexesWhole(db)
-    read = { revision: journalRevision(db), replies: whole.replies, ...whole.turns && !whole.replies && { lines: replyLines(db) } }
-  } finally {
-    db.exec("COMMIT")
-  }
-  const { revision, lines } = read
-  if (!lines) return { built: read.replies, revision }
+  const { revision, replies, lines } = replyIndexRead(db)
+  if (!lines) return { built: replies, revision }
   try {
     return { built: buildReplyIndex(db, revision, lines), revision }
   } catch {

@@ -99,7 +99,7 @@ const kinds: Entry[] = [
   { type: "text", id: "t-7", text: "words", usage: { input: 1, output: 1 } },
   { type: "tool", id: "c-8", name: "Bash", status: "completed", input: "{}", output: "ok" },
   { type: "provider-turn", id: "pt-9", reason: "Its agent finished" },
-  { type: "event", id: "r-10", label: "Retrying", retries: { count: 2, outcome: "failed" } },
+  { type: "event", id: "r-10", label: "Retrying", retries: { count: 2, outcome: "gave-up" } },
   { type: "text", id: "t-11", text: "words" },
 ]
 let lookups = check(kinds, 1, () => 0.5, "every kind")
@@ -118,7 +118,7 @@ for (const start of [1, 2, 3]) {
       const usage = random() < 0.08 ? { usage: { input: 1, output: 1 } } : {}
       if (kind < 0.06) blocks.push({ type: "user", id: `u-${n}`, text: "ask", requestId: rid(requests++) })
       else if (kind < 0.12) blocks.push({ type: "event", id: `e-${n}`, label: "Context compacted" })
-      else if (kind < 0.15) blocks.push({ type: "event", id: `r-${n}`, label: "Retrying", retries: { count: 1, outcome: random() < 0.5 ? "recovered" : "failed" } })
+      else if (kind < 0.15) blocks.push({ type: "event", id: `r-${n}`, label: "Retrying", retries: { count: 1, outcome: random() < 0.5 ? "recovered" : "gave-up" } })
       else if (kind < 0.18) blocks.push({ type: "unread", id: `x-${n}`, kind: "fixture", reason: "unknown" })
       else if (kind < 0.5) blocks.push({ type: "tool", id: `c-${n}`, name: "Bash", status: "completed", input: "{}", output: "ok" })
       else if (kind < 0.75) blocks.push({ type: "text", id: `t-${n}`, text: "w", ...model, ...usage })
