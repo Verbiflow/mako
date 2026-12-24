@@ -196,7 +196,18 @@ Four rules hold this together, and each has a specific failure it prevents:
   reply the stream said as one, only its first part takes the place; the words
   of a reply take the place of the empty thinking that opened it live; and
   something only the record holds at the start of a reply opens it under the
-  place of the words that follow. A call keeps its live id beside its place
+  place of the words that follow. Each of the record's replies is named by
+  the first live reply its entries stand for that no other takes, where that
+  isn't its opener's own place (`Entry.reply`): empty thinking that opened a
+  reply live, which the record keeps none of, and a call the record moves
+  across a steer into the reply after it. The call keeps its own place, and
+  is drawn where the record puts it. A page can begin inside a reply longer
+  than a page, a long turn's live blocks being one reply: the host says where
+  that reply opened (`replyOpened`, `baseReplyOpened`, read from a cold
+  journal's rows too), so a desk holding only its later pages names it as one
+  holding all of it (`test-long-reply-names.ts`). Both read the one rule of
+  what opens, continues and ends a reply (`replyRole`, `continuesReply`,
+  `endsReply` in `@mako/sessions`). A call keeps its live id beside its place
   where the record names it otherwise (OpenCode's `ses_…:call_1`, kept as
   `call_1`: `liveId`), and a steer names its prompt by the request it streamed
   with. A merge over a base it stamped before keeps each entry stamped so as
