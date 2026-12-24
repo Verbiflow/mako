@@ -5,6 +5,7 @@ import { heavy } from "../base/heavy-packages.js"
 import { KeptSaveSchema, type MachineSave } from "@mako/protocol/saves"
 import { SessionSettingsSchema } from "@mako/sessions/settings"
 import { isJsonObject } from "../base/json-values.js"
+import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { childAccess, ThreadParentSchema } from "../contracts/agents.js"
 import { HandoffSchema, MoveIdSchema, type Handoff } from "../contracts/thread-execution.js"
@@ -63,10 +64,22 @@ function savedFin(raw: MachineSave["handoff"], handoff: Handoff | undefined, mac
   return fin
 }
 
+/**
+ * A step of the restore, its failure named by the step: a machine that gives up says this to its Thread's object, and
+ * the words are all Mako's operators read of why (the machine's own log stays on it).
+ */
+async function during<Value>(step: string, work: () => Value | Promise<Value>): Promise<Value> {
+  try {
+    return await work()
+  } catch (error) {
+    throw new Error(`${step}: ${errorMessage({ error })}`, { cause: error })
+  }
+}
+
 /** Restores the Thread's save onto this machine, generation `generation` of `machine`, if an earlier one took it. */
 export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLink, machine: string, generation: number): Promise<Restored | undefined> {
   const began = performance.now()
-  const kept = await readSave(link)
+  const kept = await during("reading the save", () => readSave(link))
   if (!kept || kept.generation >= generation) return undefined
   const { save } = kept
   const move = MoveIdSchema.parse(namedUuid(`mako restore\0${machine}\0${kept.generation}\0${generation}`))
@@ -79,7 +92,7 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
     return { harness: conversation.harness, nativeId: conversation.nativeId, open }
   })
   const handoff = save.handoff === undefined ? undefined : HandoffSchema.safeParse(save.handoff)
-  const fin = savedFin(save.handoff, handoff?.data, machine)
+  const fin = await during("reading the saved Fin", () => savedFin(save.handoff, handoff?.data, machine))
   if (handoff && !handoff.success) hostWarn("machine", "a save's Thread doesn't read here; its conversations open under new IDs", { from: kept.generation })
   const records = deps.arrival.records()
   if (!records) throw new Error("This host isn't linked to its Thread's records, so it can't restore its save.")
@@ -91,8 +104,9 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
   // or none of its conversations started).
   // The checkout and, where the save took one, the rest as a move carries it (other repositories, outside files, file
   // history): the save's checkpoint governs the first repository, the carry the others.
-  const applied = save.checkpoint
-    ? await applyArrivalCheckout(deps.arrival, { move, folder, checkpoint: save.checkpoint, ...save.carry && { carry: save.carry }, ...handoff?.success && { handoff: handoff.data }, restoring: true }, records)
+  const checkpoint = save.checkpoint
+  const applied = checkpoint
+    ? await during("laying down its checkout", () => applyArrivalCheckout(deps.arrival, { move, folder, checkpoint, ...save.carry && { carry: save.carry }, ...handoff?.success && { handoff: handoff.data }, restoring: true }, records))
     : undefined
   const checkout: Restored["checkout"] = applied?.checkout ?? "none"
   const arriving: Pick<MoveArrivalInput, "folder" | "sessions" | "handoff"> = { folder, sessions }
@@ -107,20 +121,21 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
       adopt?.()
     }),
   } : deps.arrival
-  if (sessions.length) await openArrivedSessions(arrival, { ...arriving, tree: applied?.tree }, records)
+  if (sessions.length) await during("opening its sessions", () => openArrivedSessions(arrival, { ...arriving, tree: applied?.tree }, records))
   let continued = 0
   for (const conversation of save.conversations) {
-    if (!conversation.turn) continue
-    const saved = conversation.turn.operations
+    const turn = conversation.turn
+    if (!turn) continue
+    const saved = turn.operations
     const operations = saved && deps.reconcile ? await deps.reconcile(conversation.conversationId, saved).catch(() => saved) : saved
-    deps.continueTurn(conversation.conversationId, {
+    await during("continuing its cut turn", () => deps.continueTurn(conversation.conversationId, {
       ...(operations?.length && { operations }),
       requestId: namedUuid(`mako restore\0${move}\0${conversation.conversationId}\0continue`),
       reason: "machine-lost",
-      continues: conversation.turn.requestId,
+      continues: turn.requestId,
       // The machine carrying the Thread across, as a handoff does: Mako's own continuation, never the person's.
       actor: { kind: "service", name: "handoff" },
-    })
+    }))
     continued += 1
   }
   const restored: Restored = { from: kept.generation, ms: Math.round(performance.now() - began), conversations: sessions.length, continued, checkout }

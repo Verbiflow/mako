@@ -221,6 +221,28 @@ try {
   // Its own generation's save, or a later one's, is never restored.
   assert.equal(await restoreSave(deps, link, "m-1", 1), undefined)
 
+  // A save as a host from before saves named a cloud Fin's parent (`fin` in its handoff) wrote it, for a Fin cut mid-turn:
+  // the handoff's six fields only, and the turn that ran. It restores as any save does, on a fresh clone.
+  const older = join(root, "older")
+  sh(root, "clone", "--quiet", remote, older)
+  const olderHandoff = { move: randomUUID(), source: { kind: "cloud", runtime: randomUUID() }, target: { kind: "cloud", runtime: randomUUID() }, releasedAt: 1, thread: { id: randomUUID(), owner: randomUUID() }, sessions: [{ id: randomUUID(), origin: "started", position: 0, generation: 2, journals: [conversation] }] }
+  fake.state.kept = { generation: 1, save: MachineSaveSchema.parse({ version: 1, at: 1_797_136_787_340, folder: older, checkpoint: first.checkpoint, conversations: [{ conversationId: conversation, harness: "codex", nativeId: "n-1", turn: { requestId: "r-9", running: "npm test" } }], handoff: olderHandoff }) }
+  const olderTaken: Handoff[] = []
+  const olderContinued: string[] = []
+  const olderDeps = (open: MoveArrivalDeps["open"]) => ({
+    arrival: { ...arrival, workspace: () => older, workspaceSettled: async () => ({ path: older }), take: (handoff: Handoff) => void olderTaken.push(handoff), open },
+    continueTurn: (_conversation: string, input: { continues: string }) => void olderContinued.push(input.continues),
+  })
+  // Its harness can't open the session: the error names the step, which a machine that gives up tells its Thread.
+  await assert.rejects(restoreSave(olderDeps(async () => {
+    throw new Error("no rollout found")
+  }), link, "m-2", 9), /^Error: opening its sessions: codex couldn't start in the cloud: no rollout found/)
+  assert.deepEqual(olderContinued, [], "nothing continued before its sessions opened")
+  const fromOlder = await restoreSave(olderDeps(async () => {}), link, "m-2", 9)
+  assert.deepEqual(fromOlder && { from: fromOlder.from, conversations: fromOlder.conversations, continued: fromOlder.continued, checkout: fromOlder.checkout }, { from: 1, conversations: 1, continued: 1, checkout: "arrived" })
+  assert.equal(olderTaken.at(-1)?.thread.id, olderHandoff.thread.id, "the Thread under its own IDs, with no parent to restore")
+  assert.deepEqual(olderContinued, ["r-9"], "its cut turn continued once")
+
   // The continuation's words: what the agent is told, read back from a saved conversation as the machine's loss.
   assert.equal(continued[0]?.operations?.[0]?.state, "answered")
   const prompt = continueTurnPrompt("machine-lost", "mako", [], { operations: continued[0]?.operations })
