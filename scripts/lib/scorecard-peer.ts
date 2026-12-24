@@ -47,8 +47,11 @@ export function peer(name: string, channel: Channel): Promise<Peer> {
   const waiting = new Map<number, { resolve: (value: JsonValue) => void; reject: (error: Error) => void; op: string }>()
   let next = 1
   const seen = new Map<string, number>()
+  /** Why the channel closed, once it has: nothing sent after that is ever answered. */
+  let closed: string | undefined
   const it: Peer = { name, offset: 0, bound: 0, seen, platform: "", gone: channel.exited,
     ask: (op, askArgs = {}) => new Promise((resolve, reject) => {
+      if (closed) return reject(new Error(`${name} ${closed} before ${op} was asked`))
       const id = next++
       waiting.set(id, { resolve, reject, op })
       channel.output.write(`${JSON.stringify({ id, op, args: askArgs })}\n`)
@@ -57,8 +60,10 @@ export function peer(name: string, channel: Channel): Promise<Peer> {
   channel.log?.on("data", (chunk: Buffer) => progress(`[${name}] ${chunk.toString().trimEnd()}`))
   return new Promise((resolve, reject) => {
     void channel.exited.then((why) => {
+      closed = why
       reject(new Error(`${name} ${why}`))
       for (const held of waiting.values()) held.reject(new Error(`${name} ${why} before answering ${held.op}`))
+      waiting.clear()
     })
     createInterface({ input: channel.input }).on("line", (line) => {
       let message
