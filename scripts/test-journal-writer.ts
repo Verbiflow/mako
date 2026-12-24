@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { JournalWriter } from "@mako/host/conversations/journal-writer"
 import { JournalReaders } from "@mako/host/conversations/journal-readers"
-import { buildTurnIndex, coldScan, JournalWriteError, LiveJournal, readTurnIndex } from "@mako/host/conversations/live-journal"
+import { buildReplyIndex, buildTurnIndex, coldScan, JournalWriteError, LiveJournal, readTurnIndex } from "@mako/host/conversations/live-journal"
 import { auditSnapshot } from "./performance-audit-fixtures.ts"
 
 /**
@@ -421,8 +421,26 @@ try {
     const turnsKept = scans(folder, first.id)
     const { replies: _walkedReplies, ...walkedTurns } = turnsKept.walked
     assert.deepEqual(turnsKept.indexed, walkedTurns, "a commit that kept no reply index leaves the turn index read, and that one unread")
-    assert.equal((await readers.scan(join(folder, `${first.id}.sqlite`))).replies?.at(-1)?.id, snapshot.blocks.length + 1)
+    const path = join(folder, `${first.id}.sqlite`)
+    assert.deepEqual(await readers.indexReplies(path), { built: true, revision: snapshot.revision + 2 })
+    assert.equal(scans(folder, first.id).indexed?.replies?.at(-1)?.id, snapshot.blocks.length + 1)
     same("after the reply index was built again")
+    // Such a build rewrites that marker into words in place: the index built again holds no line for it, which the
+    // older build never cleared.
+    const rewrote = new DatabaseSync(path)
+    rewrote.prepare("INSERT OR REPLACE INTO blocks VALUES (?, ?)").run(snapshot.blocks.length + 1, JSON.stringify({ type: "text", id: "older-note", text: "Words now" }))
+    rewrote.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(snapshot.revision + 3)
+    rewrote.prepare("INSERT OR REPLACE INTO progress VALUES (2, ?)").run(snapshot.revision + 3)
+    rewrote.close()
+    assert.ok((await readers.indexReplies(path)).built)
+    assert.notEqual(scans(folder, first.id).indexed?.replies?.at(-1)?.id, snapshot.blocks.length + 1, "the rewritten marker's line is gone")
+    same("after a marker an older build turned into words")
+    // A build of lines read before a commit doesn't write them over the index another reader made whole since.
+    const stale = new DatabaseSync(path)
+    const whole = readTurnIndex(stale)?.replies
+    assert.equal(buildReplyIndex(stale, snapshot.revision + 2, [{ id: 0, type: "event", model: 0, usage: 0, retries: 0 }]), false, "lines read at an earlier revision aren't written")
+    assert.deepEqual(readTurnIndex(stale)?.replies, whole, "and the whole index stands")
+    stale.close()
     await readers.stop()
     await writer.stop()
   }

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict"
+import { z } from "zod"
 import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { availableParallelism, tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Entry } from "@mako/sessions/entries"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
-import { ColdJournal, LiveJournal, buildTurnIndex, coldScan, journalIndexes } from "@mako/host/conversations/live-journal"
+import { ColdJournal, LiveJournal, buildTurnIndex, coldScan, journalIndexes, type ReplyIndexBuild } from "@mako/host/conversations/live-journal"
 import { JournalReaders } from "@mako/host/conversations/journal-readers"
+import { StoppableWorker } from "@mako/host/base/worker-stop"
 import { DatabaseSync } from "node:sqlite"
 import { JournalReclaims } from "@mako/host/conversations/journal-reclaim"
 import { NativeAgentSchema } from "@mako/host/contracts/native-agents"
@@ -25,6 +27,8 @@ import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts
  * in for it. Reading it in lets the cold views go; a journal its last host left running is read in as before.
  */
 const harness = "test-provider"
+/** What a test reads of an ask a journal reader is posted: a reply index build's. */
+const AskSeenSchema = z.object({ path: z.string(), replies: z.literal(true).optional() })
 const root = mkdtempSync(join(tmpdir(), "mako-cold-history-"))
 const host = join(root, "host")
 const requestId = (turn: number) => `00000000-0000-4000-8000-${turn.toString(16).padStart(12, "0")}`
@@ -143,13 +147,12 @@ const longReply = "00000000-0000-4000-9000-00000000000a"
 writeJournal(longReply, [{ type: "user", id: "u-reply", text: "Ask", requestId: requestId(0) }, ...Array.from({ length: 6_000 }, (_, n): Entry => n % 2
   ? { type: "text", id: `t-${n}`, text: `Step ${n} done.` }
   : { type: "tool", id: `call-${n}`, name: "Bash", status: "completed", input: JSON.stringify({ command: `ls ${n}` }), output: "ok" })])
-// The same reply in a journal a build from before the reply index wrote: its turn index whole, no reply index.
-const upgraded = "00000000-0000-4000-9000-00000000000b"
-writeJournal(upgraded, [{ type: "user", id: "u-old", text: "Ask", requestId: requestId(0) }, ...Array.from({ length: 6_000 }, (_, n): Entry => n % 2
-  ? { type: "text", id: `t-${n}`, text: `Step ${n} done.` }
-  : { type: "tool", id: `call-${n}`, name: "Bash", status: "completed", input: JSON.stringify({ command: `ls ${n}` }), output: "ok" })])
-{
-  const db = new DatabaseSync(join(host, `${upgraded}.sqlite`))
+/** A long reply in a journal a build from before the reply index wrote: its turn index whole, no reply index. */
+function writeUpgraded(id: string, steps: number): void {
+  writeJournal(id, [{ type: "user", id: "u-old", text: "Ask", requestId: requestId(0) }, ...Array.from({ length: steps }, (_, n): Entry => n % 2
+    ? { type: "text", id: `t-${n}`, text: `Step ${n} done.` }
+    : { type: "tool", id: `call-${n}`, name: "Bash", status: "completed", input: JSON.stringify({ command: `ls ${n}` }), output: "ok" })])
+  const db = new DatabaseSync(join(host, `${id}.sqlite`))
   db.exec("BEGIN")
   const walked = coldScan(db)
   db.exec("COMMIT")
@@ -157,6 +160,14 @@ writeJournal(upgraded, [{ type: "user", id: "u-old", text: "Ask", requestId: req
   db.exec("DROP TABLE reply_index; DELETE FROM progress WHERE id=3")
   db.close()
 }
+const upgraded = "00000000-0000-4000-9000-00000000000b"
+writeUpgraded(upgraded, 6_000)
+// Three more such, opened one after another as a search reads them.
+const searched = ["00000000-0000-4000-9000-0000000000b1", "00000000-0000-4000-9000-0000000000b2", "00000000-0000-4000-9000-0000000000b3"]
+for (const id of searched) writeUpgraded(id, 3_000)
+// Two for the readers alone.
+const queued = ["00000000-0000-4000-9000-0000000000b4", "00000000-0000-4000-9000-0000000000b5"]
+for (const id of queued) writeUpgraded(id, 3_000)
 // One binding whose session holds the whole history: a read may refresh it from the harness's record, so it's read in.
 // One that covers none of it: nothing to refresh, read cold.
 const bound = (id: string, covered: number): LiveSnapshot["control"] => ({ merges: [], transfers: [], activeBindingId: id,
@@ -341,18 +352,21 @@ try {
   // steps, waiting on no walk of its rows: a 150 MB journal's took 2.3 s, 8 to 10 s out of the disk's cache. A reader
   // builds the reply index meanwhile, once, and the next open reads it.
   const upgradedPath = join(host, `${upgraded}.sqlite`)
-  assert.deepEqual(journalIndexes(upgradedPath), { turns: true, replies: false })
+  const { revision: upgradedRevision, ...upgradedIndexes } = journalIndexes(upgradedPath)
+  assert.deepEqual(upgradedIndexes, { turns: true, replies: false })
   const asked: string[] = []
+  const realBuild = JournalReaders.prototype.indexReplies
   const realScan = JournalReaders.prototype.scan
-  let answer: (() => void) | undefined
-  // The reader answers only when the test lets it: the open must not wait for it.
-  JournalReaders.prototype.scan = function (path) {
+  let answer: ((build: ReplyIndexBuild) => void) | undefined
+  // The reader answers only when the test lets it, and walks nothing for the open: the open must not wait for it.
+  JournalReaders.prototype.indexReplies = function (path) {
     asked.push(path)
-    return new Promise((resolve, reject) => { answer = () => void realScan.call(this, path).then(resolve, reject) })
+    return new Promise((resolve) => { answer = resolve })
   }
+  JournalReaders.prototype.scan = () => Promise.reject(new Error("the open walks no row of a journal whose turn index is whole"))
   try {
-    const view = await Promise.race([live.coldView(upgraded), new Promise<"waited">((resolve) => setTimeout(() => resolve("waited"), 3_000))])
-    assert.ok(view && view !== "waited", "the open waits on no reader's walk")
+    const view = await live.coldView(upgraded)
+    assert.ok(view, "the open waits on no reader's walk")
     assert.equal(view.journal.replyOpened(view.journal.length - 1, 0), 1, "and reads where the reply opened in steps")
     view.journal.close()
     reader.released(upgraded)
@@ -360,11 +374,32 @@ try {
     assert.ok(second)
     second.journal.close()
     reader.released(upgraded)
-    assert.deepEqual(asked, [upgradedPath], "a reader is asked once to build the reply index, while it hasn't answered")
+    assert.deepEqual(asked, [upgradedPath, upgradedPath], "each open asks for the build, which the readers do once")
+    // A build that can't be done (a read-only file, a full disk) isn't asked again at that revision, only once a
+    // commit moves it.
+    answer?.({ built: false, revision: upgradedRevision })
+    await new Promise((resolve) => setImmediate(resolve))
+    const unbuilt = await live.coldView(upgraded)
+    assert.ok(unbuilt)
+    unbuilt.journal.close()
+    reader.released(upgraded)
+    assert.equal(asked.length, 2, "a build that didn't build isn't asked again at its revision")
+    const moved = new DatabaseSync(upgradedPath)
+    moved.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?), (2, ?)").run(upgradedRevision + 1, upgradedRevision + 1)
+    moved.close()
+    const after = await live.coldView(upgraded)
+    assert.ok(after)
+    after.journal.close()
+    reader.released(upgraded)
+    assert.equal(asked.length, 3, "and is asked again once a commit moves the journal")
   } finally {
+    JournalReaders.prototype.indexReplies = realBuild
     JournalReaders.prototype.scan = realScan
   }
-  answer?.()
+  const built = await live.coldView(upgraded)
+  assert.ok(built)
+  built.journal.close()
+  reader.released(upgraded)
   for (const deadline = Date.now() + 10_000; !journalIndexes(upgradedPath).replies; await new Promise((resolve) => setTimeout(resolve, 10)))
     assert.ok(Date.now() < deadline, "the reader built the reply index")
   const indexed = await live.coldView(upgraded)
@@ -377,21 +412,85 @@ try {
     reader.released(upgraded)
   }
 
+  // Such journals opened one after another, as a search reads them: their builds go one at a time, so the readers a
+  // window's read waits on never hold several (behind twelve 60 MB journals' builds asked at once, a window's read
+  // went from 205 to 933 ms). Each is asked of a reader only once the one before it is built.
+  const builds: { path: string; before: boolean[] }[] = []
+  const posted: string[] = []
+  const realPost = StoppableWorker.prototype.postMessage
+  StoppableWorker.prototype.postMessage = function (message: unknown) {
+    const ask = AskSeenSchema.safeParse(message).data
+    if (ask?.replies) builds.push({ path: ask.path, before: posted.map((path) => journalIndexes(path).replies) })
+    if (ask?.replies) posted.push(ask.path)
+    return realPost.call(this, message)
+  }
+  try {
+    const paths = searched.map((id) => join(host, `${id}.sqlite`))
+    for (const id of searched) {
+      const view = await live.coldView(id)
+      assert.ok(view)
+      view.journal.close()
+      reader.released(id)
+    }
+    for (const deadline = Date.now() + 20_000; !paths.every((path) => journalIndexes(path).replies); await new Promise((resolve) => setTimeout(resolve, 10)))
+      assert.ok(Date.now() < deadline, "every searched journal's reply index is built")
+    assert.deepEqual(builds.map((build) => build.path), paths, "a reader is asked to build each, in the order they were opened")
+    assert.ok(builds.every((build) => build.before.every(Boolean)), `each once the one before it was built: ${JSON.stringify(builds)}`)
+  } finally {
+    StoppableWorker.prototype.postMessage = realPost
+  }
+  // The readers themselves: a build waits for the read under way, is asked once however often it's asked meanwhile,
+  // and a read that comes during one goes to another reader.
+  {
+    const readers = new JournalReaders()
+    const seen: { replies: boolean; worker: unknown; asked: number }[] = []
+    StoppableWorker.prototype.postMessage = function (message: unknown) {
+      seen.push({ replies: Boolean(AskSeenSchema.safeParse(message).data?.replies), worker: this, asked: readers["asked"].size })
+      return realPost.call(this, message)
+    }
+    try {
+      const [first, second] = queued.map((id) => join(host, `${id}.sqlite`))
+      const reading = readers.read(join(host, `${long}.sqlite`), false)
+      const build = readers.indexReplies(first!)
+      assert.equal(readers.indexReplies(first!), build, "asked again meanwhile, it's the same build")
+      assert.ok(!seen.some((ask) => ask.replies), "no build is asked of a reader while a read is under way")
+      await reading
+      assert.deepEqual(await build, { built: true, revision: journalIndexes(first!).revision })
+      assert.ok(seen.filter((ask) => ask.replies).every((ask) => ask.asked === 1), "a build goes once nothing else is asked")
+      seen.length = 0
+      const next = readers.indexReplies(second!)
+      const during = readers.read(join(host, `${long}.sqlite`), false)
+      const [building, read] = seen
+      assert.ok(building?.replies && read && !read.replies)
+      if (availableParallelism() > 2) assert.notEqual(read.worker, building.worker, "a read during a build goes to another reader")
+      await Promise.all([next, during])
+    } finally {
+      StoppableWorker.prototype.postMessage = realPost
+      await readers.stop()
+    }
+  }
+
   // A long one's first read goes on a turn at a time: its requests are parsed a slice at a time, its page on a turn of
   // its own. Read whole, a 122 MB Fin's held the loop 73 ms opening and 41 ms paging.
+  // What the loop's own thread spent between two turns, not the time between them: under load, another process's
+  // turn on the core, which no slicing here changes, made the time between them pass 50 ms.
   let longest = 0
-  let last = performance.now()
-  const sampler = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now }, 1)
+  let last = process.threadCpuUsage()
+  const sampler = setInterval(() => {
+    const now = process.threadCpuUsage()
+    longest = Math.max(longest, (now.user - last.user + now.system - last.system) / 1000)
+    last = now
+  }, 1)
   const longRead = await read<LiveSnapshot>(reader, live, long, { kind: "snapshot" })
   clearInterval(sampler)
   assert.equal(longRead.requests.length, snapshotOf(long, blocksOf(3000)).requests.length, "every request")
   assert.ok(longest < 50, `the loop was held ${Math.round(longest)} ms`)
   assert.equal(live.held(long), undefined)
-  console.log(`cold history: a 3,000-turn journal's first read held the loop at most ${Math.round(longest)} ms`)
+  console.log(`cold history: a 3,000-turn journal's first read held the loop at most ${Math.round(longest)} ms of its thread's time`)
   console.log(`cold history: ${pages + 1} pages and a call's whole output read where the journal lies, the same as memory gives, nothing read in; reading it in lets the view go`)
 } finally {
   // The reader owns cold transactions even for conversations that never became resident.
-  for (const id of [quiet, running, shrunk, recorded, raced, long, longReply, upgraded]) reader.released(id)
+  for (const id of [quiet, running, shrunk, recorded, raced, long, longReply, upgraded, ...searched, ...queued]) reader.released(id)
   await reclaims.stop()
   await live.stop()
   rmSync(root, { recursive: true, force: true })

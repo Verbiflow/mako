@@ -199,8 +199,11 @@ export class LiveRecords {
   private readonly summarized = new WeakMap<Resident, { requests: LiveSnapshot["requests"]; control: LiveSnapshot["control"]; facts: SummaryFacts; summary: LiveSummary }>()
   /** Journals being read in a slice at a time (`loadSliced`). */
   private readonly reading = new Map<string, Promise<Resident | undefined>>()
-  /** Journals a reader is building the reply index of (`cold`), each once at a time. */
-  private readonly indexingReplies = new Set<string>()
+  /**
+   * Journals whose reply index a reader didn't build (`indexReplies`), by the revision it read: one that can't be
+   * written (a read-only file, a full disk) is asked again once a commit moves it, not at every cold open.
+   */
+  private readonly unbuilt = new Map<string, number>()
   /** Paging under way, one conversation at a time; see `pageOut`. */
   private paging?: Promise<void>
   /**
@@ -613,6 +616,18 @@ export class LiveRecords {
   }
 
   /**
+   * Has a reader build the reply index of the journal at `path` at `revision` (`JournalReaders.indexReplies`), off the
+   * opening's way, unless one didn't at that revision. Not built, it's asked again at a cold open after the next commit.
+   */
+  private indexReplies(path: string, revision: number): void {
+    if (this.unbuilt.get(path) === revision) return
+    void this.readers.indexReplies(path).then((build) => {
+      if (build.built) this.unbuilt.delete(path)
+      else this.unbuilt.set(path, build.revision)
+    }, () => undefined)
+  }
+
+  /**
    * Conversation `id` read where it lies (`ColdJournal`), for a window's read of one no host holds in memory: none when
    * it's in memory, being read in or let go, or when its last host wrote it running or sending; then the window's read
    * makes it resident as before. One the last host left is shown as reading it in would leave it (`afterRestart`); one
@@ -621,14 +636,6 @@ export class LiveRecords {
    * read (a cold journal's opening is `journalOpened`, which keeps a releasing journal from tidying it); a window's
    * view waits for the release instead.
    */
-  /** Has a reader build the reply index of the journal at `path` (`JournalReaders.scan`), off the opening's way. */
-  private indexReplies(path: string): void {
-    if (this.indexingReplies.has(path)) return
-    this.indexingReplies.add(path)
-    // Not built, it's asked again at the journal's next cold open: nothing waits on it.
-    void this.readers.scan(path).catch(() => undefined).finally(() => this.indexingReplies.delete(path))
-  }
-
   async cold(id: string, { releasing, refused, passive }: ColdOptions = {}): Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined> {
     const listed = this.recovered.get(id)
     const readable = () => !!listed && this.recovered.get(id) === listed && !this.stopping() && !this.residents.has(id) && !this.reading.has(id) && (releasing || !this.releasing.has(id))
@@ -644,7 +651,7 @@ export class LiveRecords {
       const path = join(this.dependencies.root, `${id}.sqlite`)
       const indexes = journalIndexes(path)
       const scanned = indexes.turns ? undefined : await this.readers.scan(path).catch(() => undefined)
-      if (indexes.turns && !indexes.replies) this.indexReplies(path)
+      if (indexes.turns && !indexes.replies) this.indexReplies(path, indexes.revision)
       if (!readable()) return busy()
       journal = await inSlices(ColdJournal.opening(this.dependencies.root, id, scanned, passive), undefined, () => this.stopping())
     } catch (error) {

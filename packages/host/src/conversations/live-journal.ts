@@ -2816,21 +2816,61 @@ function indexesWhole(db: DatabaseSync): JournalIndexes {
   return { turns: hasTable(db, "turn_index") && turnIndexed(db), replies: hasTable(db, "reply_index") && repliesIndexed(db) }
 }
 
+/** Which of a journal's indexes are whole, at the revision of its last commit. */
+export interface JournalIndexState extends JournalIndexes {
+  revision: number
+}
+
 /**
  * Which of the indexes of the journal at `path` are whole. With its turn index whole, its cold open needs no reader's
  * walk; with its reply index not (a journal a build from before it wrote), a reader builds that one after
- * (`buildReplyIndex`), and the open reads where a reply opened back through its rows in steps meanwhile.
+ * (`indexReplies`), and the open reads where a reply opened back through its rows in steps meanwhile.
  */
-export function journalIndexes(path: string): JournalIndexes {
+export function journalIndexes(path: string): JournalIndexState {
   try {
     const db = new DatabaseSync(path, { readOnly: true })
     try {
-      return indexesWhole(db)
+      return { ...indexesWhole(db), revision: journalRevision(db) }
     } finally {
       db.close()
     }
   } catch {
-    return { turns: false, replies: false }
+    return { turns: false, replies: false, revision: 0 }
+  }
+}
+
+/** The revision of the journal's last commit (`progress` row 1). */
+function journalRevision(db: DatabaseSync): number {
+  return ProgressSchema.safeParse(db.prepare("SELECT revision FROM progress WHERE id=1").get()).data?.revision ?? 0
+}
+
+/** What a reader's build of a journal's reply index came to (`indexReplies`), at the revision it read. */
+export interface ReplyIndexBuild {
+  built: boolean
+  revision: number
+}
+
+/**
+ * Builds the reply index of the open journal `db` when its turn index is whole and its reply index isn't (a journal a
+ * build from before it wrote): its lines read in one read transaction (`replyLines`), then written in a short one
+ * (`buildReplyIndex`). Not built when either index stands otherwise, when a commit came between, or when the journal
+ * can't be written (a read-only file, a full disk): then `built` is false at the revision it read.
+ */
+export function indexReplies(db: DatabaseSync): ReplyIndexBuild {
+  db.exec("BEGIN")
+  let read: { revision: number; replies: boolean; lines?: ReplyRow[] }
+  try {
+    const whole = indexesWhole(db)
+    read = { revision: journalRevision(db), replies: whole.replies, ...whole.turns && !whole.replies && { lines: replyLines(db) } }
+  } finally {
+    db.exec("COMMIT")
+  }
+  const { revision, lines } = read
+  if (!lines) return { built: read.replies, revision }
+  try {
+    return { built: buildReplyIndex(db, revision, lines), revision }
+  } catch {
+    return { built: false, revision }
   }
 }
 
@@ -2841,7 +2881,7 @@ export function journalIndexes(path: string): JournalIndexes {
 export function readTurnIndex(db: DatabaseSync): ColdScan | undefined {
   const whole = indexesWhole(db)
   if (!whole.turns) return undefined
-  const revision = ProgressSchema.safeParse(db.prepare("SELECT revision FROM progress WHERE id=1").get()).data?.revision ?? 0
+  const revision = journalRevision(db)
   const last = LastBlockSchema.parse(db.prepare("SELECT max(id) AS last FROM blocks").get()).last
   const appended = db.prepare("SELECT block_id, count(*) AS count FROM block_appends GROUP BY block_id").all().map((value): [number, number] => {
     const row = AppendCountSchema.parse(value)
@@ -2897,6 +2937,8 @@ export function replyLines(db: DatabaseSync): ReplyRow[] {
 export function buildReplyIndex(db: DatabaseSync, revision: number, lines: readonly ReplyRow[]): boolean {
   db.exec("BEGIN IMMEDIATE")
   try {
+    // The revision is the guard: every commit that changes what a block's line says moves it, so lines read before a
+    // commit never stand for the blocks after it, nor take the place of an index another reader made whole since.
     if (ProgressSchema.safeParse(db.prepare("SELECT revision FROM progress WHERE id=1").get()).data?.revision !== revision) {
       db.exec("ROLLBACK")
       return false

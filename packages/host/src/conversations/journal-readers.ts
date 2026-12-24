@@ -3,7 +3,7 @@ import { availableParallelism } from "node:os"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
-import { ColdScanSchema, type ColdScan, type JournalRows } from "./live-journal.js"
+import { ColdScanSchema, type ColdScan, type JournalRows, type ReplyIndexBuild } from "./live-journal.js"
 
 /** At most this many readers at once, fewer on a machine with fewer cores: T3 Code reads on four beside its writer. */
 const READERS = Math.max(1, Math.min(4, availableParallelism() - 1))
@@ -13,7 +13,9 @@ const READER_YOUNG_MB = 32
 /** A read that takes longer than this is given up on, and its journal read on the loop instead. */
 const READ_TIMEOUT_MS = 120_000
 
-const ReplySchema = z.lazy(() => z.object({ id: z.number(), rows: z.unknown().optional(), scan: ColdScanSchema.optional(), error: z.string().optional() }))
+const ReplyIndexBuildSchema = z.lazy(() => z.object({ built: z.boolean(), revision: z.number().int().nonnegative() }))
+const ReplySchema = z.lazy(() => z.object({ id: z.number(), rows: z.unknown().optional(), scan: ColdScanSchema.optional(),
+  replies: ReplyIndexBuildSchema.optional(), error: z.string().optional() }))
 const PartSchema = z.lazy(() => z.object({ id: z.number(), part: z.enum(["base", "blocks"]), entries: z.array(z.unknown()) }))
 
 interface Reader {
@@ -27,6 +29,8 @@ interface Asked {
   resolve: (rows: JournalRows | null) => void
   /** A scan's answer goes here (`scan`); its `resolve` is never called. */
   scanned?: (scan: ColdScan) => void
+  /** A reply index build's answer goes here (`indexReplies`), as a scan's does. */
+  indexed?: (build: ReplyIndexBuild) => void
   reject: (error: Error) => void
   reader: Reader
   timer: ReturnType<typeof setTimeout>
@@ -53,6 +57,13 @@ export class JournalReaders {
   private readonly retiring = new Set<Promise<number>>()
 
   private readonly entry: URL
+  /**
+   * Reply index builds asked for (`indexReplies`), by journal, waiting their turn or under way; one is under way at a
+   * time, on `builder`, and only while no read or scan is.
+   */
+  private readonly builds = new Map<string, Promise<ReplyIndexBuild>>()
+  private readonly waiting: { path: string; resolve: (build: ReplyIndexBuild) => void; reject: (error: Error) => void }[] = []
+  private builder?: Reader
 
   constructor(entry = new URL("./journal-reader-worker.js", import.meta.url)) {
     this.entry = entry
@@ -62,15 +73,8 @@ export class JournalReaders {
   read(path: string, withLog: boolean): Promise<JournalRows | null> {
     if (this.stopped) return Promise.reject(new Error("The journal readers are stopped."))
     const reader = this.reader()
-    const id = (this.next += 1)
-    // An idle reader leaves the process free to end; one with a read under way holds it until the answer comes.
-    if ((reader.busy += 1) === 1) reader.worker.ref()
-    if (reader.idle) clearTimeout(reader.idle)
-    reader.idle = undefined
     return new Promise<JournalRows | null>((resolve, reject) => {
-      const timer = setTimeout(() => this.settle(id, { error: "it took too long" }), READ_TIMEOUT_MS)
-      timer.unref?.()
-      this.asked.set(id, { resolve, reject, reader, timer, base: [], blocks: [] })
+      const id = this.ask(reader, { resolve, reject })
       reader.worker.postMessage({ id, path, withLog })
     })
   }
@@ -79,23 +83,59 @@ export class JournalReaders {
   scan(path: string): Promise<ColdScan> {
     if (this.stopped) return Promise.reject(new Error("The journal readers are stopped."))
     const reader = this.reader()
+    return new Promise<ColdScan>((scanned, reject) => {
+      const id = this.ask(reader, { resolve: () => reject(new Error("The reader answered a scan with rows.")), scanned, reject })
+      reader.worker.postMessage({ id, path, withLog: false, scan: true })
+    })
+  }
+
+  /** Something asked of `reader`, with the time it may take; its id, for the message that asks it. */
+  private ask(reader: Reader, answer: Pick<Asked, "resolve" | "reject" | "scanned" | "indexed">): number {
     const id = (this.next += 1)
     // An idle reader leaves the process free to end; one with a read under way holds it until the answer comes.
     if ((reader.busy += 1) === 1) reader.worker.ref()
     if (reader.idle) clearTimeout(reader.idle)
     reader.idle = undefined
-    return new Promise<ColdScan>((scanned, reject) => {
-      const timer = setTimeout(() => this.settle(id, { error: "it took too long" }), READ_TIMEOUT_MS)
-      timer.unref?.()
-      this.asked.set(id, { resolve: () => reject(new Error("The reader answered a scan with rows.")), scanned, reject, reader, timer, base: [], blocks: [] })
-      reader.worker.postMessage({ id, path, withLog: false, scan: true })
-    })
+    const timer = setTimeout(() => this.settle(id, { error: "it took too long" }), READ_TIMEOUT_MS)
+    timer.unref?.()
+    this.asked.set(id, { ...answer, reader, timer, base: [], blocks: [] })
+    return id
+  }
+
+  /**
+   * Has a reader build the reply index of the journal at `path` (`indexReplies` in the journal), once however often it's
+   * asked meanwhile. Builds go one at a time across the host, each once no read or scan is under way, and a read
+   * that comes during one goes to another reader where there is one: what a window waits on never waits behind them
+   * (a window's read went from 205 to 933 ms behind twelve 60 MB journals' builds asked at once). Only what came of the
+   * build comes back.
+   */
+  indexReplies(path: string): Promise<ReplyIndexBuild> {
+    if (this.stopped) return Promise.reject(new Error("The journal readers are stopped."))
+    const known = this.builds.get(path)
+    if (known) return known
+    const build = new Promise<ReplyIndexBuild>((resolve, reject) => this.waiting.push({ path, resolve, reject }))
+      .finally(() => this.builds.delete(path))
+    this.builds.set(path, build)
+    this.nextBuild()
+    return build
+  }
+
+  /** The next reply index build, when nothing is asked of a reader: no read, no scan, no other build. */
+  private nextBuild(): void {
+    if (this.stopped || this.asked.size) return
+    const build = this.waiting.shift()
+    if (!build) return
+    const reader = this.reader()
+    this.builder = reader
+    const id = this.ask(reader, { resolve: () => build.reject(new Error("The reader answered a build with rows.")), indexed: build.resolve, reject: build.reject })
+    reader.worker.postMessage({ id, path: build.path, withLog: false, replies: true })
   }
 
   /** Ends every reader; reads under way fail, and their journals are read on the loop. */
   stop(): Promise<void> {
     if (this.closing) return this.closing
     this.stopped = true
+    for (const build of this.waiting.splice(0)) build.reject(new Error("The journal readers are stopped."))
     // Snapshots: settling and retiring take each out of its collection as they go.
     for (const id of Array.from(this.asked.keys())) this.settle(id, { error: "the host is stopping" })
     for (const reader of Array.from(this.readers)) this.retire(reader)
@@ -118,8 +158,10 @@ export class JournalReaders {
   }
 
   private reader(): Reader {
-    const free = this.readers.reduce<Reader | undefined>((least, reader) => (!least || reader.busy < least.busy ? reader : least), undefined)
+    // One building a reply index takes a read only when every reader is that one.
+    const free = this.readers.reduce<Reader | undefined>((least, reader) => reader === this.builder ? least : !least || reader.busy < least.busy ? reader : least, undefined)
     if (free && (free.busy === 0 || this.readers.length >= READERS)) return free
+    if (this.readers.length >= READERS && this.builder) return this.builder
     const reader = this.spawn()
     if (this.readers.length === 1) this.filling = true
     return reader
@@ -151,6 +193,7 @@ export class JournalReaders {
       const reply = ReplySchema.safeParse(message)
       if (!reply.success) return
       if (reply.data.scan) return void this.settle(reply.data.id, { scan: reply.data.scan })
+      if (reply.data.replies) return void this.settle(reply.data.id, { replies: reply.data.replies })
       // SAFETY: the reader posts what `journalRowSteps` returned, parsed by the same schemas the journal reads with.
       this.settle(reply.data.id, reply.data.error === undefined ? { rows: reply.data.rows as JournalRows | null } : { error: reply.data.error })
     })
@@ -182,7 +225,7 @@ export class JournalReaders {
     reader.idle.unref?.()
   }
 
-  private settle(id: number, outcome: { rows: JournalRows | null } | { scan: ColdScan } | { error: string }): void {
+  private settle(id: number, outcome: { rows: JournalRows | null } | { scan: ColdScan } | { replies: ReplyIndexBuild } | { error: string }): void {
     const asked = this.asked.get(id)
     if (!asked) return
     this.asked.delete(id)
@@ -191,9 +234,12 @@ export class JournalReaders {
     reader.busy = Math.max(0, reader.busy - 1)
     if (!reader.busy) reader.worker.unref()
     if (!reader.busy) this.idleOut(reader)
+    if (asked.indexed) this.builder = undefined
     this.fill()
+    this.nextBuild()
     if ("error" in outcome) return asked.reject(new Error(`A journal reader couldn't read it: ${outcome.error}`))
     if ("scan" in outcome) return asked.scanned ? asked.scanned(outcome.scan) : asked.reject(new Error("The reader answered a read with a scan."))
+    if ("replies" in outcome) return asked.indexed ? asked.indexed(outcome.replies) : asked.reject(new Error("The reader answered a read with a build."))
     const { rows } = outcome
     if (rows) {
       // SAFETY: each part is a slice of the `Entry[]` the reader parsed, in order.

@@ -4,7 +4,7 @@ import { z } from "zod"
 import { atOnce } from "@mako/sessions/slices"
 import { errorMessage } from "../base/error-message.js"
 import { exitWhenStopped } from "../base/worker-stop.js"
-import { buildReplyIndex, buildTurnIndex, coldScan, journalRowSteps, readTurnIndex, replyLines, type ColdScan } from "./live-journal.js"
+import { buildTurnIndex, coldScan, indexReplies, journalRowSteps, readTurnIndex } from "./live-journal.js"
 
 /**
  * A reader of journals (`JournalReaders`): each asked file is opened to query only, its rows read and parsed in one read
@@ -12,7 +12,8 @@ import { buildReplyIndex, buildTurnIndex, coldScan, journalRowSteps, readTurnInd
  */
 /** About a megabyte of a long session's entries: a part the host takes in within a few milliseconds. */
 const ENTRIES_PER_PART = 150
-const AskSchema = z.lazy(() => z.object({ id: z.number(), path: z.string(), withLog: z.boolean(), scan: z.literal(true).optional() }))
+const AskSchema = z.lazy(() => z.object({ id: z.number(), path: z.string(), withLog: z.boolean(), scan: z.literal(true).optional(),
+  replies: z.literal(true).optional() }))
 
 exitWhenStopped()
 parentPort?.on("message", (message) => {
@@ -24,32 +25,31 @@ parentPort?.on("message", (message) => {
     // writing anything of its own.
     db = new DatabaseSync(ask.path)
     db.exec("PRAGMA busy_timeout=5000; PRAGMA query_only=ON")
+    // A journal a build from before the reply index wrote has that index built (`indexReplies`), and only what came of
+    // it goes back: the host waits on nothing of it.
+    if (ask.replies) {
+      db.exec("PRAGMA query_only=OFF")
+      const build = indexReplies(db)
+      db.close()
+      db = undefined
+      parentPort?.postMessage({ id: ask.id, replies: build })
+      return
+    }
     db.exec("BEGIN")
     // A cold journal's opening asks only what it reads of every block (`ColdScan`): none of its content comes back.
     if (ask.scan) {
-      // From the journal's turn index where that holds every block; walked otherwise, and both indexes built from the
-      // walk, so the journal's next cold open reads them. One whose turn index is whole and whose reply index isn't (a
-      // build from before it wrote the journal) has only what the reply index keeps walked, and that index built.
-      const reading = db
-      const indexed = readTurnIndex(reading)
-      let scan: ColdScan
-      let build: (() => boolean) | undefined
-      if (!indexed) {
-        const walked = coldScan(reading)
-        scan = walked
-        build = () => buildTurnIndex(reading, walked)
-      } else if (!indexed.replies) {
-        const lines = replyLines(reading)
-        scan = { ...indexed, replies: lines }
-        build = () => buildReplyIndex(reading, indexed.revision, lines)
-      } else scan = indexed
+      // From the journal's turn index where that holds every block (with the reply index's lines where that one does
+      // too); walked otherwise, and both indexes built from the walk, so the journal's next cold open reads them.
+      const indexed = readTurnIndex(db)
+      const walked = indexed ? undefined : coldScan(db)
       db.exec("COMMIT")
-      if (build) {
+      if (walked) {
         try {
           db.exec("PRAGMA query_only=OFF")
-          build()
+          buildTurnIndex(db, walked)
         } catch { /* walked again at its next cold open */ }
       }
+      const scan = indexed ?? walked
       // Closed before the answer goes: the opening that waits on it reads the file at once, and a connection still
       // closing here (the last one checkpoints and removes the log) would have it find the file locked.
       db.close()
