@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import type { ThreadPage } from "@mako/sessions"
 import { z } from "zod"
-import { EntrySchema, type Entry, type RecordRef } from "@mako/sessions/entries"
+import { EntrySchema, isReplyEntry, type Entry, type RecordRef } from "@mako/sessions/entries"
 import { mergedBase } from "@mako/host/conversations/stream-merging"
 import { HistoryVersions, historyCapture } from "@mako/host/contracts/history-pages"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
@@ -140,6 +140,47 @@ const drawnFrom = (projection: typeof live, id: string) => projection.messages.s
 assert.deepEqual(drawnFrom(later, "native-assistant-@s2"), drawnFrom(whole, "native-assistant-@s2"), "a desk holding a later page names what it holds alike")
 const steer = whole.messages.find((message) => message.requestId === "s2")
 assert.equal(steer?.steeringFor, steeredLive.messages.find((message) => message.requestId === "s2")?.steeringFor, "the steer names its prompt as live")
+
+// A reply opened live by empty thinking the record keeps none of: the record's call opens its reply, which is named by
+// the live reply the call stood in (`Entry.reply`), while the call keeps its own place.
+const silent: Entry[] = [
+  { type: "user", requestId: "e1", text: "Go", stream: frames(0, 10) },
+  { type: "thinking", id: "th_e", text: "", stream: frames(10, 20) },
+  { type: "tool", id: "call_e", name: "exec_command", status: "completed", input: "ls", output: "ok", stream: frames(20, 30) },
+  { type: "text", id: "msg_e", text: "Listed.", stream: frames(30, 40) },
+]
+const silentRecord: Entry[] = [
+  { type: "user", id: "@e0", text: "Go", record: { ranges: [[0, 10]] } },
+  { type: "tool", id: "call_e", name: "exec_command", status: "completed", input: "ls", output: "ok", model: "gpt-test", record: { ranges: [[10, 30]] } },
+  { type: "text", id: "@e1", text: "Listed.", usage, record: { ranges: [[30, 40]] } },
+]
+const silentMerge = mergedBase({ ...page, entries: silentRecord, total: silentRecord.length }, silent, silent.length, 0)
+assert.deepEqual(silentMerge.base.entries.map((entry) => [entry.block, isReplyEntry(entry) ? entry.reply : undefined]), [[0, undefined], [2, 1], [3, undefined]])
+assert.deepEqual(names(projectLive({ blocks: silent, base: silentMerge.base, baseCoveredBlocks: silent.length, session }).messages),
+  [["acp-request-e1"], ["acp-assistant-1", "2:call_e", "2:call_e"]], "the reply and its call keep their live names")
+
+// A steer the record holds before a call the stream showed ahead of it: the call goes into the reply after the steer,
+// as the record says, and each reply keeps its live name. What moved is what the record says otherwise, which no
+// name can undo: the call is drawn in the later reply on every desk once the record covers the turn.
+const moved: Entry[] = [
+  { type: "user", requestId: "m1", text: "Plan it", stream: frames(0, 10) },
+  { type: "text", id: "msg_m1", text: "Looking.", stream: frames(10, 20) },
+  { type: "tool", id: "call_m", name: "exec_command", status: "completed", input: "ls", output: "ok", stream: frames(20, 30) },
+  { type: "user", requestId: "m2", text: "Also the tests", steeringFor: "m1", stream: frames(30, 40) },
+  { type: "text", id: "msg_m2", text: "Doing the tests.", stream: frames(40, 50) },
+]
+const movedRecord: Entry[] = [
+  { type: "user", id: "@m0", text: "Plan it", record: { ranges: [[0, 10]] } },
+  { type: "text", id: "@m1", text: "Looking.", model: "gpt-test", record: { ranges: [[10, 20]] } },
+  { type: "user", id: "@m2", text: "Also the tests", steeringFor: "@m0", record: { ranges: [[30, 40]] } },
+  { type: "tool", id: "call_m", name: "exec_command", status: "completed", input: "ls", output: "ok", record: { ranges: [[20, 30]] } },
+  { type: "text", id: "@m3", text: "Doing the tests.", record: { ranges: [[40, 50]] } },
+]
+const movedMerge = mergedBase({ ...page, entries: movedRecord, total: movedRecord.length }, moved, moved.length, 0)
+const movedLive = projectLive({ blocks: moved, base: null, session })
+const movedWhole = projectLive({ blocks: moved, base: movedMerge.base, baseCoveredBlocks: moved.length, session })
+assert.deepEqual(messageIds(movedWhole), messageIds(movedLive), "each reply keeps its live name")
+assert.deepEqual(names(movedWhole.messages).at(-1), ["acp-assistant-4", "2:call_m", "2:call_m"], "the call keeps its own, in the reply the record puts it in")
 
 // The stamp crosses builds either way, as the journal, the daemon's copies and the wire carry entries: a build from
 // before reads a stamped entry and drops the field it doesn't know, and this one reads an entry with none.

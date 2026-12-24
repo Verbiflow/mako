@@ -1,4 +1,4 @@
-import type { Entry } from "@mako/sessions/entries"
+import { isReplyEntry, type Entry } from "@mako/sessions/entries"
 import { streamDifferences } from "@mako/sessions/harnesses"
 import type { ThreadPage } from "@mako/sessions"
 import type { LiveRequest } from "../contracts/live-conversations.js"
@@ -90,21 +90,20 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
   // record's copy of an item as it named the live item, whatever it holds of the blocks. One stamped so already, by
   // the merge before, is kept as it is; what the merge places nowhere, and what is before the live part, has no stamp.
   const merge = yield* mergeStreamSteps(entries.slice(from), blocks.slice(0, covered), streamDifferences(base.ref.harness), cutOff,
-    (entry, index, { row, place }) => {
+    (entry, index, { row, place, reply }) => {
       const block = row === undefined ? undefined : blocks[row]!
       if (entry.type === "tool" && block?.type === "tool" && block.attachments?.length) {
         rows.set(base.start + from + index, row!)
         if (rows.size > IMAGE_ROWS) rows.delete(rows.keys().next().value!)
       }
-      if (place === undefined) return unplaced(entry)
+      if (place === undefined && reply === undefined) return unplaced(entry)
       // A call is named by its live id too, where the record's differs.
       const liveId = entry.type === "tool" && block?.type === "tool" && row === place && block.id !== entry.id ? block.id : undefined
-      if (entry.block === place && (entry.type !== "tool" || entry.liveId === liveId)) return entry
-      const next = { ...entry, block: place }
-      if (next.type === "tool") {
-        if (liveId === undefined) delete next.liveId
-        else next.liveId = liveId
-      }
+      if (entry.block === place && replyOf(entry) === reply && (entry.type !== "tool" || entry.liveId === liveId)) return entry
+      const next = { ...unplaced(entry) }
+      if (place !== undefined) next.block = place
+      if (reply !== undefined && isReplyEntry(next)) next.reply = reply
+      if (next.type === "tool" && liveId !== undefined) next.liveId = liveId
       return next
     })
   const earlier = from ? yield* unplacedSteps(entries, from) : entries
@@ -143,11 +142,17 @@ export function* firstLiveStartSteps(base: ThreadPage | null, record: ThreadPage
 /** How many entries a pass over a base goes through between two stops. */
 const ENTRIES_PER_STEP = 256
 
-/** `entry` without a place an earlier merge stamped it with (`Entry.block`, and a call's `liveId`). */
+/** The live place that names the reply `entry` opens, where an earlier merge stamped one (`Entry.reply`). */
+function replyOf(entry: Entry): number | undefined {
+  return isReplyEntry(entry) ? entry.reply : undefined
+}
+
+/** `entry` without a place an earlier merge stamped it with (`Entry.block`, a reply's `reply`, and a call's `liveId`). */
 function unplaced(entry: Entry): Entry {
-  if (entry.block === undefined && !(entry.type === "tool" && entry.liveId !== undefined)) return entry
+  if (entry.block === undefined && replyOf(entry) === undefined && !(entry.type === "tool" && entry.liveId !== undefined)) return entry
   const rest = { ...entry }
   delete rest.block
+  if (isReplyEntry(rest)) delete rest.reply
   if (rest.type === "tool") delete rest.liveId
   return rest
 }

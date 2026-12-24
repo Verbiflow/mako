@@ -140,7 +140,15 @@ const block = z.number().int().nonnegative().optional()
  * last. These and `record` follow an entry's own fields, so an entry
  * written before them serializes as it did.
  */
-const message = { model: z.string().optional(), usage: TurnUsageSchema.optional() }
+const message = {
+  model: z.string().optional(), usage: TurnUsageSchema.optional(),
+  /**
+   * On a record's entry that opens a reply, the place among the live blocks of the block that opened the reply it
+   * stands for, where that isn't its own (`block`): a desk names the reply by it as it named that reply live
+   * (`MergedEntry.reply`). Unset on any other entry.
+   */
+  reply: z.number().int().nonnegative().optional(),
+}
 /**
  * What a harness says one of its replies is: `commentary`, a note on its progress while it works; `final_answer`, its
  * answer to the turn. Codex tags each message (its `MessagePhase`); other harnesses leave it unset, which says nothing.

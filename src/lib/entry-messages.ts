@@ -221,6 +221,16 @@ class EntryDrawing {
     return entry.id ? `native-${saved}-${entry.id}` : `foreign-entry-${at}`
   }
 
+  /**
+   * A reply's name, by the entry that opens it: by the live reply a record's entry stands for, where the merge said
+   * which (`Entry.reply`), else as any entry is named.
+   */
+  private replyName(opener: Pick<ReplyOpener, "id" | "block" | "reply">, at: number): string {
+    const covered = this.source.kind === "saved" ? this.source.covered : undefined
+    const reply = covered !== undefined && opener.reply !== undefined && opener.reply < covered ? opener.reply : undefined
+    return reply !== undefined ? `acp-assistant-${reply}` : this.named("assistant", opener, at)
+  }
+
   private anchor(entry: Entry, at: number): MessageAnchor | undefined {
     if (this.live) return undefined
     const anchor: MessageAnchor = { index: at }
@@ -242,7 +252,7 @@ class EntryDrawing {
     this.close()
     // The first message drawn here, when these entries begin inside a reply, is that reply: named by its opener.
     const opener = this.messages.length === 0 ? this.opener : undefined
-    const message: ChatMessage = { id: opener ? this.named("assistant", opener, opener.at) : this.named("assistant", entry, at), role: "assistant", blocks: [] }
+    const message: ChatMessage = { id: opener ? this.replyName(opener, opener.at) : this.replyName(entry, at), role: "assistant", blocks: [] }
     if (this.turnProvider) message.provider = this.turnProvider
     if (entry.type !== "plan" && entry.model) message.model = entry.model
     if (entry.at !== undefined) message.timestamp = entry.at

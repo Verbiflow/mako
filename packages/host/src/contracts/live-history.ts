@@ -125,6 +125,7 @@ export interface ReplyOpener {
   at: number
   id?: string
   block?: number
+  reply?: number
 }
 
 /** Earlier pages carry content only, never a second copy of old controls. */

@@ -2,7 +2,7 @@ import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import type { EntryOriginal } from "@mako/sessions/record-original"
-import { replyOpened, replyRole } from "@mako/sessions/entries"
+import { isReplyEntry, replyOpened, replyRole } from "@mako/sessions/entries"
 import { changedEntryStart, isTurnStart } from "@mako/sessions/live-content"
 import { mediaFacts } from "@mako/sessions/turn-media"
 import type { JsonObject, JsonValue } from "./json.js"
@@ -10,7 +10,7 @@ import type { ContextManifest } from "./conversation-control.js"
 import { CHILDREN_BINDING, type ChildStateReading } from "./native-agents.js"
 import type { LiveSnapshot } from "./live-conversations.js"
 import type { PromptIndex, PromptWords } from "./prompt-index.js"
-import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type FinPath, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot, type LiveHistoryWindow, begunAt } from "./live-history.js"
+import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type FinPath, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot, type LiveHistoryWindow, type ReplyOpener, begunAt } from "./live-history.js"
 
 /**
  * How a view of a conversation's history goes to a window, whichever reader holds the view: a host's of its own
@@ -206,8 +206,14 @@ function repliesOpened(source: LiveSnapshot, live: HistoryBlocks, blockStart: nu
   const opener = at === undefined ? undefined : entries[at - origin]
   return {
     ...block !== undefined && { replyOpened: block },
-    ...opener && { baseReplyOpened: { at: at!, ...opener.id !== undefined && { id: opener.id }, ...opener.block !== undefined && { block: opener.block } } },
+    ...opener && { baseReplyOpened: replyOpener(opener, at!) },
   }
+}
+
+/** What names the reply `entry`, at `at`, opens on a desk: its id and the live places it stands for. */
+function replyOpener(entry: Entry, at: number): ReplyOpener {
+  const reply = isReplyEntry(entry) ? entry.reply : undefined
+  return { at, ...entry.id !== undefined && { id: entry.id }, ...entry.block !== undefined && { block: entry.block }, ...reply !== undefined && { reply } }
 }
 
 /** Where the reply the first entry from `start` that draws in opened (`opened`), when before `start`. */

@@ -1,4 +1,4 @@
-import { continuesReply, endsReply, joined, type Entry, type EntryOf, type MakoCommand, type RecordRef } from "./entries.js"
+import { continuesReply, endsReply, joined, replyRole, type Entry, type EntryOf, type MakoCommand, type RecordRef } from "./entries.js"
 
 /**
  * One history of a conversation's turns from its two truths: the entries
@@ -188,6 +188,12 @@ const ITEMS_PER_STEP = 256
 export interface MergedEntry {
   row?: number
   place?: number
+  /**
+   * The live place that names the reply this entry opens, where it isn't the entry's own (`Entry.reply`): the first
+   * live reply its entries stand for that no other of the record's replies takes, as when empty thinking opened that
+   * reply live and the record keeps none, or a steer moved a call into the reply after it.
+   */
+  reply?: number
 }
 
 /** `mergeStream` as `Steps`: the same merge, stopping every `ITEMS_PER_STEP` items. */
@@ -295,17 +301,18 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     }
   /** An item that moved across a steered prompt, where a declared steer's order explains it. */
   const acrossSteer = (at: number, streamed: number) => steerOrder && steers.some(([inRecord, inStream]) => (inRecord > at) !== (inStream > streamed))
-  // Each entry goes to the caller with what it stands for (`MergedEntry`). A run of what only the record holds waits
-  // for what follows it: when that is the words of a reply the stream opened, the run's first entry takes their place,
-  // as it opens that reply on the desk.
+  // What each entry stands for (`MergedEntry`), which goes to the caller with it once the record's replies are named.
+  // A run of what only the record holds waits for what follows it: when that is the words of a reply the stream
+  // opened, the run's first entry takes their place, as it opens that reply on the desk.
+  const ats: MergedEntry[] = []
   let loose: number | undefined
   const merged = (entry: Entry, at: MergedEntry) => {
-    entries.push(onMerged ? onMerged(entry, entries.length, at) : entry)
+    entries.push(entry)
+    ats.push(at)
   }
   const settle = (place?: number) => {
     if (loose === undefined) return
-    if (onMerged) for (let index = loose; index < entries.length; index++)
-      entries[index] = onMerged(entries[index]!, index, index === loose && place !== undefined ? { place } : {})
+    if (place !== undefined) ats[loose] = { place }
     loose = undefined
   }
   const appendPair = (a: Unit, b: Unit) => {
@@ -323,7 +330,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     if (!pair) {
       note("record-only", a, undefined)
       loose ??= entries.length
-      entries.push(...record.slice(a.from, a.to))
+      for (let index = a.from; index < a.to; index++) merged(record[index]!, {})
       return
     }
     const b = right[pair.stream]!
@@ -378,7 +385,78 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     start = end
   }
   settle()
+  if (onMerged) {
+    yield* nameReplies(entries, ats, stream)
+    for (let index = 0; index < entries.length; index++) {
+      if (index % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
+      entries[index] = onMerged(entries[index]!, index, ats[index]!)
+    }
+  }
   return { entries, supplied, mismatches }
+}
+
+/**
+ * Names each reply of the merged `entries`, as a desk draws them, by a live reply its entries stand for (`ats`'
+ * places, `MergedEntry.reply`): the first of those no earlier reply took, nor another reply opens with its own place.
+ * A reply whose opener holds that place already is named by it as it is; one that stands for none, by its opener.
+ */
+function* nameReplies(entries: readonly Entry[], ats: MergedEntry[], stream: readonly Entry[]): Steps<void> {
+  const opened = yield* replyOpeners(stream)
+  const replies: { first: number; live: number[] }[] = []
+  let reply: { first: number; live: number[] } | undefined
+  let ended = false
+  for (let index = 0; index < entries.length; index++) {
+    if (index % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
+    const entry = entries[index]!
+    const role = replyRole(entry)
+    if (role === "passes") continue
+    if (role === "closes") {
+      reply = undefined
+      continue
+    }
+    if (!reply || !continuesReply(entry, ended)) {
+      reply = { first: index, live: [] }
+      replies.push(reply)
+      ended = false
+    }
+    const place = ats[index]!.place
+    const live = place === undefined ? undefined : opened[place]
+    if (live !== undefined) reply.live.push(live)
+    if (endsReply(entry)) ended = true
+  }
+  const own = new Set(replies.flatMap(({ first }) => ats[first]!.place ?? []))
+  const taken = new Set<number>()
+  for (const { first, live } of replies) {
+    const place = ats[first]!.place
+    const name = live.find((at) => !taken.has(at) && (at === place || !own.has(at))) ?? place
+    if (name === undefined) continue
+    taken.add(name)
+    if (name !== place) ats[first] = { ...ats[first], reply: name }
+  }
+}
+
+/** Where the reply each of `entries` draws in opened, as a desk draws them; undefined for one drawing in none. */
+function* replyOpeners(entries: readonly Entry[]): Steps<(number | undefined)[]> {
+  const opened: (number | undefined)[] = []
+  let reply: number | undefined
+  let ended = false
+  for (let index = 0; index < entries.length; index++) {
+    if (index % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
+    const entry = entries[index]!
+    const role = replyRole(entry)
+    if (role === "closes") reply = undefined
+    if (role !== "draws") {
+      opened.push(undefined)
+      continue
+    }
+    if (reply === undefined || !continuesReply(entry, ended)) {
+      reply = index
+      ended = false
+    }
+    opened.push(reply)
+    if (endsReply(entry)) ended = true
+  }
+  return opened
 }
 
 /**
