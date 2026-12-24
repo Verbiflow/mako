@@ -127,6 +127,11 @@ test("a Fin placed here for an Apex on another device is never the pass's to own
   const since = placed("since")
   // A Fin that followed its Apex away from here is no placement: its Apex's move says nothing of who started it.
   const followed = placed("followed", { account: "account", device: randomUUID(), name: "MacBook" })
+  // As the build before this one read a store it first opened after these placements (`placements-marked-since`): it
+  // took their shape as proof then.
+  const upgraded = new DatabaseSync(store.path)
+  upgraded.prepare("INSERT OR REPLACE INTO store_meta (key, value) VALUES ('placements-marked-since', ?)").run(String(clock + 60 * 60_000))
+  upgraded.close()
   // Only a placement's mark says it was placed, and whose (`startFin`): an edge of its shape, which an older build wrote
   // for an Apex of any account or none, or any caller of `mako:live-start` can write, stays nobody's.
   const plan = store.ownLaunches(proof(enrolledAt))!
