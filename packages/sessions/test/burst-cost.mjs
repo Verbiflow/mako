@@ -60,9 +60,7 @@ class HeldRemote extends MemoryRemote {
   }
   async pushWith(bundle, pack) {
     await this.#hold("posts", encodeRecordPush(bundle, pack).length)
-    // MemoryRemote's own pushWith takes the bundle through `push`, which isn't a request of its own.
-    for (const chunk of pack) await super.putChunks([chunk])
-    return super.push(bundle)
+    return super.pushWith(bundle, pack)
   }
   /** Resolves once a request arrives. */
   called() {
