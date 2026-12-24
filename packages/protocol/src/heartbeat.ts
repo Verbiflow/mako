@@ -7,42 +7,76 @@ export const PING = '{"type":"ping"}'
 export const PONG = '{"type":"pong"}'
 
 /**
- * How far a connection is from what answers it: the shortest round trip it has shown, its opening's and then each
- * ping's answer. A probe asking whether a connection is alive waits its own slack past this. The shortest measures the
- * path's length, not how busy the path or this host was at one moment, which the slack covers. Fixed deadlines sized
- * for a gateway tens of milliseconds away took a healthy connection on a path seconds long (a satellite, a phone on a
- * weak signal, a congested link) for a dead one, and every replacement cut off what was under way on it: a read that
- * needs a round trip or two never finished, and a watcher never opened a conversation.
+ * The most a connection's round trip is taken to be. A probe exists to find a dead connection in seconds, rather than
+ * at the minute a silent one is given, so it never waits more than this past its slack, whatever one sample said: a
+ * dial or a ping that spanned a sleep or a stalled process measures the pause, not the path. It is past the slowest
+ * path anything here must work over, a round trip of several seconds.
+ */
+const ROUND_TRIP_MOST_MS = 10_000
+
+/**
+ * How far a connection is from what answers it, and how much that varies: until its first pong, the time it took to
+ * open (a dial takes a round trip or more, so it bounds one); from then on, a smoothed round trip and its variation
+ * over each ping's answer, the way TCP times its retransmissions (RFC 6298). A probe asking whether a connection is
+ * alive waits its own slack past this. It follows the path as it gets slower or faster: a phone moving to a weak
+ * signal keeps its connection and its later pongs come later. Fixed deadlines sized for a gateway tens of milliseconds
+ * away took a healthy connection on a path seconds long for a dead one, and every replacement cut off what was under
+ * way on it: a read that needs a round trip or two never finished, and a watcher never opened a conversation. Times
+ * are read from a monotonic clock, so a wall clock set back never measures a round trip below nothing.
  */
 export class AnswerTime {
-  #ms: number | undefined
+  readonly #now: () => number
+  #dialed: number | undefined
+  #opening: number | undefined
+  #smoothed: number | undefined
+  #variation = 0
   /** When each ping still out was sent, oldest first: a connection answers its pings in order. */
   readonly #pinged: number[] = []
 
-  /** The connection opened `ms` after it was asked to: its first round trip, the most it can be until a ping's answer. */
-  opened(ms: number): void {
-    this.#least(ms)
+  constructor(now: () => number = () => performance.now()) {
+    this.#now = now
+  }
+
+  /** The connection is being opened now. */
+  dialed(): void {
+    this.#dialed = this.#now()
+  }
+
+  /** The connection opened: how long that took bounds its round trip until a ping's answer measures it. */
+  opened(): void {
+    if (this.#dialed === undefined) return
+    this.#opening = sample(this.#now() - this.#dialed)
+    this.#dialed = undefined
   }
 
   /** A ping goes out now. */
-  pinged(at = Date.now()): void {
-    this.#pinged.push(at)
+  pinged(): void {
+    this.#pinged.push(this.#now())
   }
 
   /** A pong arrived: it answers the oldest ping still out, and measures the round trip since that was sent. */
-  answered(at = Date.now()): void {
+  answered(): void {
     const sent = this.#pinged.shift()
-    if (sent !== undefined) this.#least(at - sent)
+    if (sent === undefined) return
+    const ms = sample(this.#now() - sent)
+    if (this.#smoothed === undefined) {
+      this.#smoothed = ms
+      this.#variation = ms / 2
+      return
+    }
+    this.#variation = 0.75 * this.#variation + 0.25 * Math.abs(this.#smoothed - ms)
+    this.#smoothed = 0.875 * this.#smoothed + 0.125 * ms
   }
 
-  /** How long a ping sent now has to be answered: `slackMs` past this connection's shortest round trip. */
+  /** How long a ping sent now has to be answered: `slackMs` past this connection's round trip and its variation. */
   within(slackMs: number): number {
-    return slackMs + (this.#ms ?? 0)
+    const roundTrip = this.#smoothed === undefined ? (this.#opening ?? 0) : this.#smoothed + 4 * this.#variation
+    return slackMs + Math.min(roundTrip, ROUND_TRIP_MOST_MS)
   }
+}
 
-  #least(ms: number): void {
-    this.#ms = this.#ms === undefined ? ms : Math.min(this.#ms, ms)
-  }
+function sample(ms: number): number {
+  return Math.min(ms, ROUND_TRIP_MOST_MS)
 }
 
 /** What a heartbeat needs of a socket: to send on it, and to hear what comes back. */

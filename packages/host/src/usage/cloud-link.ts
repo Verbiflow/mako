@@ -10,8 +10,8 @@ import { answerTime, CLOSE_CODES, sendPing, subprotocols, type AnswerTime } from
  *   connection that answered and stayed up a while starts the backoff over.
  * - An expired token is fetched fresh and the link reconnects at once; a removed device stops it.
  * - Idle links retain their silence bound. An account with ownership work waiting is probed at once, with a short deadline.
- * - Every probe's deadline is its slack past the shortest round trip its connection has shown (`AnswerTime`), so a healthy
- *   connection seconds from the cloud answers in time and is kept, as one tens of milliseconds away always was.
+ * - Every probe's deadline is its slack past its connection's round trip as its pings have shown it (`AnswerTime`), so a
+ *   healthy connection seconds from the cloud answers in time and is kept, as one tens of milliseconds away always was.
  * - Going away on purpose (`quiet`, as the Mac goes to sleep or shuts down), it closes at once and waits for `wake`.
  * - It reports "offline" only once it has been down for `offlineAfterMs`. A reconnect that's over in seconds, after
  *   a deploy or a network change, is never shown.
@@ -376,10 +376,10 @@ export class CloudLink {
     const url = new URL(this.#options.url)
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
     const socket = new WebSocket(url, subprotocols(token))
-    const dialed = Date.now()
-    const open: Open = { socket, token, opened: false, openedAt: 0, lastHeard: dialed, detach: undefined, received: 0, answer: answerTime(socket) }
+    const open: Open = { socket, token, opened: false, openedAt: 0, lastHeard: Date.now(), detach: undefined, received: 0, answer: answerTime(socket) }
+    open.answer.dialed()
     socket.addEventListener("open", () => {
-      open.answer.opened(Date.now() - dialed)
+      open.answer.opened()
       if (open === this.#open) return this.#opened(open)
       if (this.#waking?.spare !== open) return
       open.opened = true

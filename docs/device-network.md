@@ -881,11 +881,14 @@ deadline hasn't passed.
 
 The host lets the socket deliver queued frames before acting on a missed heartbeat or probe. A watched update
 and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
-Each of these, and each viewer session's own checks, runs past the shortest round trip its connection has shown (its
-opening, then each ping's answer: `AnswerTime` in `@mako/protocol`). A link seconds from the cloud (a satellite, a phone
-on a weak signal) answers late and is kept. With fixed deadlines, a 3-second round trip replaced the links at every
-probe, and each replacement cut off the reads under way, so a watcher never opened a conversation. One that stops
-answering is still replaced, its allowance past its round trip later.
+Each of these, and each viewer session's own checks, runs past its connection's round trip as it has shown it
+(`AnswerTime` in `@mako/protocol`): until the first pong, how long it took to open; from then on, a smoothed round trip
+plus four times its variation, as TCP times a retransmission (RFC 6298), so the deadline follows a path that gets slower
+or faster. A link seconds from the cloud (a satellite, a phone on a weak signal) answers late and is kept. With fixed
+deadlines, a 3-second round trip replaced the links at every probe, and each replacement cut off the reads under way,
+so a watcher never opened a conversation. One that stops answering is still replaced, its allowance past its round trip
+later. The round trip counts for at most 10 seconds (`ROUND_TRIP_MOST_MS`), read on a monotonic clock: a sample that
+spanned a sleep measures the pause, and a probe still finds a dead link well before the minute a silent one is given.
 A frame counts only if it arrived after the probe began, even when the timestamps match. The idle heartbeat leaves
 an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
 probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.

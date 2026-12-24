@@ -24,6 +24,8 @@ const stream = sessionStream("device", "first")
 const other = sessionStream("device", "second")
 function clock(t) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"] })
+  // Round trips are read on the monotonic clock, which the mock timers don't move.
+  t.mock.method(performance, "now", () => Date.now())
   return async (ms) => {
     t.mock.timers.tick(ms)
     await setImmediate()
@@ -230,66 +232,103 @@ test("a call made while its socket is being asked whether it's alive waits: it's
   assert.deepEqual(answering.closes, [])
 })
 
-test("a connection seconds from the gateway answers its checks late and stays, and one that stops answering still ends past its round trip", async (t) => {
-  const tick = clock(t)
-  const roundTripMs = 3_200
-  class Slow extends Socket {
-    readyState = 0
-    answers = true
-    constructor() {
-      super()
-      setTimeout(() => {
-        this.readyState = 1
-        this.dispatchEvent(new Event("open"))
-      }, roundTripMs)
-    }
-    send(data) {
-      super.send(data)
-      if (data === PING && this.answers) setTimeout(() => this.readyState === 1 && this.hear(PONG), roundTripMs)
-    }
+/** The most a round trip is taken to be (heartbeat.ts's `ROUND_TRIP_MOST_MS`). */
+const ROUND_TRIP_MOST_MS = 10_000
+
+/** What `AnswerTime` gives after these round trips, worked out here as RFC 6298 says: the smoothed one plus four times its variation. */
+function roundTripOf(samples) {
+  let smoothed = samples[0]
+  let variation = samples[0] / 2
+  for (const ms of samples.slice(1)) {
+    variation = 0.75 * variation + 0.25 * Math.abs(smoothed - ms)
+    smoothed = 0.875 * smoothed + 0.125 * ms
   }
-  const socket = new Slow()
-  const session = clientSessionOverSockets(() => socket)
+  return smoothed + 4 * variation
+}
+
+/** A socket a round trip of `roundTripMs` from the gateway, opening in `openMs` as a real dial takes more than one. */
+class Slow extends Socket {
+  readyState = 0
+  answers = true
+  constructor(openMs, roundTripMs) {
+    super()
+    this.roundTripMs = roundTripMs
+    setTimeout(() => {
+      this.readyState = 1
+      this.dispatchEvent(new Event("open"))
+    }, openMs)
+  }
+  send(data) {
+    super.send(data)
+    if (data === PING && this.answers) setTimeout(() => this.readyState === 1 && this.hear(PONG), this.roundTripMs)
+  }
+}
+
+test("a connection whose path gets slower keeps up: its later pongs lengthen its checks' deadlines", async (t) => {
+  const tick = clock(t)
+  const heartbeatMs = 5_000
+  const socket = new Slow(100, 100)
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs })
   session.subscribe({ stream, after: 0 })
   await tick(0)
-  await tick(roundTripMs)
-  session.probe(stream, 1_500)
-  await tick(0)
-  await tick(1_600)
-  await tick(1_600)
-  assert.deepEqual(socket.closes, [], "a follower's probe is answered a round trip later")
-  session.wake()
-  await tick(0)
-  await tick(3_100)
   await tick(100)
-  assert.deepEqual(socket.closes, [], "a wake's probe is answered a round trip later")
-  socket.answers = false
+  await tick(heartbeatMs)
+  await tick(100)
+  // A phone moves to a weak signal: the same connection now answers seconds later.
+  socket.roundTripMs = 3_200
+  await tick(heartbeatMs - 100)
+  assert.equal(socket.pings, 2)
+  await tick(3_200)
   session.probe(stream, 1_500)
   await tick(0)
-  await tick(1_500 + roundTripMs - 1)
-  assert.deepEqual(socket.closes, [])
-  await tick(1)
-  assert.deepEqual(socket.closes, [4000])
+  assert.equal(socket.pings, 3)
+  await tick(3_200)
+  assert.deepEqual(socket.closes, [], "the deadline follows the round trip the heartbeat measured")
 })
 
-test("pings out together are each answered in turn: a later ping's pong never measures from an earlier one's answer", () => {
-  const answer = new AnswerTime()
-  answer.opened(3_000)
-  answer.pinged(0)
-  answer.pinged(1_000)
-  answer.answered(3_000)
-  answer.pinged(3_500)
-  answer.answered(4_000)
-  assert.equal(answer.within(1_500), 4_500, "the second pong answers the ping sent at 1 s, not the one at 3.5 s")
-  answer.answered(6_000)
-  assert.equal(answer.within(1_500), 4_000, "the shortest round trip shown is the connection's")
+test("pings out together are each answered in turn, and the round trip follows their answers up to its ceiling", () => {
+  let now = 0
+  const answer = new AnswerTime(() => now)
+  answer.dialed()
+  now = 6_400
+  answer.opened()
+  assert.equal(answer.within(1_500), 7_900, "until a pong, the opening bounds the round trip")
+  now = 7_000
+  answer.pinged()
+  now = 8_000
+  answer.pinged()
+  now = 10_200
+  answer.answered()
+  assert.equal(answer.within(0), roundTripOf([3_200]), "the first pong answers the ping sent at 7 s")
+  now = 10_500
+  answer.pinged()
+  now = 11_200
+  answer.answered()
+  assert.equal(answer.within(0), roundTripOf([3_200, 3_200]), "the second pong answers the ping sent at 8 s, not the one at 10.5 s")
+  now = 13_700
+  answer.answered()
+  assert.equal(answer.within(0), roundTripOf([3_200, 3_200, 3_200]))
+  answer.answered()
+  assert.equal(answer.within(0), roundTripOf([3_200, 3_200, 3_200]), "a pong with no ping out measures nothing")
+  now = 20_000
+  answer.pinged()
+  now += 3_600_000
+  answer.answered()
+  assert.equal(answer.within(1_500), 1_500 + ROUND_TRIP_MOST_MS, "a ping that spanned a sleep counts for no more than the ceiling")
+  const slept = new AnswerTime(() => now)
+  slept.dialed()
+  now += 3_600_000
+  slept.opened()
+  assert.equal(slept.within(1_500), 1_500 + ROUND_TRIP_MOST_MS, "nor does a dial that spanned one")
 })
 
 test("a runtime link's heartbeat and the probes of what keeps its connection are counted on one socket: neither's pong is taken for the other's", async (t) => {
   const tick = clock(t)
   const socket = new Socket()
   const link = runtimeLinkOverSocket(socket)
-  answerTime(socket).opened(3_200)
+  answerTime(socket).dialed()
+  await tick(6_000)
+  answerTime(socket).opened()
   link.send({ type: "ping" })
   await tick(2_500)
   sendPing(socket)
@@ -298,5 +337,5 @@ test("a runtime link's heartbeat and the probes of what keeps its connection are
   socket.hear(PONG)
   await tick(2_500)
   socket.hear(PONG)
-  assert.equal(answerTime(socket).within(0), 3_200, "the first pong answers the runtime link's ping, sent 3.2 s before it")
+  assert.equal(answerTime(socket).within(0), roundTripOf([3_200, 3_200]), "each pong answers its own ping, sent 3.2 s before it")
 })

@@ -396,12 +396,12 @@ export function clientSessionOverSockets(
     if (found) return found
     const connection: Connection = {
       socket: Promise.resolve(open(endpoint)).then((socket) => {
-        const asked = Date.now()
-        const opening = socket.readyState !== OPEN
+        const answer = answerTime(socket)
+        // A socket handed over open (a direct route's, probed already) has its round trips measured on it.
+        if (socket.readyState !== OPEN) answer.dialed()
         return opened(socket).then((ready) => {
-          connection.answer = answerTime(ready)
-          // A socket handed over open (a direct route's, probed already) has its round trips measured on it.
-          if (opening) connection.answer.opened(Date.now() - asked)
+          answer.opened()
+          connection.answer = answer
           return ready
         })
       }),
