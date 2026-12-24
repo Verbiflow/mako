@@ -799,8 +799,11 @@ async function driver(): Promise<void> {
       void cleanUp().finally(() => process.exit(128 + constants.signals[signal]))
     })
   // A terminal that closed fails the writes that report progress (EIO): nothing is left to show them to, and the cleanup
-  // still has to run. Anything else uncaught ends the run through the cleanup too.
-  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined)
+  // still has to run. A report that couldn't be written out fails the run once that's done. Anything else uncaught ends
+  // the run through the cleanup too.
+  let reportLost: string | undefined
+  process.stdout.on("error", (error: Error) => void (reportLost ??= error.message))
+  process.stderr.on("error", () => undefined)
   process.on("uncaughtException", (error) => {
     runFailed = true
     progress(error.stack ?? error.message)
@@ -1181,7 +1184,8 @@ async function driver(): Promise<void> {
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}\n`)
   if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
   await cleanUp()
-  process.exit(cleanupFailed ? 1 : 0)
+  if (reportLost) progress(`the scorecard couldn't be written out: ${reportLost}`)
+  process.exit(cleanupFailed || reportLost ? 1 : 0)
 }
 
 if (values.role === "device") await device()
