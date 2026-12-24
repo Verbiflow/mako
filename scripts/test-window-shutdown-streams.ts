@@ -11,10 +11,12 @@ import { startWebHost } from "@mako/host/transport/server"
 import { localHost } from "../packages/client/src/transport.ts"
 
 /**
- * A stopping host asks only its desk windows to save their drafts. Every other reader of its events is followed and
- * never waited on: a `@mako/client` script, the CLI following a conversation, or a reader older than the window's own
- * word. Before this, a host counted every stream not marked an observer as a window, so one `events()` from
- * `@mako/client` held a quit for the 15 s timeout and then failed it ("A Mako window could not save and close safely").
+ * A stopping host asks only its desk windows to save their drafts, while who holds the host up is a separate question.
+ * A reader that says nothing about itself (a `@mako/client` script, the CLI following a conversation, a reader older
+ * than the window's own word) follows the host: it holds it up as a client, and a quit never waits for it. An observer
+ * (another host, an agent view) does neither. Before this, a host waited at quit for every stream not marked an
+ * observer, so one `events()` from `@mako/client` held a quit for the 15 s timeout and then failed it ("A Mako window
+ * could not save and close safely").
  */
 const root = await mkdtemp(join(tmpdir(), "mako-shutdown-streams-"))
 const socket = join(root, "host.sock")
@@ -41,6 +43,11 @@ try {
   bare.end()
   stops.push(() => bare.destroy())
 
+  // Another host watching for its own windows: an observer, which holds nothing.
+  const observer = randomUUID()
+  let observerReady = false
+  stops.push(subscribeRuntime(socket, observer, (packet) => { if (packet.channel === "ready") observerReady = true }, () => undefined, { role: "observer" }))
+
   // A desk window: it says so, and saves its drafts and acknowledges when asked.
   const window = randomUUID()
   let windowReady = false
@@ -48,16 +55,18 @@ try {
     if (packet.channel === "ready") windowReady = true
     else if (packet.type === "app-shutdown")
       void invokeRuntime(socket, window, "mako:shutdown-ack", [JSON.parse(packet.payload).requestId])
-  }, () => undefined, { window: true, history: true }))
+  }, () => undefined, { role: "window", history: true }))
 
   // Every reader is attached once each has heard an event sent after it subscribed.
-  for (let tries = 0; !(windowReady && heard.includes("notice") && older.includes("\"notice\"")); tries++) {
+  for (let tries = 0; !(windowReady && observerReady && heard.includes("notice") && older.includes("\"notice\"")); tries++) {
     assert.ok(tries < 400, "every reader attaches")
     host.event({ type: "notice", level: "info", message: "attached" })
     await delay(5)
   }
 
   assert.deepEqual(host.windows(), [`web:${window}`], "only the stream that said it's a window is one")
+  assert.equal(host.clients().length, 3, "the window, the script and the older reader hold the host up")
+  assert.ok(!host.clients().includes(`web:${observer}`), "an observer doesn't")
 
   const began = performance.now()
   await shutdown.request(host.windows(), (requestId) => host.event({ type: "app-shutdown", requestId, action: "quit" }))
@@ -65,7 +74,7 @@ try {
   assert.ok(tookMs < 2_000, `the quit waited only for the window, not the script or the older reader (${Math.round(tookMs)} ms)`)
   await delay(20)
   assert.ok(heard.includes("app-shutdown"), "the script still hears the host is stopping")
-  console.log(`Window shutdown over the host socket: only a declared window is asked to save; a @mako/client stream and a reader that says nothing are followed and never waited on (${Math.round(tookMs)} ms)`)
+  console.log(`Window shutdown over the host socket: only a declared window is asked to save; a @mako/client stream and a reader that says nothing hold the host as clients and are never waited on (${Math.round(tookMs)} ms); an observer holds nothing`)
 } finally {
   for (const stop of stops) stop()
   host.close()
