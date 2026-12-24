@@ -1,5 +1,6 @@
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
+import { archiveAnywayWords } from "@mako/host/contracts/cloud-archive"
 import type { CloudArchiveOutcome, CloudArchiveStep } from "@mako/host/contracts/thread-lifecycle"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -24,10 +25,10 @@ export function cloudArchiveStepped(step: CloudArchiveStep): void {
 }
 
 /**
- * The outcome, in the same toast. `archiving`: what the person asked, archiving or restoring. `anyway`: archive it once
- * more without its checkout, offered when its machine couldn't start.
+ * The outcome, in the same toast. `archiving`: what the person asked, archiving or restoring. When its machine couldn't
+ * start: `again` asks once more, and `anyway` archives it without its machine, keeping what the toast says it keeps.
  */
-export function cloudArchiveSettled(outcome: CloudArchiveOutcome, archiving: boolean, anyway: () => void): void {
+export function cloudArchiveSettled(outcome: CloudArchiveOutcome, archiving: boolean, anyway: () => void, again: () => void): void {
   const id = toastId(outcome.thread)
   if (outcome.kind === "archived") {
     toast.success("Thread archived", { id, description: "Its cloud machine is gone and its history is kept. Restore it from Archived." })
@@ -40,9 +41,11 @@ export function cloudArchiveSettled(outcome: CloudArchiveOutcome, archiving: boo
   if (outcome.anyway) {
     toast.error("The thread wasn't archived", {
       id,
-      description: `${outcome.reason} Archived anyway, its history is kept but not its checkout's changes since it moved, and it can't be restored.`,
+      description: archiveAnywayWords(outcome.reason),
       duration: ACTION_TOAST_MS,
-      action: { label: "Archive anyway", onClick: anyway },
+      // Losing work is never the only way out: trying again comes first.
+      action: { label: "Try again", onClick: again },
+      cancel: { label: "Archive anyway", onClick: anyway },
     })
     return
   }
