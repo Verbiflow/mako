@@ -120,10 +120,15 @@ never a journal file's time: hosts rewrite journals as they open, checkpoint and
 Mac's ~650 journals had been rewritten within two days, so only 27 of ~141 quiet checkouts were candidates and no
 registered scratch aged out. Worktrees and scratch read the same quiet time.
 
-A registered folder is told from one put in its place by its inode and its disk's number. A computer can number its
-disk otherwise after a restart, so a folder with the registered inode that was made before its record was last written
-is still the Thread's. On 2026-12-19 a Mac's restart had 516 of them refused: agents started without a scratch folder,
-and no scratch was removed.
+A registered folder is told from one put in its place by its inode and when it was made. An inode alone isn't enough:
+ext4 gives the next folder made the inode of one just removed, so a folder removed and made again in place has the
+registered one's number, and with removal on it could have gone as scratch. The time it was made comes from the disk
+(APFS, NTFS, ext4 through statx), and a record names it once its Thread uses the folder; the two hold whatever the
+disk's number, which a computer can change after a restart (on 2026-12-19 a Mac's restart had 516 folders refused under
+the old inode-and-number check: agents started without a scratch folder, and no scratch was removed). A record from
+before has no time, and a folder made after the record was last written is a replacement; one made before is still the
+Thread's, so a root waiting for the person's OK keeps waiting. Where the disk keeps no such time, nothing tells the two
+apart, so a root there is used but never removed, and Settings says why.
 
 Every retirement removes trees with `removeTree` (`base/physical-files.ts`), the disk as it is. The host runs under
 Electron's Node, whose `node:fs` takes an `.asar` file for a folder: its `rm` stopped with ENOTEMPTY in every
