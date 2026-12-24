@@ -23,9 +23,10 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   stream gap that invalidates a previously complete revision sets `repair` instead: it queues the
   same read, but it is the desktop's own mark, not the owner's word, so saved files stay valid.
   The mark holds until the owner's revision moves: a listing that only says the owner woke or slept
-  keeps it, so the copy is still checked once the owner answers. (A Session that starts work again
-  is a new revision, since its state is part of it, so its copy is read again anyway. A Thread on its
-  way to another device counts as busy without a new revision, and keeps the mark as a wake does.)
+  keeps it, so the copy is still checked once the owner answers. (A Session's state is part of the
+  revision, so one that starts work again, or whose state becomes `moving`, is a new revision and its
+  copy is read again anyway. Only a Thread with a move under way, the listing's `move`, counts as busy
+  without a new revision, and keeps the mark as a wake does.)
   Set `online` false for a disconnected owner. Call `reconnect(device)` on a new link to resume
   interrupted reads. Reserve `read = beginRead()` just before a foreground newest request and
   pass `observe(row, snapshot, read)` the same number and the original row on completion.
@@ -853,10 +854,20 @@ owner's revision as one short digest beside its own. An older build saves copies
 digest, so after a rollback and an upgrade a copy can hold none, or a past one. One with none takes
 its own revision as the owner's each time the desktop opens its copies, which is what it was outside
 a repair. An index of only such copies, which any build keeps up, finds them without reading the
-others, so a large or damaged store opens as fast as it did. If the store can't be written to (another
-connection holds it, the file is read-only, the disk is full or a page is damaged), the desktop logs
-it and opens its copies anyway, leaving those to the next open; meanwhile one counts only by its own
-revision. A past one can't be told from the owner's: a copy current by its own revision still counts,
+others, so a large or damaged store opens as fast as it did. Once the store has the owner's revision,
+if it can't be written to (another connection holds it or pins its log, the file is read-only, the
+disk is full or a page is damaged), the desktop logs why and opens its copies anyway, leaving those to
+the next open; meanwhile one counts only by its own revision. The line is `held` while the file waits
+(busy, read-only) and `failed` when it broke (full, damaged), and it comes again on each open until
+the copies are given their revision. The first open after an upgrade from a build that kept no
+owner's revision adds that column, and every read needs it, so a store that can't be written then
+leaves the desktop without its saved copies until a later open can write it, and the line says why.
+A store opened this way still withdraws: an account change, a device's revocation or a refusal the
+body file can't take goes to the withdrawals file beside it, which hides those copies from every
+read. One that file can't take either, as a damaged page can make it, closes the cache for that
+launch ("Disabled the local reading cache"): the account's listing goes on without it, and nothing
+is read from the saved copies until the next launch. A body file this desktop can't write closes the
+cache too once its maintenance runs, as any maintenance failure does. A past one can't be told from the owner's: a copy current by its own revision still counts,
 so its files open as before, but a repair while its owner is off withholds them until the owner
 reads it again.
 
