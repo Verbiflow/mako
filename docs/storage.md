@@ -581,6 +581,9 @@ A write is right when it is in proportion to what changed. What wasn't, and what
   here as before (`test-local-borrowing.ts`).
 - **The remembered cloud conversations** keep Fin routes in `cloud/fin-routes.json`. `conversations.json` says so
   (`finRoutesApart`): without that, an older build wrote it since, and the routes it holds are the ones that count.
+- **A checkpoint's copy of the Git index** (`index-copy.ts`) is a clone where the volume makes one: each turn's
+  checkpoint copies the checkout's index into a folder of its own, 1.3 MB written whole each time, 4 to 7 MB a minute
+  on a Mac with a few Threads at work (`bench:git-index-copy`). Git writes an index it changes anew, by rename.
 - **The session catalog's cache** (`catalog.ts`, `CACHE_SAVE_MS`) is saved five minutes after the first change since the
   last save and as the catalog stops: a session reader's 2.7 MB cache saved every 30 seconds was 5 to 9 MB a minute.
 - **The worktree summaries** (`worktree-summary-cache.ts`) only spare a new host some reading, so they are saved every
