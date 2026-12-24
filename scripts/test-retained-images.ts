@@ -7,7 +7,8 @@ import { serveRuntime, sessionStream, type Subscription } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { ThreadPage } from "@mako/sessions"
 import type { AttachmentContent } from "@mako/sessions"
-import type { Entry, RecordRef } from "@mako/sessions/entries"
+import { EntrySchema, type Entry, type RecordRef } from "@mako/sessions/entries"
+import { z } from "zod"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
 import { withHostClient } from "@mako/host/base/host-client"
 import type { LiveBatch, LiveSnapshot } from "@mako/host/contracts/live-conversations"
@@ -181,9 +182,8 @@ try {
   // SAFETY: only `mako:live-snapshot` runs, against this owner.
   declareConversationMethods(methods, { conversations: { live: owner }, threads: {}, workspaces: {} } as never)
   const snapshotOf = async (client: string) => {
-    // SAFETY: `mako:live-snapshot` answers a `LiveSnapshot`.
-    const read = decodeRuntimeValue(await methods.invoke("mako:live-snapshot", [id], client)) as LiveSnapshot
-    return image(read.base?.entries)
+    const read = z.object({ base: z.object({ entries: z.array(EntrySchema) }) }).parse(decodeRuntimeValue(await methods.invoke("mako:live-snapshot", [id], client)))
+    return image(read.base.entries)
   }
   assert.deepEqual(await snapshotOf("gateway:web:share-0123456789abcdef"), shown(inline), "a viewer's whole snapshot holds the image inline")
   assert.deepEqual(await snapshotOf("app"), fromBatch, "this computer's windows read the file")
