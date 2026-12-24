@@ -15,6 +15,7 @@ import type { ReceivedRecords } from "@mako/sessions/record-sync"
 import { CloudReturns, type CloudReturnsOptions } from "@mako/host/conversations/cloud-returns"
 import { makoNote } from "@mako/host/conversations/mako-note"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import { LiveMoves } from "@mako/host/conversations/live-moves"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
@@ -191,6 +192,13 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
   let receiveHangs: (() => void) | undefined
   /** Set to make the claim here fail that many times: this Mac's own work, after the cloud let go. */
   let claimFails = 0
+  // The claim as the host makes it (`live.moves.claim`): under the account this Mac is signed in to now, none of its
+  // conversations in memory.
+  const moves = new LiveMoves({
+    dependencies: { appPath: folder, root: folder, driver: () => undefined, history: async () => null, emit: () => undefined, threads, publicationOwner: () => options.signedIn ?? options.owner },
+    resident: () => undefined, residents: () => [], control: () => assert.fail("nothing is in memory"), pending: () => undefined,
+    canHibernate: () => true, hibernate: async () => undefined, resume: () => assert.fail("nothing is in memory to resume"),
+  })
   const worktrees = new ThreadWorktreeService({ git, root: join(folder, "Users", "ada", "mako-worktrees"), threads })
   cloud.depart = async () => {
     const scratch = mkdtempSync(join(folder, "pack-"))
@@ -255,8 +263,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
         claimFails -= 1
         throw new Error("database is locked")
       }
-      // As `LiveMoves.claim` does: under the account this Mac is signed in to now.
-      return threads.claim({ ...input, owner: options.signedIn ?? options.owner })
+      return moves.claim(input)
     },
     ready: (input) => worktrees.readyForReturn(input),
     stageRecords: async (_link, sessions) => {
