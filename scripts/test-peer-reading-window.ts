@@ -2268,6 +2268,31 @@ test("a single overflow lookup cannot request files without the complete parent 
   assert.deepEqual(requested, [proven.thread])
 })
 
+test("a repair of the listing interrupts a streamed head read and asks it again", async t => {
+  const advance = clock(t)
+  const row = { ...listed(), live: { epoch: "first", revision: 1 } }
+  const owner = new LiveHistoryReader()
+  const pending = Promise.withResolvers<void>()
+  const signals: AbortSignal[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input, abort) => {
+      signals.push(abort)
+      await pending.promise
+      return owner.read(key.conversation, input, async () => snapshot(row))
+    },
+  })
+  cache.update(row)
+  await advance()
+  assert.equal(signals.length, 1)
+  // Nothing the owner said changed, and the stream is the same: only this desktop missed something since.
+  cache.update({ ...row, repair: "missed" })
+  assert.ok(signals[0]!.aborted, "the read begun before the repair is stopped")
+  pending.resolve()
+  for (let step = 0; step < 30 && signals.length < 2; step++) await advance(1_000)
+  assert.ok(signals.length >= 2, "and the head is read again")
+})
+
 test("an aborted passive reply cannot give files to a reinstated row with identical IDs", async t => {
   const advance = clock(t)
   const row = listed()

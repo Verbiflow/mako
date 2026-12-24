@@ -897,6 +897,18 @@ test("an owner that's off still opens its saved tool image after the listing is 
   assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
 })
 
+test("an owner back after the listing was repaired while it was off has its copy checked again, once", async t => {
+  const { d, id } = await offlineAfterRepair(t)
+  // What the owner was asked for this conversation since `from`.
+  const reads = (from: number) => d.calls.slice(from).filter((channel, index) => channel === "mako:live-read" && d.ids[from + index] === id).length
+  const from = d.calls.length
+  await d.online()
+  // The repair may have missed what the owner said: its copy is checked with it, as one newest read.
+  await t.waitFor(() => assert.ok(reads(from) >= 1), { timeout: 10_000 })
+  await new Promise(resolve => setTimeout(resolve, 1_500))
+  assert.equal(reads(from), 1)
+})
+
 test("an owner that's off no longer opens its saved tool image once the listing says its conversation changed", async t => {
   const { d, id, path } = await offlineAfterRepair(t)
   // What the owner said changed (a later turn, as the account lists it) can rule out the file it answered before.
