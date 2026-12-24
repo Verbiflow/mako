@@ -3,12 +3,13 @@
  * (`carriesBase`): its change went as the notice that the history changed, and every window on every device read its
  * whole window again. A read of the record while the conversation is idle (a window opening it, another device's
  * offline copy taking its newest page every ten seconds while its link came and went) moved the page by the turn the
- * record gained, so each such read cost every watcher its window: about 4.9 MB a scorecard run.
+ * record gained, so each such read cost every watcher its window: 2.4 to 3.3 MB of a watcher's reads in a two-round
+ * scorecard run on one computer (`docs/hot-path.md`).
  *
  * Now a reader of page patches (`BASE_PATCH_LIVE_FORM`: the host's own windows, a direct route) hears what changed of the
  * page in the notice's place, and reads it back to exactly the page after; a reader of an older form still hears the
  * notice. Where what changed reaches back into paged entries, the notice goes to every reader, as before, and nothing
- * paged is read back to write it.
+ * paged is read back to write it; a direct watcher hears it too where the patch is over the size every line keeps to.
  */
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -23,6 +24,9 @@ import { isPaged } from "@mako/host/conversations/paged-entries"
 import { expandLiveBatch, type CompactLiveBatch } from "@mako/host/contracts/live-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { encodeRuntimeEvent, payloadFor } from "@mako/host/contracts/runtime-value"
+import { directPatchedLine, directRosteredLine, gatewayCompactLine, gatewayEventLine } from "@mako/host/transport/gateway"
+import { DirectWatchers } from "@mako/host/transport/direct-server"
+import { MAX_EVENT_BYTES } from "@mako/protocol"
 
 
 /** A turn as the harness's record reads back. */
@@ -86,6 +90,29 @@ try {
   assert.equal(expanded.unread, false)
   assert.deepEqual(expanded.batch.base, JSON.parse(JSON.stringify(page)), "read against the page it holds, it's the page after exactly")
 
+  // A turn too long for any line the host sends (a whole file read back, say): its patch would carry the turn in full,
+  // so a direct watcher isn't sent it and hears the notice instead, in the next form it reads.
+  const long = (at: number): Entry[] => [{ type: "user", id: `user-${at}`, text: "Read the whole log back." },
+    { type: "text", id: `answer-${at}`, text: "Every line of the log. ".repeat(Math.ceil(MAX_EVENT_BYTES / 20)) }]
+  entries = [...entries, ...long(entries.length / 2)]
+  const grown = await refresh(0)
+  assert.ok(heard(grown, BASE_PATCH_LIVE_FORM).basePatch, "the patch is written")
+  const sentLong = encodeRuntimeEvent(grown[0]!)
+  assert.ok(Buffer.byteLength(sentLong.patched!) > MAX_EVENT_BYTES, "and is over the size every other line keeps to")
+  assert.equal(directPatchedLine(sentLong), undefined, "a direct watcher isn't sent a patch over that size")
+  // As the host's publisher hands it to its direct watchers (`SessionPublisher.event`), to one that reads page patches.
+  const delivered: string[] = []
+  const direct = new DirectWatchers<string>("direct-test", (_watcher, frame) => void (frame.type === "event" && delivered.push(frame.event.event.text)), () => BASE_PATCH_LIVE_FORM, () => 1_000)
+  direct.watch(id, "watcher", 0)
+  const forms = { compact: gatewayCompactLine(sentLong), rostered: directRosteredLine(sentLong), patched: directPatchedLine(sentLong) }
+  direct.live(id, gatewayEventLine("event", sentLong).text, { n: 1, ...Object.fromEntries(Object.entries(forms).filter(([, text]) => text !== undefined)) })
+  direct.close()
+  assert.equal(delivered.length, 1)
+  // SAFETY: a live batch event's line in any form is written as `{ batch }`.
+  const told = (JSON.parse(delivered[0]!) as { batch: CompactLiveBatch }).batch
+  assert.equal(told.basePatch, undefined, "it isn't sent the patch")
+  assert.equal(told.historyChanged, true, "it's told to read the conversation again, in the next form it reads")
+
   // An entry the page held rewritten far back (a session decoded again): what changed reaches into paged entries, which
   // aren't read back to be compared or sent, so every reader hears the notice and reads the conversation again.
   const rewrittenAnswer: Entry = { type: "text", id: "answer-1", text: "Rewritten when the record was decoded again." }
@@ -95,7 +122,7 @@ try {
   assert.equal(heard(rewritten, BASE_PATCH_LIVE_FORM).basePatch, undefined, "no patch reaches back into paged entries")
   assert.equal(heard(rewritten, BASE_PATCH_LIVE_FORM).historyChanged, true, "a reader of page patches reads it again too")
   await owner.stop()
-  console.log("paged page patch: a paged history page's change goes to readers of page patches as what changed, read back exactly; one reaching into paged entries is still read again")
+  console.log("paged page patch: a paged history page's change goes to readers of page patches as what changed, read back exactly; one reaching into paged entries, or over a line's size to a direct watcher, is still read again")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
