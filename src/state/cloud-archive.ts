@@ -16,7 +16,18 @@ const STEP_WORDS = {
   bringing: { title: "Restoring thread", description: localWords("Bringing its checkout and history to this Mac") },
 } satisfies Record<CloudArchiveStep["kind"], { title: string; description: string }>
 
-const toastId = (thread: string) => `cloud-archive:${thread}`
+/**
+ * How many times each cloud Thread's archive was asked again from its toast. A toast whose button was pressed is
+ * removed a moment later by its ID, with whatever toast took that ID since, so the next ask's steps and outcome need
+ * an ID of their own.
+ */
+const asked = new Map<string, number>()
+const toastId = (thread: string) => `cloud-archive:${thread}:${asked.get(thread) ?? 0}`
+/** `ask`, in a toast of its own. */
+const anew = (thread: string, ask: () => void) => () => {
+  asked.set(thread, (asked.get(thread) ?? 0) + 1)
+  ask()
+}
 
 /** A step the host said: the cloud Thread's toast shows it. */
 export function cloudArchiveStepped(step: CloudArchiveStep): void {
@@ -44,8 +55,8 @@ export function cloudArchiveSettled(outcome: CloudArchiveOutcome, archiving: boo
       description: archiveAnywayWords(outcome.reason),
       duration: ACTION_TOAST_MS,
       // Losing work is never the only way out: trying again comes first.
-      action: { label: "Try again", onClick: again },
-      cancel: { label: "Archive anyway", onClick: anyway },
+      action: { label: "Try again", onClick: anew(outcome.thread, again) },
+      cancel: { label: "Archive anyway", onClick: anew(outcome.thread, anyway) },
     })
     return
   }
