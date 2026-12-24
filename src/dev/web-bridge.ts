@@ -25,11 +25,6 @@ export async function installWebBridge(): Promise<void> {
     history.replaceState(null, "", url)
   }
   const events = new Set<(event: HostEvent) => void>()
-  // A quit's request stands until the host settles it, but the desk's state listens only once the desk has loaded, and
-  // a page loaded while the host waits reads the request with `ready`, before anything listens. So each listener hears
-  // the standing request as it attaches. A host still waiting says it again on the next stream, so a stream's end
-  // clears it, as an error or idle state from the host does.
-  let standing: Extract<HostEvent, { type: "app-shutdown" }> | undefined
   let stopped = false
   let supported: ReadonlySet<string> | null = null
   const clientId = crypto.randomUUID()
@@ -145,10 +140,7 @@ export async function installWebBridge(): Promise<void> {
       }
       stream.ready()
     } else if (event.channel === "event") {
-      const payload = event.payload
-      if (payload.type === "app-shutdown") standing = payload
-      else if (payload.type === "application-lifecycle" && ["idle", "error"].includes(payload.lifecycle.operation.kind)) standing = undefined
-      for (const listener of events) listener(payload)
+      for (const listener of events) listener(event.payload)
     }
   }
   // Each chunk is scanned once; pieces of an unfinished line are joined only
@@ -237,9 +229,6 @@ export async function installWebBridge(): Promise<void> {
     invoke: async <Result>(channel: string, ...args: unknown[]) => (await answer(channel, args)) as Result,
     onEvent: (listener) => {
       events.add(listener)
-      const asked = standing
-      // After the caller has its unsubscribe, as with any event.
-      if (asked) queueMicrotask(() => { if (standing === asked && events.has(listener)) listener(asked) })
       return () => {
         events.delete(listener)
       }
@@ -279,7 +268,6 @@ export async function installWebBridge(): Promise<void> {
         reader.releaseLock()
       }
       if (stopped) return
-      standing = undefined
       stream.ended()
       for (let attempt = 0; !stopped; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, Math.min(4_000, 500 * (attempt + 1))))
