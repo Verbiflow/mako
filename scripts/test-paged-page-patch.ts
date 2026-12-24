@@ -1,0 +1,99 @@
+/**
+ * A long conversation's history page holds paged entries (`paged-entries.ts`), so it never goes whole in a batch
+ * (`carriesBase`): its change went as the notice that the history changed, and every window on every device read its
+ * whole window again. A read of the record while the conversation is idle (a window opening it, another device's
+ * offline copy taking its newest page every ten seconds while its link came and went) moved the page by the turn the
+ * record gained, so each such read cost every watcher its window: about 4.9 MB a scorecard run.
+ *
+ * Now a reader of page patches (`BASE_PATCH_LIVE_FORM`: the host's own windows, a direct route) hears what changed of the
+ * page in the notice's place, and reads it back to exactly the page after; a reader of an older form still hears the
+ * notice. Where what changed reaches back into paged entries, the notice goes to every reader, as before, and nothing
+ * paged is read back to write it.
+ */
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { ThreadPage } from "@mako/sessions"
+import type { Entry } from "@mako/sessions/entries"
+import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM } from "@mako/protocol/live-form"
+import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import { isPaged } from "@mako/host/conversations/paged-entries"
+import { expandLiveBatch, type CompactLiveBatch, type LiveBatch } from "@mako/host/contracts/live-conversations"
+import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import { encodeRuntimeEvent, payloadFor } from "@mako/host/contracts/runtime-value"
+
+
+/** A turn as the harness's record reads back. */
+const turn = (at: number): Entry[] => [
+  { type: "user", id: `user-${at}`, text: `Look at part ${at} of the plan and say what's left.` },
+  { type: "text", id: `answer-${at}`, text: `Part ${at} is done but for its tests. ${"Each step is written out here. ".repeat(6)}` },
+]
+
+const root = mkdtempSync(join(tmpdir(), "mako-paged-page-patch-"))
+try {
+  const id = randomUUID()
+  let entries: Entry[] = Array.from({ length: 40 }, (_, at) => turn(at)).flat()
+  let bytes = 1
+  const events: HostEvent[] = []
+  const owner = new LiveConversations({
+    root, appPath: root, driver: () => undefined, emit: (event) => events.push(event),
+    // Each read of the record makes its entries anew, as a decoder does.
+    history: async (_path, before = entries.length) => {
+      const start = Math.max(0, before - 200)
+      return { ref: { harness: "codex", nativeId: "fixture", path: "fixture.jsonl", bytes }, entries: structuredClone(entries.slice(start, before)), start,
+        total: entries.length, hasEarlier: start > 0, checkpoint: bytes, translator: "fixture" }
+    },
+  })
+  await owner.capture(id, "fixture.jsonl")
+  const refresh = async (turns: number) => {
+    entries = [...entries, ...Array.from({ length: turns }, (_, at) => turn(entries.length / 2 + at)).flat()]
+    bytes += 1
+    const from = events.length
+    await owner.refreshedSnapshot(id)
+    return events.slice(from).filter((event): event is Extract<HostEvent, { type: "live-batch" }> => event.type === "live-batch" && event.batch.id === id)
+  }
+  // A turn the record gained since: the page is written, then every entry of it paged at once, as a long conversation's
+  // are once a sweep has passed over them. A turn's new entries aren't paged as its batch is written.
+  process.env.MAKO_PAGING_CHECK = "1"
+  await refresh(1)
+  delete process.env.MAKO_PAGING_CHECK
+  const held = owner.snapshot(id)!.base!
+  assert.ok(held.entries.length === 82 && held.entries.every(isPaged), "the page the readers hold is paged, as a long conversation's is")
+  // What a reader of the page holds: the page as it was sent, every field of every entry.
+  const reader: ThreadPage = JSON.parse(JSON.stringify(held))
+
+  /** What a reader of live form `reads` is sent of the one batch `sent` holds. */
+  const heard = (sent: Extract<HostEvent, { type: "live-batch" }>[], reads: typeof BASE_PATCH_LIVE_FORM | typeof ROSTER_LIVE_FORM | typeof COMPACT_LIVE_FORM): CompactLiveBatch => {
+    assert.equal(sent.length, 1, "the refresh writes one batch")
+    return (JSON.parse(payloadFor(encodeRuntimeEvent(sent[0]!), reads)!) as { batch: CompactLiveBatch }).batch
+  }
+
+  // Another turn the record gained, read while the conversation is idle.
+  const moved = await refresh(1)
+  const page = owner.snapshot(id)!.base!
+  assert.equal(page.entries.length, 84)
+  assert.equal(moved[0]?.batch.base, undefined, "a paged page never goes whole")
+  assert.equal(moved[0]?.batch.historyChanged, true, "a reader of the whole page hears that the history changed")
+  assert.equal(heard(moved, ROSTER_LIVE_FORM).historyChanged, true, "and so does a reader of rosters")
+  const patched = heard(moved, BASE_PATCH_LIVE_FORM)
+  assert.equal(patched.historyChanged, undefined, "a reader of page patches isn't told to read it again")
+  assert.ok(patched.basePatch, "it hears what changed of the page")
+  assert.deepEqual(patched.basePatch.entries, turn(41), "the turn the record gained, and nothing it held")
+  const expanded = expandLiveBatch(patched, { blocks: [], base: reader })
+  assert.equal(expanded.unread, false)
+  assert.deepEqual(expanded.batch.base, JSON.parse(JSON.stringify(page)), "read against the page it holds, it's the page after exactly")
+
+  // An entry the page held rewritten far back (a session decoded again): what changed reaches into paged entries, which
+  // aren't read back to be compared or sent, so every reader hears the notice and reads the conversation again.
+  entries = entries.map((entry, at) => at === 3 ? { ...entry, text: "Rewritten when the record was decoded again." } as Entry : entry)
+  const rewritten = await refresh(0)
+  assert.equal(rewritten[0]?.batch.historyChanged, true)
+  assert.equal(heard(rewritten, BASE_PATCH_LIVE_FORM).basePatch, undefined, "no patch reaches back into paged entries")
+  assert.equal(heard(rewritten, BASE_PATCH_LIVE_FORM).historyChanged, true, "a reader of page patches reads it again too")
+  await owner.stop()
+  console.log("paged page patch: a paged history page's change goes to readers of page patches as what changed, read back exactly; one reaching into paged entries is still read again")
+} finally {
+  rmSync(root, { recursive: true, force: true })
+}
