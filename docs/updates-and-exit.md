@@ -23,10 +23,16 @@ say), and the host owes each kind something different:
 - **An observer** (`x-mako-observer: 1`): another host or an agent view. It holds nothing and is never waited on.
 
 A reader that says none of these comes from an older build. One that asked for history is an older desk: the host
-treats it as a window, so it is asked to save and the quit waits for its word, or for its stream to end, within the
-same 15 s deadline a window has. Its stream ending counts as its word, since a desk that has gone can't save any more.
-One that didn't ask for history is an older script, a follower: it is never waited for, so an older `@mako/client`
-that never answers doesn't hold a quit.
+treats it as a window, so it is asked to save and the quit waits for its word, or for it to end its last stream, within
+the same 15 s deadline a window has. Its going counts as its word, since a desk that has gone can't save any more. A
+stream the host lets go because its reader stopped reading doesn't: that desk may still be saving, and it answers over
+`/rpc`. One that didn't ask for history is an older script, a follower: it is never waited for, so an older
+`@mako/client` that never answers doesn't hold a quit.
+
+A few dev scripts from before readers said what they are asked for history too: that checkout's
+`scripts/bench-host-load.ts`, `scripts/bench-vs-bare.ts` and `scripts/scorecard-sync.ts`. Run against a newer host,
+each reads as an older desk, so a quit while one follows waits the full 15 s and fails. No shipped client does this;
+stop the script, or run this build's, which says it is a follower.
 
 Every reader hears `app-shutdown`, whether or not a window is open, and the host takes any reader's word for the
 current or just-finished request without counting it; a word for any other request is refused.
