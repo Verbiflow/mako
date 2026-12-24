@@ -52,6 +52,11 @@ export class DesktopPeerReading {
   readonly #answers = new WeakMap<PeerReadingRow, { count: number; issued?: number }>()
   readonly #readers = new Map<string, Viewers>()
   readonly #confirmed = new WeakMap<PeerReadingRow, Confirmed>()
+  /**
+   * What a file answer is fenced by. A batch, a relist or a repaired gap republishes the same reading as a new row; only a
+   * refusal, a withdrawal or another owner starts a new lineage, since only those retire what the owner already answered.
+   */
+  readonly #lineage = new WeakMap<PeerReadingRow, object>()
   readonly #pending = new Map<string, Pending>()
   #devices = new Set<string>()
   #members?: Set<string>
@@ -262,6 +267,7 @@ export class DesktopPeerReading {
     const known = previous && this.#confirmed.get(previous)
     if (previous && known && sameReading(previous, row) && previous.online && row.online)
       this.#confirmed.set(row, { ...known, current: () => false })
+    this.#lineage.set(row, (previous && sameReading(previous, row) && this.#lineage.get(previous)) || {})
     this.#rows.set(row.conversation, row)
     if (!this.#repair && !this.#restoring) this.#window.update(this.#effective(row))
   }
@@ -383,9 +389,13 @@ export class DesktopPeerReading {
   #closeViews(id: string): void {
     const readers = this.#readers.get(id)
     this.#release(id)
-    // Invalidate heads issued against the old row even when it had no background job.
+    // Invalidate heads and file reads issued against the old row even when it had no background job.
     const row = this.current(id)
-    if (row) this.#rows.set(id, { ...row })
+    if (row) {
+      const next = { ...row }
+      this.#lineage.set(next, {})
+      this.#rows.set(id, next)
+    }
     // Only remember who needs a fresh read. The refused pages and all their handles are gone.
     if (readers) {
       for (const viewer of readers.keys()) readers.set(viewer, "recovering")
@@ -479,17 +489,21 @@ export class DesktopPeerReading {
   }
 
   /** Recheck the actual producer before giving a response to either the window or the cache.
-   * The owner only names it in the reply. Use the same admission clock as pending history. */
+   * The owner only names it in the reply. Use the same admission clock as pending history.
+   * A file is the owner's answer whatever its history did meanwhile: a batch heard as a watcher catches up
+   * republishes the row, and must not turn a loaded picture into "This Session has changed". */
   beginOutput(row: PeerReadingRow) {
     const read = this.#window.beginRead()
+    const lineage = this.#lineage.get(row)
     return (value: EncodedValue) => {
-      if (this.current(row.conversation) !== row) return false
+      const current = this.current(row.conversation)
+      if (!current || !lineage || this.#lineage.get(current) !== lineage) return false
       if (!value) return true
       const { reportedBy } = ReportedOutput.parse(decodeRuntimeValue(value))
       if (!reportedBy) return true
       const child = this.current(reportedBy.conversation)
       return !!child && child.thread === reportedBy.thread && child.session === reportedBy.session &&
-        !!this.#window.producer(row, readingId(child), read)
+        !!this.#window.producer(current, readingId(child), read)
     }
   }
 
