@@ -1439,8 +1439,9 @@ has its connection pinged (`probe`) and replaced unless it answers in
 `PROBE_ANSWER_MS`. A gateway that sends no notice is read as before. A
 device's direct listener keeps the same tail for its own watchers
 (`DirectWatchers`), numbered from `DIRECT_SEQ_BASE` (2^52), so a follower
-that moves between it and the gateway always rereads once, never applying one
-side's number to the other's stream. The
+never applies one side's number to the other's stream: it keeps its place on
+each and resumes the one it moves to from there, and rereads once only where
+neither keeps what it missed (`docs/direct-routes.md`). The
 owner numbers what it sends (`live`'s `n`) and keeps each watched
 conversation's updates (`KEPT_BYTES`): its publisher learns its link when the
 link is served (`linked`), not at the next tick, and a new link's `watch`

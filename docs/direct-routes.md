@@ -323,6 +323,11 @@ session. The person never sees which way a call went.
      Silence still triggers failover at the original liveness deadline,
      even if the socket close event arrives late.
    - A route that held for 30 s resets the backoff.
+   - A connection that ends sooner counts against its route only where the
+     gateway's connections answer a ping right after it (the route failed on
+     its own). Where none answers, the network both go over was cut or
+     stalled, which says nothing of the route: it's tried again at the step it
+     was on, rather than backing off further with each disturbance.
    - A returning route competes under the same conditions as on first contact.
 
 When the gateway confirms a device call never reached its owner, a desktop
@@ -350,9 +355,28 @@ replace the current one. The regular check still covers a failed reconnect.
 
 Each conversation's live stream numbers its updates on the direct listener
 from `DIRECT_SEQ_BASE` (2^52), far above any gateway number, which counts from
-the clock. A follower that moves between the two subscribes with a number the
-other side never gave. It gets a reread and reads the conversation again,
-once. It never skips an update or applies one twice. On the device, the
+the clock. A follower keeps its place on each route (`StreamCursor.places`):
+one that moves to the other route resumes from its place there, where that
+route still keeps what came after. It never skips an update, and one it heard
+on both routes reaches its windows once, by its revision.
+
+- Back on the direct route from the gateway, it hears from the device's tail,
+  which lingers `LINGER_MS` (30 s) after its last direct watcher left. While no
+  one watches, the tail keeps updates in the form the last watcher read: only a
+  watcher coming back from its place reads them, and one that can't is told to
+  read again.
+- Dropped to the gateway with no place there that the gateway still keeps, a
+  host asks the device, through the gateway, what its direct watchers were sent
+  after the last it heard (`mako:direct-tail`, `askDirectTail`), and relays that
+  before the gateway's own updates. The gateway watches the conversation before
+  it says it can't resume, and the ask follows on its link to the device, so
+  the two miss nothing between them.
+- Where neither route keeps what it missed (the tail's linger ran out, or the
+  device is a build from before the call), it reads the conversation again,
+  once.
+
+One numbering across both routes is the end state: the gateway would resume a
+direct place itself, and `mako:direct-tail` would go. On the device, the
 Session publisher sends a watched conversation's updates to its gateway
 watchers, its direct watchers, or both (`SessionPublisher.direct`).
 A host says the live form it reads on its direct connection (`DIRECT_LIVE_FORM`,
