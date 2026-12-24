@@ -1,11 +1,14 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join, relative } from "node:path"
 import { z } from "zod"
-import { IF_REAL_MODELS_FLAG, REAL_MODELS_VARIABLE } from "./lib/real-models.mjs"
-import { readPersonSignIns } from "./scratch-harness-home.ts"
+import { PackagedApp } from "./lib/packaged-app.mjs"
+import { proofDataRoot } from "./lib/proof-host.ts"
+import { IF_REAL_MODELS_FLAG, REAL_MODELS_VARIABLE, shellApiKey } from "./lib/real-models.mjs"
+import { openCodeFreeModels } from "./opencode-free-models.ts"
+import { enterScratchHome, personSignInFile, readPersonSignIns, scratchHarnessHome, scratchHostHome } from "./scratch-harness-home.ts"
 
 /**
  * Nothing sends to a real model or a real harness account unless the person opted in with `MAKO_REAL_MODELS=1`
@@ -28,11 +31,26 @@ import { readPersonSignIns } from "./scratch-harness-home.ts"
 const scripts = import.meta.dirname
 const root = join(scripts, "..")
 
+/** Where a chokepoint called below would make its home: it must refuse before anything is made there. */
+const untouched = join(tmpdir(), `mako-real-model-guard-${process.pid}`)
 /**
- * The chokepoints, as a script calls them. A script that calls one is refused there without the opt-in, however it
- * was run: by name, in a chain or in CI.
+ * The chokepoints, each called as a script calls it. A script that calls one is refused there without the opt-in,
+ * however it was run: by name, in a chain or in CI. Each is called below and must refuse, so this list can't name one
+ * that doesn't take the opt-in.
  */
-const CHOKEPOINTS = /\b(?:readPersonSignIns|scratchHarnessHome|scratchHostHome|enterScratchHome|personSignInFile|openCodeFreeModels|shellApiKey|proofDataRoot)\(|\bnew PackagedApp\(/
+const CHOKEPOINT_CALLS = {
+  readPersonSignIns: () => readPersonSignIns(),
+  scratchHarnessHome: () => scratchHarnessHome(join(untouched, "harness"), []),
+  scratchHostHome: () => scratchHostHome(join(untouched, "host")),
+  enterScratchHome: () => enterScratchHome(join(untouched, "entered")),
+  personSignInFile: () => personSignInFile(".local", "share", "devin", "credentials.toml"),
+  shellApiKey: () => shellApiKey("MAKO_GUARD_PROBE_API_KEY", "nothing"),
+  openCodeFreeModels: () => openCodeFreeModels(join(untouched, "opencode"), {}, untouched),
+  proofDataRoot: () => proofDataRoot(join(untouched, "data"), "the probe's proof"),
+  PackagedApp: () => new PackagedApp({ executable: "/usr/bin/false", root: join(untouched, "app"), workspace: untouched }).environment(),
+} satisfies Record<string, () => unknown>
+const called = Object.keys(CHOKEPOINT_CALLS).filter((name) => name !== "PackagedApp")
+const CHOKEPOINTS = new RegExp(`\\b(?:${called.join("|")})\\(|\\bnew PackagedApp\\(`)
 /** Ways around them: a credential, key or keychain item read directly. */
 const BYPASSES: [RegExp, string][] = [
   [/join\(homedir\(\),\s*["'`][^"'`]*(?:credentials\.toml|auth\.json|\.credentials\.json|\.claude\.json)/, "reads the person's harness credentials directly; use personSignInFile or readPersonSignIns"],
@@ -161,12 +179,16 @@ try {
   rmSync(box, { recursive: true, force: true })
 }
 
-// The chokepoint: the person's own sign-ins aren't read without the opt-in, nor through a stand-in folder while this
-// process's HOME (where their keychain is found) is theirs; a stand-in person with a HOME of its own is read.
+// The chokepoints: each refuses without the opt-in before it makes or reads anything. The person's own sign-ins aren't
+// read, nor through a stand-in folder while this process's HOME (where their keychain is found) is theirs; a stand-in
+// person with a HOME of its own is read.
 const saved = { optIn: process.env[REAL_MODELS_VARIABLE], home: process.env["HOME"] }
 const nobody = join(tmpdir(), "mako-real-model-guard-nobody")
 delete process.env[REAL_MODELS_VARIABLE]
 try {
+  for (const [name, call] of Object.entries(CHOKEPOINT_CALLS))
+    await assert.rejects(async () => { await call() }, /: refused .*: it sends .* It runs only with MAKO_REAL_MODELS=1/, `${name} refuses without the opt-in`)
+  assert.equal(existsSync(untouched), false, "and none made anything first")
   const refusal = /refused a run signed in as the person: it sends prompts to the person's own harness accounts\. It runs only with MAKO_REAL_MODELS=1/
   assert.throws(() => readPersonSignIns(userInfo().homedir), refusal, "their home")
   if (process.platform !== "win32") {
@@ -180,4 +202,4 @@ try {
   else process.env["HOME"] = saved.home
 }
 
-console.log(`Real-model guard: of ${files.length} scripts none reaches a credential or key around the chokepoints (${Object.keys(EXEMPT).length} named that send nothing); ${realSuites.size} npm suites are real-model scripts alone and refuse; chains and CI (${ciFiles.length} files) skip each of their ${skipped} real parts; the guard refuses without ${REAL_MODELS_VARIABLE}=1 and skips in a chain, and the person's sign-ins stay unread without it`)
+console.log(`Real-model guard: of ${files.length} scripts none reaches a credential or key around the chokepoints (${Object.keys(EXEMPT).length} named that send nothing); ${realSuites.size} npm suites are real-model scripts alone and refuse; chains and CI (${ciFiles.length} files) skip each of their ${skipped} real parts; the guard refuses without ${REAL_MODELS_VARIABLE}=1 and skips in a chain, and each of the ${Object.keys(CHOKEPOINT_CALLS).length} chokepoints refuses before it makes or reads anything`)
