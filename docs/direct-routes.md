@@ -344,7 +344,11 @@ the desktop asks the owner every half second whether it's back (the passive
 through, asked once more. The gateway's refusal applied nothing, and a
 refusal whose outcome is unknown is never sent again. Past those 5 seconds,
 or for an owner the account says went quiet (sleeping, quitting, signing
-out), the change is refused or queued at once, as before. Without this
+out), the change is refused or queued at once, as before. A Session that
+moved to another owner while its change waited refuses the change rather
+than sending or queueing it for the old owner. Prompts the service sends,
+or that carry earlier ones forward, don't wait: only the person's own
+changes do. Without this
 wait, an approval answered just as its owner woke was refused, and for the
 next 15 seconds every message went to the account's queue while the owner
 was back (the sync scorecard's F8, on a direct route with the owner

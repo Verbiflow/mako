@@ -3447,8 +3447,8 @@ test("a listed Session without history shows only its own waiting messages and p
 })
 
 test("an offline copy only accepts a new message for its own conversation and Session", async () => {
-  // Off, not linking again: nothing waits for it (`RELINK_MS`).
-  const peer = await peerRoutes("lan", undefined, { relinkMs: 0 })
+  // None of these is the person's own message, so none waits for its device to link again (`RELINK_MS`).
+  const peer = await peerRoutes("lan")
   const calls: string[] = []
   peer.account.waitMessage = async (_session, id) => { calls.push(id); return [] }
   peer.account.unwaitMessage = peer.account.editWaiting = async () => []
@@ -3620,6 +3620,28 @@ test("a device still off after the wait is refused as off, and one that said it'
   await assert.rejects(asleep.router.route(channel, [...allow(asleep.first.conversation)[1]]), /is off/)
   assert.ok(performance.now() - started < 1_000, "a device that said it's sleeping isn't waited for")
 })
+
+for (const found of ["by the message", "by a read before it"] as const)
+  test(`a message waiting for its device to link again goes nowhere once its Session moved meanwhile (found off ${found})`, async () => {
+    const peer = await peerRoutes("lan", undefined, { relinkMs: 600 })
+    let moved = false
+    const queued: string[] = []
+    if (found === "by a read before it") {
+      peer.control.online = true
+      await peer.read()
+      peer.control.online = false
+      await peer.read()
+    }
+    peer.account.waitMessage = async () => { queued.push(moved ? "after the move" : "before the move"); return [] }
+    peer.account.unwaitMessage = peer.account.editWaiting = async () => []
+    const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, randomUUID(), "Review", []])
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    moved = true
+    peer.relocate()
+    await assert.rejects(sent)
+    assert.deepEqual(queued, [], "nothing queued for the Session's new place")
+    assert.ok(!peer.ownerCalls.includes("mako:live-prompt"), "nor sent to its old owner")
+  })
 
 for (const signal of ["account", "move check"]) test(`a returning owner heard through the ${signal} restores live controls before the next wake probe`, async () => {
   const machine = await cloudMachine()

@@ -1294,9 +1294,13 @@ export class CloudConversations {
     const firstParent = peer?.off?.readers.has(entry) && !entry.finOf && !entry.capture &&
       !this.#following.has(entry.threadId) && entry.summary?.quietSince === undefined && snapshotRead(channel, args)
     if (peer?.off && peer.off.until > Date.now() && !firstParent &&
-        !(peer.direct && peer.direct !== "removed" && peer.off.checking && !entry.capture && snapshotRead(channel, args)) &&
-        !(runtime && PERSON_CHANGES.has(channel) && await this.#relinked(runtime, peer, entry)))
-      return { handled: true, value: await this.#offCall(entry, channel, args) }
+        !(peer.direct && peer.direct !== "removed" && peer.off.checking && !entry.capture && snapshotRead(channel, args))) {
+      const change = runtime && this.#personChange(channel, args)
+      const back = change && await this.#relinked(runtime, peer, entry)
+      // While it waited, the Session may have moved: what was asked of its old owner goes nowhere else.
+      if (change && (this.#entries.get(id) !== entry || !sameDestination())) throw new Error("This Session has changed. Open it again from its Thread.")
+      if (!back) return { handled: true, value: await this.#offCall(entry, channel, args) }
+    }
     let heard = peer?.heard
     let path = peer?.path
     try {
@@ -1397,13 +1401,18 @@ export class CloudConversations {
       if (!sameDestination()) throw error
       if (peer.heard === heard) this.#deviceOff(entry, peer, path)
       // Refused unapplied: a device only linking again is asked once more as it's back, so the person's change lands.
-      if (peer.off && PERSON_CHANGES.has(channel) && await this.#relinked(entry.runtime, peer, entry) &&
-          this.#entries.get(id) === entry && sameDestination()) {
-        try {
-          return { handled: true, value: await this.#call(entry, channel, args) }
-        } catch (again) {
-          if (!(again instanceof OwnerUnavailableError) || again.unconfirmed || this.#peers.get(entry.runtime) !== peer) throw again
-          this.#deviceOff(entry, peer, peer.path)
+      if (peer.off && this.#personChange(channel, args)) {
+        const back = await this.#relinked(entry.runtime, peer, entry)
+        // A refusal for the former owner never sends or queues anything to a Session that moved while it waited.
+        if (this.#entries.get(id) !== entry || !sameDestination()) throw error
+        if (back) {
+          try {
+            return { handled: true, value: await this.#call(entry, channel, args) }
+          } catch (again) {
+            if (!(again instanceof OwnerUnavailableError) || again.unconfirmed || this.#peers.get(entry.runtime) !== peer) throw again
+            if (this.#entries.get(id) !== entry || !sameDestination()) throw again
+            this.#deviceOff(entry, peer, peer.path)
+          }
         }
       }
       return { handled: true, value: await this.#offCall(entry, channel, args) }
@@ -1775,6 +1784,18 @@ export class CloudConversations {
     if (!(Date.parse(at) > refused) || (batch.emittedAt !== undefined && batch.emittedAt <= refused)) return
     off.checkedActivity = true
     void this.#checkOwner(runtime, peer, entry)
+  }
+
+  /**
+   * Whether a call is a change the person asked for, which waits for a device that may only be linking again: a
+   * message Mako sends for itself (a service's continuation) or carries on from elsewhere is refused by the copy
+   * either way (`CopyHistory`), and isn't held up for it.
+   */
+  #personChange(channel: string, args: readonly unknown[]): boolean {
+    if (!PERSON_CHANGES.has(channel)) return false
+    if (channel !== "mako:live-prompt") return true
+    const [, , , , , origin, carried] = this.#inputs.of("mako:live-prompt").parse(args)
+    return (!origin || origin === "queue") && !carried
   }
 
   /**
