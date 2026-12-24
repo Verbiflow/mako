@@ -158,10 +158,19 @@ write many times a turn. macOS reports such a write only when the file is closed
 row, asked for a capture, and pushed that capture to the account. A Windows owner did that about seven times as often
 as a Mac for the same turns, because the Mac picked these files up at its 15 s look at active Sessions. The catalog
 now paces a write to a listed Session that nothing follows, and to a driver stream (`WRITE_PACE_MS`). A file quiet
-for a pace is looked at at once. Later writes in that pace are folded into one look at its end. So every platform
-moves the row and captures about as often for the same work. A new Session, a sidecar and a shared store are still
-read at each write. So is a followed one: the viewer's, or an agent run's, which follows its Session while it runs. `packages/sessions/test/held-writes.mjs` feeds the catalog the sequence a Windows
-watch reports.
+for a pace is looked at at once. Later writes in that pace are folded into one look at its end.
+
+A harness that opens and closes its file at each write (Claude Code's transcript) is reported at every write on every
+platform. Windows and Linux name that a `change`; macOS names it a `rename`, as it names a file that appears or goes.
+The catalog tells them apart by the file itself: a `rename` whose path still holds the same file (its device and
+inode) as when one was last heard there is a write and is paced. A file that appeared, went or was replaced by another
+is looked at at once. So the same work moves a row and captures as often on every platform.
+
+A new Session, a sidecar and a shared store are still read at each write. So is the Session open in the viewer, which
+follows it. An agent run doesn't follow its Session: it watches its files (`watchWrites`, a stat every 500 ms), is
+told when they change, and reads its own tail. Its row, capture and push keep the pace, as for a Session nobody reads.
+`packages/sessions/test/held-writes.mjs` feeds the catalog the sequences a Windows watch and a macOS watch report, and
+`scripts/test-followed-run-writes.ts` drives a run's watch end to end.
 
 ## Joining an account from Windows
 

@@ -484,12 +484,15 @@ a harness slow to come up holds its place, never the queue; a freed place
 is taken within a few milliseconds (`test:background-agents`). One a
 Thread's shell ran is followed through its own Session in the catalog and
 its process (`agent-runs.ts`, at most `TAIL_READS_PER_SECOND` tail reads
-across the host), its end written once. The run follows that Session in the
-catalog while it goes on, as the viewer does (`ReaderFollows`), so each
-write reaches its tail read within `READ_EVERY_MS`. Unfollowed, a Session is looked at once a
-pace (`WRITE_PACE_MS`), and on macOS a file its harness holds open (Codex's
-rollout) only then: a Codex run's steps showed up to 15 s late
-(`test-followed-run-writes.ts`). Linking it again with another pid
+across the host), its end written once. While the run goes on, the catalog
+watches that Session's files for it (`watchWrites`: a stat every 500 ms,
+nothing decoded), so each write reaches its tail read within
+`READ_EVERY_MS`. Its row, capture and push keep the pace of a Session nobody
+reads (`WRITE_PACE_MS`); before the watch, on macOS a file its harness holds
+open (Codex's rollout) was seen only then, and a Codex run's steps showed up
+to 15 s late (`test-followed-run-writes.ts`). The watch ends with the run:
+its kept end, an end another host kept (taken in at the next write), or its
+edge let go. Linking it again with another pid
 follows it there, and the link's name is its Thread's title. When its
 process goes, a process of its Apex's shell holding its Session is the same
 run (a chat resumed to hand it a message), and otherwise its end waits until
