@@ -1,6 +1,7 @@
 import { stopLive, stopTask } from "./live-stop"
 import { answerLiveApproval } from "./live-approvals"
 import { inboxView } from "@/state/inbox-view"
+import { personActed } from "@/state/open-when-listed"
 import type { WorktreeStart } from "@mako/host/contracts/thread-worktrees"
 import type { TurnFileWriters, TurnUndoPreview, TurnUndoResult, TurnUndoScope } from "@mako/host/contracts/turn-review"
 import { durableAttachments, messageRequestId, saveMessage, settleMessage } from "@/state/message-outbox"
@@ -857,6 +858,8 @@ export const acp = {
   },
 
   async send(text: string, attachments: PromptAttachment[] = []): Promise<boolean> {
+    // Sent where the person is: an open the window held for its listing doesn't take the screen from them.
+    personActed()
     const current = activeAcp(acpStore.get())
     if (!current) return Promise.resolve(false)
     if (current.kind === "starting") {

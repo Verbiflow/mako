@@ -77,7 +77,11 @@ local.setItem("mako:last-conversation", shownLast.session.id)
 const owners = new Map([asked, newer, shownLast].map((owned) => [owned.session.id, owned]))
 const listed = new Set([newer.session.id, ...chosen.atBoot ? [asked.session.id] : []])
 const reader = new LiveHistoryReader()
-mock.method(getMako(), "liveRead", (id: string, input: LiveHistoryRead) => reader.read(id, input, async () => (listed.has(id) ? owners.get(id) ?? null : null)))
+const reads: string[] = []
+mock.method(getMako(), "liveRead", (id: string, input: LiveHistoryRead) => {
+  reads.push(id)
+  return reader.read(id, input, async () => (listed.has(id) ? owners.get(id) ?? null : null))
+})
 let receive: (event: HostEvent) => void = () => {}
 mock.method(getMako(), "onEvent", (listener: typeof receive) => {
   receive = listener
@@ -129,4 +133,6 @@ if (!chosen.atBoot) {
   await settled()
 }
 assert.ok(shown(asked.session.id), `the ask's conversation is shown; shown instead: ${acpStore.get().activeKey}`)
+// Named by the boot's listing, it's opened before the start picks anything to show meanwhile, so nothing else is read.
+if (chosen.atBoot) assert.deepEqual([...new Set(reads)], [asked.session.id], "only the ask's conversation is read")
 process.exit(0)

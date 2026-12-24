@@ -1,7 +1,9 @@
 // A window asked to open a conversation it doesn't list yet (another device's, on a slow link, listed here seconds
 // after its owner reported it) opens it once the listing names it: the one it last showed at its first start, a
 // reload's, one a notification or a link names, and one the menu bar names, past the 8 s it used to give up after.
-// Unless the person opened anything meanwhile, a pane included, even if they came back: then the screen stays theirs.
+// Unless the person did anything meanwhile: opened anything, a pane included, even if they came back; changed what's on
+// screen without an open (started a Thread, closed a tab, opened a shared link, a fork, a Fin in its Apex); or typed or
+// sent. Then the screen stays theirs.
 import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { setImmediate as tick, setTimeout as sleep } from "node:timers/promises"
@@ -38,6 +40,8 @@ const { installNotificationEnvironment, notificationsStore, openSubjectId } = aw
 const { openWhenListed, heldOpen } = await import("../src/state/open-when-listed")
 const { automationsPane, inboxView, inboxViewStore } = await import("../src/state/inbox-view")
 const { openNotificationSubject } = await import("../src/state/notification-open")
+const { actions } = await import("../src/state/session")
+const { tabsStore } = await import("../src/state/tabs")
 installMockBridge()
 mock.method(toast, "error", () => "fixture")
 mock.method(toast, "info", () => "fixture")
@@ -73,9 +77,17 @@ function shown(id: string): boolean {
   return acpStore.get().activeKey === id && held?.kind === "live" && held.hydrated === true
 }
 
-/** Each check by its name, PASS or FAIL with why; the suite fails if any does. */
+/**
+ * Each check by its name, PASS or FAIL with why; the suite fails if any does. Each starts on a window showing nothing,
+ * with nothing covering it and no storage: clearing what's shown writes the window's reload key, so that's cleared after.
+ */
 const failed: string[] = []
 async function test(name: string, check: () => Promise<void>): Promise<void> {
+  acpStore.set({ activeKey: null })
+  inboxViewStore.set({ open: false, automations: false, pulls: false })
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, enumerable: true, writable: true, value: local })
+  local.clear()
+  perWindow.clear()
   try {
     await check()
     console.log(`PASS: ${name}`)
@@ -221,15 +233,165 @@ await test("the person going to another conversation and back keeps the screen t
   assert.equal(acpStore.get().activeKey, first.session.id, "the person's own pick stays")
 })
 
+await test("a notice for a listed conversation doesn't open once the person moved while it was on its way", async () => {
+  const stop = installNotificationEnvironment({
+    visibleSubjects: () => new Set(), focused: () => true, now: () => Date.now(), cue: () => {}, toast: () => {}, dismissToast: () => {},
+    desktop: async () => true, dismissDesktop: () => {}, badge: () => {}, schedule: () => () => {}, announces: () => true,
+    open: (subject) => void openNotificationSubject(subject),
+  })
+  const own = elsewhere(20)
+  list(own)
+  await settled()
+  // The click claims the person's intent before the opener loads; they open Automations before it has.
+  openSubjectId(`live:${own.session.id}`)
+  automationsPane.open()
+  await settled()
+  assert.equal(acpStore.get().activeKey, null, "what the person opened since stays")
+  automationsPane.close()
+  stop()
+})
+
+await test("closing the tab on screen counts as the person's move", async () => {
+  const first = elsewhere(21)
+  const own = elsewhere(22)
+  list(first)
+  acp.open(first.session.id)
+  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  const tab = (id: string) => ({ id, title: id, cwd: "/tmp", working: false, streaming: false, unread: false })
+  tabsStore.set({ tabs: [tab("tab-1"), tab("tab-2")], activeId: "tab-2" })
+  await actions.closeTab("tab-2")
+  await settled()
+  list(own)
+  await settled()
+  assert.notEqual(acpStore.get().activeKey, own.session.id, "the held open didn't take the screen after the person closed the tab")
+})
+
+await test("a conversation the person activates without an open, as a shared link does, stays theirs", async () => {
+  const first = elsewhere(23)
+  const second = elsewhere(24)
+  const own = elsewhere(25)
+  list(first)
+  list(second)
+  acp.open(first.session.id)
+  openWhenListed(own.session.id, "notification", (key) => acp.open(key))
+  // Settings › Account › Shared links activates directly (account-section.tsx).
+  acp.activate(second.session.id)
+  list(own)
+  await settled()
+  assert.equal(acpStore.get().activeKey, second.session.id)
+})
+
+await test("a Thread the person starts from New isn't replaced by the launch's restore", async () => {
+  const { beginStart } = await import("../src/state/acp-start")
+  // First start: the conversation the app last showed isn't listed yet, and nothing else is: the window shows New.
+  const own = elsewhere(26)
+  local.setItem("mako:last-conversation", own.session.id)
+  hydrateLiveSummaries([])
+  await settled()
+  assert.deepEqual(heldOpen(), { id: own.session.id, cause: "launch" }, "the launch holds the last-shown conversation")
+  // The person types into New and sends: a Thread starts and is on screen.
+  const started = beginStart({ harness: "claude", cwd: "/tmp/open-when-listed", blocks: [], hiddenUserPrompt: null })
+  list(own)
+  await settled()
+  assert.equal(acpStore.get().activeKey, started.key, "the Thread the person started stays on screen")
+})
+
+await test("the person going to another conversation and back without an open still counts", async () => {
+  const first = elsewhere(27)
+  const second = elsewhere(28)
+  const own = elsewhere(29)
+  list(first)
+  list(second)
+  acp.activate(first.session.id)
+  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  acp.activate(second.session.id)
+  acp.activate(first.session.id)
+  list(own)
+  await settled()
+  assert.equal(acpStore.get().activeKey, first.session.id)
+})
+
+await test("typing in the composer, or sending, lets the held ask go", async () => {
+  const { noteComposing } = await import("../src/state/prewarm")
+  const first = elsewhere(30)
+  const own = elsewhere(31)
+  const later = elsewhere(32)
+  list(first)
+  acp.open(first.session.id)
+  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  noteComposing("hello")
+  assert.equal(heldOpen(), undefined, "typing lets it go")
+  openWhenListed(later.session.id, "menu-bar", (key) => acp.open(key))
+  await acp.send("hello")
+  assert.equal(heldOpen(), undefined, "sending lets it go")
+  list(own)
+  list(later)
+  await settled()
+  assert.equal(acpStore.get().activeKey, first.session.id, "the person stays where they're at work")
+})
+
+await test("a fork that opens at once, as a rewind's, stays the person's", async () => {
+  const first = elsewhere(33)
+  const own = elsewhere(34)
+  const fork = elsewhere(35)
+  list(first)
+  acp.open(first.session.id)
+  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  mock.method(getMako(), "liveRewind", async () => ({ ...fork, elsewhere: undefined }))
+  await acp.rewind(first.session.id, { id: fork.session.id, requestId: auditId(7999), expectedId: first.session.id })
+  assert.equal(acpStore.get().activeKey, fork.session.id, "the fork is on screen")
+  list(own)
+  await settled()
+  assert.equal(acpStore.get().activeKey, fork.session.id)
+})
+
+await test("opening a Fin in its Apex claims the person's open from the click", async () => {
+  const { openFinInApex } = await import("../src/state/apex-fins")
+  const { NativeAgentSchema } = await import("@mako/host/contracts/native-agents")
+  const first = elsewhere(36)
+  const own = elsewhere(37)
+  list(first)
+  acp.open(first.session.id)
+  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  // Another device's Fin can take seconds to resolve; what's on screen hasn't changed yet when its ask is listed.
+  openFinInApex(auditId(7998), "Apex", NativeAgentSchema.parse({ bindingId: "fin", provider: "claude", observedAt: 1, nativeId: "fin", title: "Fin", state: { kind: "working" } }))
+  list(own)
+  await settled()
+  assert.equal(acpStore.get().activeKey, first.session.id)
+})
+
+await test("a restore held at a start leaves an open the person has under way alone", async () => {
+  const own = elsewhere(38)
+  const theirs = inboxView.pendingOpen()
+  local.setItem("mako:last-conversation", own.session.id)
+  hydrateLiveSummaries([])
+  await settled()
+  assert.deepEqual(heldOpen(), { id: own.session.id, cause: "launch" })
+  assert.ok(theirs(), "the person's open still stands")
+})
+
+await test("an ask the person has left since doesn't hold back the window's restore", async () => {
+  const asked = elsewhere(39)
+  const own = elsewhere(40)
+  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  inboxView.open()
+  openWhenListed(own.session.id, "reload", () => {})
+  assert.deepEqual(heldOpen(), { id: own.session.id, cause: "reload" })
+})
+
 await test("the scorecard's start measures the held open, and leaves the window's storage as it was", async () => {
   const { restoreAtStart } = await import("./lib/scorecard-restore")
   const desk = (live: LiveSnapshot[]) => ({ boot: async () => ({ live }), hydrateLiveSummaries, store: acpStore, heldOpen })
   // Made as the owner creates it: not listed yet, so held until the listing names it.
   acpStore.set({ activeKey: null })
   const own = elsewhere(15)
+  // Defined by a getter, as Node's own is, so a start that put back a plain value would show.
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, enumerable: true, get: () => local })
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
   const starting = restoreAtStart(desk([]), own.session.id, 5_000)
   await settled()
   assert.equal(globalThis.localStorage, local, "the app's storage is back as soon as the start has read it")
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, "localStorage"), descriptor, "as it was defined")
   assert.equal(globalThis.sessionStorage, perWindow, "and the window's")
   list(own)
   const restored = await starting
@@ -250,7 +412,6 @@ await test("the menu bar opens its conversation once it's listed, past 8 s", asy
     receive = listener
     return () => {}
   })
-  const { actions } = await import("../src/state/session")
   const dispose = await actions.boot()
   acpStore.set({ activeKey: null })
   const own = elsewhere(7)

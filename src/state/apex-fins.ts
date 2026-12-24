@@ -147,6 +147,9 @@ let cancelPending: (() => void) | undefined
 /** Open `child` in place, inside the Apex's Thread: its live conversation, else its saved transcript. */
 export function openFinInApex(apex: string, apexTitle: string, child: NativeAgent): void {
   cancelPending?.()
+  // The person's open, from the moment they click: another device's Fin can take seconds to resolve, and an open the
+  // window held for its listing mustn't take the screen meanwhile (`open-when-listed.ts`).
+  inboxView.pendingOpen()
   const choice = ++pick
   const { routes } = windowRoutesStore.get()
   if (routes?.fin) {

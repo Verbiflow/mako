@@ -23,7 +23,7 @@ import { toast } from "sonner"
 import { settleMessage } from "@/state/message-outbox"
 import { listedDraftKey } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
-import { openListed, openWhenListed } from "@/state/open-when-listed"
+import { asWindow, openListed, openWhenListed } from "@/state/open-when-listed"
 import type { LiveListing } from "@mako/host/contracts/host-events-boot"
 import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
@@ -1241,7 +1241,7 @@ export function hydrateLiveSummaries(
     // The selected conversation may belong to another host and therefore be
     // absent from this host's boot list. Its persisted route can restore it.
     const key = selection.key
-    acpStore.set({ activeKey: key })
+    asWindow(() => acpStore.set({ activeKey: key }))
     void hydrateLive(key, false, false, false, "open").then(() => {
       if (acpStore.get().activeKey !== key) return
       const restored = acpStore.get().conversations[key]
@@ -1249,7 +1249,7 @@ export function hydrateLiveSummaries(
       else {
         // Another device's conversation this host doesn't list yet, on a slow link seconds after its owner did: the
         // listing that names it opens it.
-        acpStore.set({ activeKey: null })
+        asWindow(() => acpStore.set({ activeKey: null }))
         openWhenListed(key, "reload", openRestored)
       }
     })
@@ -1257,9 +1257,11 @@ export function hydrateLiveSummaries(
   }
   if (selection?.kind === "listed") {
     const selected = selection.summary
-    acpStore.set({ activeKey: selected.session.id })
-    threadsStore.set({ composerHarness: selected.session.harness })
-    refreshOnOpen(selected.session.id)
+    asWindow(() => {
+      acpStore.set({ activeKey: selected.session.id })
+      threadsStore.set({ composerHarness: selected.session.harness })
+      refreshOnOpen(selected.session.id)
+    })
   }
   // A first start whose last conversation this host doesn't list yet shows what it lists meanwhile, and that one once
   // it's listed.

@@ -81,6 +81,8 @@ export function openTabInPane(paneId: string, thread: string | undefined, tab: S
  * that follows puts that Thread beside what was there, not over it.
  */
 export function openInPane(tab: SessionTab, thread: string, side: PaneSide, shown?: PaneSession): boolean {
+  // The person's open, even where the pane in focus keeps showing what it did (`open-when-listed.ts`).
+  inboxView.pendingOpen()
   const state = viewerStore.get()
   const session = { thread, tab: tab.id }
   const focusedShows = shown ?? onScreenSession()
