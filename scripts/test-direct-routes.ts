@@ -545,6 +545,39 @@ for (const gatewayAnswers of [false, true]) test(`a direct connection that ends 
   routed.close()
 })
 
+test("a direct connection that ends young is the route's failure when the gateway is heard only after its retry was made", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  const sockets: WebSocket[] = []
+  let answered = 0
+  // A slow link: the gateway's answer comes after the first step's wait has run out and the route was tried again.
+  const routed = directRoutedSession({ ...gateway.session, heard: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    answered += 1
+    return true
+  } }, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => {
+      const socket = connect(route, clientsPath, token(phone))
+      sockets.push(socket)
+      return socket
+    },
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [100, 20_000],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  for (let cut = 1; cut <= 3; cut++) {
+    await until(() => routed.routeOf(runtimeId)?.via === "direct" && answered === cut - 1, `the direct route taken, and the last cut judged, before cut ${cut}`)
+    for (const socket of sockets.splice(0)) socket.terminate()
+    await until(() => routed.routeOf(runtimeId)?.via === "gateway", `on the gateway after cut ${cut}`)
+  }
+  const route = routed.routeOf(runtimeId)
+  assert.ok(route?.via === "gateway")
+  assert.equal(route.failures, 2, "the two judged late, counted")
+  assert.ok(route.retryAt! - Date.now() > 10_000, "and the route backs off rather than being tried every step")
+  routed.close()
+})
+
 for (const gatewayAnswers of [false, true]) test(`a lookup of a device's routes that couldn't be made, not one of a device that has none, ${gatewayAnswers ? "counts against the route where the gateway answers, and backs off" : "waits, with nothing scheduled or counted while the gateway isn't heard, and asks again when it is"}`, bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   let lookups = 0
