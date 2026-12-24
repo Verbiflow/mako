@@ -951,6 +951,56 @@ test("a previously paged tool image rechecks one old journal row, never treating
   }
 })
 
+test("the person's browser or phone reads a page's tool picture and answer picture as a desktop does; a shared page's viewer reads neither", async t => {
+  const d = await pair(t)
+  const { root, snapshot, read } = await d.output()
+  const id = d.row.conversation
+  const folder = join(root, "conversations")
+  const { entry, path } = toolImage(root, Buffer.from("ffd8ffe000104a464946", "hex"))
+  const shot = join(root, "shots", "web.png")
+  await mkdir(dirname(shot), { recursive: true })
+  await writeFile(shot, await sharp({ create: { width: 32, height: 24, channels: 3, background: "#aa6633" } }).png().toBuffer())
+  const answer = { type: "text" as const, id: "web-answer", text: `Here: ![shot](${shot})`, at: Date.now() }
+  snapshot.blocks = [entry, answer, ...Array.from({ length: 160 }, (_, i) => ({ type: "text" as const, text: String(i) }))]
+  const writer = new LiveJournal(folder, id)
+  try { writer.commit(snapshot) } finally { writer.close() }
+  d.state.cold = true
+  const phone = `gateway:web:${randomUUID()}`
+  const viewer = "gateway:web:share-0123456789abcdef"
+  const lookup = (client: string) => withHostClient(client, () => read(id, path, "preview"))
+  assert.ok((await lookup(phone)).withheld, "no picture before a page names it")
+  const journal = ColdJournal.open(folder, id)
+  assert.ok(journal)
+  const reader = d.reader
+  reader.released(id)
+  // Closed before the pair's folder goes: Windows won't remove an open database.
+  const media = new TurnMedia(join(root, "web-media"), () => Date.now())
+  const conversations = new ConversationMedia(media, async () => ({ harness: "claude", entries: snapshot.blocks.slice(100) }), (conversation) => reader.servedAnswers(conversation))
+  const page = (client: string, token: string) => withHostClient(client, () => reader.read(id, {
+    kind: "range", token, from: { blocks: 0, base: 0 }, to: { blocks: 2, base: 0 },
+  }, unexpected))
+  try {
+    const first = withHostClient(phone, () => reader.capture(journal.snapshot, undefined, { journal, snapshot: journal.snapshot, still: () => true }))
+    assert.ok(first.history)
+    // A shared page's viewer reads the page, and it names nothing: whoever has the link isn't the person.
+    await page(viewer, first.history.token)
+    assert.equal(reader.imageRow(id, path), undefined)
+    assert.deepEqual(reader.servedAnswers(id), [])
+    await page(phone, first.history.token)
+    assert.equal(reader.imageRow(id, path), 0, "the phone's page names the tool's picture")
+    const drawn = await lookup(phone)
+    assert.ok(drawn.previewUrl && !drawn.withheld, "and the phone reads it, checked against its bytes")
+    assert.ok((await lookup(viewer)).withheld, "a shared page's viewer doesn't, though the page named it")
+    assert.ok((await withHostClient(phone, () => read(id, join(root, "project", "notes.md")))).withheld, "nor does the phone reach anything else a desktop's grant does")
+    const [kept] = await conversations.confirm(id, [{ callId: "answer:web-answer", path: shot }])
+    assert.ok(kept?.kind === "kept", "the answer's picture on that page is kept for it")
+    assert.equal(await conversations.kept(id, kept.media.file), true)
+  } finally {
+    reader.released(id)
+    media.close()
+  }
+})
+
 test("a picture an earlier page's answer links is named once a peer reads that page, and is kept for it then", async t => {
   const d = await pair(t)
   const { root, snapshot } = await d.output()
@@ -1037,7 +1087,9 @@ test("only verified inline tool results can leave their conversation", async t =
   snapshot.blocks.pop()
   snapshot.blocks.push(entry)
   assert.ok((await lookup()).previewUrl)
-  assert.ok((await withHostClient("gateway:web:fixture", () => read(id, path))).withheld)
+  // The person's browser reads it as a desktop does; a shared page's viewer, whoever has the link, doesn't.
+  assert.ok((await withHostClient("gateway:web:fixture", () => read(id, path, "preview"))).previewUrl)
+  assert.ok((await withHostClient("gateway:web:share-fixture", () => read(id, path))).withheld)
   assert.ok((await lookup(path.replace("assets", "assets/../assets"))).withheld)
   const large = toolImage(root, Buffer.concat([bytes, Buffer.alloc(256 * 1024)]))
   snapshot.blocks.push(large.entry)

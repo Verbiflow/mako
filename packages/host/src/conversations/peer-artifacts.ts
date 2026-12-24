@@ -4,7 +4,7 @@ import { extname, resolve, sep } from "node:path"
 import { scrubSecrets } from "@mako/sessions/process-log"
 import { sensitivePath } from "@mako/git"
 import { heavy } from "../base/heavy-packages.js"
-import { hostClient } from "../base/host-client.js"
+import { hostClient, personalDevice } from "../base/host-client.js"
 import { onWindows } from "../base/platform.js"
 import { INLINE_OUTPUT_BYTES, LINKED_EVIDENCE, MISSING_FILE, withheldFile, type FileContents, type FileReadPurpose } from "../contracts/git-workspace-search.js"
 import { PAGE_OUTPUT_BYTES, PageOutputMime, type PageOutput } from "../contracts/live-history.js"
@@ -228,22 +228,32 @@ export class PeerArtifacts {
     const { access } = this.#sources
     // A link written with `/` on Windows names the same file as with `\`.
     const native = onWindows() && !assetDigest(path) && localEvidencePath(path) ? path.replaceAll("/", "\\") : path
-    if (!access || !hostClient().startsWith("gateway:desktop:") || !assetDigest(native) && !eligible(native)) return
+    if (!assetDigest(native) && !eligible(native)) return
+    const read = () => this.#read(id, native, purpose, signedThread).then(file => file && native !== path ? { ...file, path } : file)
+    // The person's browser or phone, signed in through the account, reads only a tool's picture a page it read named,
+    // checked against the conversation's records and its bytes as a desktop's read is. It has no pairing, so nothing
+    // else of a desktop's grant (a show, a Fin's report, a Thread's own folders) reaches it this way.
+    if (!hostClient().startsWith("gateway:desktop:"))
+      return personalDevice() && assetDigest(native) && !signedThread ? () => this.#slot(purpose, read, (again) => again()) : undefined
+    if (!access) return
     // The reader joins duplicates only until its next batch. A later open needs a fresh owner decision.
-    return () => readPeerHistory(access, id, async () => {
-      const queued = this.#running >= 2
-      if (queued) {
-        const waiting = purpose ? this.#previews : this.#opens
-        if (waiting.length >= (purpose ? 4 : 16)) return
-        await new Promise<void>(start => waiting.push(start))
-      } else this.#running++
-      try {
-        const read = () => this.#read(id, native, purpose, signedThread).then(file => file && native !== path ? { ...file, path } : file)
-        return await (queued ? readPeerHistory(access, id, read) : read())
-      } finally {
-        this.#release()
-      }
-    })
+    return () => readPeerHistory(access, id, () => this.#slot(purpose, read, (again) => readPeerHistory(access, id, again)))
+  }
+
+  /** `read` in one of the two read slots, or queued for one, `recheck`ed when it waited: what it was allowed may have changed. */
+  async #slot<T>(purpose: FileReadPurpose | undefined, read: () => Promise<T | undefined>,
+    recheck: (read: () => Promise<T | undefined>) => Promise<T | undefined>): Promise<T | undefined> {
+    const queued = this.#running >= 2
+    if (queued) {
+      const waiting = purpose ? this.#previews : this.#opens
+      if (waiting.length >= (purpose ? 4 : 16)) return
+      await new Promise<void>(start => waiting.push(start))
+    } else this.#running++
+    try {
+      return await (queued ? recheck(read) : read())
+    } finally {
+      this.#release()
+    }
   }
 
   async #read(id: string, path: string, purpose?: FileReadPurpose, signedThread?: string): Promise<FileContents | undefined> {
