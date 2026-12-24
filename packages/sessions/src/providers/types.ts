@@ -105,6 +105,13 @@ export interface SessionProvider {
   statShared?(paths: string[]): Promise<Map<string, NativeFile> | null>
 
   /**
+   * Which of a session's watched files (`entryPaths`) every session of its store writes too: a write to one of them is
+   * checked with `statShared`, and a write to the session's others tells its run at once. Defaults to all of them where
+   * `rescanRoot` says the session's store is shared, and to none elsewhere.
+   */
+  sharedPaths?(path: string): string[]
+
+  /**
    * A write under the root may not be the session file itself — Grok keeps
    * `summary.json` beside `updates.jsonl`. Return the native file the catalog
    * should refresh, or null to ignore the event. Unset means the watched path

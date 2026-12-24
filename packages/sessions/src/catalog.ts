@@ -1996,12 +1996,14 @@ export class SessionCatalog {
    * (`statShared`), kept in the same files as every other session there.
    */
   private sharedStoreOf(provider: SessionProvider, path: string, files: string[]): SharedStore | null {
-    if (!provider.statShared || !rescansFor(provider, path)) return null
-    const key = files.join("\n")
+    if (!provider.statShared) return null
+    const shared = provider.sharedPaths?.(path).filter((file) => files.includes(file)) ?? (rescansFor(provider, path) ? files : [])
+    if (shared.length === 0) return null
+    const key = shared.join("\n")
     let store = this.sharedStores.get(key)
     if (store && store.provider !== provider) return null
     if (!store) {
-      store = { provider, key, files, sessions: new Set(), stamps: new Map(), identity: "", lookedAt: -Infinity, later: null, looking: false, again: false }
+      store = { provider, key, files: shared, sessions: new Set(), stamps: new Map(), identity: "", lookedAt: -Infinity, later: null, looking: false, again: false }
       this.sharedStores.set(key, store)
     }
     store.sessions.add(path)
@@ -2009,13 +2011,13 @@ export class SessionCatalog {
   }
 
   /**
-   * One of a watched session's files changed: each session kept there is told (`tellWritten`), or, for a store many
-   * sessions share, each whose stamp moved (`lookShared`).
+   * One of a watched session's files changed: each session kept there is told (`tellWritten`), or, for a file of a
+   * store many sessions share, each whose stamp moved (`lookShared`).
    */
   private fileWritten(file: string): void {
     for (const path of this.writeFiles.get(file)?.sessions ?? []) {
       const store = this.writeWatches.get(path)?.store
-      if (store) this.lookShared(store)
+      if (store?.files.includes(file)) this.lookShared(store)
       else this.tellWritten(path)
     }
   }
