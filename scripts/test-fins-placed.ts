@@ -20,7 +20,9 @@ import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { OUTBOX_JOB, type PlaceDevice, type PlaceLink } from "@mako/host/conversations/agent-places"
 import { declareAgentMethods, type AgentCallTrust } from "@mako/host/conversations/agent-tools"
-import { machineAgentCallTrust } from "@mako/host/control/machine-agent-calls"
+import { hostAgentCallTrust, machineAgentCallTrust } from "@mako/host/control/machine-agent-calls"
+import { MachineRunner } from "@mako/host/control/machine-runner"
+import { machineDevicesPath } from "@mako/protocol/device-control"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { remoteKey } from "@mako/host/conversations/placed-checkouts"
 import type { FolderSource, PlaceProject } from "@mako/host/contracts/place-checkout"
@@ -1905,18 +1907,34 @@ const HOLD_WORDS = /only from that device|doesn't list the device|couldn't read 
 
 /**
  * A cloud machine keeps no grants, and a desktop's calls to it carry none: it holds an Apex's call to its account's own
- * list of its desktops (`machineAgentCallTrust`), as `declareCoreConversationMethods` installs it there. The account's
- * desktop places, lists, reads, messages, answers, stops, moves and cancels its Fin there; another account's desktop, a
- * desktop speaking for an Apex on another device, a browser, a phone and the machine's own socket do none of it; nor
- * does anyone when the machine can't read the account's devices, or on a host with neither grants nor that list.
+ * list of its devices, installed as `declareCoreConversationMethods` installs it there (`hostAgentCallTrust`, reading
+ * the list from the account on the machine's credential). The account's Mac places, lists, reads, messages, answers,
+ * stops, moves and cancels its Fin there, and so does an Apex on the account's machine with no window; another
+ * account's desktop, a desktop speaking for an Apex on another device, a browser or the cloud machine calling itself a
+ * desktop, a phone and the machine's own socket do none of it; nor does anyone when the machine can't read the
+ * account's devices, or on a host with neither grants nor that list. A device taken off the list is refused once the
+ * read it was allowed by is old.
  */
 async function cloudMachineHoldsApexCalls(): Promise<void> {
   const cloud = account()
   const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
-  let listed: { id: string; kind: string }[] = []
-  // Run as a cloud machine runs: signed in to no account, its calls held by its account's devices alone.
-  const machine = await device(cloud, "Cloud", (turn) => (isBrief(turn.text) ? "The grid is fixed: its result." : "Done."), {}, machineAgentCallTrust(async () => listed))
-  listed = [{ id: mac.id, kind: "desktop" }, { id: machine.id, kind: "runtime" }]
+  const headless = randomUUID()
+  let listed: { id: string; kind: "desktop" | "runtime" }[] = []
+  let devicesAnswer = 200
+  let clock = 0
+  const link = { gatewayUrl: "https://gateway.test", machine: "m-0123456789abcdef", credential: "machine-secret" }
+  // SAFETY: the machine's reach calls fetch with a URL and an init alone, which this answers as the account would.
+  const accountAnswers = (async (url: URL | string) => {
+    assert.equal(new URL(String(url)).pathname, machineDevicesPath(link.machine), "the machine reads its account's devices")
+    const devices = listed.map((each) => ({ ...each, name: each.kind === "desktop" ? "MacBook" : "Build box" }))
+    return new Response(JSON.stringify({ devices }), { status: devicesAnswer, headers: { "content-type": "application/json" } })
+  }) as typeof fetch
+  const machineHold = (fetching: typeof fetch) => hostAgentCallTrust({
+    deviceTrust: undefined, machineRunner: new MachineRunner(() => link, fetching), machineLink: () => link, label: (apex) => apex, fetching, now: () => clock,
+  })
+  // Run as a cloud machine runs: signed in to no account, with no grants, and a runner on the account's credential.
+  const machine = await device(cloud, "Cloud", (turn) => (isBrief(turn.text) ? "The grid is fixed: its result." : "Done."), {}, machineHold(accountAnswers))
+  listed = [{ id: mac.id, kind: "desktop" }, { id: headless, kind: "runtime" }]
   try {
     const apex = await mac.world.apex("codex", "full")
     const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Cloud", clientKey: "grid", cwd: mac.world.root })).child!
@@ -1948,21 +1966,39 @@ async function cloudMachineHoldsApexCalls(): Promise<void> {
         assert.match(why, words, `${who}: ${channel} is refused by the hold (${why})`)
       }
     }
+    const fresh = () => new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
     await refusedAll(machine.methods, other, `gateway:desktop:${other}`, /doesn't list the device/, "another account's desktop")
     await refusedAll(machine.methods, randomUUID(), desktop, /only from that device/, "the account's desktop speaking for an Apex on another device")
-    await refusedAll(machine.methods, machine.id, `gateway:desktop:${machine.id}`, /doesn't list the device/, "a device the account lists as a runtime, not a desktop")
+    // The kind in a stamp is the caller's own word: a browser of the account, or this machine, saying it's a desktop is
+    // still on no list of the account's hosts.
+    const browser = randomUUID()
+    await refusedAll(machine.methods, browser, `gateway:desktop:${browser}`, /doesn't list the device/, "a browser calling itself a desktop")
+    await refusedAll(machine.methods, machine.id, `gateway:desktop:${machine.id}`, /doesn't list the device/, "the cloud machine calling itself a desktop")
     for (const client of [`gateway:web:${randomUUID()}`, `gateway:phone:${randomUUID()}`, "app"])
       await refusedAll(machine.methods, mac.id, client, /only from that device/, client)
     // The machine that can't read its account's devices holds nothing for anyone.
-    const unread = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-    declareAgentMethods(unread, () => machine.world.agents, machineAgentCallTrust(async () => { throw new Error("Mako's cloud answered 503 for your devices.") }))
+    const unread = fresh()
+    devicesAnswer = 503
+    declareAgentMethods(unread, () => machine.world.agents, machineHold(accountAnswers))
     await refusedAll(unread, mac.id, desktop, /couldn't read its account's devices/, "a machine that can't read its account's devices")
+    devicesAnswer = 200
     // A host with neither grants nor its account's devices (a fixture desk, a proof host) holds no Apex's call at all.
-    const ungranted = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-    declareAgentMethods(ungranted, () => machine.world.agents)
+    const ungranted = fresh()
+    const none = hostAgentCallTrust({ deviceTrust: undefined, machineRunner: undefined, machineLink: () => link, label: (apex) => apex })
+    assert.equal(none, undefined, "a host with neither has no hold")
+    declareAgentMethods(ungranted, () => machine.world.agents, none)
     await refusedAll(ungranted, mac.id, desktop, /only from that device/, "a host with no grants and no account's devices")
+    // Only the kinds that run Mako's host count: one this build doesn't know holds nothing.
+    const unknownKind = fresh()
+    declareAgentMethods(unknownKind, () => machine.world.agents, machineAgentCallTrust(async () => [{ id: mac.id, kind: "cli" }]))
+    await refusedAll(unknownKind, mac.id, desktop, /doesn't list the device/, "a device listed as a kind that runs no host")
     assert.equal(machine.world.store.edges().of(fin)?.closedAt, undefined, "none of them stopped or cancelled the Fin")
 
+    // An Apex on the account's machine with no window: the hold lets each of its calls on to the engine.
+    for (const [channel, args] of calls(headless)) {
+      const why = await heldBy(machine.methods, channel, args, `gateway:desktop:${headless}`)
+      assert.ok(why === undefined || !HOLD_WORDS.test(why), `the account's machine with no window: ${channel} isn't held back (${why})`)
+    }
     // The account's own desktop, for the Apex on it: every verb goes on to the engine.
     for (const [channel, args] of calls(mac.id)) {
       const why = await heldBy(machine.methods, channel, args, desktop)
@@ -1971,7 +2007,16 @@ async function cloudMachineHoldsApexCalls(): Promise<void> {
     const read = ReadTextSchema.parse(decodeRuntimeValue(await machine.methods.invoke("mako:agents-read", calls(mac.id)[2]![1], desktop)))
     assert.match(read.text, /its result|Done\./, "and reads its Fin there")
     await until("the Fin the account's desktop stopped", () => machine.world.store.edges().of(fin)?.closedAt !== undefined)
-    console.log("cloud machine: the account's desktop places, lists, reads, messages, answers, stops, moves and cancels its Fin; another account's desktop, another device's Apex, a browser, a phone, the machine's socket, a machine that can't read its devices and a host with no grants do none of it")
+
+    // The Mac taken off the account's list: allowed while the read it was allowed by stands, refused once it's old.
+    listed = [{ id: headless, kind: "runtime" }]
+    const [listChannel, listArgs] = calls(mac.id)[1]!
+    clock = 1_000
+    const cached = await heldBy(machine.methods, listChannel, listArgs, desktop)
+    assert.ok(cached === undefined || !HOLD_WORDS.test(cached), `within the read's 30 s it still stands (${cached})`)
+    clock = 31_000
+    assert.match(await heldBy(machine.methods, listChannel, listArgs, desktop) ?? "", /doesn't list the device/, "once that read is old, the Mac taken off the list is refused")
+    console.log("cloud machine: the account's Mac and its machine with no window place, list, read, message, answer, stop, move and cancel their Fin; another account's desktop, another device's Apex, a browser or the machine calling itself a desktop, a phone, the machine's socket, a machine that can't read its devices and a host with no grants do none of it; a device taken off the list is refused once the read is old")
   } finally {
     await mac.close()
     await machine.close()
