@@ -851,7 +851,8 @@ test("desktop tool images survive an old journal and an offline restart without 
   await assert.rejects(d.bridge.readLiveFile(id, imageReference(paths[0]!)))
 })
 
-test("a tool image read while the owner's next batch arrives still loads; one withdrawn meanwhile doesn't", async t => {
+/** A desktop reading a peer's Thread that holds one tool image, and a way to hold the owner's answer to the next read. */
+async function heldImage(t: TestContext) {
   const jpeg = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#5a7d3c" } }).jpeg().toBuffer()
   let path = ""
   const d = await pair(t, 1, { publishOutputs: async (_, row, root, blocks) => {
@@ -866,34 +867,52 @@ test("a tool image read while the owner's next batch arrives still loads; one wi
   await d.filled()
   await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
   await t.waitFor(() => assert.ok(d.watched.has(id)))
-  // The owner holds the read while its conversation moves on, as a watcher catching up after its link came back sees.
-  const asked = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
-  d.state.before = async () => {
-    asked.resolve()
-    await release.promise
+  const expected = "data:image/jpeg;base64," + jpeg.toString("base64")
+  /** Reads the image, holding the owner's answer until `meanwhile` is done. */
+  const read = async (meanwhile: () => Promise<void> | void, purpose?: "preview") => {
+    const asked = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    d.state.before = async () => {
+      asked.resolve()
+      await release.promise
+    }
+    const answer = d.bridge.readLiveFile(id, path, purpose)
+    await asked.promise
+    await meanwhile()
+    release.resolve()
+    return answer
   }
-  const cursor = d.events.length
-  const preview = d.bridge.readLiveFile(id, path, "preview")
-  await asked.promise
-  d.state.revision++
-  d.batch(d.state.epoch)
-  await t.waitFor(() => assert.ok(d.events.slice(cursor).some(event => event.type === "live-batch")))
-  release.resolve()
-  assert.equal((await preview).previewUrl, "data:image/jpeg;base64," + jpeg.toString("base64"))
-  // A withdrawal still retires what the owner answered before it, even once the same Session is listed again.
-  const again = Promise.withResolvers<void>()
-  const held = Promise.withResolvers<void>()
-  d.state.before = async () => {
-    again.resolve()
-    await held.promise
-  }
-  const withdrawn = d.bridge.readLiveFile(id, path)
-  await again.promise
-  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
-  d.change({ type: "sessions-listed", sessions: [d.row] })
-  held.resolve()
-  await assert.rejects(withdrawn)
+  return { d, expected, read }
+}
+
+test("a tool image read while the owner's next batch arrives still loads", async t => {
+  const { d, expected, read } = await heldImage(t)
+  // As a watcher catching up after its link came back hears it.
+  const answer = await read(async () => {
+    const cursor = d.events.length
+    d.state.revision++
+    d.batch(d.state.epoch)
+    await t.waitFor(() => assert.ok(d.events.slice(cursor).some(event => event.type === "live-batch")))
+  }, "preview")
+  assert.equal(answer.previewUrl, expected)
+})
+
+test("a tool image read while its Session is relisted still loads", async t => {
+  const { d, expected, read } = await heldImage(t)
+  // With nothing disturbed, a turn's end relists its Session once its record is saved, while the picture is still read.
+  const answer = await read(() => {
+    const ended = new Date().toISOString()
+    d.change({ type: "sessions-listed", sessions: [{ ...d.row, activityAt: ended, changedAt: ended }] })
+  }, "preview")
+  assert.equal(answer.previewUrl, expected)
+})
+
+test("a tool image read across a withdrawal is refused, even once its Session is listed again", async t => {
+  const { d, read } = await heldImage(t)
+  await assert.rejects(read(() => {
+    d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+    d.change({ type: "sessions-listed", sessions: [d.row] })
+  }))
 })
 
 test("a desktop sees journal images inside a refreshed native history and its offline pages", async t => {
