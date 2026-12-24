@@ -132,6 +132,7 @@ async function checkRuntime() {
     admission,
     updates,
     windows: host.windows,
+    olderLeft: host.olderLeft,
     emit: host.event,
     finish: (action) => {
       completed.push(action)

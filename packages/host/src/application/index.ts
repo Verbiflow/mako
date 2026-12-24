@@ -61,6 +61,8 @@ interface ApplicationDependencies {
   emit(event: HostEvent): void
   /** The clients with a desk window open, each of which saves its drafts and acknowledges before the host stops. */
   windows(): string[]
+  /** Calls `left` when an older desk (`windows`) ends its last stream; returns what stops the calls. */
+  olderLeft(left: (client: string) => void): () => void
   /** Stops this host for a client's quit, restart or update, once its work allows. */
   finish(action: LifecycleAction, install?: () => void): void
   wake: WakeWatch
@@ -102,10 +104,18 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
       : []),
   ]
   const closeClients = async (action: LifecycleAction) => {
+    // An older desk whose stream ends can't answer: its going is its word, so it never holds the quit to the deadline.
+    let asked: string | undefined
+    const stop = dependencies.olderLeft((client) => { if (asked) shutdown.acknowledge(asked, client) })
     const windows = new Set(dependencies.windows())
-    await shutdown.request([...windows], (requestId) =>
-      dependencies.emit({ type: "app-shutdown", requestId, action })
-    )
+    try {
+      await shutdown.request([...windows], (requestId) => {
+        asked = requestId
+        dependencies.emit({ type: "app-shutdown", requestId, action })
+      })
+    } finally {
+      stop()
+    }
     if (dependencies.windows().some((client) => !windows.has(client)))
       throw new Error(
         "Another Mako window opened during shutdown. Nothing was installed. Review the open windows and try again."
