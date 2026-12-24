@@ -2095,8 +2095,9 @@ test("a viewer connection whose upgrade the cloud never answers is given up a di
     }
     const tookMs = performance.now() - began
     await assert.rejects(ended, { name: "LinkClosedError" }, "given up")
-    // The account link's round trip on loopback is milliseconds: its slack and three of them, not three of 10 s.
-    assert.ok(tookMs < PROBE_ANSWER_MS + 2_000, `given up ${Math.round(tookMs)} ms after the dial`)
+    // The account link's round trip on loopback is milliseconds: its slack, a dial's 3 s besides its round trips (for a
+    // lost handshake packet, a fresh name lookup and the gateway's own work) and three of them, not three of 10 s.
+    assert.ok(tookMs < PROBE_ANSWER_MS + 3_000 + 3_000, `given up ${Math.round(tookMs)} ms after the dial`)
     session.close()
   } finally { await mac.accounts.close() }
 })

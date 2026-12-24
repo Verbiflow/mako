@@ -409,14 +409,17 @@ export function clientSessionOverSockets(
   const quietCheckMs = options.quietCheckMs ?? 5_000
   const quietProbeMs = options.quietProbeMs ?? 5_000
 
-  /** The round trip this gateway's connections have shown, the longest of them, or one measured outside the session. */
+  /**
+   * The round trip to this gateway as it stands: the longest its connections show for the path now (not one a wake
+   * restarted, nor one measured two heartbeats ago), and one measured outside the session.
+   */
   const shown = (): number | undefined => {
-    let most: number | undefined
+    let most = options.roundTrip?.()
     for (const connection of connections.values()) {
-      const ms = connection.answer?.roundTrip()
+      const ms = connection.answer?.current()
       if (ms !== undefined && (most === undefined || ms > most)) most = ms
     }
-    return most ?? options.roundTrip?.()
+    return most
   }
 
   const connect = (endpoint: ClientEndpoint): Connection => {
