@@ -3,6 +3,9 @@ import { AdmissionRefusedError, HostCallTimeoutError, OwnerUnavailableError } fr
 import type { HeldAnswer } from "@mako/host/contracts/held-answers"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
+import { createElement } from "react"
+import { renderToString } from "react-dom/server"
+import { toast } from "sonner"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 
 /**
@@ -43,7 +46,7 @@ Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeo
 const { acpStore, removeAcpConversation, updateAcpConversation } = await import("../src/state/acp-state")
 const recovery = await import("../src/state/live-recovery")
 const { letGoLive, readingLive, receiveLive, receivingLive } = await import("../src/state/live-door")
-const { answerLiveApproval, answerSending, heldAnswersChanged, readHeldAnswers, takeBackAnswer } = await import("../src/state/live-approvals")
+const { answerLiveApproval, answerSending, heldAnswersChanged, readHeldAnswers, takeBackAnswer, useAnswerHeld } = await import("../src/state/live-approvals")
 const { answerAgentAsk } = await import("../src/state/agent-ask-cards")
 const { threadMoveStepped, threadReturnStepped } = await import("../src/state/cloud-moves")
 const { threadContinueStepped } = await import("../src/state/cloud-continues")
@@ -215,6 +218,37 @@ async function through(what: string, id: string, act: () => void | Promise<void>
     assert.equal(answerSending("held"), false)
     assert.equal(readBack, unconfirmed ? 1 : 0, unconfirmed ? "perhaps taken: read back" : "not sent: nothing to read")
   }
+
+  // The window that gave the answer offers Take back as soon as its host says the answer waits, with its own call still
+  // out (#3094's F4a: it showed only once that call's 45 s were up). Taken back, the call ends with the host's "took your
+  // answer back", whichever the window hears first: nothing is said as a failure, nothing is read back, and the card
+  // asks again.
+  const shown = () => {
+    let value = false
+    renderToString(createElement(() => ((value = useAnswerHeld("held")), null)))
+    return value
+  }
+  const toasts = () => toast.getHistory().length
+  const cancelled = { ...held, outcome: "cancelled", reason: "You took your answer back before it was sent." } as const
+  for (const endFirst of [false, true]) {
+    const given = answerLiveApproval(id, "held", allow)
+    await settle()
+    heldAnswersChanged([{ ...held, waiting: true }])
+    assert.equal(shown(), true, "Take back shows while this window's own call is out")
+    hostHeld = []
+    await takeBackAnswer("held")
+    const before = toasts()
+    readBack = 0
+    if (endFirst) heldAnswersChanged([], cancelled)
+    calls.at(-1)!.reject(new Error(cancelled.reason))
+    assert.equal(await given, false)
+    if (!endFirst) heldAnswersChanged([], cancelled)
+    await settle()
+    assert.equal(toasts(), before, `taken back${endFirst ? ", its end heard first" : ""}: not said as a failure`)
+    assert.equal(readBack, 0, "not sent: nothing to read")
+    assert.equal(answerSending("held"), false, "the card asks again")
+  }
+
   legacy.liveSnapshot = reading
   legacy.livePermission = permission
   recovery.unlistLive([id])
