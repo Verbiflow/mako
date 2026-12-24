@@ -379,34 +379,36 @@ async function device(): Promise<void> {
       return true
     },
     /**
-     * Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease. With `rail`, as
-     * from its rail: once the desk lists it, which for another device's conversation on a slow link is seconds after its
-     * owner did (its report reaches the cloud, then the account's word reaches here). Opened before that, the read goes
-     * to this host, which has no such conversation, and a desk reads one again as it's listed only while it's the one
-     * on screen: a conversation opened before another never was read through the cloud, nor followed, nor watched.
+     * Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease. With `shown`, it
+     * stays the one on screen until the desk has read it, as a window shows one it opened by its ID (restored at launch,
+     * from a notification or a link): for another device's conversation on a slow link that's before this host lists
+     * it, so the first read finds nothing, and the desk reads it again when the listing lands, through the cloud. A desk
+     * window shows one conversation; the next is opened only once this one is read, or it would be one no window shows.
      */
     open: async (args) => {
       const conversation = TextSchema.parse(args.conversation)
       followed.add(conversation)
       if (!state || !acp) throw new Error("no desk")
       const store = acp.acpStore
-      if (args.rail === true && !store.get().conversations[conversation]) {
+      store.set({ activeKey: conversation })
+      const read = () => { const held = store.get().conversations[conversation]; return held?.kind === "live" && held.hydrated }
+      let opened = await state.hydrateLive(conversation, false, false, true, "open")
+      if (args.shown === true && !read()) {
         await new Promise<void>((resolve, reject) => {
           let timer: NodeJS.Timeout | undefined
           const stop = store.subscribe(() => {
-            if (!store.get().conversations[conversation]) return
+            if (!read()) return
             clearTimeout(timer)
             stop()
             resolve()
           })
           timer = setTimeout(() => {
             stop()
-            reject(new Error(`the desk never listed ${conversation}`))
+            reject(new Error(`the desk never read ${conversation}`))
           }, 60_000)
         })
+        opened = true
       }
-      store.set({ activeKey: conversation })
-      const opened = await state.hydrateLive(conversation, false, false, true, "open")
       const lease = () => void call("mako:thread-watched", [conversation, true]).catch(() => undefined)
       lease()
       setInterval(lease, 20_000).unref()
@@ -831,7 +833,7 @@ async function driver(): Promise<void> {
   for (const id of [conversation, approvals])
     for (let attempt = 0; ; attempt++) {
       try {
-        await watcher.ask("open", { conversation: id, rail: true })
+        await watcher.ask("open", { conversation: id, shown: true })
         break
       } catch (error) {
         if (attempt > 40) throw error
