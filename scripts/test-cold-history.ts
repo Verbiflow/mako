@@ -121,6 +121,7 @@ const recordEntries: Entry[] = Array.from({ length: 230 }, (_, n) => n % 4 === 0
   : { type: "text", id: `r-t-${n}`, text: words(n, 200) })
 const recordPath = join(root, "native-record.jsonl")
 const recordPage = async (path: string, before?: number): Promise<ThreadPage | null> => {
+  if (path === stampedPath) return { ref: { harness, nativeId: "native-stamped", path, title: "Stamped" }, entries: stampedEntries, start: 0, total: stampedEntries.length, hasEarlier: false }
   if (path !== recordPath) return null
   const end = before ?? recordEntries.length
   const start = Math.max(0, end - RECORD_PAGE)
@@ -140,6 +141,21 @@ writeJournal(long, blocksOf(3000))
 // One that covers none of it: nothing to refresh, read cold.
 const bound = (id: string, covered: number): LiveSnapshot["control"] => ({ merges: [], transfers: [], activeBindingId: id,
   bindings: [{ id, provider: harness, nativeId: `native-${id}`, path: join(root, `native-${id}`), coveredBlocks: covered, includesBase: true }] })
+// One whose record covers every block and merges with them, with one binding: a passive look merges it where it lies.
+const stamped = "00000000-0000-4000-9000-00000000000a"
+const stampedBlocks = blocksOf(6)
+const stampedPath = join(root, "native-stamped.jsonl")
+// The record says each block in its own words: its own ids but a call's, no request, as a harness's record does.
+const stampedEntries: Entry[] = stampedBlocks.map((block, n): Entry => block.type === "user"
+  ? { type: "user", id: `rec-${n}`, text: block.text } : block.type === "tool" ? block : { ...block, id: `rec-${n}` })
+{
+  const journal = new LiveJournal(host, stamped)
+  const control: LiveSnapshot["control"] = { merges: [], transfers: [], activeBindingId: stamped, bindings: [{ id: stamped, provider: harness,
+    nativeId: "native-stamped", path: stampedPath, coveredBlocks: stampedBlocks.length, includesBase: true }] }
+  journal.commit({ ...snapshotOf(stamped, stampedBlocks, "ready", control),
+    baseSource: { harness, nativeId: "native-stamped", path: stampedPath }, baseCoveredBlocks: stampedBlocks.length, baseLiveStart: 0 })
+  journal.close()
+}
 const refreshable = "00000000-0000-4000-9000-000000000004"
 const opened12 = blocksOf(12)
 writeJournal(refreshable, opened12, "ready", bound(refreshable, opened12.length))
@@ -289,6 +305,18 @@ try {
   // One that merges its record with its blocks is read in, where the merge runs.
   assert.equal(await live.coldView(merging, { passive: true }), undefined, "a merge without a matching binding needs a resident")
   assert.equal(await live.coldView(merging), undefined, "a record that merges with its blocks is read in")
+  // A cold view names the record's copy of each item as the conversation read in does: by the block it stands for.
+  // One whose record stands alone (`recorded`) has no block to name, cold or read in.
+  const places = (base: ThreadPage | null | undefined) => base?.entries.map((entry) => [entry.id, entry.block])
+  const stampedCold = await live.coldView(stamped, { passive: true })
+  assert.ok(stampedCold, "a record merging with its blocks under its one binding is looked at where it lies")
+  const coldPlaces = places(stampedCold.snapshot.base)
+  stampedCold.journal.close()
+  assert.deepEqual(coldPlaces, stampedEntries.map((entry, n) => [entry.id, n]), "each record entry is stamped with its block")
+  assert.deepEqual(places((await live.refreshedSnapshot(stamped))?.base), coldPlaces, "and read in, named alike")
+  assert.ok(recordedView.base?.entries.every((entry) => entry.block === undefined))
+  assert.deepEqual(places((await live.refreshedSnapshot(recorded))?.base)?.slice(-recordedView.base!.entries.length).map(([, block]) => block),
+    recordedView.base!.entries.map(() => undefined), "a record standing alone names no block, read in either")
 
   // Read in between the cold journal opening and its view being held: the view isn't held, the read is from memory.
   const read0 = await reader.read(raced, { kind: "snapshot" }, () => live.refreshedSnapshot(raced), async () => {
