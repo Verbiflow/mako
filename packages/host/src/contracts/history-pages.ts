@@ -49,7 +49,7 @@ export class HistoryVersions {
 export interface HistoryBlocks {
   readonly length: number
   at(index: number): Entry | undefined
-  /** The owner can substitute retained references for inline bytes before a saved preview is measured. */
+  /** A saved entry as this reader is shown it, before its preview is measured. */
   saved?(entry: Entry, index: number): Entry
   before(index: number, covered: number): PageCounts
   /** Where the reply the block at `index` draws in opened, read back no further than `from` (`replyOpened`). */

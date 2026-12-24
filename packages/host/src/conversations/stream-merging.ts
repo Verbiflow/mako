@@ -4,14 +4,43 @@ import type { ThreadPage } from "@mako/sessions"
 import type { LiveRequest } from "../contracts/live-conversations.js"
 import { mergeStreamSteps, recordSpanSteps, type StreamMerge } from "@mako/sessions/stream-merge"
 import { atOnce, type Steps } from "@mako/sessions/slices"
+import { inlinedPreview, retainedPreview, toolImages } from "./tool-images.js"
 
-// Each merge gets its own reference. Reusing or paging the entries leaves these coordinates intact.
-// Coordinates only locate the matching journal row. They never authorize serving a file.
 export const IMAGE_ROWS = 512
+// Each merge gets its own reference. Reusing or paging the entries leaves these coordinates intact. One is kept for
+// every merged call that streamed attachments, two numbers each: they are how a reader that reads no file here gets
+// the record's bytes back (`inlinedPreview`), whatever the history's age.
+// Coordinates only locate the matching journal row. They never authorize serving a file.
 const attachmentRows = new WeakMap<ThreadPage["ref"], Map<number, number>>()
 
 export function coveredAttachments(base: ThreadPage): ReadonlyMap<number, number> | undefined {
   return attachmentRows.get(base.ref)
+}
+
+/** The live row that holds image `path` of a merged call in `base`, for a reader that drew it from a batch and never paged it. */
+export function retainedRow(base: ThreadPage, path: string): number | undefined {
+  for (const [index, row] of attachmentRows.get(base.ref) ?? []) {
+    const entry = base.entries[index - base.start]
+    if (entry) for (const image of toolImages(entry)) if (image.path === path) return row
+  }
+}
+
+/**
+ * `base` as a reader that reads no file of this computer is shown it (a shared page's viewer, a machine): each image
+ * the merge took from a live row (`retainedPreview`) back inline, as the record holds it. `at` reads a live row.
+ */
+export function inlinedBase(base: ThreadPage, at: (row: number) => Entry | undefined): ThreadPage {
+  const rows = attachmentRows.get(base.ref)
+  if (!rows) return base
+  let entries: Entry[] | undefined
+  for (const [index, row] of rows) {
+    const entry = base.entries[index - base.start]
+    const inlined = entry && inlinedPreview(entry, at(row))
+    if (!inlined || inlined === entry) continue
+    entries ??= [...base.entries]
+    entries[index - base.start] = inlined
+  }
+  return entries ? { ...base, entries } : base
 }
 
 interface MergedBase {
@@ -89,12 +118,16 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
   // Each entry the merge places is stamped with its live place (`Entry.block`, `MergedEntry`): every desk names the
   // record's copy of an item as it named the live item, whatever it holds of the blocks. One stamped so already, by
   // the merge before, is kept as it is; what the merge places nowhere, and what is before the live part, has no stamp.
+  // Each image the stream retained as a file stands in for the record's copy of the same bytes, once, here: every
+  // reading of the base, a batch's, a page's, this computer's windows' and the person's other devices', holds one
+  // source for it, and memory holds no base64 the journal has as a file.
   const merge = yield* mergeStreamSteps(entries.slice(from), blocks.slice(0, covered), streamDifferences(base.ref.harness), cutOff,
-    (entry, index, { row, place, reply }) => {
+    (merged, index, { row, place, reply }) => {
       const block = row === undefined ? undefined : blocks[row]!
+      let entry = merged
       if (entry.type === "tool" && block?.type === "tool" && block.attachments?.length) {
         rows.set(base.start + from + index, row!)
-        if (rows.size > IMAGE_ROWS) rows.delete(rows.keys().next().value!)
+        entry = retainedPreview(entry, block)
       }
       if (place === undefined && reply === undefined) return unplaced(entry)
       // A call is named by its live id too, where the record's differs.

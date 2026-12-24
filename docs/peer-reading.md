@@ -810,10 +810,16 @@ open descriptor. A tool naming a file, an input or output string, and a link alo
 The owner rejects links on disk and files over 256 KiB. The same publication and placement checks
 run before and after the read.
 
-Once the native record covers live blocks, the merge keeps up to 512 matched attachment row
-positions with the in-memory history. A desktop preview can substitute a journal image for
-large inline bytes the page would otherwise omit. The completed call ID, attachment position,
-MIME type and content hash must agree. The native record and its full detail stay intact.
+Once the native record covers live blocks, the merge puts the journal's image in place of the
+record's inline copy of the same bytes (`mergedBaseSteps`, `retainedPreview`). The completed call
+ID, attachment position, MIME type and content hash must agree. It does this once, so every reading
+of the history holds one source for an image: a batch, a page another of the person's devices reads,
+and this computer's windows. Memory holds no base64 the journal keeps as a file. The native record
+and its full detail stay intact. The merge keeps the matched row of every such call with the
+in-memory history: a watcher that drew an image from a batch and never paged it loads it from that row.
+A caller through the gateway that is none of the person's devices (a shared page's viewer, a machine)
+reads no file here, so its pages and whole snapshots carry the record's bytes back inline, read from
+the journal's file and checked against its hash (`inlinedPreview`).
 
 For older journals the owner remembers up to 512 block positions from the pages it served.
 Each read checks the current row again. Without a position it checks only the last 80 blocks,

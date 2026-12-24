@@ -15,7 +15,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sessions/record-original"
 import { GATEWAY_CLIENT, hostClient, personalDevice } from "../base/host-client.js"
 import { historyReading, type HistorySource, type ProofMiss, type ViewLoss } from "./owner-history-log.js"
-import { retainedPreview, toolImages } from "./tool-images.js"
+import { inlinedPreview, readsNoFile, retainedPreview, toolImages } from "./tool-images.js"
 import { answerMedia, type ServedAnswer } from "../media/index.js"
 import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
 import { markPrefix, prefixGap, VIEWS_PER_CONVERSATION } from "./peer-history-prefix.js"
@@ -208,10 +208,19 @@ export class LiveHistoryReader {
   private pageBlocks(view: View): HistoryBlocks {
     const live = blocksOf(view)
     const before = view.cold ? live.before.bind(live) : (index: number, covered: number) => this.counted(view, index, covered)
-    // The person's other desktop, browser or phone reads a page's pictures by reference, when it draws them; a shared
-    // page's viewer, which reads no file, keeps them inline as before.
-    if (!personalDevice()) return view.cold ? live : { ...live, before }
     const rows = view.snapshot.base && coveredAttachments(view.snapshot.base)
+    // The merge put the stream's retained file in place of the record's inline copy of each image it covers
+    // (`mergedBaseSteps`). This computer's windows read that file, and the person's other desktop, browser or phone
+    // reads it by reference, when it draws it. A reader through the gateway that is none of those (a shared page's
+    // viewer, a machine) reads no file here: it gets the record's bytes back inline, as it always has.
+    if (!personalDevice()) {
+      const plain = view.cold ? live : { ...live, before }
+      if (!rows || !readsNoFile()) return plain
+      return { ...plain, saved: (entry, index) => {
+        const row = rows.get(index)
+        return row === undefined ? entry : inlinedPreview(entry, live.at(row))
+      } }
+    }
     return {
       length: live.length,
       at: index => {
@@ -227,10 +236,8 @@ export class LiveHistoryReader {
       saved: (entry, index) => {
         this.rememberAnswer(view.id, entry)
         const row = rows?.get(index)
-        if (row === undefined) return entry
-        const preview = retainedPreview(entry, live.at(row))
-        this.rememberImages(view.id, preview, row)
-        return preview
+        if (row !== undefined) this.rememberImages(view.id, entry, row)
+        return entry
       },
     }
   }
@@ -648,7 +655,8 @@ export class LiveHistoryReader {
     }
     const base = view.snapshot.base
     const id = at.id
-    let value = base?.entries.find(entry => entry.id === id)
+    const index = base ? base.entries.findIndex(entry => entry.id === id) : -1
+    let value = base?.entries[index]
     const version = value?.type === "tool" ? this.versions.of(value) : undefined
     if (base && value && isPartial(value)) {
       const before = await this.nativePage?.(base.ref.path)
@@ -658,7 +666,17 @@ export class LiveHistoryReader {
       const after = await this.nativePage?.(base.ref.path)
       if (!full || full.type !== value.type || isPartial(full) || !after || nativeHistoryRevision(after) !== nativeHistoryRevision(base))
         throw new Error("The whole entry could not be read from the captured native history.")
-      value = value.stream ? { ...full, stream: value.stream } : full
+      // It keeps what the view added to the record's entry: its stream lines, and the live place and call id it is
+      // named by (`Entry.block`, `liveId`).
+      const named = { ...full, ...value.stream && { stream: value.stream }, ...value.block !== undefined && { block: value.block } }
+      value = named.type === "tool" && value.type === "tool" && value.liveId !== undefined ? { ...named, liveId: value.liveId } : named
+    }
+    // An image the merge took from a live row opens as the page showed it, read again from the record or not: the
+    // retained file, or inline for a reader that reads no file here.
+    const row = base && value ? coveredAttachments(base)?.get(base.start + index) : undefined
+    if (value && row !== undefined) {
+      const block = blocksOf(view).at(row)
+      value = readsNoFile() ? inlinedPreview(value, block) : retainedPreview(value, block)
     }
     return value?.type === "tool" ? { ...value, historyVersion: version } : value
   }
