@@ -295,6 +295,94 @@ async function heartbeatDeadline(): Promise<void> {
 await heartbeatDeadline()
 
 /**
+ * A link seconds from the cloud (a satellite, a phone on a weak signal): its connection opens a round trip after it's
+ * asked and answers each ping a round trip later. Every probe waits its slack past that round trip, so a healthy
+ * connection is kept however it's probed (ownership waiting, a wake, a watched send, a pause), and one that stops
+ * answering is still replaced, its slack past its round trip later. A fixed deadline shorter than the round trip
+ * replaced it at every probe, and each replacement cut off the reads under way: a watcher never opened a conversation.
+ */
+async function slowPath(): Promise<void> {
+  const ROUND_TRIP_MS = 3_200
+  /** What a network change's probe has past the round trip (cloud-link's `RESUME_PROBE_MS`). */
+  const WAKE_SLACK_MS = 1_500
+  const original = globalThis.WebSocket
+  class Socket extends EventTarget {
+    static readonly OPEN = 1
+    static readonly CONNECTING = 0
+    static readonly CLOSED = 3
+    static readonly all: Socket[] = []
+    readyState = Socket.CONNECTING
+    answers = true
+    pings = 0
+    constructor() {
+      super()
+      Socket.all.push(this)
+      setTimeout(() => {
+        if (this.readyState !== Socket.CONNECTING) return
+        this.readyState = Socket.OPEN
+        this.dispatchEvent(new Event("open"))
+      }, ROUND_TRIP_MS)
+    }
+    send(data: string): void {
+      if (data !== PING) return
+      this.pings += 1
+      if (this.answers) setTimeout(() => this.readyState === Socket.OPEN && this.dispatchEvent(new MessageEvent("message", { data: PONG })), ROUND_TRIP_MS)
+    }
+    close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
+  }
+  mock.timers.enable({ apis: ["Date", "setTimeout"] })
+  mock.method(Math, "random", () => 0.5)
+  Reflect.set(globalThis, "WebSocket", Socket)
+  let waiting = true
+  const link = new CloudLink({
+    name: "account", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture",
+    refused() {}, removed() {}, signedIn: () => true, onState() {}, attach: () => ({ close() {} }),
+    waiting: () => waiting,
+  })
+  try {
+    link.start()
+    await advance(0)
+    const socket = Socket.all[0]!
+    await advance(ROUND_TRIP_MS)
+    assert.equal(socket.pings, 1, "ownership waiting probes the new connection at once")
+    await advance(ROUND_TRIP_MS - 100)
+    await advance(100)
+    assert.equal(socket.readyState, Socket.OPEN, "a slow connection's late answer to ownership's probe keeps it")
+    waiting = false
+    link.checkWaiting()
+    link.wake("network")
+    assert.equal(socket.pings, 2)
+    await advance(ROUND_TRIP_MS - 100)
+    await advance(100)
+    assert.equal(socket.readyState, Socket.OPEN, "a slow connection's late answer to a network change's probe keeps it")
+    link.probeIfSilent(SILENT_WHILE_WORKING_MS, PROBE_ANSWER_MS)
+    await advance(SILENT_WHILE_WORKING_MS)
+    assert.equal(socket.pings, 3)
+    await advance(ROUND_TRIP_MS - 100)
+    await advance(100)
+    assert.equal(socket.readyState, Socket.OPEN, "a slow connection's late answer to a watched send's probe keeps it")
+    const woken = link.reconnect()
+    await advance(ROUND_TRIP_MS - 100)
+    await advance(100)
+    assert.equal(await woken, "kept", "a slow connection that survived a pause is kept")
+    assert.equal(Socket.all.length, 2, "only the pause's spare was opened beside it")
+    socket.answers = false
+    link.wake("network")
+    await advance(WAKE_SLACK_MS + ROUND_TRIP_MS - 1)
+    assert.equal(socket.readyState, Socket.OPEN)
+    await advance(1)
+    assert.equal(socket.readyState, Socket.CLOSED, "one that stops answering is replaced its slack past its round trip")
+  } finally {
+    link.stop()
+    Reflect.set(globalThis, "WebSocket", original)
+    mock.timers.reset()
+    mock.restoreAll()
+  }
+}
+
+await slowPath()
+
+/**
  * A machine's link as it wakes (`reconnect`): a connection that survived the pause is kept the moment its ping is
  * answered; one the far end reset is replaced at once, not a backoff step later; one that never answers is replaced
  * when the probe runs out. Its successor is opened beside the probe, at the wake, and nothing runs on it (it isn't
