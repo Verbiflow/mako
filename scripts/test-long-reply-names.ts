@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ThreadPage } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
-import { HistoryVersions, historyCapture, historyPage, historyRange } from "@mako/host/contracts/history-pages"
+import { HistoryVersions, PAGE_ITEMS, historyCapture, historyPage, historyRange } from "@mako/host/contracts/history-pages"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { LiveHistoryCursor } from "@mako/host/contracts/live-history"
 import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
@@ -105,6 +105,18 @@ try {
     assert.equal(cold.replyOpened(1, 0), 1, "a reply opened by its own block")
   } finally {
     cold.close()
+  }
+  // Read as a window's first read reads it: the long reply's rows in steps, stopping between them, then the page at once.
+  const stepped = ColdJournal.open(root, conversation)!
+  try {
+    const steps = stepped.repliesOpenedSteps(blocks.length - PAGE_ITEMS, blocks.length, 0)
+    let stops = 0
+    while (!steps.next().done) stops++
+    assert.ok(stops > 0, "a reply longer than a step is read in steps")
+    const page = historyPage("view", { ...stepped.snapshot, blocks: [] }, { blocks: blocks.length, base: 0 }, versions, stepped)
+    assert.equal(page.history.replyOpened, 3, "and the page reads where it opened from what the steps read")
+  } finally {
+    stepped.close()
   }
 } finally {
   rmSync(root, { recursive: true, force: true })

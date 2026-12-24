@@ -139,6 +139,12 @@ export class HistoryCursorError extends Error {
 /** The page of `source` ending at `before`: its live blocks back from there, then its saved entries once they're done. */
 export function historyPage(token: string, source: LiveSnapshot, before: LiveHistoryCursor, versions: HistoryVersions,
   live: HistoryBlocks = arrayBlocks(source.blocks)): LiveHistoryPage {
+  const page = pageOf(token, source, before, versions, live)
+  return { ...page, history: { ...page.history, ...repliesOpened(source, live, page.history.blockStart, page.base?.start ?? 0) } }
+}
+
+/** `historyPage` without where the replies it begins inside of opened, which pages put together say once, for the first. */
+function pageOf(token: string, source: LiveSnapshot, before: LiveHistoryCursor, versions: HistoryVersions, live: HistoryBlocks): LiveHistoryPage {
   const covered = source.baseCoveredBlocks ?? 0
   const baseOrigin = source.base?.start ?? 0
   const baseEnd = baseOrigin + (source.base?.entries.length ?? 0)
@@ -183,8 +189,7 @@ export function historyPage(token: string, source: LiveSnapshot, before: LiveHis
   return {
     blocks: blocks.reverse(), base,
     history: { token, ranges: true, blockStart, blockEnd: before.blocks, turnStart, earlierRequests,
-      before: blockStart > covered || baseStart > baseOrigin || source.base?.hasEarlier ? { blocks: blockStart, base: baseStart } : null,
-      ...repliesOpened(source, live, blockStart, baseStart) },
+      before: blockStart > covered || baseStart > baseOrigin || source.base?.hasEarlier ? { blocks: blockStart, base: baseStart } : null },
   }
 }
 
@@ -232,7 +237,7 @@ export function historyRange(token: string, source: LiveSnapshot, from: LiveHist
   const parts: LiveHistoryPage[] = []
   let cursor = to
   while (cursor.blocks > from.blocks || cursor.base > from.base) {
-    const page = historyPage(token, source, cursor, versions, live)
+    const page = pageOf(token, source, cursor, versions, live)
     parts.push(page)
     const next = { blocks: page.history.blockStart, base: page.base?.start ?? 0 }
     if (next.blocks === cursor.blocks && next.base === cursor.base) throw new Error("That retained history range is unavailable.")
@@ -246,7 +251,7 @@ export function historyRange(token: string, source: LiveSnapshot, from: LiveHist
   const base = last.base ? { ...last.base, entries: allEntries.slice(from.base - (first.base?.start ?? 0)), start: from.base,
     hasEarlier: from.base > 0 || Boolean(source.base?.hasEarlier) } : null
   // Recompute the prefix's turn numbering from a page ending at `from`.
-  const prefix = historyPage(token, source, from, versions, live)
+  const prefix = pageOf(token, source, from, versions, live)
   const turnStart = prefix.history.turnStart + prefix.blocks.filter(isTurnStart).length
   return { blocks: allBlocks.slice(from.blocks - first.history.blockStart), base,
     history: begunAt({ ...last.history, blockEnd: to.blocks }, { blockStart: from.blocks, turnStart,
@@ -350,24 +355,24 @@ function shownSnapshot(snapshot: LiveSnapshot): LiveSnapshot {
 /** A capture's newest page, and the pages back to `from` when a window held those: the snapshot a read answers. */
 export function historyCapture(token: string, snapshot: LiveSnapshot, versions: HistoryVersions, from?: LiveHistoryCursor,
   live: HistoryBlocks = arrayBlocks(snapshot.blocks)): LiveSnapshot {
-  const tail = historyPage(token, snapshot, { blocks: live.length,
-    base: snapshot.base ? snapshot.base.start + snapshot.base.entries.length : 0 }, versions, live)
+  const newest = { blocks: live.length, base: snapshot.base ? snapshot.base.start + snapshot.base.entries.length : 0 }
   // A background refresh keeps the range the reader explicitly loaded. It
   // must not throw away earlier pages while a large live event arrives.
-  if (!from) return { ...shownSnapshot(snapshot), ...tail }
+  if (!from) return { ...shownSnapshot(snapshot), ...historyPage(token, snapshot, newest, versions, live) }
+  const tail = pageOf(token, snapshot, newest, versions, live)
   const target = { blocks: Math.max(snapshot.baseCoveredBlocks ?? 0, from.blocks), base: from.base }
   const pages = [tail]
   let page = tail
   while (page.history.before && (page.history.blockStart > target.blocks || (page.base?.start ?? 0) > target.base)) {
     if (page.history.before.blocks === (snapshot.baseCoveredBlocks ?? 0) && page.history.before.base === snapshot.base?.start) break
-    page = historyPage(token, snapshot, page.history.before, versions, live)
+    page = pageOf(token, snapshot, page.history.before, versions, live)
     pages.push(page)
   }
   pages.reverse()
   return { ...shownSnapshot(snapshot), blocks: pages.flatMap(part => part.blocks),
     base: tail.base ? { ...tail.base, entries: pages.flatMap(part => part.base?.entries ?? []),
       start: page.base!.start, hasEarlier: page.base!.hasEarlier } : null,
-    history: begunAt(tail.history, page.history) }
+    history: begunAt(tail.history, { ...page.history, ...repliesOpened(snapshot, live, page.history.blockStart, page.base?.start ?? 0) }) }
 }
 
 function previewLive(block: Entry, index: number): Entry {

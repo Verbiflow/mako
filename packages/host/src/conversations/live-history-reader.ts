@@ -5,7 +5,7 @@ import type { SessionPublication } from "../threads/index.js"
 import { publishedWork } from "./fin-window.js"
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, type LiveHistoryAddress, type LiveHistoryRead, type LiveHistoryChunk, type LiveHistoryCursor } from "../contracts/live-history.js"
-import { HISTORY_READ_EXPIRED, HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, countedBefore, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HeldCounts, type HistoryBlocks, type HistoryRequest, type PageCounts, type HistoryValue } from "../contracts/history-pages.js"
+import { HISTORY_READ_EXPIRED, HistoryCursorError, PAGE_ITEMS, HistoryRecords, HistoryVersions, arrayBlocks, countedBefore, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HeldCounts, type HistoryBlocks, type HistoryRequest, type PageCounts, type HistoryValue } from "../contracts/history-pages.js"
 import type { ColdJournal } from "./live-journal.js"
 import { nativeHistoryRevision } from "./native-history.js"
 import { coveredAttachments, cutOffRequests, IMAGE_ROWS, mergedBaseSteps } from "./stream-merging.js"
@@ -145,6 +145,18 @@ export interface ColdView {
   recheck?(): Promise<LiveSnapshot | undefined>
 }
 type ColdOpener = (passive: boolean) => Promise<ColdView | undefined>
+
+/**
+ * For a view read where its journal lies, reads in steps where the replies a page beginning among the blocks from `lo`
+ * to before `hi` begins inside of opened, so the page reads it at once (`repliesOpenedSteps`): a long reply's rows,
+ * read at once, would hold the host's loop.
+ */
+async function repliesRead(journal: ColdJournal | undefined, snapshot: LiveSnapshot, lo: number, hi: number): Promise<void> {
+  if (!journal) return
+  const covered = snapshot.baseCoveredBlocks ?? 0
+  const from = Math.max(covered, lo), to = Math.min(journal.length, hi)
+  if (from < to) await inSlices(journal.repliesOpenedSteps(from, to, covered))
+}
 
 function blocksOf(view: View): HistoryBlocks {
   return view.cold ?? arrayBlocks(view.snapshot.blocks)
@@ -585,6 +597,12 @@ export class LiveHistoryReader {
       } else if (coldOpen) {
         cold = await (input.passive ? this.openPassive(id, coldOpen) : this.openCold(coldOpen, false))
       }
+      if (cold) {
+        // Where the replies the capture can begin inside of opened, read in steps before the capture reads it at once.
+        const from = input.epoch !== undefined && input.epoch === cold.snapshot.epoch ? input.from : undefined
+        const target = from ? from.blocks : cold.journal.length
+        await repliesRead(cold.journal, cold.snapshot, target - PAGE_ITEMS, from ? target + PAGE_ITEMS : target)
+      }
       // Read in meanwhile (its `loaded` came before this view was held): a view must not pin a journal a host writes.
       if (cold && !cold.still()) {
         cold.journal.close()
@@ -634,6 +652,8 @@ export class LiveHistoryReader {
             this.reweigh(view)
           }
         }
+        if (input.kind === "range") await repliesRead(view.cold, view.snapshot, input.from.blocks, Math.min(input.to.blocks, input.from.blocks + PAGE_ITEMS))
+        else await repliesRead(view.cold, view.snapshot, input.before.blocks - PAGE_ITEMS, input.before.blocks)
         value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, this.pageBlocks(view))
           : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view))
       }

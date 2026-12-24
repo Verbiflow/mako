@@ -356,13 +356,24 @@ export function replyOpened(at: (index: number) => ReplyFacts | undefined, index
   for (let back = index - 1; back >= from; back--) {
     const entry = at(back)
     if (!entry) break
-    const role = replyRole(entry)
-    if (role === "passes") continue
-    if (role === "closes" || !continuesReply(opener, endsReply(entry))) break
+    const goes = replyGoesBack(opener, entry)
+    if (goes === "passes") continue
+    if (goes === "ends") break
     opened = back
     opener = entry
   }
   return opened
+}
+
+/**
+ * Whether the reply the entry `opener` would open goes on back through `earlier`, the entry before it: `continues`
+ * when `earlier` draws in it, opening it further back; `passes` when `earlier` draws nothing and leaves it open; `ends`
+ * when `opener` opens it.
+ */
+export function replyGoesBack(opener: ReplyFacts, earlier: ReplyFacts): "continues" | "passes" | "ends" {
+  const role = replyRole(earlier)
+  if (role === "passes") return "passes"
+  return role === "closes" || !continuesReply(opener, endsReply(earlier)) ? "ends" : "continues"
 }
 
 /** A plan entry as the plan card it is, under the harness's id for the plan. */
