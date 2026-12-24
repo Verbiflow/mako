@@ -207,6 +207,8 @@ type Device = {
   /** One lookup and its probes per runtime, cancelled together on removal or close. */
   pending?: AbortController
   timer: ReturnType<typeof setTimeout> | undefined
+  /** Stops waiting to hear the gateway again: a lookup that couldn't be made, as the network was down, waits for it. */
+  relink?: () => void
   failures: number
   routed: Map<string, Routed>
   closed: boolean
@@ -277,6 +279,8 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
 
   const disconnect = (device: Device) => {
     clearTimeout(device.timer)
+    device.relink?.()
+    device.relink = undefined
     device.pending?.abort()
     device.pending = undefined
     const { session, draining } = device
@@ -309,6 +313,32 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     })
   }
 
+  /**
+   * A lookup that couldn't be made, as through a cut or a stall, says nothing of the device's routes: not tried after
+   * `DIRECT_RELEARN_MS` as a device that says it has none. Where the gateway is heard right after, the device or its link
+   * didn't answer: it counts against the route, tried again on the backoff. Where it isn't, this computer's network is
+   * down or stalled, which says nothing of the route either: it waits, with nothing scheduled and nothing counted, until
+   * the gateway is heard again (`onHeard`), and asks then.
+   */
+  const unasked = (device: Device) => {
+    const from = now()
+    set(device, { via: "gateway", why: "unreachable", failures: device.failures })
+    const judged = device.state
+    void (gateway.heard?.(DIRECT_PROBE_MS) ?? Promise.resolve(true)).then((heard) => {
+      if (device.state !== judged || device.pending || device.session || device.closed || closed) return
+      if (heard || !gateway.onHeard) {
+        if (heard) device.failures += 1
+        return retry(device, "unreachable", from)
+      }
+      device.relink?.()
+      device.relink = gateway.onHeard(() => {
+        device.relink?.()
+        device.relink = undefined
+        if (device.state === judged) void reach(device)
+      })
+    })
+  }
+
   const down = (device: Device, why: "none" | "unreachable", stableFor?: number) => {
     disconnect(device)
     const young = stableFor !== undefined && stableFor < DIRECT_STABLE_MS
@@ -335,6 +365,8 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     const pending = new AbortController()
     device.pending = pending
     clearTimeout(device.timer)
+    device.relink?.()
+    device.relink = undefined
     if (device.state.via === "gateway") set(device, { ...device.state, why: device.state.why === "none" ? "none" : "asking" })
     const asked = await options.learn(device.runtimeId).then((said) => ({ said }), () => undefined)
     if (pending.signal.aborted) return
@@ -346,13 +378,8 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       return
     }
     if (!asked) {
-      // Not asked, as through a cut or a stall: tried again at its step, not after `DIRECT_RELEARN_MS` as a device that
-      // says it has none. Like a connection that ended young, it counts against the route only where the gateway is
-      // heard right after (`judge`): a stall says nothing of the route, so one that lasts doesn't push the step up.
       device.pending = undefined
-      retry(device, "unreachable")
-      judge(device)
-      return
+      return unasked(device)
     }
     const routes = (said?.runtimeId === device.runtimeId ? said.routes : []).filter((route) => eligible(route) && options.usable(route))
     // Try one of each kind before a second interface on the same network.

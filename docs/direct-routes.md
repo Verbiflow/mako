@@ -338,10 +338,13 @@ session. The person never sees which way a call went.
    - A device that says it has no route is asked again after 10 min
      (`DIRECT_RELEARN_MS`). A lookup that went unanswered (the gateway or the
      device didn't answer, as through a stall, or the device is off) says
-     nothing of its routes. It's tried again at its step, and counts against
-     the route only where the gateway is heard right after it, as a connection
-     that ended young does: a stall that lasts doesn't push the step up. Only
-     a build from before direct routes, which refuses the lookup, has none.
+     nothing of its routes. Where the gateway is heard right after it, the
+     device or its link didn't answer: it counts against the route and is
+     tried again on the backoff. Where it isn't, this computer's network is
+     down or stalled: nothing is counted or scheduled, and the lookup is made
+     again as soon as the gateway is heard again (`onHeard`), so a network
+     that stays down costs no tries. Only a build from before direct routes,
+     which refuses the lookup, has none.
    - A returning route competes under the same conditions as on first contact.
 
 When the gateway confirms a device call never reached its owner, a desktop

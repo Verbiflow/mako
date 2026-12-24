@@ -2529,6 +2529,28 @@ describe("client frames", () => {
       session.close()
     }
   })
+  test("a wait to hear the gateway again is told of anything that comes on a connection, a later one included, until it stops", async () => {
+    const [near, far] = socketPair()
+    const session = clientSessionOverSockets(() => near)
+    let heard = 0
+    const stop = session.onHeard(() => void (heard += 1))
+    try {
+      // Nothing open yet: it waits, with nothing sent.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      assert.equal(heard, 0)
+      void session.call({ ...operation, input: Payload.of({}) })
+      await new Promise((resolve) => setImmediate(resolve))
+      far.send(PONG)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(heard, 1, "told when the gateway is heard")
+      stop()
+      far.send(PONG)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(heard, 1, "and not once it stopped")
+    } finally {
+      session.close()
+    }
+  })
   test("ending one wait leaves the socket and the other calls alive, including a repeat of the same id", async () => {
     const [near, far] = socketPair()
     const session = clientSessionOverSockets(() => near)

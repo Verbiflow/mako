@@ -292,6 +292,12 @@ export type ClientSessionOverSockets = ClientSession & SshClient & {
    * this only asks whether this computer's network is up (`directRoutedSession`, judging a direct connection that ended).
    */
   heard?(answerMs: number): Promise<boolean>
+  /**
+   * Calls `heard` each time anything comes from the gateway on a connection, one opened later included; returns what
+   * stops it. Waiting on it costs nothing while the network is down: a route lookup that couldn't be made is asked again
+   * when the gateway is heard again (`directRoutedSession`), not on a timer.
+   */
+  onHeard?(heard: () => void): () => void
   /** The passive route lookup reaches the device itself. A gateway ping stops at the gateway. */
   discoveryRtt?(runtimeId: string): number | undefined
   /**
@@ -713,6 +719,11 @@ export function clientSessionOverSockets(
     },
     discoveryRtt(runtimeId) {
       return connections.get(endpointKey({ kind: "runtime", runtimeId }))?.discoveryRtt
+    },
+    onHeard(heard) {
+      const hear = () => heard()
+      hearing.add(hear)
+      return () => void hearing.delete(hear)
     },
     heard(answerMs) {
       const open = new Set([...connections.values()].filter((connection) => !connection.stopping))

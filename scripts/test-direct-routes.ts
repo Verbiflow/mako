@@ -545,17 +545,26 @@ for (const gatewayAnswers of [false, true]) test(`a direct connection that ends 
   routed.close()
 })
 
-for (const gatewayAnswers of [false, true]) test(`a lookup of a device's routes that couldn't be made is tried again at its step, not after the minutes of a device that has none, ${gatewayAnswers ? "and counts against the route where the gateway answers" : "and a stall of the network that lasts doesn't push the step up"}`, bounded, async () => {
+for (const gatewayAnswers of [false, true]) test(`a lookup of a device's routes that couldn't be made, not one of a device that has none, ${gatewayAnswers ? "counts against the route where the gateway answers, and backs off" : "waits, with nothing scheduled or counted while the gateway isn't heard, and asks again when it is"}`, bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   let lookups = 0
+  let down = true
   const asked: number[] = []
-  const routed = directRoutedSession({ ...gateway.session, heard: async (answerMs) => {
-    asked.push(answerMs)
-    return gatewayAnswers
-  } }, {
-    // The first three lookups go unanswered: the gateway or the device didn't answer them, as through a stall.
+  const listeners = new Set<() => void>()
+  const routed = directRoutedSession({ ...gateway.session,
+    heard: async (answerMs) => {
+      asked.push(answerMs)
+      return gatewayAnswers
+    },
+    onHeard: (heard) => {
+      listeners.add(heard)
+      return () => void listeners.delete(heard)
+    },
+  }, {
+    // Unanswered while the network is down: neither the gateway nor the device answered.
     learn: async () => {
-      if (lookups++ < 3) throw new Error("the lookup went unanswered")
+      lookups += 1
+      if (down) throw new Error("the lookup went unanswered")
       return host.routes()
     },
     usable: (route) => route.cert !== undefined,
@@ -573,10 +582,23 @@ for (const gatewayAnswers of [false, true]) test(`a lookup of a device's routes 
     assert.ok(route?.via === "gateway" && route.why === "unreachable")
     assert.ok(route.retryAt! - Date.now() > 10_000, "and the route backs off")
     assert.equal(lookups, 2)
+    assert.equal(listeners.size, 0, "nothing waits on the gateway, which answers")
   } else {
-    await until(() => routed.routeOf(runtimeId)?.via === "direct", "the routes asked for again at the first step and the direct one taken")
-    assert.equal(lookups, 4)
-    assert.equal(asked.length, 3, "the gateway asked whether it's alive after each lookup that couldn't be made")
+    await until(() => listeners.size === 1, "waiting to hear the gateway again")
+    // Many retry steps go by: a timer would have asked again in each.
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const route = routed.routeOf(runtimeId)
+    assert.ok(route?.via === "gateway" && route.why === "unreachable")
+    assert.equal(route.failures, 0, "nothing counted against the route")
+    assert.equal(route.retryAt, undefined, "nothing scheduled")
+    assert.equal(lookups, 1, "nothing asked while the gateway isn't heard")
+    assert.equal(asked.length, 1, "the gateway asked once whether it's alive")
+    // The network comes back: the gateway is heard, and the routes are asked for at once.
+    down = false
+    for (const heard of [...listeners]) heard()
+    await until(() => routed.routeOf(runtimeId)?.via === "direct", "the routes asked for again and the direct one taken")
+    assert.equal(lookups, 2)
+    assert.equal(listeners.size, 0)
   }
   routed.close()
 })
