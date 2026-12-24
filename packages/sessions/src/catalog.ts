@@ -145,12 +145,13 @@ interface WriteWatch {
  */
 interface SharedStore {
   provider: SessionProvider
-  /** Its files' watch key in `sharedStores`. */
+  /** Its key in `sharedStores`, and the files it's kept in. */
   key: string
+  files: string[]
   sessions: Set<string>
-  /** Each watched session's stamp at the last look, and which file each of the store's files was then. */
+  /** Each watched session's stamp at the last look, and which file each of `files` was then (`fileIdentity`). */
   stamps: Map<string, string>
-  files: string
+  identity: string
   /** When the last look began, the look waiting for writes heard since, and whether one is running. */
   lookedAt: number
   later: NodeJS.Timeout | null
@@ -1995,7 +1996,7 @@ export class SessionCatalog {
     let store = this.sharedStores.get(key)
     if (store && store.provider !== provider) return null
     if (!store) {
-      store = { provider, key, sessions: new Set(), stamps: new Map(), files: "", lookedAt: -Infinity, later: null, looking: false, again: false }
+      store = { provider, key, files, sessions: new Set(), stamps: new Map(), identity: "", lookedAt: -Infinity, later: null, looking: false, again: false }
       this.sharedStores.set(key, store)
     }
     store.sessions.add(path)
@@ -2046,13 +2047,13 @@ export class SessionCatalog {
     store.again = false
     store.lookedAt = performance.now()
     const paths = [...store.sessions]
-    const files = store.key.split("\n").map((file) => fileIdentity(file)?.id ?? MISSING).join("\n")
+    const identity = store.files.map((file) => fileIdentity(file)?.id ?? MISSING).join("\n")
     const startedAt = Date.now()
     const found = await store.provider.statShared?.(paths).catch(() => null) ?? null
     store.looking = false
     if (this.stopped || this.sharedStores.get(store.key) !== store) return
-    const replaced = files !== store.files
-    store.files = files
+    const replaced = identity !== store.identity
+    store.identity = identity
     for (const path of paths) {
       if (!store.sessions.has(path)) continue
       const file = found?.get(path)
