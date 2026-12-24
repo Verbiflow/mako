@@ -19,6 +19,7 @@ import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
+import { deskOfFin, indexRow, placedFinProof } from "./lib/scorecard-fin.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -78,6 +79,8 @@ const { values } = parseArgs({
     listen: { type: "string" },
     keep: { type: "boolean", default: false },
     direct: { type: "boolean", default: false },
+    /** Instead of the card: a Fin the owner places on the watcher, and whether each opens it (`scorecard-fin.ts`). */
+    fin: { type: "boolean", default: false },
     /** Milliseconds each way the cloud is from both devices: a real gateway is tens off, which a direct route beats. */
     "cloud-delay": { type: "string", default: "0" },
   },
@@ -194,6 +197,7 @@ async function device(): Promise<void> {
   const root = values.root ? (mkdirSync(values.root, { recursive: true }), mkdtempSync(join(values.root, "run-"))) : mkdtempSync(join(tmpdir(), "mako-scorecard-"))
   let child: ChildProcess | undefined
   let socket = ""
+  let hostData = ""
   let call: (channel: string, args: JsonValue[]) => ReturnType<typeof invokeRuntime> = async () => {
     throw new Error("no host yet")
   }
@@ -238,6 +242,7 @@ async function device(): Promise<void> {
       count = z.number().optional().parse(args.words) ?? count
       const home = join(root, name)
       const dataRoot = join(home, "data")
+      hostData = dataRoot
       mkdirSync(join(home, ".mako"), { recursive: true })
       writeFileSync(join(home, ".mako", "syncd-login-optout"), "")
       mkdirSync(join(dataRoot, "cloud"), { recursive: true, mode: 0o700 })
@@ -254,7 +259,7 @@ async function device(): Promise<void> {
       for (let n = 1; n <= 200; n++) writeFileSync(join(api, "card", `mkimg${n}w1.png`), png(64, n))
       mkdirSync(join(home, ".codex"), { recursive: true })
       let modelUrl = "http://127.0.0.1:9"
-      if (owner) {
+      if (owner || args.fin === true) {
         const model = await scriptedModel({
           pace: Number(args.pace ?? values.pace),
           received: (text) => void prompts.push(text.slice(0, 200_000)),
@@ -282,6 +287,8 @@ async function device(): Promise<void> {
         // Codex on Windows finds its home from the system's profile folder, never USERPROFILE: named, it keeps to this
         // one, whose config points at the stand-in model. And should anything still reach for a real model, it finds
         // only a proxy that isn't there: the stand-in and the fake gateway are on loopback, which goes direct.
+        // A device that pairs (`--fin`) keeps its device key in a file of its own, never the login keychain.
+        ...(args.fin === true && { MAKO_SECRET_KEY_FILE: join(home, "secret.key") }),
         CODEX_HOME: join(home, ".codex"), HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", ALL_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1,localhost,::1",
         ...(values.codex && { PATH: `${values.codex}${delimiter}${process.env.PATH ?? ""}` }),
       }
@@ -439,6 +446,9 @@ async function device(): Promise<void> {
       return held?.kind === "live" ? { status: held.session.status, revision: held.revision } : null
     },
     counts: async () => ({ events: Object.fromEntries(carried.events), reads: carried.reads, rereads }),
+    // For `--fin`: the host's Thread index row of a Thread, and what the desk says of a Fin of an Apex.
+    indexRow: async (args) => indexRow(hostData, z.string().parse(args.thread)),
+    finDesk: async (args) => deskOfFin(z.string().parse(args.apex), z.string().parse(args.child)),
     prompts: async () => prompts.map((text) => text.slice(0, 4000)),
     heard: async (args) => prompts.some((text) => text.includes(z.string().parse(args.text))),
     dumpPrompt: async (args) => void writeFileSync(z.string().parse(args.path), prompts.join("\n\n=====\n\n")),
@@ -589,6 +599,13 @@ type Peer = {
   platform: string
 }
 
+/** A sign-in page as the host opened it, but naming the device `name`: two hosts on one computer share its name otherwise. */
+function deviceNamed(page: string, name: string): string {
+  const url = new URL(page)
+  url.searchParams.set("device_name", name)
+  return url.href
+}
+
 /** A device whose channel is a process's stdio, or a loopback connection to it through a tunnel. */
 type Channel = { input: NodeJS.ReadableStream; output: NodeJS.WritableStream; log?: NodeJS.ReadableStream; exited: Promise<string>; process?: ChildProcess }
 
@@ -696,7 +713,7 @@ async function driver(): Promise<void> {
    * screen) and is reached on a loopback port through a tunnel that also carries its link back here.
    */
   const start = async (name: string, remote: boolean, port: number) => {
-    if (!remote) return peer(name, spawned(tsx, [...script, ...(values.codex ? ["--codex", values.codex] : [])]))
+    if (!remote) return peer(name, spawned(tsx, [...script, ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : [])]))
     const dir = z.string().parse(values["remote-dir"])
     const devicePort = 47_000 + Math.floor(Math.random() * 900)
     const remoteArgs = [...script, "--listen", String(devicePort), ...(values["remote-root"] ? ["--root", values["remote-root"]] : []), ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
@@ -738,8 +755,9 @@ async function driver(): Promise<void> {
     }
   }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
-    const started = z.object({ api: z.string(), signIn: z.string().optional(), status: z.string() }).loose().parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort }) }))
-    if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(started.signIn) })
+    // Every device-trust object names the cloud's origin, so for `--fin` both devices reach it at the one URL.
+    const started = z.object({ api: z.string(), signIn: z.string().optional(), status: z.string() }).loose().parse(await it.ask("start", { name: it.name, cloud: values.fin ? cloud.url : `http://127.0.0.1:${port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort }), ...(values.fin && { fin: true }) }))
+    if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(values.fin ? deviceNamed(started.signIn, it.name) : started.signIn) })
     const deviceId = z.string().parse(await it.ask("signedIn"))
     await it.ask("desk")
     return { ...started, deviceId }
@@ -770,6 +788,18 @@ async function driver(): Promise<void> {
     const requests = JSON.stringify(await owner.ask("prompts")).length
     await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
+  }
+  if (values.fin) {
+    const report = await placedFinProof(owner, watcher, conversation, watcher.name, mkdtempSync(join(values.root ?? tmpdir(), "fin-")), () => cloud.listed())
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+    if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
+    await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
+    await sleep(2_000)
+    for (const tunnel of tunnels) tunnel.kill()
+    ownerLink.close()
+    watcherLink.close()
+    await cloud.close()
+    process.exit(report.ok ? 0 : 1)
   }
   await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: approvals, modeId: "access:ask", title: "Scorecard approvals", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
   await owner.ask("open", { conversation: approvals })

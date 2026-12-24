@@ -1,0 +1,179 @@
+import { execFileSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+import { z } from "zod"
+import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
+import type { ListedSession } from "@mako/protocol/thread-listing"
+
+/**
+ * The scorecard's `--fin` run: a Fin placed on the other device (`agents_start` with `place: device:<name>`), and
+ * whether each side can open it. The owner's Apex places it on the watcher; then, on the owner, its index row must
+ * name the watcher and the Fin's conversation, its desk must open the Fin's row to that conversation, and the host
+ * must answer a snapshot of it; on the watcher, its desk must list the Fin as a Thread of its own, and its index row
+ * must keep its Apex as its parent. Nothing here asks a real model: each device's Codex answers from the stand-in.
+ */
+
+/** A device as the driver asks it, as `scorecard-sync.ts` holds one. */
+interface FinPeer {
+  name: string
+  ask: (op: string, args?: JsonObject) => Promise<JsonValue>
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** A device's Thread index row, read from its file as the host left it (read-only, beside the host's own connection). */
+export function indexRow(dataRoot: string, thread: string): JsonValue {
+  const db = new DatabaseSync(join(dataRoot, "thread-index.sqlite"), { readOnly: true })
+  try {
+    const row = db.prepare("SELECT thread, origin, device, parent, conversation, state FROM threads WHERE thread = ?").get(thread)
+    return row ? z.record(z.string(), z.union([z.string(), z.number(), z.null()])).parse(row) : null
+  } finally {
+    db.close()
+  }
+}
+
+/** What a desk's state says of a Fin: how its Apex's row opens it, and the conversations this window lists for its Thread. */
+export async function deskOfFin(apex: string, child: string): Promise<JsonValue> {
+  const { acpStore, threadChildren } = await import("../../src/state/acp-state.ts")
+  const { finOpening } = await import("../../src/state/apex-fins.ts")
+  const state = acpStore.get()
+  const agent = threadChildren(state, apex).find((each) => each.child?.thread === child)
+  const opening = agent ? finOpening(state, agent) : undefined
+  const listed = Object.values(state.conversations).filter((held) => held.threadId === child).map((held) => ({
+    key: held.key,
+    parent: held.kind === "live" ? held.parent?.thread ?? null : null,
+    elsewhere: held.kind === "live" ? held.elsewhere ?? null : null,
+  }))
+  return { roster: agent !== undefined, opening: opening ? { kind: opening.kind, ...(opening.kind === "conversation" && { key: opening.key }) } : null, listed }
+}
+
+/** A repository with an `origin` the other device can clone: the Fin's checkout there is its own clone of it. */
+function cloneable(root: string): string {
+  const bare = join(root, "fin-origin.git")
+  const work = join(root, "fin-project")
+  mkdirSync(work, { recursive: true })
+  execFileSync("git", ["init", "-q", "--bare", bare])
+  execFileSync("git", ["init", "-q", "-b", "main", work])
+  writeFileSync(join(work, "README.md"), "A project a placed Fin clones.\n")
+  const git = (...args: string[]) => execFileSync("git", ["-C", work, "-c", "user.name=Scorecard", "-c", "user.email=scorecard@example.com", ...args])
+  git("add", ".")
+  git("commit", "-q", "-m", "First")
+  git("remote", "add", "origin", pathToFileURL(bare).href)
+  git("push", "-q", "origin", "main")
+  return work
+}
+
+const View = z.object({
+  key: z.object({ listed: z.boolean() }).loose().optional(),
+  pairings: z.array(z.object({ id: z.string(), role: z.string(), code: z.string().optional() }).loose()),
+}).loose()
+
+/**
+ * The two devices made each other's trusted devices, as the person does in Settings › Devices: the owner starts the
+ * account's key list, the watcher asks to join, the owner answers and types the code the watcher shows. A call one
+ * desktop makes on another is refused without this (`caller-key-unknown`), so a placed Fin starts only after it.
+ */
+async function pair(owner: FinPeer, watcher: FinPeer): Promise<void> {
+  const act = async (it: FinPeer, change: JsonObject) => {
+    const acted = z.object({ error: z.string().optional() }).loose().parse(await it.ask("call", { channel: "mako:device-trust-act", args: [change] }))
+    if (acted.error) throw new Error(`${it.name} ${String(change.kind)}: ${acted.error}`)
+  }
+  const view = async (it: FinPeer) => View.parse(await it.ask("call", { channel: "mako:device-trust", args: [] }))
+  const until = async <T>(what: string, found: () => Promise<T | undefined>): Promise<T> => {
+    for (const deadline = Date.now() + 30_000; Date.now() < deadline; await sleep(250)) {
+      const value = await found()
+      if (value !== undefined) return value
+    }
+    throw new Error(`pairing: ${what} never came`)
+  }
+  await act(owner, { kind: "refresh" })
+  await until("the owner's key on the list", async () => (await view(owner)).key?.listed || undefined)
+  await act(watcher, { kind: "pair-start" })
+  const asking = await until("the watcher's ask on the owner", async () => {
+    await act(owner, { kind: "refresh" })
+    return (await view(owner)).pairings.find((each) => each.role === "trusted")
+  })
+  await act(owner, { kind: "pair-answer", pairing: asking.id })
+  const code = await until("the watcher's code", async () => {
+    await act(watcher, { kind: "refresh" })
+    return (await view(watcher)).pairings.find((each) => each.role === "joining")?.code
+  })
+  // The watcher's reveal is the account's to carry: the owner reads it before it takes the code.
+  await until("the watcher's reveal on the owner", async () => {
+    await act(owner, { kind: "refresh" })
+    return z.object({ pairings: z.array(z.object({ id: z.string(), ready: z.boolean().optional() }).loose()) }).loose()
+      .parse(await owner.ask("call", { channel: "mako:device-trust", args: [] })).pairings.find((each) => each.id === asking.id && each.ready)
+  })
+  await act(owner, { kind: "pair-confirm", pairing: asking.id, code })
+  await until("the watcher's key on the list", async () => {
+    await act(watcher, { kind: "refresh" })
+    return (await view(watcher)).key?.listed || undefined
+  })
+  await act(owner, { kind: "refresh" })
+}
+
+const Snapshot = z.object({ threadId: z.string().optional(), sessionId: z.string().optional() }).loose()
+const Started = z.object({ child: z.string().optional(), refused: z.string().optional(), why: z.string().optional() }).loose()
+
+/**
+ * Places a Fin from the owner's Apex (`conversation`) on the watcher, named `watcherName` on the account's list, then
+ * waits up to `ms` for both sides to open it, and answers what each said, before and after: the run's report.
+ */
+export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversation: string, watcherName: string, root: string, listed: () => readonly ListedSession[], ms = 120_000): Promise<JsonObject> {
+  const apex = Snapshot.parse(await owner.ask("call", { channel: "mako:live-snapshot", args: [conversation] }))
+  if (!apex.threadId || !apex.sessionId) throw new Error("the owner's Apex has no Thread yet")
+  const cwd = cloneable(root)
+  await pair(owner, watcher)
+  const started = Started.parse(await owner.ask("call", {
+    channel: "mako:agents-start",
+    args: [{ kind: "agent", session: apex.sessionId }, { brief: { objective: "Reply with the single word Ready." }, harness: "codex", name: "placed", place: `device:${watcherName}`, cwd, clientKey: `fin-${randomUUID()}` }],
+  }))
+  if (!started.child) throw new Error(`the placed start was refused: ${started.refused}: ${started.why}`)
+  const child = started.child
+  const placedAt = Date.now()
+  const read = async () => {
+    // The Fin's conversation is its device's to say: the watcher's own row of its Thread.
+    const watcherIndex = await watcher.ask("indexRow", { thread: child })
+    const finConversation = z.object({ conversation: z.string().nullable() }).loose().nullable().parse(watcherIndex)?.conversation ?? null
+    const snapshot = finConversation ? await owner.ask("call", { channel: "mako:live-snapshot", args: [finConversation] }).catch((error: Error) => ({ error: error.message })) : null
+    const answered = Snapshot.safeParse(snapshot).data?.threadId === child
+    return {
+      ownerIndex: await owner.ask("indexRow", { thread: child }),
+      ownerDesk: await owner.ask("finDesk", { apex: apex.threadId!, child }),
+      ownerSnapshot: answered ? "answered" : snapshot,
+      watcherIndex,
+      watcherDesk: await watcher.ask("finDesk", { apex: apex.threadId!, child }),
+      finConversation,
+      // The account's rows of the Fin's Thread and of its Apex's, as every device reads them.
+      accountRows: listed().filter((row) => row.thread === child || row.thread === apex.threadId).map((row) => ({
+        thread: row.thread, conversation: row.conversation, device: row.runsOn.kind === "device" ? row.runsOn.deviceId : row.runsOn.kind, fins: row.fins?.map((fin) => fin.thread) ?? [],
+      })),
+    }
+  }
+  const opens = (seen: Awaited<ReturnType<typeof read>>) => {
+    const ownerIndex = z.object({ device: z.string().nullable(), conversation: z.string().nullable() }).loose().nullable().parse(seen.ownerIndex)
+    const ownerDesk = z.object({ opening: z.object({ kind: z.string() }).loose().nullable() }).loose().parse(seen.ownerDesk)
+    const watcherIndex = z.object({ parent: z.string().nullable() }).loose().nullable().parse(seen.watcherIndex)
+    const watcherDesk = z.object({ listed: z.array(z.object({ parent: z.string().nullable(), elsewhere: z.string().nullable() }).loose()) }).loose().parse(seen.watcherDesk)
+    return {
+      ownerIndexNamesIt: !!ownerIndex?.device && ownerIndex.conversation === seen.finConversation,
+      ownerDeskOpensIt: ownerDesk.opening?.kind === "conversation",
+      ownerSnapshotAnswers: seen.ownerSnapshot === "answered",
+      watcherIndexKeepsParent: watcherIndex?.parent === apex.threadId,
+      // On its own device the Fin is a Thread of its own: its Apex's Thread isn't there (`listedUnderApex`).
+      watcherListsItsOwn: watcherDesk.listed.length > 0 && watcherDesk.listed.every((each) => each.parent === null && each.elsewhere === null),
+    }
+  }
+  await sleep(3_000)
+  const first = await read()
+  let last = first
+  let checks = opens(first)
+  for (const deadline = Date.now() + ms; !Object.values(checks).every(Boolean) && Date.now() < deadline; await sleep(1_000)) {
+    last = await read()
+    checks = opens(last)
+  }
+  return { child, apexThread: apex.threadId, first, last, checks, ok: Object.values(checks).every(Boolean), msFromPlacing: Date.now() - placedAt }
+}
