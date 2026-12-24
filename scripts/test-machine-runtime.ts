@@ -6,6 +6,7 @@
  * and a restarted host numbering after what it reserved.
  */
 import type { MachineGatewayLink } from "@mako/host/usage/machine-runtime"
+import { MACHINE_RESTORE_TRIES, type MachineRestoreFailure } from "@mako/protocol/saves"
 import assert from "node:assert/strict"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -117,7 +118,7 @@ async function machineGateway(runtimeId = RUNTIME, options: FakeGatewayOptions =
 }
 
 /** The machine's agent: its end of the host's channel, and every message the host sent on it. */
-function machineAgent(options: { dataRoot: string; now?: () => number; work?: () => LifecycleWork[]; sessions?: SessionPublisher; media?: () => MediaHandler | undefined; sampleCpu?: () => Promise<CpuSample | undefined>; restore?: MachineRuntimeOptions["restore"]; saves?: MachineRuntimeOptions["saves"]; artifacts?: MachineRuntimeOptions["artifacts"] }) {
+function machineAgent(options: { dataRoot: string; now?: () => number; work?: () => LifecycleWork[]; sessions?: SessionPublisher; media?: () => MediaHandler | undefined; sampleCpu?: () => Promise<CpuSample | undefined>; restore?: MachineRuntimeOptions["restore"]; restoreFailed?: MachineRuntimeOptions["restoreFailed"]; restoreBackoffMs?: readonly number[]; saves?: MachineRuntimeOptions["saves"]; artifacts?: MachineRuntimeOptions["artifacts"] }) {
   const [agentEnd, hostEnd] = duplexPair()
   const messages: HostMessage[] = []
   // SAFETY: the host under test writes only HostMessage lines on its channel; the assertions read what it said.
@@ -172,6 +173,8 @@ function machineAgent(options: { dataRoot: string; now?: () => number; work?: ()
     now: options.now ?? Date.now,
     linked: async (link) => void links.push(link),
     ...options.restore && { restore: options.restore },
+    ...options.restoreFailed && { restoreFailed: options.restoreFailed },
+    ...options.restoreBackoffMs && { restoreBackoffMs: options.restoreBackoffMs },
     ...options.saves && { saves: options.saves },
     ...options.artifacts && { artifacts: options.artifacts },
     carriedFiles: (files) => void carried.push(files.flatMap((file) => file.names)),
@@ -1107,6 +1110,67 @@ test("a machine made for a lost one restores its Thread's save before its runtim
   fresh.tell({ type: "link", gatewayUrl: first.url, runtimeId: RUNTIME, credential: CREDENTIAL, machine: "m-0123456789abcdef", generation: 1 })
   await fresh.until("connected", () => fresh.state()?.link === "connected")
   assert.equal(firstAsked, 0)
+})
+
+test("a machine whose Thread's save fails every try gives up after MACHINE_RESTORE_TRIES, tells the Thread's object once with the error, and never connects", async () => {
+  const replacement = "m-0123456789abcdef.g7"
+  const cloud = await machineGateway(replacement)
+  let tries = 0
+  const told: Array<{ link: MachineGatewayLink; failure: MachineRestoreFailure }> = []
+  let reachable = false
+  const agent = machineAgent({
+    dataRoot: join(scratch, "restore-bounded"),
+    restoreBackoffMs: [5],
+    restore: async () => {
+      tries += 1
+      throw new Error("The saved Fin does not match the Thread and start being restored.")
+    },
+    // The first tell finds the cloud unreachable: told again, once it answers.
+    restoreFailed: async (link, failure) => {
+      told.push({ link, failure })
+      if (!reachable) {
+        reachable = true
+        throw new Error("fetch failed")
+      }
+      return true
+    },
+  })
+  await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello"))
+  agent.tell({ type: "link", gatewayUrl: cloud.url, runtimeId: replacement, credential: CREDENTIAL, machine: "m-0123456789abcdef", generation: 7 })
+  await agent.until("told the Thread's object", () => told.length === 2)
+  agent.tell({ type: "inspect" })
+  await agent.until("said it gave up", () => agent.state()?.restore?.state === "failed" && agent.state()?.restore?.told === true)
+  assert.equal(tries, MACHINE_RESTORE_TRIES, "tried a bounded number of times, never again")
+  assert.deepEqual(told.map(({ failure }) => failure), [1, 2].map(() => ({ generation: 7, tries: MACHINE_RESTORE_TRIES, error: "The saved Fin does not match the Thread and start being restored." })))
+  assert.equal(told[1]?.link.machine, "m-0123456789abcdef")
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(tries, MACHINE_RESTORE_TRIES, "no try after it gave up")
+  assert.equal(told.length, 2, "told once it was heard, never again")
+  assert.equal(cloud.upgrades(), 0, "never spoke for a Thread whose save it couldn't restore")
+  assert.notEqual(agent.state()?.link, "connected")
+})
+
+test("a machine whose gateway doesn't take a failed restore tells it once and stays silent", async () => {
+  const replacement = "m-0123456789abcdef.g3"
+  const cloud = await machineGateway(replacement)
+  let told = 0
+  const agent = machineAgent({
+    dataRoot: join(scratch, "restore-old-gateway"),
+    restoreBackoffMs: [5],
+    restore: async () => {
+      throw new Error("the records couldn't be pulled")
+    },
+    restoreFailed: async () => ((told += 1), false),
+  })
+  await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello"))
+  agent.tell({ type: "link", gatewayUrl: cloud.url, runtimeId: replacement, credential: CREDENTIAL, machine: "m-0123456789abcdef", generation: 3 })
+  await agent.until("told", () => told === 1)
+  agent.tell({ type: "inspect" })
+  await agent.until("said it gave up", () => agent.state()?.restore?.state === "failed")
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(told, 1)
+  assert.equal(agent.state()?.restore?.told, undefined, "not heard")
+  assert.equal(cloud.upgrades(), 0)
 })
 
 test("a machine says it's idle only once its turn's save has landed, so idle means saved", async () => {

@@ -40,6 +40,7 @@ import { OperationLog, CarriedOperations, gatewayCompactLine, gatewayEventLine, 
 import { appPorts } from "./app-ports.js"
 import { CloudLink, type CloudLinkEnding, type CloudLinkState } from "./cloud-link.js"
 import { ACTIVITY_HEARTBEAT_MS } from "@mako/protocol"
+import { MACHINE_RESTORE_TRIES, machineRestorePath, type MachineRestoreFailure } from "@mako/protocol/saves"
 import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 /** The gateway a machine works through: where, as which machine, with which credential. */
 export type MachineGatewayLink = { gatewayUrl: string; machine: string; credential: string }
@@ -103,6 +104,13 @@ export type MachineRuntimeOptions = {
    * answers what it restored, or undefined when there was nothing to.
    */
   restore?(link: MachineGatewayLink, generation: number): Promise<{ from: number; ms: number } | undefined>
+  /**
+   * Tells the Thread's object that the restore failed `MACHINE_RESTORE_TRIES` times and this machine won't connect
+   * (`machineRestorePath`): answers whether it heard. Its object fails the move rather than make another machine.
+   */
+  restoreFailed?(link: MachineGatewayLink, failure: MachineRestoreFailure): Promise<boolean>
+  /** Test override for `RESTORE_BACKOFF_MS` and `RESTORE_TELL_MS`, the waits between restore tries and between tells. */
+  restoreBackoffMs?: readonly number[]
   /** The machine tracker (`MachineSaves`): told whether anything works, and asked for a save a turn's end waits for. */
   saves?: { working(busy: boolean): void; settle(why: string): Promise<void> }
   /** The machine's recordings and artifacts against their caps (`MachineArtifacts`), once the core has loaded. */
@@ -158,8 +166,10 @@ const DESKTOP_START_MS = 30_000
 const DESKTOP_HEARD_MS = 3_000
 /** A clock that moved this much more than the timer that read it was asleep: the machine was paused, or copied. */
 const RESUMED_GAP_MS = 3_000
-/** Between tries of a restore that failed: the Thread's object replaces a machine that stays silent much longer. */
-const RESTORE_BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000]
+/** Between tries of a restore that failed, `MACHINE_RESTORE_TRIES` in all: well inside the 2 minutes a silent machine has. */
+const RESTORE_BACKOFF_MS = [1_000, 2_000, 5_000, 10_000]
+/** Between tries of telling the Thread's object that the restore failed, while it can't be reached. */
+const RESTORE_TELL_MS = [1_000, 5_000, 15_000, 30_000]
 const TICK_MS = 1_000
 const REPORT_MS = 200
 /** The longest a link waits on the workspace opening: past it, the machine answers from its home instead of not at all. */
@@ -174,6 +184,24 @@ function onTimeline(line: HostLogLine): boolean {
   if (line.level !== "info") return true
   if (line.scope === "provider-startup") return line.fields?.state !== "started"
   return TIMELINE_SCOPES.has(line.scope)
+}
+
+/**
+ * The Thread's object told the restore failed (`machineRestorePath`): true once it took it, false from a gateway that
+ * doesn't know the route; a network failure or a 5xx throws, to be tried again.
+ */
+export async function tellRestoreFailed(link: MachineGatewayLink, failure: MachineRestoreFailure): Promise<boolean> {
+  const { fetch: fetchWith } = await heavy.undici.load("telling the Thread a restore failed")
+  const response = await fetchWith(new URL(machineRestorePath(link.machine), link.gatewayUrl), {
+    method: "PUT",
+    headers: { authorization: `Bearer ${link.credential}`, "content-type": "application/json" },
+    body: JSON.stringify(failure),
+    signal: AbortSignal.timeout(15_000),
+  })
+  await response.body?.cancel()
+  if (response.ok) return true
+  if (response.status === 404 || response.status === 405) return false
+  throw new Error(`the cloud answered ${response.status}`)
 }
 
 /** How long a held call waits for placement. A checkout cannot safely run at the deadline. */
@@ -691,30 +719,34 @@ export class MachineRuntime {
   }
 
   /**
-   * The Thread's save of an earlier generation restored, then the link: tried again until it's done, never skipped,
-   * since a machine that spoke for the Thread without it would work on a checkout that isn't the Thread's. The
-   * Thread's object replaces a machine that never connects.
+   * The Thread's save of an earlier generation restored, then the link. Never skipped, since a machine that spoke for
+   * the Thread without it would work on a checkout that isn't the Thread's. Tried `MACHINE_RESTORE_TRIES` times: a
+   * save that still can't be restored fails the same way on every machine, so this one says so to the Thread's object
+   * (`#restoreFailed`), which fails the move, and never connects.
    */
   async #restoreThenConnect(link: Link): Promise<void> {
     const gateway = { gatewayUrl: link.gatewayUrl, machine: link.machine, credential: link.credential }
     const restore = this.#options.restore
     if (!restore) return this.#connect(link)
     this.#restoring = link.runtimeId
+    let restored = false
     try {
-      await this.#restoreWith(restore, link, gateway)
+      restored = await this.#restoreWith(restore, link, gateway)
     } finally {
       if (this.#restoring === link.runtimeId) this.#restoring = undefined
     }
     const current = this.#link
     if (this.#stopped || !current || !sameRuntime(current, link)) return
+    if (!restored) return this.#restoreFailed(link)
     this.#connect(current, true)
   }
 
-  async #restoreWith(restore: NonNullable<MachineRuntimeOptions["restore"]>, link: Link, gateway: MachineGatewayLink): Promise<void> {
+  /** Whether the save was restored, or there was none to restore; false once every try failed, or the link moved on. */
+  async #restoreWith(restore: NonNullable<MachineRuntimeOptions["restore"]>, link: Link, gateway: MachineGatewayLink): Promise<boolean> {
     await this.#options.linked?.(gateway).catch((error: Error) => hostWarn("machine", "the gateway's link wasn't taken", { error: error.message }))
     for (let attempt = 1; ; attempt++) {
       const current = this.#link
-      if (this.#stopped || !current || !sameRuntime(current, link)) return
+      if (this.#stopped || !current || !sameRuntime(current, link)) return false
       const failed = this.#state.restore?.failed
       this.#state.restore = { state: "restoring", at: this.#iso(), attempts: attempt }
       if (failed) this.#state.restore.failed = failed
@@ -722,14 +754,49 @@ export class MachineRuntime {
       try {
         const restored = await restore({ ...gateway, credential: current.credential }, link.generation)
         this.#state.restore = restored ? { state: "restored", at: this.#iso(), attempts: attempt, from: restored.from, ms: restored.ms } : { state: "none", at: this.#iso(), attempts: attempt }
-        break
+        return true
       } catch (error) {
         const failed = errorMessage({ error }).slice(0, 500)
+        if (attempt >= MACHINE_RESTORE_TRIES) {
+          this.#state.restore = { state: "failed", at: this.#iso(), attempts: attempt, failed }
+          hostWarn("machine", "the Thread's save couldn't be restored; this machine won't speak for it", { runtimeId: link.runtimeId, attempts: attempt, error: failed })
+          this.#publish()
+          return false
+        }
         this.#state.restore = { state: "restoring", at: this.#iso(), attempts: attempt, failed }
         hostWarn("machine", "the Thread's save wasn't restored; trying again before this machine speaks", { runtimeId: link.runtimeId, attempt, error: failed })
-        await new Promise((resolve) => setTimeout(resolve, RESTORE_BACKOFF_MS[Math.min(attempt - 1, RESTORE_BACKOFF_MS.length - 1)]).unref())
+        await this.#restorePause(RESTORE_BACKOFF_MS, attempt)
       }
     }
+  }
+
+  /**
+   * Every try of the restore failed: the Thread's object hears it once, with the last try's error, and fails the move
+   * instead of replacing this machine with another that would fail the same way. Told again only while it can't be
+   * reached; a gateway that doesn't know the route (404) replaces the machine as before.
+   */
+  async #restoreFailed(link: Link): Promise<void> {
+    const tell = this.#options.restoreFailed ?? tellRestoreFailed
+    const restore = this.#state.restore
+    if (restore?.state !== "failed") return
+    const failure: MachineRestoreFailure = { generation: link.generation, tries: restore.attempts, error: restore.failed ?? "the restore failed" }
+    for (let attempt = 1; ; attempt++) {
+      const current = this.#link
+      if (this.#stopped || !current || !sameRuntime(current, link)) return
+      const told = await tell({ gatewayUrl: current.gatewayUrl, machine: current.machine, credential: current.credential }, failure)
+        .catch((error: Error) => (hostWarn("machine", "the Thread's object wasn't told the restore failed", { runtimeId: link.runtimeId, attempt, error: error.message }), undefined))
+      if (told !== undefined) {
+        if (told && this.#state.restore === restore) this.#state.restore = { ...restore, told: true }
+        hostLog("machine", told ? "the Thread's object heard the restore failed" : "the Thread's object doesn't take a failed restore; it replaces this machine", { runtimeId: link.runtimeId })
+        return this.#publish()
+      }
+      await this.#restorePause(RESTORE_TELL_MS, attempt)
+    }
+  }
+
+  #restorePause(waits: readonly number[], attempt: number): Promise<void> {
+    const ms = this.#options.restoreBackoffMs ?? waits
+    return new Promise((resolve) => setTimeout(resolve, ms[Math.min(attempt - 1, ms.length - 1)]).unref())
   }
 
   /** Connects as `link`'s runtime. `told`: the records' link was given already, by a restore. */
