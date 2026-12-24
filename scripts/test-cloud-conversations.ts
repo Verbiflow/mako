@@ -3294,10 +3294,21 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
     })
     return routed
   }
-  const { router, events } = conversations(account, join(scratch, randomUUID(), "peer.json"), copies, undefined, undefined, more)
+  const file = join(scratch, randomUUID(), "peer.json")
+  const { router, events } = conversations(account, file, copies, undefined, undefined, more)
   await router.start()
   await until("peer listed", () => router.summaries().length === sessions.length)
   events.length = 0
+  let current = router
+  /** This Mac's host stops (a quit, an update, a crash) and starts again on the same files. */
+  const restart = async () => {
+    await current.dispose()
+    const next = conversations(account, file, copies, undefined, undefined, more)
+    current = next.router
+    await next.router.start()
+    await until("peer listed again", () => next.router.summaries().length === sessions.length)
+    return next
+  }
   const read = (id = first.conversation) => readHistoryParts<LiveSnapshot | null>({ kind: "snapshot" }, async (part) => {
     const answer = await router.route("mako:live-read", [id, part])
     assert.ok(answer.handled)
@@ -3331,7 +3342,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
     wake: (seq: number) => notify?.({ seq, event: { type: "device-quiet", deviceId, since: null } }),
     /** The first conversation runs in a cloud Thread now. */
     move: () => notify?.({ seq: 2, event: { type: "sessions-listed", sessions: [{ ...first, generation: 2, runsOn: { kind: "cloud", threadId: "t-00000000000000ad" } }] } }),
-    dispose: () => router.dispose() }
+    restart, dispose: () => current.dispose() }
 }
 
 /** Waits for `check` without a timer, for a test whose timers are mocked. */
@@ -3396,17 +3407,63 @@ test("an answer held while the link was down says the owner's refusal once it's 
   assert.deepEqual(peer.answers, [])
 })
 
-test("an answer held while the link was down fails with its loss when the host stops", async (t) => {
+test("an answer held as its host stops goes again as that host starts, once and as the same operation", async (t) => {
   const peer = await peerRoutes("lan")
   t.mock.timers.enable({ apis: ["setTimeout"] })
   peer.control.linkDown = true
-  const sent = peer.router.route("mako:live-permission", [peer.first.conversation, "approval", { kind: "choice", optionId: "allow" }])
+  const answer = { kind: "answer" as const, conversationId: peer.first.conversation, requestId: "approval" }
+  const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }])
   sent.catch(() => undefined)
   await soon("tried", () => peer.gatewayCalls.length > 0)
   await outlastRepeats(t)
-  void peer.dispose()
+  const operation = peer.gatewayIds.at(-1)
+  t.mock.timers.reset()
+  // The person quits Mako (or it updates, or crashes) while the answer waits for its device: the window's call ends.
+  const stopping = peer.restart()
   await assert.rejects(sent, RuntimeDisconnectedError)
   assert.deepEqual(peer.answers, [])
+  const started = await stopping
+  // From its start until it's taken, every window of the new host shows it on its way: no card asks again.
+  assert.deepEqual(started.router.heldWrites().map((held) => held.requestId), [answer.requestId])
+  assert.deepEqual(heldTold(started.events).at(-1)?.held.map((held) => held.requestId), [answer.requestId])
+  peer.control.online = true
+  peer.control.linkDown = false
+  started.router.wake()
+  await until("sent again", () => peer.answers.length > 0, 30_000)
+  assert.deepEqual(peer.answers, ["approval"], "taken once")
+  assert.equal(peer.gatewayIds.at(-1), operation, "as the operation the window's call was, which its owner settles by its id")
+  await until("said as taken", () => heldTold(started.events).some((told) => told.ended?.outcome === "taken"))
+  assert.deepEqual(started.router.heldWrites(), [])
+  // Settled, it's no longer kept: the next start sends nothing.
+  const calls = peer.gatewayCalls.length
+  await peer.restart()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.deepEqual(peer.answers, ["approval"])
+  assert.equal(peer.gatewayCalls.filter((op, at) => at >= calls && op === "host.live-permission").length, 0)
+})
+
+test("an answer taken back isn't sent after the host starts again, while one still held is", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.linkDown = true
+  const taken = { kind: "answer" as const, conversationId: peer.first.conversation, requestId: "approval" }
+  const back = peer.router.route("mako:live-permission", [taken.conversationId, taken.requestId, { kind: "choice", optionId: "allow" }])
+  back.catch(() => undefined)
+  const other = peer.router.route("mako:live-permission", [peer.second.conversation, "approval-2", { kind: "choice", optionId: "allow" }])
+  other.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 1)
+  await outlastRepeats(t)
+  assert.deepEqual(peer.router.heldWrites(taken).map((held) => held.requestId), ["approval-2"])
+  await assert.rejects(back, /took your answer back/)
+  t.mock.timers.reset()
+  const stopping = peer.restart()
+  await assert.rejects(other, RuntimeDisconnectedError)
+  peer.control.online = true
+  peer.control.linkDown = false
+  await stopping
+  await until("the one still held goes", () => peer.answers.length > 0)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.deepEqual(peer.answers, ["approval-2"], "the one taken back never goes")
 })
 
 /** What the host told its windows of the writes it's sending (`held-writes`). */
