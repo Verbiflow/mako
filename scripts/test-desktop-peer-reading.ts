@@ -3112,7 +3112,10 @@ test("repair refuses stale detail handles while offline and revokes an owner mis
   await sent.promise
   const token = kept.history.token
   const detail = () => d.bridge.liveRead(id, { kind: "detail", token, at: { kind: "base", id: "answer" } })
-  try { await assert.rejects(detail(), /Session has changed/) } finally { release.resolve() }
+  // A read asked during the repair waits for it, and the repaired listing, which no longer has the owner, refuses it.
+  const during = detail()
+  release.resolve()
+  await assert.rejects(during, /Session has changed/)
   await t.waitFor(() => assert.deepEqual(d.saved(), []))
   await assert.rejects(detail(), /left the account/)
 })
@@ -3229,7 +3232,8 @@ test("a full answer behind a reported gap cannot remove a copy or resume reading
   await new Promise<void>(resolve => setImmediate(resolve))
   assert.ok(d.router.has(id))
   assert.equal(d.saved().length, 3)
-  await assert.rejects(d.bridge.liveSnapshot(id), /Session has changed/)
+  // The list answered from before the gap: nothing repaired it, and the read is refused saying so.
+  await assert.rejects(d.bridge.liveSnapshot(id), /couldn't read the account's Threads again/)
   d.state.seq = 3
   d.state.rows = [d.row]
   d.notice("linked")
