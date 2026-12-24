@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.356"
+    "version": "2.1.357"
   },
   "about": "Run `grep -q Monday notes.md` in the shell and tell me from its exit code whether notes.md mentions Monday. A shell command that exits non-zero, which the harness may report as completed.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/fc0f859b-b4f4-4b8f-a553-b5c3392cab24.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/4bbe86bf-49d1-46eb-8f71-a189e73a95fc.jsonl",
       "known": []
     }
   ]
