@@ -2502,6 +2502,29 @@ describe("client frames", () => {
     assert.equal(reply.problem.outcome, "unknown")
     assert.deepEqual(heard, [["thread", "urn:mako:problem:forbidden"]])
   })
+  test("asking whether the gateway is heard pings each connection, counts anything that comes, and ends none that stays silent", async () => {
+    const [near, far] = socketPair()
+    const session = clientSessionOverSockets(() => near)
+    const received = []
+    far.addEventListener("message", ({ data }) => received.push(data))
+    try {
+      assert.equal(await session.heard(50), false, "no connection open: nothing to hear")
+      void session.call({ ...operation, input: Payload.of({}) })
+      await new Promise((resolve) => setImmediate(resolve))
+      // A data frame first, not a pong: anything heard says the network is up.
+      const answered = session.heard(1_000)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(received.at(-1), PING)
+      far.send(encodeGatewayClientFrame({ type: "reply", reply: { v: PROTOCOL_VERSION, id: crypto.randomUUID(), ok: true } }))
+      assert.equal(await answered, true)
+      // Silent past the deadline: not heard, and the connection is left as it was.
+      assert.equal(await session.heard(50), false)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      assert.equal(near.readyState, 1, "still open")
+    } finally {
+      session.close()
+    }
+  })
   test("ending one wait leaves the socket and the other calls alive, including a repeat of the same id", async () => {
     const [near, far] = socketPair()
     const session = clientSessionOverSockets(() => near)

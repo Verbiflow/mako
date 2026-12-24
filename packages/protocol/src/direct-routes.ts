@@ -286,25 +286,27 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     draining?.close()
   }
 
-  const retry = (device: Device, why: "none" | "unreachable") => {
+  /** Tried again after the wait its failures say, counted from when it went down (`from`). */
+  const retry = (device: Device, why: "none" | "unreachable", from = now()) => {
     const wait = why === "none" ? DIRECT_RELEARN_MS : retryMs[Math.min(Math.max(device.failures, 1) - 1, retryMs.length - 1)]!
-    set(device, { via: "gateway", why, retryAt: now() + wait, failures: device.failures })
-    if (!device.closed && !closed) schedule(device, wait, () => void reach(device))
+    set(device, { via: "gateway", why, retryAt: from + wait, failures: device.failures })
+    if (!device.closed && !closed) schedule(device, Math.max(0, from + wait - now()), () => void reach(device))
   }
 
   /**
    * A connection that ended young is the route's failure only where this computer's network kept up through it: the
-   * gateway's connections are asked whether they're alive, and one that answers says it did, so the route failed on its
-   * own and backs off. None answering is a cut or a stall of the network both go over, which says nothing of the route:
-   * it's tried again at the step it was on. Asked before the followers move, so only connections that were there answer.
+   * gateway is heard on a connection that was open (`heard`), so the route failed on its own and backs off. Not heard is
+   * a cut or a stall of the network both go over, which says nothing of the route: it's tried again at the step it was
+   * on. Asked before the followers move, so a connection they open on the gateway doesn't answer for the old ones.
    */
   const judge = (device: Device) => {
     const judged = device.state
-    gateway.wake(() => {
-      if (device.state !== judged || device.pending || device.session) return
+    const from = now()
+    void gateway.heard?.(DIRECT_PROBE_MS).then((heard) => {
+      if (!heard || device.state !== judged || device.pending || device.session) return
       device.failures += 1
-      retry(device, "unreachable")
-    }, DIRECT_PROBE_MS)
+      retry(device, "unreachable", from)
+    })
   }
 
   const down = (device: Device, why: "none" | "unreachable", stableFor?: number) => {

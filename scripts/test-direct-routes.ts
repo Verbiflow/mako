@@ -454,9 +454,9 @@ for (const gatewayAnswers of [false, true]) test(`a direct connection that ends 
   const gateway = standInGateway(() => host.routes())
   const sockets: WebSocket[] = []
   const asked: number[] = []
-  const routed = directRoutedSession({ ...gateway.session, wake: (onPong, answerMs) => {
-    asked.push(answerMs ?? 0)
-    if (gatewayAnswers) onPong?.(5)
+  const routed = directRoutedSession({ ...gateway.session, heard: async (answerMs) => {
+    asked.push(answerMs)
+    return gatewayAnswers
   } }, {
     learn: async () => host.routes(),
     usable: (route) => route.cert !== undefined,
