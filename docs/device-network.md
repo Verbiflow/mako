@@ -888,7 +888,9 @@ or faster. A link seconds from the cloud (a satellite, a phone on a weak signal)
 deadlines, a 3-second round trip replaced the links at every probe, and each replacement cut off the reads under way,
 so a watcher never opened a conversation. One that stops answering is still replaced, its allowance past its round trip
 later. The round trip counts for at most 10 seconds (`ROUND_TRIP_MOST_MS`), read on a monotonic clock: a sample that
-spanned a sleep measures the pause, and a probe still finds a dead link well before the minute a silent one is given.
+spanned a sleep measures the pause, and a probe still finds a dead link well before the minute a silent one is given. A
+viewer connection still opening isn't checked: its opening is its answer, and checked before it opened, a new
+connection on a slow path was dropped before its answer could arrive.
 A frame counts only if it arrived after the probe began, even when the timestamps match. The idle heartbeat leaves
 an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
 probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.

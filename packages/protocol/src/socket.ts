@@ -256,11 +256,14 @@ function stopChecks(connection: Connection): void {
 
 /**
  * A shorter wait tightens the deadline without sending another ping or moving a previous deadline later. `slackMs` runs
- * past the connection's own round trip, so a healthy one on a slow path answers in time.
+ * past the connection's own round trip, so a healthy one on a slow path answers in time. A connection still opening
+ * isn't asked: nothing has been waited on it yet, and its opening is the answer. Asked before it opened, it was given
+ * the slack alone from before its dial finished, so on a slow path every new connection was dropped before its answer
+ * could arrive.
  */
 function checkConnection(connection: Connection, slackMs: number, onPong?: (ms: number) => void): void {
-  if (connection.stopping) return
-  const answerMs = connection.answer?.within(slackMs) ?? slackMs
+  if (connection.stopping || !connection.answer) return
+  const answerMs = connection.answer.within(slackMs)
   const deadline = Date.now() + answerMs
   const pending = connection.check
   if (pending && pending.deadline <= deadline) return

@@ -166,16 +166,17 @@ test("two routes to one runtime keep separate checks and a closed session can co
   const sockets = [gateway, replacement]
   const first = clientSessionOverSockets(() => direct)
   const second = clientSessionOverSockets(() => sockets.shift())
-  for (const session of [first, second]) {
-    session.subscribe({ stream, after: 0 })
-    session.probe(stream, 20)
-  }
+  for (const session of [first, second]) session.subscribe({ stream, after: 0 })
+  // Each socket is in hand: a connection not yet open isn't asked.
+  await tick(0)
+  for (const session of [first, second]) session.probe(stream, 20)
   await tick(1)
   assert.deepEqual([direct.pings, gateway.pings], [1, 1])
   direct.hear(PONG)
   second.close()
   await tick(0)
   second.subscribe({ stream, after: 0 })
+  await tick(0)
   second.probe(stream, 50)
   await tick(25)
   assert.deepEqual(gateway.closes, [1000])
@@ -263,6 +264,48 @@ class Slow extends Socket {
     if (data === PING && this.answers) setTimeout(() => this.readyState === 1 && this.hear(PONG), this.roundTripMs)
   }
 }
+
+test("a connection seconds from the gateway isn't checked while it opens, answers its checks late and stays, and one that stops answering ends past the round trip its pongs showed", async (t) => {
+  const tick = clock(t)
+  const roundTripMs = 3_200
+  const openMs = 2 * roundTripMs
+  const heartbeatMs = 20_000
+  const socket = new Slow(openMs, roundTripMs)
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs })
+  session.subscribe({ stream, after: 0 })
+  await tick(0)
+  // A follower of a conversation at work, silent 3 s, probes; a network change wakes the session. Neither asks a
+  // connection still opening: it was dropped before its answer could arrive, and so was every one after it.
+  await tick(3_000)
+  session.probe(stream, 1_500)
+  session.wake()
+  await tick(0)
+  await tick(openMs - 3_000 - 1)
+  assert.deepEqual([socket.pings, socket.closes], [0, []], "nothing is asked of a connection still opening")
+  await tick(1)
+  assert.deepEqual(socket.closes, [], "checked while it opened, it isn't dropped once open")
+  // Opened: its opening bounds its round trip until a pong measures it.
+  session.probe(stream, 1_500)
+  await tick(0)
+  assert.equal(socket.pings, 1)
+  await tick(roundTripMs)
+  assert.deepEqual(socket.closes, [], "a probe is answered a round trip later and the connection stays")
+  // The heartbeat's ping is measured as the probe's was.
+  await tick(heartbeatMs - roundTripMs)
+  assert.equal(socket.pings, 2)
+  await tick(roundTripMs)
+  socket.answers = false
+  await tick(800)
+  session.probe(stream, 1_500)
+  await tick(0)
+  const answerMs = 1_500 + roundTripOf([roundTripMs, roundTripMs])
+  assert.notEqual(answerMs, 1_500 + openMs, "only the pongs give this deadline")
+  assert.notEqual(answerMs, 1_500 + roundTripOf([roundTripMs]), "only both pongs give this deadline")
+  await tick(Math.ceil(answerMs) - 1)
+  assert.deepEqual(socket.closes, [])
+  await tick(1)
+  assert.deepEqual(socket.closes, [4000], "one that stops answering ends past its round trip")
+})
 
 test("a connection whose path gets slower keeps up: its later pongs lengthen its checks' deadlines", async (t) => {
   const tick = clock(t)
