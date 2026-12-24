@@ -36,8 +36,8 @@ export function makoRegistrars(role: AgentToolRole | undefined, options: Listing
     (server, conversationId) => registerVariableTools(server, stub, conversationId),
     (server) => registerAgentTools(server, stub, role),
     (server) => registerThreadTools(server, stub, role, options.inRun),
-    // Before a turn the simulator registrar lists its tools and defers the consent check to the call.
-    ...(options.simulators ? [(server) => simulators.register(server, stub)] satisfies MakoTools[] : []),
+    // Before a turn, with no Session granted, the simulator registrar lists its tools and defers consent to the call.
+    ...(options.simulators ? [(server) => simulators.register(server, { invoke: never, caller: never })] satisfies MakoTools[] : []),
   ]
 }
 

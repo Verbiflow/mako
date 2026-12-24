@@ -307,10 +307,14 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       invoke: async (channel, args) => ThreadMoveAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))),
       caller: () => ({ kind: "agent", session: threads.store?.journalPlacement(conversationId())?.session ?? "" }),
     }, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation), conversation !== undefined && automationStore.runsOf(conversation).length > 0),
-    (server, conversationId) => simulatorTools.register(server, {
+    (server, conversationId, conversation) => simulatorTools.register(server, {
       invoke: async (channel, args) => decodeRuntimeValue(await methods.invoke(channel, args)),
       caller: () => {
         const session = threads.store?.journalPlacement(conversationId())?.session
+        return session ? { kind: "agent", session } : undefined
+      },
+      granted: () => {
+        const session = conversation === undefined ? undefined : threads.store?.journalPlacement(conversation)?.session
         return session ? { kind: "agent", session } : undefined
       },
     }),

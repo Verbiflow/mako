@@ -920,13 +920,14 @@ test("agents are offered the simulator tools only where this Mac can run one and
   assert.ok((await names("worktree")).includes("simulator_open"), "a worktree of an allowed project")
 
   // Claude's in-process server is built as its agent launches, when naming the caller throws: no turn is active yet.
-  const launching = async () => {
+  const launching = async (granted?: string) => {
     const server = new McpServer({ name: "mako", version: "1.0.0" })
     tools.register(server, {
       invoke: async () => ({ hosts: [], simulators: [], consent: "allowed" }),
       caller: () => {
         throw new Error("This provider no longer owns an active turn in this conversation")
       },
+      granted: () => (granted ? { kind: "agent", session: granted } : undefined),
     })
     const [toServer, toClient] = InMemoryTransport.createLinkedPair()
     const client = new Client({ name: "agent", version: "1.0.0" })
@@ -937,6 +938,9 @@ test("agents are offered the simulator tools only where this Mac can run one and
     return listed
   }
   assert.ok((await launching()).includes("simulator_open"), "a launching agent's server is built, its calls decided by consent")
+  // A grant that names its Session (an HTTP harness's, listed once as it launches) is decided as a turn's would be.
+  assert.deepEqual(await launching("bank"), [], "a launching agent whose grant names a project the person said no to is offered none")
+  assert.ok((await launching("shop")).includes("simulator_open"), "and one whose project the person allowed is offered them")
   tools.heard({ ...READY, steps: READY.steps.map((step) => (step.id === "tools" ? { id: "tools", state: "yours", fix: "install-tools", tools: [] } : step)) })
   assert.deepEqual(await launching(), [], "and offers nothing where this Mac can't run one, without asking who calls")
   tools.heard(READY)
