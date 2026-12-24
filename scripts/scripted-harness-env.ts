@@ -44,6 +44,33 @@ export function openCodeStandIn(baseURL: string, apiKey: string, provider = "ant
   }
 }
 
+/** What points a harness's model somewhere: variables for its environment, and arguments that go before its own. */
+export interface Pointed {
+  env: Record<string, string>
+  args: string[]
+}
+
+/** A model endpoint nothing answers: port 9 on this computer, which refuses the connection. */
+export const NOWHERE = "http://127.0.0.1:9"
+
+/**
+ * For a run that sends no prompt (listing servers, reading hooks, starting and stopping): the environment and leading
+ * arguments that point `harness` at `NOWHERE`, so a prompt it sent anyway would go nowhere, and the launch guard lets
+ * it start. Codex takes its endpoint only from its config, so it gets an override on its command line.
+ */
+export function pointNowhere(harness: string): Pointed {
+  switch (harness) {
+    case "claude": return { env: { ANTHROPIC_BASE_URL: NOWHERE }, args: [] }
+    case "codex": return { env: {}, args: ["-c", `openai_base_url="${NOWHERE}/v1"`] }
+    case "grok": return { env: { GROK_XAI_API_BASE_URL: `${NOWHERE}/v1`, GROK_CLI_CHAT_PROXY_BASE_URL: `${NOWHERE}/v1` }, args: [] }
+    case "opencode": return { env: { OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeStandIn(`${NOWHERE}/v1`, "nowhere")) }, args: [] }
+    case "devin": return { env: { WINDSURF_API_SERVER_URL: NOWHERE, DEVIN_API_URL: NOWHERE }, args: [] }
+    case "antigravity": return { env: { GOOGLE_GEMINI_BASE_URL: NOWHERE }, args: [] }
+    case "cursor": return { env: { CURSOR_BACKEND_URL: NOWHERE }, args: [] }
+    default: throw new Error(`There is no endpoint setting for ${harness}'s model`)
+  }
+}
+
 /** Points the harness Mako launches at the stand-in model, through what the person's own setup would hold. */
 export async function pointAt(harness: string, sandbox: Sandbox, url: string, env: NodeJS.ProcessEnv, key: string): Promise<void> {
   switch (harness) {

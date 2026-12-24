@@ -12,7 +12,7 @@ import { proofDataRoot } from "./lib/proof-host.ts"
 import { IF_REAL_MODELS_FLAG, REAL_MODELS_VARIABLE, shellApiKey } from "./lib/real-models.mjs"
 import { HARNESSES, modelEndpoint } from "./lib/stand-in-endpoints.mjs"
 import { openCodeFreeModels } from "./opencode-free-models.ts"
-import { openCodeStandIn, pointAt, type OpenCodeStandIn } from "./scripted-harness-env.ts"
+import { openCodeStandIn, pointAt, pointNowhere, type OpenCodeStandIn } from "./scripted-harness-env.ts"
 import { enterScratchHome, personSignInFile, readPersonSignIns, scratchHarnessHome, scratchHostHome } from "./scratch-harness-home.ts"
 
 /**
@@ -467,6 +467,9 @@ if (process.platform !== "win32") {
         assert.equal(unpointed.standIn, false, `${harness}'s own default is a hosted model (${unpointed.endpoint})`)
         assert.throws(start, launchRefusal(harness), `${harness}, with nothing pointing it at a stand-in, is refused`)
         execFileSync(executable, ["--version"], { env, cwd: sandbox.project })
+        const nowhere = pointNowhere(harness)
+        assert.equal(modelEndpoint(harness, { args: nowhere.args, env: { ...env, ...nowhere.env }, cwd: sandbox.project }).standIn, true, `${harness} pointed nowhere reads as a stand-in (pointNowhere and stand-in-endpoints.mjs agree)`)
+        execFileSync(executable, [...nowhere.args, "-p", "hi"], { env: { ...env, ...nowhere.env }, cwd: sandbox.project })
         if (harness === "cursor") env["CURSOR_BACKEND_URL"] = "http://127.0.0.1:9"
         else await pointAt(harness, sandbox, "http://127.0.0.1:9", env, "launch-guard")
         assert.equal(modelEndpoint(harness, { env, cwd: sandbox.project }).standIn, true, `${harness} pointed at a stand-in reads as one (pointAt and stand-in-endpoints.mjs agree)`)
@@ -511,6 +514,7 @@ if (process.platform !== "win32") {
       assert.equal(openCode({ ...standIn, small_model: "anthropic/claude-haiku-4-5" }), false, "OpenCode with a small model on a provider that isn't enabled")
       assert.equal(openCode(standIn, ["run", "-m", "opencode/big-pickle", "hi"]), false, "OpenCode run on a model of a provider that isn't enabled")
       assert.equal(openCode(standIn, ["run", "--model=openai/gpt-5", "hi"]), true, "OpenCode run on the stand-in's provider")
+      assert.equal(modelEndpoint("codex", { env: env({ OPENAI_BASE_URL: `${local}/v1` }) }).standIn, false, "Codex's built-in provider takes no base URL from its environment")
       assert.equal(modelEndpoint("codex", { args: ["-c", 'model_provider="standin"', "-c", `model_providers.standin.base_url="${local}/v1"`], env: env({}) }).standIn, true, "Codex's provider from -c overrides")
       mkdirSync(join(sandbox.home, ".codex"), { recursive: true })
       writeFileSync(join(sandbox.home, ".codex", "config.toml"), `openai_base_url = "${local}/v1"\n`)

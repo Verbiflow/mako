@@ -8,6 +8,8 @@ import { z } from "zod"
 import type { AuthoringChange, AuthoringTarget } from "@mako/host/contracts/native-authoring"
 import { authoringWorld } from "./native-authoring-world.ts"
 import { assertScratchEnvironment } from "./scratch-harness-home.ts"
+import { withoutAccounts } from "./lib/account-variables.mjs"
+import { pointNowhere } from "./scripted-harness-env.ts"
 
 const execute = promisify(execFile)
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
@@ -20,7 +22,8 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
  * the session the init-only run opens is never the person's.
  */
 const world = await authoringWorld("claude")
-const env: NodeJS.ProcessEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("CLAUDE") && !/^npm_config_prefix$/i.test(name))), HOME: world.home, CLAUDE_CONFIG_DIR: join(world.home, ".claude") }
+// None of this shell's keys, and a model endpoint nothing answers: neither run here sends a prompt, and one sent anyway goes nowhere.
+const env: NodeJS.ProcessEnv = { ...Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !/^npm_config_prefix$/i.test(name))), HOME: world.home, CLAUDE_CONFIG_DIR: join(world.home, ".claude"), ...pointNowhere("claude").env }
 assertScratchEnvironment(env, "Claude Code's authoring read-back")
 const apply = async (target: AuthoringTarget, change: AuthoringChange) => {
   const plan = await world.authoring.preview(world.project, target, change)

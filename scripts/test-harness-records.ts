@@ -14,6 +14,8 @@ import { resolveExecutable } from "@mako/host/base/executable"
 import { resolveCodexExecutable } from "@mako/host/harnesses/codex/executable"
 import { claudeSdkBinary, codexBinary } from "./harness-binaries.ts"
 import { FIXTURE_ROOT } from "./native-decoding.ts"
+import { withoutAccounts } from "./lib/account-variables.mjs"
+import { pointNowhere } from "./scripted-harness-env.ts"
 
 /**
  * Each harness's record tables (`packages/sessions/src/harnesses/`) against
@@ -181,7 +183,8 @@ async function codex(): Promise<void> {
   if (!launcher || !binary) return void notes.push("codex is not installed; its tables went unchecked")
   const out = await mkdtemp(join(tmpdir(), "mako-codex-schema-"))
   try {
-    await run(launcher, ["app-server", "generate-json-schema", "--out", out], { timeout: 60_000 })
+    // Generating the schema sends nothing; it still runs in a home of its own, with none of this shell's keys and its model pointed nowhere.
+    await run(launcher, [...pointNowhere("codex").args, "app-server", "generate-json-schema", "--out", out], { timeout: 60_000, env: { ...withoutAccounts(process.env), HOME: out, CODEX_HOME: out } })
     const Schema = z.object({ definitions: z.object({
       ResponseItem: z.object({ oneOf: z.array(z.object({ properties: z.object({ type: z.object({ enum: z.array(z.string()) }) }) })) }),
     }) })

@@ -39,6 +39,7 @@ import { codexBinary } from "./harness-binaries.ts"
 import { authoringWorld, type AuthoringWorld } from "./native-authoring-world.ts"
 import { enterScratchHome } from "./scratch-harness-home.ts"
 import { realModelsFor } from "./lib/real-models.mjs"
+import { pointNowhere } from "./scripted-harness-env.ts"
 
 /**
  * What Mako writes, read back by the harness itself, in scratch homes with
@@ -92,7 +93,7 @@ const CodexHooks = z.object({ data: z.array(z.object({ hooks: z.array(z.object({
 
 /** One JSON-RPC exchange with `codex app-server`, in the scratch home. */
 async function codexAppServer(binary: string, world: AuthoringWorld, method: string, params: JsonObject): Promise<JsonObject> {
-  const child = spawn(binary, ["app-server"], { cwd: world.project, env: { PATH: process.env.PATH, HOME: world.home, CODEX_HOME: join(world.home, ".codex") }, stdio: ["pipe", "pipe", "ignore"] })
+  const child = spawn(binary, [...pointNowhere("codex").args, "app-server"], { cwd: world.project, env: { PATH: process.env.PATH, HOME: world.home, CODEX_HOME: join(world.home, ".codex") }, stdio: ["pipe", "pipe", "ignore"] })
   const replies = new Map<number, (value: JsonObject) => void>()
   let buffer = ""
   child.stdout.on("data", (chunk: Buffer) => {
@@ -129,7 +130,7 @@ async function codex(): Promise<string> {
     await apply(world, mcp, { kind: "enable", entryId: entry(await view(world, "codex", "mcp"), "node_repl").id, enabled: false })
     await apply(world, mcp, { kind: "enable", entryId: entry(await view(world, "codex", "mcp"), "computer-use").id, enabled: true })
 
-    const listed = CodexServers.parse(JSON.parse((await run(binary, ["mcp", "list", "--json"], { cwd: world.project, env: { PATH: process.env.PATH, HOME: world.home, CODEX_HOME: join(world.home, ".codex") } })).stdout))
+    const listed = CodexServers.parse(JSON.parse((await run(binary, [...pointNowhere("codex").args, "mcp", "list", "--json"], { cwd: world.project, env: { PATH: process.env.PATH, HOME: world.home, CODEX_HOME: join(world.home, ".codex") } })).stdout))
     const mine = await view(world, "codex", "mcp")
     for (const server of listed) {
       const own = mine.entries.filter((candidate) => candidate.name === server.name)
@@ -161,7 +162,7 @@ async function codex(): Promise<string> {
 
 /** `grok mcp <verb>` in a world, as the person would run it. */
 async function grokCli(world: AuthoringWorld, args: string[]): Promise<void> {
-  await run("grok", args, { cwd: world.project, env: { PATH: process.env.PATH, HOME: world.home, GROK_HOME: join(world.home, ".grok"), GROK_TELEMETRY_ENABLED: "0", GROK_DISABLE_AUTOUPDATER: "1" } })
+  await run("grok", args, { cwd: world.project, env: { PATH: process.env.PATH, HOME: world.home, GROK_HOME: join(world.home, ".grok"), GROK_TELEMETRY_ENABLED: "0", GROK_DISABLE_AUTOUPDATER: "1", ...pointNowhere("grok").env } })
 }
 
 const HookList = z.object({ result: z.object({ hooks: z.array(z.object({ name: z.string(), disabled: z.boolean(), sourceDir: z.string().nullable() })), projectTrusted: z.boolean() }) })
@@ -240,7 +241,7 @@ async function devin(): Promise<string> {
     const mcp = { provider: "devin", family: "mcp" as const, cwd: ours.project }
     await apply(ours, mcp, { kind: "enable", entryId: entry(await view(ours, "devin", "mcp"), "linear").id, enabled: true })
     await apply(ours, mcp, { kind: "enable", entryId: entry(await view(ours, "devin", "mcp"), "project-tool", "project").id, enabled: false })
-    const env = { PATH: process.env.PATH, HOME: theirs.home }
+    const env = { PATH: process.env.PATH, HOME: theirs.home, ...pointNowhere("devin").env }
     await run(binary, ["mcp", "enable", "-s", "user", "linear"], { cwd: theirs.project, env })
     await run(binary, ["mcp", "disable", "-s", "project", "project-tool"], { cwd: theirs.project, env })
     for (const file of [join("home", ".config", "devin", "mcp_config.json"), join("project", ".devin", "mcp_config.json")])
@@ -292,6 +293,7 @@ async function opencode(): Promise<string> {
   const env = {
     PATH: process.env.PATH, HOME: world.home, XDG_CONFIG_HOME: join(world.home, ".config"), XDG_DATA_HOME: join(world.home, ".local", "share"),
     XDG_STATE_HOME: join(world.home, ".local", "state"), XDG_CACHE_HOME: join(world.home, ".cache"), OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_MODELS_FETCH: "1",
+    ...pointNowhere("opencode").env,
   }
   try {
     const hooks = { provider: "opencode", family: "hooks" as const, cwd: world.project }
