@@ -47,6 +47,7 @@ import type { HostEnvironment } from "../base/host-environment.js"
 import { HistoryBases, historyKey, OWNER_BASES_PER_KEY, packHistoryChunk, unpackedRead, type HostMethods } from "../transport/index.js"
 import type { MethodTable } from "../base/methods.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { takeUpLeft } from "./left-work.js"
 import { CommitAttribution, editPull, openPullsFrom, PullRequestCredit } from "../git/index.js"
 import { WorktreeThreadState } from "./worktree-thread-state.js"
 import { JournalRetirements } from "./journal-retirements.js"
@@ -1095,18 +1096,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     journal: (path) => retirements?.state(path),
   }) : undefined
   // What the last host left is taken up once the conversations are open, not before: read in as the host started, 45
-  // Fins' journals kept every window waiting 12 s for the core (2026-12-02). Nor before the first window's desk is
-  // answered (`Foreground.awaitFirstDesk`): read in beside it, a person-sized profile's Fins held that boot back 5 s.
-  // The turns its exit cut short go on, if the person chose so, once their sessions reopen; then its Fins resume.
+  // Fins' journals kept every window waiting 12 s for the core (2026-12-02); nor before the first window's desk is
+  // answered (`takeUpLeft`). The turns its exit cut short go on, if the person chose so, once their sessions reopen;
+  // then its Fins resume.
   const resumer = agents
-  const resumed = (async () => {
-    await deps.foreground.idle()
-    const began = performance.now()
-    await live.continueRestartedInSlices()
-    const continued = performance.now()
-    await resumer?.resumeInSlices()
-    hostLog("agents", "what the last host left taken up", { continuedMs: Math.round(continued - began), resumedMs: Math.round(performance.now() - continued) })
-  })().catch((error: Error) => hostWarn("agents", "what the last host left wasn't taken up", { error: error.message }))
+  const resumed = takeUpLeft(deps.foreground, { continueRestarted: () => live.continueRestartedInSlices(), resumeFins: resumer && (() => resumer.resumeInSlices()) })
   // Read before the first pass looks (a minute after the start), once what the start reads is read.
   void resumed.then(() => {
     const root = join(dataRoot, "conversations")

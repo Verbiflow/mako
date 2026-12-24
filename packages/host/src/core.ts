@@ -104,6 +104,8 @@ export interface Core {
    * Thread's there (`ThreadCatalog.syncRecords`), and its project's recipe with the account's (`RecipeAccounts`).
    */
   machineLinked(link: MachineGatewayLink | null): Promise<void>
+  /** On a cloud machine: its link went on after a pause with nothing renewed (`PreferenceStore.resumed`). */
+  machineResumed(): void
   /**
    * On a cloud machine made to replace a lost one: its Thread's save of an earlier generation restored, before its
    * runtime connects (`restoreSave`); undefined when there was nothing to restore.
