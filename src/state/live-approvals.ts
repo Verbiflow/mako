@@ -16,7 +16,7 @@ import type { HeldWrite, HeldWriteEnd } from "@mako/host/contracts/held-writes"
  * window's answers whose own call stopped waiting (45 s) before the host settled them, by id to their conversation:
  * the host's word on how each ended (`held-writes`) is said here.
  */
-const sendingStore = createStore<{ calling: ReadonlySet<string>; host: ReadonlyMap<string, string> }>({ calling: new Set(), host: new Map() })
+const sendingStore = createStore<{ calling: ReadonlySet<string>; host: ReadonlyMap<string, HeldWrite> }>({ calling: new Set(), host: new Map() })
 const useSending = createHook(sendingStore)
 const waited = new Map<string, string>()
 
@@ -30,9 +30,12 @@ export function useAnswerSending(requestId: string): boolean {
   return useSending((state) => state.calling.has(requestId) || state.host.has(requestId))
 }
 
-/** Whether the host holds `requestId`'s answer, which the person can take back before it goes. */
+/**
+ * Whether the host holds `requestId`'s answer waiting for the device that asked, which the person can take back before
+ * it goes. One whose try is on its way can't be: it may land.
+ */
 export function useAnswerHeld(requestId: string): boolean {
-  return useSending((state) => state.host.has(requestId) && !state.calling.has(requestId))
+  return useSending((state) => !!state.host.get(requestId)?.waiting && !state.calling.has(requestId))
 }
 
 function calling(requestId: string, on: boolean): void {
@@ -46,7 +49,7 @@ function calling(requestId: string, on: boolean): void {
 }
 
 function hostHolds(held: readonly HeldWrite[]): void {
-  sendingStore.set({ host: new Map(held.flatMap((write) => write.kind === "answer" ? [[write.requestId, write.conversationId]] : [])) })
+  sendingStore.set({ host: new Map(held.flatMap((write) => write.kind === "answer" ? [[write.requestId, write] as const] : [])) })
 }
 
 /** The host's answers on their way changed (`held-writes`): one this window stopped waiting for is said as it ended. */
@@ -54,8 +57,11 @@ export function heldAnswersChanged(held: readonly HeldWrite[], ended?: HeldWrite
   hostHolds(held)
   if (ended?.kind !== "answer" || waited.get(ended.requestId) !== ended.conversationId) return
   waited.delete(ended.requestId)
-  // Taken back here: the person did that themselves, and the card asks again.
-  if (ended.outcome !== "cancelled") void settled(ended.conversationId, ended.requestId, ended.outcome === "taken" ? undefined : ended.reason)
+  // Taken back here: the person did that themselves, and the card asks again, unless a try may have landed first: then
+  // it's read back, and said if it didn't.
+  if (ended.outcome === "cancelled" && !ended.perhapsTaken) return
+  const reason = ended.outcome === "taken" ? undefined : "perhapsTaken" in ended && ended.perhapsTaken ? `${ended.reason} It may have reached its device before the link dropped.` : ended.reason
+  void settled(ended.conversationId, ended.requestId, reason)
 }
 
 /**
@@ -70,14 +76,17 @@ export async function heldAnswersRead(held: readonly HeldWrite[]): Promise<void>
     waited.delete(requestId)
     await readBackLive(conversation)
     if (asking(conversation, requestId))
-      toast.error("Your answer wasn't sent", { description: "Mako stopped before it reached the device that asked. Answer again." })
+      toast.error("Your answer wasn't sent", { description: "The device that asked is still waiting for an answer." })
   }
 }
 
 /** Takes back an answer the host holds, before it reaches the device that asked; the card asks again once it's back. */
 export async function takeBackAnswer(requestId: string): Promise<void> {
-  const conversationId = sendingStore.get().host.get(requestId)
-  if (conversationId) hostHolds(await getMako().heldWrites({ kind: "answer", conversationId, requestId }))
+  const held = sendingStore.get().host.get(requestId)
+  if (!held) return
+  // A host that's away says what it holds again as it's back (`readHeldWrites`).
+  const left = await getMako().heldWrites({ kind: "answer", conversationId: held.conversationId, requestId }).catch(() => undefined)
+  if (left) hostHolds(left)
 }
 
 /** Whether conversation `id` still asks `requestId`, as its approval or its question waiting for an answer. */

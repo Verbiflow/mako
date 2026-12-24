@@ -1,4 +1,5 @@
-import type { HeldWrite, HeldWriteEnd } from "../contracts/held-writes.js"
+import { localWords } from "@mako/protocol/computer-words"
+import type { HeldWrite, HeldWriteEnd, HeldWriteOutcome, WriteOf } from "../contracts/held-writes.js"
 import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 
 /**
@@ -20,7 +21,7 @@ type HeldLog = (message: string, fields: Record<string, string | number>) => voi
 type HeldChanged = (held: HeldWrite[], ended?: HeldWriteEnd) => void
 
 /** Who a held write is for: the runtime or cloud Thread that settles it (`owner`), and what it is. */
-export type HeldFor = HeldWrite & { owner: string }
+export type HeldFor = WriteOf & { owner: string }
 
 /**
  * What a message sends again after a loss that may have reached its owner: its value, or undefined when the owner can't
@@ -31,6 +32,19 @@ export type SendAgain<T> = () => Promise<{ value: T } | undefined>
 
 type Stopped = { outcome: "cancelled" | "dropped"; reason: string }
 
+/** Why what's held for a conversation is let go here: no longer listed, moved to another owner, or under another account. */
+export type DropWhy = "unlisted" | "moved" | "account"
+
+/** How a held write goes: a message's way to go again once lost, and what to do each time it starts to wait. */
+export type HeldHow<T> = {
+  again?: SendAgain<T>
+  /**
+   * Its owner is watched for coming back, which nothing else may say: a device back within seconds is never said quiet,
+   * and one whose agent waits for this write sends nothing.
+   */
+  away?: () => void
+}
+
 type Held<T> = {
   of: HeldFor
   /** A message's way to go again once lost; an answer goes again as itself. */
@@ -39,15 +53,29 @@ type Held<T> = {
   lost?: RuntimeDisconnectedError
   /** Shown in every window: an answer from its first try, a message once it's held. */
   listed: boolean
-  /** Its wait for its owner's next sign of being back: true then, false to stop. */
+  /** Its wait for its owner's next sign of being back, armed before each try: true then, false to stop. */
   wake?: (back: boolean) => void
+  /** Waiting for its owner, no try on its way: what the person can take back. */
+  waiting?: true
   /** Why it stopped waiting, when taken back or let go here. */
   stopped?: Stopped
+  /** What it ended with for stopping here, which its end says. */
+  stoppedWith?: Error
 }
 
 const STOPPED_WORDS = {
-  answer: { cancelled: "You took your answer back before it was sent.", dropped: "This Thread is no longer listed here, so your answer wasn't sent." },
-  message: { cancelled: "You dismissed your message before it was sent again.", dropped: "This Thread is no longer listed here, so your message wasn't sent again." },
+  answer: {
+    cancelled: "You took your answer back before it was sent.",
+    unlisted: "This Thread is no longer listed here, so your answer wasn't sent.",
+    moved: "This Thread moved, so your answer wasn't sent. Answer it where it runs now.",
+    account: localWords("This Mac is signed in to another account now, so your answer wasn't sent."),
+  },
+  message: {
+    cancelled: "You dismissed your message before it was sent again.",
+    unlisted: "This Thread is no longer listed here, so your message wasn't sent again.",
+    moved: "This Thread moved, so your message wasn't sent again. Send it where it runs now.",
+    account: localWords("This Mac is signed in to another account now, so your message wasn't sent again."),
+  },
 } as const
 
 /** `T`: what the owner answers a write with, as its caller takes it. */
@@ -65,11 +93,13 @@ export class HeldWrites<T> {
 
   /**
    * The writes on their way now that windows show: each answer sent or held, and each message held. A window's own call
-   * may have stopped waiting (45 s) while the first try still repeats (`sendWithRepeats`) or after it was held.
+   * may have stopped waiting (45 s) while the first try still repeats (`sendWithRepeats`) or after it was held. One
+   * taken back while a try was on its way stays until that try ends, since it may still land; one stopped while it
+   * waited ends now, though its end is said a moment later.
    */
   held(): HeldWrite[] {
-    return [...this.#held.values()].filter(({ held }) => held.listed && !held.stopped)
-      .map(({ held: { of } }) => ({ kind: of.kind, conversationId: of.conversationId, requestId: of.requestId }))
+    return [...this.#held.values()].filter(({ held }) => held.listed && !(held.waiting && held.stopped))
+      .map(({ held: { of, waiting } }) => ({ kind: of.kind, conversationId: of.conversationId, requestId: of.requestId, ...waiting && { waiting } }))
   }
 
   /**
@@ -80,33 +110,39 @@ export class HeldWrites<T> {
    * one operation: every call of it carries the same id. `key` names what it sends.
    *
    * With `again` (a message or steer), a loss known to precede its owner fails at once, as it would unheld: its sender's
-   * outbox sends it again in order. One that may have reached the owner is held, and `again` goes in its place.
+   * outbox sends it again in order. One that may have reached the owner is held, and `again` goes in its place. `away`,
+   * each time it starts to wait.
    */
-  deliver(key: string, of: HeldFor, send: () => Promise<T>, again?: SendAgain<T>): Promise<T> {
+  deliver(key: string, of: HeldFor, send: () => Promise<T>, how: HeldHow<T> = {}): Promise<T> {
     const joined = this.#held.get(key)
+    // Taken back while a try was on its way, and made again: it goes once that try ends, as its answer if it landed.
+    if (joined?.held.stopped) return joined.delivered.catch(() => this.deliver(key, of, send, how))
     if (joined) return joined.delivered
+    const { again, away } = how
     const held: Held<T> = { of, ...again && { again }, listed: !again }
-    const delivered = this.#settle(key, held, send)
+    const delivered = this.#settle(key, held, send, away)
     this.#held.set(key, { held, delivered })
     if (held.listed) this.#changed(this.held())
     return delivered
   }
 
   /** Delivers it, and tells the windows how it ended. */
-  async #settle(key: string, held: Held<T>, send: () => Promise<T>): Promise<T> {
+  async #settle(key: string, held: Held<T>, send: () => Promise<T>, away: (() => void) | undefined): Promise<T> {
     try {
-      const value = await this.#deliver(held, send)
+      const value = await this.#deliver(held, send, away)
       this.#end(key, held, { outcome: "taken" })
       return value
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
-      // A host that stops says nothing: its windows read what's held again as it's back.
-      this.#end(key, held, held.stopped ?? (this.#closed ? undefined : error === held.lost ? { outcome: "unconfirmed", reason } : { outcome: "refused", reason }))
+      // A host that stops says nothing: its windows read what's held again as it's back. One stopped here says so, as
+      // perhaps taken where a try may have reached its owner; a refusal its owner gave meanwhile is said as that.
+      const stopped = held.stopped && error === held.stoppedWith ? { ...held.stopped, ...held.lost && { perhapsTaken: true as const } } : undefined
+      this.#end(key, held, stopped ?? (this.#closed ? undefined : error === held.lost ? { outcome: "unconfirmed", reason } : { outcome: "refused", reason }))
       throw error
     }
   }
 
-  async #deliver(held: Held<T>, send: () => Promise<T>): Promise<T> {
+  async #deliver(held: Held<T>, send: () => Promise<T>, away: (() => void) | undefined): Promise<T> {
     for (let tries = 0; ; tries++) {
       // Armed before the try: an owner that comes back while it fails still has it sent again.
       const back = new Promise<boolean>((resolve) => (held.wake = resolve))
@@ -120,12 +156,14 @@ export class HeldWrites<T> {
         if (error.unconfirmed) held.lost ??= error
         if (held.stopped) throw this.#stopped(held, held.stopped)
         if (!held.lost && (held.again || error instanceof OwnerUnavailableError)) throw error
-        if (!held.listed) {
-          held.listed = true
-          this.#changed(this.held())
-        }
         this.#log("a write waits for the link to its owner", { stage: "send", outcome: "held", kind: held.of.kind, held: tries, delivery: held.lost ? "unconfirmed" : "not-applied" })
+        held.listed = true
+        held.waiting = true
+        this.#changed(this.held())
+        away?.()
         if (!(await back)) throw held.stopped ? this.#stopped(held, held.stopped) : held.lost ?? error
+        delete held.waiting
+        this.#changed(this.held())
       } finally {
         held.wake = undefined
       }
@@ -142,11 +180,13 @@ export class HeldWrites<T> {
 
   /** It stopped waiting here: said as unsent, or as perhaps taken when a try may have reached its owner. */
   #stopped(held: Held<T>, stopped: Stopped): Error {
-    if (!held.lost) return new Error(stopped.reason)
-    return new RuntimeDisconnectedError(true, held.of.conversationId, `${stopped.reason} It may have reached its device before the link dropped.`)
+    held.stoppedWith = held.lost
+      ? new RuntimeDisconnectedError(true, held.of.conversationId, `${stopped.reason} It may have reached its device before the link dropped.`)
+      : new Error(stopped.reason)
+    return held.stoppedWith
   }
 
-  #end(key: string, held: Held<T>, ended: { outcome: "taken" } | { outcome: Exclude<HeldWriteEnd["outcome"], "taken">; reason: string } | undefined): void {
+  #end(key: string, held: Held<T>, ended: HeldWriteOutcome | undefined): void {
     if (this.#held.get(key)?.held !== held) return
     this.#held.delete(key)
     if (!ended || !held.listed) return
@@ -154,29 +194,33 @@ export class HeldWrites<T> {
   }
 
   /** The person took back `write` before it went again: it isn't sent again. */
-  cancel(write: HeldWrite): boolean {
-    return this.#stop((of) => of.kind === write.kind && of.conversationId === write.conversationId && of.requestId === write.requestId, "cancelled")
+  cancel(write: WriteOf): boolean {
+    return this.#stop((of) => of.kind === write.kind && of.conversationId === write.conversationId && of.requestId === write.requestId, "cancelled", "cancelled")
   }
 
-  /** These conversations are no longer listed here: what's held for them is let go. */
-  drop(conversations: ReadonlySet<string>): void {
-    this.#stop((of) => conversations.has(of.conversationId), "dropped")
+  /** What's held for these conversations, or for every one, is let go, and said so by why (`DropWhy`). */
+  drop(conversations: ReadonlySet<string> | "all", why: DropWhy): void {
+    this.#stop((of) => conversations === "all" || conversations.has(of.conversationId), "dropped", why)
   }
 
-  #stop(which: (of: HeldFor) => boolean, outcome: Stopped["outcome"]): boolean {
+  #stop(which: (of: HeldFor) => boolean, outcome: Stopped["outcome"], why: keyof (typeof STOPPED_WORDS)["answer"]): boolean {
     let stopped = false
+    let onItsWay = false
     for (const { held } of this.#held.values()) {
       if (held.stopped || !which(held.of)) continue
-      held.stopped = { outcome, reason: STOPPED_WORDS[held.of.kind][outcome] }
-      // Waiting, it ends now; on its way, it ends with that try's answer.
-      held.wake?.(false)
+      held.stopped = { outcome, reason: STOPPED_WORDS[held.of.kind][why] }
       stopped = true
+      // Waiting, it ends now; on its way, it ends with that try's answer, and every window hears it's no longer waiting.
+      if (held.waiting) held.wake?.(false)
+      else onItsWay ||= held.listed
     }
+    if (onItsWay) this.#changed(this.held())
     return stopped
   }
 
   /**
-   * `owner` may be back: a direct route to it opened or closed, the account said it woke, or its events came. With no
+   * `owner` may be back: a direct route to it opened or closed, the account said it woke, it answered a check, or its
+   * events came. With no
    * owner, this computer's own link came back (the gateway's opened again, or it woke), which may reach every owner.
    */
   back(owner?: string): void {

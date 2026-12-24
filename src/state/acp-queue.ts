@@ -553,13 +553,14 @@ export function useMessageHeld(requestId: string): boolean {
 }
 
 /**
- * The host's held writes changed (`held-writes`). A held message it settled is followed here: taken, or still unknown,
- * its receipt is read; refused before it was taken, its row says so and can go again.
+ * The host's held writes changed (`held-writes`). A held message it settled is followed here: taken, still unknown, or
+ * let go here (its Thread moved, or this Mac is under another account) after its first try may have reached its owner,
+ * its receipt is read; refused before it was taken, its row says so and can go again. One the person dismissed is gone.
  */
 export function heldMessagesChanged(held: readonly HeldWrite[], ended?: HeldWriteEnd): void {
   hostHeldStore.set({ ids: new Set(held.flatMap((write) => write.kind === "message" ? [write.requestId] : [])) })
   if (ended?.kind !== "message") return
-  if (ended.outcome === "taken" || ended.outcome === "unconfirmed") {
+  if (ended.outcome === "taken" || ended.outcome === "unconfirmed" || ended.outcome === "dropped") {
     void sendWaitingNow(ended.conversationId)
     return
   }

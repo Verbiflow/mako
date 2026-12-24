@@ -58,7 +58,7 @@ import { sendWithRepeats } from "../contracts/gateway-host-calls.js"
 import { HeldWrites, heldOnLoss, type SendAgain } from "./held-writes.js"
 import { LiveResentSchema, resentOnLoss } from "../contracts/live-resend.js"
 import { runtimeArgs } from "../contracts/runtime.js"
-import type { HeldWrite } from "../contracts/held-writes.js"
+import type { HeldWrite, WriteOf } from "../contracts/held-writes.js"
 import type { CloudAccount, CloudThreadMaking } from "../usage/index.js"
 import { carryError, ownerFileRead, type ElsewhereFolder, type FileOwner } from "../workspaces/index.js"
 import { CloudControlPreviews } from "./cloud-control-previews.js"
@@ -1767,10 +1767,11 @@ export class CloudConversations {
   /** Only conversations that needed a copy should be read again, including one opened during the outage. */
   #deviceBack(runtime: string, peer: Peer): void {
     peer.heard++
+    // Heard again: a write held for it goes now, whether or not this Mac had found it off.
+    this.#writes.back(runtime)
     const off = peer.off
     if (!off) return
     peer.off = undefined
-    this.#writes.back(runtime)
     this.#reading?.reconnect(runtime.slice(2))
     off.checking?.abort()
     const summaries: LiveSummary[] = []
@@ -1798,6 +1799,22 @@ export class CloudConversations {
     }
     this.#ownerCheck.away(why)
     void this.#readList()
+  }
+
+  /**
+   * A held write waits for the device `runtime` that runs `entry`: it's watched as one found off, read from its copy, and
+   * checked every so often (`#checkOwner`) until it answers, which sends the write (`#deviceBack`). Nothing else may say
+   * it's back: a device whose link was down for less than the account's quiet threshold is never said quiet, so never
+   * said awake, and one whose agent waits for this very answer sends no events. A cloud Thread's machine is heard from
+   * when it answers or the account says it's awake (`#heardAwake`).
+   */
+  #ownerAway(runtime: string | undefined, entry: Entry | undefined): void {
+    if (!runtime || !entry || this.#closed) return
+    const peer = this.#peer(runtime)
+    // A direct route to it says so itself as it opens or closes (`#routeChanged`).
+    if (peer.direct) return
+    this.#deviceOff(entry, peer, peer.path)
+    peer.off?.readers.add(entry)
   }
 
   /** Keep the periodic fallback for a device that comes back without a direct route. */
@@ -2999,12 +3016,12 @@ export class CloudConversations {
 
   /** Conversations the account no longer lists here: gone from every window, and nothing held for them is sent. */
   #unlisted(ids: string[]): void {
-    this.#writes.drop(new Set(ids))
+    this.#writes.drop(new Set(ids), "unlisted")
     this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids }))
   }
 
   /** The writes on their way to devices and cloud Threads that windows show; taking one back (`cancel`) first. */
-  heldWrites(cancel?: HeldWrite): HeldWrite[] {
+  heldWrites(cancel?: WriteOf): HeldWrite[] {
     if (cancel) this.#writes.cancel(cancel)
     return this.#writes.held()
   }
@@ -3441,6 +3458,8 @@ export class CloudConversations {
 
   /** The Thread's machine was heard awake: a call answered there, or its events came. */
   #heardAwake(threadId: string): void {
+    // A cloud Thread's machine answered, or the account said it's awake: a write held for it goes now.
+    this.#writes.back(threadId)
     if (this.#sleeping.delete(threadId)) this.#tellMachine(threadId, "awake")
     if (this.#moveFailed.delete(threadId)) hostLog("cloud-conversations", "a cloud Thread whose move failed is at work again; Mako's own sends go to it", { stage: "send", outcome: "released" })
   }
@@ -3623,9 +3642,10 @@ export class CloudConversations {
       }, { ...how, threadId, correlationId, log: this.#routes })
       const owner = how.runtime ?? threadId
       const again = this.#sendAgain(threadId, channel, outgoing, how, current, correlationId, gateway)
+      const away = () => this.#ownerAway(how.runtime, how.entry)
       const value = heldOnLoss.has(channel)
-        ? await this.#writes.deliver(JSON.stringify([owner, channel, args]), { kind: "answer", owner, conversationId: how.conversationId ?? String(args[0]), requestId: String(args[1]) }, repeat)
-        : again ? await this.#writes.deliver(JSON.stringify([owner, channel, args[0], ResentIdSchema.parse(args[1])]), { kind: "message", owner, conversationId: String(args[0]), requestId: ResentIdSchema.parse(args[1]) }, repeat, again)
+        ? await this.#writes.deliver(JSON.stringify([owner, channel, args]), { kind: "answer", owner, conversationId: how.conversationId ?? String(args[0]), requestId: String(args[1]) }, repeat, { away })
+        : again ? await this.#writes.deliver(JSON.stringify([owner, channel, args[0], ResentIdSchema.parse(args[1])]), { kind: "message", owner, conversationId: String(args[0]), requestId: ResentIdSchema.parse(args[1]) }, repeat, { again, away })
         : await repeat()
       if (hostCallReplay(channel) === "read") current()
       if (wakes) this.#heardAwake(threadId)
@@ -3775,7 +3795,7 @@ export class CloudConversations {
             const fresh = entry.runtime && frame.seq > openingHead && frame.seq < DIRECT_SEQ_BASE && frame.stream === stream &&
               this.#session?.session === session && follow.subscription === subscription
             this.#relay(entry, frame.event.text, fresh ? frame.at : undefined)
-            // Its owner's events say it's there: an answer held for that owner goes now. Another's say nothing of it.
+            // Its owner's events say it's there: a write held for that owner goes now. Another's say nothing of it.
             this.#writes.back(entry.runtime ?? entry.threadId)
             this.#saveSoon()
             failures = 0
@@ -4000,6 +4020,7 @@ export class CloudConversations {
         this.#session?.session.close()
         this.#session = undefined
         this.#forgetPeers()
+        this.#writes.drop("all", "account")
         this.#accountId = undefined
         this.#repairThrough = 0
         this.#completeListing = false
@@ -4469,6 +4490,9 @@ export class CloudConversations {
     // A Session that moved (another device's to the cloud, or back) is listed where it runs now, never unlisted on the way.
     const relisted = new Set(listed.map((summary) => summary.session.id))
     const gone = unlisted.filter((id) => !relisted.has(id))
+    // Its owner is another now: what was held for the one it left isn't sent there, nor anywhere else.
+    const moved = unlisted.filter((id) => relisted.has(id))
+    if (moved.length) this.#writes.drop(new Set(moved), "moved")
     this.#publishListings(listed)
     this.refreshWorktrees()
     if (gone.length) this.#unlisted(gone)

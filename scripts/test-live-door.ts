@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { AdmissionRefusedError, HostCallTimeoutError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
-import type { HeldWrite } from "@mako/host/contracts/held-writes"
+import type { WriteOf } from "@mako/host/contracts/held-writes"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
@@ -20,9 +20,9 @@ let answer: ((id: string) => LiveSnapshot) | undefined
 const read = (id: string) => answer ? Promise.resolve(answer(id)) : new Promise<LiveSnapshot>((done) => reads.push(done))
 let approvalCalls = 0
 /** The answers taken back from the host, which then holds none. */
-const takenBack: HeldWrite[] = []
+const takenBack: WriteOf[] = []
 const legacy = { liveSnapshot: read, livePermission: async () => { approvalCalls++ },
-  heldWrites: async (cancel?: HeldWrite) => {
+  heldWrites: async (cancel?: WriteOf) => {
     if (cancel) takenBack.push(cancel)
     return []
   }, liveEarlier: (id: string) => read(id), liveTransfer: (id: string) => read(id), liveAcknowledgeAction: async () => {}, answerAgentAsk: async (id: string, ask: string, allow: boolean) => { const want = held(id)?.control?.asks?.find(each => each.id === ask)?.want; return want ? { outcome: "answered", ask, allow, want } : { outcome: "missing", ask } },
@@ -185,6 +185,35 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   await takeBackAnswer("held")
   assert.deepEqual(takenBack, [held])
   assert.equal(answerSending("held"), false)
+
+  // Taken back while its host is away: nothing throws, and the card shows what its host last said until it's back.
+  const holds = legacy.heldWrites
+  legacy.heldWrites = async () => { throw new Error("The host stopped") }
+  heldAnswersChanged([{ ...held, waiting: true }])
+  await takeBackAnswer("held")
+  assert.equal(answerSending("held"), true, "still on its way, as its host last said")
+  legacy.heldWrites = holds
+  heldAnswersChanged([])
+
+  // Taken back after a try may have reached the device: a window that stopped waiting for it reads it back, since it may
+  // have been taken. One taken back before any try could land is the person's own doing, and asks again as it is.
+  let readBack = 0
+  const reading = legacy.liveSnapshot
+  legacy.liveSnapshot = (asked: string) => (readBack++, reading(asked))
+  for (const perhapsTaken of [true, false]) {
+    const given = answerLiveApproval(id, "held", allow)
+    await settle()
+    heldAnswersChanged([held])
+    assert.equal(calls.length, perhapsTaken ? 4 : 5, "sent")
+    calls.at(-1)!.reject(new HostCallTimeoutError(true))
+    await given
+    readBack = 0
+    heldAnswersChanged([], { ...held, outcome: "cancelled", reason: "You took your answer back before it was sent.", ...perhapsTaken && { perhapsTaken } })
+    await settle()
+    assert.equal(answerSending("held"), false)
+    assert.equal(readBack, perhapsTaken ? 1 : 0, perhapsTaken ? "perhaps taken: read back" : "not sent: nothing to read")
+  }
+  legacy.liveSnapshot = reading
   legacy.livePermission = permission
   recovery.unlistLive([id])
   answer = undefined

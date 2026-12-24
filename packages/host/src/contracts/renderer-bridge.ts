@@ -635,7 +635,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     ) =>
       invokeTrustedHost<void>("mako:live-permission", id, requestId, response),
     /** The answers and messages this host holds for devices it can't reach now, after taking `cancel` back if it's one. */
-    heldWrites: (cancel?: import("./held-writes.js").HeldWrite) =>
+    heldWrites: (cancel?: import("./held-writes.js").WriteOf) =>
       invokeTrustedHost<import("./held-writes.js").HeldWrite[]>("mako:held-writes", ...cancel ? [cancel] : []),
     liveSetMode: (id: string, modeId: string) =>
       invokeTrustedHost<void>("mako:live-mode", id, modeId),
