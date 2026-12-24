@@ -321,6 +321,17 @@ conversations?.live`) rather than a domain importing another's files.
   journal write its own. `npm run test:journal-writer` holds it (a reader
   following a write, close and stop with writes waiting, a failed write, a
   host killed mid-stream).
+- **A streamed flush writes as few pages as it can.** A WAL commit appends
+  one frame per page it changes, and a streaming turn commits about 20
+  times a second, so its cost is its pages. Its activity row is written
+  only in a new second, which is all `journalActivity`'s readers go by, and
+  exact at every host commit and close. A journal this build makes keeps
+  `block_appends` without a primary key (`BLOCK_APPENDS_TABLE`), whose index
+  was a page of every flush; an append still fails where its place is taken
+  (`APPEND`), as the key made it. A journal made before keeps its keyed
+  table, and every build reads and writes both alike
+  (`scripts/test-journal-older-reader.ts`). `bench:journal-stream-pages`
+  went from 4.09 frames a flush to 2.14, and `--budget` fails past 2.5.
 - **A hold says whether the thread ran.** `bench:host-load --record` keeps
   the thread's own CPU time for each hold: one that used little of its gap
   waited (a file call, or not being run), and no function on its stack

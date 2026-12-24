@@ -62,7 +62,7 @@ import { foldMakoLog, MAKO_LOG_SCHEMA, makoFacts, makoLogDifference, type MakoLo
 import { baseKeptBecause, baseKeptOnceHeld, refreshedFacts, sourceOfPage, storedBase } from "./base-source.js"
 import { RECLAIM_MIN_BYTES, journalOpened, type Reclaimed } from "./journal-reclaim.js"
 import { topic } from "../base/topic.js"
-import { appendRows, prepareRangeWrite } from "./journal-append-ranges.js"
+import { APPEND, appended, appendRows, BLOCK_APPENDS_TABLE, prepareRangeWrite } from "./journal-append-ranges.js"
 import { BASE_HEADER_TABLES, baseHeaderOf } from "./journal-base-header.js"
 import type { JournalWriteOp, JournalWriter, JournalWrites } from "./journal-writer.js"
 import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
@@ -1022,9 +1022,23 @@ export class LiveJournal implements Sleeper {
   private queued?: { from: number; blocks: Entry[]; revision: number }
   private activityReady: boolean
   private moved: number
+  /**
+   * The time the activity row holds. A streamed commit writes it only in a new second, which is all its readers
+   * (`journalActivity`) go by: about 20 flushes a second otherwise each write that row's page again for nothing. A
+   * host commit writes it exact.
+   */
+  private movedKept = 0
+  /** The revision last handed to the writer, which a later activity row alone is written at. */
+  private handed?: number
   /** The latest work known to this open journal, including output handed to the writer. No database access. */
   get lastMoved(): number {
     return this.moved
+  }
+  /** Whether a streamed commit hands `moved` to the writer now: when it is in another second than the row holds. */
+  private streamMoved(): boolean {
+    if (Math.floor(this.moved / 1000) === Math.floor(this.movedKept / 1000)) return false
+    this.movedKept = this.moved
+    return true
   }
   private settling = false
   /** Whether the turn index holds every block (`turnIndexed`): then each commit says so again at its revision. */
@@ -1136,14 +1150,14 @@ export class LiveJournal implements Sleeper {
       CREATE TABLE IF NOT EXISTS request_order (id INTEGER PRIMARY KEY, keys TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS prompted (id INTEGER PRIMARY KEY, at INTEGER, requests INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS harness_turns (id TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS block_appends (block_id INTEGER NOT NULL, sequence INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (block_id, sequence));
+      ${BLOCK_APPENDS_TABLE};
       ${TURN_INDEX_TABLE};
       ${MAKO_LOG_TABLE};
       ${BASE_HEADER_TABLES}
       COMMIT`)
       backfillBaseHeader(connection)
       const activity = journalActivity(connection)
-      this.moved = activity.at
+      this.moved = this.movedKept = activity.at
       this.activityReady = activity.ready
       this.indexed = turnIndexed(connection)
       for (const value of this.db
@@ -1275,7 +1289,9 @@ export class LiveJournal implements Sleeper {
         db.exec("BEGIN IMMEDIATE")
         db.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(queued.revision)
         if (this.indexed) db.prepare(TURN_INDEX_THROUGH).run(queued.revision)
+        // The writer's own activity rows can be lost with it: write the time exact.
         db.prepare(STREAM_ACTIVITY).run(this.moved)
+        this.movedKept = this.moved
         const upsert = db.prepare("INSERT OR REPLACE INTO blocks VALUES (?, ?)")
         const clear = db.prepare("DELETE FROM block_appends WHERE block_id=?")
         for (let index = queued.from; index < queued.blocks.length; index += 1) {
@@ -1361,9 +1377,10 @@ export class LiveJournal implements Sleeper {
     this.queued = { from: Math.min(this.queued?.from ?? from, from), blocks, revision: next.revision }
     if (next.activityAt !== undefined && next.activityAt > this.moved) {
       this.moved = next.activityAt
-      ops.push(["activity", this.moved])
+      if (this.streamMoved()) ops.push(["activity", this.moved])
     }
     writes.write(next.revision, ops, this.indexed)
+    this.handed = next.revision
     return true
   }
 
@@ -1373,6 +1390,11 @@ export class LiveJournal implements Sleeper {
    */
   private leaveWriter(): void {
     try {
+      // Closing, the row takes the exact time the streamed flushes held back within their second.
+      if (this.writes && this.handed !== undefined && this.moved !== this.movedKept) {
+        this.writes.write(this.handed, [["activity", this.moved]], this.indexed)
+        this.movedKept = this.moved
+      }
       this.settleWrites()
     } finally {
       this.writer = undefined
@@ -1863,7 +1885,7 @@ export class LiveJournal implements Sleeper {
       if (!previous || this.messageBase || stored !== storedBase(previous)) written = this.writeBase(stored)
       const upsertBlock = this.kept("INSERT OR REPLACE INTO blocks VALUES (?, ?)")
       const counts = new Map<number, number>()
-      const append = this.kept("INSERT INTO block_appends VALUES (?, ?, ?)")
+      const append = this.kept(APPEND)
       const clear = this.kept("DELETE FROM block_appends WHERE block_id=?")
       const writeBlock = (index: number) => {
         const value = JSON.stringify(blocks[index])
@@ -1885,7 +1907,7 @@ export class LiveJournal implements Sleeper {
         const delta = next.session.status === "running" && count < 128 ? appendValue(before, block, grown?.get(index)) : undefined
         if (delta !== undefined) {
           this.pager.detach("blocks", index)
-          append.run(index, count, delta.value)
+          appended(append.run(index, count, delta.value))
           if (delta.patch !== null) {
             this.rangeWrite ??= prepareRangeWrite(this.db)
             this.rangeWrite.run(index, count, delta.patch)
@@ -1957,14 +1979,14 @@ export class LiveJournal implements Sleeper {
       // Create this row on a commit, so listing older journals never writes a schema change to each one.
       if (!this.activityReady)
         this.db.exec("CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, through INTEGER NOT NULL)")
-      if (!this.activityReady || events.length || moved !== this.moved) this.kept(KEEP_ACTIVITY).run(moved)
+      if (!this.activityReady || events.length || moved !== this.movedKept) this.kept(KEEP_ACTIVITY).run(moved)
       if (events.length && process.env.MAKO_LOG_CHECK === "1") {
         const difference = makoLogDifference(this.makoLog(), makoFacts(next))
         if (difference) throw new Error(`Mako's log lost a change to ${next.session.id}'s facts. ${difference}`)
       }
       const rows = timed === undefined ? 0 : performance.now()
       this.db.exec("COMMIT")
-      this.moved = moved
+      this.moved = this.movedKept = moved
       this.activityReady = true
       if (timed !== undefined) journalCommits.publish({ conversation: next.session.id, running: next.session.status === "running", beginMs: begun - timed, rowsMs: rows - begun, commitMs: performance.now() - rows, background: this.checkpoints?.active() ?? false })
       this.checkpoints?.committed()

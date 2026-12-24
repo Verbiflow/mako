@@ -1,5 +1,25 @@
 import type { DatabaseSync } from "node:sqlite"
 
+/**
+ * The streamed suffixes of a turn in progress, as a journal made by this build holds them. Every reader orders them by
+ * `sequence` and every writer inserts and deletes them plainly, so a primary key bought nothing but its index, which
+ * each streamed flush (about 20 a second) wrote a page of: a quarter of the flush's pages. A journal made before keeps
+ * its keyed table, and each build reads and writes both alike, the key-less one by its rowid as any table.
+ */
+export const BLOCK_APPENDS_TABLE = "CREATE TABLE IF NOT EXISTS block_appends (block_id INTEGER NOT NULL, sequence INTEGER NOT NULL, value TEXT NOT NULL)"
+
+/**
+ * One streamed suffix, put only where its block holds none at or past it: a stray row in its place (another writer's)
+ * fails the write, as the keyed table's key made it fail, and the journal writes the block whole instead. It reads the
+ * turn's own appends, a few hundred rows at most, and writes nothing more than the row.
+ */
+export const APPEND = "INSERT INTO block_appends SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM block_appends WHERE block_id=?1 AND sequence>=?2)"
+
+/** Throws where `APPEND` found its place taken. */
+export function appended(result: { changes: number | bigint }): void {
+  if (Number(result.changes) !== 1) throw new Error("A streamed append's place in its journal is taken")
+}
+
 // An older writer knows only block_appends. Its deletes must retire the
 // coordinates too, even with foreign keys off. REPLACE can omit the delete
 // trigger, so a new occupant also starts without any predecessor's ranges.
