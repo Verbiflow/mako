@@ -1,5 +1,5 @@
 import { eventText, type TranscriptEvent } from "@mako/sessions/events"
-import { continuesReply, endsReply, proposedPlan, type Entry, type EntryOf, type RecordRef, type ReplyEntry } from "@mako/sessions/entries"
+import { continuesReply, endsReply, proposedPlan, replyRole, type Entry, type EntryOf, type RecordRef, type ReplyEntry } from "@mako/sessions/entries"
 import { liveToolFinished, toolTitle } from "@mako/sessions/live-content"
 import { AGENT_PLAN_TOOL, identifyTool } from "@mako/sessions/tool-identity"
 import { callMedia } from "@mako/sessions/turn-media"
@@ -153,8 +153,9 @@ class EntryDrawing {
           break
         case "event":
           // A provider's retries that ended are the host's log's: recovered, nothing is left to say, and given up, the
-          // failure says itself. Journals from before keep them, and they draw nothing.
-          if (entry.retries) break
+          // failure says itself. Journals from before keep them, and they draw nothing, leaving the reply open, as the
+          // host reads them where a page begins (`replyRole`).
+          if (replyRole(entry) === "passes") break
           this.marker(entry, at, { label: entry.label, detail: entry.detail, body: entry.body, tone: entry.tone, setup: entry.setup, source: entry.source, cause: entry.cause, limit: entry.limit, nearLimit: entry.nearLimit, retries: entry.retries, direct: entry.direct }, false)
           break
         case "unread":

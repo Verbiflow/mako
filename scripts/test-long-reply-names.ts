@@ -6,7 +6,7 @@ import type { ThreadPage } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import { HistoryVersions, PAGE_ITEMS, historyCapture, historyPage, historyRange } from "@mako/host/contracts/history-pages"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import type { LiveHistoryCursor } from "@mako/host/contracts/live-history"
+import { begunAt, type LiveHistoryCursor } from "@mako/host/contracts/live-history"
 import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
 import type { ChatMessage } from "../src/lib/types.ts"
 import { prependLiveHistory } from "../src/state/live-history.ts"
@@ -146,6 +146,34 @@ pagesAgree("retries inside it", longTurn(400, { retries: true }), 3)
 // The turn's usage ends a reply: the one after it opens on the next block, and no page reads back past it.
 const ended = longTurn(400, { endsAt: 60 })
 pagesAgree("a reply ended inside the turn", ended, ended.findIndex((block) => block.id === "th-61"))
+
+// A watcher on the newest page of a turn still running, which begins inside its long reply: each batch redraws only
+// the tail (`projectLive` with the projection before), and the reply keeps the name the page gave it.
+{
+  const blocks = longTurn(400)
+  const running = { status: "running" as const, harness }
+  const watcher = historyCapture("view", { ...snapshotOf("streaming", blocks), session: { ...snapshotOf("streaming", blocks).session, status: "running" } }, versions)
+  let projection = projectLive({ ...watcher, session: running })
+  assert.deepEqual(names(projection.messages), ["acp-assistant-3"])
+  let held = watcher.blocks
+  for (let step = 0; step < 3; step++) {
+    held = [...held, { type: "text", id: `streamed-${step}`, text: `Streamed ${step}.` }]
+    projection = projectLive({ ...watcher, blocks: held, history: { ...watcher.history!, blockEnd: watcher.history!.blockStart + held.length }, session: running }, projection)
+    assert.deepEqual(names(projection.messages), ["acp-assistant-3"], `batch ${step}: the streaming reply keeps its name`)
+  }
+}
+
+// A window that pages back takes the place each page says its first reply opened, and nothing of the one it held before
+// (`begunAt`): a page whose first block opens its own reply says none.
+{
+  const window = { token: "view", blockStart: 900, blockEnd: 1_000, turnStart: 2, earlierRequests: [], before: { blocks: 800, base: 0 },
+    replyOpened: 3, baseReplyOpened: { at: 1, id: "opener" } }
+  const begun = begunAt(window, { blockStart: 800, turnStart: 2, before: { blocks: 700, base: 0 } })
+  assert.equal(begun.replyOpened, undefined, "a page that opens its own reply keeps no opener from the window before")
+  assert.equal(begun.baseReplyOpened, undefined)
+  assert.equal(begun.blockEnd, 1_000, "the window still ends where it did")
+  assert.equal(begunAt(window, { blockStart: 800, turnStart: 2, before: null, replyOpened: 5 }).replyOpened, 5)
+}
 
 // A base page beginning inside a reply of the record: named by the record's entry that opened it.
 const recordEntries: Entry[] = [

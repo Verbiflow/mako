@@ -79,7 +79,7 @@ merged.base.entries.forEach((entry, index) => {
   if (entry.type !== "user") assert.equal(remerged.base.entries[index], entry, `entry ${index} is kept as it is when merged again`)
 })
 // What a base holds before its live part names no block: a stamp left there by an earlier reading goes.
-const stale: Entry = { type: "text", id: "@-1", text: "Before the live part.", block: 9, record: { ranges: [[0, 1]] } }
+const stale: Entry = { type: "text", id: "@-1", text: "Before the live part.", block: 9, reply: 7, record: { ranges: [[0, 1]] } }
 // A fork's inherited turns are its parent's merged history, stamped with the parent's places: none of them stays.
 // Codex keeps no warning in its record, so the parent's stream supplies the one it showed.
 const parent: Entry[] = [{ type: "user", requestId: "p1", text: "Start", block: 0 }, { type: "event", label: "Warning", detail: "Slow network", block: 1 }, { type: "text", id: "m_p", text: "Started.", block: 2 }]
@@ -90,6 +90,7 @@ assert.ok(fork.base.entries.slice(0, fork.liveStart).every((entry) => entry.bloc
 assert.deepEqual(fork.base.entries.slice(fork.liveStart).map((entry) => entry.block), [0, 1, 2, 3], "and stamps its own")
 const behind = mergedBase({ ...page, entries: [stale, ...record], total: record.length + 1 }, blocks, 4, 1)
 assert.equal(behind.base.entries[0]!.block, undefined, "a stamp before the live part goes")
+assert.ok(!isReplyEntry(behind.base.entries[0]!) || behind.base.entries[0]!.reply === undefined, "and the live reply it was named by")
 assert.deepEqual(behind.base.entries.slice(1).map((entry) => entry.block), [0, 1, 2, 3], "and the live part is stamped as before")
 // A stamp past the blocks the base covers names nothing: those blocks are drawn live, by those places. (The record's
 // reply stamped with the place of the next turn's live reply would be named as that reply is.)
@@ -194,6 +195,21 @@ const coveredNames = (live: Entry[], kept: Entry[]) => {
 }
 const holding = (messages: ChatMessage[], text: string) => messages.find((message) => message.blocks.some((block) =>
   (block.type === "text" && block.text === text) || (block.type === "thinking" && block.thinking === text)))?.id
+{
+  // Live, empty thinking opens a reply, words say it and a call follows; the record names a model on the call and again
+  // on the words after it, two replies. Each takes a live name no other of the record's replies has: the call's reply
+  // the live reply it stood in, whose opener is the words' own place, which the words keep.
+  const { live, covered } = coveredNames(
+    [{ type: "user", requestId: "o1", text: "Go", stream: turnFrames(0) }, { type: "thinking", id: "th_o", text: "", stream: turnFrames(1) },
+      { type: "text", id: "m_o", text: "Looking.", stream: turnFrames(2) },
+      { type: "tool", id: "call_o", name: "exec_command", status: "completed", input: "ls", output: "ok", stream: turnFrames(3) }],
+    [{ type: "user", id: "@o0", text: "Go", record: { ranges: [[0, 10]] } },
+      { type: "tool", id: "call_o", name: "exec_command", status: "completed", input: "ls", output: "ok", model: "gpt-test", record: { ranges: [[30, 40]] } },
+      { type: "text", id: "@o2", text: "Looking.", model: "gpt-test", record: { ranges: [[20, 30]] } }])
+  const replies = covered.filter((message) => message.role === "assistant").map((message) => message.id)
+  assert.equal(new Set(replies).size, replies.length, `no two replies share a name: ${replies}`)
+  assert.equal(holding(covered, "Looking."), holding(live, "Looking."), "the words keep their reply's live name")
+}
 {
   // A marker only the record holds before a reply's words is no reply: the words keep the reply's place.
   const { live, covered } = coveredNames(
