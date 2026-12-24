@@ -61,8 +61,9 @@ const page = {
 }
 let deliverEntries
 let reloadFollow
-/** The watches of sessions' writes the daemon holds, by path. */
+/** The watches of sessions' writes the daemon holds and hasn't stopped, each path's in the order they were made. */
 const writeWatches = new Map()
+const watchesOf = (path) => writeWatches.get(path) ?? []
 let pageOptions
 let entryAt
 const catalog = {
@@ -100,8 +101,13 @@ const catalog = {
     }
   },
   watchWrites: (path, onWrite) => {
-    writeWatches.set(path, onWrite)
-    return () => writeWatches.delete(path)
+    const watch = { onWrite }
+    writeWatches.set(path, [...watchesOf(path), watch])
+    return () => {
+      const left = watchesOf(path).filter((each) => each !== watch)
+      if (left.length > 0) writeWatches.set(path, left)
+      else writeWatches.delete(path)
+    }
   },
   onEvent: () => () => {},
   stop: () => {},
@@ -240,13 +246,13 @@ assert.deepEqual(parseDaemonRequest(JSON.stringify({ id: 3, op: "follow", path: 
     })
   })
   await client.watchWrites(thread.ref.path)
-  writeWatches.get(thread.ref.path)?.()
+  for (const watch of watchesOf(thread.ref.path)) watch.onWrite()
   assert.deepEqual(await written, { event: "written", path: thread.ref.path })
   await client.unwatchWrites(thread.ref.path)
   assert.equal(writeWatches.has(thread.ref.path), false, "unwatching ends the watch")
   await client.watchWrites(thread.ref.path)
   await client.watchWrites(thread.ref.path)
-  assert.equal(writeWatches.size, 1, "a second watch of a path takes the first's place")
+  assert.equal(watchesOf(thread.ref.path).length, 1, "a second watch of a path takes the first's place, stopping it")
   assert.equal(parseDaemonRequest(JSON.stringify({ id: 7, op: "watch-writes" })), null, "a watch names its session")
 }
 {
