@@ -1262,20 +1262,23 @@ test("the web bridge preserves both hold outcomes and typing cannot wake the hel
 /**
  * A browser following one of a Mac's conversations whose every subscription opens at its head and ends `ends()` a moment
  * later; `heard`, whether its link is heard while each is open. When each subscription began, and each ask to hear of
- * its link: how many it stopped.
+ * its link: how many frames its subscription had handed out by then, and how many times it was stopped.
  */
 function webFollower(t: TestContext, ends: { error: () => Error; heard: boolean }) {
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
   const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => undefined })
   const subscribedAt: number[] = []
-  const hearings: Array<{ stops: number }> = []
+  const hearings: Array<{ handed: number; stops: number }> = []
+  let handed = 0
   t.mock.method(gateway.session, "subscribe", (request: { stream: string }): Subscription => {
     subscribedAt.push(performance.now())
+    handed = 0
     let opened = false
     return {
       next: async () => {
         if (!opened) {
           opened = true
+          handed++
           return { v: 1, stream: request.stream, seq: 1_000, at: new Date().toISOString(), event: Payload.encoded(streamNoticeText({ streamNotice: "head", head: 1_000 })) } satisfies EventFrame
         }
         await new Promise((resolve) => setTimeout(resolve, 20))
@@ -1286,7 +1289,7 @@ function webFollower(t: TestContext, ends: { error: () => Error; heard: boolean 
   })
   // A fresh gateway's own session: nothing to restore afterwards.
   gateway.session.heardOn = (_stream, heard) => {
-    const hearing = { stops: 0 }
+    const hearing = { handed, stops: 0 }
     hearings.push(hearing)
     const timer = ends.heard ? setTimeout(heard, 5) : undefined
     return () => {
@@ -1333,6 +1336,8 @@ test("a browser following a Mac's conversation starts its backoff over once its 
     await dropping.close()
   }
   assert.deepEqual(dropping.hearings.filter((hearing) => hearing.stops !== 1), [], "each ask to hear of its link stopped once its subscription ended")
+  assert.ok(dropping.hearings.length >= dropping.subscribedAt.length - 1, `${dropping.hearings.length} asks for ${dropping.subscribedAt.length} subscriptions`)
+  assert.deepEqual(dropping.hearings.filter((hearing) => hearing.handed < 1), [], "none before its subscription's opening notice, which says only that the route is up")
   const heard = webFollower(t, { error: () => new LinkClosedError(), heard: true })
   try {
     await heard.until(7, 3_000)
