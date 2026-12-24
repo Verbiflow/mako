@@ -619,7 +619,7 @@ test("a connection's checks stop with it: none is left running once it closes, f
   }
 })
 
-test("a call on a connection dropped while it opened is never written, though its socket opens after", async (t) => {
+test("a connection dropped while it opened writes nothing, though its socket opens after: no call, subscription, watch, SSH stream or ping", async (t) => {
   const tick = clock(t)
   class Late extends Socket {
     readyState = 0
@@ -637,22 +637,30 @@ test("a call on a connection dropped while it opened is never written, though it
       this.dispatchEvent(new Event("open"))
     }
   }
-  const socket = new Late()
-  // The token's request took 100 ms: the quiet check gives the dial 8.3 s, and looks at 5 s and 10 s.
-  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000, roundTrip: () => 100 })
+  const sockets = []
+  // The token's request took 100 ms: the quiet check gives each dial 8.3 s, and looks at 5 s and 10 s.
+  const session = clientSessionOverSockets(() => { const socket = new Late(); sockets.push(socket); return socket }, { heartbeatMs: 25_000, roundTrip: () => 100 })
   const read = session.call({
     v: PROTOCOL_VERSION, id: crypto.randomUUID(), op: "files.read", input: Payload.of({}),
     target: { kind: "runtime", runtimeId: "device" }, actor: { kind: "client", client: "desktop", deviceId: "desktop" },
     correlationId: crypto.randomUUID(), attempt: 1,
   })
+  const subscription = session.subscribe({ stream, after: 0 })
+  subscription.next().catch(() => undefined)
+  session.watch({ threadId: "device", stream: "stream-m1", request: Payload.of({ width: 1 }) })
+  session.ssh({ threadId: "device", stream: "stream-s1" })
   await tick(0)
   await tick(10_000)
-  assert.deepEqual(socket.closes, [4000], "dropped")
+  assert.ok(sockets.length > 0)
+  assert.deepEqual(sockets.map((socket) => socket.closes), sockets.map(() => [4000]), "each dropped")
   const reply = await read
-  assert.equal(!reply.ok && reply.problem.outcome, "not-applied", "said never sent")
-  socket.open()
-  await tick(0)
-  assert.deepEqual(socket.frames, [], "and never written when the socket opens after all")
+  assert.equal(!reply.ok && reply.problem.outcome, "not-applied", "the call said never sent")
+  for (const socket of sockets) socket.open()
+  // Past the silence that would drop a connection whose heartbeat ran, in steps: a long tick runs an interval once.
+  for (let at = 0; at < 90_000; at += 5_000) await tick(5_000)
+  assert.deepEqual(sockets.flatMap((socket) => socket.frames), [], "nothing written when the sockets open after all")
+  assert.deepEqual(sockets.map((socket) => socket.pings), sockets.map(() => 0), "nor pinged")
+  assert.deepEqual(sockets.map((socket) => socket.closes), sockets.map(() => [4000]), "and no heartbeat started on them")
   session.close()
 })
 
