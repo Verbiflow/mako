@@ -1643,7 +1643,7 @@ export class SessionPublisher {
       if (form !== was) hostLog("sync", "a watched conversation's watchers read another live form; its updates go in it from now", { conversation, form, was })
     }
     this.#watching = { link, conversations: new Set(conversations), forms }
-    for (const conversation of [...this.#kept.conversations()]) this.#keepFor(conversation)
+    for (const conversation of this.#kept.conversations()) this.#keepFor(conversation)
     if (after) this.#after = { link, after }
     this.#resend()
     for (const conversation of this.#appsFollowing?.() ?? []) this.appReady(conversation)

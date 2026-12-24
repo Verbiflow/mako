@@ -124,7 +124,7 @@ export class KeptUpdates {
   }
 
   /** How much is kept, for Diagnostics and the measure of what keeping costs. */
-  readings(): { conversations: number; updates: number; bytes: number } {
+  readings() {
     let updates = 0
     let bytes = 0
     for (const kept of this.#kept.values()) {
