@@ -155,7 +155,7 @@ try {
     const kept = seedScratchHome(join(root, "kept"), readPersonSignIns(person), { keep: true }, person)
     writeFileSync(join(kept.home, "session.jsonl"), "{}\n")
     kept.dispose()
-    assert.deepEqual(readdirSync(kept.home).filter((name) => !name.startsWith(".")).sort(), ["session.jsonl"], "a kept home keeps its sessions")
+    assert.deepEqual(readdirSync(kept.home).filter((name) => !name.startsWith(".")).sort(), ["AppData", "session.jsonl"], "a kept home keeps its sessions, and its Windows profile folders")
     assert.deepEqual(SECRET_FILES.filter((parts) => existsSync(join(kept.home, ...parts))), [], "and loses every sign-in")
     // A home in a Git checkout could have a copy committed.
     execFileSync("git", ["init", "-q", join(root, "checkout")])
