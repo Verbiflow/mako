@@ -1,9 +1,9 @@
-import { spawn, type ChildProcess } from "node:child_process"
+import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { connect, createServer, type Server, type Socket } from "node:net"
-import { tmpdir } from "node:os"
+import { constants, tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { createInterface } from "node:readline"
 import { parseArgs } from "node:util"
@@ -205,6 +205,44 @@ const AccountSchema = z.object({
   state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose(),
 }).loose()
 
+/** Stops a host and every process it started, so nothing writes into its folder once that goes. */
+function stopHost(child: ChildProcess | undefined): void {
+  // Only a host this process hasn't reaped: once it has, its ID (and its group's) can be another's.
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return
+  if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore" })
+  else {
+    try {
+      process.kill(-child.pid, "SIGKILL")
+    } catch {
+      child.kill("SIGKILL")
+    }
+  }
+}
+
+/**
+ * Stops the host as `stopHost` does, and waits until nothing it started is left to write into the device's folder: the
+ * host reaped, then the rest of its group gone. Removing the folder as soon as the kill is sent races a dying harness
+ * that is still writing its home (a `.grok` folder came back after the removal).
+ */
+async function hostGone(child: ChildProcess | undefined): Promise<void> {
+  if (!child?.pid) return
+  const reaped = child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((resolve) => child.once("exit", resolve))
+  stopHost(child)
+  await Promise.race([reaped, sleep(10_000)])
+  // `taskkill /T /F` has ended the tree when it returns; elsewhere the group's other members outlive their leader briefly.
+  if (process.platform === "win32") return
+  const group = child.pid
+  const alive = () => {
+    try {
+      process.kill(-group, 0)
+      return true
+    } catch (error) {
+      return !(error instanceof Error && "code" in error && error.code === "ESRCH")
+    }
+  }
+  for (const deadline = Date.now() + 10_000; alive() && Date.now() < deadline; ) await sleep(50)
+}
+
 /**
  * One device: its host, and a desk's state following conversations on it. Answers the driver's commands on stdin, one
  * JSON line each, and says what its desk drew as it drew it (`seen`), stamped with this computer's clock.
@@ -310,7 +348,8 @@ async function device(): Promise<void> {
       for (const variable of ["CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
       const electron = TextSchema.parse(createRequire(import.meta.url)("electron"))
       const command = hostCommand({ executable: electron, args: [process.cwd()], env })
-      child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore" })
+      // Its own process group, so the host goes with everything it started (a harness reading its version) when it's stopped.
+      child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore", detached: process.platform !== "win32" })
       let failed = ""
       for (const deadline = Date.now() + 120_000; !(await runtimeInfo((socket = runtimeLocation(dataRoot).socket)).catch((error: Error) => void (failed = error.message))); await sleep(250))
         if (Date.now() > deadline) throw new Error(`host ${name} didn't start on ${socket} (${failed}); its log is ${join(dataRoot, "logs", "host.log")}`)
@@ -476,16 +515,25 @@ async function device(): Promise<void> {
       return tools.map((tool) => `${tool.name ?? tool.type}(${Object.keys(tool.parameters?.properties ?? {}).join(",")})${tool.tools ? `[${tool.tools.map((inner) => inner.name).join(",")}]` : ""}`)
     },
     stop: async () => {
-      child?.kill("SIGKILL")
+      await hostGone(child)
       await release?.()
-      setTimeout(() => {
-        if (!values.keep) rmSync(root, { recursive: true, force: true, maxRetries: 5 })
-        process.exit(0)
-      }, 1_500)
+      setTimeout(() => process.exit(0), 1_500)
       return true
     },
   } satisfies Record<string, Op>
-  process.once("exit", () => child?.kill("SIGKILL"))
+  // However this device ends (stopped, its driver gone, a failure), its host goes and so does its folder.
+  process.once("exit", () => {
+    stopHost(child)
+    if (values.keep) return
+    try {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+    } catch (error) {
+      process.stderr.write(`its folder ${root} stays: ${error instanceof Error ? error.message : String(error)}\n`)
+    }
+  })
+  // A signal (Ctrl-C reaches the whole group, a closed terminal, a task ended) skips "exit" unless it's caught.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => void hostGone(child).finally(() => process.exit(128 + constants.signals[signal])))
+  process.stderr.write(`its folder is ${root}\n`)
   say({ ev: "ready", at: now(), platform: process.platform })
   for await (const line of createInterface({ input: channel.input })) {
     const command = CommandSchema.safeParse(JSON.parse(line))
@@ -499,7 +547,7 @@ async function device(): Promise<void> {
     }
     run(args).then((value) => say({ id, value: value ?? null }), (error: Error) => say({ id, error: error.stack ?? error.message }))
   }
-  child?.kill("SIGKILL")
+  await hostGone(child)
   process.exit(0)
 }
 
@@ -666,6 +714,14 @@ function peer(name: string, channel: Channel): Promise<Peer> {
   })
 }
 
+/** The fields that say how an item is kept, not what a desk draws of it: a record's entry and the live item differ in them. */
+const KEPT_AS = new Set(["id", "anchor", "origin", "timestamp", "requestId"])
+
+/** What a family's items show, as `items` wrote them, one JSON line each, with how each is kept left out. */
+function shownWords(text: string): string {
+  return text.split("\n").map((line) => JSON.stringify(JSON.parse(line, (key: string, value: JsonValue) => (KEPT_AS.has(key) ? undefined : value)))).join("\n")
+}
+
 /** Where two desks' drawings of an item part: the first character they differ at, and a little of each from there. */
 function difference(key: string, mine: string | undefined, theirs: string | undefined): string {
   if (mine === undefined || theirs === undefined) return `${key}: ${mine === undefined ? "the owner" : "the watcher"} drew none of it`
@@ -688,8 +744,17 @@ async function align(it: Peer): Promise<void> {
   it.bound = best.rtt / 2
 }
 
+/** What a run made that has to go however it ends, undone newest first. */
+const cleanups: Array<() => Promise<void>> = []
+async function cleanUp(): Promise<void> {
+  for (const each of cleanups.splice(0).reverse()) await each().catch((error: Error) => progress(`cleaning up: ${error.message}`))
+}
+
 async function driver(): Promise<void> {
   const cloud = await fakeCloud()
+  cleanups.push(async () => {
+    await cloud.close()
+  })
   const cloudPort = Number(new URL(cloud.url).port)
   await cloud.account()
   const tsx = join(process.cwd(), "node_modules", ".bin", "tsx")
@@ -698,12 +763,19 @@ async function driver(): Promise<void> {
   if (ownerRemote && !values.remote) throw new Error("--owner remote needs --remote <ssh host> and --remote-dir")
   const ownerLink = link("owner", cloudPort, Number(values["cloud-delay"]))
   const watcherLink = link("watcher", cloudPort, Number(values["cloud-delay"]))
+  cleanups.push(async () => {
+    ownerLink.close()
+    watcherLink.close()
+  })
   const ownerPort = await ownerLink.listen()
   const watcherPort = await watcherLink.listen()
 
   /** A device on this computer, or over SSH with a reverse tunnel to its link on the same port number there. */
   const tunnels: ChildProcess[] = []
   const tasks: string[] = []
+  cleanups.push(async () => {
+    for (const tunnel of tunnels) tunnel.kill()
+  })
   const ssh = (...args: string[]) => new Promise<string>((resolve, reject) => {
     const child = spawn("ssh", [TextSchema.parse(values.remote), ...args], { stdio: ["ignore", "pipe", "pipe"] })
     let text = ""
@@ -711,13 +783,18 @@ async function driver(): Promise<void> {
     child.stderr.on("data", (chunk: Buffer) => void (text += chunk))
     child.once("exit", (code) => (code === 0 ? resolve(text) : reject(new Error(`ssh ${args.join(" ")}: ${code} ${text}`))))
   })
+  // A task's device is stopped through its channel first; ending the task stops what never answered.
+  cleanups.push(async () => {
+    for (const task of tasks) await ssh(`schtasks /End /TN ${task}`, "&", `schtasks /Delete /F /TN ${task}`, "&", "del", `${TextSchema.parse(values["remote-dir"])}\\..\\${task}.cmd`).catch((error: Error) => progress(error.message))
+  })
   /**
    * A device on this computer, or on the remote one. There a Windows host's pipe admits only its owner's logon, which
    * an SSH session isn't, so the device runs as a scheduled task of the person's (headless: nothing shows on their
    * screen) and is reached on a loopback port through a tunnel that also carries its link back here.
    */
   const start = async (name: string, remote: boolean, port: number) => {
-    if (!remote) return peer(name, spawned(tsx, [...script, ...(values.codex ? ["--codex", values.codex] : [])]))
+    // A device here keeps its data where the driver's is asked to be, and past the run with `--keep`, as one over SSH does.
+    if (!remote) return peer(name, spawned(tsx, [...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : [])]))
     const dir = TextSchema.parse(values["remote-dir"])
     const devicePort = 47_000 + Math.floor(Math.random() * 900)
     const remoteArgs = [...script, "--listen", String(devicePort), ...(values["remote-root"] ? ["--root", values["remote-root"]] : []), ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
@@ -737,8 +814,15 @@ async function driver(): Promise<void> {
       }
     }
   }
+  /** Stops a device's host and folder; one that no longer answers is given a few seconds. */
+  const stopping = (it: Peer) => cleanups.push(async () => {
+    await Promise.race([it.ask("stop"), sleep(5_000)])
+    await sleep(2_000)
+  })
   const owner = await start("owner", ownerRemote, ownerPort)
+  stopping(owner)
   const watcher = await start("watcher", !ownerRemote && Boolean(values.remote), watcherPort)
+  stopping(watcher)
   await Promise.all([align(owner), align(watcher)])
   progress(`owner ${owner.platform} offset ${owner.offset.toFixed(1)} ±${owner.bound.toFixed(1)} ms; watcher ${watcher.platform} offset ${watcher.offset.toFixed(1)} ±${watcher.bound.toFixed(1)} ms`)
 
@@ -751,9 +835,15 @@ async function driver(): Promise<void> {
     if (ownerRemote) {
       tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${carried}:127.0.0.1:${directPort}`, TextSchema.parse(values.remote)], { stdio: "ignore" }))
       directLink = link("direct", carried)
+      cleanups.push(async () => {
+        directLink?.close()
+      })
       await directLink.listen(directPort)
     } else {
       directLink = link("direct", directPort)
+      cleanups.push(async () => {
+        directLink?.close()
+      })
       await directLink.listen(carried)
       tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-R", `${directPort}:127.0.0.1:${carried}`, TextSchema.parse(values.remote)], { stdio: "ignore" }))
     }
@@ -811,7 +901,7 @@ async function driver(): Promise<void> {
   await sleep(2_000)
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -899,6 +989,8 @@ async function driver(): Promise<void> {
       const differs = families.filter((key) => mine?.[key] !== theirs?.[key])
       sample.complete = families.every((key) => mine?.[key] !== undefined) ? differs.length === 0 : null
       if (differs.length) sample.diff = differs.map((key) => difference(key, mine?.[key], theirs?.[key])).join("\n")
+      // Whether what differs is only how the items are kept: the same words shown, under other ids on one of the two desks.
+      if (differs.length) sample.sameWords = differs.every((key) => mine?.[key] !== undefined && theirs?.[key] !== undefined && shownWords(mine[key]) === shownWords(theirs[key]))
       if (kind === "image") {
         // An image is complete where the watcher's desk loads the same bytes the owner's does, however it's carried.
         const [ownerImage, watcherImage] = await Promise.all([owner.ask("media", { conversation: id, name: `mkimg${n}w1.png` }), watcher.ask("media", { conversation: id, name: `mkimg${n}w1.png` })]).then((both) => both.map((each) => MediaSchema.parse(each)))
@@ -977,16 +1069,13 @@ async function driver(): Promise<void> {
   }
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}\n`)
   if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
-  await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
-  await sleep(2_000)
-  for (const tunnel of tunnels) tunnel.kill()
-  for (const task of tasks) await ssh(`schtasks /Delete /F /TN ${task}`, "&", "del", `${TextSchema.parse(values["remote-dir"])}\\..\\${task}.cmd`).catch((error: Error) => progress(error.message))
-  ownerLink.close()
-  watcherLink.close()
-  directLink?.close()
-  await cloud.close()
+  await cleanUp()
   process.exit(0)
 }
 
 if (values.role === "device") await device()
-else await driver()
+else await driver().catch(async (error: Error) => {
+  // A failed run leaves nothing behind either: its devices, their folders, tunnels and scheduled tasks go.
+  await cleanUp()
+  throw error
+})
