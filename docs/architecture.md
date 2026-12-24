@@ -301,18 +301,26 @@ conversations?.live`) rather than a domain importing another's files.
   back through a long reply's rows: for a 50,000-block reply, 0.1 ms after a
   1 to 3 ms open, where reading the rows back took 270 ms of CPU in 48 slices.
   A journal whose turn index is whole and whose reply index isn't (one an
-  older build wrote, or committed to since) opens from its turn index at
-  once and reads a reply's rows in steps; the open asks a reader thread to
-  build the reply index (`buildReplyIndex`), which walks only the rows it
-  keeps and writes its few lines in a short transaction, and the next open
-  reads it. Waiting on a full walk instead, the first open of a 50,000-block
-  journal took 173 to 247 ms with its pages cached; from the turn index it
-  takes 16 to 63 ms. The view holds only the reply index's own lines beside
-  the turn rows it holds already: 3 to 10 KB for 2,500 to 10,000 turns, where
-  a copy of every turn row took 223 to 860 KB. Across the 60 largest journals
-  on one machine it held 0.17 lines a turn (at most 3.2). A build that
-  doesn't know a journal's tables (a later build's) keeps it as
-  `newer-layout` in the cold journal check, not as unreadable.
+  older build wrote, or committed to since) opens from its turn index at once
+  and reads a reply's rows in steps; the open asks a reader thread to build
+  the reply index (`indexReplies`), which walks only the rows it keeps and
+  writes its few lines in a short transaction, and the next open reads it. The
+  readers take one such build at a time, only when nothing else is asked of
+  them, and a read that comes during one goes to another reader: a search
+  opening dozens of such journals at once queued a walk of each on the readers
+  a window's read waits on, and behind twelve 60 MB journals' a window's read
+  took three to four times as long as alone; behind them one at a time it
+  takes about as long. A build that can't be done (a read-only file, a full
+  disk) is asked again only once a commit moves the journal. Waiting on a full
+  walk instead, the first open of a 50,000-block journal took 173 to 247 ms
+  with its pages cached; from the turn index it takes 16 to 63 ms. The view
+  holds only the reply index's own lines beside the turn rows it holds
+  already: 3 to 10 KB for 2,500 to 10,000 turns, where a copy of every turn
+  row took 223 to 860 KB. Across the 60 largest journals on one machine it
+  held 0.17 lines a turn (at most 3.2). A build that doesn't know a journal's
+  tables (a later build's) keeps it as `newer-layout` in the cold journal
+  check, not as unreadable, from this build on; a build from before the reply
+  index reports such a journal as `unreadable`, which is no damage.
 - **The Thread store keeps what a commit didn't change.** The parent edges,
   each Thread's record and its conversations stand through a commit that
   wrote none of the tables they're read from, and are read again after one
