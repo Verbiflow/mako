@@ -189,7 +189,7 @@ export function peer(name: string, channel: Channel, { readyWithinMs = 120_000, 
   }
   if (channel.log)
     createInterface({ input: channel.log }).on("line", (line) => {
-      const folder = /^its folder is (.+)$/.exec(line)?.[1]
+      const folder = /^its folder is (.+?)(?: \(kept\))?$/.exec(line)?.[1]
       if (folder) it.folders.add(folder)
       const host = /^its host is (\d+)$/.exec(line)?.[1]
       if (host) it.hosts.add(Number(host))

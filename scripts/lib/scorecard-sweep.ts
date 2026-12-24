@@ -1,5 +1,6 @@
 import { z } from "zod"
 import type { JsonObject } from "@mako/host/contracts/json"
+import { boundedCommand, PortTaken, type Tunnel } from "./scorecard-command.ts"
 import { DRIVER_GONE } from "./scorecard-peer.ts"
 
 /**
@@ -29,7 +30,10 @@ export const RemoteRunsSchema = z.object({
   temp: z.string(),
   /** Whether its processes could be listed: if not, no run can be told to be over. */
   liveKnown: z.boolean(),
-  /** Runs one of whose processes is there: a tunnel's session, a runner, a device or its host's parent names its run. */
+  /**
+   * Runs one of whose processes is there: a tunnel's session, a runner, a device, or anything still in or naming its
+   * folder (whose name holds its run's), in its command line or program path.
+   */
   live: z.array(z.string()),
   tasks: z.array(z.object({ name: z.string(), path: z.string(), state: z.string(), execute: z.string(), arguments: z.string(), lastResult: z.number() })),
   /** Files in `folder` named `MakoScorecard-*`, with the start of each. */
@@ -43,6 +47,8 @@ export const RemoteRunsSchema = z.object({
    * command names (`openTunnel`), or "" for a session that runs none.
    */
   listeners: z.array(z.object({ port: z.number(), pid: z.number(), run: z.string() })),
+  /** The shell its ssh server runs commands in (OpenSSH's DefaultShell), or "" for its default, cmd.exe. */
+  shell: z.string(),
 })
 export type RemoteRuns = z.infer<typeof RemoteRunsSchema>
 
@@ -58,7 +64,7 @@ $runOf = @{}
 try {
   foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
     $processes[[int64]$process.ProcessId] = $process
-    foreach ($match in [regex]::Matches([string]$process.CommandLine, 'MakoScorecard-([0-9a-f]{8})')) { $live += $match.Groups[1].Value; $runOf[[int64]$process.ParentProcessId] = $match.Groups[1].Value }
+    foreach ($match in [regex]::Matches([string]$process.CommandLine + ' ' + [string]$process.ExecutablePath, 'MakoScorecard-([0-9a-f]{8})')) { $live += $match.Groups[1].Value; $runOf[[int64]$process.ParentProcessId] = $match.Groups[1].Value }
   }
 } catch { $liveKnown = $false }
 $listenersKnown = $liveKnown
@@ -73,9 +79,21 @@ try {
     $listeners += [ordered]@{ port = [int64]$socket.LocalPort; pid = [int64]$owner.ProcessId; run = [string]$runOf[[int64]$owner.ProcessId] }
   }
 } catch { $listenersKnown = $false; $ports = @(); $listeners = @() }
+$shell = [string](Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\OpenSSH' -ErrorAction SilentlyContinue).DefaultShell
 $tasks = @(Get-ScheduledTask -TaskName "MakoScorecard-*" -ErrorAction SilentlyContinue | ForEach-Object { $action = @($_.Actions)[0]; $info = $_ | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue; [ordered]@{ name = [string]$_.TaskName; path = [string]$_.TaskPath; state = [string]$_.State; execute = [string]$action.Execute; arguments = [string]$action.Arguments; lastResult = [int64]$info.LastTaskResult } })
 $files = @(Get-ChildItem -LiteralPath $folder -File -Filter "MakoScorecard-*" -ErrorAction SilentlyContinue | ForEach-Object { $text = ""; try { $reader = [IO.StreamReader]::new($_.FullName); $buffer = [char[]]::new(4096); $text = [string]::new($buffer, 0, $reader.Read($buffer, 0, 4096)); $reader.Close() } catch { }; [ordered]@{ name = [string]$_.Name; text = $text } })
-[ordered]@{ folder = $folder; temp = [string]$env:TEMP; liveKnown = $liveKnown; live = @($live | Sort-Object -Unique); tasks = $tasks; files = $files; listenersKnown = $listenersKnown; ports = @($ports | Sort-Object -Unique); listeners = $listeners } | ConvertTo-Json -Depth 4 -Compress`
+[ordered]@{ folder = $folder; temp = [string]$env:TEMP; liveKnown = $liveKnown; live = @($live | Sort-Object -Unique); tasks = $tasks; files = $files; listenersKnown = $listenersKnown; ports = @($ports | Sort-Object -Unique); listeners = $listeners; shell = $shell } | ConvertTo-Json -Depth 4 -Compress`
+
+/**
+ * Why the remote computer's ssh server can't carry the scorecard's tunnels: it runs commands in a shell other than
+ * cmd.exe, which their command is written for (`openTunnel`). PowerShell and pwsh fail it before it's up; another
+ * shell would end it once up. Nothing when it's cmd.exe, OpenSSH's default.
+ */
+export function shellProblem(shell: string): string | undefined {
+  const program = shell.split("\\").at(-1)?.toLowerCase() ?? ""
+  if (!program || program === "cmd.exe" || program === "cmd") return undefined
+  return `the remote computer's ssh server runs commands in ${shell} (OpenSSH's DefaultShell), and the scorecard's tunnels need cmd.exe, its default`
+}
 
 /**
  * Loopback ports on the remote computer an ssh session holds that runs no scorecard tunnel's command, a line for each
@@ -106,10 +124,51 @@ export function portShared(port: number, { known, owners }: z.infer<typeof PortO
   return `port ${port} on the remote computer is taken: processes ${owners.join(", ")} all listen on it`
 }
 
+/** A port drawn for the run on the remote computer: in `from` to `from + span - 1`, none of `taken`, which it then joins. */
+export function drawPort(taken: Set<number>, { from, span }: { from: number; span: number }, random = Math.random): number {
+  const free = Array.from({ length: span }, (_, at) => from + at).filter((port) => !taken.has(port))
+  const port = free[Math.floor(random() * free.length)]
+  if (port === undefined) throw new Error(`no port from ${from} to ${from + span - 1} is free on the remote computer`)
+  taken.add(port)
+  return port
+}
+
+/**
+ * A tunnel that has the remote computer listen on a port of the run's own (`-R`): the port drawn (`drawPort`, away from
+ * what listens there), the tunnel opened (`open`), and once it's up, the port checked to have no other listener there
+ * (`owners`, `portShared`). A port taken, or shared, is given up for another, its ssh ended, up to `attempts` times;
+ * anything else fails at once, as what it is. A port whose listeners can't be told is used, and said to be.
+ */
+export async function forwardPort<T extends { up: Promise<void>; child: { kill: () => boolean } } = Tunnel>({ taken, range, open, owners, say, attempts = 3, random }: {
+  taken: Set<number>; range: { from: number; span: number }
+  open: (port: number) => T
+  owners: (port: number) => Promise<z.infer<typeof PortOwnersSchema>>
+  say: (line: string) => void; attempts?: number; random?: () => number
+}): Promise<{ port: number; tunnel: T }> {
+  for (let attempt = 1; ; attempt++) {
+    const port = drawPort(taken, range, random)
+    const tunnel = open(port)
+    try {
+      await tunnel.up
+      const held = await owners(port)
+      if (!held.known) say(`couldn't tell whether anything else listens on port ${port} on the remote computer; using it`)
+      const shared = portShared(port, held)
+      if (shared) throw new PortTaken(shared)
+      return { port, tunnel }
+    } catch (error) {
+      tunnel.child.kill()
+      if (!(error instanceof PortTaken) || attempt >= attempts) throw error
+      say(`${error.message}; trying another port there`)
+    }
+  }
+}
+
 /**
  * PowerShell that removes each of `$v.tasks` from the root task folder and each of `$v.paths`, and writes what's still
  * there, a line each. A link (a junction, a symbolic link) is removed itself, never what it points to, inside a folder as
- * at the top. It ends no process: a device still running is ended first, by `END_PROCESSES`.
+ * at the top. It ends no process of its own accord: `Stop-ScheduledTask` ends a task's instance still running, which
+ * the sweep never takes (it skips a running task) and the cleanup reaches only once its device has ended
+ * (`cleanUpDevice`); a device still running is ended first, by its own processes (`END_PROCESSES`).
  */
 export const REMOVE = `$left = @()
 foreach ($task in @($v.tasks)) {
@@ -166,6 +225,9 @@ try {
  */
 export const START_SKEW_US = 10
 
+/** What `END_PROCESSES` is given to end `targets`: they, and how far apart a start may be read. */
+export const endProcessesInput = (targets: { pid: number; created: number }[]) => ({ targets, skew: START_SKEW_US })
+
 /** Whether `process` is the one listed as `target`: the same id, started at the same time. */
 const isTarget = (process: { pid: number; created: number }, target: { pid: number; created: number }) =>
   process.pid === target.pid && Math.abs(process.created - target.created) <= START_SKEW_US
@@ -195,7 +257,7 @@ export function deviceCommand({ port, run, home, codex, keep }: { port: number; 
  * The processes of device `task` still on the remote computer that this may end: the device's own node processes, and
  * nothing else. Each is node.exe (in any case), and its command line ends with the device's own command (`deviceArgs`,
  * as its runner wrote it), which names its run, its port and its folder. Ending them ends its host, which Node put in a
- * job closed when its parent ends, and then its runner goes on to remove its folder and itself. Not everything its host
+ * job closed when its parent ends, and then its runner goes on to delete itself. Not everything its host
  * started: Node's job lets a child's own children (what a `.cmd` shim runs, codex's commands and MCP servers) start
  * outside it, and a child started detached is in none, so those may outlive it (`lingering`). Its console and runner are
  * left to end once it has. Nothing for a name the scorecard doesn't give.
@@ -246,6 +308,39 @@ export function lingering(processes: RemoteProcess[], task: string): RemoteProce
   return processes.filter((process) => process.line.toLowerCase().includes(name) || process.path.toLowerCase().includes(name))
 }
 
+/**
+ * The processes that still name `mark` (a folder, a device's task: `lingering`), but those `besides`, once given up to
+ * `withinMs` to end, looked for each second; or undefined when they couldn't be listed. A folder goes only when this is
+ * empty, whoever removes it: the device itself, the driver's cleanup, or a later run's sweep (whose run is alive while
+ * any process names it).
+ */
+export async function outlasting({ list, mark, besides = [], sleep, now, withinMs = 10_000 }: {
+  list: () => Promise<RemoteProcesses>; mark: string; besides?: number[]
+  sleep: (ms: number) => Promise<void>; now: () => number; withinMs?: number
+}): Promise<RemoteProcess[] | undefined> {
+  for (const deadline = now() + withinMs; ; await sleep(1_000)) {
+    const listed = await list().catch(() => undefined)
+    if (!listed?.known) return undefined
+    const still = lingering(listed.processes, mark).filter((process) => !besides.includes(process.pid))
+    if (!still.length || now() >= deadline) return still
+  }
+}
+
+/** This computer's processes: through `LIST_PROCESSES` on Windows, `ps` elsewhere (with no start time or program path). */
+export async function listProcessesHere(): Promise<RemoteProcesses> {
+  const what = "listing this computer's processes"
+  if (process.platform === "win32") {
+    const [program = "powershell", ...args] = REMOTE_BOOT
+    return ProcessesSchema.parse(JSON.parse(await boundedCommand(program, args, { what, input: remoteInput(LIST_PROCESSES, {}), withinMs: 60_000 })))
+  }
+  const text = await boundedCommand("ps", ["-axww", "-o", "pid=,args="], { what, input: "", withinMs: 60_000 })
+  const processes = text.split("\n").flatMap((row) => {
+    const [, pid, line = ""] = /^\s*(\d+)\s+(.*)$/.exec(row) ?? []
+    return pid ? [{ pid: Number(pid), name: line.split(" ")[0]?.split("/").at(-1) ?? "", created: 0, line, path: "" }] : []
+  })
+  return { known: true, processes }
+}
+
 /** What a remote device's cleanup works through: the remote computer, the device's own stop, and time. */
 export type DeviceCleanup = {
   task: string; runner: string; log: string; home: string; keep: boolean; deviceArgs: string[]
@@ -267,9 +362,11 @@ export type DeviceCleanup = {
  * A remote device's cleanup: stopped through its own stop, and its runner, which deletes itself once the device has
  * ended, given 30 s to go. A device whose runner is still there is ended by its own processes (`endDevice`) and its runner
  * given 30 s more: unless both are certain, nothing of it is removed, since it may still be writing there (none of its
- * processes recognised, with its runner still there, is no proof it ended). Then what still names its folder is looked
- * for, for 10 s while its host's job closes: anything there is named and never ended (it may be anyone's), and its
- * folder stays while it is, as it does when that can't be told. Then its task, runner, log and, unless kept, folder go.
+ * processes recognised, with its runner still there, is no proof it ended). Then its task, runner and log go, and its
+ * folder by the one rule every removal of it keeps (`outlasting`): only once nothing names it, given 10 s while its
+ * host's job closes. Anything still there is named and never ended (it may be anyone's). A device that ended through its
+ * own stop removed its folder itself by that rule, or kept it and said why; one ended here or killed outright couldn't,
+ * and its runner never removes it (`runnerScript`).
  */
 export async function cleanUpDevice(device: DeviceCleanup): Promise<void> {
   const { task, runner, log, home, keep, deviceArgs, stop, afterStop, has, list, end, remove, leftBehind, sleep, now } = device
@@ -291,12 +388,7 @@ export async function cleanUpDevice(device: DeviceCleanup): Promise<void> {
       return leftBehind(`${task}'s device may still be running (${how}), so its task, runner, log and folder stay`)
     }
   }
-  let still: RemoteProcess[] | undefined
-  for (const deadline = now() + 10_000; ; await sleep(1_000)) {
-    const listed = await list().catch(() => undefined)
-    still = listed?.known ? lingering(listed.processes, task) : undefined
-    if (!still?.length || now() >= deadline) break
-  }
+  const still = await outlasting({ list, mark: task, sleep, now })
   if (!still) leftBehind(`what ${task}'s device started couldn't be listed, so its folder ${home} stays`)
   else if (still.length) leftBehind(`${still.map((process) => `${process.name} ${process.pid}`).join(", ")} outlived ${task}'s device and still name its folder, so ${home} stays; never ended here`)
   const left = await remove({ tasks: [task], paths: [runner, log, ...(keep || !still || still.length ? [] : [home])] })
@@ -337,8 +429,9 @@ export const commandLine = (args: string[]) => args.map((text) => (/^[\w.:\\/-]+
 
 /**
  * The runner of a device's task: `call`, so it goes on once the device ends however it ended. It removes the device's
- * log if its driver had gone, and its folder (a device killed with its process tree can't), and then deletes itself,
- * which is what says its device has ended. (The task can't delete itself: it runs without the right to.) Paths are
+ * log if its driver had gone, and then deletes itself, which is what says its device has ended. It never removes the
+ * device's folder, which goes only once nothing names it (`outlasting`): the device removes it, or the driver's cleanup,
+ * or a later run's sweep, which the line naming it (`home`, unless kept) is for. (The task can't delete itself: it runs without the right to.) Paths are
  * quoted, and `%` doubled, which a batch file would read as a variable. It's UTF-8, which `chcp` has cmd.exe read the
  * rest of it in, so a path outside the console's code page holds.
  */
@@ -350,7 +443,7 @@ export function runnerScript({ dir, args, log, home }: { dir: string; args: stri
     "chcp 65001 >nul",
     batch(`cd /d ${quoted(dir)} && call node_modules\\.bin\\tsx.cmd ${commandLine(args)} > ${quoted(log)} 2>&1`),
     batch(`if errorlevel ${DRIVER_GONE} if not errorlevel ${DRIVER_GONE + 1} del ${quoted(log)}`),
-    ...(home ? [batch(`rmdir /s /q ${quoted(home)} 2>nul`)] : []),
+    ...(home ? [batch(`rem its folder is ${quoted(home)}`)] : []),
     `(goto) 2>nul & del "%~f0"`,
     "",
   ].join("\r\n")
@@ -362,7 +455,9 @@ const NEVER_RAN = 267011
 const NAME = /^(MakoScorecard-([0-9a-f]{8})-(?:owner|watcher))\.(cmd|log)$/
 const TASK = /^MakoScorecard-([0-9a-f]{8})-(?:owner|watcher)$/
 /** A runner's folder, which it removes once its device has ended: the run's own, named after its task. */
-const HOME = /^rmdir \/s \/q "?([^"\r\n]+?)"?(?: 2>nul)?\s*$/m
+const HOME = /^(?:rem its folder is|rmdir \/s \/q) "?([^"\r\n]+?)"?(?: 2>nul)?\s*$/m
+/** The folder a device's log names, unless it was kept. */
+const LOGGED_HOME = /^its folder is ([^\r\n]+?)\r?$/m
 
 /** Whether `text` is the runner the scorecard writes for run `run`: its device command, for that run. */
 function runnerOf(text: string, run: string): boolean {
@@ -409,7 +504,11 @@ export function sweep(runs: RemoteRuns, { homes = [runs.temp] }: { homes?: strin
     if (kind === "cmd") {
       const own = runnerAndFolder(task, run)
       if (own) found.paths.push(...own.slice(0, 1), at(`${task}.log`), ...own.slice(1))
-    } else if (!file(`${task}.cmd`) && each.text.includes("its folder is ") && !found.paths.includes(at(each.name))) found.paths.push(at(each.name))
+    } else if (!file(`${task}.cmd`) && each.text.includes("its folder is ") && !found.paths.includes(at(each.name))) {
+      // A device killed outright, its driver gone too: its log, which its runner kept, is what's left to name its folder.
+      const home = LOGGED_HOME.exec(each.text)?.[1]
+      found.paths.push(at(each.name), ...(home && homes.some((root) => same(home, `${root}\\${task}`)) ? [home] : []))
+    }
   }
   return found
 }
