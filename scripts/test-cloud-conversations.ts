@@ -4783,7 +4783,7 @@ test("viewing a cloud Thread whose machine can't start queues nothing at the gat
     "the transcript and changes still wake the machine, but give up when its wake fails")
 })
 
-test("a list read that failed is read again on the account's next word, not only once its link or the network changes", async () => {
+test("a list read that failed is read again when the cloud next answers the account's link, and only then", async () => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()
   const studio = "3b7d9f1a-2c4e-4a6b-8d0f-1e3a5c7e9b2d"
@@ -4800,19 +4800,34 @@ test("a list read that failed is read again on the account's next word, not only
   }
   machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: myDevice! })
   let tell: ((heard: AccountListNotice) => void) | undefined
+  let answered: (() => void) | undefined
   machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
+  machine.account.onAccountAnswered = (listener) => ((answered = listener), () => {})
   const { router } = conversations(machine.account, join(testScratch("mako-list-owed-"), "conversations.json"))
   const shown = (id: string) => router.summaries().some((summary) => summary.session.id === id)
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
   await router.start()
   await until("the first list read", () => reads === 1)
+  // A heartbeat with nothing owed reads nothing.
+  answered?.()
+  await settle()
+  assert.equal(reads, 1, "a list read whole stays in step from the stream")
   // The account's link opens again: the list is read again, and that read fails.
   tell?.("linked")
   await until("the read on the new link", () => reads === 2)
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settle()
   assert.equal(shown(missed.conversation), false)
-  // The account's next word is read with the list it changes: what the failed read would have said is said now.
+  // The stream's next word is taken as it is: a read failing again and again isn't repeated on every word.
   tell?.({ seq: 3, event: { type: "sessions-listed", sessions: [later] } })
-  await until("the list read again on the account's next word", () => shown(missed.conversation), 1_000)
-  assert.equal(reads, 3, "read once more, on that word alone")
-  assert.ok(shown(later.conversation))
+  await until("the account's next word taken", () => shown(later.conversation), 1_000)
+  await settle()
+  assert.equal(reads, 2, "not read again on the stream's word")
+  // The account is quiet from here; the cloud answering the link's heartbeat is what reads it again.
+  answered?.()
+  await until("the list read again on the link's heartbeat", () => shown(missed.conversation), 1_000)
+  assert.equal(reads, 3, "read once more, on that heartbeat")
+  // Read whole again, it's owed no longer: the next heartbeat reads nothing.
+  answered?.()
+  await settle()
+  assert.equal(reads, 3, "nothing owed once a read succeeded")
 })

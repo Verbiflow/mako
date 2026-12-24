@@ -349,6 +349,8 @@ export interface CloudAccount {
   }
   /** Hears what the account's list of Sessions is told (`AccountListNotice`), in the stream's order, as it comes; returns how to stop. */
   onThreadListings?(listener: (heard: AccountListNotice) => void): () => void
+  /** Hears the cloud answer the account's link's heartbeat, about every 25 s while it's up; returns how to stop. */
+  onAccountAnswered?(listener: () => void): () => void
   /** Hears each time this device's runtime is enrolled on a new link: its account's other devices' calls reach it from then. */
   onRuntimeLinked?(listener: () => void): () => void
   /** The account's automations calls (`@mako/protocol/automations-cloud`), through this Mac's device sign-in. */
@@ -550,6 +552,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onChange: (signIns) => emit({ type: "cloud-sign-ins", signIns }),
   })
   const threadListeners = new Set<(heard: AccountListNotice) => void>()
+  const answeredListeners = new Set<() => void>()
   const automationListeners = new Set<() => void>()
   const runtimeListeners = new Set<() => void>()
   const recipeListeners = new Set<(repository?: string) => void>()
@@ -715,6 +718,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       for (const listener of threadListeners) listener("linked")
       // What the account fired or offered while its link was down is read now, not at the next poll.
       for (const listener of automationListeners) listener()
+    },
+    onAccountAnswered: () => {
+      for (const listener of answeredListeners) listener()
     },
     onRuntimeLinked: () => {
       for (const listener of runtimeListeners) listener()
@@ -983,6 +989,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onThreadListings: (listener) => {
       threadListeners.add(listener)
       return () => threadListeners.delete(listener)
+    },
+    onAccountAnswered: (listener) => {
+      answeredListeners.add(listener)
+      return () => answeredListeners.delete(listener)
     },
     onRuntimeLinked: (listener) => {
       runtimeListeners.add(listener)

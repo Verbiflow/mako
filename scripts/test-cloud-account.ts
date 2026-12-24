@@ -27,7 +27,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after } from "node:test"
 import { test } from "./lib/test-share.ts"
-import diagnosticsChannel, { type ChannelListener } from "node:diagnostics_channel"
+import diagnosticsChannel from "node:diagnostics_channel"
 import { setTimeout as delay } from "node:timers/promises"
 import { Pool, fetch as undiciFetch } from "undici"
 import WebSocket, { WebSocketServer, type WebSocket as ServerSocket } from "ws"
@@ -510,11 +510,6 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     server.close()
   })
   return {
-    /** How long it keeps an idle connection, and says it does (`Keep-Alive: timeout=`), closing it right then. */
-    keepAlive: (ms: number) => {
-      server.keepAliveTimeout = ms
-      server.keepAliveTimeoutBuffer = 0
-    },
     github,
     project,
     answerDisconnect: (status: number) => { disconnectStatus = status },
@@ -685,18 +680,14 @@ async function sleepyProxy(port: number) {
   }
 }
 
-/** What the HTTP client says as a request's headers go out: the request, and the connection they went on. */
-const SentHeadersSchema = z.lazy(() => z.object({ request: z.object({ path: z.string() }).loose(), socket: z.instanceof(Socket) }))
-
 /**
- * A TCP proxy in front of the fake cloud that holds each chunk `delay` ms each way, as a far-off cloud is, while a
- * connection the cloud closes closes at once, as the scorecard's link does. `dropKeptOnce` makes the next call put on a
- * connection that already carried an answer find it closed as it arrives, as a server that closed it meanwhile would.
+ * A TCP proxy in front of the fake cloud. `dropKept(times)` makes the next calls put on a connection that already
+ * carried an answer find it closed as they arrive, as a server that closed it meanwhile would, or `afterMs` later:
+ * nothing of them reaches the cloud. `hold(ms)` holds each answer that long, so calls made together overlap.
  */
-async function slowProxy(port: number) {
+async function droppingProxy(port: number) {
   const pairs = new Set<{ near: Socket; far: Socket }>()
-  let delayMs = 0, dropKept = false
-  const carry = (to: Socket, chunk: Buffer) => delayMs ? void setTimeout(() => void (to.destroyed || to.write(chunk)), delayMs) : void to.write(chunk)
+  let dropping = 0, dropAfterMs = 0, holdMs = 0
   const proxy = createTcpServer((near) => {
     const pair = { near, far: connect(port, "127.0.0.1") }
     let answered = false
@@ -707,15 +698,16 @@ async function slowProxy(port: number) {
       pair.far.destroy()
     }
     near.on("data", (chunk: Buffer) => {
-      if (answered && dropKept) {
-        dropKept = false
-        return end()
+      if (answered && dropping > 0) {
+        dropping -= 1
+        return void setTimeout(end, dropAfterMs)
       }
-      carry(pair.far, chunk)
+      pair.far.write(chunk)
     })
     pair.far.on("data", (chunk: Buffer) => {
       answered = true
-      carry(near, chunk)
+      if (holdMs) setTimeout(() => void (near.destroyed || near.write(chunk)), holdMs)
+      else near.write(chunk)
     })
     for (const socket of [near, pair.far]) {
       socket.on("close", end)
@@ -732,62 +724,83 @@ async function slowProxy(port: number) {
     proxy.close()
   })
   // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
-  return {
-    url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`,
-    delay: (ms: number) => { delayMs = ms },
-    dropKeptOnce: () => { dropKept = true },
-  }
+  return { url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, dropKept: (times = 1, afterMs = 0) => {
+    dropping = times
+    dropAfterMs = afterMs
+  }, hold: (ms: number) => { holdMs = ms } }
+}
+
+/** A Mac signed in through a `droppingProxy`, with the account's request lines kept, its pool holding `kept` idle connections. */
+async function behindDroppingProxy(kept: 1 | 2 = 1) {
+  const cloud = await fakeCloud()
+  const network = await droppingProxy(Number(new URL(cloud.url).port))
+  const logged: Array<Record<string, string | number | boolean>> = []
+  const mac = await signedIn(cloud, { url: network.url, log: (message, fields) => message === "cloud request" && fields && void logged.push(fields) })
+  // Two calls at once go on two connections (calls of one kind at once join), held so neither is answered before the
+  // other goes out.
+  network.hold(50)
+  await Promise.all([mac.accounts.signIns(), kept === 2 && mac.accounts.devices()])
+  network.hold(0)
+  // Their connections idle again in the pool.
+  await sleep(50)
+  const outcomes = () => logged.map((fields) => fields.outcome)
+  return { cloud, network, mac, logged, outcomes }
 }
 
 test("a read put on a kept connection the cloud closed as it arrived is sent once more, on a new connection", async () => {
-  const cloud = await fakeCloud()
-  const network = await slowProxy(Number(new URL(cloud.url).port))
-  const logged: Array<Record<string, string | number | boolean>> = []
-  const mac = await signedIn(cloud, { url: network.url, log: (message, fields) => message === "cloud request" && fields && void logged.push(fields) })
+  const { network, mac, logged, outcomes } = await behindDroppingProxy()
   try {
-    await mac.accounts.signIns()
-    // Its connection idle again in the pool.
-    await sleep(50)
-    network.dropKeptOnce()
-    // The cloud says it keeps a connection 5 s, so the next read goes on the one the last answer came on.
+    network.dropKept()
     const read = await mac.accounts.signIns().then(() => "answered", (error: Error) => `failed: ${error.message}`)
     assert.equal(read, "answered", "the read the closed connection lost is answered on a new one")
-    const retried = logged.filter((fields) => fields.outcome === "retry")
-    assert.equal(retried.length, 1, JSON.stringify(logged))
-    assert.match(String(retried[0]?.reached), /on a connection kept from \d+ calls?/)
-    assert.equal(logged.filter((fields) => fields.outcome === "unreachable").length, 0, JSON.stringify(logged))
+    assert.deepEqual(outcomes(), ["retry"], JSON.stringify(logged))
+    assert.match(String(logged[0]?.reached), /on a connection kept from \d+ calls?/)
   } finally { await mac.accounts.close() }
 })
 
-test("on a path whose round trip outlasts what the cloud keeps a connection, no call goes on a kept one", async () => {
-  const cloud = await fakeCloud()
-  // The cloud keeps an idle connection 3 s from when it answers. A 2.4 s round trip leaves under 1 s to reuse one here.
-  cloud.keepAlive(3_000)
-  const network = await slowProxy(Number(new URL(cloud.url).port))
-  const logged: Array<Record<string, string | number | boolean>> = []
-  const mac = await signedIn(cloud, { url: network.url, log: (message, fields) => message === "cloud request" && fields && void logged.push(fields) })
+test("a read sent as a POST, such as the heads of this Mac's history, is sent once more as a GET is", async () => {
+  const { cloud, network, mac, outcomes } = await behindDroppingProxy()
   try {
-    // Which connection each read of the account's sign-ins goes out on.
-    const went: Socket[] = []
-    const sent: ChannelListener = (message) => {
-      const { request, socket } = SentHeadersSchema.parse(message)
-      if (request.path.endsWith("/sign-ins")) went.push(socket)
-    }
-    diagnosticsChannel.subscribe("undici:client:sendHeaders", sent)
-    after(() => diagnosticsChannel.unsubscribe("undici:client:sendHeaders", sent))
-    network.delay(1_200)
-    // The path is slower now than when the pool measured it: a wake starts the pool over, as on a new network.
-    mac.accounts.wake()
-    await mac.accounts.signIns()
-    logged.length = 0
-    // 0.8 s after its answer came, the last call's connection looks alive here (undici reuses one for 1 s of a 3 s
-    // keep-alive), but a call put on it would reach the cloud 3.2 s after the cloud answered: after it closed it.
-    await sleep(800)
-    const read = await mac.accounts.signIns().then(() => "answered", (error: Error) => `failed: ${error.message}`)
-    assert.equal(read, "answered")
-    assert.equal(went.length, 2, "each read went out once")
-    assert.notEqual(went[1], went[0], "the second read went on a new connection, not the first's")
-    assert.equal(logged.filter((fields) => fields.outcome !== "ok").length, 0, JSON.stringify(logged))
+    const device = await mac.accounts.deviceId()
+    network.dropKept()
+    // A cloud without the history answers 404, which this read takes as its answer.
+    assert.equal(await mac.accounts.historyHeads({ account: cloud.account.id, device: device!, rows: [] }), undefined)
+    assert.deepEqual(outcomes(), ["retry"])
+  } finally { await mac.accounts.close() }
+})
+
+test("a write put on a kept connection the cloud closed as it arrived is never sent again", async () => {
+  const { cloud, network, mac, outcomes } = await behindDroppingProxy()
+  try {
+    const device = await mac.accounts.deviceId()
+    network.dropKept()
+    const wrote = await mac.accounts.publishHistory({ account: cloud.account.id, device: device!, revision: 0, first: true, last: true, rows: [] })
+      .then(() => "answered", () => "failed")
+    // It may have been done before the connection closed, as far as this end can tell: only its caller can say whether
+    // it's safe to do again.
+    assert.equal(wrote, "failed")
+    assert.deepEqual(outcomes(), ["unreachable"])
+    assert.equal(cloud.calls.filter((call) => call === "PUT /v1/sessions/history").length, 0, "the cloud never heard it")
+  } finally { await mac.accounts.close() }
+})
+
+test("a read goes out twice at most, however many kept connections the cloud closed", async () => {
+  const { cloud, network, mac, outcomes } = await behindDroppingProxy(2)
+  try {
+    // One kept connection is busy, its answer held, so the read goes on the other, which closes under it 100 ms later.
+    // By then the first is free again, so the read goes once more on it: kept, and closed too.
+    network.hold(50)
+    const heard = cloud.calls.length
+    const busy = mac.accounts.devices()
+    await waitFor(() => cloud.calls.slice(heard).includes("GET /v1/devices"), "the first connection busy")
+    network.dropKept(2, 100)
+    const before = cloud.calls.length
+    const read = await mac.accounts.signIns().then(() => "answered", () => "failed")
+    await busy
+    // That one's failure is said, not sent a third time.
+    assert.deepEqual(outcomes(), ["retry", "unreachable"])
+    assert.equal(read, "failed")
+    assert.equal(cloud.calls.length, before, "neither reached the cloud")
   } finally { await mac.accounts.close() }
 })
 
@@ -799,10 +812,11 @@ test("an awake gateway-only owner checks a burst of network changes once and rec
   const helper = spawn(process.execPath, ["-e", "process.stdin.pipe(process.stdout)"])
   after(() => { helper.kill() })
   const stopped = once(helper, "close")
-  let starts = 0, linked = 0, notices = 0
+  let starts = 0, linked = 0, notices = 0, answered = 0
   const ran: string[] = []
   const mac = await signedIn(cloud, {
     url: network.url, direct: false,
+    onAccountAnswered: () => { answered += 1 },
     runtime: {
       serve: (link, { runtimeId, credential, threads }) =>
         serveRuntime(link, { runtimeId, build: "test", credential, threads, handle: async ({ id }) => {
@@ -827,6 +841,8 @@ test("an awake gateway-only owner checks a burst of network changes once and rec
     assert.deepEqual(cloud.pings, { account: 0, runtime: 0 })
     helper.stdin.write("ready\nlocal unrelated dev lo\n" + "changed\n".repeat(32) + "Deleted default via router\n2: eth0    inet6 address\n")
     await waitFor(() => cloud.pings.account > 0 && cloud.pings.runtime > 0, "one ping on each healthy link")
+    // What failed to be read while the cloud seemed away goes again on its answer (`CloudConversations`).
+    await waitFor(() => answered === 1, "the account link's ping answered, and said")
     assert.equal(notices, 34)
     assert.equal(linked, 1)
     assert.equal(cloud.subscribes.length, 1)

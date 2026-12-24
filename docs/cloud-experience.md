@@ -246,13 +246,14 @@ The host loads its HTTP client on the first cloud request, checkpoint transfer o
 that stays local needs no connection pool. A wake discards pooled connections so the next request
 cannot reuse a connection lost during sleep.
 
-A pooled connection is never reused past the moment its server closes it, as this end sees it. A server that says
-how long it keeps an idle connection (`Keep-Alive: timeout=`) counts from when it answered; this end hears the answer
-half a round trip later, and its next request arrives half a round trip after it's sent. So the pool takes the
-shortest round trip it has measured off the server's word, as well as undici's fixed two seconds, and on a path
-slower than the server's keep-alive it reuses nothing (`usage/cloud-pool.ts`). A server that says nothing keeps
-undici's four idle seconds. A read that went out on a kept connection and heard nothing before it closed goes once
-more on a new connection, as browsers do, and the pool measures again; a write is never sent twice.
+The cloud says nothing of how long it keeps an idle connection (no `Keep-Alive: timeout=`) and keeps one for minutes,
+so undici's own four idle seconds are what end a pooled connection, and the cloud never closes one under a call on a
+slow link. The scorecard's test cloud does the same (`scripts/lib/sync-bench-cloud.ts`). A connection can still be
+lost under a call: a server restarting, a proxy on the way. A read that went out on a kept connection and heard nothing
+before it closed goes once more on a new connection, once, as browsers do (RFC 9110, section 9.2.2). A read is a GET
+or HEAD, or a POST whose body only asks (`Question` in `usage/cloud-account.ts`: history pages and heads, the desktop's
+archive, the Thread index's search). A write is never sent twice, a PUT included: it may have been done before the
+connection closed, and only its caller knows whether doing it again is safe.
 
 A gateway can answer heartbeats while one read waits for a wake that never answers. The host gives the read one
 minute across all attempts, including connection setup. At that point the socket forgets just that waiter. Other

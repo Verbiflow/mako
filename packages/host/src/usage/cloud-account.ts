@@ -145,7 +145,6 @@ import { CloudHarnessesSchema, type CloudHarnesses } from "../contracts/cloud-ha
 import { errorMessage } from "../base/error-message.js"
 import { SecretLocked, type LegacyFiles, type SecretRecord, type Secrets } from "../base/secrets.js"
 import { accountEventClock, type AccountEventClock, type AccountEventCursors, type AccountEventScope } from "./account-event-cursor.js"
-import { CloudPool } from "./cloud-pool.js"
 import { RequestTraces } from "./request-trace.js"
 import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -185,7 +184,18 @@ function finLimitsRefreshAt(status: CloudFinStatus, now: number): number {
 /** The slowest upload a move waits for before giving up: 100 KB a second. */
 const UPLOAD_BYTES_PER_MS = 100
 /** A call to the cloud: JSON in and out, never redirected, bounded in time. */
-type CloudRequest = { method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body?: string | Readable | ReadableStream<Uint8Array>; duplex?: "half"; redirect: "error"; signal: AbortSignal }
+type CloudRequest = { method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body?: string | Readable | ReadableStream<Uint8Array>; duplex?: "half"; redirect: "error"; signal: AbortSignal; reads?: true }
+
+/**
+ * A POST's body that only asks, such as a page of history or a search: the call reads and changes nothing, so it can be
+ * sent twice, as a GET is (`#fetch`). Sent as POST only because what it asks doesn't fit a URL.
+ */
+class Question {
+  readonly json: JsonValue
+  constructor(json: JsonValue) {
+    this.json = json
+  }
+}
 
 /**
  * A file's bytes as a request's body, such as a move's checkpoint: read afresh for each attempt, its length given.
@@ -462,6 +472,8 @@ export type CloudAccountOptions = {
    * stream, with nothing to say when that's all of it, so what must know the list as it stands reads it whole.
    */
   onAccountLinked?: () => void
+  /** The cloud answered the account's link's heartbeat: it's up, and a call that failed may go now. */
+  onAccountAnswered?: () => void
   /** This device's runtime is enrolled on a new link: from now its account's other devices' calls reach it again. */
   onRuntimeLinked?: () => void
 }
@@ -591,10 +603,9 @@ export class CloudAccounts {
   /**
    * Calls to the cloud go through a pool of this Mac's own, replaced at every wake: Node's timers stop while the Mac
    * sleeps, so a pooled connection the network dropped meanwhile still looks fresh, and a call put on it waits out
-   * TCP's retransmissions (seconds) before it's refused and retried on a new one. Its connections are kept no longer than
-   * the cloud keeps them, as this end sees it across the path's round trip (`CloudPool`).
+   * TCP's retransmissions (seconds) before it's refused and retried on a new one.
    */
-  readonly #pool = new CloudPool()
+  #pool?: Agent
   #freshRefresh = false
   /** How far each call got, for the log line of one that fails or is slow. */
   readonly #traces = new RequestTraces(CORRELATION_HEADER)
@@ -842,12 +853,12 @@ export class CloudAccounts {
   }
 
   async archivePage(query: ArchiveQuery) {
-    const response = await this.#call("sessions.list", "POST", HISTORY_DESKTOP_PATH, query, false, [404])
+    const response = await this.#call("sessions.list", "POST", HISTORY_DESKTOP_PATH, new Question(query), false, [404])
     return response.status === 404 ? undefined : ArchiveResultsSchema.parse(await response.json())
   }
 
   async historyHeads(check: HistoryHeads) {
-    const response = await this.#call("sessions.list", "POST", SESSION_HISTORY_PATH + "/heads", check, false, [404])
+    const response = await this.#call("sessions.list", "POST", SESSION_HISTORY_PATH + "/heads", new Question(check), false, [404])
     if (response.status === 404) return
     const complete = response.headers.get(HISTORY_COMPLETE_HEADER)
     return {
@@ -869,12 +880,12 @@ export class CloudAccounts {
 
   /** A page of every device's Threads, newest first, by words or narrowed; undefined from a cloud without the index. */
   async threadIndexPage(query: ThreadIndexQuery): Promise<ThreadIndexResults | undefined> {
-    const response = await this.#call("sessions.list", "POST", THREAD_INDEX_SEARCH_PATH, ThreadIndexQuerySchema.parse(query), false, [404])
+    const response = await this.#call("sessions.list", "POST", THREAD_INDEX_SEARCH_PATH, new Question(ThreadIndexQuerySchema.parse(query)), false, [404])
     return response.status === 404 ? undefined : ThreadIndexResultsSchema.parse(await response.json())
   }
 
   async historyPage(query: HistoryQuery): Promise<HistoryResults | undefined> {
-    const response = await this.#call("sessions.list", "POST", SESSION_HISTORY_PATH, query, false, [404])
+    const response = await this.#call("sessions.list", "POST", SESSION_HISTORY_PATH, new Question(query), false, [404])
     return response.status === 404 ? undefined : HistoryResultsSchema.parse(await response.json())
   }
 
@@ -2432,7 +2443,7 @@ export class CloudAccounts {
   /** A switch generates several address and route notifications. Batch from the first without extending the window. */
   #pathChanged(): void {
     if (this.#closed || !this.#accountLink || this.#networkBurst || Date.now() < this.#networkQuietUntil) return
-    this.#freshRefresh = this.#pool.used
+    this.#freshRefresh = Boolean(this.#pool)
     this.#networkBurst = setTimeout(() => {
       this.#networkBurst = undefined
       this.#checkLinks("path")
@@ -2461,7 +2472,9 @@ export class CloudAccounts {
       this.#finishSignOutSoon(0)
     }
     if (this.#state.status !== "signed-in" || this.#closed) return
-    this.#pool.reset()
+    const stale = this.#pool
+    this.#pool = undefined
+    void stale?.destroy().catch(() => undefined)
     this.#resetNetworkBurst()
     this.#checkLinks("network")
   }
@@ -2516,7 +2529,7 @@ export class CloudAccounts {
     if (this.#finishing) clearTimeout(this.#finishing)
     if (this.#signIn) this.#endSignIn()
     this.#disconnect()
-    void this.#pool.close()
+    void this.#pool?.close().catch(() => undefined)
     const checkpointWrite = this.#writes
     let timer: ReturnType<typeof setTimeout>
     const deadline = new Promise<void>((resolve) => {
@@ -2897,7 +2910,7 @@ export class CloudAccounts {
    * A call as this Mac; a status in `answers` (any, for `"any"`) is an answer to read, not a refusal. `correlationId`:
    * the one a caller keeps, else a fresh one.
    */
-  async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
+  async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody | Question, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
     const checkReply = route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
     const guarded = checkReply || finAdmission(route) || path === ACCOUNT_USAGE_PATH
@@ -2927,8 +2940,9 @@ export class CloudAccounts {
       init.signal = AbortSignal.timeout(REQUEST_MS + Math.ceil(body.bytes / UPLOAD_BYTES_PER_MS))
     } else if (body !== undefined) {
       init.headers["content-type"] = "application/json"
-      init.body = JSON.stringify(body)
+      init.body = JSON.stringify(body instanceof Question ? body.json : body)
     }
+    if (body instanceof Question || ((method === "GET" || method === "HEAD") && body === undefined)) init.reads = true
     const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers, scope)
     if (finAdmission(route) && scope !== this.#enrollment) throw new CloudRecoveryError(true)
     if (checkReply && scope !== this.#enrollment) throw new Removed()
@@ -2970,15 +2984,15 @@ export class CloudAccounts {
           elapsedMs: ms, ...how, ...(id && { correlationId: id }), ...(joined && origin !== id && { parentCorrelationId: origin }), repeats: said.repeats })
       }
     }
-    const signal = stoppingSignal(init.signal)
-    // A read can go twice. One that went out on a kept connection and heard nothing before it closed goes once more, on a
-    // new connection, as browsers do: the cloud most likely closed it as the read arrived. Anything else is said as is.
-    const repeatable = (init.method === "GET" || init.method === "HEAD") && init.body === undefined
+    const { reads, ...request } = init
+    const signal = stoppingSignal(request.signal)
+    // A read can go twice (RFC 9110, section 9.2.2). One that went out on a kept connection and heard nothing before it
+    // closed goes once more, on a new connection, as browsers do: the cloud most likely closed it as the read arrived.
+    // A write is never sent twice: it may have been done before the connection closed. Its failure is said as is.
     for (let again = false; ; again = true) {
       const trace = this.#traces.follow(correlationId)
       let response: CloudResponse
       let fresh: Agent | undefined
-      let dispatcher: Agent | undefined
       let admitting = false
       try {
         const { Agent, fetch: fetchWith } = await heavy.undici.load("a cloud request")
@@ -2990,14 +3004,12 @@ export class CloudAccounts {
           this.#freshRefresh = false
           fresh = new Agent()
         }
-        dispatcher = fresh ?? this.#pool.dispatcher(Agent)
+        const dispatcher = fresh ?? (this.#pool ??= new Agent())
         // Authentication and local validation are complete. A dropped admission may have allocated a machine.
         admitting = finAdmission(route)
-        response = await fetchWith(url, { ...init, signal, headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher })
+        response = await fetchWith(url, { ...request, signal, headers: { ...request.headers, [CORRELATION_HEADER]: correlationId }, dispatcher })
       } catch (error) {
-        const closedUnder = trace.unansweredOnKept && !signal.aborted && !this.#closed
-        if (closedUnder && dispatcher) this.#pool.closedUnder(dispatcher)
-        if (closedUnder && repeatable && !again) {
+        if (reads && !again && trace.unansweredOnKept && !signal.aborted && !this.#closed) {
           this.#options.log?.("cloud request", { route, stage: "http", outcome: "retry", reason: "kept-connection-closed", reached: trace.describe(),
             ...(safeCorrelation(correlationId) && { correlationId: safeCorrelation(correlationId) }) })
           continue
@@ -3011,9 +3023,6 @@ export class CloudAccounts {
         void fresh?.close().catch(() => undefined)
         trace.end()
       }
-      // How long the cloud took is the round trip the pool's connections allow for (`CloudPool`).
-      const roundTrip = trace.roundTripMs()
-      if (roundTrip !== undefined && dispatcher && !fresh) this.#pool.answered(dispatcher, roundTrip)
       report(response.ok || expected.includes(response.status) ? "ok" : response.status < 500 ? "refused" : "failed", response.status, { reached: trace.describe() })
       return response
     }
@@ -3114,6 +3123,7 @@ export class CloudAccounts {
       if (frame.type === "renewed") renewing.renewed()
       else if (frame.type === "closing") end(endingOf(frame.problem))
       else if (frame.type === "event") this.#heard(frame.event)
+      else if (frame.type === "pong") this.#options.onAccountAnswered?.()
     })
     return { close: () => renewing.stop() }
   }

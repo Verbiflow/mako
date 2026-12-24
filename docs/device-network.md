@@ -417,9 +417,10 @@ in memory. It requires zero owner calls and zero repeated copy reads across 128 
 A desktop follows another device's conversation once the account's list names it. On a slow link that list reaches
 it seconds after the owner reported the conversation, so a read made before then goes to this host, which has none,
 and the desk reads it again when it's listed only if it's still the one on screen. A read of the list that fails is
-read again on the account's next stream event, as well as when the account's link or the network changes; there is
-no timer. Its calls are reads, so one that a kept HTTP connection lost is first sent once more on a new connection
-(`docs/cloud-experience.md`, section 4).
+read again when the cloud next answers the account's link's heartbeat (about every 25 s), as well as when the link
+or the network changes; there is no timer of its own, and a read that keeps failing goes once a heartbeat and is
+logged once until one succeeds. Its calls are reads, so one that a kept HTTP connection lost is first sent once more
+on a new connection (`docs/cloud-experience.md`, section 4).
 
 When a device stream has lost updates that the gateway can no longer replay, the desktop host tells its
 windows which conversation missed them. Each open view checks its history with the owner, who can confirm

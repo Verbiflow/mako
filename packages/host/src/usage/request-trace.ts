@@ -105,11 +105,6 @@ export class Trace {
     this.end = end
   }
 
-  /** How long its answer took from when it went out; undefined until it's answered. */
-  roundTripMs(): number | undefined {
-    return this.sent && this.answeredAt !== undefined ? this.answeredAt - this.sent.at : undefined
-  }
-
   /** Whether it went out on a connection kept from earlier calls and heard nothing back on it. */
   get unansweredOnKept(): boolean {
     return this.sent?.connection.kind === "kept" && this.answeredAt === undefined

@@ -642,8 +642,11 @@ export class CloudConversations {
   readonly #askedNames = new Set<string>()
   #unlisten: (() => void) | undefined
   #listing: Promise<void> | undefined
-  /** The last read of the list failed: it's read again on the account's next word (`#readList`). */
+  /** The last read of the list failed: it's read again when the cloud next answers the account's link (`#readList`). */
   #listOwed = false
+  /** What the last failed read of the list said, logged once until a read succeeds. */
+  #listFailure: string | undefined
+  #unanswered: (() => void) | undefined
   #repairThrough = 0
   #completeListing = false
   #recent?: RecentProjects
@@ -2561,6 +2564,7 @@ export class CloudConversations {
     clearTimeout(this.#takeAgain)
     clearTimeout(this.#nativeLook)
     this.#unlisten?.()
+    this.#unanswered?.()
     for (const resume of this.#pauses) resume()
     const held = this.#saving !== undefined
     clearTimeout(this.#saving)
@@ -4071,10 +4075,14 @@ export class CloudConversations {
         }
         if (heard.event.type === "device-quiet" && heard.event.deviceId === this.#device) this.#ownerCheck.quiet(this.#heldQuiet())
       }
-      // Unread, or its last read failed: the account's word now is what a read would say, so it's read again. A list
-      // read once stays in step from the stream, but a read that failed after a gap or a new link left what it was for
-      // undone (the gap repaired, the owner check answered).
-      if (!this.#list.known || this.#listOwed) void this.#readList()
+      // A list read once stays in step from the stream. One whose read failed is read on the link's next heartbeat.
+      else if (!this.#list.known && !this.#listOwed) void this.#readList()
+    })
+    // A read that failed after a gap or a new link left what it was for undone (the gap repaired, the owner check
+    // answered), and the stream may say nothing more for hours. The cloud answering the link's heartbeat says it's
+    // there again, so the list is read then: at most once a heartbeat, however often the read fails.
+    this.#unanswered = account.onAccountAnswered?.(() => {
+      if (this.#listOwed) void this.#readList()
     })
     void this.#readList()
   }
@@ -4124,6 +4132,8 @@ export class CloudConversations {
           const deviceId = await account.deviceId()
           const [listings, devices, blocked] = await Promise.all([account.sessionListings(), account.devices?.().catch(() => undefined), account.cloudBlocked?.()])
           this.#listOwed = false
+          if (this.#listFailure) hostLog("cloud-conversations", "the account's Threads were listed again", { stage: "listing", outcome: "ok" })
+          this.#listFailure = undefined
           // A sign-in can change while the old account's response is in flight. Never restore its routes.
           if (this.#ownerCheck.behind(generation)) continue
           if (this.#closed) return
@@ -4177,11 +4187,13 @@ export class CloudConversations {
           for (const [runtime, peer] of this.#peers) {
             if (peer.off && !peer.direct) void this.#checkOwner(runtime, peer)
           }
-        } catch {
-          // Its calls already went again where a kept connection closed under them: this is a cloud that didn't answer.
-          // Read again on the account's next word, or when its link or the network changes; never on a timer.
+        } catch (error) {
+          // Its reads already went again where a kept connection closed under them: this is a cloud that didn't answer,
+          // or an answer this build can't take. Read again on the link's next heartbeat, or when it or the network changes.
           this.#listOwed = true
-          hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again on the account's next word, or when its link or the network changes", { stage: "listing", outcome: "failed" })
+          const said = errorMessage({ error })
+          if (said !== this.#listFailure) hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the cloud next answers", { stage: "listing", outcome: "failed", error: said })
+          this.#listFailure = said
         }
         // A newer link or wake joined this read. Its own request is still due even when the old link failed.
         if (!this.#ownerCheck.behind(generation)) return
