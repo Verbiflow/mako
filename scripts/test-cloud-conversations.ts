@@ -3892,6 +3892,33 @@ test("a held message dismissed from its row is never sent again, and is said as 
   assert.equal(resends(peer).length, tried, "never sent again")
 })
 
+// Another window, or a web client, may make the same message again while one dismissed is still on its way: it goes
+// after it, and through its owner's check as the one it follows would have, never as itself.
+test("a message made again behind one dismissed while its resend was out goes through its owner's check, never as itself", async (t) => {
+  const peer = await heardPeer(t)
+  peer.control.loseReply = true
+  const held = { kind: "message" as const, conversationId: peer.first.conversation, requestId: "request" }
+  const message = [peer.first.conversation, "request", "hello", []]
+  const sent = peer.router.route("mako:live-prompt", message)
+  void sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  const tried = resends(peer).length
+  // The link is back but slow: the resend is on its way when the person dismisses the message.
+  peer.control.holdRefusal = true
+  peer.link()
+  await soon("the resend on its way", () => resends(peer).length > tried)
+  assert.deepEqual(peer.router.heldWrites(held), [held], "on its way: it may still land")
+  const again = peer.router.route("mako:live-prompt", message)
+  peer.control.holdRefusal = false
+  peer.control.online = true
+  peer.refused.resolve()
+  await assert.rejects(sent, /may have reached its device/)
+  assert.ok((await again).handled, "the one made again went")
+  assert.deepEqual(peer.prompts, ["request"], "the harness gets it once")
+  assert.equal(peer.gatewayCalls.filter((call) => call === "host.live-prompt").length, 1, "never as itself again")
+})
+
 test("a resend for a conversation that moved away from the process it named is unproven where it's routed, never sent on to its new owner", async () => {
   const conversation = randomUUID()
   /** Where calls about the conversation go: here, or the device it moved to, which may lack the first's receipt. */

@@ -108,12 +108,21 @@ export class HeldWrites<T> {
    * outbox sends it again in order. One that may have reached the owner is held, and `again` goes in its place.
    */
   deliver(key: string, of: HeldFor, send: () => Promise<T>, how: HeldHow<T> = {}): Promise<T> {
+    return this.#join(key, of, send, how, undefined)
+  }
+
+  /** `lost`: the loss of the one this was made again after, which it keeps: a message lost once never goes as itself. */
+  #join(key: string, of: HeldFor, send: () => Promise<T>, how: HeldHow<T>, lost: RuntimeDisconnectedError | undefined): Promise<T> {
     const joined = this.#held.get(key)
     // Taken back while a try was on its way, and made again: it goes once that try ends, as its answer if it landed.
-    if (joined?.held.stopped) return joined.delivered.catch(() => this.deliver(key, of, send, how))
+    if (joined?.held.stopped) {
+      const kept = joined.held.lost ?? lost
+      return joined.delivered.catch(() => this.#join(key, of, send, how, kept))
+    }
     if (joined) return joined.delivered
     const { again } = how
-    const held: Held<T> = { of, ...again && { again }, listed: !again }
+    const carried = again && lost
+    const held: Held<T> = { of, ...again && { again }, ...carried && { lost: carried }, listed: !again || !!carried }
     const delivered = this.#settle(key, held, send)
     this.#held.set(key, { held, delivered })
     if (held.listed) this.#changed(this.held())
