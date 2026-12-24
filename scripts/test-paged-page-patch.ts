@@ -91,15 +91,19 @@ try {
   assert.deepEqual(expanded.batch.base, JSON.parse(JSON.stringify(page)), "read against the page it holds, it's the page after exactly")
 
   // A turn too long for any line the host sends (a whole file read back, say): its patch would carry the turn in full,
-  // so a direct watcher isn't sent it and hears the notice instead, in the next form it reads.
+  // so a direct watcher isn't sent it and hears the notice instead, in the next form it reads. With it, a roster change
+  // as large (an Apex's many agents gone at once): its form is over the size too, so it isn't sent either.
   const long = (at: number): Entry[] => [{ type: "user", id: `user-${at}`, text: "Read the whole log back." },
     { type: "text", id: `answer-${at}`, text: "Every line of the log. ".repeat(Math.ceil(MAX_EVENT_BYTES / 20)) }]
   entries = [...entries, ...long(entries.length / 2)]
   const grown = await refresh(0)
   assert.ok(heard(grown, BASE_PATCH_LIVE_FORM).basePatch, "the patch is written")
-  const sentLong = encodeRuntimeEvent(grown[0]!)
+  const gone = Array.from({ length: 2_000 }, (_, at) => `agent-${at}-${"x".repeat(400)}`)
+  const sentLong = encodeRuntimeEvent({ ...grown[0]!, rostered: { ...grown[0]!.compact, rosterPatch: { gone, seal: 1 } } })
   assert.ok(Buffer.byteLength(sentLong.patched!) > MAX_EVENT_BYTES, "and is over the size every other line keeps to")
+  assert.ok(Buffer.byteLength(sentLong.rostered!) > MAX_EVENT_BYTES, "as is the roster's form")
   assert.equal(directPatchedLine(sentLong), undefined, "a direct watcher isn't sent a patch over that size")
+  assert.equal(directRosteredLine(sentLong), undefined, "nor a roster's form over it")
   // As the host's publisher hands it to its direct watchers (`SessionPublisher.event`), to one that reads page patches.
   const delivered: string[] = []
   const direct = new DirectWatchers<string>("direct-test", (_watcher, frame) => void (frame.type === "event" && delivered.push(frame.event.event.text)), () => BASE_PATCH_LIVE_FORM, () => 1_000)
@@ -113,6 +117,7 @@ try {
   // SAFETY: a live batch event's line in any form is written as `{ batch }`.
   const told = (JSON.parse(delivered[0]!) as { batch: CompactLiveBatch }).batch
   assert.equal(told.basePatch, undefined, "it isn't sent the patch")
+  assert.equal(told.rosterPatch, undefined, "nor the roster's form")
   assert.equal(told.historyChanged, true, "it's told to read the conversation again, in the next form it reads")
 
   // An entry the page held rewritten far back (a session decoded again): what changed reaches into paged entries, which
