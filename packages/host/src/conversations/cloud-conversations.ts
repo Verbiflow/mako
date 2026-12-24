@@ -3769,8 +3769,14 @@ export class CloudConversations {
             if (!current()) return
             const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text })
             // A numbered stream replays everything through its opening head before relaying new activity.
-            if (verdict.kind === "notice" || verdict.kind === "reread") openingHead = frame.seq
-            if (verdict.kind === "notice" || verdict.kind === "reread") follow.ready = true
+            if (verdict.kind === "notice" || verdict.kind === "reread") {
+              openingHead = frame.seq
+              follow.ready = true
+              // Opened: followed again. An idle conversation applies no frame, so its route moving or its link dropping
+              // would otherwise count against it each time, and leave it unfollowed for up to 30 s.
+              failures = 0
+              failing = false
+            }
             if (verdict.kind === "notice" || verdict.kind === "duplicate") continue
             if (verdict.kind === "reread") {
               // Its frames after this wait in the subscription: what the device's direct route sent goes to the windows first.
