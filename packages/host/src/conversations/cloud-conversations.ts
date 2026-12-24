@@ -453,6 +453,14 @@ function makosOwnSend(channel: string, args: readonly unknown[]): boolean {
 /** A message's options, as far as they name who sent it. */
 const SentBySchema = z.lazy(() => z.object({ actor: z.object({ kind: z.string() }).loose() }).loose())
 
+/**
+ * What a window asks of a cloud Thread by itself as it shows the Thread, with nobody acting: the files its transcript
+ * names, the place a limit moved it from, the machine's last setup. Each goes passive, so the gateway answers at once
+ * while the machine can't take it. Asked as a person's call, each waited in the Thread's queue for its machine, up to
+ * half an hour for one that couldn't start, and the Thread couldn't be archived meanwhile ("A message is on its way").
+ */
+const WINDOW_LOOKS: ReadonlySet<string> = new Set(["mako:resolve-file-references", "mako:agents-back-place", "mako:checkout-refresh"])
+
 // Only reads of the same immutable answer can share it. Watches renew a lease, and calls that change work never join.
 const SHARED_LOOKUPS = new Set(["mako:git-status", "mako:pull-request", "mako:live-read", "mako:live-state", "mako:live-prompt-versions"])
 
@@ -3423,6 +3431,10 @@ export class CloudConversations {
    */
   async #call(entry: Entry, channel: string, args: readonly unknown[], passive?: boolean): Promise<EncodedValue> {
     if (entry.runtime && entry.finOf && (channel === "mako:live-read" || channel === "mako:live-snapshot")) passive = true
+    if (!entry.runtime && WINDOW_LOOKS.has(channel)) passive = true
+    // Opening a cloud Thread still wakes its machine for its transcript and changes, but a read never waits out a machine
+    // that can't start: the gateway answers it once the wake fails, so it can't hold the Thread's queue (and its archive).
+    const refuseUnstarted = !entry.runtime && !passive && hostCallReplay(channel) === "read"
     const connection = await this.#connected()
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
     const correlationId = hostCorrelation()
@@ -3456,7 +3468,7 @@ export class CloudConversations {
       } : undefined
       const head = reading?.foreground(conversationId, channel, args, watched, restored)
       const accepts = channel === "mako:read-live-file" && row && reading?.beginOutput(row)
-      const value = await this.#callThread(threadId, channel, args, { entry, conversationId, runtime, correlationId, ...passive && { passive } }, connection)
+      const value = await this.#callThread(threadId, channel, args, { entry, conversationId, runtime, correlationId, ...passive && { passive }, ...refuseUnstarted && { refuseUnstarted } }, connection)
         .finally(head?.resume)
       if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row) || accepts && !accepts(value)))
         throw new Error("This Session has changed. Open it again from its Thread.")

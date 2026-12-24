@@ -4653,3 +4653,49 @@ test("after a cloud Thread's move failed, the person's message still goes, Mako'
   await checks.tick()
   assert.ok(machine.calls.some((call) => call.channel === "mako:live-prompt"), "Fix failing checks' message reached the machine")
 })
+
+/**
+ * A window opening a cloud Thread whose machine can't start, and keeping it open, with nobody writing: what the gateway
+ * would keep waiting in the Thread's queue for the machine. Anything kept there keeps the Thread from being archived
+ * ("A message is on its way"), up to half an hour. In production a Thread opened on the desk this way couldn't be
+ * archived for 30 minutes.
+ */
+test("viewing a cloud Thread whose machine can't start queues nothing at the gateway, so nothing keeps it from being archived", async () => {
+  const machine = await cloudMachine()
+  const open = machine.account.session
+  const stuck = { on: false }
+  const asked: Array<{ op: string; how: "passive" | "refused if unstarted" | "queued" }> = []
+  machine.account.session = () => {
+    const session = open()
+    return { ...session, call: async (operation, signal) => {
+      if (!stuck.on) return session.call(operation, signal)
+      // As the gateway does: a passive look is answered at once, a read that won't wait out a failed wake is refused at
+      // once, and anything else is kept until the machine takes it (here answered, so the test needn't wait it out).
+      const how = operation.passive ? "passive" : operation.whenUnstarted === "refuse" ? "refused if unstarted" : "queued"
+      asked.push({ op: operation.op, how })
+      return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+        problem: problem("owner-unavailable", "This Thread's machine couldn't start", operation.correlationId, "not-applied", { status: 503 }) }
+    } }
+  }
+  const { router } = conversations(machine.account, join(scratch, "viewing-stuck", "conversations.json"))
+  const id = randomUUID()
+  await router.route("mako:live-start", ["claude", "/Users/someone/project", { conversationId: id, cloud: { repository: REPOSITORY } }])
+  const folder = (await router.folder(id))!
+  stuck.on = true
+  // What a window asks as it opens the Thread and keeps showing it (seen in a desk's host log, in this order).
+  await Promise.allSettled([
+    router.route("mako:thread-watched", [id, true]),
+    router.route("mako:live-read", [id, { kind: "snapshot" }]),
+    router.route("mako:agents-back-place", [id]),
+    folder.call("mako:git-status", []),
+    router.route("mako:resolve-file-references", [{ liveId: id, asOf: 123 }, ["src/app.ts"]]),
+    folder.call("mako:checkout-refresh", [CLONE]),
+    folder.call("mako:thread-app", [CLONE]),
+  ])
+  const ops = asked.map((each) => each.op)
+  for (const op of ["host.thread-watched", "host.live-read", "host.agents-back-place", "host.git-status", "host.resolve-file-references", "host.checkout-refresh", "host.thread-app"])
+    assert.ok(ops.includes(op), `${op} reached the gateway: ${ops.join(", ")}`)
+  assert.deepEqual(asked.filter((each) => each.how === "queued"), [], "nothing a window asks by itself waits in the Thread's queue")
+  assert.deepEqual([...new Set(asked.filter((each) => each.how === "refused if unstarted").map((each) => each.op))].sort(), ["host.git-status", "host.live-read"],
+    "the transcript and changes still wake the machine, but give up when its wake fails")
+})
