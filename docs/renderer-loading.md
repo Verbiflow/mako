@@ -225,6 +225,14 @@ conversation the app last showed (`mako:last-conversation`, written with the
 selection; "new" opens New thread), not the newest live one; a reload keeps
 its own window's (`reloadSelection`, `test-reload-selection.ts`).
 
+Another device's conversation reaches this host's list only once the account's word does, seconds after its owner
+reported it on a slow link, and a desk opens only what it lists. So a window holds one it was asked for before then
+(`open-when-listed.ts`): the one it last showed at its first start, a reload's that its first read didn't find, and
+one a notification, a `mako:` link or the menu bar names. The listing that names it opens it as the person's own open
+does, read, followed and watched, unless the person opened something else meanwhile. There's no timer: the menu bar's
+open used to give up after 8 s, which a link 3 s off each way outlasts. An ask that's never listed is let go by the
+next (`test-open-when-listed.ts`).
+
 The window was already shown on its first paint (`ready-to-show`): the copy
 is that paint. Drawing it costs 2–7 ms to parse and 12–19 ms of layout for a
 135 KB, 1,072-node desk.
