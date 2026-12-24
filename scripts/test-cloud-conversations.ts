@@ -21,6 +21,7 @@ import {
   encodeGatewayClientFrame,
   type ClientSession,
   type Operation,
+  type Reply,
   type SshClient,
   type ClientSessionOverSockets,
   type Subscription,
@@ -73,6 +74,9 @@ import type { ListedSession, ListedState, SessionListings } from "@mako/protocol
 import { z } from "zod"
 import { ranOut } from "./lib/ran-out.ts"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { machineNoticeText, type ThreadMachineNotice } from "@mako/protocol/saves"
+import { FIX_CHECKS } from "@mako/host/workspaces/automation-defaults"
+import { PullChecks } from "@mako/host/workspaces/pull-checks"
 
 const AppAnswer = z.custom<ThreadAppView>()
 
@@ -226,7 +230,9 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
     const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, updates: [], sessionChanges: { status }, ...more } } as never)
     return threads.emit(threadId, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)))
   }
-  return { account, calls, uploads, created, asked, machineState, bases, batch, network, served, wake, app, forkSessions, filing, gateway, folder }
+  /** The Thread's object's word on its machine, written into its stream as the gateway writes it (`machineNoticeText`). */
+  const notice = (threadId: string, state: ThreadMachineNotice["state"]) => threads.emit(threadId, Payload.encoded(machineNoticeText({ at: Date.now(), state })))
+  return { account, calls, uploads, created, asked, machineState, bases, batch, notice, network, served, wake, app, forkSessions, filing, gateway, folder }
 }
 
 /**
@@ -4553,4 +4559,97 @@ test("cloud starts verify approved files on send and leave stale machines unused
   await assert.rejects(start(), /Projects & Git/)
   assert.equal(machine.created.length, 4)
   assert.equal(machine.calls.filter((call) => call.channel === "mako:live-start").length, 2)
+})
+
+/** The gateway's answer to a call while a cloud Thread's move to a new machine has failed: not applied, until the person writes. */
+const moveFailed = (operation: Operation): Reply => ({ v: PROTOCOL_VERSION, id: operation.id, ok: false,
+  problem: problem("owner-unavailable", "This Thread couldn't start again", operation.correlationId, "not-applied", { status: 409, detail: "Send a new message to try again." }) })
+
+/**
+ * A cloud Thread whose move failed, with Fix failing checks watching a pull request it opened, every tick of its watch
+ * for an hour: what reaches the gateway. Production, 2026-12-13 to 12-17: its message to the Thread went again every 8
+ * minutes (`READ_MAX_MS`), each time as a new call.
+ */
+async function failedMove(heardFirst: boolean) {
+  const machine = await cloudMachine()
+  const session = machine.account.session
+  const failing = { on: false }
+  /** Mako's own sends and the person's messages the gateway took while the move had failed. */
+  const sends: string[] = []
+  machine.account.session = () => {
+    const opened = session()
+    return { ...opened, call: async (operation, signal) => {
+      if (!failing.on) return opened.call(operation, signal)
+      if (operation.op === "host.live-prompt" || operation.op === "host.live-continue-turn") sends.push(operation.op)
+      return moveFailed(operation)
+    } }
+  }
+  const { router, events } = conversations(machine.account, join(scratch, `move-failed-${heardFirst}`, "conversations.json"))
+  const conversationId = randomUUID()
+  await router.route("mako:live-start", ["codex", "/Users/someone/project", { conversationId, cloud: { repository: REPOSITORY } }])
+  const [threadId] = machine.created
+  machine.batch(threadId!, conversationId, 2, "ready")
+  await until("its first batch", () => events.some((event) => event.type === "live-batch"))
+  failing.on = true
+  if (heardFirst) {
+    machine.notice(threadId!, "failed")
+    await until("the failed move heard", () => events.some((event) => event.type === "cloud-machine-notice"))
+  }
+  const clock = { now: Date.parse("2026-12-17T12:00:00Z") }
+  const HEAD = "b".repeat(40)
+  const told: string[] = []
+  const checks = new PullChecks({
+    pulls: () => [{ thread: "thread-1", worktree: "/Users/someone/.mako/worktrees/app/fix", repoRoot: "/Users/someone/app", pull: { number: 12, title: "Fix", url: "https://github.com/acme/app/pull/12", branch: "mako/fix", state: "open", head: HEAD, checks: "failed" } }],
+    refresh: () => {},
+    read: async () => ({ state: "open", url: "https://github.com/acme/app/pull/12", head: HEAD, checks: [{ name: "lint", state: "failed" }, { name: "test", state: "passed" }], reviews: [] }),
+    automation: async () => FIX_CHECKS.definition({ salt: "salt-salt", timezone: "UTC" }),
+    thread: () => ({ kind: "idle", conversation: conversationId }),
+    conversation: () => conversationId,
+    checkout: async () => undefined,
+    account: () => undefined,
+    readFolder: "/Users/someone/data/automations",
+    // As this device tells a Thread that runs elsewhere (`core-automations.ts`): Mako's line there, a turn wait's.
+    tell: async (conversation, request, text) => {
+      told.push(request)
+      const routed = await router.route("mako:live-prompt", [conversation, request, text, [], undefined, { actor: { kind: "service", name: "turn-wait" } }])
+      if (!routed.handled) throw new Error("The Thread's place couldn't take the message.")
+    },
+    run: async () => { throw new Error("its Thread is here") },
+    exists: async () => true,
+    requestId: (key) => namedUuid(`pull-checks\n${key}`),
+    path: join(scratch, `move-failed-${heardFirst}`, "pull-checks.json"),
+    now: () => clock.now,
+  })
+  for (let minute = 0; minute <= 60; minute += 2) {
+    clock.now = Date.parse("2026-12-17T12:00:00Z") + minute * 60_000
+    await checks.tick()
+  }
+  return { machine, router, events, failing, sends, told, conversationId, threadId: threadId!, checks, clock }
+}
+
+test("after a cloud Thread's move failed, Fix failing checks' message goes to the gateway at most once, however often its watch tries it", async () => {
+  const heard = await failedMove(true)
+  assert.ok(heard.told.length > 3, "the watch keeps trying the message, as it does a Thread it couldn't tell")
+  assert.deepEqual(heard.sends, [], "the failed move was heard: none of Mako's own sends goes")
+  const unheard = await failedMove(false)
+  assert.deepEqual(unheard.sends, ["host.live-prompt"], "with no word heard yet, the first send learns it, and nothing after it goes")
+})
+
+test("after a cloud Thread's move failed, the person's message still goes, Mako's continuation doesn't, and both go again once the Thread is heard at work", async () => {
+  const { machine, router, failing, sends, conversationId, threadId, checks, clock, events } = await failedMove(true)
+  // Mako's continuation of a cut turn (a move's, `CloudMoves`) is refused here, unapplied, as the gateway would.
+  await assert.rejects(router.callThread(threadId, "mako:live-continue-turn", [conversationId, randomUUID(), { reason: "handed-off", continues: "r-1" }], conversationId),
+    (error: Error) => error instanceof CloudRecoveryError && !error.unconfirmed)
+  assert.deepEqual(sends, [])
+  // The person's own message is the one call that tries the move again: it goes, and the gateway answers it.
+  await assert.rejects(router.route("mako:live-prompt", [conversationId, randomUUID(), "Try again", [], undefined]), CloudRecoveryError)
+  assert.deepEqual(sends, ["host.live-prompt"])
+  // Its machine is back: its events say so, and Mako's own sends go again.
+  failing.on = false
+  const before = events.length
+  machine.batch(threadId, conversationId, 3, "ready")
+  await until("the machine heard again", () => events.length > before)
+  clock.now += 10 * 60_000
+  await checks.tick()
+  assert.ok(machine.calls.some((call) => call.channel === "mako:live-prompt"), "Fix failing checks' message reached the machine")
 })
