@@ -153,6 +153,16 @@ reader removes its link or copy. A later sweep retries cleanup if the file is st
 The cross-platform workflow checks uploads, view replacement and cleanup with synthetic Sessions in
 `packages/sessions/test/session-files.mjs`.
 
+Windows reports every write to a file whose writer holds it open: Codex's rollout and Mako's own driver stream each
+write many times a turn. macOS reports such a write only when the file is closed. Each write heard moved the Session's
+row, asked for a capture, and pushed that capture to the account. A Windows owner did that about seven times as often
+as a Mac for the same turns, because the Mac picked these files up at its 15 s look at active Sessions. The catalog
+now paces a write to a listed Session that nothing follows, and to a driver stream (`WRITE_PACE_MS`). A file quiet
+for a pace is looked at at once. Later writes in that pace are folded into one look at its end. So every platform
+moves the row and captures about as often for the same work. A new Session, a followed one, a sidecar and a shared
+store are still read at each write. `packages/sessions/test/held-writes.mjs` feeds the catalog the sequence a Windows
+watch reports.
+
 ## Joining an account from Windows
 
 Sign in to the same Mako account on both computers. With cloud access and sign-in sharing enabled, a fresh

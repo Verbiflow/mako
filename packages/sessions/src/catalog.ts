@@ -8,7 +8,8 @@
  *     reads. The peek cache persists across runs, so a cold start with a
  *     warm cache does no reading at all.
  *   * **Watch** puts one recursive watcher on each harness root and re-peeks
- *     the native session file that changed, debounced per path. A sidecar
+ *     the native session file that changed, debounced per path, and a file
+ *     written in place at most once a pace (`WRITE_PACE_MS`). A sidecar
  *     write (Grok's `summary.json`) maps back to that file so one session
  *     cannot occupy two rows. Opening a Codex session in a terminal, another
  *     app, anywhere — shows up here within a debounce interval, because the
