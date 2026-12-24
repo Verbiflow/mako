@@ -256,8 +256,8 @@ once at once, since no later sign may come; still away, its owner refuses it una
 
 A Thread's held writes go again in the order they were made: each waits for the try before it to end, so two messages
 from two windows, or an answer and a message, reach the owner as they were sent. A message made again while one with
-its id was dismissed but its resend still out goes after that resend, as itself if the resend may have landed, so it's
-never taken twice.
+its id was dismissed but its resend still out goes after that resend, and through its owner's check by that id when
+the resend may have landed, so it's never taken twice.
 
 A held message shows in its outbox row as on its way once the link to its device is back, in place of "Mako won't
 send this again", and the host's word on how it ended reaches every window (`held-writes`): taken, or still unknown,
