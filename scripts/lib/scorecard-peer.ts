@@ -30,6 +30,8 @@ export type Peer = {
   platform: string
   /** Settles when its channel closes: the device has ended, or can no longer be reached. */
   gone: Promise<string>
+  /** The folders a device on this computer said it keeps (`its folder is …`), to look for once it has ended. */
+  folders: Set<string>
 }
 
 /** A device whose channel is a process's stdio, or a loopback connection to it through a tunnel. */
@@ -63,7 +65,7 @@ export function peer(name: string, channel: Channel): Promise<Peer> {
   const seen = new Map<string, number>()
   /** Why the channel closed, once it has: nothing sent after that is ever answered. */
   let closed: string | undefined
-  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "", gone: channel.exited,
+  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "", gone: channel.exited, folders: new Set(),
     ask: (op, askArgs = {}) => new Promise((resolve, reject) => {
       if (closed) return reject(new Error(`${name} ${closed} before ${op} was asked`))
       const id = next++
@@ -71,7 +73,12 @@ export function peer(name: string, channel: Channel): Promise<Peer> {
       channel.output.write(`${JSON.stringify({ id, op, args: askArgs })}\n`)
     }),
   }
-  channel.log?.on("data", (chunk: Buffer) => progress(`[${name}] ${chunk.toString().trimEnd()}`))
+  if (channel.log)
+    createInterface({ input: channel.log }).on("line", (line) => {
+      const folder = /^its folder is (.+)$/.exec(line)?.[1]
+      if (folder) it.folders.add(folder)
+      progress(`[${name}] ${line}`)
+    })
   return new Promise((resolve, reject) => {
     void channel.exited.then((why) => {
       closed = why

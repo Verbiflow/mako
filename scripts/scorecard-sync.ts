@@ -679,6 +679,18 @@ function accepted(port: number, run: string): Promise<{ input: Socket; output: S
   })
 }
 
+/** A loopback port free on this computer now. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = AddressSchema.parse(server.address())
+      server.close(() => resolve(port))
+    })
+  })
+}
+
 /* ---------------------------------------------------------- the driver's links */
 
 /** A device's link to the fake gateway: a TCP proxy that counts what it carries and can stall or cut it. */
@@ -856,115 +868,162 @@ async function driver(): Promise<void> {
 
   /** A device on this computer, or over SSH with a reverse tunnel to its link on the same port number there. */
   const tunnels: ChildProcess[] = []
-  const tasks: string[] = []
   cleanups.push(async () => {
     for (const tunnel of tunnels) tunnel.kill()
   })
-  /**
-   * Port forwards to the remote computer that end with this process, however it ends: the session's command there
-   * reads its input until it closes, which it does when this process goes, even killed.
-   */
   // A link that drops without closing ends each SSH session within 30 s (no answer to six keepalives, 5 s apart), so a
   // tunnel's device sees its channel close and stops, and a cleanup command can't hang on a computer that's gone.
   const sshOptions = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=6"]
+  /**
+   * Port forwards to the remote computer that end with this process, however it ends: the session's command there
+   * reads its input until it closes, which it does when this process goes, even killed. That command names this run,
+   * so a sweep there sees the run is alive and leaves its tasks. Settles with the session's exit code.
+   */
   const tunnel = (...forwards: string[]) => {
     // A group of their own, so a Ctrl-C at the terminal doesn't cut a remote device off while it's being stopped.
-    const child = spawn("ssh", [...sshOptions, "-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote), "more > nul"], { stdio: ["pipe", "ignore", "ignore"], detached: true })
+    const child = spawn("ssh", [...sshOptions, "-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote), `more > nul & rem MakoScorecard-${runId}`], { stdio: ["pipe", "ignore", "ignore"], detached: true })
     child.once("error", (error) => progress(`tunnel ${forwards.join(" ")}: ${error.message}`))
     tunnels.push(child)
+    return new Promise<number | null>((resolve) => child.once("exit", resolve))
   }
+  // A group of their own too, so a second Ctrl-C at the terminal doesn't end a cleanup's own commands.
   const ssh = (...args: string[]) => new Promise<string>((resolve, reject) => {
-    const child = spawn("ssh", [...sshOptions, TextSchema.parse(values.remote), ...args], { stdio: ["ignore", "pipe", "pipe"] })
+    const child = spawn("ssh", [...sshOptions, TextSchema.parse(values.remote), ...args], { stdio: ["ignore", "pipe", "pipe"], detached: true })
+    // What it says on stdout is its answer; stderr (a shell's progress notes among it) only explains a failure.
     let text = ""
+    let said = ""
     child.stdout.on("data", (chunk: Buffer) => void (text += chunk))
-    child.stderr.on("data", (chunk: Buffer) => void (text += chunk))
+    child.stderr.on("data", (chunk: Buffer) => void (said += chunk))
     child.once("error", reject)
-    child.once("exit", (code) => (code === 0 ? resolve(text) : reject(new Error(`ssh ${args.join(" ")}: ${code} ${text}`))))
+    child.once("exit", (code) => (code === 0 ? resolve(text) : reject(new Error(`ssh ${args.join(" ")}: ${code} ${text}${said}`))))
   })
-  // A task's device is stopped through its channel first; ending the task stops what never answered. A failed run's
-  // device log comes here, beside the report (or in the temp folder), before it goes from the remote computer.
-  cleanups.push(async () => {
-    const dir = TextSchema.parse(values["remote-dir"])
-    for (const task of tasks) {
-      // Its runner goes once its device has stopped its host and removed its folder; /End before that cuts it short.
-      let ended = false
-      for (const deadline = Date.now() + 30_000; Date.now() < deadline && !ended; await sleep(2_000))
-        ended = await ssh(`if exist ${dir}\\..\\${task}.cmd (exit 1)`).then(() => true, () => false)
-      if (!ended) leftBehind(`${task}'s device was still running; ending its task`)
-      const log = `${dir}\\..\\${task}.log`
-      if (runFailed || values.keep) {
-        const here = values.out ? `${values.out}.${task}.log` : join(tmpdir(), `${task}.log`)
-        await ssh("type", log).then((text) => {
-          writeFileSync(here, text)
-          progress(`${task}'s log: ${here}`)
-        }, (error: Error) => leftBehind(`${task}'s log couldn't be copied, so it stays at ${log}: ${error.message}`))
-      }
-      await ssh(`schtasks /End /TN ${task}`, "&", `schtasks /Delete /F /TN ${task}`, "&", "del", `${dir}\\..\\${task}.cmd`, "&", "del", log).catch((error: Error) => leftBehind(error.message))
-    }
-  })
-  // Tasks a run left when it was killed before its cleanup, with their runners and logs. A task that isn't running has
-  // ended if its runner is gone (the runner deletes itself as its device ends) or if it has run at all (a runner ended
-  // by force stays behind). One being set up hasn't run yet (267011), so it is never taken.
+  /** A PowerShell script run on the remote computer, carried whole so nothing in it is read by its shell first. */
+  const powershell = (script: string) => ssh("powershell", "-NoProfile", "-EncodedCommand", Buffer.from(`$ProgressPreference = "SilentlyContinue"; ${script}`, "utf16le").toString("base64"))
+  const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`
+  const dir = values.remote ? TextSchema.parse(values["remote-dir"]) : ""
+  // Tasks a run left when it was killed before its cleanup, with their runners and logs, and runners left without a task.
+  // Never a live run's: one whose tunnel is still up (its session's command names the run). A task that isn't running
+  // has ended if its runner is gone (the runner deletes itself as its device ends) or if it has run at all (a runner
+  // ended by force stays behind); one being set up hasn't run yet (267011). What it can't read it leaves, and a sweep
+  // that fails is said, not a failed run: it removes what earlier runs left, not this one's.
   if (values.remote) {
     // Each task's runner as the task itself names it, so a run from another checkout keeps its own.
-    const sweep = `$ProgressPreference = "SilentlyContinue"; Get-ScheduledTask -TaskName "MakoScorecard-*" -ErrorAction SilentlyContinue | Where-Object { $_.State -ne "Running" -and (-not (Test-Path -LiteralPath ($_.Actions[0].Arguments -replace '^--headless\\s+', '')) -or ($_ | Get-ScheduledTaskInfo).LastTaskResult -ne 267011) } | ForEach-Object { $runner = $_.Actions[0].Arguments -replace '^--headless\\s+', ''; Remove-Item -LiteralPath $runner, ($runner -replace '\\.cmd$', '.log') -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false; $_.TaskName }`
-    const swept = (await ssh("powershell", "-NoProfile", "-EncodedCommand", Buffer.from(sweep, "utf16le").toString("base64"))).trim()
-    if (swept) progress(`removed tasks earlier runs left: ${swept.split(/\s+/).join(", ")}`)
+    const sweep = `$live = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" -ErrorAction SilentlyContinue | ForEach-Object { if ($_.CommandLine -match 'rem MakoScorecard-([0-9a-f]{8})') { $Matches[1] } })
+      function Ended($name) { -not ($name -match '^MakoScorecard-([0-9a-f]{8})-' -and $live -contains $Matches[1]) }
+      Get-ScheduledTask -TaskName "MakoScorecard-*" -ErrorAction SilentlyContinue | Where-Object { $_.State -ne "Running" -and (Ended $_.TaskName) -and (-not (Test-Path -LiteralPath ($_.Actions[0].Arguments -replace '^--headless\\s+', '')) -or ($_ | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue).LastTaskResult -ne 267011) } | ForEach-Object { $runner = $_.Actions[0].Arguments -replace '^--headless\\s+', ''; Remove-Item -LiteralPath $runner, ($runner -replace '\\.cmd$', '.log') -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue; $_.TaskName }
+      Get-ChildItem -LiteralPath ${quoted(`${dir}\\..`)} -Filter "MakoScorecard-*.cmd" -ErrorAction SilentlyContinue | Where-Object { (Ended $_.BaseName) -and -not (Get-ScheduledTask -TaskName $_.BaseName -ErrorAction SilentlyContinue) } | ForEach-Object { Remove-Item -LiteralPath $_.FullName, ($_.FullName -replace '\\.cmd$', '.log') -ErrorAction SilentlyContinue; $_.BaseName }`
+    await powershell(sweep).then((swept) => {
+      if (swept.trim()) progress(`removed what earlier runs left: ${swept.trim().split(/\s+/).join(", ")}`)
+    }, (error: Error) => progress(`couldn't look for what earlier runs left: ${error.message}`))
+  }
+  /** Where a remote device keeps its folders: one of this run's own, which its runner removes once the device has ended. */
+  const remoteHome = values.remote ? (values["remote-root"] ?? (await ssh("echo %TEMP%")).trim()) : ""
+  /**
+   * Stops a device once it's reached, even one still starting as the run began to end: it answers once its host is
+   * stopped and its folders are gone, and then ends. Its channel closing is what says it ended, not a guess at how long
+   * that takes; one that doesn't answer or end in time is ended with its task. What it says stayed is counted, and so is
+   * a folder of a device here that's still there once it has ended (one killed outright removes nothing).
+   */
+  const stop = async (name: string, reaching: Promise<Peer>) => {
+    const it = await reaching.catch(() => undefined)
+    if (!it) return
+    const stopped = await Promise.race([it.ask("stop").catch(() => null), sleep(60_000)])
+    for (const what of StoppedSchema.safeParse(stopped).data?.left ?? []) leftBehind(`the ${name} device: ${what}`)
+    if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) leftBehind(`the ${name} device didn't end when stopped`)
+    else if (!values.keep) for (const folder of it.folders) if (existsSync(folder)) leftBehind(`the ${name} device ended and left its folder ${folder}`)
   }
   /**
    * A device on this computer, or on the remote one. There a Windows host's pipe admits only its owner's logon, which
    * an SSH session isn't, so the device runs as a scheduled task of the person's (headless: nothing shows on their
-   * screen) and is reached on a loopback port through a tunnel that also carries its link back here.
+   * screen) and is reached on a loopback port through a tunnel that also carries its link back here. What a device
+   * makes is undone however the run ends, by a cleanup registered before anything of it exists, so it is undone before
+   * the tunnels: the device stopped, then its task, runner, log and folder.
    */
-  const start = async (name: string, remote: boolean, port: number) => {
+  const start = async (name: string, remote: boolean, port: number): Promise<Peer> => {
     if (ending) throw new Error("the run is ending")
     // A device here keeps its data where the driver's is asked to be, and past the run with `--keep`, as one over SSH does.
     // Node itself rather than the tsx CLI, which relays only some signals and kills a child slow to take one: a device
     // has to get Ctrl-C and stop its host before it ends.
     if (!remote) {
       const channel = spawned(process.execPath, ["--import", "tsx", ...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : [])], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" })
-      // Ended by its input closing should the run end before it answers: undone after its `stop`, registered later.
+      const reaching = peer(name, channel)
       cleanups.push(async () => {
+        await stop(name, reaching)
+        // Ended by its input closing, should it never have been reached.
         channel.output.end()
         if (!(await Promise.race([channel.exited.then(() => true), sleep(70_000).then(() => false)]))) leftBehind(`the ${name} device didn't end`)
       })
-      return peer(name, channel)
+      const it = await reaching
+      if (ending) throw new Error("the run is ending")
+      return it
     }
-    const dir = TextSchema.parse(values["remote-dir"])
-    const devicePort = 47_000 + Math.floor(Math.random() * 900)
-    const remoteArgs = ["--tsconfig", "tsconfig.scripts.json", ...script, "--listen", String(devicePort), "--run", runId, ...(values["remote-root"] ? ["--root", values["remote-root"]] : []), ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
     const task = `MakoScorecard-${runId}-${name}`
     const runner = `${dir}\\..\\${task}.cmd`
-    // `call`, so the runner goes on once the device ends and deletes itself: what says its task has ended, for the sweep
-    // above. (The task can't delete itself: it runs without the right to.)
-    await ssh(`echo cd /d ${dir} ^&^& call node_modules\\.bin\\tsx.cmd ${remoteArgs.join(" ")} ^> ..\\${task}.log 2^>^&1 ^& del "%~f0" > ${runner}`)
-    // Made and run in one command, so a driver ended between them can't leave a task that never runs (and whose runner,
-    // never run, never deletes itself for the sweep).
-    if (ending) throw new Error("the run is ending")
-    tasks.push(task)
-    await ssh(`schtasks /Create /F /TN ${task} /SC ONCE /ST 00:00 /TR "conhost.exe --headless ${runner}"`, "&&", `schtasks /Run /TN ${task}`)
-    tunnel("-L", `${devicePort}:127.0.0.1:${devicePort}`, "-R", `${port}:127.0.0.1:${port}`)
-    for (const deadline = Date.now() + 180_000; ; await sleep(1_000)) {
-      try {
-        return await peer(name, await connected(devicePort, runId))
-      } catch (error) {
-        if (Date.now() > deadline) throw new Error(`the ${name} device never answered: ${String(error)}; its log is ${dir}\\..\\${task}.log`)
+    const log = `${dir}\\..\\${task}.log`
+    const home = `${remoteHome}\\${task}`
+    /** Reaching the device, from the moment its task is being made: what the cleanup stops. */
+    let reaching: Promise<Peer> | undefined
+    cleanups.push(async () => {
+      if (reaching) {
+        await stop(name, reaching)
+        // Its runner goes once its device has stopped its host and removed its folder; ending the task before that cuts
+        // it short.
+        let ended = false
+        for (const deadline = Date.now() + 30_000; Date.now() < deadline && !ended; await sleep(2_000))
+          ended = await ssh(`if exist ${runner} (exit 1)`).then(() => true, () => false)
+        if (!ended) leftBehind(`${task}'s device was still running; ending its task`)
+        // A failed run's device log comes here, beside the report (or in the temp folder), before it goes from there.
+        if (runFailed || values.keep) {
+          const here = values.out ? `${values.out}.${task}.log` : join(tmpdir(), `${task}.log`)
+          await ssh("type", log).then((text) => {
+            writeFileSync(here, text)
+            progress(`${task}'s log: ${here}`)
+          }, (error: Error) => leftBehind(`${task}'s log couldn't be copied, so it stays at ${log}: ${error.message}`))
+        }
       }
-    }
+      // Each removed, and then looked for: what's still there is named, however the command that removed it ended.
+      const remove = `$task = ${quoted(task)}; $left = @()
+        if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }
+        if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { $left += "its task $task" }
+        foreach ($path in ${[runner, log, ...(values.keep ? [] : [home])].map(quoted).join(", ")}) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $path) { $left += $path } }
+        $left -join [Environment]::NewLine`
+      const left = (await powershell(remove)).trim()
+      for (const what of left ? left.split(/\r?\n/) : []) leftBehind(`${what} stays on the remote computer`)
+    })
+    // The device's loopback port: free here, which the tunnel forwards to the port it listens on there. Another run's
+    // device that drew the same port there turns this driver away (the run's identity goes first), so one run can't stop
+    // another's device; this one finds its port taken and says so in its log.
+    const localPort = await freePort()
+    const devicePort = 47_000 + Math.floor(Math.random() * 900)
+    // Up before the task, so the run is alive to a sweep for as long as its task is.
+    const tunnelEnded = tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${port}:127.0.0.1:${port}`)
+    const remoteArgs = ["--tsconfig", "tsconfig.scripts.json", ...script, "--listen", String(devicePort), "--run", runId, "--root", home, ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
+    // `call`, so the runner goes on once the device ends however it ended: it removes the device's folder (a device
+    // killed with its process tree can't) and then deletes itself, which is what says its task has ended. (The task
+    // can't delete itself: it runs without the right to.)
+    await ssh(`echo cd /d ${dir} ^&^& call node_modules\\.bin\\tsx.cmd ${remoteArgs.join(" ")} ^> ..\\${task}.log 2^>^&1 ${values.keep ? "" : `^& rmdir /s /q ${home} 2^>nul `}^& del "%~f0" > ${runner}`)
+    if (ending) throw new Error("the run is ending")
+    let tunnelCode: number | null | undefined
+    void tunnelEnded.then((code) => void (tunnelCode = code))
+    // Made and run in one command, so a driver ended between them can't leave a task that never runs (and whose runner,
+    // never run, never deletes itself for the sweep). Then reached even once the run is ending, so a device still
+    // starting then is stopped through its own stop.
+    reaching = ssh(`schtasks /Create /F /TN ${task} /SC ONCE /ST 00:00 /TR "conhost.exe --headless ${runner}"`, "&&", `schtasks /Run /TN ${task}`).then(async () => {
+      for (const deadline = Date.now() + 180_000; ; await sleep(1_000)) {
+        if (tunnelCode !== undefined) throw new Error(`the ${name} device's tunnel ended (${tunnelCode}); its log is ${log}`)
+        try {
+          return await peer(name, await connected(localPort, runId))
+        } catch (error) {
+          if (Date.now() > deadline) throw new Error(`the ${name} device never answered: ${String(error)}; its log is ${log}`)
+        }
+      }
+    })
+    const it = await reaching
+    if (ending) throw new Error("the run is ending")
+    return it
   }
-  /**
-   * Stops a device: it answers once its host is stopped and its folders are gone, and then ends. Its channel closing is
-   * what says it ended, not a guess at how long that takes; one that doesn't answer or end in time is ended with its task.
-   */
-  const stopping = (it: Peer) => cleanups.push(async () => {
-    const stopped = await Promise.race([it.ask("stop").catch(() => null), sleep(60_000)])
-    for (const what of StoppedSchema.safeParse(stopped).data?.left ?? []) leftBehind(`the ${it.name} device: ${what}`)
-    if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) leftBehind(`the ${it.name} device didn't end when stopped`)
-  })
   const owner = await start("owner", ownerRemote, ownerPort)
-  stopping(owner)
   const watcher = await start("watcher", !ownerRemote && Boolean(values.remote), watcherPort)
-  stopping(watcher)
   await Promise.all([align(owner), align(watcher)])
   progress(`owner ${owner.platform} offset ${owner.offset.toFixed(1)} ±${owner.bound.toFixed(1)} ms; watcher ${watcher.platform} offset ${watcher.offset.toFixed(1)} ±${watcher.bound.toFixed(1)} ms`)
 
