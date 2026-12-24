@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { machinePreferences, machinePreferencesPath } from "@mako/host/harnesses/machine-preferences"
+import { followMachineLink, machinePreferences, machinePreferencesPath } from "@mako/host/harnesses/machine-preferences"
 import { applyPreferenceWrites, laterEdit, PreferencesAnswerSchema, PreferencesSchema, PreferenceWritesSchema, splitPreferenceWrites, type Preferences, type PreferencesAnswer } from "@mako/protocol/preferences"
 import { z } from "zod"
 import { HostMethods } from "@mako/host/transport/methods"
@@ -581,6 +581,64 @@ test("a cloud machine reads its person's preferences through its gateway link, w
     gone = true
     await preferences.sync()
     assert.equal(preferences.value("fins.forFins"), "Run the tests you touch.", "a cloud from before, with no such route, leaves what was read")
+  } finally {
+    server.close()
+  }
+})
+
+test("a move's preferences check on a cloud machine goes on as the machine's credential renews; a link to another machine or none is another enrollment", async () => {
+  const machine = "m-00000000000000c4"
+  const answer: PreferencesAnswer = { preferences: { "fins.forFins": { value: "Run the tests you touch.", at: 5, op: "o-1" } }, revision: 2 }
+  const heard: string[] = []
+  let held: PromiseWithResolvers<void> | undefined
+  const asked = Promise.withResolvers<void>()
+  const server = createServer(async (request, response) => {
+    heard.push(request.headers.authorization ?? "")
+    const holding = held
+    held = undefined
+    if (holding) {
+      asked.resolve()
+      await holding.promise
+    }
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  try {
+    // SAFETY: a server listening on a TCP port answers its address as an AddressInfo.
+    const { port } = server.address() as AddressInfo
+    const gatewayUrl = `http://127.0.0.1:${port}`
+    let link: { gatewayUrl: string; machine: string; credential: string } | null = { gatewayUrl, machine, credential: "mmc_first" }
+    const logged: Array<{ message: string; reason?: unknown }> = []
+    const preferences = new PreferenceStore({ file: join(scratch(), "preferences.json"), announce: () => {}, log: (message, fields) => logged.push({ message, reason: fields?.reason }) })
+    const linked = followMachineLink(preferences, () => link)
+    linked()
+    await preferences.sync()
+    assert.equal(preferences.value("fins.forFins"), "Run the tests you touch.")
+    // A continue reaches a standby as its credential renews: the check's read is in flight on the old credential.
+    held = Promise.withResolvers<void>()
+    const release = held
+    const move = preferences.syncForMove()
+    await asked.promise
+    link = { gatewayUrl, machine, credential: "mmc_renewed" }
+    linked()
+    release.resolve()
+    await move
+    assert.equal(preferences.value("fins.forFins"), "Run the tests you touch.", "what the account said is still held")
+    await preferences.sync()
+    assert.equal(heard.at(-1), "Bearer mmc_renewed", "what's asked next goes on the renewed credential")
+    assert.ok(!logged.some(({ message }) => message.includes("for a move")), "no failed move check was logged")
+    // Another machine is another enrollment: a check for the one before it ends, and says why in the log.
+    held = Promise.withResolvers<void>()
+    const other = held
+    const stale = preferences.syncForMove()
+    link = { gatewayUrl, machine: "m-00000000000000c5", credential: "mmc_other" }
+    linked()
+    other.resolve()
+    await assert.rejects(stale, /account changed/)
+    assert.deepEqual(logged.filter(({ message }) => message.includes("for a move")).map(({ reason }) => reason), ["account-changed"])
+    link = null
+    linked()
+    await assert.rejects(preferences.syncForMove(), /didn’t answer/)
   } finally {
     server.close()
   }
