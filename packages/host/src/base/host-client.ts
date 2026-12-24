@@ -20,16 +20,13 @@ export const MACHINE_CLIENT = "gateway:runtime:"
 /** The person's own devices, as `gatewayClientId` names them: a desktop's Mako, or a browser or phone signed in. */
 const PERSON_CLIENT = /^gateway:(?:desktop|web):./
 
-/**
- * A shared page's viewer, as the gateway names its reads: `share-` and the share, where a device has its UUID. It is
- * whoever has the link, never the person, though its reads come in as a browser's.
- */
+/** A shared page's viewer (`share-…` where a device has its UUID): whoever has the link, never the person. */
 const SHARE_READER = /^gateway:web:share-/
 
 /**
  * Whether this call is one of the person's own devices, as the gateway stamped it, and so may send this host the
- * bytes of a file it attaches, or read what its Thread made. Never a machine, a shared page's viewer, an API key's
- * script or a caller on this computer.
+ * bytes of a file it attaches, or read what its Thread made. Never a machine, a shared page's viewer, an API key's script
+ * or a caller on this computer.
  */
 export function personalDevice(client = hostClient()): boolean {
   return PERSON_CLIENT.test(client) && !SHARE_READER.test(client)
