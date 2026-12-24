@@ -3,6 +3,7 @@ import { z } from "zod"
 import type { RuntimeValue } from "@mako/host/contracts/runtime"
 import { appDataFolder } from "@mako/host/transport/service"
 import { harnessStoreRoots } from "@mako/sessions"
+import { assertRealModels } from "./real-models.mjs"
 
 /** Whether `dataRoot` is in `appData`: the person's own Mako or one of its profiles. */
 function inApplicationData(dataRoot: string, appData: string): boolean {
@@ -18,6 +19,8 @@ function inApplicationData(dataRoot: string, appData: string): boolean {
  * `prove-cloud-moves --spawn-host` starts a host on.
  */
 export function proofDataRoot(dataRoot: string | undefined, what: string): string {
+  // The host it drives runs real harnesses on the sign-ins its home holds: a scratch home's are the person's.
+  assertRealModels(what, "prompts through a running host's harnesses, signed in as the person")
   if (!dataRoot) throw new Error(`${what} runs only on a host of its own: name its data root with --data-root, never this Mac's own Mako`)
   if (inApplicationData(dataRoot, appDataFolder()))
     throw new Error(`${what}: refused, ${dataRoot} is a profile of this Mac's own Mako, whose Threads and sessions are the person's; use a host of its own (a PackagedApp's profile)`)
