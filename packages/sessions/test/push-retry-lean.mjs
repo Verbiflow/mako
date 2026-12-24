@@ -122,15 +122,25 @@ test("a push the remote didn't answer is never carried whole again: the next ask
 test("a push leaves out the layout and marks the remote took, and a late reader still gets them whole", async () => {
   const { root, store, turn, close } = await world("push-lean-head")
   try {
+    // Marks as a capture writes them: some, as the listing, with a new value at each turn.
+    let marks = { listing: "turn 0" }
+    const exportSteps = store.exportSteps.bind(store)
+    store.exportSteps = function* (...args) {
+      const page = yield* exportSteps(...args)
+      if (page) page.bundle.marks = { ...page.bundle.marks, ...marks }
+      return page
+    }
     const remote = new CountingRemote("account/devices/d1/originals")
     const sync = new RecordSync(store, remote, { soleWriter: true })
     await sync.push("codex", "s1")
     const [first] = remote.bundles
     assert.ok(Object.keys(first.layout.roots).length, "the first push carries the layout")
+    assert.equal(remote.marks.listing, "turn 0")
     const layout = structuredClone(remote.layout)
-    const marks = structuredClone(remote.marks)
+    const taken = structuredClone(remote.marks)
 
-    for (let n = 0; n < 3; n++) {
+    for (let n = 1; n <= 3; n++) {
+      marks = { listing: `turn ${n}` }
       await turn()
       await sync.push("codex", "s1")
     }
@@ -143,7 +153,14 @@ test("a push leaves out the layout and marks the remote took, and a late reader 
       assert.ok(JSON.stringify(bundle).length < JSON.stringify(first).length)
     }
     assert.deepEqual(remote.layout, layout, "the remote keeps the layout it took")
-    assert.deepEqual(remote.marks, marks)
+    assert.deepEqual(remote.marks, taken, "and the marks, as it would have with their new values sent")
+
+    // A mark the remote doesn't hold yet: the head goes whole, and the remote takes the new mark.
+    marks = { listing: "turn 4", linked: "1" }
+    await turn()
+    await sync.push("codex", "s1")
+    assert.equal(remote.bundles.at(-1).marks.linked, "1", "a new mark goes")
+    assert.deepEqual(remote.marks, { ...taken, linked: "1" })
 
     // A process that starts again knows nothing of what the remote took: its first push carries the head whole.
     const restarted = new RecordSync(store, remote, { soleWriter: true })
@@ -159,7 +176,7 @@ test("a push leaves out the layout and marks the remote took, and a late reader 
     await turn()
     await sync.push("codex", "s1")
     assert.deepEqual(remote.layout, first.layout, "a remote that lost the session gets its layout again")
-    assert.deepEqual(remote.marks, marks)
+    assert.deepEqual(Object.keys(remote.marks).sort(), Object.keys({ ...taken, linked: "1" }).sort(), "and its marks")
 
     // A reader that comes later reads the remote alone and gets every byte, with the session's layout and marks.
     const reader = new RecordStore(join(root, "reader"), new NativeStores(false))

@@ -195,7 +195,7 @@ export class PushMemory {
   readonly unanswered = new Set<string>()
   /**
    * The layout and marks the remote took of each Session, as a digest (`headDigest`), by Session: a push of one whose
-   * head is unchanged leaves them out (`RecordSync.#lean`). Every receiver keeps the layout a session first came with
+   * layout and mark names are unchanged leaves them out (`RecordSync.#lean`). Every receiver keeps the layout a session first came with
    * and the marks it holds, so sent again they bought nothing: 1.8 KB of each 10 KB push of a busy Session's turn.
    */
   readonly headsTaken = new Map<string, string>()
@@ -389,8 +389,8 @@ export class RecordSync {
   }
 
   /**
-   * The part as it goes: without the layout and marks the remote took of its session already, unchanged since, which
-   * it would keep as they are. Whole where the head changed, where this process hasn't pushed the session, and where a
+   * The part as it goes: without the layout and marks the remote took of its session already, which it would keep as
+   * they are: the same layout, and no mark it lacks (`headDigest`). Whole where the head changed, where this process hasn't pushed the session, and where a
    * unit begins: a remote that lost the session takes a part of new units without a gap, and would keep its head.
    */
   #lean(part: RecordBundle): { bundle: RecordBundle; session: string; head: string } {
@@ -747,9 +747,13 @@ function packed(hash: string, stored: StoredChunk): PackedChunk {
   return { hash, codec: stored.codec, size: stored.size, body: new Uint8Array(stored.body.buffer, stored.body.byteOffset, stored.body.byteLength) }
 }
 
-/** A digest of what a bundle carries besides its units: its session's layout and marks. */
+/**
+ * A digest of what of a bundle's head a remote could take: its session's layout, and which marks it names. A mark's
+ * value isn't in it: every receiver keeps the value of a mark it holds (the account's archive, `RecordStore`'s import),
+ * and a capture writes some at each turn (the listing, a database's fingerprint), so sent again it changed nothing there.
+ */
 function headDigest(bundle: RecordBundle): string {
-  return createHash("sha256").update(JSON.stringify([bundle.layout, bundle.marks])).digest("base64url")
+  return createHash("sha256").update(JSON.stringify([bundle.layout, Object.keys(bundle.marks).sort()])).digest("base64url")
 }
 
 function withoutHeld(hashes: readonly string[], held: ReadonlySet<string>): readonly string[] {
