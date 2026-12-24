@@ -23,7 +23,7 @@ import type { Foreground } from "../base/foreground.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { ToolSteps } from "../contracts/tool-steps.js"
 import { encodeRuntimeEvent, readEventLine, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { DIRECT_KEPT, GATEWAY_KEPT, KeptUpdates, gatewayEventLine, historyChangedNotice, liveLines, servedFor, writtenFor, type DirectSink, type KeptBound, type KeptUpdate } from "../transport/index.js"
+import { DIRECT_KEPT, GATEWAY_KEPT, KeptUpdates, gatewayEventLine, keptAsSent, historyChangedNotice, liveLines, servedFor, writtenFor, type DirectSink, type KeptBound, type KeptUpdate, type NumberFloor } from "../transport/index.js"
 import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
@@ -1068,8 +1068,8 @@ export class SessionPublisher {
   /** When what a list shows of each conversation last changed, said with its row (`changedAt`). */
   readonly #changedAt = new Map<string, number>()
   /**
-   * This runtime's number for each update of a conversation (`live`'s `n`), one count per conversation from the clock at
-   * its start, so a host started again numbers above what it sent before; and the last few of each conversation watched
+   * This runtime's number for each update of a conversation (`live`'s `n`), one count per conversation, above any number
+   * it gave before, here or before it last started (`options.numbers`); and the last few of each conversation watched
    * through the gateway or directly, to send again on a new link from where the gateway says it got to, and to resume a
    * direct watcher from where it was, whichever route it heard the last on.
    */
@@ -1121,6 +1121,11 @@ export class SessionPublisher {
     shownInputs?: (conversation: string) => readonly unknown[] | undefined
     now?: () => number
     /**
+     * Where this host's numbers of its conversations' updates start, kept on its data root so a host started again never
+     * numbers below what it gave (`numberFloor`). Without it, from the clock now, as a test's publisher does.
+     */
+    numbers?: NumberFloor
+    /**
      * Reports on the link the host serves now (`report` with that link), on a change or reconcile deadline.
      * Without it, the caller must drive reports itself.
      */
@@ -1160,7 +1165,7 @@ export class SessionPublisher {
     this.#foreground = options.foreground
     const schedule = options.schedule ?? ((run, afterMs) => setTimeout(run, afterMs).unref?.())
     this.#schedule = (run, afterMs) => schedule(() => { if (!this.#closed) run() }, afterMs)
-    this.#kept = new KeptUpdates(this.#now())
+    this.#kept = new KeptUpdates(options.numbers ?? { base: this.#now(), reserve: () => {} })
   }
 
   /** The Sessions the account lists of this host as last worked out, every link's version alike; undefined until then. */
@@ -1598,9 +1603,12 @@ export class SessionPublisher {
     this.#direct = sink
     sink?.from({
       head: (conversation) => this.#kept.head(conversation),
+      open: (conversation) => this.#kept.open(conversation),
       since: (conversation, after, reads) => this.#kept.since(conversation, after, reads),
       unwatched: (conversation) => this.#keepFor(conversation),
     })
+    // Direct routes stopped (or another listener took over): what was numbered and kept only for their watchers goes.
+    for (const conversation of [...this.#kept.conversations()]) this.#keepFor(conversation)
   }
 
   /**
@@ -1628,6 +1636,16 @@ export class SessionPublisher {
   }
 
   /**
+   * Whether `conversation`'s update goes nowhere, as nobody watches it: then it's numbered all the same, so a follower
+   * that comes back from its last number is told it missed something, rather than that it missed nothing.
+   */
+  #passed(conversation: string): boolean {
+    if (this.#watchedAnywhere(conversation)) return false
+    this.#kept.pass(conversation)
+    return true
+  }
+
+  /**
    * The gateway says which of this host's conversations another device watches, on `link`: the whole set, from link
    * version 9 the number of the last update it relayed of each (`after`), so a new link sends what came after, and from
    * 13 the live form every watcher of each reads (`forms`), the one its updates go in from now (`live-form.ts`).
@@ -1643,7 +1661,7 @@ export class SessionPublisher {
       if (form !== was) hostLog("sync", "a watched conversation's watchers read another live form; its updates go in it from now", { conversation, form, was })
     }
     this.#watching = { link, conversations: new Set(conversations), forms }
-    for (const conversation of this.#kept.conversations()) this.#keepFor(conversation)
+    for (const conversation of [...this.#kept.conversations()]) this.#keepFor(conversation)
     if (after) this.#after = { link, after }
     this.#resend()
     for (const conversation of this.#appsFollowing?.() ?? []) this.appReady(conversation)
@@ -1682,9 +1700,12 @@ export class SessionPublisher {
       // Kept still, past what the gateway relayed: a direct watcher further back is resumed from it.
       const { missed } = kept
       if (!missed.length) continue
-      if (kept.gone) {
-        // More went by than was kept: its watchers read the conversation again rather than miss part of it.
-        const head = readEventLine(missed.at(-1)!.text)
+      const reads = linkLiveForm(this.#formOf(conversation), current.served.version)
+      if (kept.gone || missed.some((update) => !servedFor(update, reads))) {
+        // More went by than was kept, or some was kept only in a form its watchers don't read (as only direct watchers
+        // read it): its watchers read the conversation again rather than miss part of it.
+        const newest = missed.at(-1)!
+        const head = readEventLine(newest.text ?? newest.compact ?? newest.formed!.line)
         const notice = head?.type === "live-batch" ? historyChangedNotice({ type: head.type, conversation: head.conversation, payload: head.payload }) : null
         const line = notice && gatewayEventLine("event", notice)
         if (line && line.fit !== "too-large") current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
@@ -1696,6 +1717,11 @@ export class SessionPublisher {
       this.#resent += missed.length
       hostLog("sync", "a watched conversation's updates the gateway didn't relay went again on a new link", { conversation, updates: missed.length })
     }
+  }
+
+  /** How much of its conversations' updates this host keeps, and of how many conversations it holds a numbering. */
+  kept(): { conversations: number; updates: number; bytes: number } {
+    return this.#kept.readings()
   }
 
   /** What this host sends of its own watched conversations, for Diagnostics' Sync. */
@@ -1720,6 +1746,7 @@ export class SessionPublisher {
    */
   #send(current: SessionLink, conversation: string, update: KeptUpdate): void {
     const served = servedFor(update, linkLiveForm(this.#formOf(conversation), current.served.version))
+    if (!served) return
     current.served.live(conversation, Payload.encoded(served.line), { n: served.n, ...(served.correlationId && { correlationId: served.correlationId }), ...(served.form !== undefined && { form: served.form }) })
   }
 
@@ -1734,29 +1761,32 @@ export class SessionPublisher {
     if (event.type === "live-batch") this.#touch(event.conversation)
     const conversation = event.conversation
     if (!conversation) return
-    // Numbered watched or not, so a follower back later tells from its last number that something went by; kept and sent
-    // only while watched through the gateway or directly, and sent now on the gateway's link if that's the one up.
-    if (!this.#watchedAnywhere(conversation)) {
-      this.#kept.number(conversation)
-      this.#kept.drop(conversation)
-      return
-    }
+    // Numbered whether it's sent or not (`#passed`), so a follower back later tells from its last number that something
+    // went by; kept and sent only while watched through the gateway or directly, and sent now on the gateway's link if
+    // that's the one up.
+    if (this.#passed(conversation)) return
     // A direct watch or a subscription from before an account change is not a history grant.
-    if (event.type === "live-batch" && this.#publication && !this.#publication().conversations.has(conversation)) return
+    if (event.type === "live-batch" && this.#publication && !this.#publication().conversations.has(conversation)) return this.#kept.pass(conversation)
     const line = gatewayEventLine(channel, event)
-    if (line.fit === "too-large") return hostWarn("sessions", "a watched conversation's event too large for the gateway wasn't sent", { conversation, type: line.type, bytes: line.bytes })
+    if (line.fit === "too-large") {
+      this.#kept.pass(conversation)
+      return hostWarn("sessions", "a watched conversation's event too large for the gateway wasn't sent", { conversation, type: line.type, bytes: line.bytes })
+    }
     const n = this.#kept.number(conversation)
     const correlationId = event.trace
-    // Direct watchers, like the gateway's, get it in every form it has: the newest they all read goes (`writtenFor`). The
-    // gateway's alone get it in the forms up to the one it says they read. It's kept in the newest form either reads,
-    // beside its compact line, which a later link or watcher that reads less takes instead of the whole line.
+    // Direct watchers get it in the newest form they all read (`writtenFor`); the gateway's in the newest form it says
+    // they read, up to which its lines are written. While the gateway watches, it's kept whole, compact, and in the
+    // gateway's form, for a later link or watcher that reads less; while only direct watchers do, as they were sent it
+    // alone, as their tail kept it before, so as many updates are kept in as many bytes.
     const direct = this.#direct?.watches(conversation) === true
-    const reads = direct ? LIVE_FORM : this.#formOf(conversation)
-    const lines = liveLines(event, reads)
-    if (direct) this.#direct!.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...lines })
-    const { line: formedLine, form } = writtenFor(line.text, lines, reads)
-    const update: KeptUpdate = { n, text: line.text, ...(lines.compact !== undefined && { compact: lines.compact }),
-      ...(form !== undefined && form > COMPACT_LIVE_FORM && { formed: { line: formedLine, form } }), ...(correlationId && { correlationId }) }
+    const gatewayForm = this.#formOf(conversation)
+    const lines = liveLines(event, direct ? LIVE_FORM : gatewayForm)
+    const sent = direct ? this.#direct!.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...lines }) : undefined
+    const update: KeptUpdate = this.#watching?.conversations.has(conversation) !== true && sent ? { n, ...keptAsSent(sent), ...(correlationId && { correlationId }) } : (() => {
+      const { line: formedLine, form } = writtenFor(line.text, lines, gatewayForm)
+      return { n, text: line.text, ...(lines.compact !== undefined && { compact: lines.compact }),
+        ...(form !== undefined && form > COMPACT_LIVE_FORM && { formed: { line: formedLine, form } }), ...(correlationId && { correlationId }) }
+    })()
     this.#kept.keep(conversation, update, this.#keptBound(conversation))
     const current = this.#watched(conversation)
     if (!current) return
@@ -1795,14 +1825,15 @@ export class SessionPublisher {
     // has it open follows the move as it goes, each upload's bytes included. The way back's too, to a device that
     // follows this host for the conversation coming back.
     if (event.type === "thread-move-step" || event.type === "thread-return-step") {
-      if (this.#watchedAnywhere(event.conversationId)) this.event("event", { type: event.type, conversation: event.conversationId, payload: JSON.stringify(event) })
+      if (!this.#passed(event.conversationId)) this.event("event", { type: event.type, conversation: event.conversationId, payload: JSON.stringify(event) })
       return
     }
     if (event.type === "tool-steps") return this.#relaySteps(event.conversationId, event.steps)
     if (event.type !== "live-batch") return
     this.#touch(event.batch.id)
     this.#sawBatch(event.batch.id, event.batch.trace)
-    if (!this.#watchedAnywhere(event.batch.id)) return
+    // Nobody watches it: numbered, and encoded for nobody.
+    if (this.#passed(event.batch.id)) return
     const published = event.batch.control?.questions || event.batch.nativeAgents ? this.#publication?.() : undefined
     const batch = published ? publishedWork(event.batch, published) : event.batch
     const compact = published && event.compact ? publishedWork(event.compact, published) : event.compact

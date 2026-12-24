@@ -10,7 +10,7 @@ export { CarriedOperations, gatewayCompactLine, gatewayEventLine, historyChanged
 export { PortRelay } from "./port-relay.js"
 export { TunnelMux, loopbackOpener, type TunnelOpener, type TunnelReadings } from "./port-tunnel.js"
 export { DirectServer, DirectWatchers, type DirectSink, type DirectSource, type DirectReadings } from "./direct-server.js"
-export { KeptUpdates, servedFor, DIRECT_KEPT, GATEWAY_KEPT, type KeptBound, type KeptUpdate, type ServedUpdate } from "./kept-updates.js"
+export { KeptUpdates, keptAsSent, servedFor, DIRECT_KEPT, GATEWAY_KEPT, type KeptBound, type KeptUpdate, type NumberFloor, type ServedUpdate } from "./kept-updates.js"
 export { DirectRoutesHost, ConnectionKeys, localNetworkAddresses, NOT_LOCAL_NETWORK, privateIPv4, serveHolder, tailnetName, tailscaleCli, DIRECT_TAILNET_PORT, type DirectRoutesHostOptions, type TailscaleRun } from "./direct-network.js"
 export { makeDirectCertificate, certificateFingerprint } from "./direct-cert.js"
 export { SshRelay } from "./ssh-relay.js"

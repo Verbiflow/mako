@@ -4,6 +4,7 @@ import type { RawData, WebSocket, WebSocketServer } from "ws"
 import {
   CLOSE_CODES,
   COMPACT_LIVE_FORM,
+  LIVE_FORM,
   PING,
   PONG,
   PROTOCOL_VERSION,
@@ -38,7 +39,7 @@ import { LINGER_MS, streamNoticeText } from "@mako/protocol/live-tail"
 import type { DirectTail } from "../contracts/direct-routes.js"
 import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
 import { OperationLog } from "./operation-log.js"
-import { fitsBytes, writtenFor, type LiveLines } from "./gateway.js"
+import { fitsBytes, writtenFor, type LiveLines, type WrittenLine } from "./gateway.js"
 import type { KeptUpdates } from "./kept-updates.js"
 import { TunnelMux, type TunnelOpener, type TunnelReadings } from "./port-tunnel.js"
 
@@ -471,25 +472,27 @@ export interface DirectSink {
   /**
    * `compact`: the update in the compact live form, where it has one; `rostered`, in the rosters' form, where its roster
    * goes as what changed; `patched`, in the page patches' form, where its history page does. Each goes so to watchers
-   * that all read it.
+   * that all read it. The line written, in the newest form they all read (or the last to leave, while it lingers), or
+   * none where it isn't watched here.
    */
-  live(conversation: string, text: string, options: LiveForms): void
+  live(conversation: string, text: string, options: LiveForms): WrittenLine | undefined
   ephemeral(conversation: string, text: string): void
 }
 
-type Watched<W> = { watchers: Set<W>; linger: ReturnType<typeof setTimeout> | undefined }
+/** A conversation's watchers here, and the newest form they all read, kept from the last to leave while it lingers. */
+type Watched<W> = { watchers: Set<W>; linger: ReturnType<typeof setTimeout> | undefined; reads: LiveForm }
 
 /**
  * What a device's direct watchers resume from: its owner's numbering of each conversation's updates and the last few of
  * each, kept for both routes alike (`KeptUpdates`, which the host's Session publisher holds).
  */
-export type DirectSource = Pick<KeptUpdates, "head" | "since"> & {
+export type DirectSource = Pick<KeptUpdates, "head" | "open" | "since"> & {
   /** No direct watcher has `conversation` any more, its linger over: what's kept of it for them may go. */
   unwatched(conversation: string): void
 }
 
 /** A source that has nothing: the numbering starts at 0 and no watcher is resumed, until the publisher gives its own. */
-const NO_SOURCE: DirectSource = { head: () => 0, since: (_conversation, after) => (after === 0 ? [] : undefined), unwatched: () => {} }
+const NO_SOURCE: DirectSource = { head: () => 0, open: () => 0, since: (_conversation, after) => (after === 0 ? [] : undefined), unwatched: () => {} }
 
 /**
  * The most a direct tail answer carries, in UTF-8 bytes as encoded: a quarter below the 1 MiB a gateway message may
@@ -548,7 +551,7 @@ export class DirectWatchers<W> implements DirectSink {
   watch(conversation: string, watcher: W, after: number): GatewayClientFrame[] {
     let watched = this.#watched.get(conversation)
     if (!watched) {
-      watched = { watchers: new Set(), linger: undefined }
+      watched = { watchers: new Set(), linger: undefined, reads: LIVE_FORM }
       this.#watched.set(conversation, watched)
       this.#log.info("a conversation is watched directly", { route: "direct", stage: "watch", outcome: "opened" })
     }
@@ -556,10 +559,11 @@ export class DirectWatchers<W> implements DirectSink {
     clearTimeout(watched.linger)
     watched.linger = undefined
     watched.watchers.add(watcher)
+    watched.reads = this.#reads(watched)
     const stream = sessionStream(this.#runtimeId, conversation)
     const at = new Date(this.#now()).toISOString()
     const reader = this.#readerOf(watcher)
-    const headN = this.#source.head(conversation)
+    const headN = this.#source.open(conversation)
     const head = DIRECT_SEQ_BASE + headN
     const updates = after === 0 ? [] : after > DIRECT_SEQ_BASE ? this.#source.since(conversation, after - DIRECT_SEQ_BASE, reader.form) : undefined
     const notice = streamNoticeText({ streamNotice: updates ? "head" : "reread", head, ...(reader.numbered && headN > 0 && { n: headN }) })
@@ -588,6 +592,7 @@ export class DirectWatchers<W> implements DirectSink {
     const watched = this.#watched.get(conversation)
     if (!watched?.watchers.has(watcher)) return
     watched.watchers.delete(watcher)
+    if (watched.watchers.size) watched.reads = this.#reads(watched)
     const head = DIRECT_SEQ_BASE + this.#source.head(conversation)
     this.#log.info("a watcher left a conversation watched directly", { route: "direct", stage: "watch", outcome: "left", head, watchers: watched.watchers.size })
     if (watched.watchers.size) return
@@ -600,18 +605,24 @@ export class DirectWatchers<W> implements DirectSink {
     watched.linger.unref()
   }
 
-  live(conversation: string, text: string, options: LiveForms): void {
+  live(conversation: string, text: string, options: LiveForms): WrittenLine | undefined {
     const watched = this.#watched.get(conversation)
-    if (!watched?.watchers.size) return
+    if (!watched) return undefined
     // In the newest form every watcher reads, as the gateway asks its runtime.
-    const readers = [...watched.watchers].map((watcher) => [watcher, this.#readerOf(watcher)] as const)
-    const { line } = writtenFor(text, options, readersForm(readers.map(([, reader]) => reader.form)).form)
+    const written = writtenFor(text, options, watched.reads)
+    if (!watched.watchers.size) return written
     this.#updates += 1
     const stream = sessionStream(this.#runtimeId, conversation)
     const at = new Date(this.#now()).toISOString()
-    for (const [watcher, reader] of readers)
+    for (const watcher of watched.watchers)
       this.#deliver(watcher, { type: "event", event: { v: PROTOCOL_VERSION, stream, seq: DIRECT_SEQ_BASE + options.n, at, ...(options.correlationId && { correlationId: options.correlationId }),
-        ...(reader.numbered && { n: options.n }), event: Payload.encoded(line) } })
+        ...(this.#readerOf(watcher).numbered && { n: options.n }), event: Payload.encoded(written.line) } })
+    return written
+  }
+
+  /** The newest form every one of `watched`'s watchers reads. */
+  #reads(watched: Watched<W>): LiveForm {
+    return readersForm([...watched.watchers].map((watcher) => this.#readerOf(watcher).form)).form
   }
 
   ephemeral(conversation: string, text: string): void {
