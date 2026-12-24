@@ -1559,6 +1559,23 @@ about two minutes and needs a real Codex CLI; CI runs it against its
 budgets with Codex at the tested build (`sync-bench` in `checks.yml`). The
 first baseline is `docs/public-audits/2026-10-28/sync-latency/`.
 
+`npm run scorecard:sync` asks the other question: does a Thread look the
+same on another device, item kind by item kind (`scripts/scorecard-sync.ts`).
+It runs on two real computers, this one and one reached over SSH (a Windows
+one included), or both here. Each runs a screenless host of its checkout and
+plays a desk through the desk's own state, the owner's harness a sealed Codex
+against the stand-in model. For streamed text, thinking, a command, a long
+output, an edit, a plan, an image, a question, an approval answered from the
+watcher, and a message sent from it, the scorecard says whether the watcher
+shows it, whether what it draws is what the owner draws (an image by its
+bytes, a long output once its row opens), how long after the owner it shows
+(p50 and p90), and whether it survives a cut link, a sleeping watcher and a
+sleeping owner. It also counts what the watcher was sent, how much of that
+was a whole history page, and its desk's rereads. `--direct` measures over a
+direct route, with `--cloud-delay` putting the cloud as far off as a real
+one. It stops before measuring unless the owner's first turn reached the
+stand-in model, so a harness that found a real sign-in never answers it.
+
 The account's rows here (`CloudConversations`) take nothing from a catalog that
 isn't read: until `catalog.ready()`, and while a lost reader is replaced,
 `keepsNative` says nothing (undefined), and a row it would decide is left as it
