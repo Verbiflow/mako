@@ -18,7 +18,7 @@ const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
 const { stagePrompt } = await import("../src/state/acp-pending")
-const { applyLiveSnapshot, applyLiveBatch, hydrateLive, retryLiveRead, listLive, unlistLive, hydrateLiveSummaries } = await import("../src/state/live-recovery")
+const { applyLiveSnapshot, applyLiveBatch, hydrateLive, readLive, retryLiveRead, listLive, unlistLive, hydrateLiveSummaries } = await import("../src/state/live-recovery")
 installMockBridge()
 const notices = mock.method(toast, "error", () => "fixture")
 const dismissed = mock.method(toast, "dismiss", () => "fixture")
@@ -626,6 +626,34 @@ try {
     await hydrating
     for (let i = 0; i < 5; i++) await tick()
     assert.equal(acpStore.get().conversations[id]?.revision, 12)
+    reads.mock.restore()
+  }
+  // With a permanent failure on record, a batch that waits on a read starts none. A read's answer the stream moved
+  // past, which its own take declines (a transfer's recovery read that doesn't hold the transfer), still moves the
+  // window with the batches that waited on it, as the door did with an answer behind them: nothing else reads again.
+  {
+    const watched = { ...auditSnapshot(1, providers[0]!), epoch: "start-1", revision: 10 }
+    const id = auditId(704)
+    watched.session.id = id
+    applyLiveSnapshot(watched)
+    const failing = mock.method(getMako(), "liveSnapshot", async () => { throw new Error("The conversation's record is unreadable") })
+    await hydrateLive(id).catch(() => undefined)
+    failing.mock.restore()
+    const reads = mock.method(getMako(), "liveSnapshot", async () => Promise.withResolvers<LiveSnapshot | null>().promise)
+    const answer = Promise.withResolvers<LiveSnapshot | null>()
+    let offered = 0
+    const reading = readLive(id, () => answer.promise, () => { offered++ })
+    applyLiveBatch({ id, epoch: "start-1", revision: 11, updates: [], historyChanged: true })
+    applyLiveBatch({ id, epoch: "start-1", revision: 12, updates: [{ kind: "text", text: "said after the read went out" }] })
+    await tick()
+    assert.equal(reads.mock.callCount(), 0, "a permanent failure on record: the batches that wait start no read")
+    answer.resolve({ ...watched, revision: 11 })
+    await reading
+    for (let i = 0; i < 5; i++) await tick()
+    assert.equal(offered, 1, "the read's own take is offered the answer")
+    const held = acpStore.get().conversations[id]
+    assert.equal(held?.revision, 12, "a declined answer the batches waited on still brings the window to where the stream is")
+    assert.match(JSON.stringify(held?.blocks), /said after the read went out/)
     reads.mock.restore()
   }
   // A start whose answer comes behind its own first batches, which waited on it: the start takes it as its own
