@@ -18,7 +18,7 @@ import type { ProjectAppSetup, ProjectRecipeState, RecipeProcessView, RecipeProo
 import { applyThreadEnvironment, type FolderApp } from "./thread-environment.js"
 import type { ProjectVariables } from "./project-variables.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
-import { GUIDE_CHOICES, type GuideSection } from "./environment-guide-choices.js"
+import { GUIDE_CHOICES, GUIDE_READS, type GuideSection } from "./environment-guide-choices.js"
 import { carryReport, holdsCredentials, isSpareCheckout, linkedCarry, linkedEntries, linkReach, ownPackages } from "./worktree-carry.js"
 import { ago, toolText, when } from "../base/tool-text.js"
 import { cleanOutput, OUTPUT_BUDGET, presentOutput } from "./run-output.js"
@@ -2810,24 +2810,27 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_status",
     {
       description:
-        "Call first to run, check or diagnose the app. Shows address, ports, data folder, recipe version, processes, values, exits and latest checks. Set recipe to true before editing.",
+        "Call first to run, check or diagnose the app. Shows address, ports, data folder, recipe version, processes, values, exits and latest checks. Set recipe to true before editing. Set probe to true to diagnose conflicts, while it runs or after app_stop.",
       inputSchema: z.object({
         versions: z.boolean().optional().describe("Also list the recipe's recent versions."),
         recipe: z.boolean().optional().describe("Also show the whole recipe, before changing it."),
+        probe: z.boolean().optional().describe("Instead: ports, services, owners, remote hosts, file writes, leftovers and app state changes."),
       }).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    ({ versions, recipe }) => reply(() => tools.status(conversationId(), { versions: versions === true, recipe: recipe === true }))
+    ({ versions, recipe, probe }) => reply(() => probe === true ? tools.probe(conversationId()) : tools.status(conversationId(), { versions: versions === true, recipe: recipe === true }))
   )
   server.registerTool(
     "app_start",
     {
       description:
-        "Run this Thread's app through its recipe on its ports. Processes survive your turn and Mako restarts. Reports readiness after up to 25 seconds per process, failure logs and port conflicts. Low memory can queue startup.",
-      inputSchema: aimed,
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+        "Run this Thread's app through its recipe on its ports. Processes survive your turn and Mako restarts. Reports readiness after up to 25 seconds per process, failure logs and port conflicts. Low memory can queue startup. Set restart to true after startup, configuration or dependency changes.",
+      inputSchema: aimed.extend({
+        restart: z.boolean().optional().describe("Stop the processes first, then start them again."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    ({ processes, target }) => reply(() => tools.start(conversationId(), processes, target))
+    ({ processes, target, restart }) => reply(() => restart === true ? tools.restart(conversationId(), processes, target) : tools.start(conversationId(), processes, target))
   )
   server.registerTool(
     "app_stop",
@@ -2911,15 +2914,21 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "recipe_save",
     {
       description:
-        "Save a draft for this Thread in the same turn as any change of yours that alters how the project installs, starts or is checked. Pass either the whole recipe (app_status with recipe true) or a prior version number (versions true). Test with app_restart and app_check before recipe_publish.",
+        "Save a draft for this Thread in the same turn as any change of yours that alters how the project installs, starts or is checked. Pass either the whole recipe (app_status with recipe true) or a prior version number (versions true). Test with app_start restart and app_check before recipe_publish. Before setting up or repairing a recipe, read guide: index first, then a section; it saves nothing.",
       inputSchema: z.object({
         recipe: z.record(z.string(), z.unknown()).optional().describe("The whole recipe: values, processes, checks, setup, and refresh, targets, verify, carry, cleanup and oneAtATime when it needs them."),
         version: z.number().int().positive().optional().describe("Instead of recipe: an earlier version's number, to save its recipe as a new draft."),
-        reason: z.string().trim().min(1).max(REASON_MAX).describe("Why, in a line, for the project's version history, such as \"Run the API on its own port\", or for a version, why go back to it."),
-      }).strict().refine((input) => (input.recipe === undefined) !== (input.version === undefined), "Pass a recipe or a version number, not both"),
+        reason: z.string().trim().min(1).max(REASON_MAX).optional().describe("Why, in a line, for the project's version history, such as \"Run the API on its own port\", or for a version, why go back to it. Required to save."),
+        guide: z.enum(GUIDE_READS).optional().describe("Instead of saving: how to set up a recipe, its index or one section, and its fields."),
+      }).strict()
+        .refine((input) => input.guide !== undefined || (input.recipe === undefined) !== (input.version === undefined), "Pass a recipe or a version number, not both")
+        .refine((input) => input.guide === undefined || (input.recipe === undefined && input.version === undefined && input.reason === undefined), "guide reads the guide and saves nothing: leave recipe, version and reason out")
+        .refine((input) => input.guide !== undefined || input.reason !== undefined, "Say why in reason: it goes in the project's version history"),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    ({ recipe, version, reason }) => reply(async () => {
+    ({ recipe, version, reason, guide }) => reply(async () => {
+      if (guide !== undefined) return tools.guide(conversationId(), guide === "index" ? undefined : guide)
+      if (reason === undefined) throw new Error("Say why in reason: it goes in the project's version history")
       if (version !== undefined) return tools.restore(conversationId(), version, reason)
       const parsed = RecipeSchema.safeParse(recipe)
       if (!parsed.success) throw new Error(`Not saved: ${recipeIssues(parsed.error)}`)
