@@ -77,8 +77,9 @@ export class KeptUpdates {
       this.#kept.delete(conversation)
       kept = undefined
     }
-    // Nothing before it is kept: a follower further back than the update before it can't be served from here.
-    if (!kept) this.#kept.set(conversation, (kept = { updates: [], bytes: 0, given: update.n - 1 }))
+    // Nothing before it is kept: a follower further back than the update before it can't be served from here. Where it's
+    // the first number this host gave the conversation, nothing came before it here to give up.
+    if (!kept) this.#kept.set(conversation, (kept = { updates: [], bytes: 0, ...(update.n - 1 > this.#base && { given: update.n - 1 }) }))
     kept.updates.push(update)
     kept.bytes += keptBytes(update)
     trim(kept, bound)
