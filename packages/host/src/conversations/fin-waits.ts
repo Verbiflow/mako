@@ -212,6 +212,7 @@ export class FinWaits {
     const thread = apex?.thread ?? store.journalPlacement(conversation)?.thread
     if (!thread) return { refused: "no-thread", why: "Mako doesn't know that conversation here." }
     const action = input.action ?? "start"
+    if (action === "hold") return this.hold(caller, input)
     if (action === "list") {
       const armed = store.armedTurnWaitOf(conversation)
       const line = armed ? turnWaitLine(armed) : undefined
@@ -233,6 +234,23 @@ export class FinWaits {
     const known = store.turnWait(turnWaitId(conversation, input.clientKey))
     if (known) return this.waitArmed(known, [], [])
     return this.waitScripts.once(JSON.stringify([conversation, input.clientKey, input.on]), () => this.startWait(caller, apex, { conversation, thread }, input))
+  }
+
+  /**
+   * A wait held in the call (`action: "hold"`), for a report due in seconds: `agents_wait`'s, with the Fins its `on`
+   * names and `seconds` as its window, which no more than `WAIT_LIMIT_MS` holds.
+   */
+  private async hold(caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> {
+    const on = input.on ?? []
+    const children = on.flatMap((item) => "fin" in item ? [item.fin] : [])
+    if (children.length < on.length) return { refused: "invalid", why: "hold waits on Fins alone: on takes only {fin} items. Start a wait for anything else." }
+    if (input.at !== undefined) return { refused: "invalid", why: `hold waits up to ${WAIT_LIMIT_MS / 1000} seconds: give seconds, not at.` }
+    const answer = await this.wait(caller, {
+      ...(children.length && { children }),
+      ...(input.seconds !== undefined && { timeoutMs: input.seconds * 1000 }),
+      ...(input.after !== undefined && { after: input.after }),
+    })
+    return "refused" in answer ? answer : { outcome: "held", ...answer }
   }
 
   /**
@@ -609,7 +627,7 @@ export class FinWaits {
     const reading = this.engine.pollReading(apex, `agents_wait ${edges.map((edge) => edge.child).sort().join(",")}`, String(after), this.now())
     if (reading.since === undefined) return { ...answer, next: AFTER_WAIT_TIMEOUT }
     hostLog("agents", "poll answered unchanged", { conversation: apex.conversation, tool: "agents_wait", repeats: reading.repeats, since: reading.since })
-    return { ...answer, unchangedSince: reading.since, next: unchangedNext("agents_wait", reading.since, edges.filter((edge) => { const kind = this.states.stateOf(edge).kind; return kind === "working" || kind === "starting" || kind === "queued" }).map((edge) => edge.name), FINS_WAKE) }
+    return { ...answer, unchangedSince: reading.since, next: unchangedNext("wait hold", reading.since, edges.filter((edge) => { const kind = this.states.stateOf(edge).kind; return kind === "working" || kind === "starting" || kind === "queued" }).map((edge) => edge.name), FINS_WAKE) }
   }
 
   /**

@@ -205,6 +205,16 @@ test("an agent's appearance_set is the person's appearance preference, heard by 
   assert.deepEqual(store.value("appearance")?.by?.previous, { theme: MAKO_THEME })
 })
 
+test("appearance_set naming nothing to change reads the look, as appearance_get did", async () => {
+  const { store, call } = host()
+  const read = await call("mako:appearance-get", { tokens: true })
+  assert.equal(read.outcome, "read")
+  assert.deepEqual(await call("mako:appearance-set", { tokens: true }), read, "the same read, with no key to give")
+  assert.deepEqual(await call("mako:appearance-set", {}), await call("mako:appearance-get", {}))
+  assert.equal((await call("mako:appearance-set", { save: true })).refused, "invalid", "save without a palette of its own asks for one")
+  assert.equal(store.value("appearance"), undefined, "a read changes nothing")
+})
+
 test("appearance_set refuses what it can't wear", async () => {
   const { store, call } = host()
   const unreadable = await call("mako:appearance-set", { custom: { name: "Murk", dark: { background: "#111111", surface: "#161616", text: "#333333", accent: "#444444" } }, clientKey: "k" })

@@ -76,7 +76,7 @@ live changes, and nothing here needed more:
 - a checkpoint on a Mac reads the working tree with Git each time. In 16 turns in a clone of this repository, following
   the history saved 90 ms at a turn's start and cost 170 ms at its end, and a history that didn't answer in half a second
   had been waited for by one checkpoint in six;
-- `app_probe` compares modification times and adds what the app holds open. Nothing looks at an app's folders unless it's
+- `app_status` with `probe` compares modification times and adds what the app holds open. Nothing looks at an app's folders unless it's
   asked (`TraceRefresh`);
 - what an app writes through a worktree's links is heard by a live watch of each linked folder while it runs
   (`workspaces/link-writes.ts`);
