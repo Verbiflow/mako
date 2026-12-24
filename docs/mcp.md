@@ -394,10 +394,29 @@ The tools a Thread sees depend on its role, access and setup. The full
 | Tools | Text in a successful reply |
 | --- | --- |
 | All `agents_*` and `simulator_*` tools | One JSON object |
-| `thread_move`, `thread`, `settings`, `appearance_get`, `appearance_set`, `harness`, `machine`, `automation`, `automation_run`, `wait`, `apex`, `memory_save`, `memory_recall`, `skill`, `hook`, `mcp` | One JSON object |
+| `thread_move`, `thread`, `settings`, `appearance_set`, `harness`, `machine`, `automation`, `automation_run`, `wait`, `apex`, `memory_save`, `memory_recall`, `skill`, `hook`, `mcp` | One JSON object |
 | `worktree_status`, `worktree_bring`, `worktree_update`, `app_status`, `pull_request_status` | YAML reports or a short message |
 | Other `worktree_*`, `app_*` and `pull_request_*` tools, `recipe_*`, `port_holder`, `diff_comments`, `issue_link`, `thread_history`, `show`, `environment_variables` | Text for the reader, including logs, recipes or requested history |
 | `more_tools` and `call_tool` when other servers exceed the listing budget | Tool descriptions and schemas, or the other server's own content |
+
+### Merged tools
+
+A tool that was only a mode of another is that tool's mode, so a listing pays for one tool, not two
+(`contracts/merged-tools.ts`, 2026-12-23):
+
+| Old tool | Now |
+| --- | --- |
+| `agents_wait` | `wait` with `action: "hold"`, its Fins in `on` |
+| `app_restart` | `app_start` with `restart: true` |
+| `app_probe` | `app_status` with `probe: true` |
+| `appearance_get` | `appearance_set` naming nothing to change |
+| `recipe_guide` | `recipe_save` with `guide` (`index`, a section or `all`) |
+
+No listing names the old tools (`hideMergedTools`), and each still answers a call as it did: a harness session
+listed before an update, or a model that read an old name in its transcript, may call one. They go once the link
+version reaches `MERGED_TOOLS_KEPT_UNTIL_LINK`, and `test-merged-tools.ts` fails then until they're removed. A mode
+that does what a read-only tool did asks nobody, at any access, as that tool didn't (`readsOnly`, read by
+`asksNobody` and agy's `readOnlyMakoOption`).
 
 Simulator replies put the JSON on one line so indentation in a console or
 accessibility tree doesn't push a complete reading out of the reply.
