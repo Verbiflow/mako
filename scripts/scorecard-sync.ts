@@ -35,7 +35,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * carries unique markers (`mk<kind><n>w<i>`). Its latency is from the owner's desk showing a marker to the watcher's.
  * An item is complete when the watcher draws exactly what the owner draws for it, compared once the watcher holds the
  * revision the owner's desk held as its turn ended: a turn's last items carry no marker (its closing words, a call's
- * result), and how long after the owner the watcher held them is `lastMs`. Where the two differ, they're read
+ * result), and how long after the owner the watcher held them is `lastMs`; one that never held it in 30 s is `behind`,
+ * counted per kind and failing the disturbance it was in. Where the two differ, they're read
  * again for up to 30 s (`settle`): the revision each held as they were compared, and when they drew the same, or how
  * they still differ, say whether the watcher drew the item late or never.
  *
@@ -848,7 +849,7 @@ async function driver(): Promise<void> {
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
   /** The revisions the two desks held as they were compared, and when they drew the same after (`ms`), or how they still differed. */
   type Settle = { ownerRevision?: number; watcherRevision?: number; ms?: number; diff?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; settle?: Settle; lastMs?: number; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; settle?: Settle; lastMs?: number; behind?: { owner: number | null; watcher: number | null }; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -918,12 +919,19 @@ async function driver(): Promise<void> {
       // items, which carry none (its closing words, a call's result), held once it holds the revision the owner does.
       for (const deadline = Date.now() + 30_000; Date.now() < deadline && markers.some((marker) => !watcher.seen.has(marker)); await sleep(100));
       const last = StatusSchema.parse(await owner.ask("status", { conversation: id }))?.revision
+      // Asked of the desk, as every device's answers; when it first held it is said by a device of this build.
+      const held = async () => StatusSchema.parse(await watcher.ask("status", { conversation: id }))?.revision ?? null
       if (last !== undefined) {
-        // Asked of the desk, as every device's answers; when it first held it is said by a device of this build.
-        const holds = async () => (StatusSchema.parse(await watcher.ask("status", { conversation: id }))?.revision ?? -1) >= last
-        for (const deadline = Date.now() + 30_000; Date.now() < deadline && !(await holds()); await sleep(50));
+        let holds = false
+        for (const deadline = Date.now() + 30_000; Date.now() < deadline && !(holds = ((await held()) ?? -1) >= last); await sleep(50));
+        // A watcher that never caught up is said, not only missing its time: the items it compares may lack the turn's end.
+        if (!holds) sample.behind = { owner: last, watcher: await held() }
         const mineAt = reached(owner, id, last), theirsAt = reached(watcher, id, last)
         if (mineAt !== undefined && theirsAt !== undefined) sample.lastMs = Math.round(theirsAt - mineAt)
+      } else {
+        // The owner's desk says no revision: compare after a second, as before there was one to wait for.
+        sample.behind = { owner: null, watcher: await held() }
+        await sleep(1_000)
       }
       // A write from the watcher: from its call to the owner's desk drawing what it caused.
       const caused = kind === "approval" ? { from: answeredAt, marker: `mkask${n}w2` } : kind === "watcher-send" ? { from: sentAt, marker: `mksent${n}w1` } : undefined
@@ -1004,7 +1012,7 @@ async function driver(): Promise<void> {
     const survived = (disturbance: string) => {
       const sample = samples.find((each) => each.kind === kind && each.disturbance === disturbance)
       if (!sample) return null
-      return sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error
+      return sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error && !sample.behind
     }
     return {
       kind,
@@ -1018,6 +1026,8 @@ async function driver(): Promise<void> {
       writeMs: steady.flatMap((sample) => (sample.writeMs === undefined ? [] : [sample.writeMs])),
       openMs: steady.flatMap((sample) => (sample.openMs === undefined ? [] : [sample.openMs])),
       lastMs: steady.flatMap((sample) => (sample.lastMs === undefined ? [] : [sample.lastMs])),
+      // Samples, of every disturbance, whose watcher never held the owner's revision.
+      behind: samples.filter((sample) => sample.kind === kind && sample.behind).length,
       errors: steady.flatMap((sample) => (sample.error ? [sample.error] : [])),
     }
   })
@@ -1032,7 +1042,7 @@ async function driver(): Promise<void> {
     watcherSteady,
     watcherCounts: await watcher.ask("counts"),
     ownerCounts: await owner.ask("counts"),
-    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image),
+    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.behind || sample.image),
     table,
   }
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}\n`)
