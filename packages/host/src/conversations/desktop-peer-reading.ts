@@ -67,6 +67,8 @@ export class DesktopPeerReading {
   #local?: string
   #gap?: string
   #repair = false
+  /** Settled as a repair of the listing ends, so a read asked or answered during it is judged by the repaired listing. */
+  #repaired?: { promise: Promise<void>; resolve(): void }
 
   constructor(options: DesktopOptions) {
     this.#options = options
@@ -115,9 +117,9 @@ export class DesktopPeerReading {
   account(account?: string, device?: string): void {
     if (account && device && this.sameProfile(account, device)) return
     this.#gap = undefined
-    this.#repair = false
     for (const id of this.#rows.keys()) this.#release(id)
     this.#rows.clear()
+    this.#repairEnded()
     this.#pending.clear()
     this.#devices.clear()
     this.#members = undefined
@@ -304,6 +306,11 @@ export class DesktopPeerReading {
       if (held) this.#publish({ ...held, revision: crypto.randomUUID() })
     } else {
       this.#repair = true
+      if (!this.#repaired) {
+        let resolve = () => {}
+        const promise = new Promise<void>(settle => { resolve = settle })
+        this.#repaired = { promise, resolve }
+      }
       this.#pending.clear()
       for (const row of this.#rows.values()) this.#window.update({ ...row, online: false })
     }
@@ -314,8 +321,24 @@ export class DesktopPeerReading {
       this.#repair = false
       this.#gap = crypto.randomUUID()
       for (const row of this.#rows.values()) this.#publish({ ...row })
+      this.#repairEnded()
     }
     this.#window.reconnect(device)
+  }
+
+  /**
+   * Settles when the repair of the listing under way ends; undefined when none is. A repair is the listing catching up
+   * on what it missed, not a change of Session: a read waits for it, then holds or is refused by what the repaired
+   * listing says.
+   */
+  repaired(): Promise<void> | undefined {
+    return this.#repaired?.promise
+  }
+
+  #repairEnded(): void {
+    this.#repair = false
+    this.#repaired?.resolve()
+    this.#repaired = undefined
   }
 
   #withdraw(key: PeerReadingKey): void {
@@ -486,6 +509,7 @@ export class DesktopPeerReading {
     this.#pending.clear()
     this.#rows.clear()
     this.#readers.clear()
+    this.#repairEnded()
   }
 
   /** Recheck the actual producer before giving a response to either the window or the cache.
