@@ -46,11 +46,15 @@ class Remote {
     this.requests.push({ call: "pushWith", nativeId: bundle.nativeId, at: performance.now(), bytes: packBytes(pack) })
     await this.gates.get(bundle.nativeId)
     for (const chunk of pack) this.chunks.set(chunk.hash, chunk)
-    return this.push(bundle, true)
+    return this.#take(bundle)
   }
-  async push(bundle, carried = false) {
+  /** A bundle alone, its chunks sent before: as a push goes after one that went unanswered, or too large to carry them. */
+  async push(bundle) {
     this.#answer("push", bundle.nativeId)
-    if (!carried) this.requests.push({ call: "push", nativeId: bundle.nativeId, at: performance.now(), bytes: 0 })
+    this.requests.push({ call: "push", nativeId: bundle.nativeId, at: performance.now(), bytes: 0 })
+    return this.#take(bundle)
+  }
+  #take(bundle) {
     const plan = planRecordImport(bundle, (key) => {
       const held = this.units.get(this.#key(bundle.nativeId, key))
       return held && { head: held.length - 1, version: (seq) => held[seq] }
@@ -454,13 +458,17 @@ test("a fresh capture in flight cannot starve the other eligible Sessions", asyn
     const uploads = new ScopedUploads(at.store, remote, () => {}, { history: FAST })
     const started = Promise.withResolvers()
     const release = Promise.withResolvers()
-    const push = remote.pushWith.bind(remote)
-    remote.pushWith = async (bundle, pack) => {
-      if (bundle.nativeId === "first") {
-        started.resolve()
-        await release.promise
+    // The first Session's push held at the account, whichever request carries its bundle: with its chunks, or alone
+    // after them. Held at one alone, a push that went the other way was never held, and the test waited on it for good.
+    for (const route of ["pushWith", "push"]) {
+      const send = remote[route].bind(remote)
+      remote[route] = async (bundle, ...rest) => {
+        if (bundle.nativeId === "first") {
+          started.resolve()
+          await release.promise
+        }
+        return send(bundle, ...rest)
       }
-      return push(bundle, pack)
     }
     try {
       const names = ["first", "next", "old"]
@@ -468,12 +476,13 @@ test("a fresh capture in flight cannot starve the other eligible Sessions", asyn
         sessions: recent ? names.slice(0, 2).map(name => window(name)) : [], paused: false,
         inventory: { originals: remote.id, copies: "copies", history: "on", keys: names.map(name => "synthetic\n" + name) },
       })
-      await started.promise
+      await reaching(started.promise, "the first Session's push never reached the account, so nothing held it in flight")
       await at.capture("first")
       uploads.look()
       release.resolve()
       await uploads.reconciled()
-      const requests = remote.requests.map(request => request.nativeId)
+      // The order the Sessions' bundles went in: a pack, sent before a bundle that goes alone, names no Session.
+      const requests = remote.requests.filter(request => request.nativeId).map(request => request.nativeId)
       assert.deepEqual(requests.slice(0, 2), ["first", "next"])
       assert.deepEqual(requests.slice(2).sort(), ["first", "old"])
       assert.equal(uploads.status().history.whole, names.length)
@@ -484,6 +493,19 @@ test("a fresh capture in flight cannot starve the other eligible Sessions", asyn
     }
   }
 })
+
+/**
+ * `promise`, or a failure saying `why` if it hasn't settled in a minute: a wait on something the code under test should
+ * do, which a change that stops it doing so would leave waiting for good, the uploads' timers keeping the process up.
+ */
+async function reaching(promise, why) {
+  let timer
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(why)), 60_000)))])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 async function pairedUploads(nativeId) {
   const at = await scratch(["old", "live"])

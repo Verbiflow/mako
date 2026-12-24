@@ -10,7 +10,7 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { readSignedFile, readWindowFile, runBaseSetup, RecipeApprovals, failedWords } from "./workspaces/index.js"
 import { withHostClient } from "./base/host-client.js"
 import type { MachineGatewayLink } from "./usage/index.js"
-import { machinePreferences, installCloudSignIns, PreferenceStore } from "./harnesses/index.js"
+import { followMachineLink, installCloudSignIns, PreferenceStore } from "./harnesses/index.js"
 import type { MachineRefresh } from "./contracts/machine-agent.js"
 import { onMac } from "./base/platform.js"
 import type { LifecycleWork } from "./contracts/app-lifecycle.js"
@@ -116,6 +116,8 @@ interface CoreSurfaceParts {
  * The gateway link's cell stays in openCore; `linkMachine` sets it.
  */
 export function coreSurface({ route, opened, withHost, renditions, owned, children, live, apiRunOfConversation, threads, late, workspaceMovers, desktopHistory, cloudConversations, workspaceClients, control, openControlNow, borrowedSimulators, harnesses, tools, machineAccounts, providerHost, shell, workspaces, git, recipeApprovals, checkoutRefreshes, linkMachine, usageDigest, machinePeers, preferences, machineLink, machineRules, catalog, machineTracker, machineArtifacts, machineWorkspace, workspaceAutomations, application, sessions, cloudHandOffs, jobs, unwatchSaves, methods, wake, repositories, sleepHandOff, keepAwake, telemetry, usage, unfollowEffects, unfollowBounds, unfollowBuilds, unfollowMcpSetup, mcpSignIns, secrets, conversationFiles, turnMedia, unfollow, unknown, mismatches }: CoreSurfaceParts): Core {
+  // A renewed credential is the same machine: its preferences keep their account, so a move's check under way goes on.
+  const machinePreferencesLinked = followMachineLink(preferences, machineLink)
   return {
     route,
     presentHistory: (value) => opened.history.present(value),
@@ -229,11 +231,11 @@ export function coreSurface({ route, opened, withHost, renditions, owned, childr
       // Linked, or its credential renewed: the notices a Fin here kept for its Apex go now, not at their next retry.
       if (link) late.conversations?.agents?.accountLinked()
       if (link) machinePeers?.linked()
-      preferences.bind(machinePreferences(machineLink))
-      if (link) void preferences.sync()
+      machinePreferencesLinked()
       if (link) machineRules?.linked()
       await catalog.syncRecords(machineRecords(link) ?? null)
     },
+    machineResumed: () => preferences.resumed(),
     restoreMachineSave: async (link, generation) => machineTracker?.restore(link, generation),
     machineSaves: machineTracker && {
       working: (busy) => machineTracker?.saves.working(busy),
