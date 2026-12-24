@@ -1946,6 +1946,7 @@ async function cloudMachineHoldsApexCalls(): Promise<void> {
     }
     await refusedAll(machine.methods, other, `gateway:desktop:${other}`, /doesn't list the device/, "another account's desktop")
     await refusedAll(machine.methods, randomUUID(), desktop, /only from that device/, "the account's desktop speaking for an Apex on another device")
+    await refusedAll(machine.methods, machine.id, `gateway:desktop:${machine.id}`, /doesn't list the device/, "a device the account lists as a runtime, not a desktop")
     for (const client of [`gateway:web:${randomUUID()}`, `gateway:phone:${randomUUID()}`, "app"])
       await refusedAll(machine.methods, mac.id, client, /only from that device/, client)
     // The machine that can't read its account's devices holds nothing for anyone.
