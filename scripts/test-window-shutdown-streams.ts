@@ -113,10 +113,10 @@ try {
   // Two streams open at once: the desk has gone only once its last stream has.
   reloaded.request.destroy()
   await delay(50)
-  assert.deepEqual(left, [], "an older desk that reloads hasn't gone")
+  assert.deepEqual(left, [], "an older desk with another stream open hasn't gone")
   reload.request.destroy()
   for (let tries = 0; !left.length; tries++) {
-    assert.ok(tries < 400, "the host hears the reloaded desk went")
+    assert.ok(tries < 400, "the host hears the desk went once its last stream ended")
     await delay(5)
   }
   assert.deepEqual(left, [reloaded.client], "its going is told once its last stream ends")
