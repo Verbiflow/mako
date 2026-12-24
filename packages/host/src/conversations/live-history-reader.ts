@@ -13,7 +13,7 @@ import { inSlices } from "@mako/sessions/slices"
 import { ContentWeights } from "../contracts/residency.js"
 import type { Entry } from "@mako/sessions/entries"
 import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sessions/record-original"
-import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient, personalDevice } from "../base/host-client.js"
 import { historyReading, type HistorySource, type ProofMiss, type ViewLoss } from "./owner-history-log.js"
 import { retainedPreview, toolImages } from "./tool-images.js"
 import { answerMedia, type ServedAnswer } from "../media/index.js"
@@ -208,7 +208,9 @@ export class LiveHistoryReader {
   private pageBlocks(view: View): HistoryBlocks {
     const live = blocksOf(view)
     const before = view.cold ? live.before.bind(live) : (index: number, covered: number) => this.counted(view, index, covered)
-    if (!hostClient().startsWith("gateway:desktop:")) return view.cold ? live : { ...live, before }
+    // The person's other desktop, browser or phone reads a page's pictures by reference, when it draws them; a shared
+    // page's viewer, which reads no file, keeps them inline as before.
+    if (!personalDevice()) return view.cold ? live : { ...live, before }
     const rows = view.snapshot.base && coveredAttachments(view.snapshot.base)
     return {
       length: live.length,
