@@ -598,7 +598,7 @@ try {
     const options = { env: { ...sandbox.env, PATH: `${shelf}${delimiter}${sandbox.env["PATH"] ?? ""}` }, cwd: sandbox.project }
     const zen = launchRefusal("opencode")
     const line = "opencode run hi"
-    const wrapped: [string, () => unknown][] = [
+    const wrapped: [string, () => void][] = [
       ["nice", () => execFileSync("nice", ["-n", "5", "opencode", "run", "hi"], options)],
       ["env, its options and a variable", () => execFileSync("env", ["-u", "NOTHING", "OPENCODE_X=1", "opencode", "run", "hi"], options)],
       ["env -S", () => execFileSync("env", ["-S", line], options)],
@@ -741,7 +741,7 @@ try {
   bare.accountCapabilities.register({
     provider: "fixture-accounts", mode: "selectable", label: "Fixture", loginCommand: "fixture", listAccounts: async () => [],
     accountEnv: async (_name, env) => env, selectedAccount: (name) => ({ name: name ?? "default", dir: join(hostRoot, "accounts", name ?? "default") }),
-    credentialRevision: async () => "one",
+    credentialRevision: async () => "one", accountUsage: async () => ({ status: "unavailable" }), removeAccount: async () => ({}),
   })
   bare.accounts.readsModelAt("fixture-accounts", fixture)
   await assert.rejects(bare.accounts.launch("fixture-accounts", hosted, { holder: { kind: "session", binding: "two" }, trackCredential: false }), outside, "a launch on an account, on a hosted model")

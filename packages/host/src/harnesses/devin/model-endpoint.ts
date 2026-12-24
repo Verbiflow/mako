@@ -7,6 +7,6 @@ export const devinModelEndpoint: ModelEndpoint = {
   read(launch: SealedLaunch): ModelPlace {
     const credentials = settingsText(join(launch.env.XDG_DATA_HOME || join(launch.home, ".local", "share"), "devin", "credentials.toml"))
     const stored = credentials && /^\s*api_server_url\s*=\s*"([^"]+)"/m.exec(credentials)?.[1]
-    return placed(text(launch.env.WINDSURF_API_SERVER_URL) ?? text(launch.env.DEVIN_API_URL) ?? text(stored) ?? "https://server.codeium.com")
+    return placed(text(launch.env.WINDSURF_API_SERVER_URL) ?? text(launch.env.DEVIN_API_URL) ?? (stored || undefined) ?? "https://server.codeium.com")
   },
 }

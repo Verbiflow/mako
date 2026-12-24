@@ -393,7 +393,7 @@ if (model) {
 
   const { directory, socket } = runtimeLocation(world.dataRoot)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !/^MAKO_/.test(name)))
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !name.startsWith("MAKO_")))
   const profileDir = values["cpu-prof"] ? resolve(values["cpu-prof"]) : record && !values["no-profile"] ? join(record, "profiles") : undefined
   if (profileDir) mkdirSync(profileDir, { recursive: true })
   // `--node-arg` passes options to the host's Node (a heap limit, `--heap-prof`); `--gc` traces its collections.

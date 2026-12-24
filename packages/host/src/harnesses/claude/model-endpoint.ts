@@ -1,9 +1,12 @@
 import { join } from "node:path"
+import { z } from "zod"
 import { hostPlatform } from "../../base/platform.js"
-import { jsoncFile, table, text, placed, type ModelEndpoint, type ModelPlace, type SealedLaunch } from "../sealed-launch.js"
+import { jsoncSettings, placed, text, type ModelEndpoint, type ModelPlace, type SealedLaunch } from "../sealed-launch.js"
 import { MANAGED } from "./authoring.js"
 
 const CLOUDS = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]
+/** A settings file's `env`, each variable as text (one that isn't reads as unset). */
+const ClaudeSettings = z.lazy(() => z.object({ env: z.record(z.string(), z.string().catch("")).optional().catch(undefined) }).catch({}))
 
 /**
  * Claude Code's model: the Anthropic API unless `ANTHROPIC_BASE_URL` says otherwise, or a cloud's when one is turned
@@ -20,7 +23,7 @@ export const claudeModelEndpoint: ModelEndpoint = {
       launch.cwd && join(launch.cwd, ".claude", "settings.json"),
       join(launch.env.CLAUDE_CONFIG_DIR || join(launch.home, ".claude"), "settings.json"),
     ]
-    const layers = files.map((file) => table(jsoncFile(file || undefined).env))
+    const layers = files.map((file) => jsoncSettings(file || undefined, ClaudeSettings).env ?? {})
     const value = (name: string) => layers.map((layer) => text(layer[name])).find(Boolean) ?? text(launch.env[name])
     const cloud = CLOUDS.find((name) => { const on = value(name); return on !== undefined && on !== "0" && on !== "false" })
     if (cloud) return placed(`the cloud ${cloud} turns on`)

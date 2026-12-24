@@ -178,7 +178,7 @@ try {
   }
   const { directory, socket } = runtimeLocation(world.dataRoot)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const env = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !/^MAKO_/.test(name)))
+  const env = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !name.startsWith("MAKO_")))
   const profileDir = values["cpu-prof"] && resolve(values["cpu-prof"])
   if (profileDir) mkdirSync(profileDir, { recursive: true })
   const started = performance.now()

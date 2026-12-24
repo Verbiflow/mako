@@ -46,7 +46,7 @@ const home = realpathSync(seeded?.env["HOME"] ?? resolve(values.home ?? ""))
 if (!existsSync(join(home, ".claude")) && !seeded) throw new Error(`${home} holds no .claude: sign Claude Code in there first (or pass --seed)`)
 // Credentials, endpoints and the parent session's variables stay behind: the sign-in is the scratch home's own.
 // npm's own variables too: run through `npm run` or under nvm they name folders in the person's home.
-const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !/^MAKO_/.test(name) && !/^(npm_|XDG_)/i.test(name)))
+const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !name.startsWith("MAKO_") && !/^(npm_|XDG_)/i.test(name)))
 Object.assign(env, { HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), TMPDIR: join(home, "tmp") })
 if (seeded) Object.assign(env, { CLAUDE_CODE_OAUTH_TOKEN: seeded.env["CLAUDE_CODE_OAUTH_TOKEN"], PATH: seeded.env["PATH"] })
 assertScratchEnvironment(env, "probe:claude-stop")

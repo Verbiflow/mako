@@ -85,33 +85,30 @@ export function settingsText(path: string | undefined): string | undefined {
   try { return readFileSync(path, "utf8") } catch { return undefined }
 }
 
-const Table = z.lazy(() => z.record(z.string(), z.unknown()))
-const Text = z.lazy(() => z.string().min(1))
+/** A setting that is non-empty text; anything else a settings file holds there reads as nothing. */
+export const Setting = z.lazy(() => z.string().min(1).optional().catch(undefined))
 
-/** `value` as a table, or an empty one: what a settings file holds is whatever was written there. */
-export function table(value: unknown): Record<string, unknown> {
-  return Table.safeParse(value).data ?? {}
+/** `value` when it's non-empty, else nothing. */
+export function text(value: string | undefined): string | undefined {
+  return value || undefined
 }
 
-/** `value` as non-empty text, or nothing. */
-export function text(value: unknown): string | undefined {
-  return Text.safeParse(value).data
+/**
+ * A JSON or JSONC settings file read through `schema`, whose every field falls back to nothing (`Setting`, `.catch`):
+ * what a settings file holds is whatever was written there, and a file that isn't there reads as an empty one.
+ */
+export function jsoncSettings<T>(path: string | undefined, schema: z.ZodType<T>): T {
+  return jsoncContent(settingsText(path), schema)
 }
 
-/** A JSON or JSONC settings file's top table, or an empty one. */
-export function jsoncFile(path: string | undefined): Record<string, unknown> {
+/** JSONC text read through `schema`, as `jsoncSettings` reads a file. */
+export function jsoncContent<T>(source: string | undefined, schema: z.ZodType<T>): T {
+  return schema.parse(source === undefined ? {} : parseJsonc(source) ?? {})
+}
+
+/** A TOML settings file read through `schema`, as `jsoncSettings` reads JSON; one that doesn't parse reads as empty. */
+export function tomlSettings<T>(path: string | undefined, schema: z.ZodType<T>): T {
   const source = settingsText(path)
-  return source === undefined ? {} : table(parseJsonc(source))
-}
-
-/** JSONC text's top table, or an empty one. */
-export function jsoncText(source: string | undefined): Record<string, unknown> {
-  return source === undefined ? {} : table(parseJsonc(source))
-}
-
-/** A TOML settings file's top table, or an empty one when it isn't there or doesn't parse. */
-export function tomlFile(path: string | undefined): Record<string, unknown> {
-  const source = settingsText(path)
-  if (source === undefined) return {}
-  try { return table(parseToml(source)) } catch { return {} }
+  if (source === undefined) return schema.parse({})
+  try { return schema.parse(parseToml(source)) } catch { return schema.parse({}) }
 }

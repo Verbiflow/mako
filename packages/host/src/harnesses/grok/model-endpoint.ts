@@ -1,5 +1,12 @@
 import { join } from "node:path"
-import { onThisComputer, table, text, tomlFile, placed, type ModelEndpoint, type ModelPlace, type SealedLaunch } from "../sealed-launch.js"
+import { z } from "zod"
+import { onThisComputer, placed, Setting, text, tomlSettings, type ModelEndpoint, type ModelPlace, type SealedLaunch } from "../sealed-launch.js"
+
+/** What of `config.toml` says where Grok's model is: its default model and each model's base URL. */
+const GrokConfig = z.lazy(() => z.object({
+  models: z.object({ default: Setting }).optional().catch(undefined),
+  model: z.record(z.string(), z.object({ base_url: Setting }).catch({})).optional().catch(undefined),
+}).catch({}))
 
 /** Grok's model: xAI's API unless its base URLs, or the default model in its `config.toml`, point elsewhere. */
 export const grokModelEndpoint: ModelEndpoint = {
@@ -9,8 +16,7 @@ export const grokModelEndpoint: ModelEndpoint = {
     // Both must be the stand-in: one left on xAI's would take the turn's requests that go through it.
     const fromEnv = urls.find((url) => !onThisComputer(url)) ?? urls.at(0)
     if (fromEnv) return placed(fromEnv)
-    const config = tomlFile(join(launch.env.GROK_HOME || join(launch.home, ".grok"), "config.toml"))
-    const model = text(table(config.models).default)
-    return placed(text(table(table(config.model)[model ?? ""]).base_url) ?? "https://api.x.ai")
+    const config = tomlSettings(join(launch.env.GROK_HOME || join(launch.home, ".grok"), "config.toml"), GrokConfig)
+    return placed(config.model?.[config.models?.default ?? ""]?.base_url ?? "https://api.x.ai")
   },
 }
