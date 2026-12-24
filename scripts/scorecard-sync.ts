@@ -957,13 +957,8 @@ async function driver(): Promise<void> {
       if (kind === "approval") {
         // Asked on the owner; answered from the watcher once its desk draws it and its computer is awake, as the person would.
         await disturbed
-        for (const deadline = Date.now() + 60_000; !watcher.seen.has(`mkask${n}w1`); await sleep(50)) {
-          if (Date.now() <= deadline) continue
-          const status = StatusSchema.parse(await owner.ask("status", { conversation: id }))
-          // An approval the owner never drew is its turn failing before it asked, not one the watcher missed.
-          if (!owner.seen.has(`mkask${n}w1`)) sample.ownerTurn = `never asked (${status?.status ?? "unknown"})`
-          throw new Error(`the watcher never drew the approval; the owner ${owner.seen.has(`mkask${n}w1`) ? "drew" : "never drew"} it, asking ${JSON.stringify(await owner.ask("approval", { conversation: id }))}, status ${JSON.stringify(status)}`)
-        }
+        for (const deadline = Date.now() + 60_000; !watcher.seen.has(`mkask${n}w1`); await sleep(50))
+          if (Date.now() > deadline) throw new Error(`the watcher never drew the approval; the owner ${owner.seen.has(`mkask${n}w1`) ? "drew" : "never drew"} it, asking ${JSON.stringify(await owner.ask("approval", { conversation: id }))}, status ${JSON.stringify(await owner.ask("status", { conversation: id }))}`)
         // The command shows in its call as its approval is asked: what's answered is the approval the watcher holds.
         let permission: z.infer<typeof PermissionSchema> | undefined
         for (const deadline = Date.now() + 30_000; !(permission = MaybePermissionSchema.parse(await watcher.ask("approval", { conversation: id })) ?? undefined); await sleep(50))
@@ -975,14 +970,7 @@ async function driver(): Promise<void> {
       await disturbed
       await sleep(500)
       // A turn that failed on the owner draws nothing on either desk: say so, rather than leave it to look like a sync gap.
-      let ended: string
-      try {
-        ended = await idle(owner, id)
-      } catch (error) {
-        // A turn that never settles on the owner is the owner's failure too.
-        sample.ownerTurn = "unsettled"
-        throw error
-      }
+      const ended = await idle(owner, id)
       if (ended !== "ready") sample.ownerTurn = ended
       // What the watcher still has to catch up, after a disturbance or a slow link.
       for (const deadline = Date.now() + 30_000; Date.now() < deadline && markers.some((marker) => !watcher.seen.has(marker)); await sleep(100));
