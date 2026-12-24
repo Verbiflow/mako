@@ -32,7 +32,7 @@ assert.deepEqual(sweep(runs({ tasks: [task(dead, { lastResult: 1 })], files: [{ 
   { tasks: [dead], paths: [`${folder}\\${dead}.cmd`, `${folder}\\${dead}.log`, `${temp}\\${dead}`] }, "an ended task whose runner was killed")
 
 // Its folder found however it's named, a space and all.
-const spaced = `C:\\Users\\some one\\AppData\\Local\\Temp\\${dead}`
+const spaced = `C:\\Users\\someone\\My Runs\\${dead}`
 assert.deepEqual(sweep(runs({ tasks: [task(dead, { lastResult: 1 })], files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d", spaced) }] })).paths.at(-1), spaced, "a folder with a space in its path")
 
 // The runner holds a path with a space, or a `%`, as written.
