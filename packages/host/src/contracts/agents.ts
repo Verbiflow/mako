@@ -1554,6 +1554,12 @@ export interface AgentsPlaceInput {
   op: string
   clientKey: string
   parent: { device: string; thread: string; session: string; conversation?: string; access: AccessTier; records?: true }
+  /**
+   * The account the Apex's Session is on its device's list for, which is that device's own: the Fin is that account's
+   * here only when this device took the call signed in to the same one. A device from before sends none, and a Fin of
+   * an Apex no account holds is nobody's (`ThreadStore.startFin`).
+   */
+  owner?: string
   brief: Brief
   name: string
   title?: string

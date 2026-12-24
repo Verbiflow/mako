@@ -64,7 +64,7 @@ interface AwayStartsEngine {
 
 /** What `AwayStarts` is built on. */
 interface AwayStartsParts {
-  deps: Pick<AgentsDeps, "cloudFins" | "finPolicy" | "folderSource" | "globalInstructions" | "harnessLabel" | "live" | "projectIdentity" | "remoteOf" | "tree">
+  deps: Pick<AgentsDeps, "cloudFins" | "finPolicy" | "folderSource" | "globalInstructions" | "harnessLabel" | "live" | "owner" | "projectIdentity" | "remoteOf" | "tree">
   store: () => ThreadStore | undefined
   now: () => number
   places: AgentPlaces | undefined
@@ -363,6 +363,13 @@ export class AwayStarts {
     const name = uniqueName(input.name ?? input.title ?? input.brief.objective, new Set([...store.edges().children(apex.thread).map((edge) => edge.name), ...others]))
     start.name = name
     if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
+    // A Fin placed on another device is its Apex's account's there (`AgentsPlaceInput.owner`): an Apex this device's
+    // account doesn't hold (another account's, or one the person hasn't confirmed as theirs) would put its work on that
+    // account's list from the other device, so it places none. A cloud machine's Apex is the account's own.
+    const account = self ? this.deps.owner?.() : undefined
+    const owner = account && store.publication(account).sessions.has(apex.session) ? account : undefined
+    if (account && !owner)
+      return refuse(op, "access", `This Thread isn't one this device's account holds yet (it's another account's, or the person hasn't confirmed it as theirs), so a ${FIN_WORD} it starts can't run on ${placeName(target)}. Leave place out to start it here.`)
     // A cloud start is reserved, then made into its cloud Thread on its own machine, before it's placed there.
     const cloudAway = queued.away!.cloud
     let folder: string | undefined
@@ -387,6 +394,7 @@ export class AwayStarts {
       op,
       clientKey: input.clientKey,
       parent: { device: self, thread: apex.thread, session: apex.session, ...(apex.conversation && { conversation: apex.conversation }), access: this.states.tierOf(apex), ...(this.deps.tree?.open() && { records: true as const }) },
+      ...(owner && { owner }),
       brief: input.brief,
       name,
       ...(input.title && { title: input.title }),

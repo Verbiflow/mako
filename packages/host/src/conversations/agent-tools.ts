@@ -38,6 +38,11 @@ const UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Children need 
 const MACHINE_AS_PERSON: AgentRefused = { refused: "access", why: NOT_THE_PERSON }
 const APEX_LINKS_NOTHING: AgentRefused = { refused: "access", why: "A Thread on another device links nothing here: it reaches this device only for the Fins it placed, under the grant this device gave it." }
 const APEX_STARTS_BY_PLACING: AgentRefused = { refused: "access", why: "A Thread on another device starts a Fin here by placing it, under the grant this device gave it." }
+/**
+ * A report, a settle, a wait, a status and a turn's wait are a Thread's own acts here, held to no grant: a caller that
+ * says it's another device's Apex would read or act as whatever Thread it names, so none is answered.
+ */
+const APEX_ACTS_THROUGH_ITS_GRANT: AgentRefused = { refused: "access", why: "A Thread on another device reaches this device only for the Fins it placed, through the calls this device's grant to it holds: place, cancel, list, read, send, answer, stop and move." }
 
 // A newer stdio client can reach a host whose schema drops requires. Such a host must
 // see an invalid place, never an ordinary start. Only unwrap it with the requirements intact.
@@ -103,15 +108,15 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
       return { refused: "conflict", why: "snapshot, offset and limit apply only to view pulls." } satisfies AgentRefused
     return service.read(caller, input)
   })
-  methods.handle("mako:agents-report", (caller: AgentCaller, input: AgentsReportInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.report(caller, hidden(input)) ?? UNAVAILABLE)
+  methods.handle("mako:agents-report", (caller: AgentCaller, input: AgentsReportInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : agents()?.report(caller, hidden(input)) ?? UNAVAILABLE)
   methods.handle("mako:agents-send", async (caller: AgentCaller, input: AgentsSendInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-send", [caller, input])) ?? agents()?.send(caller, hidden(input)) ?? UNAVAILABLE)
-  methods.handle("mako:agents-settle", (caller: AgentCaller, input: AgentsSettleInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.settle(caller, hidden(input)) ?? UNAVAILABLE)
+  methods.handle("mako:agents-settle", (caller: AgentCaller, input: AgentsSettleInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : agents()?.settle(caller, hidden(input)) ?? UNAVAILABLE)
   methods.handle("mako:agents-answer", async (caller: AgentCaller, input: AgentsAnswerInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-answer", [caller, input])) ?? agents()?.answer(caller, hidden(input)) ?? UNAVAILABLE)
   methods.handle("mako:agents-stop", async (caller: AgentCaller, input: AgentsStopInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-stop", [caller, input])) ?? agents()?.stop(caller, input) ?? UNAVAILABLE)
-  methods.handle("mako:agents-wait", (caller: AgentCaller, input: AgentsWaitInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.wait(caller, input) ?? UNAVAILABLE)
-  methods.handle("mako:agents-status", (caller: AgentCaller, input: AgentsStatusInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.status(caller, input) ?? UNAVAILABLE)
+  methods.handle("mako:agents-wait", (caller: AgentCaller, input: AgentsWaitInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : agents()?.wait(caller, input) ?? UNAVAILABLE)
+  methods.handle("mako:agents-status", (caller: AgentCaller, input: AgentsStatusInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : agents()?.status(caller, input) ?? UNAVAILABLE)
   methods.handle("mako:turn-wait", async (caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> =>
-    machineAsPerson(caller) ? { refused: "not-yours", why: NOT_THE_PERSON } : (await agents()?.turnWait?.(caller, input)) ?? { refused: "unavailable", why: "This host keeps no waits." })
+    machineAsPerson(caller) ? { refused: "not-yours", why: NOT_THE_PERSON } : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : (await agents()?.turnWait?.(caller, input)) ?? { refused: "unavailable", why: "This host keeps no waits." })
   // An Apex in the cloud's operation on a Fin it placed here: only the account relays one, so who's calling is read the same way.
   methods.handle("mako:apex-fin-call", (call: ApexFinRelayed) => agents()?.relayed(call, accountCall()) ?? UNAVAILABLE)
   methods.handle("mako:apex-cloud-fin-call", (call: ApexCloudFinRelayed) => agents()?.relayedCloud(call, accountCall()) ?? UNAVAILABLE)

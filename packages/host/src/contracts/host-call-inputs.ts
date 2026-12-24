@@ -938,6 +938,7 @@ const inputs = {
           ]),
           records: z.literal(true).optional(),
         }),
+        owner: z.string().optional(),
         brief: z.object({
           objective: z.string(),
           doneWhen: z.array(z.string()).optional(),

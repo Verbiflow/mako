@@ -107,7 +107,7 @@ test("a disputed native record, a move or another account's owner keeps a launch
   store.close()
 })
 
-test("a Fin an Apex on another device placed here since this sign-in began is this account's, from before placements recorded their owner", () => {
+test("a Fin an older build placed here for an Apex on another device, since this sign-in began, is this account's; an unmarked one since the marks began is nobody's", () => {
   const { store, register, facts, proof } = world("placed")
   // As a placement here writes it (`FinsHere.place`): its Thread and journal, under an Apex whose Thread and Session are
   // on the device that placed it, never in this store.
@@ -127,13 +127,18 @@ test("a Fin an Apex on another device placed here since this sign-in began is th
   const since = placed("since")
   // A Fin that followed its Apex away from here is no placement: its Apex's move says nothing of who started it.
   const followed = placed("followed", { account: "account", device: randomUUID(), name: "MacBook" })
-  // One an older build placed with no mark, as a build sharing this store, or one rolled back to, still does.
+  // This build opened the store only now, as an upgrade does: the placements above are an older build's, unmarked.
+  const upgraded = new DatabaseSync(store.path)
+  upgraded.prepare("UPDATE store_meta SET value = ? WHERE key = 'placements-marked-since'").run(String(clock++))
+  upgraded.close()
+  // Since then, only a placement's mark says it was placed, and whose: an edge of its shape, which any caller of
+  // `mako:live-start` can write, or an older build rolled back to writes with no word of its Apex's account, isn't one.
   const unmarked = placed("unmarked")
   const plan = store.ownLaunches(proof(enrolledAt))!
-  assert.deepEqual(plan.owned.map(row => row.session), [since.session, unmarked.session], "the Fins placed since the sign-in, with no Apex here to prove them by, marked or not")
+  assert.deepEqual(plan.owned.map(row => row.session), [since.session], "the Fin an older build placed since the sign-in, with no Apex here to prove it by")
   assert.equal(plan.kept["before-enrollment"], 1, "one placed before it could have been placed under another account")
-  assert.equal(plan.kept["not-a-launch"], 1, "one that followed its Apex is no launch here")
+  assert.equal(plan.kept["not-a-launch"], 2, "one that followed its Apex, and one with no mark since the marks began, are no launch here")
   const published = store.publication(owner)
-  assert.ok(published.threads.has(since.thread) && published.threads.has(unmarked.thread) && !published.threads.has(before.thread) && !published.threads.has(followed.thread))
+  assert.ok(published.threads.has(since.thread) && !published.threads.has(before.thread) && !published.threads.has(followed.thread) && !published.threads.has(unmarked.thread))
   store.close()
 })
