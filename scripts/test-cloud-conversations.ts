@@ -3783,6 +3783,22 @@ test("an answer refused as off while the account doesn't call its device quiet g
   assert.deepEqual(peer.answers, ["approval"], "taken once")
 })
 
+test("an answer held for a device the gateway can't reach goes over a direct route to it as that route opens", async () => {
+  const peer = await peerRoutes("lan")
+  // The device lost its internet but this Mac shares its network: the gateway refuses the answer as off, and holds it.
+  const answer = { kind: "answer" as const, conversationId: peer.first.conversation, requestId: "approval" }
+  const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }])
+  sent.catch(() => undefined)
+  await until("held for its device", () => peer.router.heldWrites().some((held) => held.waiting))
+  assert.deepEqual(peer.answers, [])
+  // The direct route opening is the only sign: the account says nothing, and the device sends no events.
+  await peer.connect()
+  await until("taken over the direct route", () => peer.answers.length > 0)
+  assert.ok((await sent).handled)
+  assert.deepEqual(peer.answers, ["approval"], "taken once")
+  assert.ok(peer.direct.some((op) => op.op === "host.live-permission"), "over the direct route")
+})
+
 test("an answer that waited for its device says the device's refusal once it wakes, as one answered there already", async () => {
   const peer = await peerRoutes("lan")
   const sent = peer.router.route("mako:live-permission", [peer.first.conversation, "gone", { kind: "choice", optionId: "allow" }])
