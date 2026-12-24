@@ -20,7 +20,8 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   Use the individual removal methods for subsequent changes.
 - Supply the latest authoritative activity in milliseconds and an opaque content revision.
   Carry live epoch and revision when known. A changed revision queues one newest read. A repaired
-  stream gap that invalidates a previously complete revision needs a changed revision as well.
+  stream gap that invalidates a previously complete revision sets `repair` instead: it queues the
+  same read, but it is the desktop's own mark, not the owner's word, so saved files stay valid.
   Set `online` false for a disconnected owner. Call `reconnect(device)` on a new link to resume
   interrupted reads. Reserve `read = beginRead()` just before a foreground newest request and
   pass `observe(row, snapshot, read)` the same number and the original row on completion.
@@ -838,6 +839,13 @@ Threads. Each reference requires its own enrollment, device, placement, conversa
 path hash. A Fin report also requires its producer’s current route and reading copy. Losing either
 page removes the reference. Deleting the last reference frees the bytes. Both the activity window
 and the copy’s own age limit offline use to seven days. A local hit checks the digest again.
+
+A saved file and the images on older saved pages follow what the owner last said about the
+conversation, not this desktop's repairs. When the desktop misses an account update and reads the
+listing again, it marks each copy to be checked again with its owner. An owner that's off can't
+answer that check, and nothing it said has changed, so its files and older page images still open.
+Once the listing says the conversation changed, they wait for the owner again. Each copy keeps the
+owner's revision as one short digest beside its own.
 
 The compact listing alone cannot prove a file. A settled Thread’s existing passive newest-page
 read can also keep up to two recent outputs totaling 16 KiB. Up to 512 additional lightweight references
