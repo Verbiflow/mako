@@ -1,12 +1,13 @@
 import { execFile, execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { homedir, tmpdir, userInfo } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { executableCandidates } from "@mako/host/base/executable"
 import { CURSOR_CLI_KEYCHAIN_ACCOUNT, CURSOR_CLI_KEYCHAIN_SERVICE } from "@mako/host/harnesses/cursor/sdk/cli-keychain"
+import { assertRealModels } from "./lib/real-models.mjs"
 import { removeScratchSync } from "./lib/scratch-processes.mjs"
 import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/sealed-profile.ts"
 
@@ -121,8 +122,15 @@ function readJsonFile<T>(path: string, schema: z.ZodType<T>): T | undefined {
   }
 }
 
-/** The person's sign-ins, read once; nothing here writes anywhere. */
+/**
+ * The person's sign-ins, read once; nothing here writes anywhere. A harness given them sends to the person's accounts,
+ * so reading their own home's takes the real-model opt-in (`lib/real-models.mjs`): every scratch home and packaged app
+ * signed in as them comes through here. A test's stand-in person, with a home and HOME of its own, needs none.
+ */
 export function readPersonSignIns(real = homedir()): PersonSignIns {
+  // Their keychain is read under this process's HOME whatever `real` is, so a stand-in person needs a HOME of its own too.
+  const person = resolve(userInfo().homedir)
+  if (resolve(real) === person || resolve(homedir()) === person) assertRealModels("a run signed in as the person", "prompts to the person's own harness accounts")
   const claude = ClaudeKeychain.safeParse(JSON.parse(keychainSecret("Claude Code-credentials") ?? "null")).data
   const claudeAccount = readJsonFile(join(real, ".claude.json"), ClaudeState)?.oauthAccount
   const codex = readJsonFile(join(real, ".codex", "auth.json"), CodexAuth)
@@ -132,6 +140,15 @@ export function readPersonSignIns(real = homedir()): PersonSignIns {
   const devinPath = join(real, ".local", "share", "devin", "credentials.toml")
   const devin = existsSync(devinPath) ? readFileSync(devinPath) : undefined
   return { ...claude && { claude }, ...claudeAccount && { claudeAccount }, ...codex && { codex }, ...grok && { grok }, ...cursor && { cursor }, ...devin && { devin } }
+}
+
+/**
+ * A file of the person's own sign-in, for a harness that must share it rather than hold a copy (Devin's
+ * `credentials.toml`, linked into a sealed home, renews in place). Takes the opt-in, as `readPersonSignIns` does.
+ */
+export function personSignInFile(...parts: string[]): string {
+  assertRealModels(`a run linked to the person's ${parts.join("/")}`, "prompts to the person's own harness account")
+  return join(homedir(), ...parts)
 }
 
 /**

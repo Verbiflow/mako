@@ -4,11 +4,11 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PromptDeliveryEvidence } from "@mako/host/contracts/prompt-delivery"
-import { allowLiveProviderTest } from "./fixtures/live-provider-test.ts"
+import { requireRealModels } from "./lib/real-models.mjs"
 
 // Refused before Mako's driver and stores load: refused after them (some 800 modules compiled), a child now and then
 // stuck as it ended, on a busy runner, and the gate waited on it (`test-live-provider-test`, 2026-12-04).
-allowLiveProviderTest()
+requireRealModels("OpenCode prompt identity", "a prompt to OpenCode Zen's hosted free models")
 const { OpenCodeProvider } = await import("../packages/sessions/src/providers/opencode.ts")
 const { createOpenCodeDriver } = await import("@mako/host/harnesses/opencode/live-driver")
 const { OpenCodeServers } = await import("@mako/host/harnesses/opencode/servers")
