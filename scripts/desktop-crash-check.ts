@@ -188,6 +188,15 @@ async function check() {
       return [/desktop starting/, /renderer exited: .*exit/, /reloading after crash/].every((line) => line.test(kept))
     }, "the desktop log must name the start, the renderer's exit and the reload")
     await until(async () => (await readdir(join(app.getPath("crashDumps"), "pending"))).some((name) => name.endsWith(".dmp")), "native crashes must leave a local minidump")
+
+    // Main's own Quit: it asks its windows to save, keeps their word itself (a word it sent on to the host would hold the
+    // quit to its 15 s deadline and fail it) and then quits. The quit is stopped here so the check can report.
+    await window.webContents.executeJavaScript(`window.mako.onEvent((event) => { if (event.type === "app-shutdown") { window.asked = true; void window.mako.acknowledgeShutdown(event.requestId).then(() => { window.kept = true }) } }); true`)
+    let quitting = false
+    app.once("before-quit", (event) => { quitting = true; event.preventDefault() })
+    await window.webContents.executeJavaScript("window.mako.quitClient().then(() => true)")
+    await until(() => quitting, "main quits once its window has saved, keeping the window's word itself", 5_000)
+    assert.deepEqual(await window.webContents.executeJavaScript("[window.asked === true, window.kept === true]"), [true, true], "main asked its window and kept its word")
   } finally {
     for (const window of BrowserWindow.getAllWindows()) window.destroy()
   }

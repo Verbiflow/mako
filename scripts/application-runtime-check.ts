@@ -238,8 +238,13 @@ async function checkRuntime() {
     ])
     await retry
     assert.deepEqual(completed, ["quit"])
+    // A word for a request that isn't the current one is refused: a desk that took it would close while the host stays.
+    await assert.rejects(
+      invokeRuntime(socket, one, "mako:shutdown-ack", [randomUUID()]),
+      /no longer active/
+    )
     console.log(
-      "Real Electron host and private-socket clients: shared deferred operation, cross-window cancellation, exact-run stop, held queue, blocked new sends, and all-window shutdown acknowledgements passed"
+      "Real Electron host and private-socket clients: shared deferred operation, cross-window cancellation, exact-run stop, held queue, blocked new sends, all-window shutdown acknowledgements and a stale word refused passed"
     )
   } catch (error) {
     console.error(error)
