@@ -2,6 +2,7 @@ import type { ThreadPage } from "@mako/sessions"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import type { LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 import { UNREPAIRED_READ } from "@mako/host/contracts/live-conversations"
+import { electronRefusal } from "./mock-electron-error"
 import type { ThreadRef } from "@/lib/types"
 import { MOCK_MACHINES } from "./mock-cloud-account"
 
@@ -40,7 +41,7 @@ export function awayRepairing(now: boolean): void {
 /** The chart as the Studio's host answers a read of it: refused while the listing is repaired. */
 export function awayChart(path: string) {
   if (path !== AWAY_CHART) return undefined
-  if (repairing) throw new Error(UNREPAIRED_READ)
+  if (repairing) throw electronRefusal("mako:read-live-file", UNREPAIRED_READ)
   return { path, contents: "", size: 750, binary: true, truncated: false, media: "image" as const, mimeType: "image/png", previewUrl: CHART }
 }
 

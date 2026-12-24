@@ -11,11 +11,16 @@ import { atSize, capturedPage, navigate, wheelUntil, withMotion } from "./lib/te
  * couldn't confirm the conversation yet, it asks again by itself once the host says the repair completed (`live-listed`
  * with `ownerBack`, `readAgain`): the person presses nothing and scrolls nowhere.
  *
- * - A chart in one of another device's Threads (`?app=away-device&repairing`): refused saying why, then drawn; also when
- *   the refusal arrives after the repair completed. A chart that failed otherwise isn't asked for again.
- * - An earlier page of a long Thread (`?app=long-thread&repairing`): reaching the top asks for it and is refused, then
- *   it's read in with the reader still where they were; also when the refusal arrives after the repair completed. The
- *   rest of the newest turn's long command output, read as its row opens, the same way.
+ * - A chart in one of another device's Threads (`?app=away-device&repairing`): refused, saying it loads once this computer
+ *   has caught up, then drawn; also when the refusal arrives after the repair completed. A chart that failed otherwise
+ *   isn't asked for again.
+ * - A long Thread (`?app=long-thread&repairing`): the rest of the newest turn's long command output, read as its row
+ *   opens (and one that failed otherwise isn't asked for again); its prompt index, whose ticks the navigator draws; an
+ *   earlier page, asked for as the reader reaches the top, read in with the reader still where they were, also when the
+ *   refusal arrives after the repair completed; and a turn the window let go of (`&release`), read again as the reader
+ *   scrolls back to it.
+ *
+ * The mock desk's host refuses as Electron hands a refusal to a window, after its own words.
  *
  * Screenshots go to the printed directory, or to the directory given as the first argument.
  */
@@ -56,9 +61,9 @@ async function check() {
   withMotion(app)
   await app.whenReady()
   const watchdog = setTimeout(() => {
-    console.error("Read again verification exceeded its 240-second limit")
+    console.error("Read again verification exceeded its 360-second limit")
     app.exit(1)
-  }, 240_000)
+  }, 360_000)
   const window = new BrowserWindow({ width: 1280, height: 800, useContentSize: true, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   atSize(window, 1280, 800)
   const page = window.webContents
@@ -82,7 +87,8 @@ async function check() {
     }
   }
   const words = "[...document.querySelectorAll('[data-live-conversation]')].map((node) => node.innerText).join('\\n')"
-  const refusal = /couldn.t read the account.s Threads again/
+  // What a read refused during a repair says while it waits to be asked again.
+  const refusal = /catching up with the account/
 
   // A chart in one of the Studio's Threads, in the call that read it among the turn's reads. `setUp` runs in the page
   // before the chart is asked for.
@@ -153,8 +159,8 @@ async function check() {
   // An earlier page of a long Thread, asked for as the reader reaches the top. `setUp` runs in the page once it's open.
   const long = "10a90000-0001-4000-8000-0000000010a9"
   const held = `import('/src/state/acp-state.ts').then(({ acpStore }) => { const held = acpStore.get().conversations[${JSON.stringify(long)}]; return (held?.blocks?.length ?? 0) + (held?.base?.entries.length ?? 0) })`
-  const showLong = async () => {
-    await navigate(window, `${base}?mock&app=long-thread&questions=200&repairing&theme=dark`)
+  const showLong = async (query = "&repairing") => {
+    await navigate(window, `${base}?mock&app=long-thread&questions=200${query}&theme=dark`)
     // Opened as its row opens it: the rail holds many Threads above it.
     await until(`import('/src/state/acp-state.ts').then(({ acpStore }) => Boolean(acpStore.get().conversations[${JSON.stringify(long)}]))`, "the long Thread listed")
     await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
@@ -195,6 +201,68 @@ async function check() {
   await evaluate("window.longScene.repaired(), true")
   await until(`!${refusal}.test(${words}) && (${words}).split("keeps its rows by path").length > 100`, "the rest of its output read once the repair completed")
   console.log("The rest of a long output refused while the listing was repaired is read by itself once the repair completes")
+
+  // The rest of that output failing otherwise isn't the host's to fix by reading its list again: it waits for the person.
+  await showLong("")
+  await evaluate(`(() => {
+    const read = window.mako.liveRead
+    window.__details = 0
+    window.mako.liveRead = (id, input) => {
+      if (input?.kind !== "detail") return read(id, input)
+      window.__details++
+      return Promise.reject(new Error("Error invoking remote method 'mako:live-read': Error: That retained history item is unavailable."))
+    }
+    return true
+  })()`)
+  await until(`Boolean(${group})`, "the newest turn's calls")
+  await evaluate(`${group}.click(), true`)
+  await until(`Boolean(${run})`, "the newest turn's command")
+  await evaluate(`${run}.click(), true`)
+  await until(`/retained history item is unavailable/.test(${words})`, "the rest of its output failed")
+  const details = await evaluate("window.__details")
+  await evaluate("window.longScene.repaired(), true")
+  await wait(1_500)
+  assert.equal(await evaluate("window.__details"), details, "an output that failed otherwise isn't asked for again")
+  console.log("The rest of a long output that failed otherwise isn't asked for again when the owner is back")
+
+  // Its prompt index, refused as it opens: the navigator draws a tick for every question once the repair completed,
+  // with the reader still at the newest page.
+  // Its ticks group questions when they don't fit, so the count is the one the navigator names.
+  const questions = "parseInt(document.querySelector('[data-navigator-tick]')?.parentElement?.getAttribute('aria-label') ?? '0')"
+  await showLong()
+  await until(`${questions} > 0`, "the navigator's questions for the newest page")
+  await wait(1_000)
+  const loaded = await evaluate(questions)
+  assert.ok(loaded < 200, `only the newest page's questions while the index is refused (${loaded})`)
+  await evaluate("window.longScene.repaired(), true")
+  await until(`${questions} === 200`, "every question once the repair completed")
+  console.log(`A prompt index refused while the listing was repaired is read by itself once the repair completes (${loaded} questions, then 200)`)
+
+  // A turn the window let go of, read again as the reader scrolls back down to it during a repair.
+  const releasedTurns = `import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[${JSON.stringify(long)}]?.releasedTurns?.length ?? 0)`
+  await showLong("&release")
+  await evaluate(holdEarlier(false))
+  await wheelUntil(window, "document.querySelector('[data-transcript-viewport]')", "window.__earlier > 2", { timeout: 30_000 })
+  // The window looks for turns past its share when what it holds or reads changes, at most every 5 seconds: a reader
+  // resting at the top for that long and moving a little lets the turns it read longest ago go.
+  await wait(5_500)
+  await evaluate("(() => { document.querySelector('[data-transcript-viewport]').scrollTop += 4; return true })()")
+  await until(`${releasedTurns}.then((count) => count > 0)`, "turns the window let go of")
+  const turn = await evaluate(`import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[${JSON.stringify(long)}].releasedTurns[0].id)`)
+  const released = `document.querySelector('[data-exchange=${JSON.stringify(turn)}]')`
+  await evaluate("window.longScene.repair(), true")
+  // Only turns near the reader are drawn: the reader wheels down until it's in view.
+  await wheelUntil(window, "document.querySelector('[data-transcript-viewport]')",
+    `(() => { const box = ${released}?.getBoundingClientRect(); return Boolean(box && box.bottom > 0 && box.top < innerHeight) })()`,
+    { deltaY: 400, timeout: 30_000 })
+  await until(`${released}?.hasAttribute('data-unloaded') && /Loading turn/.test(${released}.innerText)`, "the turn let go of, in view, asked for")
+  await wait(1_500)
+  assert.ok(await evaluate(`${released}.hasAttribute('data-unloaded')`), "not read in while refused")
+  assert.match(await evaluate(`${released}.innerText`), /Loading turn/, "it waits, offering nothing to press")
+  await capture("released-turn-refused-during-repair")
+  await evaluate("window.longScene.repaired(), true")
+  await until(`${released} && !${released}.hasAttribute('data-unloaded')`, "the turn read again once the repair completed")
+  console.log("A turn the window let go of, refused while the listing was repaired, is read again by itself once the repair completes")
 
   let before = await openLong(holdEarlier(false))
   await wait(1_500)

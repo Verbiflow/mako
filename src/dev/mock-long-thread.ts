@@ -1,6 +1,7 @@
 import type { Entry } from "@mako/sessions/entries"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { UNREPAIRED_READ } from "@mako/host/contracts/live-conversations"
+import { electronRefusal } from "./mock-electron-error"
 import type { LiveRequest, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 import { arrayBlocks, historyCapture, historyPage, historyRange, HistoryVersions, type HistoryValue } from "@mako/host/contracts/history-pages"
 import { promptWords, snapshotPromptIndex } from "@mako/host/contracts/prompt-index"
@@ -12,9 +13,13 @@ import type { ThreadRef } from "@/lib/types"
  * Mako's journal, read a page at a time as a host serves it: the snapshot holds the newest page, earlier pages and
  * ranges come from the same contract functions the host's reader calls, and the prompt index from the same build.
  * What the turn navigator is checked against: a tick for every question, loaded or not.
- * `&repairing`: this desk's host is reading the account's list again after it missed an update, so an earlier page, or
- * the rest of the newest turn's long command output, is refused as the host refuses a read it can't confirm yet, until `window.longScene.repaired()` says the repair
- * completed, as the host says it (`live-listed` with `ownerBack`).
+ * `&repairing`: this desk's host began reading the account's list again, after it missed an update, just as the window
+ * read the Thread's newest page. Every read after it (an earlier page, a turn this window let go of, its view read
+ * again, the prompt index, the rest of the newest turn's long command output) is refused as the host refuses a read it
+ * can't confirm yet, until `window.longScene.repaired()` says the repair completed, as the host says it (`live-listed`
+ * with `ownerBack`). `window.longScene.repair()` begins one later.
+ * `&release`: the window lets go of this Thread's turns past a small budget (64 KB, where a desk allows 24 MB), as it
+ * does of a long one's, so a turn scrolled back to is read again.
  */
 
 export const LONG_THREAD = "10a90000-0000-4000-8000-0000000010a9"
@@ -132,14 +137,17 @@ export function longReader(snapshot: LiveSnapshot, repairing: () => boolean = ()
   const versions = new HistoryVersions()
   const live = arrayBlocks(snapshot.blocks)
   const expired = () => new Error("This history view expired. Open the conversation again to refresh it.")
+  // A repair refuses every read the window makes once it holds the view it opened with.
+  let viewed = false
   return (input) => {
+    if (viewed && repairing()) throw electronRefusal("mako:live-read", UNREPAIRED_READ)
     if (input.kind === "snapshot") {
+      viewed = true
       if (input.ifCurrent?.token === token && input.epoch === EPOCH && input.ifCurrent.revision === snapshot.revision)
         return { kind: "unchanged", token, revision: snapshot.revision, epoch: EPOCH }
       return historyCapture(token, snapshot, versions, input.epoch === EPOCH ? input.from : undefined, live)
     }
     if (input.kind === "part" || input.token !== token) throw expired()
-    if ((input.kind === "earlier" || input.kind === "detail") && repairing()) throw new Error(UNREPAIRED_READ)
     if (input.kind === "earlier") return historyPage(token, snapshot, input.before, versions, live)
     if (input.kind === "range") return historyRange(token, snapshot, input.from, input.to, versions, live)
     if (input.kind === "prompts") return snapshotPromptIndex(token, snapshot, live, input.before)

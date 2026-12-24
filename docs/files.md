@@ -182,12 +182,19 @@ read from this computer's copy of an owner that's off is judged the same way, af
 as well as before, so a relist of the same Session or a repair begun meanwhile doesn't refuse it.
 A read refused because the list couldn't be read again fixes itself: the host remembers the
 conversation, and once a read of the list completes it names it to its windows with the owners that
-came back (`live-listed` with `ownerBack`), once, and forgets it. The window asks again what it was
-refused that way (`UNREPAIRED_READ`), and only that: a picture or file the transcript shows and the
-rest of a long tool output (`whenReadAgain`), and an earlier page asked for as the reader reached the
-top (`readAgain`), with the reader still where they were. A refusal that arrives after the window was
-told is asked again all the same. Nothing asks on a timer, and a link that keeps dropping refuses
-again until a read of the list completes, then asks once more. An earlier page waits for a read of the conversation already in flight (the one an owner
+came back (`live-listed` with `ownerBack`), once, and forgets it. An owner whose link or direct route
+comes back while the list is still being read is named then too, not before: its windows' reads would
+only be refused again. The window asks again what it was refused that way (`UNREPAIRED_READ`), and
+only that: a picture or file the transcript shows, the rest of a long tool output and a turn it let go
+of (`whenReadAgain`), the prompt index once it holds the view again (the same naming reads that view
+again), and an earlier page asked for as the reader reached the top (`readAgain`), with the reader
+still where they were. Until then each says the computer is catching up and that it loads once it
+has (`CATCHING_UP`), rather than the host's words, which ask the person to open it again. A read that
+joins one already in flight is asked again past the naming that read began before
+(`readBeganAt`), not the one it joined after: the refusal it shares came after it. A refusal that
+arrives after the window was told is asked again all the same. Nothing asks on a timer, and a link
+that keeps dropping refuses again until a read of the list completes, then asks once more. The
+host logs that a read waits on the list once for each read of the list it waits on. An earlier page waits for a read of the conversation already in flight (the one an owner
 coming back starts), which draws over the window it began with and would take a page put before it
 meanwhile away.
 

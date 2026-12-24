@@ -737,11 +737,16 @@ export function installMockBridge() {
     liveSnapshots.set(LONG_CONVERSATION, longThread)
     boot.live.push(longSummary(longThread))
     Reflect.set(window, "longScene", {
+      repair: () => {
+        longRepairing = true
+      },
       repaired: () => {
         longRepairing = false
         emit({ type: "live-listed", summaries: [longSummary(longThread)], ownerBack: true })
       },
     })
+    if (new URLSearchParams(window.location.search).has("release"))
+      void import("@/state/live-residency").then(({ watchLiveResidency }) => watchLiveResidency(undefined, 64 * 1024))
   }
   if (scene === "busy") {
     BUSY_SESSIONS.forEach((entry, index) => liveSnapshots.set(entry.conversation, busySnapshot(index)))
