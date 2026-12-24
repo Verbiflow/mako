@@ -34,6 +34,8 @@ import { decodeRuntimeValue, readEventLine } from "@mako/host/contracts/runtime-
 
 const harness = "codex"
 const path = "/tmp/rollout-retained.jsonl"
+/** What the test reads of a snapshot its method returns: its base page's entries. */
+const SnapshotEntriesSchema = z.object({ base: z.object({ entries: z.array(EntrySchema) }) })
 const frames = (from: number, to: number): RecordRef => ({ file: "mako-streams:codex/rollout-retained.jsonl", ranges: [[from, to]] })
 const scratch = mkdtempSync(join(tmpdir(), "mako-retained-images-"))
 const root = join(scratch, "conversations")
@@ -182,7 +184,7 @@ try {
   // SAFETY: only `mako:live-snapshot` runs, against this owner.
   declareConversationMethods(methods, { conversations: { live: owner }, threads: {}, workspaces: {} } as never)
   const snapshotOf = async (client: string) => {
-    const read = z.object({ base: z.object({ entries: z.array(EntrySchema) }) }).parse(decodeRuntimeValue(await methods.invoke("mako:live-snapshot", [id], client)))
+    const read = SnapshotEntriesSchema.parse(decodeRuntimeValue(await methods.invoke("mako:live-snapshot", [id], client)))
     return image(read.base.entries)
   }
   assert.deepEqual(await snapshotOf("gateway:web:share-0123456789abcdef"), shown(inline), "a viewer's whole snapshot holds the image inline")
