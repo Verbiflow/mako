@@ -3761,7 +3761,7 @@ export class CloudConversations {
               continue
             }
             if (!current()) return
-            const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text })
+            const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text, ...(frame.n !== undefined && { n: frame.n }) })
             // A numbered stream replays everything through its opening head before relaying new activity.
             if (verdict.kind === "notice" || verdict.kind === "reread") openingHead = frame.seq
             if (verdict.kind === "notice" || verdict.kind === "reread") follow.ready = true
@@ -3832,8 +3832,9 @@ export class CloudConversations {
    * the gateway (`askDirectTail`), goes to the windows rather than a whole read. The gateway watched the conversation
    * before it said so, and the ask follows on its link to the device, so the two together miss nothing; a batch both
    * carry goes once (`#relay`). False when there's nothing to ask from, or the device has no tail that reaches so far
-   * back (its linger ran out) or is a build from before the call: the caller reads it again. One numbering across
-   * routes would leave the gateway nothing it can't resume, and this nothing to do.
+   * back, or is a build from before the call: the caller reads it again. A device that numbers its direct route by its
+   * own numbers (`n`) is asked from the last one had, whichever route brought it, and answers from what it keeps for
+   * both routes, however long ago the follower left its direct route.
    */
   async #caughtUpFromDirect(entry: Entry, cursor: StreamCursor, head: number, connection: Connection): Promise<boolean> {
     const place = cursor.places().direct

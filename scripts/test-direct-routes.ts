@@ -26,6 +26,7 @@ import {
   subprotocols,
   type ClientSessionOverSockets,
   type EventFrame,
+  type GatewayClientFrame,
   type LiveForm,
   type MessageSocket,
   type Operation,
@@ -36,7 +37,8 @@ import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } fro
 import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { LINGER_MS, StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
-import { DIRECT_TAIL_CHARS, DirectWatchers } from "@mako/host/transport/direct-server"
+import { DIRECT_TAIL_CHARS, DirectWatchers, type DirectReader } from "@mako/host/transport/direct-server"
+import { KEPT_UPDATES, KeptUpdates } from "@mako/host/transport/kept-updates"
 import { directTailAnswer } from "@mako/host/usage/cloud-account-methods"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
 import { gatewayHostCalls } from "@mako/host/transport/gateway-client"
@@ -334,7 +336,7 @@ test("a watched conversation is numbered from far above any gateway's, kept, and
 test("direct watchers get an update in the compact form only while every one of them reads it", () => {
   const got: Array<[string, string]> = []
   const forms = new Map<string, LiveForm>([["phone", COMPACT_LIVE_FORM], ["old", WHOLE_LIVE_FORM]])
-  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => forms.get(watcher) ?? WHOLE_LIVE_FORM, () => 1_000)
+  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => ({ form: forms.get(watcher) ?? WHOLE_LIVE_FORM, numbered: false }), () => 1_000)
   watchers.watch("c", "phone", 0)
   watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
   watchers.live("c", "whole 2", { n: 2 })
@@ -347,7 +349,7 @@ test("direct watchers get an update in the compact form only while every one of 
 test("another host watching directly hears a roster as what changed, while every watcher reads that form", () => {
   const got: Array<[string, string]> = []
   const forms = new Map<string, LiveForm>([["mac", DIRECT_LIVE_FORM], ["phone", COMPACT_LIVE_FORM]])
-  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => forms.get(watcher) ?? WHOLE_LIVE_FORM, () => 1_000)
+  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => ({ form: forms.get(watcher) ?? WHOLE_LIVE_FORM, numbered: false }), () => 1_000)
   watchers.watch("c", "mac", 0)
   watchers.live("c", "whole 1", { n: 1, compact: "compact 1", rostered: "rostered 1" })
   watchers.live("c", "whole 2", { n: 2, compact: "compact 2" })
@@ -360,7 +362,7 @@ test("another host watching directly hears a roster as what changed, while every
 test("another host watching directly hears a history page as what changed only while every watcher reads page patches", () => {
   const got: Array<[string, string]> = []
   const forms = new Map<string, LiveForm>([["mac", DIRECT_LIVE_FORM], ["older", ROSTER_LIVE_FORM]])
-  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => forms.get(watcher) ?? WHOLE_LIVE_FORM, () => 1_000)
+  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => ({ form: forms.get(watcher) ?? WHOLE_LIVE_FORM, numbered: false }), () => 1_000)
   assert.equal(DIRECT_LIVE_FORM, BASE_PATCH_LIVE_FORM)
   watchers.watch("c", "mac", 0)
   watchers.live("c", "whole 1", { n: 1, compact: "compact 1", rostered: "rostered 1", patched: "patched 1" })
@@ -373,40 +375,79 @@ test("another host watching directly hears a history page as what changed only w
   watchers.close()
 })
 
+/**
+ * A device's direct watchers fed as its Session publisher feeds them (`SessionPublisher.event`): each update numbered,
+ * and while watched kept for both routes (`KeptUpdates`) and sent to whoever watches.
+ */
+function fedWatchers(reader: (watcher: string) => DirectReader = () => ({ form: DIRECT_LIVE_FORM, numbered: false }), deliver: (watcher: string, frame: GatewayClientFrame) => void = () => {}) {
+  const kept = new KeptUpdates(1_000)
+  const watchers = new DirectWatchers<string>(runtimeId, deliver, reader, () => 1_000)
+  watchers.from({ head: (conversation) => kept.head(conversation), since: (conversation, after, reads) => kept.since(conversation, after, reads), unwatched: (conversation) => kept.drop(conversation) })
+  const live = (conversation: string, text: string, lines: { compact?: string; rostered?: string } = {}): number => {
+    const n = kept.number(conversation)
+    if (!watchers.watches(conversation)) return n
+    kept.keep(conversation, { n, text, ...(lines.compact !== undefined && { compact: lines.compact }), ...(lines.rostered !== undefined && { formed: { line: lines.rostered, form: ROSTER_LIVE_FORM } }) })
+    watchers.live(conversation, text, { n, ...lines })
+    return n
+  }
+  return { kept, watchers, live }
+}
+
 test("a watcher back after its link dropped picks up the compact updates it missed, rather than reading again", () => {
   const got: string[] = []
-  const watchers = new DirectWatchers<string>(runtimeId, (_, frame) => void (frame.type === "event" && got.push(frame.event.event.text)), () => DIRECT_LIVE_FORM, () => 1_000)
+  const { watchers, live } = fedWatchers(undefined, (_, frame) => void (frame.type === "event" && got.push(frame.event.event.text)))
   const [head] = watchers.watch("c", "mac", 0)
   assert.ok(head?.type === "event")
   const seen = head.event.seq
   watchers.unwatch("c", "mac")
   watchers.watch("c", "other", 0)
-  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
-  watchers.live("c", "whole 2", { n: 2, compact: "compact 2", rostered: "rostered 2" })
+  live("c", "whole 1", { compact: "compact 1" })
+  live("c", "whole 2", { compact: "compact 2", rostered: "rostered 2" })
   const back = watchers.watch("c", "mac", seen).flatMap((frame) => frame.type === "event" ? [frame.event.event.text] : [])
-  assert.deepEqual(back.slice(1), ["compact 1", "rostered 2"], "the updates it missed, in the forms they went in")
+  assert.deepEqual(back.slice(1), ["compact 1", "rostered 2"], "the updates it missed, in the newest forms it reads")
   assert.ok(!back[0]?.includes("reread"), "after the head notice, not the notice to read again")
   watchers.close()
 })
 
-test("a watcher that left for the gateway is told what the direct route sent after its place there, while the route keeps it", (t) => {
+test("a direct route numbers a conversation by its owner's numbers, and says them to a watcher that reads them", () => {
+  const forms = new Map<string, DirectReader>([["new", { form: DIRECT_LIVE_FORM, numbered: true }], ["old", { form: DIRECT_LIVE_FORM, numbered: false }]])
+  const got: Array<[string, GatewayClientFrame]> = []
+  const { kept, watchers, live } = fedWatchers((watcher) => forms.get(watcher)!, (watcher, frame) => void got.push([watcher, frame]))
+  const opened = (watcher: string, after: number) => watchers.watch("c", watcher, after).flatMap((frame) => frame.type === "event" ? [frame.event] : [])
+  const [notice] = opened("new", 0)
+  assert.deepEqual(readStreamNotice(notice!.event.text), { streamNotice: "head", head: DIRECT_SEQ_BASE + kept.head("c"), n: kept.head("c") })
+  assert.equal(readStreamNotice(opened("old", 0)[0]!.event.text)?.n, undefined, "not to one that doesn't")
+  const n = live("c", "whole 1")
+  const sent = new Map(got.map(([watcher, frame]) => [watcher, frame.type === "event" ? frame.event : undefined]))
+  assert.equal(sent.get("new")?.seq, DIRECT_SEQ_BASE + n)
+  assert.equal(sent.get("new")?.n, n)
+  assert.equal(sent.get("old")?.seq, DIRECT_SEQ_BASE + n, "the same number to both")
+  assert.equal(sent.get("old")?.n, undefined)
+  // A watcher whose number is from before what's kept reads the conversation again, whole: nothing of it is applied.
+  for (let at = 0; at < KEPT_UPDATES + 1; at++) live("c", "more")
+  const behind = opened("new", DIRECT_SEQ_BASE + n)
+  assert.equal(behind.length, 1, "the notice alone")
+  assert.equal(readStreamNotice(behind[0]!.event.text)?.streamNotice, "reread")
+  watchers.close()
+})
+
+test("a watcher that left for the gateway is told what the direct route sent after its place there, while it's kept", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] })
-  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const { watchers, live } = fedWatchers()
   const [head] = watchers.watch("c", "mac", 0)
   assert.ok(head?.type === "event")
-  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
-  const place = head.event.seq + 1
+  const place = DIRECT_SEQ_BASE + live("c", "whole 1", { compact: "compact 1" })
   // Its link dropped: it went on through the gateway, and the conversation went on here, kept for its linger.
   watchers.unwatch("c", "mac")
-  watchers.live("c", "whole 2", { n: 2, compact: "compact 2", rostered: "rostered 2" })
-  watchers.live("c", "whole 3", { n: 3, compact: "compact 3" })
-  assert.deepEqual(watchers.tail("c", place, DIRECT_LIVE_FORM), { head: place + 2, lines: ["rostered 2", "compact 3"] }, "what it missed, in the forms they went in")
+  live("c", "whole 2", { compact: "compact 2", rostered: "rostered 2" })
+  live("c", "whole 3", { compact: "compact 3" })
+  assert.deepEqual(watchers.tail("c", place, DIRECT_LIVE_FORM), { head: place + 2, lines: ["rostered 2", "compact 3"] }, "what it missed, in the newest forms it reads")
   assert.deepEqual(watchers.tail("c", place + 2, DIRECT_LIVE_FORM), { head: place + 2, lines: [] }, "nothing, where it heard the last")
-  assert.equal(watchers.tail("c", place, WHOLE_LIVE_FORM), undefined, "nothing for a reader of a form they're not in")
+  assert.deepEqual(watchers.tail("c", place, WHOLE_LIVE_FORM), { head: place + 2, lines: ["whole 2", "whole 3"] }, "whole, for a reader of no other form")
   assert.equal(watchers.tail("c", Date.now(), DIRECT_LIVE_FORM), undefined, "nothing for a number of the gateway's")
   assert.equal(watchers.tail("other", place, DIRECT_LIVE_FORM), undefined, "nothing for a conversation not watched here")
   t.mock.timers.tick(LINGER_MS)
-  assert.equal(watchers.tail("c", place, DIRECT_LIVE_FORM), undefined, "nothing once its linger ran out")
+  assert.equal(watchers.tail("c", place, DIRECT_LIVE_FORM), undefined, "nothing once it's watched nowhere")
   watchers.close()
 })
 
@@ -420,17 +461,19 @@ test("a device logs each direct watcher joining, with its place and what it was 
   const trace = process.env.MAKO_GATEWAY_TRACE
   // Unfolded, as a run whose logs are kept says them.
   process.env.MAKO_GATEWAY_TRACE = "1"
-  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const { watchers, live } = fedWatchers()
   if (trace === undefined) delete process.env.MAKO_GATEWAY_TRACE
   else process.env.MAKO_GATEWAY_TRACE = trace
   const [head] = watchers.watch("c", "mac", 0)
   assert.ok(head?.type === "event")
-  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
+  live("c", "whole 1", { compact: "compact 1" })
   watchers.unwatch("c", "mac")
-  watchers.live("c", "whole 2", { n: 2, compact: "compact 2" })
+  live("c", "whole 2", { compact: "compact 2" })
   watchers.watch("c", "mac", head.event.seq + 1)
   watchers.unwatch("c", "mac")
   t.mock.timers.tick(LINGER_MS)
+  // Watched nowhere, it went on: what went by then isn't kept.
+  live("c", "whole 3")
   watchers.watch("c", "mac", head.event.seq + 2)
   stop()
   watchers.close()
@@ -438,28 +481,28 @@ test("a device logs each direct watcher joining, with its place and what it was 
 })
 
 test("a direct tail too large for one gateway message is read again instead", () => {
-  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const { watchers, live } = fedWatchers()
   const [head] = watchers.watch("c", "mac", 0)
   assert.ok(head?.type === "event")
   // A kept update may be 768 KiB, and its quotes are escaped twice on the way: 300,000 of them weigh 1.2 MB there.
-  watchers.live("c", `{"quoted":"${"\"".repeat(300_000)}"}`, { n: 1 })
+  live("c", `{"quoted":"${"\"".repeat(300_000)}"}`)
   assert.equal(watchers.tail("c", head.event.seq, DIRECT_LIVE_FORM), undefined, "over the bound: read again")
-  watchers.live("c", "small", { n: 2 })
+  live("c", "small")
   assert.deepEqual(watchers.tail("c", head.event.seq + 1, DIRECT_LIVE_FORM), { head: head.event.seq + 2, lines: ["small"] }, "under it: told")
   assert.ok(JSON.stringify(JSON.stringify({ head: 0, lines: ["x".repeat(DIRECT_TAIL_CHARS)] })).length > DIRECT_TAIL_CHARS)
   watchers.close()
 })
 
 test("a device tells what its direct route sent only of a conversation it still publishes", () => {
-  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const { watchers, live } = fedWatchers()
   const [head] = watchers.watch("c", "mac", 0)
   assert.ok(head?.type === "event")
-  watchers.live("c", "one", { n: 1 })
+  live("c", "one")
   const published = new Set(["c"])
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined, publication: () => ({ conversations: published, sessions: new Set(), threads: new Set(), natives: new Map(), review: false }) })
   const direct = { tail: (conversation: string, after: number, reads: LiveForm) => watchers.tail(conversation, after, reads) }
   assert.deepEqual(directTailAnswer(direct, publisher, "c", head.event.seq, DIRECT_LIVE_FORM), { head: head.event.seq + 1, lines: ["one"] })
-  // Archived, or no longer shared, while its tail lingers.
+  // Archived, or no longer shared, while it's kept.
   published.delete("c")
   assert.equal(directTailAnswer(direct, publisher, "c", head.event.seq, DIRECT_LIVE_FORM), null)
   publisher.close()
@@ -469,7 +512,7 @@ test("a device tells what its direct route sent only of a conversation it still 
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
   const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
-  publisher.direct({ watches: (conversation) => conversation === "c-direct", live: (conversation, _text, { n, rostered }) => live.push({ conversation, n, ...(rostered && { rostered }) }), ephemeral: () => undefined })
+  publisher.direct({ watches: (conversation) => conversation === "c-direct", from: () => undefined, live: (conversation, _text, { n, rostered }) => live.push({ conversation, n, ...(rostered && { rostered }) }), ephemeral: () => undefined })
   publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}", rostered: "{\"id\":\"c-direct\",\"rosterPatch\":{}}" })
   publisher.event("event", { type: "live-batch", conversation: "c-other", payload: "{\"id\":\"c-other\"}" })
   assert.deepEqual(live.map((each) => each.conversation), ["c-direct"])

@@ -2769,7 +2769,7 @@ export class CloudAccounts {
     const counts = this.#options.routeCounts?.session()
     const sockets = clientSessionOverSockets(
       // Saying the live form its followers read (`CloudConversations`, which relays it to windows that read it too).
-      async (endpoint) => new WebSocket(new URL(clientEndpointPath(endpoint, LIVE_FORM), cloud), subprotocols(await this.#connectionToken())),
+      async (endpoint) => new WebSocket(new URL(clientEndpointPath(endpoint, LIVE_FORM, { numbered: true }), cloud), subprotocols(await this.#connectionToken())),
       {
         credential: this.#credential(),
         heartbeatMs: PING_MS,
@@ -2792,7 +2792,7 @@ export class CloudAccounts {
       // A host trusts a device's own certificate on its local-network route, having learned it from the device.
       usable: (route) => route.kind === "tailnet" || route.cert !== undefined,
       // Another host reads its rosters as what changed, relayed to this host's windows as they came (`DIRECT_LIVE_FORM`).
-      open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, DIRECT_LIVE_FORM), route.url), await this.#connectionToken(), signal),
+      open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, DIRECT_LIVE_FORM, { numbered: true }), route.url), await this.#connectionToken(), signal),
       session: { credential: this.#credential(), heartbeatMs: PING_MS },
       changed: (runtimeId, state) => {
         this.#options.log?.("another device is reached another way", { stage: "route", route: state.via, ...routeFields(state) })

@@ -4,16 +4,15 @@ import type { RawData, WebSocket, WebSocketServer } from "ws"
 import {
   CLOSE_CODES,
   COMPACT_LIVE_FORM,
-  LiveTail,
   PING,
   PONG,
   PROTOCOL_VERSION,
   Payload,
   SUBPROTOCOL,
-  WHOLE_LIVE_FORM,
   WireError,
   answerUnreadable,
   declaredEphemeral,
+  declaredNumbered,
   LIVE_FORM_PARAM,
   decodeClientFrame,
   encodeGatewayClientFrame,
@@ -22,10 +21,8 @@ import {
   problem,
   sessionStream,
   streamConversation,
-  frameFor,
   portTunnelPath,
   readersForm,
-  readsLiveForm,
   saidLiveForm,
   type GatewayClientFrame,
   type MediaStreamId,
@@ -37,11 +34,12 @@ import {
 } from "@mako/protocol"
 import { ConnectionTokenError, type ConnectionPrincipal } from "@mako/protocol/connection-token"
 import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
-import { LINGER_MS, readStreamNotice } from "@mako/protocol/live-tail"
+import { LINGER_MS, streamNoticeText } from "@mako/protocol/live-tail"
 import type { DirectTail } from "../contracts/direct-routes.js"
 import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
 import { OperationLog } from "./operation-log.js"
 import { writtenFor, type LiveLines } from "./gateway.js"
+import type { KeptUpdates } from "./kept-updates.js"
 import { TunnelMux, type TunnelOpener, type TunnelReadings } from "./port-tunnel.js"
 
 /**
@@ -50,9 +48,9 @@ import { TunnelMux, type TunnelOpener, type TunnelReadings } from "./port-tunnel
  * itself alone. Every connection offers a connection token the gateway signed for this account (`verify`), renews it
  * in the socket, and acts only as its own device; anything without one is turned away before the WebSocket opens.
  *
- * Its live streams are this host's own watched conversations (`DirectWatchers`): each numbered here from
- * `DIRECT_SEQ_BASE`, its last updates kept as a gateway keeps them (`LiveTail`), so a watcher whose connection dropped
- * picks up where it was. Media watches and SSH are the gateway's alone: refused here, and a routed client never sends
+ * Its live streams are this host's own watched conversations (`DirectWatchers`): each numbered by its owner's numbers
+ * above `DIRECT_SEQ_BASE`, and resumed from what the owner keeps of it for both routes, so a watcher whose connection
+ * dropped picks up where it was. Media watches and SSH are the gateway's alone: refused here, and a routed client never sends
  * them this way.
  */
 
@@ -90,6 +88,8 @@ type Connection = {
   ephemeral: boolean
   /** The live form its URL says it reads: another host's says the rosters' one (`DIRECT_LIVE_FORM`). */
   form: LiveForm
+  /** Its URL says it reads the owner's numbers (`NUMBERED_PARAM`). */
+  numbered: boolean
   expiry: ReturnType<typeof setTimeout> | undefined
   conversations: Set<string>
   /** Its media streams, by the name it gave each, and the name the handler knows each by: unique across connections. */
@@ -134,7 +134,7 @@ export class DirectServer {
   constructor(options: DirectServerOptions) {
     this.#options = options
     this.#wss = new options.WebSocketServer({ noServer: true, maxPayload: DIRECT_FRAME_BYTES, perMessageDeflate: DIRECT_DEFLATE, handleProtocols: (offered) => (offered.has(SUBPROTOCOL) ? SUBPROTOCOL : false) })
-    this.watchers = new DirectWatchers(options.runtimeId, (watcher, frame, ephemeral) => this.#deliver(watcher, frame, ephemeral), (watcher) => watcher.form, options.now)
+    this.watchers = new DirectWatchers(options.runtimeId, (watcher, frame, ephemeral) => this.#deliver(watcher, frame, ephemeral), (watcher) => watcher, options.now)
   }
 
   get runtimeId(): string {
@@ -173,7 +173,7 @@ export class DirectServer {
       if (principal.userId !== this.#options.account()) return refuse(403, "account-mismatch")
       if (this.#options.removed(principal.deviceId)) return refuse(403, "removed")
       this.#readings.accepted += 1
-      this.#wss.handleUpgrade(request, socket, head, (ws) => (tunnel ? this.#serveTunnel(ws, principal) : this.#serve(ws, principal, declaredEphemeral(url), saidLiveForm(url.searchParams.get(LIVE_FORM_PARAM)))))
+      this.#wss.handleUpgrade(request, socket, head, (ws) => (tunnel ? this.#serveTunnel(ws, principal) : this.#serve(ws, principal, declaredEphemeral(url), saidLiveForm(url.searchParams.get(LIVE_FORM_PARAM)), declaredNumbered(url))))
     }, (error) => refuse(401, error instanceof ConnectionTokenError ? error.reason : "unverified"))
   }
 
@@ -200,8 +200,8 @@ export class DirectServer {
     this.#wss.close()
   }
 
-  #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: LiveForm): void {
-    const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set(), media: new Map(), opened: performance.now() }
+  #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: LiveForm, numbered: boolean): void {
+    const connection: Connection = { socket, principal, ephemeral, form, numbered, expiry: undefined, conversations: new Set(), media: new Map(), opened: performance.now() }
     this.#connections.add(connection)
     this.#expireAt(connection)
     this.#log.info("a device connected directly", { stage: "connect", route: "direct", outcome: "ok", connections: this.#connections.size })
@@ -226,7 +226,7 @@ export class DirectServer {
       socket.send(frame, { binary: true })
       return true
     }, ports.open)
-    const connection: Connection = { socket, principal, ephemeral: true, form: COMPACT_LIVE_FORM, expiry: undefined, conversations: new Set(), media: new Map(), tunnel, opened: performance.now() }
+    const connection: Connection = { socket, principal, ephemeral: true, form: COMPACT_LIVE_FORM, numbered: false, expiry: undefined, conversations: new Set(), media: new Map(), tunnel, opened: performance.now() }
     this.#connections.add(connection)
     this.#expireAt(connection)
     this.#watchShared()
@@ -462,10 +462,12 @@ const STATUS_WORDS = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 
 /**
  * What the host's Session publisher sends a direct watcher (`SessionPublisher.direct`): whether anyone here watches a
  * conversation, and each of its updates and passing states. The publisher numbers each update (`n`) once, for the
- * gateway and here alike.
+ * gateway and here alike, and keeps the last few for both.
  */
 export interface DirectSink {
   watches(conversation: string): boolean
+  /** Where the updates its watchers resume from are kept: the publisher's own (`KeptUpdates`). */
+  from(source: DirectSource | undefined): void
   /**
    * `compact`: the update in the compact live form, where it has one; `rostered`, in the rosters' form, where its roster
    * goes as what changed; `patched`, in the page patches' form, where its history page does. Each goes so to watchers
@@ -475,12 +477,19 @@ export interface DirectSink {
   ephemeral(conversation: string, text: string): void
 }
 
+type Watched<W> = { watchers: Set<W>; linger: ReturnType<typeof setTimeout> | undefined }
+
 /**
- * `left`: the form the last watcher to leave read. While none watches, updates are kept in it: only a watcher coming back
- * from its place reads them (one new to the stream starts at its head), and one that can't is told to read again
- * (`LiveTail.opening`), so whole lines would only weigh more, and read a history page again where a patch would do.
+ * What a device's direct watchers resume from: its owner's numbering of each conversation's updates and the last few of
+ * each, kept for both routes alike (`KeptUpdates`, which the host's Session publisher holds).
  */
-type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof setTimeout> | undefined; left?: LiveForm }
+export type DirectSource = Pick<KeptUpdates, "head" | "since"> & {
+  /** No direct watcher has `conversation` any more, its linger over: what's kept of it for them may go. */
+  unwatched(conversation: string): void
+}
+
+/** A source that has nothing: the numbering starts at 0 and no watcher is resumed, until the publisher gives its own. */
+const NO_SOURCE: DirectSource = { head: () => 0, since: (_conversation, after) => (after === 0 ? [] : undefined), unwatched: () => {} }
 
 /**
  * The most a direct tail answer carries, as encoded: below the 1 MiB a gateway message may carry, as a snapshot's chunk
@@ -491,10 +500,15 @@ export const DIRECT_TAIL_CHARS = 512 * 1024
 /** An update's number on its runtime, its trace, and the forms it has besides whole. */
 type LiveForms = LiveLines & { n: number; correlationId?: string }
 
+/** How a direct watcher reads: the live form it reads, and whether it reads the owner's numbers (`NUMBERED_PARAM`). */
+export type DirectReader = { form: LiveForm; numbered: boolean }
+
 /**
- * Each conversation watched directly: its stream numbered from `DIRECT_SEQ_BASE` up and its last updates kept, as the
- * gateway's runtime object keeps a watched conversation's, and kept `LINGER_MS` after its last watcher leaves so one
- * whose connection dropped finds what went by meanwhile.
+ * Each conversation watched directly, numbered by its owner's numbers (`DIRECT_SEQ_BASE + n`, so a direct number is
+ * always above a gateway's) and resumed from what the owner keeps of it (`DirectSource`), the same updates its gateway
+ * watchers are resent from. A follower is resumed at the last number it had, however long it was away and whichever
+ * route brought it. A conversation stays watched `LINGER_MS` after its last watcher leaves, so what goes by meanwhile
+ * is kept for one whose connection dropped.
  */
 export class DirectWatchers<W> implements DirectSink {
   readonly #log = new OperationLog("direct")
@@ -502,14 +516,15 @@ export class DirectWatchers<W> implements DirectSink {
   readonly #now: () => number
   readonly #watched = new Map<string, Watched<W>>()
   readonly #deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void
-  readonly #formOf: (watcher: W) => LiveForm
+  readonly #readerOf: (watcher: W) => DirectReader
+  #source: DirectSource = NO_SOURCE
   #updates = 0
 
-  /** `deliver`: where each watcher's frames go, and whether it's passing state. `formOf`: the live form a watcher reads. */
-  constructor(runtimeId: string, deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void, formOf: (watcher: W) => LiveForm, now: () => number = Date.now) {
+  /** `deliver`: where each watcher's frames go, and whether it's passing state. `readerOf`: how a watcher reads. */
+  constructor(runtimeId: string, deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void, readerOf: (watcher: W) => DirectReader, now: () => number = Date.now) {
     this.#runtimeId = runtimeId
     this.#deliver = deliver
-    this.#formOf = formOf
+    this.#readerOf = readerOf
     this.#now = now
   }
 
@@ -517,15 +532,22 @@ export class DirectWatchers<W> implements DirectSink {
     return { watched: this.#watched.size, updates: this.#updates }
   }
 
+  from(source: DirectSource | undefined): void {
+    this.#source = source ?? NO_SOURCE
+  }
+
   watches(conversation: string): boolean {
     return this.#watched.has(conversation)
   }
 
-  /** A watcher subscribes after `after`: the frames its subscription opens with (`LiveTail.opening`). */
+  /**
+   * A watcher subscribes after `after`: the frames its subscription opens with. The `head` notice, then the updates
+   * after `after` (none for a new watcher, 0), or the `reread` notice alone when they're not all kept.
+   */
   watch(conversation: string, watcher: W, after: number): GatewayClientFrame[] {
     let watched = this.#watched.get(conversation)
     if (!watched) {
-      watched = { tail: new LiveTail(DIRECT_SEQ_BASE + this.#now()), watchers: new Set(), linger: undefined }
+      watched = { watchers: new Set(), linger: undefined }
       this.#watched.set(conversation, watched)
       this.#log.info("a conversation is watched directly", { route: "direct", stage: "watch", outcome: "opened" })
     }
@@ -535,27 +557,28 @@ export class DirectWatchers<W> implements DirectSink {
     watched.watchers.add(watcher)
     const stream = sessionStream(this.#runtimeId, conversation)
     const at = new Date(this.#now()).toISOString()
-    const reads = this.#formOf(watcher)
-    const opening = watched.tail.opening(after, reads)
+    const reader = this.#readerOf(watcher)
+    const headN = this.#source.head(conversation)
+    const head = DIRECT_SEQ_BASE + headN
+    const updates = after === 0 ? [] : after > DIRECT_SEQ_BASE ? this.#source.since(conversation, after - DIRECT_SEQ_BASE, reader.form) : undefined
+    const notice = streamNoticeText({ streamNotice: updates ? "head" : "reread", head, ...(reader.numbered && headN > 0 && { n: headN }) })
     // Each watcher's place and what it was told, so a reread after a route move can be put in order with the watcher's.
-    const verdict = after === 0 ? "new" : readStreamNotice(opening[0]!.text)?.streamNotice === "reread" ? "reread" : "resumed"
-    this.#log.info("a watcher joined a conversation watched directly", { route: "direct", stage: "watch", outcome: "joined", reason: verdict,
-      after, head: watched.tail.head, updates: opening.length - 1, watchers: watched.watchers.size, lingered: lingered ? 1 : 0 })
-    return opening.map((kept) => {
-      const frame = frameFor({ ...kept, at: kept.at ?? at }, reads)
-      return { type: "event", event: { v: PROTOCOL_VERSION, stream, seq: frame.seq, at: frame.at, ...(frame.correlationId && { correlationId: frame.correlationId }), event: Payload.encoded(frame.text) } }
-    })
+    this.#log.info("a watcher joined a conversation watched directly", { route: "direct", stage: "watch", outcome: "joined", reason: after === 0 ? "new" : updates ? "resumed" : "reread",
+      after, head, updates: updates?.length ?? 0, watchers: watched.watchers.size, lingered: lingered ? 1 : 0 })
+    const frame = (seq: number, text: string, n?: number, correlationId?: string): GatewayClientFrame =>
+      ({ type: "event", event: { v: PROTOCOL_VERSION, stream, seq, at, ...(correlationId && { correlationId }), ...(n !== undefined && reader.numbered && { n }), event: Payload.encoded(text) } })
+    return [frame(head, notice), ...(updates ?? []).map((update) => frame(DIRECT_SEQ_BASE + update.n, update.line, update.n, update.correlationId))]
   }
 
   /**
    * A watcher that left the direct route for the gateway asks, through the gateway, what it missed here after `after`
-   * (`mako:direct-tail`): the lines a reader of `reads` is sent, and the number of the last; undefined when no tail is
-   * kept (its linger ran out), the tail no longer reaches back to `after`, or one of them is in a form it doesn't read.
+   * (`mako:direct-tail`): the lines a reader of `reads` is sent, and the number of the last; undefined when they're not
+   * all kept, or `after` is no number of this route's.
    */
   tail(conversation: string, after: number, reads: LiveForm): DirectTail | undefined {
-    const frames = this.#watched.get(conversation)?.tail.since(after)
-    if (!frames?.every((frame) => readsLiveForm(reads, frame.form))) return undefined
-    const tail = { head: frames.at(-1)?.seq ?? after, lines: frames.map((frame) => frame.text) }
+    const updates = after > DIRECT_SEQ_BASE ? this.#source.since(conversation, after - DIRECT_SEQ_BASE, reads) : undefined
+    if (!updates) return undefined
+    const tail = { head: updates.length ? DIRECT_SEQ_BASE + updates.at(-1)!.n : after, lines: updates.map((update) => update.line) }
     // Its lines are escaped again in the call's answer, and that again in the frame around it.
     return JSON.stringify(JSON.stringify(tail)).length > DIRECT_TAIL_CHARS ? undefined : tail
   }
@@ -563,32 +586,31 @@ export class DirectWatchers<W> implements DirectSink {
   unwatch(conversation: string, watcher: W): void {
     const watched = this.#watched.get(conversation)
     if (!watched?.watchers.has(watcher)) return
-    if (watched.watchers.size === 1) watched.left = this.#formOf(watcher)
     watched.watchers.delete(watcher)
-    this.#log.info("a watcher left a conversation watched directly", { route: "direct", stage: "watch", outcome: "left", head: watched.tail.head, watchers: watched.watchers.size })
+    const head = DIRECT_SEQ_BASE + this.#source.head(conversation)
+    this.#log.info("a watcher left a conversation watched directly", { route: "direct", stage: "watch", outcome: "left", head, watchers: watched.watchers.size })
     if (watched.watchers.size) return
     watched.linger = setTimeout(() => {
       if (this.#watched.get(conversation) !== watched || watched.watchers.size) return
       this.#watched.delete(conversation)
-      this.#log.info("a conversation watched directly went, its linger over", { route: "direct", stage: "watch", outcome: "closed", head: watched.tail.head })
+      this.#source.unwatched(conversation)
+      this.#log.info("a conversation watched directly went, its linger over", { route: "direct", stage: "watch", outcome: "closed", head: DIRECT_SEQ_BASE + this.#source.head(conversation) })
     }, LINGER_MS)
     watched.linger.unref()
   }
 
   live(conversation: string, text: string, options: LiveForms): void {
     const watched = this.#watched.get(conversation)
-    if (!watched) return
-    // In the newest form every watcher reads, as the gateway asks its runtime; one that comes reading an older one rereads.
-    const reads = watched.watchers.size ? readersForm([...watched.watchers].map(this.#formOf)).form : watched.left ?? WHOLE_LIVE_FORM
-    const { line, form } = writtenFor(text, options, reads)
-    const kept = watched.tail.take(line, new Date(this.#now()), { n: options.n, ...(options.correlationId && { correlationId: options.correlationId }), ...(form !== undefined && { form }) })
-    if (!kept) return
+    if (!watched?.watchers.size) return
+    // In the newest form every watcher reads, as the gateway asks its runtime.
+    const readers = [...watched.watchers].map((watcher) => [watcher, this.#readerOf(watcher)] as const)
+    const { line } = writtenFor(text, options, readersForm(readers.map(([, reader]) => reader.form)).form)
     this.#updates += 1
     const stream = sessionStream(this.#runtimeId, conversation)
-    for (const watcher of watched.watchers) {
-      const frame = frameFor(kept, this.#formOf(watcher))
-      this.#deliver(watcher, { type: "event", event: { v: PROTOCOL_VERSION, stream, seq: frame.seq, at: frame.at, ...(frame.correlationId && { correlationId: frame.correlationId }), event: Payload.encoded(frame.text) } })
-    }
+    const at = new Date(this.#now()).toISOString()
+    for (const [watcher, reader] of readers)
+      this.#deliver(watcher, { type: "event", event: { v: PROTOCOL_VERSION, stream, seq: DIRECT_SEQ_BASE + options.n, at, ...(options.correlationId && { correlationId: options.correlationId }),
+        ...(reader.numbered && { n: options.n }), event: Payload.encoded(line) } })
   }
 
   ephemeral(conversation: string, text: string): void {
