@@ -106,6 +106,21 @@ type Kind = (typeof KINDS)[number]
 const FAMILY = {
   text: "text", thinking: "thk", command: "out", "large-output": "big", edit: "edit", plan: "plan", image: "img", question: "quest", approval: "ask", "watcher-send": "sent",
 } as const satisfies Record<Kind, string>
+/* Schemas made once, at module scope (`check-inline-schemas`). */
+const Text = z.string()
+const Num = z.number()
+const MaybeNumber = z.number().optional()
+const Bool = z.boolean()
+const AnyJson = z.json()
+const JsonArray = z.array(z.json())
+const Kind = z.enum(KINDS)
+const Kinds = z.array(Kind)
+const Why = z.object({ why: z.string().optional() }).loose()
+const Address = z.object({ port: z.number() })
+const Started = z.object({ api: z.string(), signIn: z.string().optional(), status: z.string() }).loose()
+const Status = z.object({ status: z.string() }).loose().nullable()
+const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().optional(), name: z.string().optional(), tools: z.array(z.object({ name: z.string().optional() }).loose()).optional(), parameters: z.object({ properties: z.record(z.string(), z.unknown()).optional() }).loose().optional() }).loose()) }).loose()
+
 const words = (family: string, n: number, count: number) => Array.from({ length: count }, (_, index) => `mk${family}${n}w${index + 1}`)
 
 /**
@@ -115,7 +130,7 @@ const words = (family: string, n: number, count: number) => Array.from({ length:
 function cardReply(heard: string, count: number): ScriptedReply {
   const last = [...heard.matchAll(/CARD-([a-z-]+)-(\d+)/g)].at(-1)
   if (!last) return { text: "Ready." }
-  const read = z.enum(KINDS).safeParse(last[1])
+  const read = Kind.safeParse(last[1])
   if (!read.success) return { text: "Ready." }
   const kind = read.data
   const n = Number(last[2])
@@ -241,10 +256,10 @@ async function device(): Promise<void> {
   const ops = {
     clock: async () => now(),
     start: async (args) => {
-      const name = z.string().parse(args.name)
-      const cloud = z.string().parse(args.cloud)
+      const name = Text.parse(args.name)
+      const cloud = Text.parse(args.cloud)
       const owner = args.owner === true
-      count = z.number().optional().parse(args.words) ?? count
+      count = MaybeNumber.parse(args.words) ?? count
       const home = join(root, name)
       const dataRoot = join(home, "data")
       mkdirSync(join(home, ".mako"), { recursive: true })
@@ -252,7 +267,7 @@ async function device(): Promise<void> {
       mkdirSync(join(dataRoot, "cloud"), { recursive: true, mode: 0o700 })
       writeFileSync(join(dataRoot, "cloud", "sign-ins.json"), JSON.stringify({ version: 2, sharing: false, accessOnly: true, inStep: {} }), { mode: 0o600 })
       // A direct listener takes the port it kept last, so the driver knows it before the host starts and can carry it.
-      const directPort = z.number().optional().parse(args.directPort)
+      const directPort = MaybeNumber.parse(args.directPort)
       if (directPort !== undefined) {
         mkdirSync(join(dataRoot, "direct"), { recursive: true, mode: 0o700 })
         writeFileSync(join(dataRoot, "direct", "ports.json"), JSON.stringify({ lan: directPort }))
@@ -295,7 +310,7 @@ async function device(): Promise<void> {
         ...(values.codex && { PATH: `${values.codex}${delimiter}${process.env.PATH ?? ""}` }),
       }
       for (const variable of ["CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
-      const electron = z.string().parse(createRequire(import.meta.url)("electron"))
+      const electron = Text.parse(createRequire(import.meta.url)("electron"))
       const command = hostCommand({ executable: electron, args: [process.cwd()], env })
       child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore" })
       let failed = ""
@@ -307,15 +322,15 @@ async function device(): Promise<void> {
       const account = AccountSchema.parse(await call("mako:cloud-sign-in", []))
       return { api, signIn: account.state.url, status: account.state.status, platform: process.platform }
     },
-    fetch: async (args) => (await fetch(z.string().parse(args.url), { redirect: "manual" })).status,
+    fetch: async (args) => (await fetch(Text.parse(args.url), { redirect: "manual" })).status,
     signedIn: async () => {
       for (const deadline = Date.now() + 5 * 60_000; ; await sleep(300)) {
         const account = AccountSchema.parse(await call("mako:cloud-account", []))
-        if (account.state.status === "signed-in" && account.state.account?.entitlements.includes("cloud")) return z.string().parse(account.state.device?.id)
+        if (account.state.status === "signed-in" && account.state.account?.entitlements.includes("cloud")) return Text.parse(account.state.device?.id)
         if (Date.now() > deadline) throw new Error(`not signed in: ${account.state.status}`)
       }
     },
-    call: async (args) => call(z.string().parse(args.channel), z.array(z.json()).parse(args.args)),
+    call: async (args) => call(Text.parse(args.channel), JsonArray.parse(args.args)),
     /** Starts a desk's state on this host, following its events as a window does. */
     desk: async () => {
       if (state) return true
@@ -327,7 +342,7 @@ async function device(): Promise<void> {
           if (channel === "mako:live-read" || channel === "mako:live-snapshot") {
             carried.reads.n += 1
             carried.reads.bytes += encoded?.length ?? 0
-            const why = z.object({ why: z.string().optional() }).loose().safeParse(callArgs[1]).data?.why
+            const why = Why.safeParse(callArgs[1]).data?.why
             rereads.push({ at: now(), why: why ?? channel })
           }
           // SAFETY: the desk's bridge decodes each answer as the window does.
@@ -368,7 +383,7 @@ async function device(): Promise<void> {
     },
     /** Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease. */
     open: async (args) => {
-      const conversation = z.string().parse(args.conversation)
+      const conversation = Text.parse(args.conversation)
       followed.add(conversation)
       if (!state || !acp) throw new Error("no desk")
       acp.acpStore.set({ activeKey: conversation })
@@ -381,7 +396,7 @@ async function device(): Promise<void> {
     },
     /** What the desk draws of each item family now, for comparing two devices' desks. */
     items: async (args) => {
-      const conversation = z.string().parse(args.conversation)
+      const conversation = Text.parse(args.conversation)
       const held = acp?.acpStore.get().conversations[conversation]
       if (!held || held.kind !== "live" || !projection) return {}
       const shown = projection.projectAcp(held)
@@ -397,7 +412,7 @@ async function device(): Promise<void> {
     },
     /** Opens each paged tool output of `conversation` whose call names `call`, as its row reads the rest when opened. */
     expand: async (args) => {
-      const conversation = z.string().parse(args.conversation), call = z.string().parse(args.call)
+      const conversation = Text.parse(args.conversation), call = Text.parse(args.call)
       const held = acp?.acpStore.get().conversations[conversation]
       if (!held || held.kind !== "live" || !projection) return 0
       const { loadLiveHistoryDetail } = await import("../src/state/live-history.ts")
@@ -412,8 +427,8 @@ async function device(): Promise<void> {
      * or a file read through the conversation (`readTranscriptMedia`) and loaded from the URL its host signed.
      */
     media: async (args) => {
-      const conversation = z.string().parse(args.conversation)
-      const name = z.string().parse(args.name)
+      const conversation = Text.parse(args.conversation)
+      const name = Text.parse(args.name)
       const held = acp?.acpStore.get().conversations[conversation]
       if (!held || held.kind !== "live" || !projection) return { error: "not held" }
       const SourceSchema = z.object({ name: z.literal(name), source: z.union([z.object({ kind: z.literal("inline"), data: z.string() }).loose(), z.object({ kind: z.literal("file"), path: z.string() }).loose()]) }).loose()
@@ -439,32 +454,31 @@ async function device(): Promise<void> {
       }
     },
     approval: async (args) => {
-      const conversation = z.string().parse(args.conversation)
+      const conversation = Text.parse(args.conversation)
       const held = acp?.acpStore.get().conversations[conversation]
       return held?.kind === "live" ? held.permission : null
     },
     /** The question the desk shows as waiting for an answer, as its form draws it. */
     question: async (args) => {
-      const held = acp?.acpStore.get().conversations[z.string().parse(args.conversation)]
+      const held = acp?.acpStore.get().conversations[Text.parse(args.conversation)]
       return held?.kind === "live" && held.control ? latestPendingQuestion(held.control, held.requests ?? []) ?? null : null
     },
     /** Whether the desk holds the request `request`: a question's answer goes as the request of its id. */
     holds: async (args) => {
-      const held = acp?.acpStore.get().conversations[z.string().parse(args.conversation)]
-      const request = z.string().parse(args.request)
+      const held = acp?.acpStore.get().conversations[Text.parse(args.conversation)]
+      const request = Text.parse(args.request)
       return held?.kind === "live" && (held.requests ?? []).some((each) => each.id === request)
     },
     status: async (args) => {
-      const held = acp?.acpStore.get().conversations[z.string().parse(args.conversation)]
+      const held = acp?.acpStore.get().conversations[Text.parse(args.conversation)]
       return held?.kind === "live" ? { status: held.session.status, revision: held.revision } : null
     },
     counts: async () => ({ events: Object.fromEntries(carried.events), reads: carried.reads, rereads }),
     prompts: async () => prompts.map((text) => text.slice(0, 4000)),
-    heard: async (args) => prompts.some((text) => text.includes(z.string().parse(args.text))),
-    dumpPrompt: async (args) => void writeFileSync(z.string().parse(args.path), prompts.join("\n\n=====\n\n")),
+    heard: async (args) => prompts.some((text) => text.includes(Text.parse(args.text))),
+    dumpPrompt: async (args) => void writeFileSync(Text.parse(args.path), prompts.join("\n\n=====\n\n")),
     tools: async () => {
       const last = prompts.at(-1) ?? ""
-      const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().optional(), name: z.string().optional(), tools: z.array(z.object({ name: z.string().optional() }).loose()).optional(), parameters: z.object({ properties: z.record(z.string(), z.unknown()).optional() }).loose().optional() }).loose()) }).loose()
       let parsed: unknown
       try {
         parsed = JSON.parse(last)
@@ -559,7 +573,7 @@ function link(name: string, upstreamPort: number, delayMs = 0) {
     bytes,
     listen: (port = 0) => new Promise<number>((resolve, reject) => {
       server.once("error", reject)
-      server.listen(port, "127.0.0.1", () => resolve(z.object({ port: z.number() }).parse(server.address()).port))
+      server.listen(port, "127.0.0.1", () => resolve(Address.parse(server.address()).port))
     }),
     freeze() {
       frozen = true
@@ -670,7 +684,7 @@ function peer(name: string, channel: Channel): Promise<Peer> {
       if (!held) return
       waiting.delete(message.id)
       if (message.error) held.reject(new Error(`${name} ${held.op}: ${message.error}`))
-      else held.resolve(z.json().parse(message.value ?? null))
+      else held.resolve(AnyJson.parse(message.value ?? null))
     })
   })
 }
@@ -689,7 +703,7 @@ async function align(it: Peer): Promise<void> {
   let best = { rtt: Infinity, offset: 0 }
   for (let index = 0; index < 30; index++) {
     const sent = now()
-    const there = z.number().parse(await it.ask("clock"))
+    const there = Num.parse(await it.ask("clock"))
     const back = now()
     if (back - sent < best.rtt) best = { rtt: back - sent, offset: there - (sent + back) / 2 }
   }
@@ -714,7 +728,7 @@ async function driver(): Promise<void> {
   const tunnels: ChildProcess[] = []
   const tasks: string[] = []
   const ssh = (...args: string[]) => new Promise<string>((resolve, reject) => {
-    const child = spawn("ssh", [z.string().parse(values.remote), ...args], { stdio: ["ignore", "pipe", "pipe"] })
+    const child = spawn("ssh", [Text.parse(values.remote), ...args], { stdio: ["ignore", "pipe", "pipe"] })
     let text = ""
     child.stdout.on("data", (chunk: Buffer) => void (text += chunk))
     child.stderr.on("data", (chunk: Buffer) => void (text += chunk))
@@ -727,7 +741,7 @@ async function driver(): Promise<void> {
    */
   const start = async (name: string, remote: boolean, port: number) => {
     if (!remote) return peer(name, spawned(tsx, [...script, ...(values.codex ? ["--codex", values.codex] : [])]))
-    const dir = z.string().parse(values["remote-dir"])
+    const dir = Text.parse(values["remote-dir"])
     const devicePort = 47_000 + Math.floor(Math.random() * 900)
     const remoteArgs = [...script, "--listen", String(devicePort), ...(values["remote-root"] ? ["--root", values["remote-root"]] : []), ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
     const task = `MakoScorecard-${name}-${devicePort}`
@@ -736,7 +750,7 @@ async function driver(): Promise<void> {
     await ssh(`schtasks /Create /F /TN ${task} /SC ONCE /ST 00:00 /TR "conhost.exe --headless ${runner}"`)
     tasks.push(task)
     await ssh(`schtasks /Run /TN ${task}`)
-    const tunnel = spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${devicePort}:127.0.0.1:${devicePort}`, "-R", `${port}:127.0.0.1:${port}`, z.string().parse(values.remote)], { stdio: "ignore" })
+    const tunnel = spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${devicePort}:127.0.0.1:${devicePort}`, "-R", `${port}:127.0.0.1:${port}`, Text.parse(values.remote)], { stdio: "ignore" })
     tunnels.push(tunnel)
     for (const deadline = Date.now() + 180_000; ; await sleep(1_000)) {
       try {
@@ -758,19 +772,19 @@ async function driver(): Promise<void> {
   if (values.direct && values.remote) {
     const carried = 45_000 + Math.floor(Math.random() * 900)
     if (ownerRemote) {
-      tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${carried}:127.0.0.1:${directPort}`, z.string().parse(values.remote)], { stdio: "ignore" }))
+      tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${carried}:127.0.0.1:${directPort}`, Text.parse(values.remote)], { stdio: "ignore" }))
       directLink = link("direct", carried)
       await directLink.listen(directPort)
     } else {
       directLink = link("direct", directPort)
       await directLink.listen(carried)
-      tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-R", `${directPort}:127.0.0.1:${carried}`, z.string().parse(values.remote)], { stdio: "ignore" }))
+      tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-R", `${directPort}:127.0.0.1:${carried}`, Text.parse(values.remote)], { stdio: "ignore" }))
     }
   }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
-    const started = z.object({ api: z.string(), signIn: z.string().optional(), status: z.string() }).loose().parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort }) }))
+    const started = Started.parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort }) }))
     if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(started.signIn) })
-    const deviceId = z.string().parse(await it.ask("signedIn"))
+    const deviceId = Text.parse(await it.ask("signedIn"))
     await it.ask("desk")
     return { ...started, deviceId }
   }
@@ -779,12 +793,12 @@ async function driver(): Promise<void> {
 
   const conversation = randomUUID()
   const approvals = randomUUID()
-  const kinds = z.array(z.enum(KINDS)).parse(values.only?.split(",") ?? KINDS)
+  const kinds = Kinds.parse(values.only?.split(",") ?? KINDS)
   const head = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route: values.direct ? "direct" : "cloud", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
 
   const idle = async (it: Peer, id: string, ms = 120_000) => {
     for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(100)) {
-      const held = z.object({ status: z.string() }).loose().nullable().parse(await it.ask("status", { conversation: id }))
+      const held = Status.parse(await it.ask("status", { conversation: id }))
       if (held?.status === "ready" || held?.status === "failed") return held.status
     }
     throw new Error(`${it.name}: ${id} never settled`)
@@ -794,7 +808,7 @@ async function driver(): Promise<void> {
   // The owner's turn must reach the stand-in model: a harness that found a real sign-in stops the scorecard here.
   let heard = false
   for (const deadline = Date.now() + 240_000; !heard && Date.now() < deadline; await sleep(250))
-    heard = z.boolean().parse(await owner.ask("heard", { text: "CARD-text-0" }))
+    heard = Bool.parse(await owner.ask("heard", { text: "CARD-text-0" }))
   const firstTurn = heard ? await idle(owner, conversation) : "unheard"
   if (!heard) {
     const requests = JSON.stringify(await owner.ask("prompts")).length
@@ -1030,7 +1044,7 @@ async function driver(): Promise<void> {
   await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
   await sleep(2_000)
   for (const tunnel of tunnels) tunnel.kill()
-  for (const task of tasks) await ssh(`schtasks /Delete /F /TN ${task}`, "&", "del", `${z.string().parse(values["remote-dir"])}\\..\\${task}.cmd`).catch((error: Error) => progress(error.message))
+  for (const task of tasks) await ssh(`schtasks /Delete /F /TN ${task}`, "&", "del", `${Text.parse(values["remote-dir"])}\\..\\${task}.cmd`).catch((error: Error) => progress(error.message))
   ownerLink.close()
   watcherLink.close()
   directLink?.close()

@@ -574,7 +574,7 @@ export class CloudConversations {
   #wokeAt = Number.NEGATIVE_INFINITY
   readonly #pauses = new Set<() => void>()
   /** Answers to another device's or cloud Thread's approvals and questions, kept while the link to it is down. */
-  readonly #answers = new HeldAnswers((message, fields) => hostLog("cloud-conversations", message, fields))
+  readonly #answers = new HeldAnswers<EncodedValue>((message, fields) => hostLog("cloud-conversations", message, fields))
   /** By repository: one made ahead at a time for each. */
   readonly #prepared = new Map<string, Prepared>()
   /** A Send that finishes checking the folder first cancels a preparation still checking it. */

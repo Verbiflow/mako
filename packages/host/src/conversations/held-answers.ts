@@ -14,12 +14,13 @@ export const heldOnLoss: ReadonlySet<string> = new Set(["mako:live-permission"])
 
 type HeldLog = (message: string, fields: Record<string, string | number>) => void
 
-export class HeldAnswers {
+/** `T`: what the owner answers a write with, as its caller takes it. */
+export class HeldAnswers<T> {
   readonly #log: HeldLog
   /** Each held write's wait for the next sign of a link coming back: true then, false once this closes. */
   readonly #waiting = new Set<(back: boolean) => void>()
   /** Held writes by what they send: the same answer given again (another window, a reload) joins the first. */
-  readonly #held = new Map<string, Promise<unknown>>()
+  readonly #held = new Map<string, Promise<T>>()
   #closed = false
 
   constructor(log: HeldLog) {
@@ -38,16 +39,15 @@ export class HeldAnswers {
    * device that's off is, unless an earlier try may have reached it: then it waits for the owner too. `send` is one
    * operation: every call of it carries the same id. `key` names what it sends.
    */
-  deliver<T>(key: string, send: () => Promise<T>): Promise<T> {
+  deliver(key: string, send: () => Promise<T>): Promise<T> {
     const joined = this.#held.get(key)
-    // SAFETY: a key names one channel and its arguments, so the write held under it answers with the same type.
-    if (joined) return joined as Promise<T>
+    if (joined) return joined
     const delivered = this.#deliver(send).finally(() => this.#held.delete(key))
     this.#held.set(key, delivered)
     return delivered
   }
 
-  async #deliver<T>(send: () => Promise<T>): Promise<T> {
+  async #deliver(send: () => Promise<T>): Promise<T> {
     let uncertain = false
     for (let held = 0; ; held++) {
       // Armed before the try: a link that comes back while it fails still sends it again.
