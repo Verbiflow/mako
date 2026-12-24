@@ -46,7 +46,7 @@ export const STEPS = [
   [1, "tsx scripts/test-probe-names.ts"],
   // The scorecard's link to its devices: an ended device refuses asks, a port that never says its run is given up on
   // without a word to it, a device takes only its own run's driver, and time it spent stopped isn't silence.
-  [1, "tsx scripts/test-scorecard-peer.ts"],
+  [4, "tsx scripts/test-scorecard-peer.ts"],
   // The scorecard's sweep of a remote computer takes only what an ended run of its own provably made.
   [1, "tsx scripts/test-scorecard-sweep.ts"],
   // Agents' processes get the person's login shell's PATH, read from a real zsh and bash in a home of their own, a hung profile ended at its bound.
