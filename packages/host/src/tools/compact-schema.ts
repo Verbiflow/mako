@@ -27,11 +27,22 @@ const safeIntegerBound = (key: string, value: JsonSchema): boolean =>
   (key === "maximum" && value === Number.MAX_SAFE_INTEGER) || (key === "minimum" && value === Number.MIN_SAFE_INTEGER)
 
 /**
+ * What a listing without field words (`fieldWords: false`, a harness with a tool budget) leaves out besides them: the
+ * bounds of a value and the refusal of fields a schema doesn't name. The server checks every call against the
+ * registered schema and its refusal names what's out of bounds, so a model that never saw a bound is told it at the
+ * one call that crosses it; listed, they were 2.3 KB of a Fin's 43 KB on agy, where every byte spent on Mako's tools
+ * is one the person's own servers don't get (`fitTools`).
+ */
+const LEAN_DROPPED: ReadonlySet<string> = new Set(["maxLength", "minLength", "maximum", "minimum", "exclusiveMaximum", "exclusiveMinimum", "maxItems", "minItems"])
+const leanDropped = (key: string, value: JsonSchema): boolean => LEAN_DROPPED.has(key) || (key === "additionalProperties" && value === false)
+
+/**
  * A tool's input schema as an agent's context pays for it, said in fewer tokens and meaning the same: no `$schema`
  * (no harness reads it; 697 tokens over the `mako` server), a union of literals as one `enum` (zod writes each as
  * `{type, const}` in an `anyOf`; 840 tokens), no `additionalProperties: {}` or a field's `properties: {}` (a
  * tool's own stays: some clients want it), which allow what leaving them out allows, no pattern its format already
- * says (`saidByFormat`) and no safe-integer bound (`safeIntegerBound`). Plain JSON Schema that Claude Code, Codex,
+ * says (`saidByFormat`) and no safe-integer bound (`safeIntegerBound`); without field words, no bounds either
+(`LEAN_DROPPED`). Plain JSON Schema that Claude Code, Codex,
  * Cursor, Grok, OpenCode and Devin all take. Calls are still checked against the registered schemas.
  */
 export function compactSchema(schema: JsonSchema, root = true, fieldWords = true): JsonSchema {
@@ -46,6 +57,7 @@ export function compactSchema(schema: JsonSchema, root = true, fieldWords = true
     if (!fieldWords && !root && key === "description" && Text.safeParse(value).success) continue
     if (key === "pattern" && saidByFormat(object.data.format, value)) continue
     if (safeIntegerBound(key, value)) continue
+    if (!fieldWords && leanDropped(key, value)) continue
     const literals = key === "anyOf" ? literalUnion(value) : undefined
     if (literals) {
       if (literals.type !== undefined) compact.type = literals.type
