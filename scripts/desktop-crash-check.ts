@@ -189,14 +189,26 @@ async function check() {
     }, "the desktop log must name the start, the renderer's exit and the reload")
     await until(async () => (await readdir(join(app.getPath("crashDumps"), "pending"))).some((name) => name.endsWith(".dmp")), "native crashes must leave a local minidump")
 
-    // Main's own Quit: it asks its windows to save, keeps their word itself (a word it sent on to the host would hold the
-    // quit to its 15 s deadline and fail it) and then quits. The quit is stopped here so the check can report.
-    await window.webContents.executeJavaScript(`window.mako.onEvent((event) => { if (event.type === "app-shutdown") { window.asked = true; void window.mako.acknowledgeShutdown(event.requestId).then(() => { window.kept = true }) } }); true`)
+    // Main's own Quit (Cmd+Q): it asks its windows to save, keeps their word itself (a word it sent on to the host would
+    // hold the quit to its 15 s deadline and fail it) and then quits. A window still loading, or reloading, misses that
+    // ask: a desk listens only once it has loaded, then boots, and main asks it again then. The quit is stopped here so
+    // the check can report.
+    await control("/desk-shaped")
+    await window.webContents.executeJavaScript("window.mako.openPreviewWindow().then(() => true)")
+    const loading = BrowserWindow.getAllWindows().find((other) => other !== window && other.webContents.getURL().startsWith(process.env.VITE_DEV_SERVER_URL ?? "-"))
+    assert.ok(loading, "a second window is open")
+    assert.equal(await loading.webContents.executeJavaScript("document.title"), "Loading", "and still loading as the quit asks")
     let quitting = false
     app.once("before-quit", (event) => { quitting = true; event.preventDefault() })
-    await window.webContents.executeJavaScript("window.mako.quitClient().then(() => true)")
-    await until(() => quitting, "main quits once its window has saved, keeping the window's word itself", 5_000)
-    assert.deepEqual(await window.webContents.executeJavaScript("[window.asked === true, window.kept === true]"), [true, true], "main asked its window and kept its word")
+    const began = Date.now()
+    await window.webContents.executeJavaScript("void window.mako.quitClient(); true")
+    window.webContents.reload()
+    await until(() => quitting, "main quits once a window that was loading and one that reloaded have saved", 10_000)
+    const tookMs = Date.now() - began
+    assert.ok(tookMs < 5_000, `without waiting for the deadline (${tookMs} ms)`)
+    const kept = await Promise.all([window, loading].map((each) => each.webContents.executeJavaScript("window.kept")))
+    assert.equal(kept[0].length, 1, "the reloaded window answered once")
+    assert.deepEqual(kept[1], kept[0], "and the loading one answered the same request, once")
   } finally {
     for (const window of BrowserWindow.getAllWindows()) window.destroy()
   }
