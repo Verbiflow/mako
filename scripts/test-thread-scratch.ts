@@ -4,7 +4,7 @@ import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadEnvironments, applyThreadEnvironment, threadEnvironmentInstructions } from "@mako/host/workspaces/thread-environment"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { access, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { existsSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -112,18 +112,38 @@ try {
     assert.equal(recovered.entries.find(row => row.thread === abandoned)?.removed, true, "restart retires completed ownership of a finished run")
   } finally { restarted.close() }
 
-  // The computer restarted and numbers its disk otherwise: the folder is still the Thread's, by its inode and its age.
+  // A record names its folder by inode and when it was made, where the disk says (APFS, NTFS, ext4 through statx).
   const kept = ThreadIdSchema.parse(randomUUID())
   const keptPath = await scratch.ensure(kept), keptNote = join(registry, `${kept}.json`)
   const registered = JSON.parse(await readFile(keptNote, "utf8"))
-  const renumbered = { ...registered, usedAt: Date.now(), identity: { ...registered.identity, device: "1" } }
+  const born = (await lstat(keptPath, { bigint: true })).birthtimeNs
+  assert.equal(registered.identity.born, born > 0n ? String(born) : undefined, "the record names when its folder was made")
+  const reason = async () => (await scratch.preview()).entries.find(row => row.thread === kept)!.reason
+  if (born > 0n) {
+    // The computer restarted and numbers its disk otherwise: the inode and its time are still the folder.
+    await writeFile(keptNote, JSON.stringify({ ...registered, identity: { ...registered.identity, device: "1" } }))
+    assert.doesNotMatch(await reason(), /replaced/)
+    assert.equal(await scratch.ensure(kept), keptPath)
+    assert.deepEqual(JSON.parse(await readFile(keptNote, "utf8")).identity, registered.identity, "and the record takes the disk's new number")
+    // A folder with the registered inode made at another time is another folder: ext4 hands a removed folder's inode
+    // to the next one made, and with removal on, that one would have gone as scratch.
+    await writeFile(keptNote, JSON.stringify({ ...registered, identity: { ...registered.identity, born: String(born + 1n) } }))
+    assert.match(await reason(), /replaced/)
+    await assert.rejects(scratch.ensure(kept), /replaced/)
+  } else assert.match(await reason(), /can't be told from one made in its place/, "a disk that keeps no time of making never removes")
+  // A record from before folders were named by their time: a folder made before it was last written is still the
+  // Thread's, on another disk number too, so a root waiting for the person's OK keeps waiting, and the next use names
+  // its time; one made after is a replacement, whatever its inode.
+  const older = { device: registered.identity.device, inode: registered.identity.inode }
+  const renumbered = { ...registered, usedAt: Date.now(), identity: { ...older, device: born > 0n ? "1" : older.device } }
   await writeFile(keptNote, JSON.stringify(renumbered))
-  assert.doesNotMatch((await scratch.preview()).entries.find(row => row.thread === kept)!.reason, /replaced/)
+  assert.doesNotMatch(await reason(), /replaced/)
   assert.equal(await scratch.ensure(kept), keptPath)
-  assert.deepEqual(JSON.parse(await readFile(keptNote, "utf8")).identity, registered.identity, "and the record takes the disk's new number")
-  // One made after the record was last written is another folder, whatever its inode.
-  await writeFile(keptNote, JSON.stringify({ ...renumbered, usedAt: Date.now() - 86_400_000 }))
-  await assert.rejects(scratch.ensure(kept), /replaced/)
+  assert.deepEqual(JSON.parse(await readFile(keptNote, "utf8")).identity, registered.identity, "and the record is named in full")
+  if (born > 0n) {
+    await writeFile(keptNote, JSON.stringify({ ...renumbered, usedAt: Date.now() - 86_400_000 }))
+    await assert.rejects(scratch.ensure(kept), /replaced/)
+  }
   await rm(keptNote); await rm(keptPath, { recursive: true })
 
   const recreated = await scratch.ensure(thread)
