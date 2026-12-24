@@ -620,6 +620,11 @@ export class CloudConversations {
    * came meanwhile on the first (`StreamCursor.places`), which is relayed once.
    */
   readonly #relayed = new Map<string, { epoch: string | undefined; revision: number }>()
+  /**
+   * By conversation, when the last control activity relayed was its machine's: a resumed stream's or a direct tail's
+   * repeat of an older one goes no further, so its preview never steps back (an activity has no revision).
+   */
+  readonly #activityAt = new Map<string, number>()
   /** Each cloud Thread's ports, served on this Mac. */
   readonly #previews: CloudPreviews
   /** Another device's Threads' apps, served here through its port tunnel or the gateway. */
@@ -3069,6 +3074,7 @@ export class CloudConversations {
     this.#endHeard.delete(entry.conversationId)
     this.#open.delete(entry.conversationId)
     this.#relayed.delete(entry.conversationId)
+    this.#activityAt.delete(entry.conversationId)
     if (![...this.#entries.values()].some((other) => other.threadId === entry.threadId)) this.#following.get(entry.threadId)?.subscription?.close()
   }
 
@@ -3769,6 +3775,8 @@ export class CloudConversations {
             if (verdict.kind === "reread") {
               // Its frames after this wait in the subscription: what the device's direct route sent goes to the windows first.
               if (await this.#caughtUpFromDirect(entry, cursor, frame.seq, connection)) continue
+              // No longer followed by the time the device answered: nothing here to read again.
+              if (!current()) return
               readings?.reread()
               this.#reread(entry)
               continue
@@ -3844,7 +3852,8 @@ export class CloudConversations {
       hostLog("cloud-conversations", "a device didn't say what its direct route sent", { stage: "follow", outcome: "refused", error: errorMessage({ error }) })
       return undefined
     })
-    if (!tail || this.#entries.get(entry.conversationId) !== entry) return false
+    // A conversation no longer followed here by now takes none of it (`#relay`).
+    if (!tail) return false
     for (const line of tail.lines) this.#relay(entry, line)
     cursor.caughtUp(tail.head)
     hostLog("cloud-conversations", "a watched conversation's stream was picked up on the gateway where the direct route left it", { stage: "follow", outcome: "resumed", updates: tail.lines.length })
@@ -3893,6 +3902,8 @@ export class CloudConversations {
       const { activity } = event.data
       if (address && address.conversation === activity.conversationId) activity.conversationId = entry.conversationId
       if (this.#entries.get(activity.conversationId)?.threadId !== entry.threadId) return
+      if (activity.updatedAt < (this.#activityAt.get(activity.conversationId) ?? -Infinity)) return
+      this.#activityAt.set(activity.conversationId, activity.updatedAt)
       this.controlPreviews.activity(entry.threadId, activity)
       this.#options.emit({ type: "control-activity", payload: address ? JSON.stringify(event.data) : head.payload })
       return
