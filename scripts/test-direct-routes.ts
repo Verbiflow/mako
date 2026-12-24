@@ -17,6 +17,7 @@ import {
   Inbox,
   PING,
   PONG,
+  LINK_VERSION,
   PROTOCOL_VERSION,
   Payload,
   RouteMovedError,
@@ -35,11 +36,11 @@ import {
   type Subscription,
 } from "@mako/protocol"
 import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } from "@mako/protocol/connection-token"
-import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, resumeOn, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { LINGER_MS, StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { DIRECT_TAIL_BYTES, DirectWatchers, type DirectReader } from "@mako/host/transport/direct-server"
-import { KEPT_UPDATES, KeptUpdates } from "@mako/host/transport/kept-updates"
+import { KEPT_BYTES, KEPT_UPDATES, KeptUpdates } from "@mako/host/transport/kept-updates"
 import { directTailAnswer } from "@mako/host/usage/cloud-account-methods"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
 import { gatewayHostCalls } from "@mako/host/transport/gateway-client"
@@ -540,6 +541,111 @@ test("the Session publisher sends a conversation watched only directly to its di
   publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}" })
   assert.equal(live.length, 1)
   publisher.close()
+})
+
+/**
+ * A host's Session publisher watched through the gateway and directly, as a device's is: what it sent each route, and a
+ * follower's cursor's verdict on frames a direct watcher is sent.
+ */
+function publishedOnBoth() {
+  const gatewaySent: Array<{ text: string; n: number }> = []
+  const directSent: GatewayClientFrame[] = []
+  const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
+  // SAFETY: a link the publisher only tells apart from another, never sends on.
+  const link = {} as never
+  publisher.linked({ link, served: { version: LINK_VERSION, sessions: () => true, ephemeral: () => false, live: (_conversation, event, numbered) => {
+    gatewaySent.push({ text: event.text, n: numbered!.n })
+    return true
+  } } })
+  publisher.watch(link, ["c"])
+  const watchers = new DirectWatchers<string>(runtimeId, (_watcher, frame) => void directSent.push(frame), () => ({ form: DIRECT_LIVE_FORM, numbered: true }), () => 1_000)
+  publisher.direct(watchers)
+  let revision = 0
+  const publish = () => publisher.event("event", { type: "live-batch", conversation: "c", payload: JSON.stringify({ id: "c", revision: ++revision }) })
+  const verdicts = (cursor: StreamCursor, frames: readonly GatewayClientFrame[]) => frames.map((frame) => frame.type === "event"
+    ? cursor.heard({ seq: frame.event.seq, text: frame.event.event.text, ...(frame.event.n !== undefined && { n: frame.event.n }) }).kind : frame.type)
+  /** A follower that heard the gateway's opening and the first `count` updates it relayed, numbered by the clock. */
+  const onGateway = (count: number) => {
+    const cursor = new StreamCursor("live")
+    assert.equal(cursor.heard({ seq: 5_000, text: streamNoticeText({ streamNotice: "head", head: 5_000 }) }).kind, "notice")
+    for (const [index, sent] of gatewaySent.slice(0, count).entries()) assert.equal(cursor.heard({ seq: 5_001 + index, n: sent.n, text: sent.text }).kind, "apply")
+    return cursor
+  }
+  const close = () => {
+    watchers.close()
+    publisher.close()
+  }
+  return { publisher, watchers, publish, gatewaySent, directSent, verdicts, onGateway, close }
+}
+
+test("a follower whose first subscription went through the gateway resumes the direct route by its owner's numbers, reading nothing again", () => {
+  const { watchers, publish, gatewaySent, directSent, verdicts, onGateway, close } = publishedOnBoth()
+  publish()
+  publish()
+  const cursor = onGateway(2)
+  // On the direct route, where it has no place of its own: the gateway's number can't place it there; its owner's can.
+  assert.equal(resumeOn(cursor.resumeAfter(), "direct", cursor.places()), 5_002, "no direct place to resume from")
+  assert.deepEqual(verdicts(cursor, watchers.watch("c", "phone", resumeOn(cursor.resumeAfter(), "direct", cursor.places()))), ["notice"], "nothing read again")
+  publish()
+  assert.deepEqual(verdicts(cursor, directSent.splice(0)), ["apply"])
+  // Another, behind the gateway when it moved (the third update on its way to it): asked again from its number, once.
+  const behind = onGateway(2)
+  assert.deepEqual(verdicts(behind, watchers.watch("c", "tablet", resumeOn(behind.resumeAfter(), "direct", behind.places()))), ["gap"])
+  assert.equal(behind.resumeAfter(), DIRECT_SEQ_BASE + gatewaySent[1]!.n)
+  assert.deepEqual(verdicts(behind, watchers.watch("c", "tablet", resumeOn(behind.resumeAfter(), "direct", behind.places()))), ["notice", "apply"], "what it missed, nothing read again")
+  close()
+})
+
+test("a follower away from the direct route past its linger, on the gateway, resumes it by its owner's numbers, reading nothing again", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const { watchers, publish, gatewaySent, directSent, verdicts, close } = publishedOnBoth()
+  const cursor = new StreamCursor("live")
+  assert.deepEqual(verdicts(cursor, watchers.watch("c", "phone", 0)), ["notice"])
+  publish()
+  assert.deepEqual(verdicts(cursor, directSent.splice(0)), ["apply"])
+  // Its direct link drops: it follows on the gateway, caught up from the device's tail, and stays there past the linger.
+  watchers.unwatch("c", "phone")
+  assert.equal(cursor.heard({ seq: 5_000, n: gatewaySent[0]!.n, text: streamNoticeText({ streamNotice: "reread", head: 5_000, n: gatewaySent[0]!.n }) }).kind, "notice", "the gateway holds nothing it hasn't had")
+  t.mock.timers.tick(LINGER_MS)
+  assert.equal(watchers.watches("c"), false, "the direct stream went with its linger")
+  publish()
+  publish()
+  for (const [index, sent] of gatewaySent.slice(1).entries()) assert.equal(cursor.heard({ seq: 5_001 + index, n: sent.n, text: sent.text }).kind, "apply")
+  // Back on the direct route: still kept on the device, for the gateway watches it, and the owner's numbers place it.
+  assert.deepEqual(verdicts(cursor, watchers.watch("c", "phone", resumeOn(cursor.resumeAfter(), "direct", cursor.places()))), ["notice"], "nothing read again")
+  publish()
+  assert.deepEqual(verdicts(cursor, directSent.splice(0)), ["apply"])
+  close()
+})
+
+test("a follower further back than the owner keeps is told once to read again, and given none of what's kept", () => {
+  const { watchers, publish, gatewaySent, verdicts, onGateway, close } = publishedOnBoth()
+  publish()
+  const cursor = onGateway(1)
+  assert.deepEqual(verdicts(cursor, watchers.watch("c", "phone", resumeOn(cursor.resumeAfter(), "direct", cursor.places()))), ["notice"])
+  watchers.unwatch("c", "phone")
+  // While it's away, more goes by than is kept.
+  for (let count = 0; count < KEPT_UPDATES + 10; count++) publish()
+  const frames = watchers.watch("c", "phone", resumeOn(cursor.resumeAfter(), "direct", cursor.places()))
+  assert.equal(frames.length, 1, "the notice alone: nothing applied in part")
+  assert.equal(frames[0]?.type === "event" && readStreamNotice(frames[0].event.event.text)?.streamNotice, "reread")
+  assert.deepEqual(verdicts(cursor, frames), ["reread"])
+  assert.ok(gatewaySent.length > KEPT_UPDATES)
+  close()
+})
+
+test("what an owner keeps of a conversation is bounded by its bytes as well as its count", () => {
+  const kept = new KeptUpdates(1_000)
+  const line = "x".repeat(64 * 1024)
+  for (let count = 0; count < 100; count++) kept.keep("c", { n: kept.number("c"), text: line })
+  const { updates, bytes } = kept.readings()
+  assert.ok(bytes <= KEPT_BYTES, `kept ${bytes} bytes`)
+  assert.equal(updates, Math.floor(KEPT_BYTES / line.length))
+  assert.equal(kept.since("c", kept.head("c") - updates - 1, DIRECT_LIVE_FORM), undefined, "one further back is read again")
+  assert.equal(kept.since("c", kept.head("c") - updates, DIRECT_LIVE_FORM)?.length, updates)
+  // One update larger than the bound is kept alone, so the follower just before it still has it.
+  kept.keep("c", { n: kept.number("c"), text: "y".repeat(KEPT_BYTES + 1) })
+  assert.equal(kept.readings().updates, 1)
 })
 
 /** A stand-in gateway session: what went through it, and a device that says its routes when asked. */
