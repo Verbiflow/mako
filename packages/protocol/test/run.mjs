@@ -630,6 +630,34 @@ describe("a runtime served through serveRuntime", () => {
     assert.equal(resumeOn(cursor.resumeAfter(), "direct", cursor.places()), direct + 3)
   })
 
+  test("what a follower had of a direct route through the other one counts by its owner's numbers: the same update relayed again is a repeat", () => {
+    const direct = DIRECT_SEQ_BASE + 7
+    const cursor = new StreamCursor("live")
+    assert.deepEqual(cursor.heard({ seq: direct, n: 7, text: streamNoticeText({ streamNotice: "head", head: direct, n: 7 }) }), { kind: "notice" })
+    assert.deepEqual(cursor.heard({ seq: direct + 1, n: 8, text: "u8" }), { kind: "apply" })
+    // Dropped to the gateway, which can't place it: what the direct route sent since, 9 and 10, it has from the device.
+    assert.deepEqual(cursor.heard({ seq: 2_000, text: streamNoticeText({ streamNotice: "reread", head: 2_000 }) }), { kind: "reread" })
+    cursor.caughtUp(direct + 3)
+    assert.equal(cursor.n, 10)
+    // The gateway relays 9 and 10 too, after its notice: had already, by their owner's numbers.
+    assert.deepEqual(cursor.heard({ seq: 2_001, n: 9, text: "u9 again" }), { kind: "duplicate" })
+    assert.deepEqual(cursor.heard({ seq: 2_002, n: 10, text: "u10 again" }), { kind: "duplicate" })
+    assert.deepEqual(cursor.heard({ seq: 2_003, n: 11, text: "u11" }), { kind: "apply" })
+  })
+
+  test("a tail says the owner's number at its head only where its newest update carries it", () => {
+    const tail = new LiveTail(100)
+    const at = new Date()
+    tail.take("u5", at, { n: 5 })
+    assert.equal(readStreamNotice(tail.opening(0, WHOLE_LIVE_FORM, true)[0].text)?.n, 5)
+    // An update from an owner that says no number (a build from before them): the head is past 5, and no number says where.
+    tail.take("u?", at)
+    for (const after of [0, 101]) {
+      const [notice] = tail.opening(after, WHOLE_LIVE_FORM, true)
+      assert.equal(readStreamNotice(notice.text)?.n, undefined, `opened after ${after}`)
+    }
+  })
+
   test("a follower whose first subscription went through the gateway resumes a direct route numbered by its owner's numbers from the last it had, reading nothing again", () => {
     const notice = (streamNotice, head, n) => streamNoticeText({ streamNotice, head, ...(n !== undefined && { n }) })
     const cursor = new StreamCursor("live")
