@@ -8,6 +8,7 @@ import { HistoryVersions, PAGE_ITEMS, historyCapture, historyPage, historyRange 
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { begunAt, type LiveHistoryCursor } from "@mako/host/contracts/live-history"
 import { ColdJournal, LiveJournal, buildTurnIndex, coldScan } from "@mako/host/conversations/live-journal"
+import { replyRowOf } from "@mako/host/conversations/reply-index"
 import { DatabaseSync } from "node:sqlite"
 import type { ChatMessage } from "../src/lib/types.ts"
 import { prependLiveHistory } from "../src/state/live-history.ts"
@@ -26,16 +27,19 @@ const requestId = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padSt
 /**
  * A short turn, then one long reply: thinking, calls and words, none naming its model, ended by the next prompt. With
  * `retries`, a provider's retries that ended now and then, which draw nothing and leave the reply open; with `endsAt`,
- * the words of that step carry the turn's usage, which ends the reply there, and the next step opens another.
+ * the words of that step carry the turn's usage, which ends the reply there, and the next step opens another; with
+ * `markedAt`, a marker before that step's thinking ends the reply, and the thinking opens the next; with `namedAt`, that
+ * step's thinking names its model, which opens a reply there whatever drew before it.
  */
-function longTurn(steps: number, options: { retries?: boolean; endsAt?: number } = {}): Entry[] {
+function longTurn(steps: number, options: { retries?: boolean; endsAt?: number; markedAt?: number; namedAt?: number } = {}): Entry[] {
   const blocks: Entry[] = [
     { type: "user", id: "u-0", text: "Ask 0", requestId: requestId(0) },
     { type: "text", id: "t-0", text: "Short answer." },
     { type: "user", id: "u-1", text: "Ask 1", requestId: requestId(1) },
   ]
   for (let step = 0; step < steps; step++) {
-    blocks.push({ type: "thinking", id: `th-${step}`, text: `Thinking ${step}` })
+    if (step === options.markedAt) blocks.push({ type: "event", id: `marker-${step}`, label: "Context compacted" })
+    blocks.push({ type: "thinking", id: `th-${step}`, text: `Thinking ${step}`, ...step === options.namedAt && { model: "gpt-test" } })
     if (options.retries && step % 11 === 7) blocks.push({ type: "event", id: `retry-${step}`, label: "Retrying", retries: { count: 1, outcome: "recovered" } })
     blocks.push({ type: "tool", id: `call-${step}`, name: "Bash", status: "completed", input: JSON.stringify({ command: `ls ${step}` }), output: "ok" })
     // An unread record line draws nothing and leaves the reply open: a page may begin at one.
@@ -145,6 +149,12 @@ function pagesAgree(label: string, blocks: Entry[], opened: number) {
       db.exec("COMMIT")
       assert.ok(buildTurnIndex(db, scan), "the walk builds the indexes")
       assert.ok(scan.replies.length < 100, `${label}: the reply index holds a few lines (${scan.replies.length}) of ${blocks.length} blocks`)
+      // A host and its writer's thread keep the index line by line as they write each block: the same lines.
+      const written = blocks.flatMap((block, id) => {
+        const row = replyRowOf(block)
+        return row ? [{ id, type: row[0], model: row[1], usage: row[2], retries: row[3] }] : []
+      })
+      assert.deepEqual(written, scan.replies, `${label}: a writer's lines are the walk's`)
     } finally {
       db.close()
     }
@@ -173,6 +183,11 @@ pagesAgree("retries inside it", longTurn(400, { retries: true }), 3)
 // The turn's usage ends a reply: the one after it opens on the next block, and no page reads back past it.
 const ended = longTurn(400, { endsAt: 60 })
 pagesAgree("a reply ended inside the turn", ended, ended.findIndex((block) => block.id === "th-61"))
+// A marker ends the reply before it, and one naming its model opens another, each with plain blocks on either side.
+const marked = longTurn(400, { markedAt: 40 })
+pagesAgree("a reply a marker ended", marked, marked.findIndex((block) => block.id === "th-40"))
+const named = longTurn(400, { namedAt: 50 })
+pagesAgree("a reply opened by naming its model", named, named.findIndex((block) => block.id === "th-50"))
 
 // A watcher on the newest page of a turn still running, which begins inside its long reply: each batch redraws only
 // the tail (`projectLive` with the projection before), and the reply keeps the name the page gave it.
