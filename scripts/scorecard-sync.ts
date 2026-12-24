@@ -12,7 +12,7 @@ import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import { holdHostLease } from "@mako/host/base/host-idle"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
-import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import type { HostEvent, LiveListing } from "@mako/host/contracts/host-events-boot"
 import { decodeRuntimeEvent, decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscribeRuntime } from "@mako/host/transport/connection"
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
@@ -113,6 +113,8 @@ const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().option
 const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
 const MaybePermissionSchema = PermissionSchema.nullable()
 const ItemsSchema = z.record(z.string(), z.string())
+/** What a window's start reads of the host's conversations (`mako:boot`), each as the host lists it. */
+const BootLiveSchema = z.object({ live: z.array(z.custom<LiveListing>((value) => typeof value === "object" && value !== null)) }).loose()
 const MediaSchema = z.object({ kind: z.string().optional(), sha256: z.string().optional(), size: z.number().optional(), error: z.string().optional() })
 /** Each kind's marker family: what the owner's desk and the watcher's both draw of it. */
 const FAMILY = {
@@ -377,6 +379,41 @@ async function device(): Promise<void> {
       }, () => say({ ev: "events-ended", at: now() }), { history: true, live: WINDOW_LIVE_FORM })
       setInterval(scan, 50).unref()
       return true
+    },
+    /**
+     * The desk's start, as a window opening on the conversation the app last showed (`hydrateLiveSummaries`): another
+     * device's is listed here only once the account's word reaches this host, seconds after its owner reported it on a
+     * slow link, and the listing that names it opens it. Resolves, with how long that took, once the desk has read it.
+     */
+    restore: async (args) => {
+      const conversation = TextSchema.parse(args.conversation)
+      followed.add(conversation)
+      if (!state || !acp) throw new Error("no desk")
+      const kept = new Map([["mako:last-conversation", conversation]])
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) } })
+      const store = acp.acpStore
+      const read = () => {
+        const held = store.get().conversations[conversation]
+        return store.get().activeKey === conversation && held?.kind === "live" && held.hydrated === true
+      }
+      const began = now()
+      state.hydrateLiveSummaries(BootLiveSchema.parse(await call("mako:boot", [])).live)
+      if (!read())
+        await new Promise<void>((resolve, reject) => {
+          let timer: NodeJS.Timeout | undefined
+          const stop = store.subscribe(() => {
+            if (!read()) return
+            clearTimeout(timer)
+            stop()
+            resolve()
+          })
+          timer = setTimeout(() => {
+            stop()
+            reject(new Error(`the desk's start never opened ${conversation}`))
+          }, 60_000)
+        })
+      scan()
+      return now() - began
     },
     /** Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease. */
     open: async (args) => {
@@ -806,6 +843,8 @@ async function driver(): Promise<void> {
   progress(`tools offered: ${JSON.stringify(await owner.ask("tools"))}`)
   if (process.env.SCORECARD_PROMPTS) await owner.ask("dumpPrompt", { path: process.env.SCORECARD_PROMPTS })
   // The watcher opens both, as a desk opening them from its rail.
+  // The watcher's desk starts on the conversation, as a window opening on the one the app last showed.
+  progress(`the watcher's desk opened the conversation at its start, read ${Math.round(CountSchema.parse(await watcher.ask("restore", { conversation })))} ms later`)
   for (const id of [conversation, approvals])
     for (let attempt = 0; ; attempt++) {
       try {
