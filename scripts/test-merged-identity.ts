@@ -72,6 +72,73 @@ assert.equal(new Set(after.messages.map((message) => message.id)).size, after.me
 const again = mergedBase(merged.base, blocks.slice(0, 1), 0, 0)
 assert.ok(again.base.entries.every((entry) => entry.block === undefined), "a base no block covers carries no stamp")
 
+// Re-merging a base over the same blocks (each read, refresh and settling merges again) keeps what it merged before as
+// it is: every entry already stamped so is the same object, and only what Mako's words change on a prompt is new.
+const remerged = mergedBase(merged.base, blocks, 4, 0)
+merged.base.entries.forEach((entry, index) => {
+  if (entry.type !== "user") assert.equal(remerged.base.entries[index], entry, `entry ${index} is kept as it is when merged again`)
+})
+// What a base holds before its live part names no block: a stamp left there by an earlier reading goes.
+const stale: Entry = { type: "text", id: "@-1", text: "Before the live part.", block: 9, record: { ranges: [[0, 1]] } }
+const behind = mergedBase({ ...page, entries: [stale, ...record], total: record.length + 1 }, blocks, 4, 1)
+assert.equal(behind.base.entries[0]!.block, undefined, "a stamp before the live part goes")
+assert.deepEqual(behind.base.entries.slice(1).map((entry) => entry.block), [0, 1, 2, 3], "and the live part is stamped as before")
+// A fork's inherited turns are its parent's merged history, stamped with the parent's places: none of them stays.
+const parent: Entry[] = [{ type: "user", requestId: "p1", text: "Start", block: 0 }, { type: "text", id: "m_p", text: "Started.", block: 1 }]
+const fork = mergedBase({ ...page, entries: [{ type: "user", id: "@p0", text: "Start" }, { type: "text", id: "@p1", text: "Started." }, ...record], total: record.length + 2 },
+  blocks, 4, 2, { inherited: parent })
+assert.ok(fork.base.entries.slice(0, fork.liveStart).every((entry) => entry.block === undefined), "a fork keeps none of its parent's places")
+assert.deepEqual(fork.base.entries.slice(fork.liveStart).map((entry) => entry.block), [0, 1, 2, 3], "and stamps its own")
+// A stamp past the blocks the base covers names nothing: those blocks are drawn live, by those places. (The record's
+// reply stamped with the place of the next turn's live reply would be named as that reply is.)
+const messageIds = (projection: typeof live) => projection.messages.map((message) => message.id)
+const ahead = projectLive({ blocks, base: { ...merged.base, entries: merged.base.entries.map((entry, index) => index === 1 ? { ...entry, block: 5 } : entry) }, baseCoveredBlocks: 4, session })
+assert.equal(new Set(messageIds(ahead)).size, ahead.messages.length, "a stamp past what is covered names no live block's message")
+
+// A turn whose record says it otherwise. Live, an empty thinking block opens the reply, one text block says it all,
+// and a steer goes to the turn's prompt. The record splits that reply in two, keeps the steer by the prompt's record
+// id, and opens the reply after it with reasoning the stream never showed.
+const steered: Entry[] = [
+  { type: "user", requestId: "s1", text: "Plan it", stream: frames(0, 10) },
+  { type: "thinking", id: "th_0", text: "", stream: frames(10, 20) },
+  { type: "text", id: "msg_a", text: "First part. Second part.", stream: frames(20, 30) },
+  { type: "user", requestId: "s2", text: "Also the tests", steeringFor: "s1", stream: frames(30, 40) },
+  { type: "text", id: "msg_b", text: "Doing the tests.", stream: frames(40, 50) },
+  { type: "tool", id: "call_t", name: "exec_command", status: "completed", input: "npm test", output: "ok", stream: frames(50, 60) },
+  { type: "text", id: "msg_c", text: "Done.", stream: frames(60, 70) },
+]
+const usage = { input: 10, output: 2 }
+const steeredRecord: Entry[] = [
+  { type: "user", id: "@s0", text: "Plan it", record: { ranges: [[0, 10]] } },
+  { type: "text", id: "@s1", text: "First part.", usage, record: { ranges: [[10, 20]] } },
+  { type: "text", id: "@s2", text: "Second part.", model: "gpt-test", record: { ranges: [[20, 30]] } },
+  { type: "user", id: "@s3", text: "Also the tests", steeringFor: "@s0", record: { ranges: [[30, 40]] } },
+  { type: "thinking", id: "@s4", text: "Tests first.", record: { ranges: [[40, 45]] } },
+  { type: "text", id: "@s5", text: "Doing the tests.", record: { ranges: [[45, 50]] } },
+  { type: "tool", id: "call_t", name: "exec_command", status: "completed", input: "npm test", output: "ok", record: { ranges: [[50, 60]] } },
+  { type: "text", id: "@s6", text: "Done.", record: { ranges: [[60, 70]] } },
+]
+const steeredPage: ThreadPage = { ...page, entries: steeredRecord, total: steeredRecord.length }
+const steeredMerge = mergedBase(steeredPage, steered, steered.length, 0)
+assert.ok(steeredMerge.merge && !steeredMerge.merge.unaligned, "the record aligns with the steered turn")
+// Each place goes to one entry: the reply the empty thinking opened live is the record's first reply, the record's
+// second reply streamed as no reply of its own, and the reasoning only the record holds opens the reply after the steer.
+assert.deepEqual(steeredMerge.base.entries.map((entry) => entry.block), [0, 1, undefined, 3, 4, undefined, 5, 6], "each place stamps one entry")
+const steeredLive = projectLive({ blocks: steered, base: null, session })
+const whole = projectLive({ blocks: steered, base: steeredMerge.base, baseCoveredBlocks: steered.length, session })
+const wholeNames = names(whole.messages).flat()
+const wholeIds = messageIds(whole)
+assert.deepEqual(names(steeredLive.messages).flat().filter((name) => !wholeNames.includes(name)), [], "every live name is kept once the record covers the turn")
+assert.equal(new Set(wholeIds).size, wholeIds.length, "no two messages share a name")
+// A desk holding only the record's page from its second reply on (a page boundary, another device's window) names
+// each item it holds as the desk holding all of it, the steer's prompt included.
+const later = projectLive({ blocks: steered, base: { ...steeredMerge.base, entries: steeredMerge.base.entries.slice(2), start: 2 }, baseCoveredBlocks: steered.length, session })
+const drawnFrom = (projection: typeof live, id: string) => projection.messages.slice(projection.messages.findIndex((message) => message.id === id))
+  .map((message) => [message.id, message.steeringFor, ...message.blocks.flatMap((block) => block.type === "toolCall" ? [block.id] : [])])
+assert.deepEqual(drawnFrom(later, "native-assistant-@s2"), drawnFrom(whole, "native-assistant-@s2"), "a desk holding a later page names what it holds alike")
+const steer = whole.messages.find((message) => message.requestId === "s2")
+assert.equal(steer?.steeringFor, steeredLive.messages.find((message) => message.requestId === "s2")?.steeringFor, "the steer names its prompt as live")
+
 // The stamp crosses builds either way, as the journal, the daemon's copies and the wire carry entries: a build from
 // before reads a stamped entry and drops the field it doesn't know, and this one reads an entry with none.
 const stamped = merged.base.entries.find((entry) => entry.type === "text")!
