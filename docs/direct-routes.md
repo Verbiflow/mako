@@ -333,6 +333,23 @@ The desktop skips stream replays and known stale updates. The batch itself
 never proves the owner is back. A silent owner or clock skew can leave
 recovery to the regular check.
 
+An owner the gateway has just called off may only be replacing its link:
+a Mac waking, or one whose link went quiet while it sent, reconnects, and the
+gateway calls it off until the new link is in, a second or a few later. So
+for 5 seconds after an owner is first found off (`RELINK_MS`), what the
+person asks of its Thread (an approval, a message, a queued edit, a stop)
+doesn't fail with "is off" and isn't queued in the account. It waits while
+the desktop asks the owner every half second whether it's back (the passive
+`mako:live-state` check below). Once the owner answers, the change goes
+through, asked once more. The gateway's refusal applied nothing, and a
+refusal whose outcome is unknown is never sent again. Past those 5 seconds,
+or for an owner the account says went quiet (sleeping, quitting, signing
+out), the change is refused or queued at once, as before. Without this
+wait, an approval answered just as its owner woke was refused, and for the
+next 15 seconds every message went to the account's queue while the owner
+was back (the sync scorecard's F8, on a direct route with the owner
+asleep).
+
 A newly authenticated route to that runtime triggers a passive
 `mako:live-state` check. If the Session is missing or its reader closed
 during the check, the desktop tries one other open reader. Missing Sessions
