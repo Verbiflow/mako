@@ -6,6 +6,7 @@ import { test } from "node:test"
 import { placeCopy, writeCopy } from "../dist/copy-writes.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { statRecord } from "../dist/record-files.js"
+import { Chunker } from "../dist/record-chunks.js"
 import { RecordStore } from "../dist/record-store.js"
 import { RecordSync } from "../dist/record-sync.js"
 import { MemoryRemote } from "./memory-remote.mjs"
@@ -49,12 +50,13 @@ class Copy {
     this.lines = []
     this.text = words(11)
     this.writes = 0
+    this.title = ""
   }
   async write(store, lines = 1) {
     await mkdir(join(this.root, HARNESS), { recursive: true })
     for (let each = 0; each < lines; each++) this.lines.push(Buffer.from(`${JSON.stringify({ n: this.lines.length, text: this.text(60) })}\n`))
     this.writes += 1
-    const header = JSON.stringify({ copy: 1, harness: HARNESS, nativeId: NATIVE, total: this.lines.length, stamp: `s${this.writes}` })
+    const header = JSON.stringify({ copy: 1, harness: HARNESS, nativeId: NATIVE, total: this.lines.length, stamp: `s${this.writes}`, title: this.title })
     const written = await writeCopy(this.file, `${this.file}.tmp`, header, (async function* (lines) { yield lines })(this.lines))
     await placeCopy(this.file, `${this.file}.tmp`, written)
     const is = written.kept ? await statRecord(this.file) : null
@@ -70,6 +72,22 @@ async function newest(store) {
   const parts = []
   for await (const part of store.content(HARNESS, unit.key)) parts.push(part)
   return { chunks: version.chunks, bytes: Buffer.concat(parts) }
+}
+
+/** Captures the copy as it stands into `store`, read whole: what a capture that can't take the writer's word takes. */
+const captureWhole = (store, copy) => store.capture({ harness: HARNESS, nativeId: NATIVE, home: copy.root, records: { roots: [{ name: COPY, path: copy.root }], files: [copy.file], databases: [] } })
+
+/** The versions the store holds of the copy. */
+const versionsHeld = (store) => store.versions(HARNESS, store.units(HARNESS, NATIVE)[0].key).map((version) => version.seq)
+
+/** Seeded letters: a title whose bytes the coarse cut may fall inside, as a real one's may. */
+function letters(seed) {
+  let state = seed
+  return (count) => {
+    let out = ""
+    for (let at = 0; at < count; at++) out += String.fromCharCode(97 + ((state = (Math.imul(state, 1103515245) + 12345) >>> 0) >>> 16) % 26)
+    return out
+  }
 }
 
 /** The sizes of a version's chunks, as the store holds them. */
@@ -166,6 +184,145 @@ test("a copy cut as a copy goes up, and a store that does or doesn't cut copies 
       await other.close()
     }
     await store.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a push that fails keeps no version the account didn't take, once a capture supersedes it", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-failed-"))
+  try {
+    // An account out of reach for as many pushes as `failing` says, each failing once `fail` is called: a capture can
+    // run while one waits.
+    class Flaky extends MemoryRemote {
+      failing = 0
+      #waiting = []
+      #arriving = []
+      async #refuse() {
+        this.failing -= 1
+        for (const resolve of this.#arriving.splice(0)) resolve()
+        await new Promise((resolve) => this.#waiting.push(resolve))
+        throw new Error("offline")
+      }
+      async pushWith(bundle, pack) {
+        if (this.failing > 0) return this.#refuse()
+        return super.pushWith(bundle, pack)
+      }
+      async push(bundle) {
+        if (this.failing > 0) return this.#refuse()
+        return super.push(bundle)
+      }
+      /** Resolves once a push that fails reaches the account. */
+      arrived() {
+        return new Promise((resolve) => this.#arriving.push(resolve))
+      }
+      fail() {
+        for (const resolve of this.#waiting.splice(0)) resolve()
+      }
+    }
+    const remote = new Flaky("account/devices/d1/copies")
+    const store = openStore(folder, "store", COPIES)
+    const sync = new RecordSync(store, remote, { soleWriter: true })
+    const copy = new Copy(folder)
+    await copy.write(store, 3)
+    await sync.push(HARNESS, NATIVE)
+    /** A push that fails, with a capture while it waits and another after it. */
+    const failedPush = async (where) => {
+      await copy.write(store, 3)
+      remote.failing = 1
+      const arrived = remote.arrived()
+      const push = sync.push(HARNESS, NATIVE)
+      await arrived
+      await copy.write(store, 3)
+      remote.fail()
+      await assert.rejects(push)
+      await copy.write(store, 3)
+      assert.ok(versionsHeld(store).length <= 2, `${where}: the account's version and the newest, not the one the push carried (${versionsHeld(store)})`)
+    }
+    for (let round = 0; round < 5; round++) {
+      await failedPush(`round ${round}`)
+      await sync.push(HARNESS, NATIVE)
+      assert.equal(versionsHeld(store).length, 1, `round ${round}: once the account holds the newest, only it (${versionsHeld(store)})`)
+    }
+    // Every push failing for twenty writes: still the account's version and the newest.
+    for (let write = 0; write < 20; write++) await failedPush(`failure ${write}`)
+    await sync.push(HARNESS, NATIVE)
+    assert.equal(versionsHeld(store).length, 1, `${versionsHeld(store)}`)
+    assert.ok((await newest(store)).bytes.equals(await readFile(copy.file)))
+    assert.deepEqual(await store.verify(), [])
+    await store.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a head up to a chunk's most is a chunk of its own and taken by what changed; a longer one is cut with the body", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-head-"))
+  try {
+    const store = openStore(folder, "store", COPIES)
+    const whole = openStore(folder, "whole", COPIES)
+    const copy = new Copy(folder)
+    const title = letters(5)
+    // A head of exactly 64 KiB once padded: a header of 65,440 bytes takes 65,536 with its spaces and newline.
+    const exact = 65_440 - Buffer.byteLength(JSON.stringify({ copy: 1, harness: HARNESS, nativeId: NATIVE, total: 0, stamp: "s0", title: "" }))
+    const lengths = [60_000, exact, exact, 65_600, 66_000, 70_000, exact - 200, 64_000, 100]
+    let headBefore = null
+    const heads = new Set()
+    for (let write = 0; write < lengths.length * 3; write++) {
+      copy.title = title(lengths[Math.floor(write / 3)] - (write % 3))
+      const was = { ...rewrites }
+      await copy.write(store, 4)
+      await captureWhole(whole, copy)
+      const bytes = await readFile(copy.file)
+      const head = bytes.indexOf(0x0a) + 1
+      const taken = await newest(store)
+      assert.ok(taken.bytes.equals(bytes), `write ${write} (a ${head}-byte head): the version is the copy`)
+      assert.equal(taken.chunks, (await newest(whole)).chunks, `write ${write} (a ${head}-byte head): cut as the copy read whole`)
+      const cut = await sizes(store, taken.chunks)
+      assert.ok(Math.max(...cut) <= 64 * 1024, `write ${write}: no chunk past a chunk's most (${Math.max(...cut)})`)
+      if (head <= 64 * 1024) assert.equal(cut[0], head, `write ${write}: a ${head}-byte head alone first`)
+      // Taken by what changed only where both heads, the one before and this one, fit a chunk.
+      if (write > 0) assert.equal(rewrites.taken - was.taken, headBefore <= 64 * 1024 && head <= 64 * 1024 ? 1 : 0, `write ${write}: a ${headBefore}-byte head, then a ${head}-byte one`)
+      headBefore = head
+      heads.add(head)
+    }
+    assert.ok(heads.has(64 * 1024) && [...heads].some((head) => head > 64 * 1024), `heads of exactly 64 KiB and past it (${[...heads]})`)
+    await store.close()
+    await whole.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a coarse chunk as short as a coarse cut makes is taken as coarse", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-shortest-"))
+  try {
+    const store = openStore(folder, "store", COPIES)
+    const whole = openStore(folder, "whole", COPIES)
+    const copy = new Copy(folder)
+    // A first line whose bytes the coarse cut falls after at the first byte it may: 4,097 bytes from the head.
+    const pick = letters(3)
+    const prefix = '{"pad":"'
+    let first
+    for (let tries = 0; !first; tries++) {
+      assert.ok(tries < 1_000_000, "a line the cut falls after at once")
+      const line = Buffer.from(`${prefix}${"p".repeat(4097 - prefix.length - 14)}${pick(14)}${"q".repeat(1000)}"}\n`)
+      if (new Chunker().push(line.subarray(0, 4097)).some((chunk) => chunk.length === 4097)) first = line
+    }
+    copy.lines.push(first)
+    await copy.write(store, 200)
+    const cut = await sizes(store, (await newest(store)).chunks)
+    assert.equal(cut[1], 4097, `the body's first chunk is the shortest a coarse cut makes (${cut.slice(0, 4)})`)
+    assert.ok(cut.slice(2).some((size) => size > FINE_MOST), "and coarse chunks come after it")
+    for (let write = 0; write < 5; write++) {
+      const was = { ...rewrites }
+      await copy.write(store, 2)
+      await captureWhole(whole, copy)
+      assert.equal(rewrites.taken - was.taken, 1, `write ${write}: taken by what changed`)
+      assert.equal((await newest(store)).chunks, (await newest(whole)).chunks, `write ${write}: cut as the copy read whole`)
+    }
+    await store.close()
+    await whole.close()
   } finally {
     await rm(folder, { recursive: true, force: true })
   }

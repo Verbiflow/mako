@@ -876,6 +876,8 @@ export class RecordStoreCapture extends RecordStoreCrossing {
       if (keptTo + each > to || (index === count - 1 && each <= FINE_MOST)) break
       keptTo += each
       if (each <= FINE_MOST) fine.push(hash)
+      // No copy this build cuts has a coarse chunk after a fine one, nor one a build before cut whose head was a chunk of
+      // its own: this refuses only a list cut some other way, which is then read whole.
       else if (fine.length) return null
       else {
         coarse.push(hash)
