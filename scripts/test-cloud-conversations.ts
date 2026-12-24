@@ -51,7 +51,8 @@ import { ThreadStore } from "@mako/host/threads/store"
 import type { CloudPrepareLaunch, CloudRepository } from "@mako/host/contracts/cloud-threads"
 import { folderUnmade, githubRepositoryUrl, startFailure } from "@mako/host/contracts/cloud-threads"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type EncodedValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
-import { takeResent } from "@mako/host/contracts/live-resend"
+import { takeResent, type ResentArgument } from "@mako/host/contracts/live-resend"
+import type { JsonValue } from "@mako/host/contracts/json"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
 import { finLocation } from "@mako/host/conversations/fin-location"
@@ -3846,11 +3847,12 @@ test("a message whose resend its owner refuses after taking the first ends as a 
 
 test("a resend refused where its owner holds nothing under its id says the refusal; where it holds the id, it's unproven", async () => {
   const refuse = async (): Promise<EncodedValue> => { throw new AdmissionRefusedError("Wait for the workspace rewind to finish before sending") }
-  const carried = runtimeArgs(["conversation", "request", "hello", []])
+  const resentArgs = (args: JsonValue[]): ResentArgument[] => args.map((value) => ({ kind: "value", value }))
+  const carried = resentArgs(["conversation", "request", "hello", []])
   assert.deepEqual(await takeResent("e", "conversation", "e", carried, refuse, () => false), { kind: "refused", reason: "Wait for the workspace rewind to finish before sending" })
   assert.deepEqual(await takeResent("e", "conversation", "e", carried, refuse, (id) => id === "request"), { kind: "unproven" })
   // A steer is kept under its own id, and under the message id it goes as when its turn is over.
-  const steer = runtimeArgs(["conversation", { kind: "steer", id: "steer", requestId: "as-message", text: "this way" }])
+  const steer = resentArgs(["conversation", { kind: "steer", id: "steer", requestId: "as-message", text: "this way" }])
   assert.deepEqual(await takeResent("e", "conversation", "e", steer, refuse, (id) => id === "as-message"), { kind: "unproven" })
 })
 
