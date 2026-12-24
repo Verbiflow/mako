@@ -22,6 +22,11 @@ Each `/events` reader says what it is (`subscribeRuntime`'s `role`), and the hos
   it: it has no drafts.
 - **An observer** (`x-mako-observer: 1`): another host or an agent view. It holds nothing and is never waited on.
 
+Every reader hears `app-shutdown`, whether or not a window is open, and the host takes any reader's acknowledgement of
+the current request without counting it. A desk from before windows said so reads as a follower: it still saves and
+closes when asked, and its word doesn't fail beside a newer window's. The host doesn't wait for it, so its save races
+the host's exit, as an older peer host's does (`shared-conversations.ts`).
+
 Until 2026-12-24 a stopping host waited for every reader but an observer, so one `events()` from `@mako/client` held a
 quit for 15 s and then failed it. A follower can't get this wrong by leaving out a step it doesn't know about.
 `scripts/test-window-shutdown-streams.ts` and `scripts/test-follower-holds-host.mjs` hold this.
