@@ -180,13 +180,16 @@ between them is down (`HeldWrites`, `heldOnLoss`). The owner settles an answer b
 answer by its digest and answers a repeat of it as it answered the first, a host that restarted refuses an approval
 it didn't raise, and a question's answer goes as the request of the question's id. So the answer is held in the
 watcher's host with its operation id and sent again as that same operation each time something says a link may be
-back: the gateway opening again, a wake, a direct route opening or closing, the account saying the device is
-reachable, or the device's events arriving. A repeat joins the first run while the owner keeps it
+back: the gateway opening again, a wake, a direct route opening or closing, the account saying the device woke
+(`device-quiet` with no `since`), or the device's events arriving. A repeat joins the first run while the owner keeps it
 (`CarriedOperations`, ten minutes after it settles); the owner's own receipt answers one after that. Nothing is timed
 or capped beyond the repeats any id-settled call makes (`sendWithRepeats`). The owner's answer settles it: taken, or
 refused when the approval ended or was answered differently, which the card says. The same answer given again while
-one is held (another window, a reload) joins it. An owner the cloud found off before anything reached it refuses the
-answer as it refuses any change there, unless an earlier try may have reached it. The card says "Sending your
+one is held (another window, a reload) joins it. An answer to a device that's off (asleep, or its app quit) waits the
+same way until the account says it woke: an answer has no copy to go to, unlike a message, which waits in the account.
+The gateway refuses a call to a device only once its link has been down as long as the account takes to call it quiet,
+or once it said it's going, and keeps it for the device's next link before that (`docs/direct-routes.md`). Before, the
+answer failed as "is off", and the person answered again once the device woke. The card says "Sending your
 answer…" meanwhile and takes no second click; a window that stops waiting before its host keeps saying so until the
 approval leaves the conversation. Before, the answer failed as "check that your last action went through", and the
 person had to look and answer again once the link was back (`test:cloud-conversations`, `scripts/test-live-door.ts`,
