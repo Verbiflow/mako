@@ -611,6 +611,10 @@ try {
       return answer.promise
     })
     const hydrating = hydrateLive(id)
+    // A read with a take of its own, out as long: what it's offered is what its verdict takes.
+    const spied = Promise.withResolvers<typeof watched | null>()
+    let offered = 0
+    const spying = readLive(id, () => spied.promise, () => { offered++ })
     await tick()
     assert.equal(reads.mock.callCount(), 1)
     applyLiveBatch({ id, epoch: "start-1", revision: 11, updates: [{ kind: "text", text: "taken while the read was out" }] })
@@ -622,6 +626,10 @@ try {
     assert.equal(acpStore.get().conversations[id]?.revision, 11, "the answer behind a batch the window took isn't taken")
     assert.match(JSON.stringify(acpStore.get().conversations[id]?.blocks), /taken while the read was out/)
     assert.equal(reads.mock.callCount(), 2, "the conversation is read again")
+    spied.resolve({ ...watched, revision: 10 })
+    await spying
+    assert.equal(offered, 0, "an answer behind a batch the window took isn't offered to the read's take")
+    assert.equal(acpStore.get().conversations[id]?.revision, 11)
     answers[1]!.resolve({ ...watched, revision: 12 })
     await hydrating
     for (let i = 0; i < 5; i++) await tick()
