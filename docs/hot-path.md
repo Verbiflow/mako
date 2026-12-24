@@ -49,10 +49,10 @@ and the gateway's link, hear the page whole, as before. A page that can't go
 whole (its entries paged, as a long conversation's are once a sweep passes, or
 more than 512 of them) goes to those readers as the notice that the history
 changed (`historyChanged`); a reader of form 4 hears what changed of it in the
-notice's place, where only entries the batch can carry changed. Each entry is
-compared by identity first, and a paged one by identity alone, so nothing paged
-is read back to write it; where what changed reaches into paged entries, every
-reader reads again. Before, a read of the record while the conversation was
+notice's place, where only entries the batch can carry changed. Its entries are
+compared by identity alone (a refresh keeps each one it didn't change as the
+one held), so nothing paged is read back and no long page is compared field by
+field; where what changed reaches into paged entries, every reader reads again. Before, a read of the record while the conversation was
 idle (another device's offline copy takes its newest page within 10 s of a
 turn's end) moved such a page by the turn the record gained, and every
 window, the owner's own included, read its whole window again: about 2.4 MB of

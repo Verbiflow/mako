@@ -1313,21 +1313,19 @@ export function sameHistory(left: ThreadPage["ref"], right: ThreadPage["ref"]): 
 }
 
 /**
- * `next` as what changed of `held`. Where `next` goes whole too (`whole`), only where the patch says it in fewer
- * characters. An entry `readable` says no to is compared by identity alone: a paged entry is read back from its journal
- * to be compared or written, which a page of thousands of them can't afford on the loop, so the patch begins at the
- * first such entry that isn't the one `held` holds.
+ * `next` as what changed of `held`, where it can be said so in fewer characters than `next` whole. A page that can't go
+ * whole (`whole` false) is compared entry by entry by identity alone: its entries are paged, read back from the journal
+ * to be compared, or there are thousands of them, which the loop can't afford to compare field by field. A refresh keeps
+ * each entry it didn't change as the one held (`sharedEntries`), so what changed begins where they part.
  */
-function basePatch(held: ThreadPage | null | undefined, next: ThreadPage, whole: boolean, readable: (entry: Entry) => boolean): BasePatch | undefined {
+function basePatch(held: ThreadPage | null | undefined, next: ThreadPage, whole = true): BasePatch | undefined {
   if (!held || held.preview || next.preview || !sameHistory(held.ref, next.ref)) return undefined
   const heldEnd = held.start + held.entries.length
   if (next.start < held.start || next.start > heldEnd) return undefined
   const end = Math.min(heldEnd, next.start + next.entries.length)
+  const same = whole ? sameCanonical<Entry> : (now: Entry, was: Entry) => now === was
   let from = next.start
-  for (; from < end; from += 1) {
-    const now = next.entries[from - next.start]!, was = held.entries[from - held.start]!
-    if (now !== was && (!readable(now) || !readable(was) || !sameCanonical(now, was))) break
-  }
+  while (from < end && same(next.entries[from - next.start]!, held.entries[from - held.start]!)) from += 1
   const { entries, ...page } = next
   const keptFrom = Math.max(next.start, from - SEALED_KEPT)
   const patch: BasePatch = { ...page, from, entries: entries.slice(from - next.start), kept: entries.slice(keptFrom - next.start, from - next.start).map(idSeal) }
@@ -1382,14 +1380,14 @@ export function splicePage(held: ThreadPage, next: ThreadPage): { page: ThreadPa
  * changed of it in the notice's place, where `carried` says the entries that changed can go in a batch.
  */
 export function basePatchedLiveBatch(batch: CompactLiveBatch, held: ThreadPage | null | undefined,
-  changed?: { page: ThreadPage; readable: (entry: Entry) => boolean; carried: (entries: readonly Entry[]) => boolean }): CompactLiveBatch | undefined {
+  changed?: { page: ThreadPage; carried: (entries: readonly Entry[]) => boolean }): CompactLiveBatch | undefined {
   const { base, ...rest } = batch
   if (base) {
-    const patch = basePatch(held, base, true, () => true)
+    const patch = basePatch(held, base)
     return patch && { ...rest, basePatch: patch }
   }
   if (!changed || !batch.historyChanged) return undefined
-  const patch = basePatch(held, changed.page, false, changed.readable)
+  const patch = basePatch(held, changed.page, false)
   if (!patch || !changed.carried(patch.entries)) return undefined
   Reflect.deleteProperty(rest, "historyChanged")
   return { ...rest, basePatch: patch }

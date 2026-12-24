@@ -3527,7 +3527,7 @@ export class LiveConversations {
     // too large to go whole too, where only its newest entries changed: a long conversation's page holds paged entries,
     // and its every reader read the conversation again each time a read of its record moved it.
     const patched = basePatchedLiveBatch(rostered ?? compact, previous.base,
-      batch.historyChanged && snapshot.base ? { page: snapshot.base, readable: (entry) => !isPaged(entry), carried: carriesEntries } : undefined)
+      batch.historyChanged && snapshot.base ? { page: snapshot.base, carried: carriesEntries } : undefined)
     emittedBatches.publish(batch)
     this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }), ...(patched && { patched }) })
     this.relocations.changed(resident)
