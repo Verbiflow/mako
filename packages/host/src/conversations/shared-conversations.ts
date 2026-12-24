@@ -314,7 +314,7 @@ export class SharedConversations {
           this.emit({ type, conversation, payload: packet.payload, ...(form !== WHOLE_LIVE_FORM && { form }) })
         }
       }
-    }, disconnected, { history: true, eventLimit: 32 * 1024 * 1024, live: LIVE_FORM })
+    }, disconnected, { role: "observer", history: true, eventLimit: 32 * 1024 * 1024, live: LIVE_FORM })
   }
 
   dispose(): void {

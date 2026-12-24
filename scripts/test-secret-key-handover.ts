@@ -82,7 +82,7 @@ try {
   assert.equal(await desk.attached(), "not-wanted", "a host holding the key isn't handed it again")
   const madeReads = desktop.reads
   await delay(100)
-  assert.deepEqual(host.windows(), [], "the desktop watching for a successor isn't a client keeping the host up")
+  assert.deepEqual(host.clients(), [], "the desktop watching for a successor isn't a client keeping the host up")
 
   // Refused at the socket: another key, a malformed offer, another method.
   const refused = await call(socket, "POST", "/secret-key", JSON.stringify({ key: Buffer.alloc(32, 9).toString("base64") }))

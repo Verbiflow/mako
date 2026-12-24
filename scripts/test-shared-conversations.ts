@@ -246,7 +246,7 @@ try {
     }
   }
   assert.equal(approvals.length, providers.length)
-  assert.deepEqual(ownerHost.windows(), [], "peer subscriptions are observers, never shutdown-acknowledging windows")
+  assert.deepEqual(ownerHost.clients(), [], "peer subscriptions are observers, never shutdown-acknowledging windows")
   assert.deepEqual(await router.route("mako:boot", []), { handled: false }, "workspace and lifecycle calls stay local")
   assert.deepEqual(await router.route("mako:live-start", []), { handled: false }, "new conversations stay local")
 

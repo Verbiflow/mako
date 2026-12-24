@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { CONTROL_VIDEO_BATCH_TYPE, PREVIEW_MEDIA_TYPE, collectPreviewMedia, decodeControlVideoBatch } from "@mako/control-runtime/contracts"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
-import { RuntimeInfoSchema, type RuntimeInfo, CORRELATION_HEADER, RuntimeReplySchema, WINDOW_STREAM_HEADER, encodeRuntimeCall, runtimeReplyValue } from "@mako/host/contracts/runtime"
+import { RuntimeInfoSchema, type RuntimeInfo, CORRELATION_HEADER, RuntimeReplySchema, encodeRuntimeCall, runtimeReplyValue } from "@mako/host/contracts/runtime"
 import { type HostEvent } from "@mako/host/contracts/host-events-boot"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { answerClientCall, isClientCall, openableLink, UNOPENABLE_LINK, type ClientAnswers } from "@mako/host/contracts/client-calls"
@@ -113,7 +113,7 @@ export async function installWebBridge(): Promise<void> {
     return invokeWithRecovery(channel, (attempt) => post(channel, args, attempt, correlationId), link)
   }
   // This page draws the host and holds drafts, so it says it's a window: the host asks it to save them before it stops.
-  const eventHeaders = { "x-mako-client": "web", "x-mako-window": clientId, "x-mako-history": "1", [WINDOW_STREAM_HEADER]: "1" }
+  const eventHeaders = { "x-mako-client": "web", "x-mako-window": clientId, "x-mako-history": "1", "x-mako-window-stream": "1" }
   const response = await fetch("/__mako/events", {
     method: "POST",
     headers: eventHeaders,

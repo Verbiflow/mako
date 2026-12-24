@@ -154,7 +154,7 @@ async function checkRuntime() {
         if (parsed.success) notifications.set(client, parsed.data.requestId)
       },
       () => {},
-      { window: true }
+      { role: "window" }
     )
   )
   const wait = async (test: () => boolean) => {
@@ -208,7 +208,7 @@ async function checkRuntime() {
       late,
       () => {},
       () => {},
-      { window: true }
+      { role: "window" }
     )
     unsubscribers.push(disconnectLate)
     await wait(() => host.windows().length === 3)

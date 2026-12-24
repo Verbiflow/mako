@@ -694,7 +694,7 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
       // The agent views app never starts a host; its link ends with this one and it leaves.
       if (closed || window.isDestroyed() || role === "agent-views") return
       reconnect.lost()
-    }, { history: true, window: !agentView, heard: stream.heard, live: WINDOW_LIVE_FORM })
+    }, { history: true, role: agentView ? "observer" : "window", heard: stream.heard, live: WINDOW_LIVE_FORM })
   }
   // The window loads while the host starts; its stream opens once the host answers.
   void hostReady.then(connect)

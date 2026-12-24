@@ -210,7 +210,7 @@ try {
   }
   assert.deepEqual(await demand({ generation: 1, visible: true }), { kind: "unavailable" }, "RPC without a window stream owns nothing")
   let ready = false
-  stops.push(subscribeRuntime(socket, client, (packet) => { if (packet.channel === "ready") ready = true }, () => {}, { window: true }))
+  stops.push(subscribeRuntime(socket, client, (packet) => { if (packet.channel === "ready") ready = true }, () => {}, { role: "window" }))
   await waitFor(() => ready)
   await bind()
   assert.deepEqual(await demand({ generation: 1, visible: true }), { kind: "following" })
@@ -223,13 +223,13 @@ try {
   await assert.rejects(demand({ generation: Number.MAX_SAFE_INTEGER + 1, visible: true }))
   const observer = randomUUID()
   ready = false
-  stops.push(subscribeRuntime(socket, observer, (packet) => { if (packet.channel === "ready") ready = true }, () => {}))
+  stops.push(subscribeRuntime(socket, observer, (packet) => { if (packet.channel === "ready") ready = true }, () => {}, { role: "observer" }))
   await waitFor(() => ready)
-  assert.deepEqual(await invokeRuntime(socket, observer, "mako:thread-app-demand", []), { kind: "unavailable" }, "a stream that isn't a window cannot bind demand")
-  assert.deepEqual(await invokeRuntime(socket, observer, "mako:thread-app-demand", [{ connection, generation: 1, visible: true }]), { kind: "unavailable" }, "a stream that isn't a window cannot sustain sampling")
+  assert.deepEqual(await invokeRuntime(socket, observer, "mako:thread-app-demand", []), { kind: "unavailable" }, "an observer cannot bind demand")
+  assert.deepEqual(await invokeRuntime(socket, observer, "mako:thread-app-demand", [{ connection, generation: 1, visible: true }]), { kind: "unavailable" }, "an observer cannot sustain sampling")
   const retired = connection
   ready = false
-  stops.push(subscribeRuntime(socket, client, (packet) => { if (packet.channel === "ready") ready = true }, () => {}, { window: true }))
+  stops.push(subscribeRuntime(socket, client, (packet) => { if (packet.channel === "ready") ready = true }, () => {}, { role: "window" }))
   await waitFor(() => ready)
   assert.notEqual(await bind(), retired, "reload gets a new incarnation even with the same window ID")
   assert.deepEqual(await demand({ generation: 0, visible: true }), { kind: "following" }, "a reloaded page may restart its counter")
@@ -238,7 +238,7 @@ try {
   await waitFor(() => web?.windowStream(`web:${client}`) === undefined)
   assert.deepEqual(await demand({ connection: retired, generation: 1_000, visible: true }), { kind: "unavailable" }, "an older surviving stream never regains authority")
   stops[0]!()
-  await waitFor(() => !web?.windows().includes(`web:${client}`))
+  await waitFor(() => !web?.clients().includes(`web:${client}`))
   assert.deepEqual(await demand({ generation: 3, visible: true }), { kind: "unavailable" }, "a disconnected stream cannot be revived by RPC")
 } finally {
   for (const stop of stops) stop()

@@ -424,7 +424,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
     let leases = 0
     let held: string | null = null
     const holds = () => {
-      const windows = web?.windows().length ?? 0
+      const clients = web?.clients().length ?? 0
       const loaded = core.current()
       const reasons = [
         !owner.lifecycle.running() && "stopping",
@@ -432,7 +432,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
         loaded?.lifecycleBlocked() && "lifecycle blocked",
         loaded?.activeWork() && "active work",
         loaded?.deskBrowsing() && "an agent's desk browser",
-        windows > 0 && `${windows} window${windows === 1 ? "" : "s"}`,
+        clients > 0 && `${clients} client${clients === 1 ? "" : "s"}`,
         leases > 0 && `${leases} launcher lease${leases === 1 ? "" : "s"}`,
       ].filter(Boolean)
       const now = reasons.join(", ") || "nothing"

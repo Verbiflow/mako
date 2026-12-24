@@ -359,7 +359,8 @@ async function audit() {
               }
             }
           },
-          () => {}
+          () => {},
+          { role: "observer" }
         )
       })
       if (remote) {

@@ -2,7 +2,7 @@ import { request } from "node:http"
 import { setTimeout as delay } from "node:timers/promises"
 import { LineAssembler } from "@mako/sessions/line-assembler"
 import { WHOLE_LIVE_FORM, type WindowLiveForm } from "@mako/protocol/live-form"
-import { CORRELATION_HEADER, LIVE_FORM_HEADER, SESSION_PROOF_HEADER, WINDOW_STREAM_HEADER, RuntimeEventHeadSchema, RuntimeFailureSchema, RuntimeInfoSchema, RuntimeReadySchema, encodeRuntimeCall, runtimeFailureError, type RuntimeFailure, type RuntimePacket, type RuntimeValue } from "../contracts/runtime.js"
+import { CORRELATION_HEADER, LIVE_FORM_HEADER, SESSION_PROOF_HEADER, RuntimeEventHeadSchema, RuntimeFailureSchema, RuntimeInfoSchema, RuntimeReadySchema, encodeRuntimeCall, runtimeFailureError, type RuntimeFailure, type RuntimePacket, type RuntimeValue } from "../contracts/runtime.js"
 import { decodeRuntimeValue, runtimeSuccessValue, splitRuntimeEventLine, type EncodedValue, type VideoRead } from "../contracts/runtime-value.js"
 import { HostCallTimeoutError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { z } from "zod"
@@ -309,9 +309,9 @@ export type RuntimeStreamEnd = { why: string; livedMs: number; heardBytes: numbe
 /**
  * `heard`: called for every chunk the stream carries, the host's 15-second heartbeat too. `live`: the live form its
  * reader reads (`@mako/protocol/live-form`); a batch in the compact one is read by `expandLiveBatch`. Form 1 when unsaid.
- * `window`: a desk window, which acknowledges `app-shutdown`.
+ * `role`: what the host owes it, docs/updates-and-exit.md.
  */
-export function subscribeRuntime(socket: string, client: string, receive: (packet: RuntimePacket) => void, disconnected: (end: RuntimeStreamEnd) => void, options: { window?: boolean; history?: boolean; eventLimit?: number; heard?: () => void; live?: WindowLiveForm } = {}) {
+export function subscribeRuntime(socket: string, client: string, receive: (packet: RuntimePacket) => void, disconnected: (end: RuntimeStreamEnd) => void, options: { role?: "window" | "observer"; history?: boolean; eventLimit?: number; heard?: () => void; live?: WindowLiveForm } = {}) {
   let closed = false
   let ended = false
   const openedAt = Date.now()
@@ -324,9 +324,7 @@ export function subscribeRuntime(socket: string, client: string, receive: (packe
     disconnected({ why, livedMs: now - openedAt, heardBytes, quietMs: now - heardAt })
   }
   const headers = new Map([["x-mako-window", client]])
-  if (options.window) headers.set(WINDOW_STREAM_HEADER, "1")
-  // Older hosts wait for every unmarked stream.
-  else headers.set("x-mako-observer", "1")
+  if (options.role) headers.set(options.role === "window" ? "x-mako-window-stream" : "x-mako-observer", "1")
   if (options.history) headers.set("x-mako-history", "1")
   if (options.eventLimit) headers.set("x-mako-event-limit", String(options.eventLimit))
   if (options.live !== undefined && options.live !== WHOLE_LIVE_FORM) headers.set(LIVE_FORM_HEADER, String(options.live))
