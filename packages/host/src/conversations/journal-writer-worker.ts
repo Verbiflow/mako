@@ -1,7 +1,7 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { parentPort } from "node:worker_threads"
 import { z } from "zod"
-import { prepareRangeWrite } from "./journal-append-ranges.js"
+import { APPEND, appended, prepareRangeWrite } from "./journal-append-ranges.js"
 import { STREAM_ACTIVITY } from "./last-moved.js"
 import { errorMessage } from "../base/error-message.js"
 
@@ -64,7 +64,7 @@ parentPort?.on("message", (message) => {
           progress: db.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?)"),
           block: db.prepare("INSERT OR REPLACE INTO blocks VALUES (?, ?)"),
           clear: db.prepare("DELETE FROM block_appends WHERE block_id=?"),
-          append: db.prepare("INSERT INTO block_appends VALUES (?, ?, ?)"),
+          append: db.prepare(APPEND),
           turn: db.prepare("INSERT OR REPLACE INTO turn_index VALUES (?, ?, ?, ?, ?)"),
           noTurn: db.prepare("DELETE FROM turn_index WHERE id=?"),
           through: db.prepare("INSERT OR REPLACE INTO progress VALUES (2, ?)"),
@@ -102,7 +102,7 @@ parentPort?.on("message", (message) => {
           if (op[3]) connection.turn.run(op[1], ...op[3])
           else connection.noTurn.run(op[1])
         } else {
-          connection.append.run(op[1], op[2], op[3])
+          appended(connection.append.run(op[1], op[2], op[3]))
           if (op[4] !== null) {
             connection.rangeWrite ??= prepareRangeWrite(db)
             connection.rangeWrite.run(op[1], op[2], op[4])

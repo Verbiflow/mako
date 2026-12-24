@@ -62,7 +62,7 @@ import { foldMakoLog, MAKO_LOG_SCHEMA, makoFacts, makoLogDifference, type MakoLo
 import { baseKeptBecause, baseKeptOnceHeld, refreshedFacts, sourceOfPage, storedBase } from "./base-source.js"
 import { RECLAIM_MIN_BYTES, journalOpened, type Reclaimed } from "./journal-reclaim.js"
 import { topic } from "../base/topic.js"
-import { appendRows, prepareRangeWrite } from "./journal-append-ranges.js"
+import { APPEND, appended, appendRows, BLOCK_APPENDS_TABLE, prepareRangeWrite } from "./journal-append-ranges.js"
 import { BASE_HEADER_TABLES, baseHeaderOf } from "./journal-base-header.js"
 import type { JournalWriteOp, JournalWriter, JournalWrites } from "./journal-writer.js"
 import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
@@ -1150,7 +1150,7 @@ export class LiveJournal implements Sleeper {
       CREATE TABLE IF NOT EXISTS request_order (id INTEGER PRIMARY KEY, keys TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS prompted (id INTEGER PRIMARY KEY, at INTEGER, requests INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS harness_turns (id TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS block_appends (block_id INTEGER NOT NULL, sequence INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (block_id, sequence));
+      ${BLOCK_APPENDS_TABLE};
       ${TURN_INDEX_TABLE};
       ${MAKO_LOG_TABLE};
       ${BASE_HEADER_TABLES}
@@ -1885,7 +1885,7 @@ export class LiveJournal implements Sleeper {
       if (!previous || this.messageBase || stored !== storedBase(previous)) written = this.writeBase(stored)
       const upsertBlock = this.kept("INSERT OR REPLACE INTO blocks VALUES (?, ?)")
       const counts = new Map<number, number>()
-      const append = this.kept("INSERT INTO block_appends VALUES (?, ?, ?)")
+      const append = this.kept(APPEND)
       const clear = this.kept("DELETE FROM block_appends WHERE block_id=?")
       const writeBlock = (index: number) => {
         const value = JSON.stringify(blocks[index])
@@ -1907,7 +1907,7 @@ export class LiveJournal implements Sleeper {
         const delta = next.session.status === "running" && count < 128 ? appendValue(before, block, grown?.get(index)) : undefined
         if (delta !== undefined) {
           this.pager.detach("blocks", index)
-          append.run(index, count, delta.value)
+          appended(append.run(index, count, delta.value))
           if (delta.patch !== null) {
             this.rangeWrite ??= prepareRangeWrite(this.db)
             this.rangeWrite.run(index, count, delta.patch)
