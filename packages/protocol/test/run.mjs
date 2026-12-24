@@ -421,7 +421,7 @@ describe("a device's runtime whose link just dropped", () => {
     serveRuntime(await gateway.connectRuntime(), { runtimeId: "d-mac", build: "test", handle: async (operation) => (seen.push(operation.id), answer(operation, "taken")) })
 
   test("keeps a client's operation for its next link, sends it there once, and a repeat of its id joins it", async () => {
-    const gateway = createFakeGateway({ relinkHoldMs: 60_000 })
+    const gateway = createFakeGateway({ nextLinkWaitMs: 60_000 })
     const session = await gateway.connectClient(client)
     const seen = []
     const first = await serve(gateway, seen)
@@ -444,7 +444,7 @@ describe("a device's runtime whose link just dropped", () => {
   })
 
   test("answers it unapplied once the link has been down that long, and keeps nothing past it", async () => {
-    const gateway = createFakeGateway({ relinkHoldMs: 30 })
+    const gateway = createFakeGateway({ nextLinkWaitMs: 30 })
     const session = await gateway.connectClient(client)
     const seen = []
     const first = await serve(gateway, seen)
@@ -463,8 +463,74 @@ describe("a device's runtime whose link just dropped", () => {
     await gateway.close()
   })
 
+  /** A first link that takes each operation and never answers, then drops with them in flight. */
+  const taking = async (gateway, seen, count) => {
+    const first = await serveRuntime(await gateway.connectRuntime(), { runtimeId: "d-mac", build: "test", handle: (operation) => (seen.push(operation.id), new Promise(() => {})) })
+    return { first, taken: async () => { while (seen.length < count) await new Promise((resolve) => setImmediate(resolve)) } }
+  }
+
+  test("carries a repeatable operation in flight as the link drops to the next link, and answers it once", async () => {
+    const gateway = createFakeGateway({ nextLinkWaitMs: 60_000 })
+    const session = await gateway.connectClient(client)
+    const seen = []
+    const { first, taken } = await taking(gateway, seen, 1)
+    const operation = call(device, { name: "approve" }, { op: "host.live-permission", repeatable: true })
+    const reply = session.call(operation)
+    await taken()
+    first.close()
+    await first.done
+    let answered = false
+    void reply.then(() => (answered = true))
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(answered, false, "not answered unknown as the link drops")
+    const second = await serve(gateway, seen)
+    const settled = await reply
+    assert.equal(settled.ok, true)
+    assert.equal(settled.value.decode(), "taken")
+    assert.deepEqual(seen, [operation.id, operation.id], "sent again on the next link, under its one id")
+    second.close()
+    await second.done
+    await gateway.close()
+  })
+
+  test("answers an operation in flight that isn't repeatable unknown only once the runtime is back, and never sends it again", async () => {
+    const gateway = createFakeGateway({ nextLinkWaitMs: 60_000 })
+    const session = await gateway.connectClient(client)
+    const seen = []
+    const { first, taken } = await taking(gateway, seen, 1)
+    const operation = call(device, { name: "send" }, { op: "host.live-prompt" })
+    const reply = session.call(operation)
+    await taken()
+    first.close()
+    await first.done
+    let answered = false
+    void reply.then(() => (answered = true))
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(answered, false, "not answered while the runtime is away")
+    const second = await serve(gateway, seen)
+    const settled = await reply
+    assert.equal(settled.problem.outcome, "unknown", "the runtime is back: its client checks whether it took it")
+    assert.deepEqual(seen, [operation.id], "never sent again")
+    second.close()
+    await second.done
+    await gateway.close()
+  })
+
+  test("answers a carried operation unknown, not unapplied, once the link has been down that long", async () => {
+    const gateway = createFakeGateway({ nextLinkWaitMs: 30 })
+    const session = await gateway.connectClient(client)
+    const seen = []
+    const { first, taken } = await taking(gateway, seen, 1)
+    const reply = session.call(call(device, { name: "approve" }, { op: "host.live-permission", repeatable: true }))
+    await taken()
+    first.close()
+    await first.done
+    assert.equal((await reply).problem.outcome, "unknown", "it may have been taken before the link dropped")
+    await gateway.close()
+  })
+
   test("keeps nothing for a runtime that said it's going, nor for one that never linked", async () => {
-    const gateway = createFakeGateway({ relinkHoldMs: 60_000 })
+    const gateway = createFakeGateway({ nextLinkWaitMs: 60_000 })
     const session = await gateway.connectClient(client)
     const runtime = await serve(gateway, [])
     assert.equal(runtime.goingQuiet("sleep"), true)

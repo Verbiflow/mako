@@ -216,7 +216,7 @@ const QUIET_AFTER_MS = 30_000
  * link just dropped waits for its next link, as the hosted gateway keeps one, until the device would be quiet.
  */
 export async function fakeCloud(options: { links?: boolean } = {}): Promise<FakeBenchCloud> {
-  const gateway = createFakeGateway({ renew: () => Math.floor(Date.now() / 1000) + TOKEN_SECONDS, relinkHoldMs: QUIET_AFTER_MS })
+  const gateway = createFakeGateway({ renew: () => Math.floor(Date.now() / 1000) + TOKEN_SECONDS, nextLinkWaitMs: QUIET_AFTER_MS })
   const account = { id: randomUUID(), name: "Sync Bench", email: "sync-bench@example.com", image: null, entitlements: ["cloud"] }
   const devices = new Map<string, Device>()
   const codes = new Map<string, { challenge: string; name: string; platform: string; appVersion: string | null }>()

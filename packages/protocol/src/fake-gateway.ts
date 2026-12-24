@@ -152,9 +152,12 @@ export type FakeGatewayOptions = {
   /**
    * How long a client's operation for a runtime whose link dropped waits for its next link, as the gateway keeps one
    * for a device until its account calls it quiet. None unless given: the operation is refused the moment the link is
-   * gone. A link let go on purpose (`going-quiet`) keeps nothing.
+   * gone, and one in flight is answered with an unknown outcome then. Given, one in flight as the link drops is carried
+   * to the next link when it's `repeatable` (the runtime settles a repeat by its key), and otherwise answered unknown
+   * once the runtime is back or the wait ends, never sent again: that answer is the client's word that the runtime is
+   * back. A link let go on purpose (`going-quiet`) keeps nothing.
    */
-  relinkHoldMs?: number
+  nextLinkWaitMs?: number
 }
 
 /**
@@ -244,12 +247,18 @@ type Connection = {
   close(): void
 }
 
-/** A client's operation kept for a runtime's next link (`relinkHoldMs`). */
-type Held = { operation: Operation; reply: Promise<Reply>; settle(reply: Reply): void }
+/**
+ * A client's operation kept for a runtime's next link (`nextLinkWaitMs`): sent on it, or, `inFlight` (sent before the
+ * link dropped and not `repeatable`), answered unknown as it comes. `carried`: sent before, so a wait that ends says
+ * unknown, not unapplied.
+ */
+type Held = { operation: Operation; reply: Promise<Reply>; settle(reply: Reply): void; sent?: "carried" | "inFlight" }
 
 type Running = {
   runtimeId: string
   correlationId: string
+  /** A client's operation for a runtime, which its next link may carry (`nextLinkWaitMs`). */
+  operation?: Operation
   reply: Promise<Reply>
   settle(reply: Reply, final: boolean): void
 }
@@ -350,7 +359,7 @@ export function createFakeGateway(
   const connections = new Set<Connection>()
   const answers = new Map<string, Reply>()
   const running = new Map<string, Running>()
-  /** By runtime, while its link is down and within `relinkHoldMs` of dropping: the operations kept for its next one. */
+  /** By runtime, while its link is down and within `nextLinkWaitMs` of dropping: the operations kept for its next one. */
   const relinking = new Map<string, { timer: ReturnType<typeof setTimeout>; held: Map<string, Held> }>()
   const admissions = new Map<string, number>()
   const activity = new Map<string, { busy: boolean; work: string[]; at: Date }>()
@@ -558,18 +567,25 @@ export function createFakeGateway(
       return
     runtimes.delete(connection.runtimeId)
     log({ event: "disconnected", runtimeId: connection.runtimeId })
-    if (options.relinkHoldMs !== undefined && !connection.going) {
+    let relink: { held: Map<string, Held> } | undefined
+    if (options.nextLinkWaitMs !== undefined && !connection.going) {
       const runtimeId = connection.runtimeId
       endHold(runtimeId)
-      const timer = setTimeout(() => endHold(runtimeId), options.relinkHoldMs)
+      const timer = setTimeout(() => endHold(runtimeId), options.nextLinkWaitMs)
       timer.unref?.()
-      relinking.set(runtimeId, { timer, held: new Map() })
+      relink = { held: new Map() }
+      relinking.set(runtimeId, { timer, ...relink })
     }
     const left = problem("unavailable", "The Thread's runtime left", connection.correlationId, "not-applied", { status: 503 })
     endWatchesOf(connection, left)
     endSshesOf(connection, left)
     for (const [id, waiting] of running)
-      if (waiting.runtimeId === connection.runtimeId)
+      if (waiting.runtimeId !== connection.runtimeId) continue
+      else if (relink && waiting.operation) {
+        // Kept for the next link: a repeatable one goes again on it, any other is answered unknown as it comes.
+        running.delete(id)
+        relink.held.set(id, { operation: waiting.operation, reply: waiting.reply, settle: (reply) => waiting.settle(reply, false), sent: waiting.operation.repeatable ? "carried" : "inFlight" })
+      } else
         waiting.settle(
           failure(
             id,
@@ -585,15 +601,21 @@ export function createFakeGateway(
         )
   }
 
-  /** The link stayed down past `relinkHoldMs`, or the gateway closes: what waited for it is refused, unapplied. */
+  /**
+   * The link stayed down past `nextLinkWaitMs`, or the gateway closes: what waited for it is refused, unapplied, and what
+   * was sent before the link dropped is answered unknown.
+   */
   const endHold = (runtimeId: string) => {
     const relink = relinking.get(runtimeId)
     if (!relink) return
     relinking.delete(runtimeId)
     clearTimeout(relink.timer)
-    for (const { operation, settle } of relink.held.values())
-      settle(failure(operation.id, problem("owner-unavailable", "That runtime isn't connected", operation.correlationId, "not-applied", { status: 503 })))
+    for (const { operation, settle, sent } of relink.held.values()) settle(sent ? unanswered(operation) : failure(operation.id, problem("owner-unavailable", "That runtime isn't connected", operation.correlationId, "not-applied", { status: 503 })))
   }
+
+  /** An operation sent to a runtime whose link dropped before it answered: whether it took it is unknown. */
+  const unanswered = (operation: Operation) =>
+    failure(operation.id, problem("owner-unavailable", "The runtime disconnected before answering", operation.correlationId, "unknown", { status: 503 }))
 
   const refuse = (connection: Connection, reason: Problem) => {
     log({
@@ -805,7 +827,9 @@ export function createFakeGateway(
     if (relink) {
       relinking.delete(frame.runtimeId)
       clearTimeout(relink.timer)
-      for (const { operation, settle } of relink.held.values()) void forward(connection, frame.runtimeId, operation, undefined, undefined).then(settle)
+      for (const { operation, settle, sent } of relink.held.values())
+        if (sent === "inFlight") settle(unanswered(operation))
+        else void forward(connection, frame.runtimeId, operation, undefined, undefined).then(settle)
     }
     // Whatever is watched of this runtime's conversations, said again on its new link: a new link starts with none.
     watchFrame(frame.runtimeId, true)
@@ -1032,6 +1056,7 @@ export function createFakeGateway(
     running.set(operation.id, {
       runtimeId,
       correlationId: operation.correlationId,
+      ...generation === undefined && operation.target.kind === "runtime" && { operation },
       reply,
       settle: (answer, final) => {
         running.delete(operation.id)
@@ -1411,7 +1436,7 @@ export function createFakeGateway(
 
     async close() {
       for (const connection of connections) connection.close()
-      for (const runtimeId of [...relinking.keys()]) endHold(runtimeId)
+      for (const runtimeId of relinking.keys()) endHold(runtimeId)
     },
 
     activity: (threadId) => activity.get(threadId),

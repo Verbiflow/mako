@@ -343,7 +343,11 @@ An owner whose link just dropped is usually only replacing it: a Mac
 waking, or one whose link went quiet while it sent, reconnects a second or
 a few later. The gateway keeps a call for that device until its next link
 is in and sends it there once, so the call is neither refused nor queued in
-the account; a repeat of the call's id joins it. It refuses the call,
+the account; a repeat of the call's id joins it. A call already on its way
+as the link dropped goes to that next link again when a repeat of it does
+nothing more (`repeatable`: its owner settles it by its key, as it does an
+answer, a message or a steer); any other is answered as unknown once the
+device is back or the wait ends, and never sent again. It refuses the call,
 unapplied, only once the link has been down as long as the account takes to
 call the device quiet (30 seconds), or at once for a device that said it's
 going (sleeping, quitting, signing out). So nothing on the desktop waits or
@@ -355,7 +359,7 @@ for 5 seconds whether it was back; without that, an approval answered just
 as its owner woke was refused, and for the next 15 seconds every message
 went to the account's queue while the owner was back (the sync scorecard's
 F8, on a direct route with the owner asleep). The test gateway keeps calls
-the same way (`createFakeGateway`'s `relinkHoldMs`).
+the same way (`createFakeGateway`'s `nextLinkWaitMs`).
 
 A newly authenticated route to that runtime triggers a passive
 `mako:live-state` check. If the Session is missing or its reader closed
