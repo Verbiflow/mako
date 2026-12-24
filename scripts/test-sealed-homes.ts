@@ -14,8 +14,8 @@ const root = await mkdtemp(join(tmpdir(), "mako-sealed-homes-"))
 // Stands in for the person's own profile: never written, only named.
 const person = join(root, "person")
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!
-const asWindows = <T>(work: () => T): T => {
-  Object.defineProperty(process, "platform", { ...platform, value: "win32" })
+const as = <T>(value: NodeJS.Platform, work: () => T): T => {
+  Object.defineProperty(process, "platform", { ...platform, value })
   try {
     return work()
   } finally {
@@ -55,14 +55,14 @@ try {
     for (const name of ["GEMINI_HOME", "GEMINI_API_KEY"]) assert.equal(env[name], undefined, `${name} isn't inherited`)
     assert.ok(existsSync(env.CODEX_HOME!), "CODEX_HOME exists, as Codex requires")
     assertScratchEnvironment(env, "a scratch run", person)
-    asWindows(() => assertScratchEnvironment(env, "a scratch run", person))
+    as("win32", () => assertScratchEnvironment(env, "a scratch run", person))
     for (const name of [...PROFILE_VARIABLES.filter((name) => name !== "HOME"), ...HARNESS_FOLDERS]) {
       assert.throws(() => assertScratchEnvironment({ ...env, [name]: join(person, "x") }, "a scratch run", person), new RegExp(`${name} .* is outside its scratch home`), `${name} at the person's profile is refused`)
     }
     // Unset is the person's own profile on Windows, and only there.
     for (const name of PROFILE_VARIABLES.filter((name) => name !== "HOME")) {
-      assertScratchEnvironment({ ...env, [name]: undefined }, "a scratch run", person)
-      assert.throws(() => asWindows(() => assertScratchEnvironment({ ...env, [name]: undefined }, "a scratch run", person)), new RegExp(`names no ${name}, so on Windows`), `${name} unset is refused on Windows`)
+      as("linux", () => assertScratchEnvironment({ ...env, [name]: undefined }, "a scratch run", person))
+      assert.throws(() => as("win32", () => assertScratchEnvironment({ ...env, [name]: undefined }, "a scratch run", person)), new RegExp(`names no ${name}, so on Windows`), `${name} unset is refused on Windows`)
     }
   } finally {
     seeded.dispose()
