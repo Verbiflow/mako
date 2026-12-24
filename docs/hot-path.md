@@ -67,9 +67,13 @@ page start stay, so its earlier pages read back from the same places. It does so
 only where the read would show the same: it holds every live block from the
 page's covered point on, the page is of the same history and begins within what
 it holds, and no turn it let go of changed.
-Anywhere else it reads again (`base-changed`). An entry it took in this way
-that its view never held reads a current view before its original bytes are
-read (`viewSpliced`). `scripts/test-live-base-patch.ts` holds both. On the
+Anywhere else it reads again (`base-changed`). An entry it took in this way that
+its view never held reads a current view before its original bytes are read
+(`viewSpliced`). `scripts/test-live-base-patch.ts` holds both. A batch's forms
+are each written when a reader of that form first asks (`encodeRuntimeEvent`,
+`payloadFor`), so a watched conversation's updates kept for the gateway hold the
+lines it sends, never a page patch only a direct watcher reads
+(`scripts/test-account-threads.ts`). On the
 renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 

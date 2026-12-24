@@ -1313,7 +1313,7 @@ export function sameHistory(left: ThreadPage["ref"], right: ThreadPage["ref"]): 
 }
 
 /** What of a page a batch can carry: at most `most` of its entries, each one `carries`. */
-export interface CarriedEntries {
+export interface BatchPageLimit {
   most: number
   carries: (entry: Entry) => boolean
 }
@@ -1325,7 +1325,7 @@ export interface CarriedEntries {
  * each entry it didn't change as the one held (`sharedEntries`), so what changed begins where they part; it's patched
  * only where a batch can carry what changed, counted before anything is copied.
  */
-function basePatch(held: ThreadPage | null | undefined, next: ThreadPage, carried?: CarriedEntries): BasePatch | undefined {
+function basePatch(held: ThreadPage | null | undefined, next: ThreadPage, carried?: BatchPageLimit): BasePatch | undefined {
   if (!held || held.preview || next.preview || !sameHistory(held.ref, next.ref)) return undefined
   const heldEnd = held.start + held.entries.length
   if (next.start < held.start || next.start > heldEnd) return undefined
@@ -1389,7 +1389,7 @@ export function splicePage(held: ThreadPage, next: ThreadPage): { page: ThreadPa
  * changed of it in the notice's place, where `carried` says a batch can carry the entries that changed.
  */
 export function basePatchedLiveBatch(batch: CompactLiveBatch, held: ThreadPage | null | undefined,
-  changed?: { page: ThreadPage; carried: CarriedEntries }): CompactLiveBatch | undefined {
+  changed?: { page: ThreadPage; carried: BatchPageLimit }): CompactLiveBatch | undefined {
   const { base, ...rest } = batch
   if (base) {
     const patch = basePatch(held, base)
