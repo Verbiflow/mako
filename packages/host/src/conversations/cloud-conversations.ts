@@ -2084,17 +2084,17 @@ export class CloudConversations {
       waitingChanges: revision,
       ...entry.summary && { listed: this.#overview(entry.summary) },
     }
-    const row = this.#reading?.current(entry.conversationId)
-    if (row) {
-      if (!this.#reading?.authorized(row))
-        throw new Error("This Session has changed. Open it again from its Thread.")
+    const reading = this.#reading
+    const row = reading?.current(entry.conversationId)
+    if (reading && row) {
+      const changed = () => new Error("This Session has changed. Open it again from its Thread.")
+      // A repair begun since the call waited one out is waited out too, and the row judged by what it left.
+      await this.#afterRepair(reading, entry.conversationId)
+      if (!reading.authorized(row)) throw changed()
       if (row.branch && conversation.listed) {
-        const reading = this.#reading
         const roster = this.#finIndex.children(row, child => reading.authorized(child) && !reading.denied(child.conversation))
         conversation.listed = { ...conversation.listed, ...roster }
       }
-      const reading = this.#reading
-      const changed = () => new Error("This Session has changed. Open it again from its Thread.")
       const repairs = reading.repairs
       let captured = await reading.capture(row, conversation, hostClient(), !!interrupted)
       // No copy is read while the listing is repaired (the window holds every reading until it is). One that began
