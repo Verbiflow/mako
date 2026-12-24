@@ -9,7 +9,7 @@ import { z } from "zod"
 import { PageOutputMime as Mime } from "../contracts/live-history.js"
 import { INLINE_OUTPUT_BYTES } from "../contracts/git-workspace-search.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
-import { hostWarn } from "../base/host-log.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { EntrySchema } from "@mako/sessions/entries"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
@@ -69,6 +69,21 @@ export const ReadingBusy = z.lazy(() => z.union([
 
 /** What SQLite refuses with, whatever the reason: busy, read-only, full or damaged. */
 const StoreFailure = z.lazy(() => z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.int() }))
+
+/**
+ * What kept the store from a read or write, for its log line: another connection holding the file (`busy`, or its log
+ * pinned past what it may grow to), a file this desktop can't write to (`read-only`), a full disk, or a damaged page.
+ * The first two wait for the file (`held`), the rest broke it (`failed`). Anything but SQLite's own refusal is a fault in
+ * this code, and doesn't parse.
+ */
+export const StoreRefusal = z.lazy(() => z.union([
+  z.instanceof(PinnedLog).transform(() => ({ why: "busy", outcome: "held", code: "pinned-log" }) as const),
+  StoreFailure.transform(({ errcode: code }) => {
+    const why = [5, 6].includes(code & 255) ? "busy" : (code & 255) === 8 ? "read-only" : (code & 255) === 13 ? "full"
+      : [11, 26].includes(code & 255) ? "damaged" : "unusable"
+    return { why, outcome: why === "busy" || why === "read-only" ? "held" : "failed", code } as const
+  }),
+]))
 
 const Stored = z.lazy(() => z.object({ body: z.string(), tail: z.number() }).optional())
 const Entries = z.lazy(() => z.array(EntrySchema).max(PAGE_ITEMS))
@@ -280,10 +295,13 @@ export class PeerReadingStore {
       if (this.#db.prepare("SELECT 1 FROM copies INDEXED BY unlisted WHERE listed IS NULL LIMIT 1").get())
         this.#write(() => this.#db.exec("UPDATE copies SET listed=revision WHERE listed IS NULL"))
     } catch (error) {
-      const failed = StoreFailure.safeParse(error)
-      if (!failed.success) throw error
-      hostWarn("peer-reading", "copies an older build saved keep their own revision until the reading store can be written", {
-        stage: "open", outcome: "deferred", code: failed.data.errcode })
+      const parsed = StoreRefusal.safeParse(error)
+      if (!parsed.success) throw error
+      const failure = parsed.data
+      const log = failure.outcome === "held" ? hostLog : hostWarn
+      log("peer-reading",
+        `copies an older build saved keep their own revision until the reading store can be written: it is ${failure.why}`,
+        { stage: "open", outcome: failure.outcome, code: failure.code, why: failure.why })
     }
   }
 
@@ -385,14 +403,15 @@ export class PeerReadingStore {
       ...mime && { mimeType: mime, media: mime === "application/pdf" ? "pdf" : "image", previewUrl: `data:${mime};base64,${bytes.toString("base64")}` } }
   }
 
-  // Only blocked withdrawals go to this separate file. Each key has one final disposition.
-  // No display data, plaintext identity or grant belongs here. A pending key cannot be read
-  // or overwritten, even after restart, until the retirement commits in the body store.
+  // Only withdrawals the body store refuses (busy, read-only, full or damaged) go to this separate file, which is
+  // still written when only the body can't be. Each key has one final disposition. No display data, plaintext
+  // identity or grant belongs here. A pending key cannot be read or overwritten, even after restart, until the
+  // retirement commits in the body store. One this file refuses too is thrown: the window then closes the cache.
   #withdraw(apply: () => void, defer: () => void): void {
     this.#resetOffers()
     if (!this.#pending()) {
       try { return this.#write(apply) }
-      catch (error) { if (!ReadingBusy.safeParse(error).success) throw error }
+      catch (error) { if (!StoreRefusal.safeParse(error).success) throw error }
     }
     defer()
   }
