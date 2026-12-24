@@ -28,7 +28,7 @@ const startHost = () => startWebHost(location.socket, async (channel) => {
 })
 let host = await startHost()
 /** Once the check asks, a page loads as the desk does: it listens only once it has loaded, then boots. */
-let deskShaped = false
+let servesBootingDesk = false
 /** The check's verdict, "passed" or "failed", posted before its app.exit. */
 let report
 const reported = new Promise((resolve) => { report = resolve })
@@ -51,12 +51,12 @@ const page = createServer((request, response) => {
           host.event({ type: "live-session", session: { id: "fixture", harness: "fixture", cwd: root, status, modes: [], currentMode: null, configOptions: [] } })
       }
       response.end("completed")
-    } else if (request.method === "POST" && request.url === "/desk-shaped") {
-      deskShaped = true
-      response.end("desk-shaped")
+    } else if (request.method === "POST" && request.url === "/booting-desk") {
+      servesBootingDesk = true
+      response.end("booting-desk")
     } else if (request.url === "/status") {
       response.end(JSON.stringify({ clients: host.clients(), windows: host.windows(), forwarded }))
-    } else if (deskShaped) response.end(`<!doctype html><title>Loading</title><script>
+    } else if (servesBootingDesk) response.end(`<!doctype html><title>Loading</title><script>
       window.kept = [];
       setTimeout(() => {
         window.mako.onEvent(event => {

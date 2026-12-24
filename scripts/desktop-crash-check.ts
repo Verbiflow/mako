@@ -193,7 +193,7 @@ async function check() {
     // hold the quit to its 15 s deadline and fail it) and then quits. A window still loading, or reloading, misses that
     // ask: a desk listens only once it has loaded, then boots, and main asks it again then. The quit is stopped here so
     // the check can report.
-    await control("/desk-shaped")
+    await control("/booting-desk")
     await window.webContents.executeJavaScript("window.mako.openPreviewWindow().then(() => true)")
     const loading = BrowserWindow.getAllWindows().find((other) => other !== window && other.webContents.getURL().startsWith(process.env.VITE_DEV_SERVER_URL ?? "-"))
     assert.ok(loading, "a second window is open")
