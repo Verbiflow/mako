@@ -83,6 +83,14 @@ import { cloneableMembers, PlaceCheckoutSchema, unclonableLine, type FolderSourc
 const ConversationArgSchema = z.string()
 /** The newest this many are kept, and followed while they're open. */
 const KEPT = 50
+/** How many of a device's conversation's ended preview sources are remembered: a source's repeats arrive soon after it. */
+const ENDED_SOURCES_KEPT = 8
+
+/**
+ * What was relayed of a device's conversation's control activity: `at`, the newest time its device's clock stamped one;
+ * `source`, the preview source of the last that wasn't an end; `ended`, the last few sources that ended.
+ */
+type ShownActivity = { at: number; source?: string; ended: string[] }
 /** A device found off is read from the account's copy for this long before it's asked again. */
 const ASLEEP_MS = 15_000
 /**
@@ -621,12 +629,12 @@ export class CloudConversations {
    */
   readonly #relayed = new Map<string, { epoch: string | undefined; revision: number }>()
   /**
-   * When the last control activity relayed of a device's conversation was, by the device's clock: a direct tail's
-   * repeat of an older one goes no further, so its preview never steps back (an activity has no revision). Held by the
-   * conversation's entry, which is listed anew when it moves to another device, whose clock says nothing of the last
-   * one's, and goes when it's forgotten. A cloud Thread's isn't held: its one log has nothing to repeat.
+   * The control activity relayed of a device's conversation (`ShownActivity`): a direct tail's repeat of an older one
+   * goes no further, so its preview never steps back (an activity has no revision). Held by the conversation's entry,
+   * which is listed anew when it moves to another device, whose clock says nothing of the last one's, and goes when
+   * it's forgotten. A cloud Thread's isn't held: its one log has nothing to repeat.
    */
-  readonly #activityAt = new WeakMap<Entry, number>()
+  readonly #activityAt = new WeakMap<Entry, ShownActivity>()
   /** Each cloud Thread's ports, served on this Mac. */
   readonly #previews: CloudPreviews
   /** Another device's Threads' apps, served here through its port tunnel or the gateway. */
@@ -3929,13 +3937,21 @@ export class CloudConversations {
       // brought a newer activity. An activity has no revision, so it's ordered by when it happened on the device: one
       // older than the last shown isn't shown. A cloud Thread's conversation comes on one route, as one log. A new
       // machine whose clock is behind the old one's can take it over, so its activity is shown as it comes.
-      // A preview's end always goes through, even one stamped after the device's clock stepped back: a source that
-      // ended never comes back (the next preview gets a new id), and both receivers ignore the end of a source they
-      // don't show, so even a repeated end can't take down a newer preview. It never lowers the last time shown.
+      // The end of the source shown goes through even stamped before what it ended, as after the device's clock stepped
+      // back; it never lowers the last time shown. A source that ended never comes back (the next preview gets a new
+      // id), so what's heard of one after its end, its end again among it, is a repeat and goes no further. An older
+      // source's end, and one of a device build from before sources had ids, is ordered by its time like any activity:
+      // a source without an id is never taken for another.
       if (shown.runtime) {
-        const last = this.#activityAt.get(shown) ?? -Infinity
-        if (activity.updatedAt < last && !activity.sourceEnded) return
-        this.#activityAt.set(shown, Math.max(last, activity.updatedAt))
+        let seen = this.#activityAt.get(shown)
+        if (!seen) this.#activityAt.set(shown, (seen = { at: -Infinity, ended: [] }))
+        const source = activity.sourceId
+        if (source !== undefined && seen.ended.includes(source)) return
+        const endsShown = activity.sourceEnded === true && source !== undefined && source === seen.source
+        if (activity.updatedAt < seen.at && !endsShown) return
+        seen.at = Math.max(seen.at, activity.updatedAt)
+        if (!activity.sourceEnded) seen.source = source
+        else if (source !== undefined && seen.ended.push(source) > ENDED_SOURCES_KEPT) seen.ended.shift()
       }
       this.controlPreviews.activity(entry.threadId, activity)
       this.#options.emit({ type: "control-activity", payload: address ? JSON.stringify(event.data) : head.payload })

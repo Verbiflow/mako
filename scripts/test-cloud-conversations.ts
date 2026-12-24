@@ -1379,47 +1379,99 @@ test("a conversation moved to another device shows what its agent does there, wh
   assert.deepEqual([...new Set(activities())], [5_000, 1_000], "its new machine's, though its clock is behind the last one's")
 })
 
-test("a device's preview ends on its card even after its clock steps back, and what it did in the same millisecond shows", async () => {
+/** One control activity of a device's conversation: its time by the device's clock, its status, and its preview source. */
+type Acted = { at: number; status?: "running" | "observed"; source?: string; ended?: true }
+
+/**
+ * A device's conversation followed through the gateway, its first activity relayed, and each relayed after as a window
+ * hears it ("5000 running", "1000 ended"). `act` sends the next under the owner's next number.
+ */
+async function deviceActivity(name: string, first: Acted) {
   const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
   const studio = "4c2e8a1f-7b3d-4e9a-8f1c-2d6b9e3a5f71"
   const conversation = randomUUID()
-  const source = randomUUID()
-  const acted = (updatedAt: number, status: "running" | "observed", ended?: true) => runtimeEventLine("event", encodeRuntimeEvent({ type: "control-activity",
-    activity: { conversationId: conversation, kind: "browser", operation: "click", target: "Save", status, updatedAt, sourceId: source, ...(ended && { sourceEnded: ended }) } })).slice(0, -1)
+  const line = ({ at, status = "running", source, ended }: Acted) => runtimeEventLine("event", encodeRuntimeEvent({ type: "control-activity",
+    activity: { conversationId: conversation, kind: "browser", operation: "click", target: "Save", status, updatedAt: at, ...(source && { sourceId: source }), ...(ended && { sourceEnded: ended }) } })).slice(0, -1)
   const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${studio}`, build: "test", watch: () => {}, invoke: async (channel) => JSON.stringify({ channel }) })
   after(() => runtime.close())
   const row: ListedSession = { session: randomUUIDFor(conversation), thread: "8e1d3c5a-2f7b-4a9e-b6d1-0c4f8a2e7b93", conversation, harness: "claude", title: "Click through the form", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
   machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
   machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
   machine.account.onThreadListings = () => () => {}
-  const { router, events } = conversations(machine.account, join(scratch, "activity-ends", "conversations.json"))
+  const { router, events } = conversations(machine.account, join(scratch, name, "conversations.json"))
   await router.start()
   await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
   assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
-  const shown = () => events.filter((event) => event.type === "control-activity").map((event) => {
+  const relayed = () => events.filter((event) => event.type === "control-activity").map((event) => {
     const { activity } = decodeRuntimeEvent<Extract<HostEvent, { type: "control-activity" }>>(event.payload)
     return `${activity.updatedAt} ${activity.sourceEnded ? "ended" : activity.status}`
   })
+  const said = `${first.at} ${first.ended ? "ended" : first.status ?? "running"}`
   // Sent again until it's relayed: its follower may not have subscribed yet. The gateway relays a number once.
-  for (const deadline = Date.now() + 3_000; !shown().includes("5000 running");) {
+  for (const deadline = Date.now() + 3_000; !relayed().includes(said);) {
     assert.ok(Date.now() < deadline, "timed out waiting for the first activity")
-    runtime.live(conversation, Payload.encoded(acted(5_000, "running")), { n: 1 })
+    runtime.live(conversation, Payload.encoded(line(first)), { n: 1 })
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
-  // The Studio's clock steps back (an NTP correction), and the preview ends. The repeat of an activity older than the
-  // last shown still isn't shown: the end didn't lower the last time shown.
-  runtime.live(conversation, Payload.encoded(acted(1_000, "running", true)), { n: 2 })
-  runtime.live(conversation, Payload.encoded(acted(3_000, "running")), { n: 3 })
-  // Its clock right again: an activity and its result in the same millisecond, then the preview's end, then a repeat of
-  // the result it ended, which the end leaves behind it.
-  runtime.live(conversation, Payload.encoded(acted(7_000, "running")), { n: 4 })
-  runtime.live(conversation, Payload.encoded(acted(7_000, "observed")), { n: 5 })
-  runtime.live(conversation, Payload.encoded(acted(8_000, "running", true)), { n: 6 })
-  runtime.live(conversation, Payload.encoded(acted(7_000, "observed")), { n: 7 })
-  runtime.live(conversation, Payload.encoded(acted(9_000, "running")), { n: 8 })
-  await until("the last activity relayed", () => shown().includes("9000 running"))
-  assert.deepEqual(shown().filter((said, at, all) => all.indexOf(said) === at || said !== "5000 running"),
-    ["5000 running", "1000 ended", "7000 running", "7000 observed", "8000 ended", "9000 running"])
+  let n = 1
+  return {
+    act: (acted: Acted) => runtime.live(conversation, Payload.encoded(line(acted)), { n: ++n }),
+    /** What was relayed, once `last` was: the first activity once, however often it was sent before it was heard. */
+    relayed: async (last: string) => {
+      await until(`${last} relayed`, () => relayed().includes(last))
+      return relayed().filter((each, at, all) => all.indexOf(each) === at || each !== said)
+    },
+  }
+}
+
+test("a device's preview ends on its card even after its clock steps back, and what it did in the same millisecond shows", async () => {
+  const [a, b, c, d] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+  const device = await deviceActivity("activity-ends", { at: 5_000, source: a })
+  // The Studio's clock steps back (an NTP correction), and the preview ends. The next preview's activity older than
+  // the last shown still isn't shown: the end didn't lower the last time shown.
+  device.act({ at: 1_000, source: a, ended: true })
+  device.act({ at: 3_000, source: b })
+  // Its clock right again: an activity and its result in the same millisecond, then the preview's end, and the next
+  // preview's activity stamped before it, which the end leaves behind it.
+  device.act({ at: 7_000, source: c })
+  device.act({ at: 7_000, status: "observed", source: c })
+  device.act({ at: 8_000, source: c, ended: true })
+  device.act({ at: 7_500, source: d })
+  device.act({ at: 9_000, source: d })
+  assert.deepEqual(await device.relayed("9000 running"), ["5000 running", "1000 ended", "7000 running", "7000 observed", "8000 ended", "9000 running"])
+})
+
+test("what a device's preview did again after its end, in the millisecond of the last shown, isn't shown again", async () => {
+  const [a, b] = [randomUUID(), randomUUID()]
+  const device = await deviceActivity("activity-repeat", { at: 5_000, source: a })
+  device.act({ at: 5_000, status: "observed", source: a })
+  // Its clock steps back and the preview ends; a direct tail then repeats its last result.
+  device.act({ at: 1_000, source: a, ended: true })
+  device.act({ at: 5_000, status: "observed", source: a })
+  device.act({ at: 6_000, source: b })
+  assert.deepEqual(await device.relayed("6000 running"), ["5000 running", "5000 observed", "1000 ended", "6000 running"])
+})
+
+test("a window with no preview held isn't told of an older preview's end, nor of an end again", async () => {
+  const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()]
+  const device = await deviceActivity("activity-older-end", { at: 5_000, source: a })
+  device.act({ at: 6_000, source: b })
+  // The first preview's end comes late, on the other route, after the next began: it's older than what's shown.
+  device.act({ at: 5_500, source: a, ended: true })
+  device.act({ at: 6_500, source: b, ended: true })
+  // A direct tail repeats the end.
+  device.act({ at: 6_500, source: b, ended: true })
+  device.act({ at: 7_000, source: c })
+  assert.deepEqual(await device.relayed("7000 running"), ["5000 running", "6000 running", "6500 ended", "7000 running"])
+})
+
+test("a device build whose previews have no source ids has its preview ended only by an end newer than what's shown", async () => {
+  const device = await deviceActivity("activity-no-source", { at: 5_000 })
+  // An end older than what's shown, as a direct tail brings it after the gateway brought newer: it isn't this preview's.
+  device.act({ at: 3_000, ended: true })
+  device.act({ at: 5_500, status: "observed" })
+  device.act({ at: 6_000, ended: true })
+  assert.deepEqual(await device.relayed("6000 ended"), ["5000 running", "5500 observed", "6000 ended"])
 })
 
 test("a device's routes asked for through the gateway are none only where its build refuses the call", async () => {
