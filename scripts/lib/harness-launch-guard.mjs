@@ -14,14 +14,14 @@
  * through `ChildProcess.prototype.spawn`, and the synchronous ones are wrapped). Every child loads this too, through
  * `NODE_OPTIONS`, and finds the guard's shims first on its PATH: whatever it is (a shell, `xargs`, Python, `script`), a
  * harness it starts by name runs the shim, which checks the launch before it runs the harness. A harness Node runs as
- * a script is checked as it loads this.
+ * a script, or loads in a process of its own (`require`, `import`), is checked as it loads.
  *
  * Left alone: `--version` and `--help`, which send nothing, and a script a test wrote into the temporary folder, which
  * is that test's stand-in (unless it runs a harness's own binary).
  */
 import cp from "node:child_process"
-import { syncBuiltinESMExports } from "node:module"
-import { check, checkThisProcess, sealed, SEALED_VARIABLE } from "./harness-launch-check.mjs"
+import module, { syncBuiltinESMExports } from "node:module"
+import { check, checkThisProcess, loadCheck, sealed, SEALED_VARIABLE } from "./harness-launch-check.mjs"
 import { realModelsAllowed } from "./real-models.mjs"
 
 export { SEALED_VARIABLE }
@@ -38,6 +38,9 @@ if (!globalThis[INSTALLED] && !realModelsAllowed()) {
   // A host this process builds in itself is sealed too: `HarnessAccounts` reads it when it's made.
   process.env[SEALED_VARIABLE] = "1"
   checkThisProcess()
+  // A harness's script loaded in this process (`require`, `import`, a loader that imports it) is held as it loads.
+  const checkLoad = loadCheck()
+  if (checkLoad) module.registerHooks?.({ load(url, context, nextLoad) { checkLoad(url); return nextLoad(url, context) } })
   const original = cp.ChildProcess.prototype.spawn
   cp.ChildProcess.prototype.spawn = function guardedSpawn(options) {
     const env = Object.fromEntries((options.envPairs ?? []).map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]))

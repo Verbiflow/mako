@@ -20,7 +20,7 @@ import { accessSync, chmodSync, closeSync, constants, existsSync, mkdirSync, mkd
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, join, resolve, sep } from "node:path"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { harnessList, harnessModelEndpoint } from "./harness-declarations.mjs"
 import { assertRealModels } from "./real-models.mjs"
 
@@ -197,6 +197,23 @@ export function checkThisProcess() {
   if (harness) hold(harness, process.execPath, process.argv.slice(2), process.env, process.cwd())
 }
 
+/**
+ * What holds a harness's script this process loads in itself, however it comes to (`node -e 'require(".../cli.js")'`,
+ * a loader script that imports it), as it loads: the guard calls it for every module (`harness-launch-guard.mjs`).
+ * The list is read once, first, so no module it loads is checked against a list half loaded. Undefined when the host
+ * isn't built: a launch this process makes says so.
+ */
+export function loadCheck() {
+  let harnesses
+  try { harnesses = harnessList().HARNESSES } catch { return undefined }
+  return (url) => {
+    if (!url.startsWith("file:")) return
+    const path = fileURLToPath(url)
+    const harness = harnesses.find(({ runsAs }) => runsAs.scripts?.test(path))?.provider
+    if (harness) hold(harness, process.execPath, process.argv.slice(2), process.env, process.cwd())
+  }
+}
+
 /** A value quoted for a POSIX shell. */
 const quoted = (value) => `'${value.replace(/'/g, `'\\''`)}'`
 
@@ -292,38 +309,44 @@ function ours(folder) {
   }
 }
 
+/**
+ * Every file in a folder of shims, by its path in the folder, for that folder: a shim per harness's name and, off
+ * Windows, the shell startup files that put them first again (`zsh/`, `bash-env`).
+ */
+export function shimsFiles(folder, names = harnessNames().sort()) {
+  const files = Object.fromEntries(names.map((name) => [onWindows ? `${name}.cmd` : name, shimText(name)]))
+  if (onWindows) return files
+  return { ...files, ...Object.fromEntries(ZSH_FILES.map((file) => [join("zsh", file), zshText(file, folder, names)])), "bash-env": bashText(folder) }
+}
+
+/** A folder of shims' name: everything in it, so a change to a shim or a startup file is a new folder, never an older one reused. */
+export function shimsId(files) {
+  return createHash("sha256").update([SHIM, process.execPath, ...Object.entries(files).flat()].join("\0")).digest("hex").slice(0, 16)
+}
+
 let shims
 /**
- * The folder of shims, one per harness's name, and the shell startup files that put them first again (`zsh/`,
- * `bash-env`), made once for this Node and this checkout's guard and kept in the temporary folder for every process
- * after: made beside it and renamed into place, so a process never finds it half made. A child given a temporary
- * folder of its own (a sandbox's `TMPDIR`) uses the one its PATH already has. One that isn't this user's alone is
- * never used: a folder of its own is made under a name nobody could guess.
+ * The folder of shims (`shimsFiles`), made once for this Node and this checkout's guard and kept in the temporary
+ * folder for every process after: made beside it and renamed into place, so a process never finds it half made. A
+ * child given a temporary folder of its own (a sandbox's `TMPDIR`) uses the one its PATH already has. One that isn't
+ * this user's alone is never used: a folder of its own is made under a name nobody could guess.
  */
 function shimFolder() {
   if (shims) return shims
-  const names = harnessNames().sort()
-  // Named for everything in it, so a change to a shim or a startup file is a new folder, never an older one reused.
-  const contents = [...names.map(shimText), ...ZSH_FILES.map((file) => zshText(file, "", names)), bashText("")]
-  const id = createHash("sha256").update([SHIM, process.execPath, ...names, ...contents].join("\0")).digest("hex").slice(0, 16)
+  const id = shimsId(shimsFiles(""))
   const ready = (folder) => existsSync(join(folder, ".ready")) && ours(folder)
   const inherited = shimFoldersOn(process.env[pathKey(process.env)]).find((folder) => basename(folder).startsWith(`${SHIMS_PREFIX}${id}`) && ready(folder))
   const usual = join(tmpdir(), `${SHIMS_PREFIX}${id}`)
   let folder = inherited ?? usual
   if (!ready(folder)) {
     const making = mkdtempSync(`${usual}-`)
-    for (const name of names) {
-      const file = join(making, onWindows ? `${name}.cmd` : name)
-      writeFileSync(file, shimText(name))
-      chmodSync(file, 0o755)
-    }
     // A private folder when the name is taken by one that can't be used; it keeps the name it was made with.
     const own = existsSync(usual)
     const final = own ? making : usual
-    if (!onWindows) {
-      mkdirSync(join(making, "zsh"))
-      for (const file of ZSH_FILES) writeFileSync(join(making, "zsh", file), zshText(file, final, names))
-      writeFileSync(join(making, "bash-env"), bashText(final))
+    for (const [file, text] of Object.entries(shimsFiles(final))) {
+      mkdirSync(dirname(join(making, file)), { recursive: true })
+      writeFileSync(join(making, file), text)
+      if (!file.includes(sep) && file !== "bash-env") chmodSync(join(making, file), 0o755)
     }
     writeFileSync(join(making, ".ready"), "")
     if (own) folder = making
@@ -370,18 +393,27 @@ function withGuard(options = "") {
 }
 
 /**
+ * The folders a child given no PATH searches anyway: a shell's own default (sh's and bash's, zsh's), where npm and
+ * Homebrew on Intel put a harness (`/usr/local/bin`), or Windows' own folders. The working folder, which sh and bash
+ * search too, isn't one.
+ */
+const searchedWithoutPath = () => onWindows
+  ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32"), process.env.SystemRoot ?? "C:\\Windows"]
+  : ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+
+/**
  * A child's environment, sealed: `MAKO_SEALED=1`, this guard in its `NODE_OPTIONS` for any Node it starts, and the
  * shims first on its PATH for anything else, with zsh and bash given the guard's startup files and functions, which
- * put the shims first again after the person's own startup files run. An environment with no PATH (Node then searches
- * the system's) is left so.
+ * put the shims first again after the person's own startup files run. An environment with no PATH (`{ HOME }`) gets
+ * the shims before the folders its shell would search without one, so a harness there is found through its shim.
  */
 export function sealed(env) {
   const next = { ...env, [SEALED_VARIABLE]: "1", NODE_OPTIONS: withGuard(env.NODE_OPTIONS) }
   const key = pathKey(env)
-  if (env[key] === undefined) return next
   const { folder } = shimFolder()
   // One folder of shims, first: a parent's (or another checkout's) is taken out, so no shim runs another.
-  next[key] = [folder, ...env[key].split(delimiter).filter((each) => each && !isShims(each))].join(delimiter)
+  const given = env[key]?.split(delimiter) ?? searchedWithoutPath()
+  next[key] = [folder, ...given.filter((each) => each && !isShims(each))].join(delimiter)
   if (onWindows) return next
   const zsh = join(folder, "zsh")
   const bash = join(folder, "bash-env")
