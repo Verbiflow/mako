@@ -1230,10 +1230,9 @@ export function hydrateLiveSummaries(
     void hydrateLive(active, false, false, !reconnect, reconnect ? "reconnect" : "open")
   // A remote Thread can be absent from this host's boot list. The reconnect still reads it by its saved route.
   else if (active && reconnect) supersedeHydration(active)
-  if (reconnect) {
-    openListed()
-    return
-  }
+  // An ask held before this listing, such as the menu bar's that reached the window before its boot did, opens now.
+  openListed()
+  if (reconnect) return
   const requested = globalThis.sessionStorage?.getItem("mako:reload-conversation")
   const shownLast = lastShown()
   const chosen = acpStore.get().activeKey

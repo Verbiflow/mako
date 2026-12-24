@@ -20,10 +20,11 @@ export async function openNotificationSubject(subject: NotificationSubject): Pro
       return
     }
     case "live": {
-      const current = inboxView.beginOpen()
+      // The Inbox stays open until the conversation does: one this window doesn't list yet (another device's, on a
+      // slow link) opens once the listing names it, and one it never lists leaves the person where they were.
+      const current = inboxView.pendingOpen()
       const { acp } = await import("@/state/acp")
-      // One this window doesn't list yet (another device's, on a slow link) opens once the listing names it.
-      if (current()) openWhenListed(target.key, "notification", (key) => acp.open(key))
+      openWhenListed(target.key, "notification", (key) => acp.open(key), current)
       return
     }
     case "tab": {

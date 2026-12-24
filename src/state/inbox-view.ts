@@ -22,6 +22,12 @@ function beginOpen(): () => boolean {
   return current
 }
 
+/** True while nothing has been opened since: what the window does on its own, which claims no intent of the person's. */
+function unmoved(): () => boolean {
+  const at = intent
+  return () => at === intent
+}
+
 export const inboxView = {
   open: () => {
     intent += 1
@@ -32,6 +38,7 @@ export const inboxView = {
   },
   beginOpen,
   pendingOpen,
+  unmoved,
   toggle: () => {
     intent += 1
     inboxViewStore.set({ open: !inboxViewStore.get().open, automations: false, pulls: false })
