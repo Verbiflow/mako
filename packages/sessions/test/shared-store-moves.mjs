@@ -1,0 +1,275 @@
+import assert from "node:assert/strict"
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { setTimeout as delay } from "node:timers/promises"
+import { SessionCatalog } from "../dist/catalog.js"
+import { CursorProvider } from "../dist/providers/cursor.js"
+import { DevinCliProvider } from "../dist/providers/devin-cli.js"
+import { OpenCodeProvider } from "../dist/providers/opencode.js"
+import { NativeStores } from "../dist/read-only-sqlite.js"
+
+/**
+ * OpenCode, Devin's CLI and Cursor's desktop chats keep every session in one database, so a write by any session of
+ * the harness changes the files every watched run of it watches (`watchWrites`). Each such write told every run, and
+ * each read its tail for nothing. A write to a shared store is now checked against the watched sessions' stamps, read
+ * in one query (`statShared`), and told only to the runs whose session moved; a write to a watched session is always
+ * told, whatever happened to the store or the catalog in between.
+ */
+
+const RUNS = 5
+const json = (value) => JSON.stringify(value)
+
+class QuietRoots {
+  watchRoot() {
+    return { close() {} }
+  }
+}
+
+async function until(check, what, ms = 5_000) {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    if (await check()) return
+    await delay(10)
+  }
+  assert.fail(`timed out waiting for ${what}`)
+}
+
+/** OpenCode's current store: a turn writes `session_message` rows, and rewrites the newest in place as it streams. */
+async function opencode(home) {
+  const root = join(home, ".local", "share", "opencode")
+  await mkdir(root, { recursive: true })
+  const file = join(root, "opencode-next.db")
+  const world = { db: new DatabaseSync(file) }
+  const db = { exec: (sql) => world.db.exec(sql), prepare: (sql) => world.db.prepare(sql) }
+  db.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT NOT NULL, name TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+    CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, directory TEXT NOT NULL, title TEXT NOT NULL, model TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, time_archived INTEGER);
+    CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+    CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);`)
+  const now = Date.now() - 60_000
+  db.prepare("INSERT INTO project VALUES (?, ?, ?, ?, ?)").run("p", home, "Probe", now, now)
+  const seqs = new Map()
+  const say = (id, at = Date.now()) => {
+    const seq = seqs.get(id) ?? 0
+    seqs.set(id, seq + 1)
+    db.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)").run(`msg_${id}_${seq}`, id, "user", seq, at, at, json({ text: `Step ${seq}`, files: [], agents: [], time: { created: at } }))
+  }
+  for (let i = 0; i <= RUNS; i++) {
+    db.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(`ses_${i}`, "p", null, home, `Run ${i}`, json({ id: "gpt-5.6-sol", providerID: "openai" }), now, now, null)
+    for (let n = 0; n < 3; n++) say(`ses_${i}`, now + n)
+  }
+  return Object.assign(world, {
+    name: "OpenCode",
+    file,
+    id: (i) => `ses_${i}`,
+    provider: () => new OpenCodeProvider(new NativeStores(false), home, {}),
+    // As OpenCode 2 projects a step: a new message, the session's row untouched.
+    write: (i) => say(`ses_${i}`),
+    // As it streams a reply: the newest message rewritten in place, at `at`.
+    rewrite: (i, at) => db.prepare("UPDATE session_message SET data = ?, time_updated = ? WHERE session_id = ? AND seq = ?").run(json({ text: `Streamed ${Math.random()}`, files: [], agents: [], time: { created: at } }), at, `ses_${i}`, seqs.get(`ses_${i}`) - 1),
+  })
+}
+
+/** Devin's CLI: a step is a node, and the session's row moves its newest node and activity. */
+async function devin(home) {
+  const dir = join(home, ".local", "share", "devin", "cli")
+  await mkdir(join(dir, "session_locks"), { recursive: true })
+  const file = join(dir, "sessions.db")
+  const world = { db: new DatabaseSync(file) }
+  const db = { exec: (sql) => world.db.exec(sql), prepare: (sql) => world.db.prepare(sql) }
+  db.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, hidden INTEGER NOT NULL, last_activity_at INTEGER NOT NULL, working_directory TEXT NOT NULL, model TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL, main_chain_id INTEGER);
+    CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, node_id INTEGER NOT NULL, parent_node_id INTEGER, chat_message TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE (session_id, node_id));`)
+  const heads = new Map()
+  const say = (id, at = Date.now()) => {
+    const top = heads.get(id) ?? 0
+    db.prepare("INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at) VALUES (?, ?, ?, ?, ?)").run(id, top + 1, top || null, json({ role: top % 2 ? "assistant" : "user", content: `Step ${top}` }), at)
+    heads.set(id, top + 1)
+    db.prepare("UPDATE sessions SET main_chain_id = ?, last_activity_at = ? WHERE id = ?").run(top + 1, at, id)
+  }
+  const now = Date.now() - 60_000
+  for (let i = 0; i <= RUNS; i++) {
+    db.prepare("INSERT INTO sessions VALUES (?, 0, ?, ?, ?, ?, ?, NULL)").run(`session-${i}`, now, home, "gpt-5-6-sol", `Run ${i}`, now)
+    for (let n = 0; n < 3; n++) say(`session-${i}`, now + n)
+  }
+  return Object.assign(world, {
+    name: "Devin CLI",
+    file,
+    id: (i) => `session-${i}`,
+    provider: () => new DevinCliProvider(new NativeStores(false), home, {}),
+    write: (i) => say(`session-${i}`),
+  })
+}
+
+/** Cursor's desktop chats: a step is a bubble in the key-value table, and the composer's header moves. */
+async function cursor(home) {
+  const root = join(home, process.platform === "darwin" ? "Library/Application Support/Cursor/User/globalStorage" : process.platform === "win32" ? "AppData/Roaming/Cursor/User/globalStorage" : ".config/Cursor/User/globalStorage")
+  await mkdir(root, { recursive: true })
+  const file = join(root, "state.vscdb")
+  const world = { db: new DatabaseSync(file) }
+  const db = { exec: (sql) => world.db.exec(sql), prepare: (sql) => world.db.prepare(sql) }
+  db.exec("PRAGMA journal_mode=WAL; CREATE TABLE composerHeaders (composerId TEXT PRIMARY KEY, lastUpdatedAt INTEGER, checkpointAt INTEGER, isSubagent INTEGER, value TEXT); CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT)")
+  const id = (i) => `12345678-1234-1234-1234-12345678900${i}`
+  const bubbles = new Map()
+  const put = (key, value) => db.prepare("INSERT OR REPLACE INTO cursorDiskKV VALUES (?, ?)").run(key, json(value))
+  const say = (i, at = Date.now()) => {
+    const list = bubbles.get(i) ?? []
+    const bubbleId = `b${list.length}`
+    list.push({ bubbleId })
+    bubbles.set(i, list)
+    put(`bubbleId:${id(i)}:${bubbleId}`, { bubbleId, type: list.length % 2 ? 1 : 2, text: `Step ${list.length}` })
+    put(`composerData:${id(i)}`, { fullConversationHeadersOnly: list })
+    db.prepare("UPDATE composerHeaders SET lastUpdatedAt = ? WHERE composerId = ?").run(at, id(i))
+  }
+  const now = Date.now() - 60_000
+  for (let i = 0; i <= RUNS; i++) {
+    db.prepare("INSERT INTO composerHeaders VALUES (?, ?, 1, 0, ?)").run(id(i), now, json({ composerId: id(i), name: `Run ${i}`, createdAt: now, lastUpdatedAt: now, workspaceIdentifier: { uri: { fsPath: home } } }))
+    for (let n = 0; n < 3; n++) say(i, now + n)
+  }
+  return Object.assign(world, { name: "Cursor", file, id, provider: () => new CursorProvider(new NativeStores(false), home), write: (i) => say(i) })
+}
+
+const measured = []
+for (const make of [opencode, devin, cursor]) {
+  const home = await mkdtemp(join(tmpdir(), "mako-shared-store-moves-"))
+  const catalogs = []
+  try {
+    const world = await make(home)
+    const open = async () => {
+      const provider = world.provider()
+      const catalog = new SessionCatalog([provider], { watches: new QuietRoots() })
+      catalogs.push(catalog)
+      await catalog.scan()
+      catalog.startWatching()
+      const pathOf = (i) => catalog.list().find((ref) => ref.nativeId === world.id(i))?.path
+      for (let i = 0; i <= RUNS; i++) assert.ok(pathOf(i), `${world.name} lists session ${i}`)
+      const watch = (i) => {
+        const run = { told: [], stop: null }
+        run.stop = catalog.watchWrites(pathOf(i), () => run.told.push(Date.now()))
+        return run
+      }
+      return { catalog, provider, watch }
+    }
+    const told = (runs) => runs.map((run) => run.told.length)
+    /** Writes, then waits until the run is told, and says how long that took. */
+    const toldOf = async (run, write, what) => {
+      const had = run.told.length
+      const at = Date.now()
+      write()
+      await until(() => run.told.length > had, `${world.name}: ${what}`)
+      return run.told.at(-1) - at
+    }
+
+    // Session 0 writes; runs watch sessions 1 to 5.
+    let { catalog, provider, watch } = await open()
+    let runs = Array.from({ length: RUNS }, (_, n) => watch(n + 1))
+    await delay(100)
+    // The first look has no stamp to compare with: every run is told once.
+    world.write(0)
+    await until(() => runs.every((run) => run.told.length === 1), `${world.name}: the first look tells every run`)
+    await delay(150)
+    const before = told(runs)
+
+    // The fan-out: another session's writes tell no run.
+    for (let write = 0; write < 10; write++) {
+      world.write(0)
+      await delay(30)
+    }
+    await delay(300)
+    assert.deepEqual(told(runs), before, `${world.name}: a write to a session no run watches tells none`)
+
+    // A write to one watched session tells its run and only it.
+    const third = runs[2]
+    measured.push(`${world.name}: a run told of its session's write in ${await toldOf(third, () => world.write(3), "a write to a watched session")} ms`)
+    await delay(300)
+    assert.deepEqual(told(runs), before.map((count, n) => (n === 2 ? count + 1 : count)), `${world.name}: only the written session's run is told`)
+
+    // Never missed: each of a run's writes is told, one after another, and the last of a burst after it landed.
+    for (let write = 0; write < 5; write++) await toldOf(runs[0], () => world.write(1), `write ${write} to a watched session`)
+    let last = 0
+    for (let write = 0; write < 8; write++) {
+      world.write(write % 2 ? 1 : 0)
+      last = Date.now()
+      await delay(15)
+    }
+    await until(() => runs[0].told.at(-1) >= last, `${world.name}: the burst's last write is told after it landed`)
+
+    // OpenCode rewrites a message in place: the stamp is the newest time, so a rewrite in the millisecond a look read is
+    // told at the next look all the same (here as a writer's clock ahead of this one).
+    if (world.rewrite) {
+      const ahead = Date.now() + 60_000
+      await toldOf(runs[1], () => world.rewrite(2, ahead), "a rewrite in place")
+      await delay(150)
+      await toldOf(runs[1], () => world.rewrite(2, ahead), "a second rewrite stamped the same millisecond")
+    }
+
+    // A write while a look reads the store, after its query did: told by the look after it.
+    const real = provider.statShared.bind(provider)
+    let held = null
+    provider.statShared = async (paths) => {
+      const found = await real(paths)
+      if (held) await held
+      return found
+    }
+    await delay(150)
+    let release
+    held = new Promise((resolve) => (release = resolve))
+    world.write(0)
+    await delay(100)
+    await toldOf(runs[3], () => {
+      world.write(4)
+      held = null
+      release()
+    }, "a write made while a look ran")
+    provider.statShared = real
+
+    // A store that can't be read just now tells every run: it can't say which moved.
+    provider.statShared = async () => null
+    await delay(150)
+    const unread = told(runs)
+    world.write(0)
+    await until(() => runs.every((run, n) => run.told.length > unread[n]), `${world.name}: an unreadable store tells every run`)
+    provider.statShared = real
+    await delay(150)
+
+    // Watched again from nothing (every watch of the store stopped): its first write is told.
+    for (const run of runs) run.stop()
+    assert.equal(catalog["sharedStores"].size, 0, `${world.name}: a store nobody watches is let go`)
+    runs = [watch(1)]
+    await delay(100)
+    await toldOf(runs[0], () => world.write(1), "a write after the store was watched again")
+
+    // The store replaced on disk by a copy of itself: no stamp moved, but the files did, so every run is told.
+    const copy = `${world.file}.next`
+    world.db.exec(`VACUUM INTO '${copy}'`)
+    world.db.close()
+    await rm(`${world.file}-wal`, { force: true })
+    await rm(`${world.file}-shm`, { force: true })
+    await delay(150)
+    const replacedAt = runs[0].told.length
+    await rename(copy, world.file)
+    await until(() => runs[0].told.length > replacedAt, `${world.name}: a store replaced by a copy of itself`)
+    // And a write to the store that replaced it is told.
+    world.db = new DatabaseSync(world.file)
+    await delay(150)
+    await toldOf(runs[0], () => world.write(1), "a write to the store that replaced the old one")
+    runs[0].stop()
+
+    // A restart: a new catalog on the same store tells a watched run of its write.
+    await catalog.stop()
+    ;({ catalog, provider, watch } = await open())
+    const restarted = watch(2)
+    await delay(100)
+    await toldOf(restarted, () => world.write(2), "a write after a restart")
+    restarted.stop()
+    world.db.close()
+  } finally {
+    for (const catalog of catalogs) await catalog.stop()
+    await rm(home, { recursive: true, force: true })
+  }
+}
+console.log(`shared store moves: a write tells only the runs whose session moved, and never misses one\n  ${measured.join("\n  ")}`)
