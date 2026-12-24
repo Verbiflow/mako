@@ -294,6 +294,8 @@ export class StreamCursor {
     const notice = readStreamNotice(frame.text)
     if (notice) {
       const route = routeOf(notice.head)
+      // Asked from its place by the owner's numbers only once it knew the route numbers by them.
+      const askedByN = this.#directByN
       if (route === "direct" && notice.n !== undefined && notice.head === DIRECT_SEQ_BASE + notice.n) this.#directByN = true
       const resuming = this.#numbered && this.#last !== undefined
       // Opened on the other route: resumed from its place there, which the route answered `head` to.
@@ -309,8 +311,10 @@ export class StreamCursor {
             this.#at(notice.head)
             return { kind: "notice" }
           }
-          // A device's direct route numbered by the owner's numbers: asked again from the last one had.
-          if (notice.streamNotice === "head" && route === "direct" && this.#directByN) {
+          // A device's direct route numbered by the owner's numbers: asked again from the last one had, once. A follower
+          // whose first subscription went through the gateway asked it from no place of its own; one asked by its number
+          // that's told to read again is past what the device keeps.
+          if (route === "direct" && this.#directByN && (notice.streamNotice === "head" || !askedByN)) {
             this.#at(DIRECT_SEQ_BASE + this.#n)
             this.#awaiting = true
             return { kind: "gap", after: DIRECT_SEQ_BASE + this.#n }
