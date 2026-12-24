@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url"
 import { toast } from "sonner"
 import { z } from "zod"
 import type { LiveAction, LiveActionInput, LiveSnapshot, PromptAttachment } from "@/lib/types"
+import type { WriteOf } from "@mako/host/contracts/held-writes"
 import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
@@ -483,6 +484,57 @@ if (!reloaded) {
     assert.deepEqual(host.took.map(row => row.id), [large])
     assert.deepEqual(outbox(), [])
     console.log("Durable outbox: interrupted uploads resume before admission and removal cancels the exact attempt")
+
+    // A message whose answer was lost and its host holds to send again once the link to its device is back
+    // (`held-writes`): dismissing its row stops the host from sending it, and the host's word on how a held one ended
+    // refuses or settles its row at once, even after this window stopped waiting for its own call.
+    {
+      const { heldMessagesChanged } = await import("../src/state/acp-queue")
+      const lostOnItsWay = async (text: string) => {
+        const id = crypto.randomUUID()
+        host.refusals = [new HostCallTimeoutError(true)]
+        assert.equal(await sendTo(conversation, text, [], id), true)
+        await until(() => pending().some((prompt) => prompt.id === id && prompt.checking))
+        return { kind: "message" as const, conversationId: conversation, requestId: id }
+      }
+      const cancels: WriteOf[] = []
+      const heldWrites = mock.method(bridge, "heldWrites", async (cancel?: WriteOf) => {
+        if (cancel) cancels.push(cancel)
+        return []
+      })
+      reset()
+      const dismissed = await lostOnItsWay("dismissed while held")
+      heldMessagesChanged([dismissed])
+      assert.ok(discardWaiting(conversation, dismissed.requestId))
+      await until(() => cancels.length > 0)
+      assert.deepEqual(cancels, [dismissed], "the host is told not to send it again")
+      assert.deepEqual(outbox(), [])
+
+      const refused = await lostOnItsWay("refused once the link was back")
+      heldMessagesChanged([refused])
+      heldMessagesChanged([], { ...refused, outcome: "refused", reason: "A provider switch is pending." })
+      assert.equal(deliveryState(refused.requestId), "refused", "its row says it wasn't sent, and Send now can send it again")
+      assert.equal(pending().find((prompt) => prompt.id === refused.requestId)?.refused, true)
+      assert.ok(discardWaiting(conversation, refused.requestId))
+
+      const taken = await lostOnItsWay("taken once the link was back")
+      heldMessagesChanged([taken])
+      host.took.push({ how: "prompt", id: taken.requestId, text: "taken once the link was back" })
+      heldMessagesChanged([], { ...taken, outcome: "taken" })
+      await until(() => !outbox().includes(taken.requestId), 500)
+      assert.deepEqual(host.took.map((each) => each.id), [taken.requestId], "its receipt settles it, and nothing is sent from here")
+
+      // Let go by its host (its Thread moved, or this Mac signed in to another account) after its first try may have
+      // reached its device: it's followed by its receipt, never left on "On its way" or dropped unsent.
+      const dropped = await lostOnItsWay("let go after it may have landed")
+      heldMessagesChanged([dropped])
+      host.took.push({ how: "prompt", id: dropped.requestId, text: "let go after it may have landed" })
+      heldMessagesChanged([], { ...dropped, outcome: "dropped", reason: "This Thread moved, so your message wasn't sent again. Send it where it runs now.", perhapsTaken: true })
+      await until(() => !outbox().includes(dropped.requestId), 500)
+      assert.deepEqual(host.took.map((each) => each.id), [taken.requestId, dropped.requestId], "its receipt settles it")
+      heldWrites.mock.restore()
+      console.log("Durable outbox: a message the host holds can be dismissed, and its host's word refuses or settles its row")
+    }
 
     // 6. The page restarts mid-delivery: the reloaded page sends what the outbox kept once, and nothing the host already took.
     reset()

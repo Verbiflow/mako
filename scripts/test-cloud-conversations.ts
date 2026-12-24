@@ -29,7 +29,7 @@ import {
 import { directRoutedSession, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
 import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-gateway"
 import { Git } from "@mako/git"
-import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
+import { hostCallSchema, type HostChannel } from "@mako/host/contracts/host-call-inputs"
 import type { FolderSource, PlaceCheckout } from "@mako/host/contracts/place-checkout"
 import { changedFloor, CloudConversations, folderRepository, type CloudConversationsOptions, type CloudCopies } from "@mako/host/conversations/cloud-conversations"
 import { readMessage, writeMessage } from "@mako/sessions/context-wire"
@@ -66,6 +66,7 @@ import { TURN_CHANGES_VERSION } from "@mako/host/contracts/turn-changes"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { HostMethods } from "@mako/host/transport/methods"
+import { runtimeArgs } from "@mako/host/contracts/runtime"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostOperationHandler, serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { CloudAccount } from "@mako/host/usage/cloud-account-methods"
@@ -3111,9 +3112,14 @@ for (const via of ["gateway", "direct"]) {
 
 /** A message's conversation, request id and words, as a fake owner reads them. */
 const PromptHeadSchema = z.tuple([z.string(), z.string(), z.string()]).rest(z.unknown())
+/** A steer's own id, as a fake owner reads it. */
+const SteerIdSchema = z.looseObject({ id: z.string() })
 
-/** The real route picker over an in-memory socket. The gateway can lose the owner while its direct ping is in flight. */
-async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, more: Partial<CloudConversationsOptions> = {}) {
+/**
+ * The real route picker over an in-memory socket. The gateway can lose the owner while its direct ping is in flight.
+ * `elsewhere`: a second device, with a conversation of its own, listed beside the first.
+ */
+async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhere?: "elsewhere") {
   const { account, gateway } = await cloudMachine()
   const deviceId = randomUUID()
   const runtimeId = `d-${deviceId}`
@@ -3123,13 +3129,17 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, more: P
     runsOn: { kind: "device", deviceId }, generation: 1,
   })
   const first = row(), second = row(), unopened = row()
-  const sessions = [first, second, unopened]
+  const otherId = randomUUID()
+  const other: ListedSession = { ...row(), runsOn: { kind: "device", deviceId: otherId } }
+  const sessions = elsewhere ? [first, second, unopened, other] : [first, second, unopened]
   account.cloudBlocked = async () => "no-cloud"
   account.sessionListings = async () => ({ sessions, seq: 1 })
-  account.devices = async () => ({ devices: [{ id: deviceId, name: "Studio" }], current: (await account.deviceId())! })
+  account.devices = async () => ({ devices: [{ id: deviceId, name: "Studio" }, ...elsewhere ? [{ id: otherId, name: "Laptop" }] : []], current: (await account.deviceId())! })
   let notify: ((change: AccountListHeard | "account-changed" | "linked") => void) | undefined
   account.onThreadListings = (listener) => ((notify = listener), () => {})
   const control = { holdRefusal: false, holdProof: false, unknown: false, online: false, wrongId: false, loseReply: false, linkDown: false,
+    /** The gateway refuses every call before sending it on, as one that's starting again does. */
+    gatewayClosing: false,
     /** The owner's host process (`LiveConversations.epoch`); `older`: a build before `mako:live-resend`. */
     epoch: "owner", older: false }
   /** The messages the owner's harness got, in order: what a duplicate would show twice. */
@@ -3163,6 +3173,15 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, more: P
         }
         return encodeRuntimeValue({ id: request, text, status: "queued" })
       }
+      if (channel === "mako:live-action") {
+        // `LiveActions.submit`: a steer is taken once by its id, and a repeat answers as the first did.
+        const { id } = SteerIdSchema.parse(args[1])
+        if (!receipts.has(id)) {
+          receipts.add(id)
+          prompts.push(id)
+        }
+        return encodeRuntimeValue({ id, status: "steered" })
+      }
       if (channel === "mako:live-resend") {
         if (control.older) throw new Error("Unknown Mako host method")
         const [id, epoch, inner, carried] = hostCallSchema("mako:live-resend").parse(args)
@@ -3178,11 +3197,13 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, more: P
       return encodeRuntimeValue(live)
   }
   const owner = await serveHostThroughGateway(await gateway.connectRuntime(), { runtimeId, build: "test", invoke: ownerInvoke })
-  let batches = 0
-  /** The owner's events for its first conversation, which say the process it runs in. */
-  const batch = () => owner.live(first.conversation, Payload.encoded(runtimeEventLine("event",
-    encodeRuntimeEvent({ type: "live-batch", batch: { id: first.conversation, epoch: control.epoch, revision: 2 + batches, updates: [] } })).slice(0, -1)), { n: ++batches })
   after(() => owner.close())
+  const laptop = elsewhere ? await serveHostThroughGateway(await gateway.connectRuntime(), { runtimeId: `d-${otherId}`, build: "test", invoke: ownerInvoke }) : undefined
+  after(() => laptop?.close())
+  let batches = 0
+  /** A device's events for a conversation of its own, which say the process it runs in: the first's, or the other device's (`elsewhere`). */
+  const batch = (from = owner, conversation = first.conversation) => from.live(conversation, Payload.encoded(runtimeEventLine("event",
+    encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, epoch: control.epoch, revision: 2 + batches, updates: [] } })).slice(0, -1)), { n: ++batches })
   const gatewayCalls: string[] = []
   const gatewayIds: string[] = []
   const direct: Operation[] = []
@@ -3202,6 +3223,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, more: P
         gatewayIds.push(operation.id)
         // This Mac's own link is down: nothing reaches the gateway.
         if (control.linkDown) throw new Error("The link closed")
+        if (control.gatewayClosing) return { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: problem("unavailable", "Unavailable", operation.correlationId, "not-applied", { status: 503 }) }
         if (control.online && control.loseReply) {
           // The owner took it, and the link went down before its answer came back.
           await client.call(operation)
@@ -3233,7 +3255,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, more: P
     })
     return routed
   }
-  const { router, events } = conversations(account, join(scratch, randomUUID(), "peer.json"), copies, undefined, undefined, more)
+  const { router, events } = conversations(account, join(scratch, randomUUID(), "peer.json"), copies)
   await router.start()
   await until("peer listed", () => router.summaries().length === sessions.length)
   events.length = 0
@@ -3251,12 +3273,16 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, more: P
   const listings = () => events.filter((event) => event.type === "live-listed").map((event) =>
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
   return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, answers, prompts, receipts, batch, events, gatewayCalls, gatewayIds, direct, proof, refused,
+    other: laptop && { conversation: other.conversation, batch: () => batch(laptop, other.conversation) },
     relocate: () => notify?.({ seq: 2, event: { type: "sessions-listed", sessions: [{ ...first, generation: 2 }] } }),
     hear: (seq: number, messages: WaitingMessage[]) => notify?.({ seq, event: { type: "messages-waiting", session: first.session, messages } }),
     link: () => notify?.("linked"), remove: () => routed?.removed(runtimeId), change: () => notify?.("account-changed"), drop: () => socket.emit("close"),
     quiet: (seq: number) => notify?.({ seq, event: { type: "device-quiet", deviceId, since: new Date().toISOString(), why: "sleep" } }),
     wake: (seq: number) => notify?.({ seq, event: { type: "device-quiet", deviceId, since: null } }),
-    unlist: () => notify?.({ seq: 2, event: { type: "sessions-unlisted", sessions: [first.session] } }), dispose: () => router.dispose() }
+    unlist: () => notify?.({ seq: 2, event: { type: "sessions-unlisted", sessions: [first.session] } }),
+    /** The first conversation runs in a cloud Thread now. */
+    move: () => notify?.({ seq: 2, event: { type: "sessions-listed", sessions: [{ ...first, generation: 2, runsOn: { kind: "cloud", threadId: "t-00000000000000ad" } }] } }),
+    dispose: () => router.dispose() }
 }
 
 /** Waits for `check` without a timer, for a test whose timers are mocked. */
@@ -3289,18 +3315,21 @@ for (const lost of ["before the owner took it", "after the owner took it"] as co
     const again = peer.router.route("mako:live-permission", answer)
     await soon("tried", () => peer.gatewayCalls.length > 0)
     await outlastRepeats(t)
-    const tries = peer.gatewayCalls.length
+    const answered = () => peer.gatewayIds.filter((_, at) => peer.gatewayCalls[at] === "host.live-permission")
+    const tries = answered().length
     await outlastRepeats(t)
     assert.equal(settled, false, "the answer is held, not refused as a call to check")
-    assert.deepEqual(peer.gatewayCalls, Array(tries).fill("host.live-permission"), "nothing goes again until the link is back")
+    // Its owner is only checked meanwhile, as any device found off is.
+    assert.equal(answered().length, tries, "the answer doesn't go again until the link is back")
+    assert.deepEqual(new Set(peer.gatewayCalls), new Set(["host.live-permission", "host.live-state"]))
     peer.control.online = true
     peer.control.linkDown = false
     peer.link()
     assert.ok((await sent).handled)
     assert.ok((await again).handled)
     assert.deepEqual(peer.answers, ["approval"], "the owner takes it once")
-    assert.equal(peer.gatewayCalls.length, tries + 1, "it went again once")
-    assert.equal(new Set(peer.gatewayIds).size, 1, "every try was the same operation")
+    assert.equal(answered().length, tries + 1, "it went again once")
+    assert.equal(new Set(answered()).size, 1, "every try was the same operation")
   })
 
 test("an answer held while the link was down says the owner's refusal once it's back", async (t) => {
@@ -3330,6 +3359,174 @@ test("an answer held while the link was down fails with its loss when the host s
   await assert.rejects(sent, RuntimeDisconnectedError)
   assert.deepEqual(peer.answers, [])
 })
+
+/** What the host told its windows of the writes it's sending (`held-writes`). */
+function heldTold(events: RuntimeEvent[]) {
+  return events.filter((event) => event.type === "held-writes").map((event) =>
+    decodeRuntimeEvent<Extract<HostEvent, { type: "held-writes" }>>(event.payload))
+}
+
+test("a held answer goes again only when its own device may be back, never at another device's events", async (t) => {
+  const peer = await peerRoutes("lan", undefined, "elsewhere")
+  peer.control.online = true
+  await peer.read(peer.other!.conversation)
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  // The owner takes the answer and its link drops with the reply on its way: it's held until the owner is heard again.
+  peer.control.loseReply = true
+  const sent = peer.router.route("mako:live-permission", [peer.first.conversation, "approval", { kind: "choice", optionId: "allow" }])
+  await soon("tried", () => peer.gatewayCalls.includes("host.live-permission"))
+  await outlastRepeats(t)
+  const tries = peer.gatewayCalls.filter((op) => op === "host.live-permission").length
+  // The other device streams on: twenty of its events reach this Mac.
+  const heard = peer.events.filter((event) => event.type === "live-batch").length
+  for (let n = 0; n < 20; n++) peer.other!.batch()
+  await soon("the other device's events", () => peer.events.filter((event) => event.type === "live-batch").length >= heard + 20)
+  await outlastRepeats(t)
+  assert.equal(peer.gatewayCalls.filter((op) => op === "host.live-permission").length, tries, "another device's events send nothing again")
+  // The owner's own events say it's there: the answer goes once more, and its first reply is the answer.
+  peer.control.online = true
+  peer.batch()
+  assert.ok((await sent).handled)
+  assert.equal(peer.gatewayCalls.filter((op) => op === "host.live-permission").length, tries + 1)
+  assert.deepEqual(peer.answers, ["approval"])
+})
+
+test("the host tells every window which answers it's sending, and how a held one ended", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.linkDown = true
+  const answer = { kind: "answer" as const, conversationId: peer.first.conversation, requestId: "approval" }
+  const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }])
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  assert.deepEqual(heldTold(peer.events).at(-1), { type: "held-writes", held: [answer] }, "said as on its way at once")
+  await outlastRepeats(t)
+  assert.deepEqual(peer.router.heldWrites(), [{ ...answer, waiting: true }], "a window that comes back reads it, waiting for its device")
+  peer.control.online = true
+  peer.control.linkDown = false
+  peer.link()
+  assert.ok((await sent).handled)
+  assert.deepEqual(heldTold(peer.events).at(-1), { type: "held-writes", held: [], ended: { ...answer, outcome: "taken" } })
+  assert.deepEqual(peer.router.heldWrites(), [])
+})
+
+test("a held answer the person takes back is never sent again, and the card hears so", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.linkDown = true
+  const answer = { kind: "answer" as const, conversationId: peer.first.conversation, requestId: "approval" }
+  const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }])
+  sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  const tries = peer.gatewayCalls.length
+  assert.deepEqual(peer.router.heldWrites(answer), [])
+  await assert.rejects(sent, /took your answer back/)
+  peer.control.online = true
+  peer.control.linkDown = false
+  peer.link()
+  await soon("back", () => true)
+  assert.equal(peer.gatewayCalls.length, tries, "nothing goes once it's taken back")
+  assert.deepEqual(peer.answers, [])
+  assert.partialDeepStrictEqual(heldTold(peer.events).at(-1), { held: [], ended: { ...answer, outcome: "cancelled" } })
+})
+
+test("an answer held for a Thread the account no longer lists here is let go, and the card hears why", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.linkDown = true
+  const answer = { kind: "answer" as const, conversationId: peer.first.conversation, requestId: "approval" }
+  const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }])
+  sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  t.mock.timers.reset()
+  peer.unlist()
+  await assert.rejects(sent, /no longer listed/)
+  assert.partialDeepStrictEqual(heldTold(peer.events).at(-1), { held: [], ended: { ...answer, outcome: "dropped" } })
+})
+
+test("an answer held for a device back within seconds, that says nothing and sends nothing, goes once a check finds it", async (t) => {
+  const peer = await peerRoutes("lan")
+  peer.control.online = true
+  await peer.read()
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  // The device took it and dropped before its answer came back, then was found off: unconfirmed, so held.
+  peer.control.loseReply = true
+  const answer = { kind: "answer" as const, conversationId: peer.first.conversation, requestId: "approval" }
+  const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }])
+  let settled = false
+  void sent.finally(() => (settled = true)).catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  assert.deepEqual(peer.router.heldWrites(), [{ ...answer, waiting: true }])
+  // Back within the account's quiet threshold: no word from the account, no direct route, and its agent, waiting for this
+  // answer, sends no events. Only a check of it can say it's back.
+  peer.control.online = true
+  for (let step = 0; step < 4 && !settled; step++) {
+    t.mock.timers.tick(15_000)
+    await soon("checked", () => true)
+  }
+  await soon("sent once a check finds the device", () => settled)
+  assert.ok((await sent).handled)
+  assert.ok(peer.checks.length > 0, "a check found it")
+  const tries = peer.gatewayIds.filter((_, at) => peer.gatewayCalls[at] === "host.live-permission")
+  assert.ok(tries.length > 2 && new Set(tries).size === 1, "sent again once found, as the same operation")
+  assert.deepEqual(peer.answers, ["approval"], "which the device keeps once")
+})
+
+test("an answer taken back while a try is on its way stays on its way until that try ends, and given again goes after it", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.holdRefusal = true
+  const answer = { kind: "answer" as const, conversationId: peer.first.conversation, requestId: "approval" }
+  const args = [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }]
+  const sent = peer.router.route("mako:live-permission", args)
+  sent.catch(() => undefined)
+  await soon("on its way", () => peer.gatewayCalls.length > 0)
+  assert.deepEqual(peer.router.heldWrites(answer), [answer], "it may still land, so it isn't free to answer again yet")
+  assert.deepEqual(heldTold(peer.events).at(-1), { type: "held-writes", held: [answer] }, "every window hears it's no longer waiting")
+  // Given again while that try is out: it doesn't join the one taken back, and goes once that try ends.
+  const again = peer.router.route("mako:live-permission", args)
+  peer.control.online = true
+  peer.control.holdRefusal = false
+  peer.refused.resolve()
+  await assert.rejects(sent, /took your answer back/)
+  assert.ok((await again).handled, "the answer given again went")
+  assert.deepEqual(peer.answers, ["approval"], "once")
+})
+
+test("an answer taken back after a try may have reached its device ends said as perhaps taken", async (t) => {
+  const peer = await peerRoutes("lan")
+  peer.control.online = true
+  await peer.read()
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.loseReply = true
+  const answer = { kind: "answer" as const, conversationId: peer.first.conversation, requestId: "approval" }
+  const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }])
+  sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  assert.deepEqual(peer.router.heldWrites(answer), [])
+  await assert.rejects(sent, /may have reached its device/)
+  assert.deepEqual(heldTold(peer.events).at(-1)?.ended, { ...answer, outcome: "cancelled", reason: "You took your answer back before it was sent.", perhapsTaken: true })
+})
+
+for (const why of ["moved to a cloud Thread", "under another account"] as const)
+  test(`an answer held for a Thread ${why} is let go, and the card hears why`, async (t) => {
+    const peer = await peerRoutes("lan")
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    peer.control.linkDown = true
+    const answer = { kind: "answer" as const, conversationId: peer.first.conversation, requestId: "approval" }
+    const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }])
+    sent.catch(() => undefined)
+    await soon("tried", () => peer.gatewayCalls.length > 0)
+    await outlastRepeats(t)
+    t.mock.timers.reset()
+    if (why === "moved to a cloud Thread") peer.move()
+    else peer.change()
+    await assert.rejects(sent, why === "moved to a cloud Thread" ? /This Thread moved, so/ : /another account/)
+    assert.partialDeepStrictEqual(heldTold(peer.events).at(-1), { held: [], ended: { ...answer, outcome: "dropped" } })
+  })
 
 /** The account says the device is asleep, as it does once its link has been down 30 seconds. */
 async function asleep(peer: Awaited<ReturnType<typeof peerRoutes>>, seq: number) {
@@ -3407,26 +3604,60 @@ async function heldThenBack(t: TestContext, peer: Awaited<ReturnType<typeof hear
   peer.link()
 }
 
-for (const lost of ["before the owner took it", "after the owner took it"] as const)
-  test(`a message sent while the link to its owner is down, ${lost}, is taken once when the link is back`, async (t) => {
-    const peer = await heardPeer(t)
-    if (lost === "after the owner took it") peer.control.loseReply = true
-    else {
-      peer.control.online = false
-      peer.control.linkDown = true
-    }
-    const message = [peer.first.conversation, "request", "hello", []]
-    const sent = peer.router.route("mako:live-prompt", message)
-    // The same message from another window, or the outbox after a reload, joins the one held.
-    const again = peer.router.route("mako:live-prompt", message)
-    await heldThenBack(t, peer, sent)
-    const answer = await sent
-    assert.ok(answer.handled)
-    assert.deepEqual(decodeRuntimeValue(answer.value), { id: "request", text: "hello", status: "queued" }, "the owner's receipt, as the first would have had it")
-    assert.ok((await again).handled)
-    assert.deepEqual(peer.prompts, ["request"], "the harness gets it once")
-    assert.equal(peer.gatewayCalls.filter((call) => call === "host.live-resend").length, 1, "it went again once, checked by its owner")
-  })
+test("a message lost before its owner took it goes back to its outbox at once, and is never held to go again", async (t) => {
+  const peer = await heardPeer(t)
+  peer.control.gatewayClosing = true
+  const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, "request", "hello", []])
+  void sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && !error.unconfirmed, "known unsent: its outbox sends it again, in order")
+  assert.deepEqual(peer.router.heldWrites(), [])
+  assert.deepEqual(heldTold(peer.events), [], "never shown as held")
+  peer.control.gatewayClosing = false
+  peer.link()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.ok(!peer.gatewayCalls.includes("host.live-resend"), "nothing goes again from here")
+  assert.deepEqual(peer.prompts, [])
+})
+
+test("a message whose answer was lost after its owner took it is held, goes again once when the link is back, and is taken once", async (t) => {
+  const peer = await heardPeer(t)
+  peer.control.loseReply = true
+  const message = [peer.first.conversation, "request", "hello", []]
+  const sent = peer.router.route("mako:live-prompt", message)
+  // The same message from another window, or the outbox after a reload, joins the one held.
+  const again = peer.router.route("mako:live-prompt", message)
+  await heldThenBack(t, peer, sent)
+  const answer = await sent
+  assert.ok(answer.handled)
+  assert.deepEqual(decodeRuntimeValue(answer.value), { id: "request", text: "hello", status: "queued" }, "the owner's receipt, as the first would have had it")
+  assert.ok((await again).handled)
+  assert.deepEqual(peer.prompts, ["request"], "the harness gets it once")
+  assert.equal(peer.gatewayCalls.filter((call) => call === "host.live-resend").length, 1, "it went again once, checked by its owner")
+  const held = { kind: "message", conversationId: peer.first.conversation, requestId: "request" }
+  assert.deepEqual(heldTold(peer.events), [
+    { type: "held-writes", held: [{ ...held, waiting: true }] },
+    { type: "held-writes", held: [held] },
+    { type: "held-writes", held: [], ended: { ...held, outcome: "taken" } },
+  ], "shown once it was held, never as it first went, as waiting until it went again, and said as taken")
+})
+
+test("a steer whose answer was lost goes again once through its owner's check, and its turn gets it once", async (t) => {
+  const peer = await heardPeer(t)
+  peer.control.loseReply = true
+  const steer = { kind: "steer", id: randomUUID(), requestId: randomUUID(), text: "this way instead", attachments: [] }
+  const sent = peer.router.route("mako:live-action", [peer.first.conversation, steer])
+  // Made again under its id (another window, a reload): it joins the one held.
+  const again = peer.router.route("mako:live-action", [peer.first.conversation, { ...steer }])
+  await heldThenBack(t, peer, sent)
+  const answer = await sent
+  assert.ok(answer.handled)
+  assert.deepEqual(decodeRuntimeValue(answer.value), { id: steer.id, status: "steered" })
+  assert.ok((await again).handled)
+  assert.deepEqual(peer.prompts, [steer.id], "the turn gets it once")
+  assert.equal(peer.gatewayCalls.filter((call) => call === "host.live-resend").length, 1)
+})
 
 for (const owner of ["restored without its receipt", "a build before the resend"] as const)
   test(`a message whose answer was lost is never taken again by an owner ${owner}`, async (t) => {
@@ -3444,15 +3675,88 @@ for (const owner of ["restored without its receipt", "a build before the resend"
     await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed, "it ends as a message to follow by its receipt")
     assert.deepEqual(peer.prompts, ["request"], "the harness got it once, from the first")
     assert.equal(peer.ownerCalls.filter((call) => call === "mako:live-prompt").length, 1, "the owner never took it again")
+    assert.equal(heldTold(peer.events).at(-1)?.ended?.outcome, "unconfirmed", "its row hears to follow it by its receipt")
   })
 
-test("a message held while the link was down says the owner's refusal once it's back", async (t) => {
+test("a message held after its answer was lost says the owner's refusal once it's back", async (t) => {
   const peer = await heardPeer(t)
-  peer.control.online = false
-  peer.control.linkDown = true
+  peer.control.loseReply = true
   const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, "request", "refuse me", []])
   await heldThenBack(t, peer, sent)
   await assert.rejects(sent, (error) => error instanceof AdmissionRefusedError && /provider switch is pending/.test(error.message))
+  assert.deepEqual(peer.prompts, [])
+  assert.equal(heldTold(peer.events).at(-1)?.ended?.outcome, "refused", "its row says it wasn't sent, and can send it again")
+})
+
+test("a held message let go as its Thread moves is never sent again, and is said as perhaps taken", async (t) => {
+  const peer = await heardPeer(t)
+  peer.control.loseReply = true
+  const held = { kind: "message" as const, conversationId: peer.first.conversation, requestId: "request" }
+  const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, "request", "hello", []])
+  void sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  assert.deepEqual(peer.router.heldWrites(), [{ ...held, waiting: true }])
+  t.mock.timers.reset()
+  peer.move()
+  await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed && /This Thread moved/.test(error.message))
+  assert.deepEqual(heldTold(peer.events).at(-1)?.ended, { ...held, outcome: "dropped", reason: "This Thread moved, so your message wasn't sent again. Send it where it runs now.", perhapsTaken: true },
+    "its row follows it by its receipt")
+  assert.ok(!peer.gatewayCalls.includes("host.live-resend"), "never sent again")
+})
+
+test("a held message dismissed from its row is never sent again, and is said as perhaps taken", async (t) => {
+  const peer = await heardPeer(t)
+  peer.control.loseReply = true
+  const held = { kind: "message" as const, conversationId: peer.first.conversation, requestId: "request" }
+  const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, "request", "hello", []])
+  void sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  assert.deepEqual(peer.router.heldWrites(), [{ ...held, waiting: true }])
+  assert.deepEqual(peer.router.heldWrites(held), [], "dismissed")
+  await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed && /may have reached its device/.test(error.message))
+  assert.deepEqual(heldTold(peer.events).at(-1), { type: "held-writes", held: [], ended: { ...held, outcome: "cancelled", reason: "You dismissed your message before it was sent again.", perhapsTaken: true } })
+  peer.control.online = true
+  peer.control.linkDown = false
+  peer.link()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.ok(!peer.gatewayCalls.includes("host.live-resend"), "never sent again")
+})
+
+test("a resend for a conversation that moved away from the process it named is unproven where it's routed, never sent on to its new owner", async () => {
+  const conversation = randomUUID()
+  /** Where calls about the conversation go: here, or the device it moved to, which may lack the first's receipt. */
+  let movedAway = false
+  const sentOn: string[] = []
+  const methods = new HostMethods({ fixtureDesk: false, presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork,
+    // As the host's router does: one about a conversation another host owns goes there, unless it's to be answered here.
+    route: async (channel, args, here) => {
+      if (!movedAway || args[0] !== conversation || channel === "mako:live-resend") return { handled: false }
+      if (here) return { handled: false, elsewhere: true }
+      sentOn.push(channel)
+      return { handled: true, value: encodeRuntimeValue({ id: "request", status: "queued" }) }
+    } })
+  // SAFETY: only the resend handler runs; the message it carries is routed away before its own handler would.
+  declareConversationMethods(methods, {
+    conversations: { live: { epoch: "owner" }, native: {}, runs: {}, history: {}, continuation: {} }, profiles: {},
+    threads: { catalog: {} }, workspaces: {}, movers: {}, lifecycle: {}, telemetry: {}, files: {}, emit() {},
+    invoke: (channel: string, args: unknown[], client: string) => methods.invoke(channel, args, client),
+    invokeHere: (channel: HostChannel, args: unknown[], client: string) => methods.invokeHere(channel, args, client),
+  } as never)
+  // The same process the first went to, its epoch unchanged: the Thread moved to another device while the link was down.
+  movedAway = true
+  const resent = await methods.invoke("mako:live-resend", [conversation, "owner", "mako:live-prompt", runtimeArgs([conversation, "request", "hello", []])], "gateway:desktop:viewer")
+  assert.deepEqual(decodeRuntimeValue(resent), { kind: "unproven" }, "its sender follows the first by its receipt")
+  assert.deepEqual(sentOn, [], "the message never went on as itself to the conversation's new owner")
+})
+
+test("a call to be answered here alone, about a conversation another device runs, is said elsewhere and goes nowhere", async () => {
+  const peer = await peerRoutes("lan")
+  peer.control.online = true
+  const routed = await peer.router.route("mako:live-prompt", [peer.first.conversation, "request", "hello", []], true)
+  assert.deepEqual(routed, { handled: false, elsewhere: true })
+  assert.deepEqual(peer.gatewayCalls, [], "nothing went to the device")
   assert.deepEqual(peer.prompts, [])
 })
 

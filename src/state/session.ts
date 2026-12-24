@@ -36,6 +36,7 @@ import { github, githubStore } from "@/state/github"
 import { applyWorkspaceMoves, loadWorkspaceMoves, moveReviews, workspaceMoved } from "@/state/workspace-moves"
 import { applyPlanBuilds, loadPlanBuilds } from "@/state/plan-builds"
 import { applyAccessChoices, loadAccessChoices } from "@/state/access-choices"
+import { heldAnswersChanged, heldAnswersRead } from "@/state/live-approvals"
 import { chatFoldersStore, chatGroupOf, followChatFolders, refreshChatFolders } from "@/state/chat-folders"
 import { applyCheckoutHeads, refollowCheckouts } from "@/state/checkout-heads"
 import { watchThreadSessions } from "@/state/thread-sessions"
@@ -61,7 +62,7 @@ import { offerCloudProjects } from "@/state/cloud-projects"
 import { cloudTurnOn } from "@/state/cloud-turn-on"
 import { simulatorSetup } from "@/state/simulator-setup"
 import { applyLiveAhead, applyLiveBatch, refreshAfterGap, hydrateLiveSummaries, hydrateLive, refreshReconnectedOwner, retryLiveRead, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
-import { recoverPendingPrompts, restorePendingMessages } from "@/state/acp-queue"
+import { heldMessagesChanged, recoverPendingPrompts, restorePendingMessages } from "@/state/acp-queue"
 import { watchPendingMessages } from "@/state/message-outbox"
 import { createHook, createStore, shallowEqual } from "@/state/store"
 import { inboxView } from "@/state/inbox-view"
@@ -284,6 +285,16 @@ function noteTabTurn(id: string, before: SessionMeta | undefined, cache: TabCach
     marker: `turn:${after.messageCount}:${after.leafId ?? ""}`,
     detail: lastReplyOf(cache.messages),
   })
+}
+
+/**
+ * What the host is sending other devices, read as this window starts and after each reconnect: answers on their way and
+ * messages held after their answer was lost. A host from before held writes holds none.
+ */
+async function readHeldWrites(): Promise<void> {
+  const held = await getMako().heldWrites().catch(() => [])
+  heldMessagesChanged(held)
+  await heldAnswersRead(held)
 }
 
 function apply(event: HostEvent) {
@@ -530,6 +541,11 @@ function apply(event: HostEvent) {
   }
   if (event.type === "live-unlisted") {
     unlistLive(event.ids)
+    return
+  }
+  if (event.type === "held-writes") {
+    heldAnswersChanged(event.held, event.ended)
+    heldMessagesChanged(event.held, event.ended)
     return
   }
   if (event.type === "harness-profile") {
@@ -984,6 +1000,7 @@ function adoptBoot(boot: BootPayload) {
   void loadWorkspaceMoves().catch(() => {})
   void loadPlanBuilds().catch(() => {})
   void loadAccessChoices().catch(() => {})
+  void readHeldWrites()
   void accountPreferences().then(({ loadPreferences }) => loadPreferences()).catch(() => {})
   followChatFolders()
   refollowCheckouts()
@@ -1101,6 +1118,7 @@ export const actions = {
       void loadGroups()
       void loadPlanBuilds().catch(() => {})
       void loadAccessChoices().catch(() => {})
+      void readHeldWrites()
       void accountPreferences().then(({ loadPreferences }) => loadPreferences()).catch(() => {})
       if (!boot.archives) void threadLifecycle.load()
     } catch (error) {

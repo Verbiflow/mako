@@ -28,6 +28,8 @@ import { hostConnectionStore } from "@/state/host-connection"
 import { interruptSendingDraft } from "./send-recovery"
 import { modeSettled, refusedNarrowing } from "@/state/live-mode"
 import { DeliveryWaitError, WAITING_FOR_MAKO, quietTimer, waitsFor, withinPatience } from "@/state/delivery-policy"
+import { createHook, createStore } from "@/state/store"
+import type { HeldWrite, HeldWriteEnd } from "@mako/host/contracts/held-writes"
 import { beginDelivery, commandId, deliveryState, durableAttachments, hasMessageReceipt, messageRequestId, pendingMessages, refusedDelivery, retryRefusedDelivery, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
 
 /** A conversation ID alone cannot authorize an unsent message after another sign-in or a change of owner. */
@@ -538,6 +540,39 @@ export function sendWaitingNow(conversation: string, requestId?: string): Promis
 }
 
 /**
+ * Messages the host holds by their ids, after their answer was lost on the way to the device or cloud Thread that runs
+ * them: it sends each again once the link there is back, through the host the first went to (`HeldWrites`). Its row
+ * says so instead of "won't send this again", and dismissing it stops the host from sending it.
+ */
+const hostHeldStore = createStore<{ ids: ReadonlySet<string> }>({ ids: new Set() })
+const useHostHeld = createHook(hostHeldStore)
+
+/** Whether the host holds message `requestId` to send again once its device can be reached. */
+export function useMessageHeld(requestId: string): boolean {
+  return useHostHeld((state) => state.ids.has(requestId))
+}
+
+/**
+ * The host's held writes changed (`held-writes`). A held message it settled is followed here: taken, still unknown, or
+ * let go here (its Thread moved, or this Mac is under another account) after its first try may have reached its owner,
+ * its receipt is read; refused before it was taken, its row says so and can go again. One the person dismissed is gone.
+ */
+export function heldMessagesChanged(held: readonly HeldWrite[], ended?: HeldWriteEnd): void {
+  hostHeldStore.set({ ids: new Set(held.flatMap((write) => write.kind === "message" ? [write.requestId] : [])) })
+  if (ended?.kind !== "message") return
+  if (ended.outcome === "taken" || ended.outcome === "unconfirmed" || ended.outcome === "dropped") {
+    void sendWaitingNow(ended.conversationId)
+    return
+  }
+  if (ended.outcome !== "refused") return
+  const command = pendingMessages().find((each) => (each.kind === "prompt" || each.kind === "steer") && each.requestId === ended.requestId)
+  if (!command) return
+  refusedDelivery(ended.requestId, command.kind, true)
+  markWaiting(ended.conversationId, ended.requestId, "This message wasn’t sent")
+  toast.error(ended.reason)
+}
+
+/**
  * Takes a waiting message out of this device's outbox, between tries. A try the host never answered may still have
  * reached it: then the host's queue shows it, where it can be removed too.
  */
@@ -546,6 +581,9 @@ export function discardWaiting(conversation: string, requestId: string): boolean
   const attempt = preparing.get(requestId)
   if ((deliveries.has(requestId) || dispatched.has(requestId)) && !(attempt && deliveryState(requestId) === "ready")) return false
   settleMessage(requestId)
+  // Held by the host to go again: it stays unsent from here. Its first try may still have reached the owner.
+  if (hostHeldStore.get().ids.has(requestId))
+    void getMako().heldWrites({ kind: "message", conversationId: conversation, requestId }).then((held) => heldMessagesChanged(held), () => undefined)
   if (attempt) {
     // A cancelled upload can return the same boolean as acceptance. Preserve any recovery copy.
     interruptSendingDraft(requestId)

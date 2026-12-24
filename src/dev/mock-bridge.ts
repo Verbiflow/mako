@@ -3655,6 +3655,8 @@ export function installMockBridge() {
       })
       return request
     },
+    // The mock desk reaches every device: it holds no answer.
+    heldWrites: async () => [],
     livePermission: async (id: string, requestId: string, response: LivePermissionResponse) => {
       const snapshot = liveSnapshots.get(id)
       const asked = snapshot?.permissions.find((permission) => permission.id === requestId)

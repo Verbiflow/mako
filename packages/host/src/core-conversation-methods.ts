@@ -82,7 +82,7 @@ export function declareCoreConversationMethods({ methods, toolRefusals, late, cl
   declareConversationMethods(methods, {
     toolRefusals,
     ...late.projectSync && { projectSync: late.projectSync },
-    ...cloudConversations && { savedWorktree: request => cloudConversations.readSavedWorktree(request) },
+    ...cloudConversations && { savedWorktree: request => cloudConversations.readSavedWorktree(request), heldWrites: cancel => cloudConversations.heldWrites(cancel) },
     ...deviceInventory && { peerHistory },
     ...journalBackups && { journalRestore: (id: string) => journalBackups.restore(id) },
     workspacePermission: async (device, thread, digest, proof, snapshot) => {
@@ -141,6 +141,7 @@ export function declareCoreConversationMethods({ methods, toolRefusals, late, cl
     telemetry,
     files: conversationFiles,
     invoke: (channel, args, client, history, correlationId) => methods.invoke(channel, args, client, history, correlationId),
+    invokeHere: (channel, args, client) => methods.invokeHere(channel, args, client),
     workspace,
     emit,
     accessMode: (harness) => accessChoices.mode(harness),

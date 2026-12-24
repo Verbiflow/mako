@@ -35,7 +35,7 @@ import { ConversationTimeline } from "@/components/transcript/conversation-timel
 import { useKeptEntries } from "@/components/transcript/use-kept-entries"
 import { usePacedProjection } from "./paced-projection"
 import { acp, acpStore, activeLiveAcp, useAcp } from "@/state/acp"
-import { useAnswerSending } from "@/state/live-approvals"
+import { takeBackAnswer, useAnswerHeld, useAnswerSending } from "@/state/live-approvals"
 import { awaitingPeerHistory } from "@/state/acp-state"
 import { scopedAcp, scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreads } from "@/state/threads"
@@ -649,6 +649,7 @@ function ApprovalsBehind() {
 function PermissionInput({ permission }: { permission: LivePermissionRequest }) {
   // Answered, and not yet taken where it was asked: held while the link to that device is down.
   const sending = useAnswerSending(permission.id)
+  const held = useAnswerHeld(permission.id)
   const answer = (option: string | null, answers?: Record<string, string[]>) => {
     if (sending || activeLiveAcp(acpStore.get())?.permission !== permission) return
     // The answer that consents to a page opens it here, where the person chose it.
@@ -679,7 +680,10 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
         </>
       }
       footer={
-        permission.kind === "authentication" ? (
+        held ? (
+          // Held while the device that asked can't be reached: taken back, the card asks again.
+          <AskQuiet data-answer-take-back onClick={() => void takeBackAnswer(permission.id)}>Take back</AskQuiet>
+        ) : permission.kind === "authentication" ? (
           <AskQuiet onClick={() => answer(null)}>Cancel sign-in</AskQuiet>
         ) : null
       }
