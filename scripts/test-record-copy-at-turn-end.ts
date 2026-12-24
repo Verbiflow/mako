@@ -40,9 +40,10 @@ try {
   // The harness's record: it holds each turn by the time the turn ends.
   let record: ThreadPage["entries"] = []
   let reads = 0
-  const session = (bindingId: string, status: LiveSessionState["status"] = "ready"): LiveSessionState => ({
+  let requestMoves: (() => void) | undefined
+  const session = (bindingId: string, status: LiveSessionState["status"] = "ready", nativeRunId?: string): LiveSessionState => ({
     id: bindingId, nativeId: "native-session", nativePath, harness: "test-provider", cwd: root,
-    status, connection: "connected", modes: [], currentMode: null, configOptions: [],
+    status, connection: "connected", modes: [], currentMode: null, configOptions: [], nativeRunId,
   })
   const driver: ProviderLiveDriver = {
     ...noCapabilities,
@@ -67,6 +68,10 @@ try {
       emit?.({ type: "live-update", id: bindingId, update: { kind: "text", text: `Answer ${index}` } })
       record = [...record, { type: "user", id: `u${index}`, text }, { type: "text", id: `a${index}`, text: `Answer ${index}` }]
       emit?.({ type: "live-session", session: session(bindingId) })
+      // Its request moves a moment after the session says the turn ended (a harness names the turn's run as its prompt
+      // call returns; the host saves the turn's checkpoint into it): while the turn's record copy is read.
+      await new Promise<void>((resolve) => { requestMoves = resolve })
+      emit?.({ type: "live-session", session: session(bindingId, "ready", `run-${index}`) })
     },
     permission: async () => {}, cancel: async () => {}, close: async () => {}, setMode: async () => {},
   }
@@ -76,6 +81,12 @@ try {
     checkpoint: async () => `checkpoint-${record.length}`,
     history: async () => {
       reads++
+      const moves = requestMoves
+      requestMoves = undefined
+      if (moves) {
+        moves()
+        await delay(20)
+      }
       return {
         ref: { harness: "test-provider", nativeId: "native-session", path: nativePath, bytes: record.length },
         entries: record, start: 0, total: record.length, hasEarlier: false, checkpoint: record.length,
