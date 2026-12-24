@@ -747,6 +747,22 @@ try {
     assert.equal(taken.size, 1, "and the door doesn't take the same answer again")
     reads.mock.restore()
   }
+  // A prompt the host took as a transfer, which a snapshot carries as the transfer's input, isn't staged again beside it.
+  {
+    const watched = { ...auditSnapshot(1, providers[0]!), epoch: "start-1", revision: 10 }
+    const id = auditId(708)
+    watched.session.id = id
+    applyLiveSnapshot(watched)
+    const transferId = "00000000-0000-4000-8000-0000000007a8"
+    stagePrompt(id, { id: transferId, text: "Go on in the other harness", attachments: [] })
+    assert.deepEqual(acpStore.get().conversations[id]?.pendingPrompts?.map((prompt) => prompt.id), [transferId])
+    const bindingId = "00000000-0000-4000-8000-000000000001"
+    applyLiveSnapshot({ ...watched, revision: 11, control: {
+      activeBindingId: bindingId, bindings: [], merges: [], actions: [],
+      transfers: [{ input: { id: transferId, provider: "fixture", bindingId, text: "Go on in the other harness", attachments: [] }, createdAt: 1, state: { kind: "uncertain", error: "Reply lost" } }],
+    } })
+    assert.deepEqual(acpStore.get().conversations[id]?.pendingPrompts?.map((prompt) => prompt.id) ?? [], [], "a prompt the host holds as a transfer isn't staged again")
+  }
   // A start whose answer comes behind its own first batches, which waited on it: the start takes it as its own
   // (`adoptStart`: the binding it replies on), the batches after it replayed. A prompt the start held that a replayed
   // batch carries as a request is the request's alone, not staged again beside it.
