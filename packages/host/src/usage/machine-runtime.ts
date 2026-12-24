@@ -40,7 +40,7 @@ import { OperationLog, CarriedOperations, gatewayCompactLine, gatewayEventLine, 
 import { appPorts } from "./app-ports.js"
 import { CloudLink, type CloudLinkEnding, type CloudLinkState } from "./cloud-link.js"
 import { ACTIVITY_HEARTBEAT_MS } from "@mako/protocol"
-import { MACHINE_RESTORE_TRIES, machineRestorePath, type MachineRestoreFailure } from "@mako/protocol/saves"
+import { MACHINE_RESTORE_TRIES, MachineRestoreStepSchema, machineRestorePath, type MachineRestoreFailure } from "@mako/protocol/saves"
 import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 /** The gateway a machine works through: where, as which machine, with which credential. */
 export type MachineGatewayLink = { gatewayUrl: string; machine: string; credential: string }
@@ -755,8 +755,9 @@ export class MachineRuntime {
       } catch (error) {
         const failed = errorMessage({ error }).slice(0, 500)
         if (attempt >= MACHINE_RESTORE_TRIES) {
-          this.#state.restore = { state: "failed", at: this.#iso(), attempts: attempt, failed }
-          hostWarn("machine", "the Thread's save couldn't be restored; this machine won't speak for it", { runtimeId: link.runtimeId, attempts: attempt, error: failed })
+          const step = MachineRestoreStepSchema.safeParse(error instanceof Error && "step" in error ? error.step : undefined).data
+          this.#state.restore = { state: "failed", at: this.#iso(), attempts: attempt, failed, ...step && { step } }
+          hostWarn("machine", "the Thread's save couldn't be restored; this machine won't speak for it", { runtimeId: link.runtimeId, attempts: attempt, step: step ?? "unknown", error: failed })
           this.#publish()
           return false
         }
@@ -776,7 +777,8 @@ export class MachineRuntime {
     const tell = this.#options.restoreFailed ?? tellRestoreFailed
     const restore = this.#state.restore
     if (restore?.state !== "failed") return
-    const failure: MachineRestoreFailure = { generation: link.generation, tries: restore.attempts, error: restore.failed ?? "the restore failed" }
+    const step = MachineRestoreStepSchema.safeParse(restore.step).data
+    const failure: MachineRestoreFailure = { generation: link.generation, tries: restore.attempts, error: restore.failed ?? "the restore failed", ...step && { step } }
     for (let attempt = 1; ; attempt++) {
       const current = this.#link
       if (this.#stopped || !current || !sameRuntime(current, link)) return

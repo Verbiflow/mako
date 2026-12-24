@@ -2,7 +2,7 @@ import { z } from "zod"
 import { ApiRunBoundSchema } from "@mako/protocol/device-runs"
 import { DEVICE_MCP_HEADER, DEVICE_OPERATIONS_HEADER, type DeviceReceipt } from "@mako/protocol/device-control"
 import { heavy } from "../base/heavy-packages.js"
-import { KeptSaveSchema, type MachineSave } from "@mako/protocol/saves"
+import { KeptSaveSchema, type MachineRestoreStep, type MachineSave } from "@mako/protocol/saves"
 import { SessionSettingsSchema } from "@mako/sessions/settings"
 import { isJsonObject } from "../base/json-values.js"
 import { errorMessage } from "../base/error-message.js"
@@ -68,18 +68,36 @@ function savedFin(raw: MachineSave["handoff"], handoff: Handoff | undefined, mac
  * A step of the restore, its failure named by the step: a machine that gives up says this to its Thread's object, and
  * the words are all Mako's operators read of why (the machine's own log stays on it).
  */
-async function during<Value>(step: string, work: () => Value | Promise<Value>): Promise<Value> {
+async function during<Value>(step: MachineRestoreStep, work: () => Value | Promise<Value>): Promise<Value> {
   try {
     return await work()
   } catch (error) {
-    throw new Error(`${step}: ${errorMessage({ error })}`, { cause: error })
+    throw new RestoreStepError(step, `${STEP_WORDS[step]}: ${errorMessage({ error })}`, { cause: error })
+  }
+}
+
+const STEP_WORDS: Record<MachineRestoreStep, string> = {
+  save: "reading the save",
+  fin: "reading the saved Fin",
+  checkout: "laying down its checkout",
+  sessions: "opening its sessions",
+  continue: "continuing its cut turn",
+}
+
+/** A restore's failure with the step it failed in (`MachineRestoreFailure.step`), which the machine's runtime says. */
+export class RestoreStepError extends Error {
+  readonly step: MachineRestoreStep
+  constructor(step: MachineRestoreStep, message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = "RestoreStepError"
+    this.step = step
   }
 }
 
 /** Restores the Thread's save onto this machine, generation `generation` of `machine`, if an earlier one took it. */
 export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLink, machine: string, generation: number): Promise<Restored | undefined> {
   const began = performance.now()
-  const kept = await during("reading the save", () => readSave(link))
+  const kept = await during("save", () => readSave(link))
   if (!kept || kept.generation >= generation) return undefined
   const { save } = kept
   const move = MoveIdSchema.parse(namedUuid(`mako restore\0${machine}\0${kept.generation}\0${generation}`))
@@ -92,7 +110,7 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
     return { harness: conversation.harness, nativeId: conversation.nativeId, open }
   })
   const handoff = save.handoff === undefined ? undefined : HandoffSchema.safeParse(save.handoff)
-  const fin = await during("reading the saved Fin", () => savedFin(save.handoff, handoff?.data, machine))
+  const fin = await during("fin", () => savedFin(save.handoff, handoff?.data, machine))
   if (handoff && !handoff.success) hostWarn("machine", "a save's Thread doesn't read here; its conversations open under new IDs", { from: kept.generation })
   const records = deps.arrival.records()
   if (!records) throw new Error("This host isn't linked to its Thread's records, so it can't restore its save.")
@@ -106,7 +124,7 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
   // history): the save's checkpoint governs the first repository, the carry the others.
   const checkpoint = save.checkpoint
   const applied = checkpoint
-    ? await during("laying down its checkout", () => applyArrivalCheckout(deps.arrival, { move, folder, checkpoint, ...save.carry && { carry: save.carry }, ...handoff?.success && { handoff: handoff.data }, restoring: true }, records))
+    ? await during("checkout", () => applyArrivalCheckout(deps.arrival, { move, folder, checkpoint, ...save.carry && { carry: save.carry }, ...handoff?.success && { handoff: handoff.data }, restoring: true }, records))
     : undefined
   const checkout: Restored["checkout"] = applied?.checkout ?? "none"
   const arriving: Pick<MoveArrivalInput, "folder" | "sessions" | "handoff"> = { folder, sessions }
@@ -121,14 +139,14 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
       adopt?.()
     }),
   } : deps.arrival
-  if (sessions.length) await during("opening its sessions", () => openArrivedSessions(arrival, { ...arriving, tree: applied?.tree }, records))
+  if (sessions.length) await during("sessions", () => openArrivedSessions(arrival, { ...arriving, tree: applied?.tree }, records))
   let continued = 0
   for (const conversation of save.conversations) {
     const turn = conversation.turn
     if (!turn) continue
     const saved = turn.operations
     const operations = saved && deps.reconcile ? await deps.reconcile(conversation.conversationId, saved).catch(() => saved) : saved
-    await during("continuing its cut turn", () => deps.continueTurn(conversation.conversationId, {
+    await during("continue", () => deps.continueTurn(conversation.conversationId, {
       ...(operations?.length && { operations }),
       requestId: namedUuid(`mako restore\0${move}\0${conversation.conversationId}\0continue`),
       reason: "machine-lost",

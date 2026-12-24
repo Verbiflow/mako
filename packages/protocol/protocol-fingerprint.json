@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 44
     },
-    "sha256": "99d2f2125e22d6ac64884646a7e3e689cfc02f79e4d5df15dccb9c4db1b8221c",
+    "sha256": "aaec2da4f129abb9e646210090273c0b602548533c99279b5cbca854b9cfdd35",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -793,7 +793,8 @@
       "saves:MACHINE_RESTORE_TRIES": "ef2d127de37b942b",
       "saves:MACHINE_SAVE_EVERY_MS": "891937cb335016e9",
       "saves:MACHINE_SAVE_MAX_BYTES": "54faea9b3eeffce2",
-      "saves:MachineRestoreFailureSchema": "92cfb1667c9ad4b3",
+      "saves:MachineRestoreFailureSchema": "20e9d0ed814a881c",
+      "saves:MachineRestoreStepSchema": "e7249ba1b041745b",
       "saves:MachineSaveSchema": "f7180fc93d8f6098",
       "saves:SaveProblemKindSchema": "09736b8e0a0d844f",
       "saves:SaveProblemSchema": "fdb6efe3c769df4b",

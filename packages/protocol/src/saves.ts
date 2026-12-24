@@ -101,12 +101,21 @@ export const MACHINE_RESTORE_TRIES = 5
  * `PUT machineRestorePath(machine)`, on the machine's credential: the new machine couldn't restore the save, said once
  * after `MACHINE_RESTORE_TRIES` and never connected. Its Thread's object fails the move as one whose machines never
  * spoke: the person is told, and no new machine is made until their next message. `error`: the last try's words, for
- * Mako's operators.
+ * Mako's operators; `step`: where it failed, when the host knew.
  */
+/**
+ * The step of a restore that failed, a code operators' logs may carry where the error's own words, which can name the
+ * person's files, can't: reading the save, its Fin's parent, laying down the checkout, opening the sessions, or
+ * continuing a cut turn.
+ */
+export const MachineRestoreStepSchema = z.enum(["save", "fin", "checkout", "sessions", "continue"])
+export type MachineRestoreStep = z.infer<typeof MachineRestoreStepSchema>
+
 export const MachineRestoreFailureSchema = z.lazy(() => z.object({
   generation: z.number().int().positive(),
   tries: z.number().int().positive(),
   error: z.string().min(1).max(2_000),
+  step: MachineRestoreStepSchema.optional(),
 }).strict())
 export type MachineRestoreFailure = z.infer<typeof MachineRestoreFailureSchema>
 

@@ -14,7 +14,7 @@ import { MachineSaveSchema, type MachineSave, type SavedConversation } from "@ma
 import type { ReceivedRecords } from "@mako/sessions/record-sync"
 import { MachineSaves, SAVE_JOB, type MachineSaveLink } from "@mako/host/conversations/machine-saves"
 import { HostJobs } from "@mako/host/base/host-jobs"
-import { restoreSave } from "@mako/host/conversations/machine-restore"
+import { RestoreStepError, restoreSave } from "@mako/host/conversations/machine-restore"
 import type { ArrivingSession, MoveArrivalDeps } from "@mako/host/conversations/move-arrival"
 import { continueTurnPrompt, savedContinuation } from "@mako/host/contracts/turn-continuation"
 import { readReason, savedReason } from "@mako/host/contracts/live-conversations"
@@ -236,7 +236,7 @@ try {
   // Its harness can't open the session: the error names the step, which a machine that gives up tells its Thread.
   await assert.rejects(restoreSave(olderDeps(async () => {
     throw new Error("no rollout found")
-  }), link, "m-2", 9), /^Error: opening its sessions: codex couldn't start in the cloud: no rollout found/)
+  }), link, "m-2", 9), (error: unknown) => error instanceof RestoreStepError && error.step === "sessions" && /^opening its sessions: codex couldn't start in the cloud: no rollout found/.test(error.message))
   assert.deepEqual(olderContinued, [], "nothing continued before its sessions opened")
   const fromOlder = await restoreSave(olderDeps(async () => {}), link, "m-2", 9)
   assert.deepEqual(fromOlder && { from: fromOlder.from, conversations: fromOlder.conversations, continued: fromOlder.continued, checkout: fromOlder.checkout }, { from: 1, conversations: 1, continued: 1, checkout: "arrived" })

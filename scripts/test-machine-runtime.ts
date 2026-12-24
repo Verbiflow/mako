@@ -1123,7 +1123,7 @@ test("a machine whose Thread's save fails every try gives up after MACHINE_RESTO
     restoreBackoffMs: [5],
     restore: async () => {
       tries += 1
-      throw new Error("The saved Fin does not match the Thread and start being restored.")
+      throw Object.assign(new Error("reading the saved Fin: The saved Fin does not match the Thread and start being restored."), { step: "fin" })
     },
     // The first tell finds the cloud unreachable: told again, once it answers.
     restoreFailed: async (link, failure) => {
@@ -1141,7 +1141,7 @@ test("a machine whose Thread's save fails every try gives up after MACHINE_RESTO
   agent.tell({ type: "inspect" })
   await agent.until("said it gave up", () => agent.state()?.restore?.state === "failed" && agent.state()?.restore?.told === true)
   assert.equal(tries, MACHINE_RESTORE_TRIES, "tried a bounded number of times, never again")
-  assert.deepEqual(told.map(({ failure }) => failure), [1, 2].map(() => ({ generation: 7, tries: MACHINE_RESTORE_TRIES, error: "The saved Fin does not match the Thread and start being restored." })))
+  assert.deepEqual(told.map(({ failure }) => failure), [1, 2].map(() => ({ generation: 7, tries: MACHINE_RESTORE_TRIES, error: "reading the saved Fin: The saved Fin does not match the Thread and start being restored.", step: "fin" })))
   assert.equal(told[1]?.link.machine, "m-0123456789abcdef")
   await new Promise((resolve) => setTimeout(resolve, 200))
   assert.equal(tries, MACHINE_RESTORE_TRIES, "no try after it gave up")
