@@ -176,7 +176,7 @@ polling after three checks. The person can check status again or dismiss the loc
 ### Answers given while the link is down
 
 An approval or a question answered on one device for a Thread another runs is held, not refused, while the link
-between them is down (`HeldAnswers`, `heldOnLoss`). The owner settles an answer by its own id: an approval keeps one
+between them is down (`HeldWrites`, `heldOnLoss`). The owner settles an answer by its own id: an approval keeps one
 answer by its digest and answers a repeat of it as it answered the first, a host that restarted refuses an approval
 it didn't raise, and a question's answer goes as the request of the question's id. So the answer is held in the
 watcher's host with its operation id and sent again as that same operation each time something says a link may be
@@ -192,8 +192,23 @@ approval leaves the conversation. Before, the answer failed as "check that your 
 person had to look and answer again once the link was back (`test:cloud-conversations`, `scripts/test-live-door.ts`,
 and the scorecard's `--write-while-down`).
 
-Messages and steers don't go again this way. A repeat of one could reach a restored cloud machine without the first
-one's receipt, so they follow the outbox's receipts as above.
+### Messages and steers whose answer was lost
+
+A message or a steer sent from one device to a Thread another runs is held the same way when the link goes down, but
+it never goes again as itself. A repeat of one could reach an owner without the first one's receipt and be taken twice:
+a cloud machine made again from the Thread's save, a host started again, or the device the Thread moved to. Before it
+first goes, the sender notes the owner's host process, the `epoch` its live events carry (`LiveConversations.epoch`,
+drawn anew by each start of a host). Once the link is back it sends `mako:live-resend` with that epoch and the first
+call's arguments (`contracts/live-resend.ts`). Only that same process takes it. That process holds every message and
+steer it took, so it answers a repeat by its id as it answered the first, or refuses it before taking it and says why.
+Any other host answers `unproven`, unread. So does one too old to know the call, which fails it. Then the message ends
+as a lost reply, as it did before, and the outbox follows it by its receipt. So a message or steer reaches its harness
+at most once, and a held one goes on its own unless its owner's host changed while it waited.
+
+The sender only knows the epoch from the owner's live events, which every open Thread follows. A message to a Thread
+whose events it hasn't heard is followed by its receipt, as before. A cloud machine's epoch isn't its data root's name:
+machines are made from one snapshot of an image, so a restored machine can share the lost one's name and generation.
+Its host draws its epoch after it's started again as that machine, from randomness the machine made its own.
 
 Direct messages and answers to a Fin also have request IDs. If the reply is lost, the Fin may have moved
 to a host that lacks the receipt. Reconnecting never resends the message or answer.
