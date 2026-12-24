@@ -62,6 +62,8 @@ type Held<T> = {
   tried?: () => void
   /** Waiting for its owner, no try on its way: what the person can take back. */
   waiting?: true
+  /** Held only behind an older write of its conversation (`#older`): it goes once the writes before it end. */
+  behind?: true
   /** Why it stopped waiting, when taken back or let go here. */
   stopped?: Stopped
   /** What it ended with for stopping here, which its end says. */
@@ -181,14 +183,20 @@ export class HeldWrites<T> {
         // to say. So a message's first such loss goes again once at once, through its owner's check: an owner still
         // away refuses it unapplied, and then only the owner's own signals send it. An answer's tries repeat it already.
         // One made after a write of its conversation still held waits for it instead, in order.
-        if (first && held.again && !this.#older(held)) continue
+        if (first && held.again) {
+          if (!this.#older(held)) continue
+          held.behind = true
+        }
         this.#log(off ? "a write waits for its owner to wake" : "a write waits for the link to its owner", { stage: "send", outcome: "held", kind: held.of.kind, held: tries, delivery: held.lost ? "unconfirmed" : "not-applied" })
         held.listed = true
         held.waiting = true
         this.#changed(this.held())
         this.#tried(held)
         if (!(await back)) throw held.stopped ? this.#stopped(held, held.stopped) : held.lost ?? error
+        // Taken back as it was woken: it doesn't go.
+        if (held.stopped) throw this.#stopped(held, held.stopped)
         delete held.waiting
+        delete held.behind
         this.#changed(this.held())
       } finally {
         held.wake = undefined
@@ -246,6 +254,14 @@ export class HeldWrites<T> {
     if (this.#held.get(key)?.held !== held) return
     this.#held.delete(key)
     this.#tried(held)
+    // One held only behind it goes now, however it ended.
+    const conversation = held.of.conversationId
+    for (const { held: other } of this.#held.values()) {
+      if (!this.#closed && other.behind && other.of.conversationId === conversation) {
+        this.#wakeInOrder(conversation)
+        break
+      }
+    }
     if (!ended || !held.listed) return
     this.#changed(this.held(), { kind: held.of.kind, conversationId: held.of.conversationId, requestId: held.of.requestId, ...ended })
   }
