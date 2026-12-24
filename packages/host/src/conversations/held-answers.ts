@@ -66,26 +66,24 @@ export class HeldAnswers<T> {
    * answer on its way) keeps it until `back` is next called for its owner, and it goes again; the owner's answer, a
    * value or a refusal, settles it. An owner the cloud found off before anything reached it refuses it as that, as any
    * call to a device that's off is, unless an earlier try may have reached it: then it waits for the owner too. `send`
-   * is one operation: every call of it carries the same id. `key` names what it sends. `waiting`, each time it starts to
-   * wait: its owner is watched for coming back, which nothing else may say (a device back within seconds is never said
-   * quiet, and one whose agent waits for this answer sends nothing).
+   * is one operation: every call of it carries the same id. `key` names what it sends.
    */
-  deliver(key: string, of: HeldFor, send: () => Promise<T>, waiting?: () => void): Promise<T> {
+  deliver(key: string, of: HeldFor, send: () => Promise<T>): Promise<T> {
     const joined = this.#held.get(key)
     // Taken back while a try was on its way, and given again: it goes once that try ends, as its answer if it landed.
-    if (joined?.held.stopped) return joined.delivered.catch(() => this.deliver(key, of, send, waiting))
+    if (joined?.held.stopped) return joined.delivered.catch(() => this.deliver(key, of, send))
     if (joined) return joined.delivered
     const held: Held = { of, uncertain: false }
-    const delivered = this.#settle(key, held, send, waiting)
+    const delivered = this.#settle(key, held, send)
     this.#held.set(key, { held, delivered })
     this.#changed(this.held())
     return delivered
   }
 
   /** Delivers it, and tells the windows how it ended. */
-  async #settle(key: string, held: Held, send: () => Promise<T>, waiting: (() => void) | undefined): Promise<T> {
+  async #settle(key: string, held: Held, send: () => Promise<T>): Promise<T> {
     try {
-      const value = await this.#deliver(held, send, waiting)
+      const value = await this.#deliver(held, send)
       this.#end(key, held, { outcome: "taken" })
       return value
     } catch (error) {
@@ -97,7 +95,7 @@ export class HeldAnswers<T> {
     }
   }
 
-  async #deliver(held: Held, send: () => Promise<T>, waiting: (() => void) | undefined): Promise<T> {
+  async #deliver(held: Held, send: () => Promise<T>): Promise<T> {
     for (let tries = 0; ; tries++) {
       // Armed before the try: an owner that comes back while it fails still has it sent again.
       const back = new Promise<boolean>((resolve) => (held.wake = resolve))
@@ -113,7 +111,6 @@ export class HeldAnswers<T> {
         this.#log("an answer waits for the link to its owner", { stage: "send", outcome: "held", held: tries, delivery: held.uncertain ? "unconfirmed" : "not-applied" })
         held.waiting = true
         this.#changed(this.held())
-        waiting?.()
         if (!await back) throw held.stopped ? this.#stopped(held, held.stopped) : error
         delete held.waiting
         this.#changed(this.held())

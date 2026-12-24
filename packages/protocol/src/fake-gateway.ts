@@ -1436,7 +1436,7 @@ export function createFakeGateway(
 
     async close() {
       for (const connection of connections) connection.close()
-      for (const runtimeId of [...relinking.keys()]) endHold(runtimeId)
+      for (const runtimeId of relinking.keys()) endHold(runtimeId)
     },
 
     activity: (threadId) => activity.get(threadId),

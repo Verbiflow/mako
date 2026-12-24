@@ -181,13 +181,16 @@ answer by its digest and answers a repeat of it as it answered the first, a host
 it didn't raise, and a question's answer goes as the request of the question's id. So the answer is held in the
 watcher's host with its operation id and sent again as that same operation each time something says its owner may be
 back: this computer's own link to the gateway opening again or a wake (every owner), or, for that owner alone, a
-direct route to it opening or closing, the account saying it woke, its own events arriving, or a check of it
-answering. An owner back within the account's quiet threshold is never said quiet, so the account never says it woke,
-and one whose agent waits for this very answer sends no events: so while an answer waits, its device is watched as one
-found off is, read from its copy and checked on that watch's cadence (`#ownerAway`, `#checkOwner`), and a cloud
-Thread's machine counts as back once it answers or the account says it's awake. Another device's
-events say nothing of it: before, every followed Thread's event sent every held answer again, one gateway call each
-while their owner slept. A repeat joins the first run while the owner keeps it (`CarriedOperations`, ten minutes
+direct route to it opening or closing, the account saying it woke (`device-quiet` with no `since`), its own events
+arriving, or a check of it answering, and a cloud Thread's machine once it answers. Nothing on the watcher polls for an
+owner that's back. A device whose link blips for less than the account's quiet threshold is never said quiet, so never
+said awake, and one whose agent waits for this very answer sends no events, so the gateway covers that case: it keeps a
+call for a device whose link just dropped until its next link and sends it there, and carries an answer already on its
+way as the link dropped to the next link too, since the device settles a repeat by its key. So an answer meets an
+unknown outcome only once the device has been away past that threshold, and the account then says when it woke; a
+watcher without that gateway would wait here until something else said the owner was back. Another device's events
+say nothing of it: before, every followed Thread's event sent every held answer again, one gateway call each while
+their owner slept. A repeat joins the first run while the owner keeps it (`CarriedOperations`, ten minutes
 after it settles); the owner's own receipt answers one after that. Nothing is timed or capped beyond the repeats any
 id-settled call makes (`sendWithRepeats`). The owner's answer settles it: taken, or refused when the approval ended or
 was answered differently. An approval answered elsewhere or gone ends this way too, at the owner's next sign of being
