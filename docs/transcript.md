@@ -151,9 +151,18 @@ a key's folder is never kept this way (`ConversationMedia`,
 `scripts/test-gateway-confinement.ts`). A window's own claim that an answer
 embedded a file is still refused from another device.
 The owner holds only a long conversation's newest page in memory. An earlier
-page's answers are named as the owner serves that page to another desktop
-(`LiveHistoryReader.servedAnswers`, bounded like the tool images it remembers),
-so scrolling back is what makes them keepable, and nothing is read ahead of it.
+page's answers are named as the owner serves that page to another of the person's
+devices: a desktop, or a browser or phone signed in (`LiveHistoryReader.servedAnswers`,
+bounded like the tool images it remembers). Scrolling back is what makes them
+keepable, and nothing is read ahead of it. A tool's picture on a page is sent as a
+reference the device reads when it draws it, checked against the records and its
+bytes (`PeerArtifacts.lookup`). A browser or phone has no pairing, so that picture is
+all of a desktop's grant it gets. A shared page's viewer is whoever has the link, not
+the person (`personalDevice`): its pages carry pictures inline as before and name nothing.
+Its reads of a turn's kept copies are refused on the host too, not only at the gateway.
+An answer is kept by the answer as it landed. While its turn is held in memory, the same answer is also there
+as it streamed, with no time. That copy never takes the landed answer's place, or the copy would be made but
+not saved as the conversation's, and the device's read of it refused.
 The window asks about an answer's picture only once it is near the screen
 (`useVisible`), so a loaded page that is scrolled past asks for no thumbnails
 (`scripts/test-desktop-peer-reading.ts`).

@@ -99,27 +99,28 @@ const MARKER = /\bmk([a-z]+)(\d+)w(\d+)\b/g
 
 /** The item kinds a round produces, in order, each in one turn of the owner's Thread. */
 const KINDS = ["text", "thinking", "command", "large-output", "edit", "plan", "image", "question", "approval", "watcher-send"] as const
+type Kind = (typeof KINDS)[number]
 
-/** What the devices' commands take and answer, read where each arrives; made once here. */
+// Each schema is made once here: one made in a function is made and compiled again on every call.
 const TextSchema = z.string()
-const NumberSchema = z.number()
-const MaybeNumberSchema = z.number().optional()
+const CountSchema = z.number()
+const MaybeCountSchema = z.number().optional()
 const FlagSchema = z.boolean()
 const JsonSchema = z.json()
-const JsonArgsSchema = z.array(z.json())
+const JsonListSchema = z.array(z.json())
 const KindSchema = z.enum(KINDS)
 const KindsSchema = z.array(KindSchema)
 const WhySchema = z.object({ why: z.string().optional() }).loose()
-const PortSchema = z.object({ port: z.number() })
+const AddressSchema = z.object({ port: z.number() })
 const StartedSchema = z.object({ api: z.string(), signIn: z.string().optional(), status: z.string() }).loose()
-const HeldStatusSchema = z.object({ status: z.string() }).loose().nullable()
-/** An attachment the desk draws, by its name: inline bytes, or a file it reads. */
-const SourceSchema = z.object({ name: z.string(), source: z.union([z.object({ kind: z.literal("inline"), data: z.string() }).loose(), z.object({ kind: z.literal("file"), path: z.string() }).loose()]) }).loose()
+const StatusSchema = z.object({ status: z.string() }).loose().nullable()
+/** An attachment the desk draws, carried inline or as a file. */
+const AttachmentSchema = z.object({ name: z.string(), source: z.union([z.object({ kind: z.literal("inline"), data: z.string() }).loose(), z.object({ kind: z.literal("file"), path: z.string() }).loose()]) }).loose()
 const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().optional(), name: z.string().optional(), tools: z.array(z.object({ name: z.string().optional() }).loose()).optional(), parameters: z.object({ properties: z.record(z.string(), z.unknown()).optional() }).loose().optional() }).loose()) }).loose()
 const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
+const MaybePermissionSchema = PermissionSchema.nullable()
 const ItemsSchema = z.record(z.string(), z.string())
 const MediaSchema = z.object({ kind: z.string().optional(), sha256: z.string().optional(), size: z.number().optional(), error: z.string().optional() })
-type Kind = (typeof KINDS)[number]
 /** Each kind's marker family: what the owner's desk and the watcher's both draw of it. */
 const FAMILY = {
   text: "text", thinking: "thk", command: "out", "large-output": "big", edit: "edit", plan: "plan", image: "img", question: "quest", approval: "ask", "watcher-send": "sent",
@@ -262,7 +263,7 @@ async function device(): Promise<void> {
       const name = TextSchema.parse(args.name)
       const cloud = TextSchema.parse(args.cloud)
       const owner = args.owner === true
-      count = MaybeNumberSchema.parse(args.words) ?? count
+      count = MaybeCountSchema.parse(args.words) ?? count
       const home = join(root, name)
       const dataRoot = join(home, "data")
       mkdirSync(join(home, ".mako"), { recursive: true })
@@ -270,8 +271,8 @@ async function device(): Promise<void> {
       mkdirSync(join(dataRoot, "cloud"), { recursive: true, mode: 0o700 })
       writeFileSync(join(dataRoot, "cloud", "sign-ins.json"), JSON.stringify({ version: 2, sharing: false, accessOnly: true, inStep: {} }), { mode: 0o600 })
       // A direct listener takes the port it kept last, so the driver knows it before the host starts and can carry it.
-      const directPort = MaybeNumberSchema.parse(args.directPort)
-      const saidPort = MaybeNumberSchema.parse(args.saidPort)
+      const directPort = MaybeCountSchema.parse(args.directPort)
+      const saidPort = MaybeCountSchema.parse(args.saidPort)
       if (directPort !== undefined) {
         mkdirSync(join(dataRoot, "direct"), { recursive: true, mode: 0o700 })
         writeFileSync(join(dataRoot, "direct", "ports.json"), JSON.stringify({ lan: directPort }))
@@ -335,7 +336,7 @@ async function device(): Promise<void> {
         if (Date.now() > deadline) throw new Error(`not signed in: ${account.state.status}`)
       }
     },
-    call: async (args) => call(TextSchema.parse(args.channel), JsonArgsSchema.parse(args.args)),
+    call: async (args) => call(TextSchema.parse(args.channel), JsonListSchema.parse(args.args)),
     /** Starts a desk's state on this host, following its events as a window does. */
     desk: async () => {
       if (state) return true
@@ -436,11 +437,11 @@ async function device(): Promise<void> {
       const name = TextSchema.parse(args.name)
       const held = acp?.acpStore.get().conversations[conversation]
       if (!held || held.kind !== "live" || !projection) return { error: "not held" }
-      let found: z.infer<typeof SourceSchema> | undefined
+      let found: z.infer<typeof AttachmentSchema> | undefined
       // Each value of what the desk draws, read back as JSON, the first that is this attachment kept.
       JSON.parse(JSON.stringify(projection.projectAcp(held).messages), (_key: string, value: JsonValue) => {
-        const source = SourceSchema.safeParse(value).data
-        if (source?.name === name) found ??= source
+        const read = found ? undefined : AttachmentSchema.safeParse(value).data
+        if (read?.name === name) found = read
         return value
       })
       if (!found) return { error: "no such image drawn" }
@@ -565,7 +566,7 @@ function link(name: string, upstreamPort: number, delayMs = 0) {
     bytes,
     listen: (port = 0) => new Promise<number>((resolve, reject) => {
       server.once("error", reject)
-      server.listen(port, "127.0.0.1", () => resolve(PortSchema.parse(server.address()).port))
+      server.listen(port, "127.0.0.1", () => resolve(AddressSchema.parse(server.address()).port))
     }),
     freeze() {
       frozen = true
@@ -673,6 +674,14 @@ function peer(name: string, channel: Channel): Promise<Peer> {
   })
 }
 
+/** The fields that say how an item is kept, not what a desk draws of it: a record's entry and the live item differ in them. */
+const KEPT_AS = new Set(["id", "anchor", "origin", "timestamp", "requestId"])
+
+/** What a family's items show, as `items` wrote them, one JSON line each, with how each is kept left out. */
+function shownWords(text: string): string {
+  return text.split("\n").map((line) => JSON.stringify(JSON.parse(line, (key: string, value: JsonValue) => (KEPT_AS.has(key) ? undefined : value)))).join("\n")
+}
+
 /** Where two desks' drawings of an item part: the first character they differ at, and a little of each from there. */
 function difference(key: string, mine: string | undefined, theirs: string | undefined): string {
   if (mine === undefined || theirs === undefined) return `${key}: ${mine === undefined ? "the owner" : "the watcher"} drew none of it`
@@ -687,7 +696,7 @@ async function align(it: Peer): Promise<void> {
   let best = { rtt: Infinity, offset: 0 }
   for (let index = 0; index < 30; index++) {
     const sent = now()
-    const there = NumberSchema.parse(await it.ask("clock"))
+    const there = CountSchema.parse(await it.ask("clock"))
     const back = now()
     if (back - sent < best.rtt) best = { rtt: back - sent, offset: there - (sent + back) / 2 }
   }
@@ -724,6 +733,7 @@ async function driver(): Promise<void> {
    * screen) and is reached on a loopback port through a tunnel that also carries its link back here.
    */
   const start = async (name: string, remote: boolean, port: number) => {
+    // A device here keeps its data where the driver's is asked to be, and past the run with `--keep`, as one over SSH does.
     if (!remote) return peer(name, spawned(tsx, [...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : [])]))
     const dir = TextSchema.parse(values["remote-dir"])
     const devicePort = 47_000 + Math.floor(Math.random() * 900)
@@ -789,7 +799,7 @@ async function driver(): Promise<void> {
 
   const idle = async (it: Peer, id: string, ms = 120_000) => {
     for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(100)) {
-      const held = HeldStatusSchema.parse(await it.ask("status", { conversation: id }))
+      const held = StatusSchema.parse(await it.ask("status", { conversation: id }))
       if (held?.status === "ready" || held?.status === "failed") return held.status
     }
     throw new Error(`${it.name}: ${id} never settled`)
@@ -825,7 +835,7 @@ async function driver(): Promise<void> {
   await sleep(2_000)
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -882,7 +892,7 @@ async function driver(): Promise<void> {
           if (Date.now() > deadline) throw new Error(`the watcher never drew the approval; the owner ${owner.seen.has(`mkask${n}w1`) ? "drew" : "never drew"} it, asking ${JSON.stringify(await owner.ask("approval", { conversation: id }))}, status ${JSON.stringify(await owner.ask("status", { conversation: id }))}`)
         // The command shows in its call as its approval is asked: what's answered is the approval the watcher holds.
         let permission: z.infer<typeof PermissionSchema> | undefined
-        for (const deadline = Date.now() + 30_000; !(permission = PermissionSchema.nullable().parse(await watcher.ask("approval", { conversation: id })) ?? undefined); await sleep(50))
+        for (const deadline = Date.now() + 30_000; !(permission = MaybePermissionSchema.parse(await watcher.ask("approval", { conversation: id })) ?? undefined); await sleep(50))
           if (Date.now() > deadline) throw new Error("the watcher drew the command but never its approval")
         const allow = permission.options.find((option) => option.kind === "allow_once") ?? permission.options[0]!
         answeredAt = now()
@@ -913,6 +923,8 @@ async function driver(): Promise<void> {
       const differs = families.filter((key) => mine?.[key] !== theirs?.[key])
       sample.complete = families.every((key) => mine?.[key] !== undefined) ? differs.length === 0 : null
       if (differs.length) sample.diff = differs.map((key) => difference(key, mine?.[key], theirs?.[key])).join("\n")
+      // Whether what differs is only how the items are kept: the same words shown, under other ids on one of the two desks.
+      if (differs.length) sample.sameWords = differs.every((key) => mine?.[key] !== undefined && theirs?.[key] !== undefined && shownWords(mine[key]) === shownWords(theirs[key]))
       if (kind === "image") {
         // An image is complete where the watcher's desk loads the same bytes the owner's does, however it's carried.
         const [ownerImage, watcherImage] = await Promise.all([owner.ask("media", { conversation: id, name: `mkimg${n}w1.png` }), watcher.ask("media", { conversation: id, name: `mkimg${n}w1.png` })]).then((both) => both.map((each) => MediaSchema.parse(each)))
