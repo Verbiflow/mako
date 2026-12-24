@@ -23,7 +23,7 @@ import type { TreeEvidence, TreeEvidenceAsk, TreeEdgeAnswer, TreeEdgeAsk, TreeNo
 import type { ApiRunBoundAnswer, ApiRunBoundAsk, ApiRunHanded, ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import type { ApexMailAnswer } from "@mako/protocol/apex-mail"
 import type { JsonValue } from "../contracts/json.js"
-import type { Advertisement, Payload, RuntimeMediaHandler } from "@mako/protocol"
+import type { Advertisement, LiveForm, Payload, RuntimeMediaHandler } from "@mako/protocol"
 import { declareScreenViewMethods } from "./device-screens.js"
 import type { ScreenInputEvent } from "../contracts/screen-view.js"
 import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
@@ -761,6 +761,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:cloud-account", () => cloud.ready())
   // Another device asks, through the gateway, how else this one is reached (`@mako/protocol/direct-routes`).
   methods.handle("mako:direct-routes", () => direct?.routes() ?? { runtimeId: "", routes: [] })
+  // A follower that left this device's direct route for the gateway asks what it missed there (`askDirectTail`); null
+  // where nothing kept reaches back so far, and it reads the conversation again.
+  methods.handle("mako:direct-tail", (conversation: string, after: number, reads: LiveForm) => direct?.tail(conversation, after, reads) ?? null)
   methods.handle("mako:direct-routes-reading", () => direct?.reading() ?? { on: false, lan: [], tailnet: undefined })
   methods.handle("mako:cloud-sign-in", () => cloud.signIn())
   methods.handle("mako:cloud-sign-in-cancel", () => cloud.cancelSignIn())

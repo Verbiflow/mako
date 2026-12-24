@@ -252,6 +252,15 @@ export class StreamCursor {
     return { ...this.#places }
   }
 
+  /**
+   * What another route sent was had through this one, up to `seq` there (a device's direct tail, asked for through the
+   * gateway): its place on that route, to resume from when it goes back. The route it's on keeps its own.
+   */
+  caughtUp(seq: number): void {
+    const route = routeOf(seq)
+    if (this.#last !== undefined && route !== routeOf(this.#last)) this.#places[route] = Math.max(seq, this.#places[route] ?? 0)
+  }
+
   heard(frame: Pick<EventFrame, "seq" | "ephemeral"> & { text: string }): CursorVerdict {
     if (frame.ephemeral) return { kind: "ephemeral" }
     const notice = readStreamNotice(frame.text)

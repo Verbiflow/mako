@@ -34,7 +34,7 @@ import {
 } from "@mako/protocol"
 import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } from "@mako/protocol/connection-token"
 import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
-import { StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
+import { LINGER_MS, StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { DirectWatchers } from "@mako/host/transport/direct-server"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
@@ -385,6 +385,27 @@ test("a watcher back after its link dropped picks up the compact updates it miss
   const back = watchers.watch("c", "mac", seen).flatMap((frame) => frame.type === "event" ? [frame.event.event.text] : [])
   assert.deepEqual(back.slice(1), ["compact 1", "rostered 2"], "the updates it missed, in the forms they went in")
   assert.ok(!back[0]?.includes("reread"), "after the head notice, not the notice to read again")
+  watchers.close()
+})
+
+test("a watcher that left for the gateway is told what the direct route sent after its place there, while the route keeps it", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const [head] = watchers.watch("c", "mac", 0)
+  assert.ok(head?.type === "event")
+  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
+  const place = head.event.seq + 1
+  // Its link dropped: it went on through the gateway, and the conversation went on here, kept for its linger.
+  watchers.unwatch("c", "mac")
+  watchers.live("c", "whole 2", { n: 2, compact: "compact 2", rostered: "rostered 2" })
+  watchers.live("c", "whole 3", { n: 3, compact: "compact 3" })
+  assert.deepEqual(watchers.tail("c", place, DIRECT_LIVE_FORM), { head: place + 2, lines: ["rostered 2", "compact 3"] }, "what it missed, in the forms they went in")
+  assert.deepEqual(watchers.tail("c", place + 2, DIRECT_LIVE_FORM), { head: place + 2, lines: [] }, "nothing, where it heard the last")
+  assert.equal(watchers.tail("c", place, WHOLE_LIVE_FORM), undefined, "nothing for a reader of a form they're not in")
+  assert.equal(watchers.tail("c", Date.now(), DIRECT_LIVE_FORM), undefined, "nothing for a number of the gateway's")
+  assert.equal(watchers.tail("other", place, DIRECT_LIVE_FORM), undefined, "nothing for a conversation not watched here")
+  t.mock.timers.tick(LINGER_MS)
+  assert.equal(watchers.tail("c", place, DIRECT_LIVE_FORM), undefined, "nothing once its linger ran out")
   watchers.close()
 })
 

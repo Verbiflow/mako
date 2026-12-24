@@ -586,6 +586,23 @@ describe("a runtime served through serveRuntime", () => {
     assert.equal(resumeOn(0, "direct", cursor.places()), 0, "a new watcher starts at the head on either")
   })
 
+  test("a follower that had what a route sent through the other one resumes that route from there", () => {
+    const direct = DIRECT_SEQ_BASE + 5_000
+    const cursor = new StreamCursor("live")
+    cursor.heard({ seq: direct, text: streamNoticeText({ streamNotice: "head", head: direct }) })
+    cursor.heard({ seq: direct + 1, text: "u1" })
+    cursor.heard({ seq: 2_000, text: streamNoticeText({ streamNotice: "reread", head: 2_000 }) })
+    // On the gateway, it had what the direct route sent through u3 by asking the device for it.
+    cursor.caughtUp(direct + 3)
+    assert.deepEqual(cursor.places(), { direct: direct + 3, gateway: 2_000 })
+    assert.equal(cursor.last, 2_000, "its place on the route it's on is its own")
+    cursor.caughtUp(direct + 2)
+    assert.equal(cursor.places().direct, direct + 3, "never back")
+    cursor.caughtUp(2_500)
+    assert.deepEqual(cursor.places(), { direct: direct + 3, gateway: 2_000 }, "nor on the route it's on")
+    assert.equal(resumeOn(cursor.resumeAfter(), "direct", cursor.places()), direct + 3)
+  })
+
   test("a live update goes with its runtime's number and trace, and a report with when it went, only on a link that knows them; older links get them without", async () => {
     const gateway = createFakeGateway()
     const sent = []

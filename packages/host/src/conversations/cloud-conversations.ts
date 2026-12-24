@@ -2,6 +2,7 @@ import { absolutePath, insideOf } from "../base/path-style.js"
 import { pathInside, plainPath } from "../contracts/worktree-paths.js"
 import { LINKED_EVIDENCE, NO_TRANSCRIPT_COPY, OFFLINE_FILE, withheldFile } from "../contracts/git-workspace-search.js"
 import { assetDigest, PEER_IMAGE } from "../contracts/retained-image.js"
+import { askDirectTail } from "../contracts/direct-routes.js"
 import { placedView, journalId, VIEW_PREFIX } from "../contracts/placed-view.js"
 import { PlacedViews, viewAddress } from "./placed-views.js"
 import { peerGrant, type PeerHistoryAccess } from "./peer-history-access.js"
@@ -22,8 +23,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, sessionStream, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
-import { DIRECT_SEQ_BASE, type DirectRouteState } from "@mako/protocol/direct-routes"
+import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, sessionStream, streamConversation, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
+import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, routeOf, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { MACHINE_NOTICE_PREFIX, ThreadMachineNoticeSchema } from "@mako/protocol/saves"
 import { cloudStartRefusal, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
 import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
@@ -3658,7 +3659,8 @@ export class CloudConversations {
       // An archived Thread takes nothing and says nothing: it isn't followed.
       while (!this.#closed && current() && !this.#list.archived().has(entry.threadId)) {
         try {
-          const { session } = await this.#connected()
+          const connection = await this.#connected()
+          const { session } = connection
           if (!current()) return
           const stream = entry.runtime ? entry.threadId : threadStream(entry.threadId)
           const after = entry.runtime ? cursor.resumeAfter() : (cursor.last ?? (this.#fromHead.has(entry.threadId) ? Number.MAX_SAFE_INTEGER : entry.seq))
@@ -3688,6 +3690,8 @@ export class CloudConversations {
             if (verdict.kind === "notice" || verdict.kind === "reread") follow.ready = true
             if (verdict.kind === "notice" || verdict.kind === "duplicate") continue
             if (verdict.kind === "reread") {
+              // Its frames after this wait in the subscription: what the device's direct route sent goes to the windows first.
+              if (await this.#caughtUpFromDirect(entry, cursor, frame.seq, connection)) continue
               readings?.reread()
               this.#reread(entry)
               continue
@@ -3743,6 +3747,31 @@ export class CloudConversations {
   /** Whether a followed conversation is at work, so silence on its stream may be a stalled link. */
   #working(entry: Entry): boolean {
     return entry.summary?.session.status === "running"
+  }
+
+  /**
+   * A runtime's stream opened on the gateway from a place on the device's direct route, which the gateway can't resume
+   * from, as it numbers the stream its own way: what the device's direct watchers were sent since, asked of it through
+   * the gateway (`askDirectTail`), goes to the windows rather than a whole read. The gateway watched the conversation
+   * before it said so, and the ask follows on its link to the device, so the two together miss nothing; a batch both
+   * carry goes once (`#relay`). False when there's nothing to ask from, or the device has no tail that reaches so far
+   * back (its linger ran out) or is a build from before the call: the caller reads it again. One numbering across
+   * routes would leave the gateway nothing it can't resume, and this nothing to do.
+   */
+  async #caughtUpFromDirect(entry: Entry, cursor: StreamCursor, head: number, connection: Connection): Promise<boolean> {
+    const place = cursor.places().direct
+    const owned = streamConversation(entry.threadId)
+    if (!entry.runtime || place === undefined || routeOf(head) !== "gateway" || owned?.runtimeId !== entry.runtime) return false
+    const actor: Actor = { kind: "client", client: "desktop", deviceId: connection.deviceId }
+    const tail = await askDirectTail(connection.session, entry.runtime, actor, owned.conversation, place, DIRECT_LIVE_FORM).catch((error: unknown) => {
+      hostLog("cloud-conversations", "a device didn't say what its direct route sent", { stage: "follow", outcome: "refused", error: errorMessage({ error }) })
+      return undefined
+    })
+    if (!tail || this.#entries.get(entry.conversationId) !== entry) return false
+    for (const line of tail.lines) this.#relay(entry, line)
+    cursor.caughtUp(tail.head)
+    hostLog("cloud-conversations", "a watched conversation's stream was picked up on the gateway where the direct route left it", { stage: "follow", outcome: "resumed", updates: tail.lines.length })
+    return true
   }
 
   /** The relay's summary may trail the window or already be current. Neither tells us the next owner revision. */

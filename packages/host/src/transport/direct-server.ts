@@ -10,6 +10,7 @@ import {
   PROTOCOL_VERSION,
   Payload,
   SUBPROTOCOL,
+  WHOLE_LIVE_FORM,
   WireError,
   answerUnreadable,
   declaredEphemeral,
@@ -24,6 +25,7 @@ import {
   frameFor,
   portTunnelPath,
   readersForm,
+  readsLiveForm,
   saidLiveForm,
   type GatewayClientFrame,
   type MediaStreamId,
@@ -36,6 +38,7 @@ import {
 import { ConnectionTokenError, type ConnectionPrincipal } from "@mako/protocol/connection-token"
 import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
 import { LINGER_MS } from "@mako/protocol/live-tail"
+import type { DirectTail } from "../contracts/direct-routes.js"
 import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
 import { OperationLog } from "./operation-log.js"
 import { writtenFor, type LiveLines } from "./gateway.js"
@@ -472,7 +475,12 @@ export interface DirectSink {
   ephemeral(conversation: string, text: string): void
 }
 
-type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof setTimeout> | undefined }
+/**
+ * `left`: the form the last watcher to leave read. While none watches, updates are kept in it: only a watcher coming back
+ * from its place reads them (one new to the stream starts at its head), and one that can't is told to read again
+ * (`LiveTail.opening`), so whole lines would only weigh more, and read a history page again where a patch would do.
+ */
+type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof setTimeout> | undefined; left?: LiveForm }
 
 /** An update's number on its runtime, its trace, and the forms it has besides whole. */
 type LiveForms = LiveLines & { n: number; correlationId?: string }
@@ -527,9 +535,23 @@ export class DirectWatchers<W> implements DirectSink {
     })
   }
 
+  /**
+   * A watcher that left the direct route for the gateway asks, through the gateway, what it missed here after `after`
+   * (`mako:direct-tail`): the lines a reader of `reads` is sent, and the number of the last; undefined when no tail is
+   * kept (its linger ran out), the tail no longer reaches back to `after`, or one of them is in a form it doesn't read.
+   */
+  tail(conversation: string, after: number, reads: LiveForm): DirectTail | undefined {
+    const frames = this.#watched.get(conversation)?.tail.since(after)
+    if (!frames?.every((frame) => readsLiveForm(reads, frame.form))) return undefined
+    return { head: frames.at(-1)?.seq ?? after, lines: frames.map((frame) => frame.text) }
+  }
+
   unwatch(conversation: string, watcher: W): void {
     const watched = this.#watched.get(conversation)
-    if (!watched?.watchers.delete(watcher) || watched.watchers.size) return
+    if (!watched?.watchers.has(watcher)) return
+    if (watched.watchers.size === 1) watched.left = this.#formOf(watcher)
+    watched.watchers.delete(watcher)
+    if (watched.watchers.size) return
     watched.linger = setTimeout(() => {
       if (this.#watched.get(conversation) === watched && !watched.watchers.size) this.#watched.delete(conversation)
     }, LINGER_MS)
@@ -540,7 +562,8 @@ export class DirectWatchers<W> implements DirectSink {
     const watched = this.#watched.get(conversation)
     if (!watched) return
     // In the newest form every watcher reads, as the gateway asks its runtime; one that comes reading an older one rereads.
-    const { line, form } = writtenFor(text, options, readersForm([...watched.watchers].map(this.#formOf)).form)
+    const reads = watched.watchers.size ? readersForm([...watched.watchers].map(this.#formOf)).form : watched.left ?? WHOLE_LIVE_FORM
+    const { line, form } = writtenFor(text, options, reads)
     const kept = watched.tail.take(line, new Date(this.#now()), { n: options.n, ...(options.correlationId && { correlationId: options.correlationId }), ...(form !== undefined && { form }) })
     if (!kept) return
     this.#updates += 1

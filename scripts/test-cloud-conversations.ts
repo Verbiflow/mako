@@ -12,21 +12,25 @@ import { WebSocketServer } from "ws"
 import {
   PING,
   PONG,
+  LinkClosedError,
   PROTOCOL_VERSION,
   Payload,
   RuntimeThreads,
   problem,
+  sessionStream,
+  streamNoticeText,
   clientSessionOverSockets,
   decodeClientFrame,
   encodeGatewayClientFrame,
   type ClientSession,
+  type EventFrame,
   type Operation,
   type Reply,
   type SshClient,
   type ClientSessionOverSockets,
   type Subscription,
 } from "@mako/protocol"
-import { directRoutedSession, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
 import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-gateway"
 import { Git } from "@mako/git"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
@@ -1096,6 +1100,76 @@ test("a batch a route sends again, as a follower resumed on the other route hear
   assert.deepEqual(revisions(), [2, 3, 4], "each once: its windows hold them already")
   assert.equal(ended.length, 1, "and its turn's end is said once")
   assert.equal(router.summaries().find((summary) => summary.session.id === conversation)?.session.status, "running", "where it stands is the newest batch's")
+})
+
+for (const [said, answer] of [
+  ["resumes from what the device's direct route sent since, read again by no window", "tail"],
+  ["reads it again once where the device's direct route kept nothing so far back", "gone"],
+  ["reads it again once where the device is a build from before the call", "older"],
+] as const) test(`a follower that drops from a device's direct route to the gateway, which numbers the stream its own way, ${said}`, async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "3b7e1d9a-6c2f-4a8e-9d1b-5f0e4c3a2b18"
+  const conversation = randomUUID()
+  const stream = sessionStream(`d-${studio}`, conversation)
+  // SAFETY: a batch as the Studio's live driver sends it, filled only as far as the router and summary read it.
+  const line = (revision: number) => runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, epoch: "e-1", updates: [], sessionChanges: { status: "running" } } } as never)).slice(0, -1)
+  // The Studio's direct route numbers the stream from its own base: a follower that heard up to `place` there.
+  const opened = DIRECT_SEQ_BASE + 1_000
+  const place = opened + 1
+  const asked: unknown[][] = []
+  const watched: string[][] = []
+  const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${studio}`, build: "test", watch: (conversations) => watched.push([...conversations]),
+    invoke: async (channel, args) => {
+      if (channel !== "mako:direct-tail") return JSON.stringify({ channel })
+      asked.push(args)
+      if (answer === "older") throw new Error("Unknown Mako host method")
+      return JSON.stringify(answer === "gone" ? null : { head: place + 2, lines: [line(3), line(4)] })
+    },
+  })
+  after(() => studioRuntime.close())
+  const row: ListedSession = { session: randomUUIDFor(conversation), thread: "2c8f4e1a-9b3d-4f7e-a6c5-8d1e0b2f3a49", conversation, harness: "claude", title: "Tidy the routes", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  machine.account.onThreadListings = () => () => {}
+  // Its first subscription is the Studio's direct route: opened at its head, one batch, and then the route's lost.
+  const gatewaySession = machine.account.session
+  let direct = true
+  machine.account.session = (...args) => {
+    const inner = gatewaySession(...args)
+    const subscribe = (request: Parameters<ClientSession["subscribe"]>[0], places?: Parameters<ClientSession["subscribe"]>[1]): Subscription => {
+      if (!direct || request.stream !== stream) return inner.subscribe(request, places)
+      direct = false
+      const frames = [{ seq: opened, text: streamNoticeText({ streamNotice: "head", head: opened }) }, { seq: place, text: line(2) }]
+        .map(({ seq, text }): EventFrame => ({ v: PROTOCOL_VERSION, stream, seq, at: new Date().toISOString(), event: Payload.encoded(text) }))
+      return { next: async () => frames.shift() ?? Promise.reject(new LinkClosedError()), close: () => {} }
+    }
+    return new Proxy(inner, { get: (target, key) => {
+      if (key === "subscribe") return subscribe
+      const value: unknown = Reflect.get(target, key)
+      return typeof value === "function" ? value.bind(target) : value
+    } })
+  }
+  const { router, events } = conversations(machine.account, join(scratch, `direct-tail-${answer}`, "conversations.json"))
+  await router.start()
+  await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  const revisions = () => events.filter((event) => event.conversation === conversation)
+    .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "live-batch" }>>(event.payload).batch.revision)
+  const rereads = () => events.filter((event) => event.type === "live-stream-gap" &&
+    decodeRuntimeEvent<Extract<HostEvent, { type: "live-stream-gap" }>>(event.payload).id === conversation).length
+  // On the gateway now, which watches the conversation before it says it can't resume from a number of the direct route.
+  await until("the Studio told it's watched through the gateway", () => watched.at(-1)?.includes(conversation) === true)
+  studioRuntime.live(conversation, Payload.encoded(line(5)), { n: 1 })
+  await until("the gateway's next batch relayed", () => revisions().includes(5))
+  if (answer === "tail") {
+    assert.deepEqual(revisions(), [2, 3, 4, 5], "what went by while it moved, then the gateway's, each once and in order")
+    assert.equal(rereads(), 0, "no window reads it again")
+  } else {
+    assert.deepEqual(revisions(), [2, 5], "nothing invented in between")
+    assert.equal(rereads(), 1, "its windows read it again, once")
+  }
+  assert.deepEqual(asked, [[conversation, place, DIRECT_LIVE_FORM]], "the Studio asked once, after the last heard there, in the form a host reads")
 })
 
 test("a followed conversation whose stream lost what it can't replay takes where it stands from the account's row until its next batch", async () => {
