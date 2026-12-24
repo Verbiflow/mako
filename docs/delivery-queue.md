@@ -250,11 +250,17 @@ back, which the gateway and the owner answer as they answered the first (`Carrie
 A held message shows in its outbox row as on its way once the link to its device is back, in place of "Mako won't
 send this again", and the host's word on how it ended reaches every window (`held-writes`): taken, or still unknown,
 the row reads its receipt at once; refused before it was taken, the row says it wasn't sent and Send now sends it
-again. Dismissing the row stops the host sending it again; its first try may still have reached the owner. One held
-for a Thread the account no longer lists here, one that moved, and every one when this Mac signs in to another account
-is let go; since its first try may have reached its owner, the row then reads its receipt as for one still unknown.
-While it waits, its device is watched as for a held answer. Before, the row said "won't send this again" while the host
-did send it, and a refusal after the window stopped waiting left the row checking for a receipt that never came
+again. Its row offers Remove only while the host waits for its device with no try on its way (`waiting`), and removing
+it then stops the host sending it again; its first try may still have reached the owner. While a try is on its way it
+may still land, so the row offers nothing until that try is answered or lost. The window that sent it may still wait
+for its own call while the host holds it (45 s on a desktop, 5 minutes on the web): removing it there goes through the
+host all the same, and the row reads Sending… until the host says how it ended, then reads its receipt, since the
+first try may have landed. One held for a Thread the account no longer lists here, one that moved, and every one when
+this Mac signs in to another account is let go; since its first try may have reached its owner, the row then reads its
+receipt as for one still unknown. While it waits, its device is watched as for a held answer. Before, the row said
+"won't send this again" while the host did send it, a refusal after the window stopped waiting left the row checking
+for a receipt that never came, Remove did nothing in the window still waiting for its call, and it showed while a
+resend was on its way, which could land after the row was gone
 (`test:cloud-conversations`, `scripts/test-durable-outbox.ts`).
 
 Direct messages and answers to a Fin also have request IDs. If the reply is lost, the Fin may have moved
