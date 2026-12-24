@@ -559,6 +559,34 @@ test("a dial isn't timed at another connection's round trip that a wake restarte
   await givenUpAt(await near({ roundTrip: () => 50 }, false), 1_500 + DIAL_EXTRA_MS + 3 * 100, "the near 100 ms, longer than the outside 50 ms")
 })
 
+test("a connection that never opens ends with the quiet check though nothing else asks, and the next call dials afresh", async (t) => {
+  const tick = clock(t)
+  const sockets = [new Never(), new Socket()]
+  const opened = []
+  // The token's request took 100 ms: a dial is given 8.3 s with the quiet probe's slack, shorter than being quiet.
+  const session = clientSessionOverSockets(() => { const socket = sockets[opened.length]; opened.push(socket); return socket }, { heartbeatMs: 25_000, roundTrip: () => 100 })
+  const call = () => session.call({
+    v: PROTOCOL_VERSION, id: crypto.randomUUID(), op: "files.read", input: Payload.of({}),
+    target: { kind: "runtime", runtimeId: "device" }, actor: { kind: "client", client: "desktop", deviceId: "desktop" },
+    correlationId: crypto.randomUUID(), attempt: 1,
+  })
+  // An idle conversation's read: no follower probes it, and no wake comes.
+  const read = call()
+  await tick(0)
+  // Looked at every 5 s from its dial, with the quiet probe's 5 s slack.
+  const openingMs = 5_000 + DIAL_EXTRA_MS + 3 * 100
+  await tick(Math.floor(openingMs / 5_000) * 5_000)
+  assert.deepEqual(sockets[0].closes, [], "still within a dial's time")
+  await tick(5_000)
+  assert.deepEqual(sockets[0].closes, [4000], "ended at the first look past it")
+  const reply = await read
+  assert.equal(!reply.ok && reply.problem.type, "urn:mako:problem:unavailable", "the read is answered, not left waiting")
+  void call()
+  await tick(0)
+  assert.equal(opened.length, 2, "the next call dials afresh")
+  session.close()
+})
+
 test("a wake ends at once a connection not heard from in a heartbeat, opening or open", async (t) => {
   const tick = clock(t)
   const opening = new Never()

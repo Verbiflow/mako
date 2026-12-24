@@ -902,8 +902,9 @@ round trip, 4.5 s at 1.5 s and 9.0 s at 3 s. The round trip is the longest stand
 other connections to the same gateway show, unless a wake restarted one and its answer hasn't come, or it was measured
 two heartbeats ago; and on the desktop, what its request for the connection's token took, which reached the same cloud
 just before the dial, or what the account's links to it show. With nothing measured (the web client, whose token can
-come from elsewhere), it's 10 seconds each. Past that, it's dropped and its socket closed when a probe or a wake
-looks at it.
+come from elsewhere), it's 10 seconds each. Past that, it's dropped and its socket closed. It's looked at with each
+probe and wake, and with the quiet check every 5 seconds from its dial, so an idle conversation's reads don't wait on a
+socket that will never open.
 A frame counts only if it arrived after the probe began, even when the timestamps match. The idle heartbeat leaves
 an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
 probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.

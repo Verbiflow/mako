@@ -459,6 +459,14 @@ export function clientSessionOverSockets(
       renewal: undefined,
     }
     connections.set(key, connection)
+    // `silentMs` is the backstop; a connection quiet past a heartbeat is asked at once whether it's alive. Looked at from
+    // its dial: one still opening is asked whether it has taken longer than a dial can, though no follower or wake asks,
+    // so an idle conversation's reads don't wait on, and come back to, a socket whose upgrade never came.
+    if (quietMs !== undefined)
+      connection.quiet = setInterval(() => {
+        const opening = connection.answer?.opening() !== undefined
+        if (opening || (connection.answer && Date.now() - connection.heard > quietMs)) checkConnection(connection, quietProbeMs, shown)
+      }, quietCheckMs)
     const lost = () => {
       if (connections.get(key) !== connection) return
       connections.delete(key)
@@ -582,12 +590,6 @@ export function clientSessionOverSockets(
             if (connection.check || socket.readyState !== OPEN) return
             sendPing(socket)
           }, heartbeatMs)
-        // `silentMs` is the backstop; a connection quiet past a heartbeat is asked at once whether it's alive.
-        if (quietMs !== undefined)
-          connection.quiet = setInterval(() => {
-            if (Date.now() - connection.heard > quietMs && socket.readyState === OPEN)
-              checkConnection(connection, quietProbeMs, shown)
-          }, quietCheckMs)
       },
       () => lost()
     )
