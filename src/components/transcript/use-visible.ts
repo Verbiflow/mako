@@ -7,7 +7,7 @@ import { useEffect, useState } from "react"
  * from the moment it is there.
  */
 export function useVisible() {
-  const [element, ref] = useState<HTMLDivElement | null>(null)
+  const [element, ref] = useState<HTMLElement | null>(null)
   const [visible, setVisible] = useState(false)
   useEffect(() => {
     if (!element || visible) return

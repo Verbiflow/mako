@@ -96,7 +96,7 @@ export function openHistories({ arrival, threads, git, environment, shell, machi
   const conversationMedia = new ConversationMedia(turnMedia, async (conversation) => {
     const snapshot = await opened.live.historySnapshot(conversation)
     return snapshot ? { harness: snapshot.session.harness, entries: [...snapshot.base?.entries ?? [], ...snapshot.blocks] } : null
-  })
+  }, (conversation) => opened.history.servedAnswers(conversation))
   declareConversationMediaMethods(methods, conversationMedia)
   /** A Thread's newest conversation on this host, when it has one here. */
   const conversationOfThread = (thread: string): string | undefined => {
