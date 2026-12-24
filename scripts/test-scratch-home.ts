@@ -7,6 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { homedir, tmpdir, userInfo } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { createInterface } from "node:readline"
+import { pathToFileURL } from "node:url"
 import { PackagedApp } from "./lib/packaged-app.mjs"
 import { run as runHarness } from "./native-harnesses.ts"
 import { assertSealed, sandboxed, sealedHomeEnv } from "./harness-sandbox.ts"
@@ -172,7 +173,7 @@ try {
     const child = join(root, "child.ts")
     writeFileSync(child, [
       // Run as one process (Node with tsx's loader), so the signal reaches the run itself.
-      `import { scratchHostHome } from ${JSON.stringify(join(scripts, "scratch-harness-home.ts"))}`,
+      `import { scratchHostHome } from ${JSON.stringify(pathToFileURL(join(scripts, "scratch-harness-home.ts")).href)}`,
       `const [how, at] = process.argv.slice(2)`,
       `const { home } = scratchHostHome(at, { keep: how === "kill" })`,
       // Said once the pipe has it: a write to a pipe is asynchronous on macOS, and SIGKILL would drop it.

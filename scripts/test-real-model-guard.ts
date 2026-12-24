@@ -422,6 +422,17 @@ for (const file of ciFiles) {
     for (const part of line.split("&&")) hold(`${file}:${index + 1}`, part)
   })
 }
+// Code a script writes for Node to run imports a module by its URL: a bare path is a URL with scheme `c:` on Windows,
+// which Node's loader refuses, so the script fails there before it checks anything.
+const BARE_IMPORT = /(?:\bfrom\s+|\bimport\(\s*)\$\{JSON\.stringify\((?:path\.)?(?:join|resolve)\(/g
+const bareImportsIn = (text: string) => [...text.matchAll(BARE_IMPORT)].length
+// The samples are built in parts, so this file's own text holds none.
+const written = "${JSON.stringify("
+assert.equal(bareImportsIn(`\`import { x } from ${written}join(scripts, "x.mjs"))}\``), 1, "an import of a bare path in written code")
+assert.equal(bareImportsIn(`\`await import(${written}resolve(root, "x.mjs"))})\``), 1, "a dynamic import of one")
+assert.equal(bareImportsIn("`import { x } from ${JSON.stringify(pathToFileURL(join(scripts, \"x.mjs\")).href)}`"), 0, "an import of its URL")
+for (const [name, text] of texts) if (bareImportsIn(text)) faults.push(`scripts/${name}: code it writes imports a bare path, which Windows reads as a URL with scheme c:; import pathToFileURL(path).href`)
+
 assert.deepEqual(faults, [], `Reach a real model only through the chokepoints (scratch-harness-home.ts, lib/real-models.mjs, opencode-free-models.ts), and never beside other tests without ${IF_REAL_MODELS_FLAG}. Or name a script in this test's exemptions with why it sends nothing:\n${faults.join("\n")}`)
 
 // The guard itself, in a child: its refusal and skip exit the process.
@@ -431,7 +442,7 @@ const box = mkdtempSync(join(tmpdir(), "mako-real-model-guard-"))
 try {
   const probe = join(box, "probe.mjs")
   writeFileSync(probe, [
-    `import { requireRealModels } from ${JSON.stringify(join(scripts, "lib", "real-models.mjs"))}`,
+    `import { requireRealModels } from ${JSON.stringify(pathToFileURL(join(scripts, "lib", "real-models.mjs")).href)}`,
     `requireRealModels("the probe", "one prompt to a stand-in")`,
     `console.log("ran " + JSON.stringify(process.argv.slice(2)))`,
   ].join("\n"))
@@ -737,6 +748,8 @@ try {
     mkdirSync(dirname(child), { recursive: true })
     writeFileSync(child, "")
     assert.throws(() => execFileSync(process.execPath, ["--max-old-space-size=512", child], { ...options, stdio: "pipe" }), launchRefusal("cursor"), "the Cursor SDK's child")
+    // Node started by a shell on a harness's script: no shim sees it, and the guard Node loads holds it as it starts.
+    assert.throws(() => inShell(`"${process.execPath}" "${child}"`, options), launchRefusal("cursor"), "the Cursor SDK's child, started by a shell")
     execFileSync(process.execPath, [child], { ...options, env: { ...options.env, CURSOR_BACKEND_URL: local } })
   })
 } finally {

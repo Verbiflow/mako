@@ -38,7 +38,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import { imageFixture, pdfFixture } from "./provider-e2e-fixtures.mjs"
 import { benchFlows, historyProbe } from "./session-flows-bench.mjs"
@@ -142,7 +142,7 @@ async function main(app) {
   const { defaultCatalog, readableHarnesses, SAVED_HISTORY_READERS } = await load("packages/sessions/dist/index.js")
   const readers = [...SAVED_HISTORY_READERS]
   if (chosen.standIn) {
-    const { installStandIn } = await import(join(repo, "scripts/fixtures/stand-in-harness.mjs"))
+    const { installStandIn } = await import(pathToFileURL(join(repo, "scripts/fixtures/stand-in-harness.mjs")).href)
     const standIn = await installStandIn({ load, providerHost, context: harnessContext, store: join(root, "stand-in") })
     chosen.harnesses = [standIn.provider]
     readers.push(standIn.reader)
