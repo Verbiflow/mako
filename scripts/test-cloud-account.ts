@@ -62,6 +62,7 @@ import {
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { DIRECT_LIVE_FORM, DirectRoutesSchema } from "@mako/protocol/direct-routes"
 import { DirectWatchers, type DirectSink } from "@mako/host/transport/direct-server"
+import { unreservedNumbers } from "@mako/host/base/update-numbers"
 import { DIRECT_KEPT, KeptUpdates } from "@mako/host/transport/kept-updates"
 import { DirectTailSchema } from "@mako/host/contracts/direct-routes"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
@@ -2533,7 +2534,7 @@ test("a device answers what its direct route sent, through its registered call, 
   // The host's Session publisher, as far as the direct route sees it: where its watchers are, what it keeps of each
   // conversation for them, and what it still publishes.
   let watchers: DirectSink | undefined
-  const kept = new KeptUpdates({ base: 1_000, reserve: () => {} })
+  const kept = new KeptUpdates(unreservedNumbers(1_000))
   const published = new Set(["c"])
   const account = declareCloudAccountMethods(methods, {
     environment: { dataRoot: join(scratch, randomUUID()), version: "0.4.0", build: { makoCloud: cloud.url } },

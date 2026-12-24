@@ -1,7 +1,7 @@
 import { DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
 import { COMPACT_LIVE_FORM, type LiveForm, readsLiveForm } from "@mako/protocol/live-form"
 import { readEventLine, runtimeEventLine } from "../contracts/runtime-value.js"
-import type { NumberFloor } from "../base/update-numbers.js"
+import { NUMBERS_RESERVED, type NumberFloor } from "../base/update-numbers.js"
 import { historyChangedNotice } from "./gateway.js"
 
 /**
@@ -38,9 +38,6 @@ export type { NumberFloor }
 
 /** How much is kept: of how many conversations a numbering is held, and their kept updates and bytes. */
 export type KeptReadings = { conversations: number; updates: number; bytes: number }
-
-/** How many numbers each reservation covers: one write to disk for each this many updates the host numbers. */
-export const NUMBERS_RESERVED = 1 << 20
 
 /** What a kept update counts against a bound's bytes: each line it keeps. */
 export function keptBytes(update: KeptUpdate): number {
@@ -98,14 +95,14 @@ export class KeptUpdates {
   readonly #floor: NumberFloor
   /** The highest number given to any conversation's update, or a numbering began after. */
   #top: number
-  /** Numbers below this may be given: kept on disk before any is. */
+  /** Numbers below this may be given, as it's kept on disk; at and past it, each number given tries to keep more. */
   #reserved: number
   readonly #numbered = new Map<string, Numbered>()
 
   constructor(floor: NumberFloor) {
     this.#floor = floor
     this.#top = Math.max(1, Math.floor(floor.base))
-    this.#reserved = this.#top
+    this.#reserved = floor.reserved
   }
 
   /** The number of `conversation`'s last update here; one above any it was given before, while nobody watches it. */
@@ -256,8 +253,10 @@ export class KeptUpdates {
   /** `n` is given: reserved on disk first, where it's past what was. */
   #given(n: number): number {
     if (n >= this.#reserved) {
-      this.#reserved = n + NUMBERS_RESERVED
-      this.#floor.reserve(this.#reserved)
+      // Past what's on disk only once it's kept there: where it can't be, the next number tries again
+      // (`numberFloor`).
+      const upTo = n + NUMBERS_RESERVED
+      if (this.#floor.reserve(upTo)) this.#reserved = upTo
     }
     this.#top = Math.max(this.#top, n)
     return n

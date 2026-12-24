@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import { Agent as HttpsAgent } from "node:https"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { after, beforeEach, test } from "node:test"
 import WebSocket from "ws"
 import {
@@ -50,7 +50,7 @@ import { CarriedOperations } from "@mako/host/transport/gateway"
 import { RouteCounts } from "@mako/host/transport/route-counts"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
 import { encodeRuntimeEvent, readEventLine, runtimeEventLine } from "@mako/host/contracts/runtime-value"
-import { numberFloor } from "@mako/host/base/update-numbers"
+import { NUMBERS_RESERVED, numberFloor, unreservedNumbers } from "@mako/host/base/update-numbers"
 
 /*
  * Direct routes, end to end in one process: a device's listener (`DirectRoutesHost`) on loopback with its own
@@ -109,7 +109,7 @@ const handler = async (operation: Operation): Promise<Reply> => {
 let sink: Parameters<NonNullable<ConstructorParameters<typeof DirectRoutesHost>[0]["sink"]>>[0]
 // What the host's Session publisher holds and does: the owner's numbering of each conversation's updates, the last few
 // of each watched one kept for both routes, and each update sent to the direct watchers under its number.
-const published = new KeptUpdates({ base: 1_000, reserve: () => {} })
+const published = new KeptUpdates(unreservedNumbers(1_000))
 const publish = (conversation: string, text: string): number => {
   if (!sink?.watches(conversation)) {
     published.pass(conversation)
@@ -399,7 +399,7 @@ test("another host watching directly hears a history page as what changed only w
  * and while watched kept for both routes (`KeptUpdates`) and sent to whoever watches.
  */
 function fedWatchers(reader: (watcher: string) => DirectReader = () => ({ form: DIRECT_LIVE_FORM, numbered: false }), deliver: (watcher: string, frame: GatewayClientFrame) => void = () => {}) {
-  const kept = new KeptUpdates({ base: 1_000, reserve: () => {} })
+  const kept = new KeptUpdates(unreservedNumbers(1_000))
   const watchers = new DirectWatchers<string>(runtimeId, deliver, reader, () => 1_000)
   watchers.from({ head: (conversation) => kept.head(conversation), open: (conversation) => kept.open(conversation), since: (conversation, after, reads) => kept.since(conversation, after, reads), unwatched: (conversation) => kept.drop(conversation) })
   const live = (conversation: string, text: string, lines: { compact?: string; rostered?: string } = {}): number => {
@@ -643,7 +643,7 @@ test("a follower further back than the owner keeps is told once to read again, a
 })
 
 test("what an owner keeps of a conversation is bounded by its bytes as well as its count", () => {
-  const kept = new KeptUpdates({ base: 1_000, reserve: () => {} })
+  const kept = new KeptUpdates(unreservedNumbers(1_000))
   const line = "x".repeat(64 * 1024)
   for (let count = 0; count < 100; count++) kept.keep("c", { n: kept.number("c"), text: line }, GATEWAY_KEPT)
   const { updates, bytes } = kept.readings()
@@ -658,7 +658,7 @@ test("what an owner keeps of a conversation is bounded by its bytes as well as i
 
 test("an owner's numbering goes on above what the gateway says it relayed, and a direct follower that has the last update given here isn't sent to read again", () => {
   const reserved: number[] = []
-  const kept = new KeptUpdates({ base: 1_000, reserve: (upTo) => reserved.push(upTo) })
+  const kept = new KeptUpdates({ base: 1_000, reserved: 1_000, reserve: (upTo) => (reserved.push(upTo), true) })
   const update = (conversation: string) => ({ n: kept.number(conversation), text: "x" })
   for (let count = 0; count < 2; count++) kept.keep("c", update("c"), GATEWAY_KEPT)
   // Another run of this host's, or another host, numbered past it: the gateway relayed up to 5,000.
@@ -684,7 +684,7 @@ test("an owner's numbering goes on above what the gateway says it relayed, and a
 })
 
 test("what an owner gives up of a conversation keeps of its newest batch only the notice to read it again at it, whatever the batch's size", () => {
-  const kept = new KeptUpdates({ base: 1_000, reserve: () => {} })
+  const kept = new KeptUpdates(unreservedNumbers(1_000))
   const bound = { updates: 1, bytes: GATEWAY_KEPT.bytes }
   // SAFETY: a batch as a live driver sends one, filled only as far as the notice reads it, with a long title.
   const large = runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: "c", revision: 7, epoch: "e-1", updates: [], sessionChanges: { title: "w".repeat(100_000) } } } as never)).slice(0, -1)
@@ -801,11 +801,13 @@ test("gateway watchers get a conversation's updates in the form they read, wheth
   assert.deepEqual(forms, [ROSTER_LIVE_FORM, ROSTER_LIVE_FORM], "the roster as what changed, as they said they read")
 })
 
-test("a conversation watched only directly keeps as many of a turn's updates as a direct tail did, in what its watchers were sent", () => {
+for (const lingering of [false, true]) test(`a conversation watched only directly keeps as many of a turn's updates as a direct tail did, in what its watchers were sent${lingering ? ", while its last watcher's linger lasts too" : ""}`, () => {
   const { publisher, link, watchers, close } = publishedOnBoth()
   publisher.watch(link, [])
   const frames = watchers.watch("c", "mac", 0)
   const first = frames[0]?.type === "event" ? readStreamNotice(frames[0].event.event.text)?.n ?? 0 : 0
+  // Gone, and lingering: what's kept is what a watcher coming back reads, not every form the update has.
+  if (lingering) watchers.unwatch("c", "mac")
   // A long answer streaming: each batch's page whole is 16 KB, and what changed of it a few hundred bytes.
   for (let revision = 1; revision <= DIRECT_KEPT.updates; revision++) publisher.event("event", turnBatch("c", revision))
   const resumed = watchers.watch("c", "phone", DIRECT_SEQ_BASE + first)
@@ -873,6 +875,37 @@ test("a conversation's numbering and what's kept of it go once nobody watches it
   assert.equal(again.told, "reread", "one update went by while nobody watched: it reads the conversation again")
   assert.ok(again.head > head, "its numbering went on above what it gave")
   close()
+})
+
+test("a host reserves its first numbers as it starts and writes no more for a block's worth of updates", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mako-numbers-"))
+  after(() => rm(root, { recursive: true, force: true }))
+  const floor = numberFloor(root, 5_000)
+  assert.equal(floor.reserved, 5_000 + NUMBERS_RESERVED, "reserved before any update")
+  assert.deepEqual(JSON.parse(await readFile(join(root, "update-numbers.json"), "utf8")), { reserved: 5_000 + NUMBERS_RESERVED })
+  let writes = 0
+  const kept = new KeptUpdates({ ...floor, reserve: (upTo) => (writes++, floor.reserve(upTo)) })
+  for (let count = 0; count < NUMBERS_RESERVED - 1; count++) kept.pass("c")
+  assert.equal(writes, 0, "no update waits on the disk")
+  // The block used: the next number reserves the next block, once, for the next block's worth.
+  for (let count = 0; count < 1_000; count++) kept.pass("c")
+  assert.equal(writes, 1)
+})
+
+test("numbers a host couldn't reserve on disk count as reserved only once a write lands", async () => {
+  const blocked = join(await mkdtemp(join(tmpdir(), "mako-numbers-")), "file")
+  after(() => rm(dirname(blocked), { recursive: true, force: true }))
+  await writeFile(blocked, "")
+  // Under a file: the reservation can be neither read nor written.
+  const floor = numberFloor(join(blocked, "root"), 5_000)
+  assert.equal(floor.reserved, 5_000, "nothing past its start counts as reserved")
+  assert.equal(floor.reserve(6_000), false)
+  // Each number past what's kept tries again until a write lands, and none after it until the block is used.
+  const answers = [false, false, true]
+  const tried: number[] = []
+  const kept = new KeptUpdates({ base: 1_000, reserved: 1_000, reserve: (upTo) => (tried.push(upTo), answers.shift() ?? true) })
+  for (let count = 0; count < 5; count++) kept.pass("c")
+  assert.deepEqual(tried, [1_001 + NUMBERS_RESERVED, 1_002 + NUMBERS_RESERVED, 1_003 + NUMBERS_RESERVED])
 })
 
 test("a host started again with its clock set back numbers its conversations above what it gave before", async () => {

@@ -397,11 +397,16 @@ of them, whether anyone watches it or not, so a follower back from its last
 number tells that something went by. A conversation's numbering is held only
 while someone watches it. Once nobody does, its numbering goes, and the next
 starts above every number the host gave. A follower from before then resumes
-only where nothing went by since, and reads the conversation again otherwise.
+only where nothing on this host was numbered since, as every update of any of
+its conversations takes the next number; in practice it reads the conversation
+again, as before.
 The host reserves its numbers on its data root before it gives them
-(`numberFloor`, `update-numbers.json`), and a host started again numbers above
-what it reserved, so a clock set back never makes new updates read as repeats.
-Where that reservation was lost or couldn't be written, or another host fed the
+(`numberFloor`, `update-numbers.json`), the first block as it starts so no
+update waits on the disk, and a host started again numbers above what it
+reserved, so a clock set back never makes new updates read as repeats. A
+reservation counts only once its write lands, the file and its directory
+synced; until one does, each next number tries again. Where that reservation
+was lost or couldn't be written, or another host fed the
 gateway's stream, the gateway's word on a new link (`watch`'s `after`) still
 raises each conversation's numbering above what it relayed
 (`KeptUpdates.relayed`): the gateway takes an update numbered no higher for one

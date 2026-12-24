@@ -26,6 +26,7 @@ import { encodeRuntimeEvent, readEventLine, type RuntimeEvent, type RuntimeEvent
 import { DIRECT_KEPT, GATEWAY_KEPT, KeptUpdates, gatewayEventLine, keptAsSent, historyChangedNotice, liveLines, servedFor, writtenFor, type DirectSink, type KeptBound, type KeptReadings, type KeptUpdate, type NumberFloor } from "../transport/index.js"
 import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { unreservedNumbers } from "../base/update-numbers.js"
 import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
 import { namedUuid } from "./cloud-moves.js"
 import { finActivity, keepsParent, ownerFins, publishedWork, rememberFins } from "./fin-window.js"
@@ -1165,7 +1166,7 @@ export class SessionPublisher {
     this.#foreground = options.foreground
     const schedule = options.schedule ?? ((run, afterMs) => setTimeout(run, afterMs).unref?.())
     this.#schedule = (run, afterMs) => schedule(() => { if (!this.#closed) run() }, afterMs)
-    this.#kept = new KeptUpdates(options.numbers ?? { base: this.#now(), reserve: () => {} })
+    this.#kept = new KeptUpdates(options.numbers ?? unreservedNumbers(this.#now()))
   }
 
   /** The Sessions the account lists of this host as last worked out, every link's version alike; undefined until then. */
