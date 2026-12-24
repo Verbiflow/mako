@@ -36,6 +36,7 @@ import { github, githubStore } from "@/state/github"
 import { applyWorkspaceMoves, loadWorkspaceMoves, moveReviews, workspaceMoved } from "@/state/workspace-moves"
 import { applyPlanBuilds, loadPlanBuilds } from "@/state/plan-builds"
 import { applyAccessChoices, loadAccessChoices } from "@/state/access-choices"
+import { heldAnswersChanged, readHeldAnswers } from "@/state/live-approvals"
 import { chatFoldersStore, chatGroupOf, followChatFolders, refreshChatFolders } from "@/state/chat-folders"
 import { applyCheckoutHeads, refollowCheckouts } from "@/state/checkout-heads"
 import { watchThreadSessions } from "@/state/thread-sessions"
@@ -532,6 +533,10 @@ function apply(event: HostEvent) {
     unlistLive(event.ids)
     return
   }
+  if (event.type === "held-answers") {
+    heldAnswersChanged(event.held, event.ended)
+    return
+  }
   if (event.type === "harness-profile") {
     admitProfile(event.profile, event.cwd ?? "")
     return
@@ -984,6 +989,7 @@ function adoptBoot(boot: BootPayload) {
   void loadWorkspaceMoves().catch(() => {})
   void loadPlanBuilds().catch(() => {})
   void loadAccessChoices().catch(() => {})
+  void readHeldAnswers()
   void accountPreferences().then(({ loadPreferences }) => loadPreferences()).catch(() => {})
   followChatFolders()
   refollowCheckouts()
@@ -1101,6 +1107,7 @@ export const actions = {
       void loadGroups()
       void loadPlanBuilds().catch(() => {})
       void loadAccessChoices().catch(() => {})
+      void readHeldAnswers()
       void accountPreferences().then(({ loadPreferences }) => loadPreferences()).catch(() => {})
       if (!boot.archives) void threadLifecycle.load()
     } catch (error) {

@@ -1,0 +1,157 @@
+import type { HeldAnswer, HeldAnswerEnd } from "../contracts/held-answers.js"
+import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
+
+/**
+ * Writes kept while the link to the device or cloud Thread they're for is down, and sent again under their one
+ * operation id once something says that owner may be back. Only a write its owner settles by its own id belongs here:
+ * the owner takes the first and answers a repeat as it answered the first, or refuses it when what it was for is gone,
+ * so a held write is applied once however often it goes.
+ *
+ * `mako:live-permission`: an approval keeps one answer by its digest and a host that restarted refuses one it didn't
+ * raise; a question's answer goes as the request of the question's id. Before, a watcher's answer given while its link
+ * was down failed as "check that your last action went through", and the person had to answer again once it was back.
+ */
+export const heldOnLoss: ReadonlySet<string> = new Set(["mako:live-permission"])
+
+type HeldLog = (message: string, fields: Record<string, string | number>) => void
+
+/** What the host's windows hear as its answers on their way change: every one now, and the one that just ended. */
+type HeldChanged = (held: HeldAnswer[], ended?: HeldAnswerEnd) => void
+
+/** Who a held answer is for: the runtime or cloud Thread that settles it (`owner`), and what it answers. */
+export type HeldFor = HeldAnswer & { owner: string }
+
+type Stopped = { outcome: "cancelled" | "dropped"; reason: string }
+
+type Held = {
+  of: HeldFor
+  /** Whether a try may have reached the owner. */
+  uncertain: boolean
+  /** Its wait for its owner's next sign of being back: true then, false to stop. */
+  wake?: (back: boolean) => void
+  /** Why it stopped waiting, when taken back or let go here. */
+  stopped?: Stopped
+}
+
+/** `T`: what the owner answers a write with, as its caller takes it. */
+export class HeldAnswers<T> {
+  readonly #log: HeldLog
+  readonly #changed: HeldChanged
+  /** Held writes by what they send: the same answer given again (another window, a reload) joins the first. */
+  readonly #held = new Map<string, { held: Held; delivered: Promise<T> }>()
+  #closed = false
+
+  constructor(log: HeldLog, changed: HeldChanged) {
+    this.#log = log
+    this.#changed = changed
+  }
+
+  /**
+   * The answers on their way now, sent or held: each shown so in every window, whose own call may have stopped waiting
+   * (45 s) while its first try still repeats (`sendWithRepeats`) or after it was held.
+   */
+  held(): HeldAnswer[] {
+    return [...this.#held.values()].filter(({ held }) => !held.stopped).map(({ held: { of } }) => ({ conversationId: of.conversationId, requestId: of.requestId }))
+  }
+
+  /**
+   * Sends `send` until it's answered. A loss (`RuntimeDisconnectedError`: the link dropped, or the owner's did with the
+   * answer on its way) keeps it until `back` is next called for its owner, and it goes again; the owner's answer, a
+   * value or a refusal, settles it. An owner the cloud found off before anything reached it refuses it as that, as any
+   * call to a device that's off is, unless an earlier try may have reached it: then it waits for the owner too. `send`
+   * is one operation: every call of it carries the same id. `key` names what it sends.
+   */
+  deliver(key: string, of: HeldFor, send: () => Promise<T>): Promise<T> {
+    const joined = this.#held.get(key)
+    if (joined) return joined.delivered
+    const held: Held = { of, uncertain: false }
+    const delivered = this.#settle(key, held, send)
+    this.#held.set(key, { held, delivered })
+    this.#changed(this.held())
+    return delivered
+  }
+
+  /** Delivers it, and tells the windows how it ended. */
+  async #settle(key: string, held: Held, send: () => Promise<T>): Promise<T> {
+    try {
+      const value = await this.#deliver(held, send)
+      this.#end(key, held, { outcome: "taken" })
+      return value
+    } catch (error) {
+      // A host that stops says nothing: its windows read what's held again as it's back.
+      this.#end(key, held, held.stopped ?? (this.#closed ? undefined : { outcome: "refused", reason: error instanceof Error ? error.message : String(error) }))
+      throw error
+    }
+  }
+
+  async #deliver(held: Held, send: () => Promise<T>): Promise<T> {
+    for (let tries = 0; ; tries++) {
+      // Armed before the try: an owner that comes back while it fails still has it sent again.
+      const back = new Promise<boolean>((resolve) => (held.wake = resolve))
+      try {
+        const value = await send()
+        if (tries) this.#log("a held answer was taken", { stage: "send", outcome: "applied", held: tries })
+        return value
+      } catch (error) {
+        if (!(error instanceof RuntimeDisconnectedError) || this.#closed) throw error
+        held.uncertain ||= error.unconfirmed
+        if (held.stopped) throw this.#stopped(held, held.stopped)
+        if (error instanceof OwnerUnavailableError && !held.uncertain) throw error
+        this.#log("an answer waits for the link to its owner", { stage: "send", outcome: "held", held: tries, delivery: held.uncertain ? "unconfirmed" : "not-applied" })
+        if (!(await back)) throw held.stopped ? this.#stopped(held, held.stopped) : error
+      } finally {
+        held.wake = undefined
+      }
+    }
+  }
+
+  /** It stopped waiting here: said as unsent, or as perhaps taken when a try may have reached its owner. */
+  #stopped(held: Held, stopped: Stopped): Error {
+    if (!held.uncertain) return new Error(stopped.reason)
+    return new RuntimeDisconnectedError(true, held.of.conversationId, `${stopped.reason} It may have reached its device before the link dropped.`)
+  }
+
+  #end(key: string, held: Held, ended: { outcome: "taken" } | { outcome: "refused" | "cancelled" | "dropped"; reason: string } | undefined): void {
+    if (this.#held.get(key)?.held !== held) return
+    this.#held.delete(key)
+    if (!ended) return
+    this.#changed(this.held(), { conversationId: held.of.conversationId, requestId: held.of.requestId, ...ended })
+  }
+
+  /** The person took back their answer to `answer.requestId` before it reached its device: it isn't sent again. */
+  cancel(answer: HeldAnswer): boolean {
+    return this.#stop((of) => of.conversationId === answer.conversationId && of.requestId === answer.requestId,
+      { outcome: "cancelled", reason: "You took your answer back before it was sent." })
+  }
+
+  /** These conversations are no longer listed here: what's held for them is let go. */
+  drop(conversations: ReadonlySet<string>): void {
+    this.#stop((of) => conversations.has(of.conversationId), { outcome: "dropped", reason: "This Thread is no longer listed here, so your answer wasn't sent." })
+  }
+
+  #stop(which: (of: HeldFor) => boolean, why: Stopped): boolean {
+    let stopped = false
+    for (const { held } of this.#held.values()) {
+      if (held.stopped || !which(held.of)) continue
+      held.stopped = why
+      // Waiting, it ends now; on its way, it ends with that try's answer.
+      held.wake?.(false)
+      stopped = true
+    }
+    return stopped
+  }
+
+  /**
+   * `owner` may be back: a direct route to it opened or closed, the account said it woke, or its events came. With no
+   * owner, this computer's own link came back (the gateway's opened again, or it woke), which may reach every owner.
+   */
+  back(owner?: string): void {
+    for (const { held } of this.#held.values()) if (owner === undefined || held.of.owner === owner) held.wake?.(true)
+  }
+
+  /** The host is stopping: each held write fails with its last loss, and nothing is kept. */
+  close(): void {
+    this.#closed = true
+    for (const { held } of this.#held.values()) held.wake?.(false)
+  }
+}

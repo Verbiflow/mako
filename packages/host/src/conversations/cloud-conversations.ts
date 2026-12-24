@@ -55,9 +55,11 @@ import { OperationLog, gatewayHostCalls, type GatewayHostCallsOptions } from "..
 import { safeCorrelation, sampledTrace } from "../contracts/correlation.js"
 import { hostOperationName, hostOperations } from "../contracts/host-operations.js"
 import { sendWithRepeats } from "../contracts/gateway-host-calls.js"
-import { HeldWrites, heldOnLoss, type SendAgain } from "./held-writes.js"
+import { HeldWrites, type SendAgain } from "./held-writes.js"
 import { LiveResentSchema, resentOnLoss } from "../contracts/live-resend.js"
 import { runtimeArgs } from "../contracts/runtime.js"
+import { HeldAnswers, heldOnLoss } from "./held-answers.js"
+import type { HeldAnswer } from "../contracts/held-answers.js"
 import type { CloudAccount, CloudThreadMaking } from "../usage/index.js"
 import { carryError, ownerFileRead, type ElsewhereFolder, type FileOwner } from "../workspaces/index.js"
 import { CloudControlPreviews } from "./cloud-control-previews.js"
@@ -578,6 +580,9 @@ export class CloudConversations {
   #wokeAt = Number.NEGATIVE_INFINITY
   readonly #pauses = new Set<() => void>()
   /** Answers to another device's or cloud Thread's approvals and questions, kept while the link to it is down. */
+  readonly #answers = new HeldAnswers<EncodedValue>((message, fields) => hostLog("cloud-conversations", message, fields),
+    (held, ended) => this.#options.emit(encodeRuntimeEvent({ type: "held-answers", held, ...ended && { ended } })))
+  /** Messages and steers to another device's or cloud Thread's conversation whose answer was lost, kept to go again. */
   readonly #writes = new HeldWrites<EncodedValue>((message, fields) => hostLog("cloud-conversations", message, fields))
   /** By repository: one made ahead at a time for each. */
   readonly #prepared = new Map<string, Prepared>()
@@ -770,7 +775,7 @@ export class CloudConversations {
         this.#forget(entry)
         ids.push(key.conversation)
       }
-      if (ids.length) this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids }))
+      if (ids.length) this.#unlisted(ids)
     }, this.#reading ?? options.peerWindow)
     this.#ownerCheck = new OwnerCheck({
       ended: (outcome) => { options.account()?.checkAccountWaiting?.(); options.ownerChecked?.(outcome) },
@@ -1702,6 +1707,7 @@ export class CloudConversations {
     if (peer.direct === direct || peer.direct === "removed") return
     peer.direct = direct
     // A held answer goes again on the route there is now: a direct one opened, or the gateway's in place of one that dropped.
+    this.#answers.back(runtime)
     this.#writes.back()
     if (direct === "removed") {
       this.#reading?.revoke(runtime.slice(2))
@@ -1760,6 +1766,7 @@ export class CloudConversations {
     const off = peer.off
     if (!off) return
     peer.off = undefined
+    this.#answers.back(runtime)
     this.#writes.back()
     this.#reading?.reconnect(runtime.slice(2))
     off.checking?.abort()
@@ -2988,6 +2995,18 @@ export class CloudConversations {
   }
 
   /** No longer answered here, and its Thread no longer followed once none of its conversations is. */
+  /** Conversations the account no longer lists here: gone from every window, and nothing held for them is sent. */
+  #unlisted(ids: string[]): void {
+    this.#answers.drop(new Set(ids))
+    this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids }))
+  }
+
+  /** The answers held for devices this computer can't reach now; taking one back (`cancel`) first. */
+  heldAnswers(cancel?: HeldAnswer): HeldAnswer[] {
+    if (cancel) this.#answers.cancel(cancel)
+    return this.#answers.held()
+  }
+
   #forget(entry: Entry): void {
     const row = this.#reading?.current(entry.conversationId)
     if (row) this.#reading?.remove(row)
@@ -3599,9 +3618,11 @@ export class CloudConversations {
         current()
         return send(Math.min(++tries, 8), signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline)
       }, { ...how, threadId, correlationId, log: this.#routes })
+      const owner = how.runtime ?? threadId
       const again = this.#sendAgain(threadId, channel, outgoing, how, current, correlationId, gateway)
-      const value = heldOnLoss.has(channel) ? await this.#writes.deliver(JSON.stringify([how.runtime ?? threadId, channel, args]), repeat)
-        : again ? await this.#writes.deliver(JSON.stringify([how.runtime ?? threadId, channel, args[0], ResentIdSchema.parse(args[1])]), repeat, again)
+      const value = heldOnLoss.has(channel)
+        ? await this.#answers.deliver(JSON.stringify([owner, channel, args]), { owner, conversationId: how.conversationId ?? String(args[0]), requestId: String(args[1]) }, repeat)
+        : again ? await this.#writes.deliver(JSON.stringify([owner, channel, args[0], ResentIdSchema.parse(args[1])]), repeat, again)
         : await repeat()
       if (hostCallReplay(channel) === "read") current()
       if (wakes) this.#heardAwake(threadId)
@@ -3751,7 +3772,8 @@ export class CloudConversations {
             const fresh = entry.runtime && frame.seq > openingHead && frame.seq < DIRECT_SEQ_BASE && frame.stream === stream &&
               this.#session?.session === session && follow.subscription === subscription
             this.#relay(entry, frame.event.text, fresh ? frame.at : undefined)
-            // The owner's events say it's there: an answer held for it goes now.
+            // Its owner's events say it's there: an answer held for that owner goes now. Another's say nothing of it.
+            this.#answers.back(entry.runtime ?? entry.threadId)
             if (this.#writes.size) this.#writes.back()
             this.#saveSoon()
             failures = 0
@@ -4029,6 +4051,7 @@ export class CloudConversations {
         // Only the rows the change names are looked at again: one Session's state, while hundreds are listed.
         this.#reconcile(named)
         if (event.type === "device-quiet" && event.since === null) {
+          this.#answers.back("d-" + event.deviceId)
           this.#writes.back()
           this.#reading?.reconnect(event.deviceId)
           const runtime = "d-" + event.deviceId
@@ -4447,7 +4470,7 @@ export class CloudConversations {
     const gone = unlisted.filter((id) => !relisted.has(id))
     this.#publishListings(listed)
     this.refreshWorktrees()
-    if (gone.length) this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids: gone }))
+    if (gone.length) this.#unlisted(gone)
     if (listed.length || gone.length) hostLog("cloud-conversations", "the account's list changed what's listed here", { listed: listed.length, unlisted: gone.length, moved: unlisted.length - gone.length })
   }
 

@@ -1,20 +1,11 @@
 import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 
 /**
- * Writes kept while the link to the device or cloud Thread they're for is down, and sent again once something says it
- * may be back. Only a write its owner settles by its own id belongs here, so a held write is applied once however
- * often it goes.
- *
- * `mako:live-permission`: an approval keeps one answer by its digest and a host that restarted refuses one it didn't
- * raise; a question's answer goes as the request of the question's id. It goes again as itself, the same operation.
- * Before, a watcher's answer given while its link was down failed as "check that your last action went through", and
- * the person had to answer again once it was back.
- *
- * A message or a steer (`resentOnLoss`) goes again through the host the first went to (`mako:live-resend`), which a
- * restored or restarted owner refuses unread: a repeat of it as itself could reach an owner without the first's receipt.
+ * Messages and steers whose answer was lost, kept while the link to the device or cloud Thread they're for is down and
+ * sent again once something says it may be back. One goes again through the host the first went to
+ * (`mako:live-resend`), which a restored or restarted owner refuses unread: a repeat of it as itself could reach an owner
+ * without the first's receipt. Answers to approvals and questions are kept the same way by `HeldAnswers`.
  */
-export const heldOnLoss: ReadonlySet<string> = new Set(["mako:live-permission"])
-
 type HeldLog = (message: string, fields: Record<string, string | number>) => void
 
 /**

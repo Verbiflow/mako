@@ -7,32 +7,84 @@ import { ANSWERED_DIFFERENTLY } from "@mako/host/contracts/approval-response"
 import type { LivePermissionResponse } from "@mako/host/contracts/providers-acp"
 import { toast } from "sonner"
 import { createHook, createStore } from "@/state/store"
+import type { HeldAnswer, HeldAnswerEnd } from "@mako/host/contracts/held-answers"
 
 /**
- * Answers this window gave that their host hasn't settled yet, by the approval's or question's id. While the link to
- * the device that asked is down, its host keeps the answer and sends it again under its one id once the link is back,
- * so the card says the answer is on its way rather than asking again.
+ * Answers on their way, by the approval's or question's id: this window's own calls still out (`calling`), and every
+ * answer its host is sending, from any window (`host`: sent, or held while the device that asked can't be reached, so
+ * it goes once the link is back). The card says the answer is on its way rather than asking again. `waited`: this
+ * window's answers whose own call stopped waiting (45 s) before the host settled them, by id to their conversation:
+ * the host's word on how each ended (`held-answers`) is said here.
  */
-const sendingStore = createStore<{ ids: ReadonlySet<string> }>({ ids: new Set() })
+const sendingStore = createStore<{ calling: ReadonlySet<string>; host: ReadonlyMap<string, string> }>({ calling: new Set(), host: new Map() })
 const useSending = createHook(sendingStore)
+const waited = new Map<string, string>()
 
-/** Whether this window's answer to `requestId` is still on its way. */
+/** Whether an answer to `requestId` is on its way, from this window or another. */
 export function answerSending(requestId: string): boolean {
-  return sendingStore.get().ids.has(requestId)
+  const { calling, host } = sendingStore.get()
+  return calling.has(requestId) || host.has(requestId)
 }
 
 export function useAnswerSending(requestId: string): boolean {
-  return useSending((state) => state.ids.has(requestId))
+  return useSending((state) => state.calling.has(requestId) || state.host.has(requestId))
 }
 
-function sending(requestId: string, on: boolean): void {
+/** Whether the host holds `requestId`'s answer, which the person can take back before it goes. */
+export function useAnswerHeld(requestId: string): boolean {
+  return useSending((state) => state.host.has(requestId) && !state.calling.has(requestId))
+}
+
+function calling(requestId: string, on: boolean): void {
   sendingStore.set((state) => {
-    if (state.ids.has(requestId) === on) return {}
-    const ids = new Set(state.ids)
+    if (state.calling.has(requestId) === on) return {}
+    const ids = new Set(state.calling)
     if (on) ids.add(requestId)
     else ids.delete(requestId)
-    return { ids }
+    return { calling: ids }
   })
+}
+
+function hostHolds(held: readonly HeldAnswer[]): void {
+  sendingStore.set({ host: new Map(held.map((answer) => [answer.requestId, answer.conversationId])) })
+}
+
+/** The host's answers on their way changed (`held-answers`): one this window stopped waiting for is said as it ended. */
+export function heldAnswersChanged(held: readonly HeldAnswer[], ended?: HeldAnswerEnd): void {
+  hostHolds(held)
+  if (!ended || waited.get(ended.requestId) !== ended.conversationId) return
+  waited.delete(ended.requestId)
+  // Taken back here: the person did that themselves, and the card asks again.
+  if (ended.outcome !== "cancelled") void settled(ended.conversationId, ended.requestId, ended.outcome === "taken" ? undefined : ended.reason)
+}
+
+/**
+ * What the host is sending, read as this window starts and after each reconnect. An answer this window stopped waiting
+ * for that the host no longer has ended while nobody was listening (the host stopped, or settled it): read back, and
+ * asked again if it's still asked.
+ */
+export async function readHeldAnswers(): Promise<void> {
+  let held: HeldAnswer[]
+  try {
+    held = await getMako().heldAnswers()
+  } catch {
+    // A host from before held answers: it holds none.
+    held = []
+  }
+  hostHolds(held)
+  for (const [requestId, conversation] of waited) {
+    if (held.some((answer) => answer.requestId === requestId)) continue
+    waited.delete(requestId)
+    await readBackLive(conversation)
+    if (asking(conversation, requestId))
+      toast.error("Your answer wasn't sent", { description: "Mako stopped before it reached the device that asked. Answer again." })
+  }
+}
+
+/** Takes back an answer the host holds, before it reaches the device that asked; the card asks again once it's back. */
+export async function takeBackAnswer(requestId: string): Promise<void> {
+  const conversationId = sendingStore.get().host.get(requestId)
+  if (conversationId) hostHolds(await getMako().heldAnswers({ conversationId, requestId }))
 }
 
 /** Whether conversation `id` still asks `requestId`, as its approval or its question waiting for an answer. */
@@ -40,6 +92,22 @@ function asking(id: string, requestId: string): boolean {
   const held = acpStore.get().conversations[id]
   if (held?.kind !== "live") return false
   return held.permission?.id === requestId || (!!held.control && latestPendingQuestion(held.control, held.requests ?? [])?.id === requestId)
+}
+
+/**
+ * How an answer ended, said once: taken, read back; refused, why (`refused`: what the call failed with, or the host's
+ * word on a held one this window stopped waiting for). True when the host took it.
+ */
+async function settled(id: string, requestId: string, refused?: string): Promise<boolean> {
+  // Read back as it lands, which may be after newer batches: one older than what this window took meanwhile is past.
+  const snapshot = await readBackLive(id)
+  if (refused === undefined) return true
+  if (refused.includes(ANSWERED_DIFFERENTLY)) {
+    toast("Already answered", { description: "Someone answered this first, in another window or on another computer. Their answer stands." })
+    return false
+  }
+  if (!snapshot?.control?.approvalResponses?.some(receipt => receipt.id === requestId)) toast.error(refused)
+  return false
 }
 
 /**
@@ -58,27 +126,14 @@ export async function answerLiveApproval(id: string, requestId: string, response
   // One answer at a time: a second click while the first is on its way would only be refused.
   if (answerSending(requestId)) return false
   let failure: unknown
-  sending(requestId, true)
+  calling(requestId, true)
   try { await getMako().livePermission(id, requestId, response) } catch (error) { failure = error }
-  // This window stopped waiting, not its host, which holds the answer until the device that asked takes it or refuses
-  // it: the card stays as sending until what it answered leaves the conversation.
-  if (failure instanceof Error && hostInterruption(failure)?.interruption === "timeout") {
-    const unsubscribe = acpStore.subscribe(() => {
-      if (asking(id, requestId)) return
-      unsubscribe()
-      sending(requestId, false)
-    })
+  calling(requestId, false)
+  // This window stopped waiting, not its host, which sends the answer until the device that asked takes it or refuses
+  // it: the card says so while the host has it, and its end is said when the host says it (`heldAnswersChanged`).
+  if (failure instanceof Error && hostInterruption(failure)?.interruption === "timeout" && sendingStore.get().host.has(requestId)) {
+    waited.set(requestId, id)
     return false
   }
-  sending(requestId, false)
-  // Read back as it lands, which may be after newer batches: one older than what this window took meanwhile is past.
-  const snapshot = await readBackLive(id)
-  if (!failure) return true
-  const message = failure instanceof Error ? failure.message : String(failure)
-  if (message.includes(ANSWERED_DIFFERENTLY)) {
-    toast("Already answered", { description: "Someone answered this first, in another window or on another computer. Their answer stands." })
-    return false
-  }
-  if (!snapshot?.control?.approvalResponses?.some(receipt => receipt.id === requestId)) toast.error(message)
-  return false
+  return settled(id, requestId, failure === undefined ? undefined : failure instanceof Error ? failure.message : String(failure))
 }
