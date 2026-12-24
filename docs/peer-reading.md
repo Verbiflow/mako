@@ -849,8 +849,11 @@ listing again, it marks each copy to be checked again with its owner. An owner t
 answer that check, and nothing it said has changed, so its files and older page images still open.
 Once the listing says the conversation changed, they wait for the owner again. Each copy keeps the
 owner's revision as one short digest beside its own. An older build saves copies without that
-digest, so after a rollback and an upgrade a copy can hold none, or a past one. A copy current by its
-own revision still counts, so those copies' files open as before.
+digest, so after a rollback and an upgrade a copy can hold none, or a past one. One with none takes
+its own revision as the owner's each time the desktop opens its copies, which is what it was outside
+a repair. A past one can't be told from the owner's: a copy current by its own revision still counts,
+so its files open as before, but a repair while its owner is off withholds them until the owner
+reads it again.
 
 The compact listing alone cannot prove a file. A settled Thread’s existing passive newest-page
 read can also keep up to two recent outputs totaling 16 KiB. Up to 512 additional lightweight references

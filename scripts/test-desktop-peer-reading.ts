@@ -952,6 +952,9 @@ test("an owner that's off still opens and shows its saved tool image after a rol
       finally { db.close() }
       // Opened again by this build, which captures its newest page afresh.
       await d.offline()
+      // A copy saved with none is taken as the owner's at once, so a repair while it's off leaves its files too. One an
+      // older build updated past its listed revision holds only while nothing is repaired, until the owner's next read.
+      if (listed === null) await repaired(t, d)
     })
     assert.deepEqual(await shown(), image, `the saved page shows the image (listed ${listed})`)
     assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)

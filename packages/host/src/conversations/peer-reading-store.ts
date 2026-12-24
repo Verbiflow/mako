@@ -140,7 +140,8 @@ export function listedRevision(row: PeerReadingRow): string {
 /**
  * Whether a saved copy still stands for what its owner last said (`listedRevision`), or is current outright
  * (`readingRevision`): an older build saves and updates copies without `listed`, so after a rollback and a later
- * upgrade a copy it wrote holds a NULL or past one until its owner's conversation changes.
+ * upgrade a copy it updated holds a past one until its owner's conversation changes (one it saved with none is given
+ * its own revision on open).
  */
 export function copyListed(head: { revision: string; listed: string | null } | undefined, row: PeerReadingRow): boolean {
   return !!head && (head.listed === listedRevision(row) || head.revision === readingRevision(row))
@@ -252,10 +253,12 @@ export class PeerReadingStore {
         `)
       })
     }
-    // A copy saved before the owner's revision was kept apart from this desktop's repairs: outside a repair the two were
-    // one, and a copy saved during one will not match, so its outputs wait for the owner as they did.
+    // A copy saved before the owner's revision was kept apart from this desktop's repairs, here or by an older build
+    // after a rollback: outside a repair the two were one, and a copy saved during one will not match, so its outputs
+    // wait for the owner as they did. Taken up on every open, since an older build saves copies without it.
     if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name='listed'").get())
-      this.#write(() => this.#db.exec("ALTER TABLE copies ADD COLUMN listed TEXT; UPDATE copies SET listed=revision"))
+      this.#write(() => this.#db.exec("ALTER TABLE copies ADD COLUMN listed TEXT"))
+    this.#write(() => this.#db.exec("UPDATE copies SET listed=revision WHERE listed IS NULL"))
     this.#db.exec(`CREATE TEMP VIEW readable AS SELECT * FROM copies
       WHERE retired=0 AND NOT EXISTS (SELECT 1 FROM access.pending p WHERE p.id=copies.id)`)
   }
