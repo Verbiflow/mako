@@ -69,7 +69,8 @@ Object.assign(globalThis, {
     mako: {
       daemonStatus: background,
       unfollowThread: async () => {},
-      onEvent: (callback: typeof receive) => { receive = callback; return () => {} },
+      // One subscriber at a time, as the bridge's shared events hold one; leaving stops its events, as the preload's does.
+      onEvent: (callback: typeof receive) => { receive = callback; return () => { if (receive === callback) receive = () => {} } },
       boot: () => answer.promise,
       setCwd: async () => payload.tabs[0],
       harnessProfiles: async () => [], harnessUpdates: background,
@@ -124,7 +125,6 @@ try {
   const disposeStale = await staleBoot
   assert.equal(store.get().platform, "linux", "An older successful boot must not overwrite a newer one")
   disposeStale()
-  disposeLatest()
   const before = gitReads
   assert.equal(await actions.openTab({ cwd: root }), true)
   assert.equal(store.get().meta?.cwd, root)
@@ -162,6 +162,8 @@ try {
   answer = Promise.withResolvers<BootPayload>()
   answer.resolve(payload)
   await until(() => hostConnectionStore.get().kind === "connected", "a failed reconnect is tried again until the banner clears")
+  // The window's boot listens until the window goes, as the desk's does; the events above reached it.
+  disposeLatest()
   console.log("Window boot: held Git cannot block startup or workspace restoration; late replies and reconnections recover; stale attempts cannot overwrite recovery; a reconnect whose boot failed is tried again")
 } finally {
   mock.restoreAll()

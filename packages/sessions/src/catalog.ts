@@ -178,9 +178,10 @@ const WATCH_MAX_SETTLE_WINDOWS = 4
 /**
  * How long a change to the cache waits for the next save: the cache is a few megabytes of JSON written whole, and while
  * Fins work some row changes every second. One that's older than the files costs the next start a peek of those files
- * again, never a row; stopping saves what waits.
+ * again, never a row; stopping saves what waits. Saved every 30 s, a session reader's 2.7 MB cache was 5 to 9 MB a
+ * minute of a Mac's writes with a few Threads at work.
  */
-const CACHE_SAVE_MS = 30_000
+const CACHE_SAVE_MS = 5 * 60_000
 
 /**
  * Discovery cadence even when directory notifications silently disappear: a sweep 30 s after one that found what the
@@ -387,6 +388,7 @@ export class SessionCatalog {
   private byPath = new Map<string, CacheEntry>()
   private orderedRefs: ThreadRef[] | null = null
   private cachePath?: string
+  private readonly cacheSaveMs: number
   private cacheLoaded = false
   private preparation: Promise<void> | null = null
   private saveTimer: NodeJS.Timeout | null = null
@@ -528,6 +530,8 @@ export class SessionCatalog {
     providers: SessionProvider[],
     options: {
       cachePath?: string
+      /** How long a change to the cache at `cachePath` waits for the next save (`CACHE_SAVE_MS`), shorter only in a test. */
+      cacheSaveMs?: number
       archivePath?: string
       recordsPath?: string
       /** Where decoded sessions are kept (`makoViews()`); none are without it. */
@@ -576,6 +580,7 @@ export class SessionCatalog {
   ) {
     this.providers = providers
     this.cachePath = options.cachePath
+    this.cacheSaveMs = options.cacheSaveMs ?? CACHE_SAVE_MS
     this.readOnly = options.readOnly ?? false
     this.strictStores = options.readBack?.stores.strict ?? true
     this.readerPlace = options.readBack?.place
@@ -3339,7 +3344,7 @@ export class SessionCatalog {
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null
       void this.saveCache()
-    }, CACHE_SAVE_MS)
+    }, this.cacheSaveMs)
   }
 
   private async saveCache(): Promise<void> {

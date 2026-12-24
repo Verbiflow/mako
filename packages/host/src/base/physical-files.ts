@@ -24,3 +24,12 @@ export async function physicalFileSystem(): Promise<typeof fs> {
     return fs
   }
 }
+
+/**
+ * Deletes a tree as it lies on disk. Under Electron's Node, `node:fs`'s `rm` takes an `.asar` file for a folder and
+ * stops with ENOTEMPTY (every install of Electron and every packaged app holds one), so a retirement of node_modules or
+ * of scratch with an app bundle in it would stop half done. Links inside are removed as links, never followed.
+ */
+export async function removeTree(path: string, options: { force?: boolean; maxRetries?: number } = {}): Promise<void> {
+  await (await physicalFiles()).rm(path, { recursive: true, force: options.force ?? false, ...(options.maxRetries !== undefined && { maxRetries: options.maxRetries }) })
+}

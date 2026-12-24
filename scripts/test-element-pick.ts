@@ -202,6 +202,9 @@ try {
     await writeFile(join(shots, "payload.json"), `${JSON.stringify(shown, null, 2)}\n`)
   }
   assert.deepEqual(await clean(), { overlay: 0, worlds: false }, "the overlay left nothing in the page")
+  // The comment field held the focus. A caret left where the overlay was costs Chrome a walk over the whole page on its
+  // next frame: behind 20,001 empty elements, longer than a command's 20 s on a loaded runner.
+  assert.equal(await page("getSelection().type"), "None", "the pick left no caret in the page")
   await click("h1")
   assert.equal(await clicks(), before + 1, "after the pick the page's clicks are its own again")
   await agent({ action: "click", target: agentTarget, at: { x: 5, y: 5 } })
@@ -209,6 +212,7 @@ try {
   console.log(`Element pick: one element picked on an agent's tab (${button.selector}, ${button.source?.file}:${button.source?.line}:${button.source?.column})`)
 
   /* Two elements with Shift-click, sent with ⌘↩. */
+  const selected = await page(`getSelection().selectAllChildren(document.querySelector("h1")); getSelection().toString()`)
   probe = await borrowed()
   session = await start()
   await click("[data-testid=headline]")
@@ -226,6 +230,8 @@ try {
   assert.equal(outcome.pick.elements[1]?.source?.file, "src/PlanCard.tsx")
   assert.equal(outcome.pick.elements[1]?.source?.line, 12, "the price paragraph's JSX line")
   assert.equal(await clicks(), before + 1)
+  assert.ok(selected, "the page had a selection before the pick")
+  assert.equal(await page("getSelection().toString()"), selected, "the page's own selection is back after the pick")
   console.log("Element pick: Shift-click adds a second element and ⌘↩ marks the pick to send")
 
   /* Esc leaves no trace. */

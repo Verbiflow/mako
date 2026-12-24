@@ -134,11 +134,14 @@ export class TransferStore {
   readonly #capacity?: Capacity
 
   readonly window: typeof SCRATCH_WINDOW
+  /** When a held listing expires is read from this clock, so a test can expire one without moving the process's. */
+  readonly #now: () => number
 
-  constructor(root: string, capacity?: Capacity, window = SCRATCH_WINDOW) {
+  constructor(root: string, capacity?: Capacity, window = SCRATCH_WINDOW, now: () => number = Date.now) {
     this.window = window
     this.#root = root
     this.#capacity = capacity
+    this.#now = now
   }
 
   #dropListing(key: string) {
@@ -149,7 +152,7 @@ export class TransferStore {
   /** Only unselected metadata is cached. Copy opens a fresh source and verifies its revision. */
   async listScratch(root: string, scope: string, options: { cursor?: number; revision?: string }, check: Check) {
     const key = (revision: string) => digest(JSON.stringify([scope, root, revision]))
-    for (const [id, held] of this.#listings) if (held.expires <= Date.now()) this.#dropListing(id)
+    for (const [id, held] of this.#listings) if (held.expires <= this.#now()) this.#dropListing(id)
     if (options.cursor) {
       const held = options.revision && this.#listings.get(key(options.revision))
       if (!held) throw new Error("The scratch listing expired or belongs to another scope. List the folder again.")
@@ -170,7 +173,7 @@ export class TransferStore {
         count -= held.count
       }
       const timer = setTimeout(() => this.#listings.delete(id), LISTING_MS).unref()
-      this.#listings.set(id, { source, count: page.count, expires: Date.now() + LISTING_MS, timer })
+      this.#listings.set(id, { source, count: page.count, expires: this.#now() + LISTING_MS, timer })
     }
     return page
   }

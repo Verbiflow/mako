@@ -131,6 +131,11 @@ export interface Secrets {
    * log records it by name and version, never by value. Absent where the store keeps no grants; a reader reads then.
    */
   lend?(kind: SecretKind, name: string, borrower: Omit<Borrower, "account" | "place">, why: string, correlationId: string): Promise<Lent>
+  /**
+   * Releases the leases this store lent to `thread` under a `correlationId` starting with `correlationPrefix` (one
+   * grant's), once whatever used them is done. Absent with `lend`.
+   */
+  releaseLent?(thread: string, correlationPrefix: string): Promise<void>
 }
 
 function checked(kind: SecretKind, name: string): void {

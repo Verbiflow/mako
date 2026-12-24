@@ -246,6 +246,11 @@ export class ModelConnections {
     return { routes, key: (route) => (route.credential ? keys.get(route.credential.name) : undefined) }
   }
 
+  /** Releases the keys `routes` lent `thread` under correlations starting with `correlationPrefix`: one launch's. */
+  async release(thread: string, correlationPrefix: string): Promise<void> {
+    await this.secrets.releaseLent?.(thread, correlationPrefix)
+  }
+
   /** Check access: the models `input` lists with the key given, before anything is saved. */
   async check(input: ModelConnectionCheckInput): Promise<ModelConnectionCheck> {
     const provider = this.provider(input.provider)

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { readdirSync, statSync } from "node:fs"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join, relative, resolve, sep } from "node:path"
 
@@ -85,13 +85,18 @@ function hostTranspiler(root) {
   return (transpiler = (source, fileName) => ts.transpileModule(source, { compilerOptions, fileName }).outputText)
 }
 
-/** Writes each of `files` (host sources) to its output as tsgo would. */
+/**
+ * Writes each of `files` (host sources) to its output as tsgo would, each whole: something else can be importing the
+ * same `dist` meanwhile, as a gate shard's other tests do while test-dev-host builds, and a half-written file read
+ * there is a module missing its exports. Read once `@mako/lazy` is built, which `buildHost` sees to first.
+ */
 export async function transpileHostSources(root, files) {
   const transpile = hostTranspiler(root)
+  const { writeFileAtomically } = await import("@mako/lazy/atomic-file")
   await Promise.all(files.map(async (file) => {
     const output = hostOutput(root, file)
     await mkdir(dirname(output), { recursive: true })
-    await writeFile(output, transpile(await readFile(file, "utf8"), file))
+    await writeFileAtomically(output, transpile(await readFile(file, "utf8"), file), { mode: 0o644 })
   }))
 }
 

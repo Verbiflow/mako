@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 44
     },
-    "sha256": "593d04428f99d81353e140812f258eceabaf037ee4e466e1227ed58eb88d8ef0",
+    "sha256": "b544642fa6e56a214de3d01decd60fba2a7ee40187187595b24ab6a38bc52f56",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -320,6 +320,7 @@
       "borrow:PendingSchema": "953984baa0ba3ac5",
       "borrow:PlaceSchema": "5fd6c05bd55c8e05",
       "borrow:ProgressSchema": "77543012c9c9f3c7",
+      "borrow:RELEASED_RETIRE_MS": "c48664a448d8a63d",
       "borrow:RETIRE_MS": "e4ee343ddea0000d",
       "borrow:RefusalSchema": "1e4f1e99c2a9cca1",
       "borrow:ResourceSelectorSchema": "a93f7235ebbeeb0b",

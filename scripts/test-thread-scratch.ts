@@ -4,7 +4,7 @@ import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadEnvironments, applyThreadEnvironment, threadEnvironmentInstructions } from "@mako/host/workspaces/thread-environment"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { access, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { existsSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -32,7 +32,7 @@ const scratch = new ThreadScratch({
 const exists = (path: string) => access(path).then(() => true, () => false)
 const inspect = async () => (await scratch.preview()).entries[0]!
 try {
-  assert.equal((await scratch.settings()).mode, "remove", "disposable scratch goes by default")
+  assert.equal((await scratch.settings()).mode, "preview", "nothing goes by itself until the person turns it on")
   await scratch.configure({ mode: "preview", idleDays: 7, kept: [] })
   const [path, same] = await Promise.all([scratch.ensure(thread), scratch.ensure(thread)])
   assert.equal(path, same, "concurrent launch preparation shares the same root acquisition")
@@ -112,18 +112,38 @@ try {
     assert.equal(recovered.entries.find(row => row.thread === abandoned)?.removed, true, "restart retires completed ownership of a finished run")
   } finally { restarted.close() }
 
-  // The computer restarted and numbers its disk otherwise: the folder is still the Thread's, by its inode and its age.
+  // A record names its folder by inode and when it was made, where the disk says (APFS, NTFS, ext4 through statx).
   const kept = ThreadIdSchema.parse(randomUUID())
   const keptPath = await scratch.ensure(kept), keptNote = join(registry, `${kept}.json`)
   const registered = JSON.parse(await readFile(keptNote, "utf8"))
-  const renumbered = { ...registered, usedAt: Date.now(), identity: { ...registered.identity, device: "1" } }
+  const born = (await lstat(keptPath, { bigint: true })).birthtimeNs
+  assert.equal(registered.identity.born, born > 0n ? String(born) : undefined, "the record names when its folder was made")
+  const reason = async () => (await scratch.preview()).entries.find(row => row.thread === kept)!.reason
+  if (born > 0n) {
+    // The computer restarted and numbers its disk otherwise: the inode and its time are still the folder.
+    await writeFile(keptNote, JSON.stringify({ ...registered, identity: { ...registered.identity, device: "1" } }))
+    assert.doesNotMatch(await reason(), /replaced/)
+    assert.equal(await scratch.ensure(kept), keptPath)
+    assert.deepEqual(JSON.parse(await readFile(keptNote, "utf8")).identity, registered.identity, "and the record takes the disk's new number")
+    // A folder with the registered inode made at another time is another folder: ext4 hands a removed folder's inode
+    // to the next one made, and with removal on, that one would have gone as scratch.
+    await writeFile(keptNote, JSON.stringify({ ...registered, identity: { ...registered.identity, born: String(born + 1n) } }))
+    assert.match(await reason(), /replaced/)
+    await assert.rejects(scratch.ensure(kept), /replaced/)
+  }
+  // A record from before folders were named by their time: a folder made before it was last written is still the
+  // Thread's, on another disk number too, so a root waiting for the person's OK keeps waiting, and the next use names
+  // its time; one made after is a replacement, whatever its inode.
+  const older = { device: registered.identity.device, inode: registered.identity.inode }
+  const renumbered = { ...registered, usedAt: Date.now(), identity: { ...older, device: born > 0n ? "1" : older.device } }
   await writeFile(keptNote, JSON.stringify(renumbered))
-  assert.doesNotMatch((await scratch.preview()).entries.find(row => row.thread === kept)!.reason, /replaced/)
+  assert.doesNotMatch(await reason(), /replaced/)
   assert.equal(await scratch.ensure(kept), keptPath)
-  assert.deepEqual(JSON.parse(await readFile(keptNote, "utf8")).identity, registered.identity, "and the record takes the disk's new number")
-  // One made after the record was last written is another folder, whatever its inode.
-  await writeFile(keptNote, JSON.stringify({ ...renumbered, usedAt: Date.now() - 86_400_000 }))
-  await assert.rejects(scratch.ensure(kept), /replaced/)
+  assert.deepEqual(JSON.parse(await readFile(keptNote, "utf8")).identity, registered.identity, "and the record is named in full")
+  if (born > 0n) {
+    await writeFile(keptNote, JSON.stringify({ ...renumbered, usedAt: Date.now() - 86_400_000 }))
+    await assert.rejects(scratch.ensure(kept), /replaced/)
+  }
   await rm(keptNote); await rm(keptPath, { recursive: true })
 
   const recreated = await scratch.ensure(thread)
@@ -151,6 +171,27 @@ try {
   assert.ok(pending?.retainedPath?.endsWith(record.generation))
   await assert.rejects(scratch.ensure(interrupted), /incomplete|replaced/)
   assert.equal(await exists(pendingPath), false, "an unconfirmed generation is not recreated")
+
+  // A removal that stopped after the rename (the host quit, or Electron's Node met an `.asar`) is finished by the
+  // next pass, since the folder aside is still the registered one; another folder in its place stays for review.
+  const aside = join(dirname(pendingPath), `.scratch-retiring-${record.generation}`)
+  await writeFile(join(aside, "left-over"), "half removed")
+  const impostor = ThreadIdSchema.parse(randomUUID())
+  const impostorPath = await scratch.ensure(impostor), impostorNote = join(registry, `${impostor}.json`)
+  const impostorRecord = JSON.parse(await readFile(impostorNote, "utf8"))
+  await writeFile(impostorNote, JSON.stringify({ ...impostorRecord, retiring: true }))
+  const impostorAside = join(dirname(impostorPath), `.scratch-retiring-${impostorRecord.generation}`)
+  // Made while the registered folder still exists, so it can't be given that folder's freed inode, as Linux often
+  // hands the next directory made.
+  await mkdir(impostorAside); await rm(impostorPath, { recursive: true })
+  const settingsBefore = await scratch.settings()
+  await scratch.configure({ ...settingsBefore, mode: "remove" })
+  await scratch.run()
+  assert.equal(await exists(aside), false, "a generation renamed aside is removed by the next pass")
+  assert.equal(await exists(note), false, "its finished retirement leaves no record")
+  assert.equal(await exists(impostorAside), true, "a different folder aside is never removed")
+  assert.equal(JSON.parse(await readFile(impostorNote, "utf8")).retiring, true, "and its record stays for review")
+  await scratch.configure(settingsBefore)
 
   const partial = ThreadIdSchema.parse(randomUUID())
   await writeFile(join(registry, `${partial}.json`), JSON.stringify({ thread: partial, generation: randomUUID(), usedAt: now }))
@@ -364,7 +405,64 @@ try {
     assert.equal(env.MAKO_THREAD_SCRATCH_DIR, undefined, "nested hosts do not inherit another Thread's scratch")
   } finally { store.close(); await git.close() }
 
+  // Over its budget, scratch goes before its quiet days: the longest quiet first, only Threads quiet half a day, never
+  // what is open, kept or of an unknown owner, and only until it's a sixteenth under.
+  {
+    const HOUR = 3_600_000, day = 24 * HOUR
+    let clock = 100 * day, budget: number | null = 100, open: string[] = []
+    const quiet = new Map<string, number>(), sizes = new Map<string, number>()
+    const budgeted = new ThreadScratch({
+      root: join(root, "budget-data"), registry: join(root, "budget-owners"), settings: join(root, "budget-settings.json"), now: () => clock,
+      owner: (id) => quiet.has(id) ? { quietAt: quiet.get(id)! } : undefined, fin: () => false, using: async () => [],
+      openFiles: async () => open, privateBytes: async () => null,
+      budget: async () => budget, allocated: async (path) => sizes.get(path) ?? null,
+    })
+    try {
+      const roots = new Map<string, string>()
+      for (const [name, quietFor] of [["oldest", 50 * HOUR], ["older", 30 * HOUR], ["recent", HOUR], ["unknown", 60 * HOUR], ["open", 70 * HOUR]] as const) {
+        const id = ThreadIdSchema.parse(randomUUID())
+        clock -= quietFor
+        const path = await budgeted.ensure(id)
+        clock += quietFor
+        if (name !== "unknown") quiet.set(id, clock - quietFor)
+        await writeFile(join(path, "render"), name)
+        sizes.set(path, 40)
+        roots.set(name, path)
+      }
+      open = [join(roots.get("open")!, "render")]
+      const gone = async () => Object.fromEntries(await Promise.all([...roots].map(async ([name, path]) => [name, !await exists(path)] as const)))
+
+      // The budget is part of removing scratch by itself, which the person turns on.
+      await budgeted.configure({ mode: "remove", idleDays: 3, kept: [] })
+      budget = 1000
+      const under = await budgeted.run()
+      assert.deepEqual(under.budget, { bytes: 1000, usedBytes: 200, freedBytes: 0 }, "under the budget the pass only measures")
+      assert.equal(Object.values(await gone()).some(Boolean), false, "and removes nothing within the quiet days")
+
+      await budgeted.configure({ mode: "preview", idleDays: 3, kept: [] })
+      budget = 100
+      await budgeted.run()
+      assert.equal(Object.values(await gone()).some(Boolean), false, "with removal turned off, the budget removes nothing")
+      await budgeted.configure({ mode: "remove", idleDays: 3, kept: [] })
+
+      const over = await budgeted.run()
+      assert.deepEqual(await gone(), { oldest: true, older: true, recent: false, unknown: false, open: false },
+        "the longest quiet go first; a Thread quiet under half a day, one of unknown state and open scratch stay")
+      assert.deepEqual(over.budget, { bytes: 100, usedBytes: 200, freedBytes: 80 })
+      assert.equal(over.entries.filter((entry) => entry.overBudget).length, 2)
+
+      // Under its goal it stops: a sixteenth under the budget, not every root that qualifies.
+      sizes.set(roots.get("recent")!, 40)
+      clock += day
+      budget = 75
+      const stops = await budgeted.run()
+      assert.equal(await exists(roots.get("recent")!), false, "a root quiet past half a day now goes")
+      assert.equal(stops.budget?.freedBytes, 40)
+      assert.deepEqual(budgeted.budgetReport(), { at: new Date(clock).toISOString(), bytes: 75, usedBytes: 120, freedBytes: 40 }, "Settings reads what the last pass measured")
+    } finally { budgeted.close() }
+  }
+
   scratch.close()
   await assert.rejects(scratch.ensure(thread), /stopping/)
-  console.log("Thread scratch: preview/opt-in, ended and idle, keep, active/open/unknown, changing activity, generation replacement, symlink and durable-data guards passed")
+  console.log("Thread scratch: preview/opt-in, ended and idle, budget, keep, active/open/unknown, changing activity, generation replacement, symlink and durable-data guards passed")
 } finally { scratch.close(); await rm(root, { recursive: true, force: true }) }

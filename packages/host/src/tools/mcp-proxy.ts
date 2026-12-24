@@ -28,7 +28,7 @@ const RETURNED = ["content-type", "mcp-session-id", "mcp-protocol-version"] as c
 const NOT_THROUGH_MAKO = -32601
 
 /** One list of servers a conversation reaches through Mako: Mako's own, or its Thread's (`ThreadServers`). */
-type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey"> & Partial<Pick<McpList, "enrollment">>
+type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey"> & Partial<Pick<McpList, "enrollment" | "release">>
 
 export interface McpProxyDeps {
   list: ServedList
@@ -63,6 +63,8 @@ export class McpProxy {
   readonly #enrollments = new Map<string, ServedList["enrollment"]>()
   /** By grant, then server name. */
   readonly #running = new Map<string, Map<string, Promise<Running>>>()
+  /** The conversation each open grant is for: the borrower its values were lent to. */
+  readonly #conversations = new Map<string, string>()
 
   constructor(deps: McpProxyDeps) {
     this.#deps = deps
@@ -79,6 +81,7 @@ export class McpProxy {
    */
   open(grant: string, conversationId: string): string[] {
     this.#enrollments.set(grant, this.#deps.list.enrollment)
+    this.#conversations.set(grant, conversationId)
     // A Thread's own servers all go through here, with values or without: none is projected into a harness's config.
     const own = this.#deps.threadList?.(conversationId)
     // Mako's remote server for outside agents never reaches a Thread, under any name (`isMakoExternal`).
@@ -119,18 +122,44 @@ export class McpProxy {
     }
   }
 
-  /** Stops every stdio server a grant started. */
+  /**
+   * Stops every stdio server a grant started and releases the leases its values were lent under: nothing of the grant
+   * uses them now, and released they no longer stand live in the device's borrowing state until they expire a day on.
+   */
   close(grant: string): void {
     this.#enrollments.delete(grant)
+    const conversationId = this.#conversations.get(grant)
+    this.#conversations.delete(grant)
     const running = this.#running.get(grant)
-    if (!running) return
     this.#running.delete(grant)
-    for (const started of running.values()) void started.then((each) => each.transport.close(), () => undefined)
+    const stopped = [...(running?.values() ?? [])].map((started) => started.then((each) => each.transport.close(), () => undefined))
+    if (conversationId !== undefined) void Promise.all(stopped).then(() => this.#release(grant, conversationId))
+  }
+
+  /** Releases a grant's leases on each list its servers came from: Mako's and its Thread's own. */
+  async #release(grant: string, conversationId: string): Promise<void> {
+    const prefix = `${grantCorrelation(grant)}:`
+    for (const list of new Set([this.#deps.list, this.#deps.threadList?.(conversationId)]))
+      try {
+        await list?.release?.(conversationId, prefix)
+      } catch (error) {
+        hostLog("tools", "a closed grant's leases weren't released", { problem: errorMessage({ error }).slice(0, 200) })
+      }
+  }
+
+  /** A grant's values, lent under its lease; released again if it closed while they were lent, so none outlives it. */
+  async #values(grant: string, conversationId: string, server: McpListServer, list: ServedList): ReturnType<ServedList["values"]> {
+    const values = await list.values(server, leaseOf(grant, conversationId, server))
+    if (!this.#enrollments.has(grant)) {
+      await this.#release(grant, conversationId)
+      throw new Error("The grant closed while its values were lent")
+    }
+    return values
   }
 
   async #http(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "http" | "sse" }>, list: ServedList, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
     const key = list.signInKey(server.name)
-    const values = await list.values(server, leaseOf(grant, conversationId, server))
+    const values = await this.#values(grant, conversationId, server, list)
     if ("missing" in values) {
       answerMissing(response, message, server.name, values.missing, this.#deps.onMachine)
       return
@@ -246,7 +275,7 @@ export class McpProxy {
     const known = servers.get(server.name)
     if (known) return known
     const started = (async (): Promise<Running> => {
-      const values = await list.values(server, leaseOf(grant, conversationId, server))
+      const values = await this.#values(grant, conversationId, server, list)
       if ("missing" in values) throw new MissingValues(values.missing)
       const { getDefaultEnvironment } = await heavy.mcpStdioClient.load("a stdio server on Mako's list")
       const cwd = this.#deps.cwd(conversationId)
@@ -307,5 +336,10 @@ function answerMissing(response: ServerResponse, message: JSONRPCMessage | undef
  * The grant is a bearer token, so the lease log names it by a digest.
  */
 function leaseOf(grant: string, conversationId: string, server: McpListServer) {
-  return { thread: conversationId, correlationId: `mcp-proxy:${createHash("sha256").update(grant).digest("hex").slice(0, 16)}:${server.name}` }
+  return { thread: conversationId, correlationId: `${grantCorrelation(grant)}:${server.name}` }
+}
+
+/** What every lease a grant takes is correlated by, before its server's name. */
+function grantCorrelation(grant: string): string {
+  return `mcp-proxy:${createHash("sha256").update(grant).digest("hex").slice(0, 16)}`
 }

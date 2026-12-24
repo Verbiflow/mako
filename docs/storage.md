@@ -66,12 +66,21 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 | Store | Goes by itself | Goes with the person's OK |
 | --- | --- | --- |
 | Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |
-| Installed packages | A finished Fin's checkout that uncommitted work keeps loses its `node_modules`/`.venv` after the quiet days. | |
+| Installed packages | A finished Fin's or archived Thread's checkout that stays (uncommitted work, or its quiet days not yet up) loses its `node_modules`/`.venv` once quiet a day. | |
 | Shared installs | An install in `installs/<key>` that no checkout's links reach and nothing used for three days, and what a stopped build left. Looked at every six hours (`SharedInstalls.prune`, `docs/git.md`). | |
-| Scratch | Registered scratch three quiet days after its Thread finishes, or once it's archived. | An agent-made `scratch` nothing registered, with its Thread's other data. |
-| Thread data | A Thread's folder from before scratch had a place of its own, once the Thread is archived, or is a Fin that finished under closed Apexes and stayed quiet. Looked at hourly. | A finished personal Thread's, a Thread this Mac no longer lists, and a folder's shared app data. |
+| Scratch | Nothing, unless the person turns it on (below). Then: registered scratch some quiet days (three unless they choose) after its Thread finishes, or once it's archived; over its budget (5% of the disk, 10–64 GiB), the roots whose Threads have been quiet longest go first, once quiet half a day, until scratch is a sixteenth under it. | Any root nothing uses and nothing keeps (a `.keep`, a live receipt): what would go by itself, and what only its quiet days keep. |
+| Thread data | Nothing, unless the person turns on scratch removal. Then: a Thread's folder from before scratch had a place of its own, once the Thread is archived, or is a Fin that finished under closed Apexes and stayed quiet, and with "Remove both" a Fin's own data folder too. Looked at hourly. | Those folders, an agent-made `scratch` nothing registered, a finished personal Thread's, a Thread this Mac no longer lists, and a folder's shared app data. |
 | Rewind checkpoints | The oldest past the 8 GiB budget, whatever folder or conversation they're in, except what something still needs (*What a rewind point waits for*, below). This includes checkpoints of removed worktrees and moved branches, and those a worktree took before it was made again at the same path. Those no turn will ever name go within the budget too. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought a sixteenth under it in passes seconds apart. | |
 | Update builds | A private build copy no build used for two weeks. | |
+
+Scratch and Thread data are off until the person turns removal on in Settings › Maintenance ("Thread scratch and
+Fins' data"). On 2026-12-23 they chose never to have scratch cleared by itself: Threads doing important work keep
+renders, frames and builds there, and a PC's 640 GiB of it was mostly finished Fins' outputs that a Thread still
+working might read. Off covers every path: the hourly pass, the budget, and the low-disk pass, which takes only what
+can go `now`; off, a root that could go is offered as needing their OK instead (`OFF_REASON` in
+`workspaces/thread-scratch.ts`). A profile that never saved these settings is off, older ones included; one the person
+saved keeps their choice. Settings › Storage still shows scratch's size, and the person removes any root nothing uses
+with one click.
 
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
 can already explain why a checkout stays. The default background pass leaves a recently
@@ -111,10 +120,21 @@ never a journal file's time: hosts rewrite journals as they open, checkpoint and
 Mac's ~650 journals had been rewritten within two days, so only 27 of ~141 quiet checkouts were candidates and no
 registered scratch aged out. Worktrees and scratch read the same quiet time.
 
-A registered folder is told from one put in its place by its inode and its disk's number. A computer can number its
-disk otherwise after a restart, so a folder with the registered inode that was made before its record was last written
-is still the Thread's. On 2026-12-19 a Mac's restart had 516 of them refused: agents started without a scratch folder,
-and no scratch was removed.
+A registered folder is told from one put in its place by its inode and when it was made. An inode alone isn't enough:
+ext4 gives the next folder made the inode of one just removed, so a folder removed and made again in place has the
+registered one's number, and with removal on it could have gone as scratch. The time it was made comes from the disk
+(APFS, NTFS, ext4 through statx), and a record names it once its Thread uses the folder; the two hold whatever the
+disk's number, which a computer can change after a restart (on 2026-12-19 a Mac's restart had 516 folders refused under
+the old inode-and-number check: agents started without a scratch folder, and no scratch was removed). A record from
+before has no time, and a folder made after the record was last written is a replacement; one made before is still the
+Thread's, so a root waiting for the person's OK keeps waiting. Where the disk keeps no such time, nothing tells the two
+apart, so a root there is used but never removed, and Settings says why.
+
+Every retirement removes trees with `removeTree` (`base/physical-files.ts`), the disk as it is. The host runs under
+Electron's Node, whose `node:fs` takes an `.asar` file for a folder: its `rm` stopped with ENOTEMPTY in every
+`node_modules/electron` and every packaged app an agent built in scratch. On 2026-12-23 one Mac had 34 checkouts with
+a half-removed `.retired-packages-*` beside them and three scratch generations (1 GiB) held "unconfirmed" for good.
+A scratch pass now finishes a generation renamed aside when the folder there is still the registered one.
 
 A Fin made from another Thread's worktree records that worktree as its source. Once that one is gone, the Fin's
 checkout couldn't retire ("Restore the original project before retiring this checkout."). The cold pass points it at
@@ -543,8 +563,15 @@ A write is right when it is in proportion to what changed. What wasn't, and what
   `@mako/lazy/clone-file` starts `cp -c` there. Use it for any copy that needn't be written again.
 - **The borrowing record** (`borrowing-snapshot.ts`) is written only when it changed. What a device says of itself, its
   room above all, is in `devices.json`, which names the very `state.json` it was said over and counts over no other.
+  A lease's answer is written as the lease's ID alone (`slimAnswers`): whole, every lease was in the record twice, and
+  a working Mac's 6.9 MB record is 4.4 MB without the copies. Every build since need keys took their `v2` form reads
+  a lease's answer by that ID and takes the lease from the record's leases, and a build from before never looks up a
+  `v2` key, so no version or transition was needed. An older build writes the answers whole again, and they read
+  here as before (`test-local-borrowing.ts`).
 - **The remembered cloud conversations** keep Fin routes in `cloud/fin-routes.json`. `conversations.json` says so
   (`finRoutesApart`): without that, an older build wrote it since, and the routes it holds are the ones that count.
+- **The session catalog's cache** (`catalog.ts`, `CACHE_SAVE_MS`) is saved five minutes after the first change since the
+  last save and as the catalog stops: a session reader's 2.7 MB cache saved every 30 seconds was 5 to 9 MB a minute.
 - **The worktree summaries** (`worktree-summary-cache.ts`) only spare a new host some reading, so they are saved every
   five minutes and as the host stops.
 

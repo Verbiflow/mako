@@ -6,6 +6,7 @@ import { SnapshotCatalogWriter } from "./snapshot-catalog-writer.js"
 import type { SnapshotSettlement } from "../contracts/snapshot-budget.js"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync } from "node:fs"
+import { removeTree } from "../base/physical-files.js"
 import { present } from "../base/present.js"
 import {
   copyFile,
@@ -372,7 +373,7 @@ export class WorkspaceSnapshots {
     await rename(path, retired)
     const current = await lstat(retired, { bigint: true })
     if (current.dev !== info.dev || current.ino !== info.ino || !current.isDirectory() || current.isSymbolicLink()) throw new Error("Checkpoint retirement is unconfirmed; it is retained for review.")
-    await rm(retired, { recursive: true, force: false })
+    await removeTree(retired)
     await this.catalog.delete(record.id)
     this.reused.delete(record.id)
     this.taken.delete(record.id)

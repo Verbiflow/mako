@@ -599,7 +599,12 @@ function parseItem(payload: JsonObject, at: string | undefined, unreadable: (kin
     }
     case "FileChange": {
       const patch = FileChangeItem.safeParse(item).data
-      return patch ? patchItem(at, patch.id, patch.changes, patch.status !== "completed") : unreadable("event_msg item_completed FileChange")
+      if (!patch) return unreadable("event_msg item_completed FileChange")
+      // Its turn, as a command's: a reader begun inside that turn places it, where one that named no turn could be
+      // any turn's and sends the reader back to a whole read.
+      const turnId = stringValue(payload["turn_id"])
+      const startedAt = StartedAt.safeParse(payload["started_at_ms"]).data
+      return { ...patchItem(at, patch.id, patch.changes, patch.status !== "completed"), ...turnId && { turnId }, ...startedAt !== undefined && { startedAt } }
     }
     case "ContextCompaction": {
       const id = stringValue(item?.["id"])

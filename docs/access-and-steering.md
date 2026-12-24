@@ -1539,7 +1539,11 @@ budgets so a busy runner can't fail them and a real regression still does.
 Counts fail at once: words missed, whole snapshots read, batches past one a
 paint frame (`LIVE_FRAME_MS`) of the words
 the model wrote, and bytes a token as if each batch carried the plan's two
-tokens, so the runner's pace doesn't move them; and the design itself (the
+tokens, so the runner's pace doesn't move them; the harness's record of the
+conversation, which a batch carries once a turn has ended and it is read, at
+most a page a turn and counted apart from the bytes a token (whether the last
+turn's came before the steady turns were over moved them by ten, 149 to 160,
+with the runner's timing); and the design itself (the
 protocol's silence and probe within the stall budget, a frame of at least two
 tokens). Times, and a change held past the status budget that a device
 never showed, are read past the owner's own showing, which leaves the

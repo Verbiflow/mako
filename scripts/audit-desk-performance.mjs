@@ -959,9 +959,13 @@ const PHASES = {
           else await wait(16)
         }
         assert.ok(found, "the heavy turn")
-        const SHOW_ALL = "[...document.querySelector('[data-audit-show-all]').querySelectorAll('button')].find((button) => /^Show all [\\d,]+ characters/.test(button.innerText))"
+        // Read by its text, not by what's drawn: a turn out of view isn't drawn (`content-visibility: auto`), and its
+        // `innerText` is empty. On CI's Mac, whose screen leaves the window 653 px tall, opening the turn's fold held the
+        // reader's place below it and left the whole turn above the view, so no button read "Show all".
+        const SHOW_ALL = "[...document.querySelector('[data-audit-show-all]').querySelectorAll('button')].find((button) => /^Show all [\\d,]+ characters/.test(button.textContent))"
         for (let each = 0; each < 12 && !(await desk.evaluate(`Boolean(${SHOW_ALL})`)); each += 1) {
-          await desk.evaluate("(() => { const closed = document.querySelector('[data-audit-show-all] button[aria-expanded=false]'); closed?.click(); return true })()")
+          // Each closed part brought into view before it's pressed, as a reader opens what they see.
+          await desk.evaluate("(() => { const closed = document.querySelector('[data-audit-show-all] button[aria-expanded=false]'); closed?.scrollIntoView({ block: 'center' }); closed?.click(); return true })()")
           await wait(400)
         }
         assert.ok(await desk.evaluate(`Boolean(${SHOW_ALL})`), "the output's Show all")

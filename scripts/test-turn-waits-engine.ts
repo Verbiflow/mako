@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { withoutFinReports } from "@mako/host/contracts/fin-reports"
 import type { PullReading } from "@mako/host/contracts/pull-waits"
 import type { TurnWaitResult } from "@mako/host/contracts/thread-tools"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
@@ -93,7 +94,8 @@ try {
   const note = apexTexts.find((text) => text.startsWith("Mako: the wait \"Waiting for the docs Fin\" is over."))
   assert.ok(note, `the Apex hears the note: ${JSON.stringify(apexTexts)}`)
   assert.match(note!, /- fin:docs: done: Wrote the docs page; nothing left open\./)
-  const request = world.live.held(apex.conversation)?.requests.find((each) => each.text === note)
+  // The request keeps the folded digest's cards, which its harness isn't sent (`withoutFinReports`).
+  const request = world.live.held(apex.conversation)?.requests.find((each) => withoutFinReports(each.text) === note)
   assert.deepEqual(request?.actor, { kind: "service", name: "turn-wait" }, "Mako's words, never the person's")
   await world.agents.turnWaits.settled()
   assert.equal(world.store.undeliveredTurnWaits().length, 0)

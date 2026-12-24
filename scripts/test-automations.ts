@@ -1,3 +1,4 @@
+import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { z } from "zod"
@@ -14,7 +15,7 @@ import { PROPOSAL_TTL_MS } from "@mako/host/contracts/config-proposals"
 import { USER_AUTOMATIONS, AutomationDefinitionSchema, automationClientKey, automationDiff, automationFingerprint, branchFor, isApproved, scheduleOccurrence, type AutomationDefinitionInput, type AutomationRun } from "@mako/host/contracts/automations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { parseAutomationFile } from "@mako/host/workspaces/automation-file"
-import { AutomationStore, automationRunConversations, runsFileName } from "@mako/host/workspaces/automation-store"
+import { AutomationStore, automationRunConversations, GATE_KEYS_INLINE, runsFileName } from "@mako/host/workspaces/automation-store"
 import { Automations, automationUuid, AutomationNotStartedError, gateContext, type AutomationClaims, type AutomationLaunch, type AutomationThreadReading, type GateOutcome } from "@mako/host/workspaces/automations"
 import { reserveStanding, standingTarget } from "@mako/host/workspaces/automation-start"
 import { headSignature, type GitLayout } from "@mako/host/workspaces/automation-head"
@@ -390,6 +391,41 @@ await test("a build from before the run files, started on this state, decides as
   await back.automations.setEnabled(folder, "long", false)
   const rewritten = JSON.parse(await readFile(join(older, "runs", runsFileName(folder, "capped")), "utf8")).runs
   assert.equal(rewritten.length, 3, "and written back to its file")
+})
+
+await test(`an older build finds the newest ${GATE_KEYS_INLINE} gate keys inline, and runs an older one once more`, async () => {
+  const folder = await project([{ id: "gated", name: "Gated", prompt: brief, triggers: [{ kind: "schedule", cron: "0 * * * *" }], gate: { command: "check", timeoutS: 30 } }])
+  const state = join(scratch, "gate-cap-state")
+  const world = makeWorld(state, [folder])
+  await turnOn(world, folder, "gated")
+  const keys = Array.from({ length: GATE_KEYS_INLINE + 2 }, (_, index) => `k${index + 1}`)
+  for (const key of keys) {
+    world.setGate(() => ({ exit: 0, stdout: JSON.stringify({ key }), stderr: "" }))
+    world.clock.now += HOUR
+    await world.automations.tick(world.clock.now)
+    const ran = runsOf(world, folder, "gated")[0]!
+    assert.equal(ran.gate?.key, key)
+    await end(world, ran, "done")
+  }
+  const { runsFiles: _mark, ...unmarked } = JSON.parse(await readFile(join(state, "state.json"), "utf8"))
+  const inline: AutomationRun[] = unmarked.projects[folder].automations.gated.runs
+  assert.deepEqual(inline.map((run) => run.gate?.key), keys.slice(2).reverse(), "the newest keys' covered runs, no more")
+  const older = join(scratch, "gate-cap-older")
+  await mkdir(older, { recursive: true })
+  await writeFile(join(older, "state.json"), JSON.stringify(unmarked))
+  const old = makeWorld(older, [folder], { now: world.clock.now })
+  await old.automations.start()
+  const gateHour = async (key: string) => {
+    old.setGate(() => ({ exit: 0, stdout: JSON.stringify({ key }), stderr: "" }))
+    old.clock.now += HOUR
+    await old.automations.tick(old.clock.now)
+    return runsOf(old, folder, "gated")[0]!
+  }
+  assert.equal((await gateHour(keys[2]!)).status, "gate-skipped", "the oldest key still inline isn't run again")
+  const rerun = await gateHour(keys[1]!)
+  assert.equal(rerun.status, "fired", "a key older than those runs once more: the cost the cap takes")
+  await end(old, rerun, "done")
+  assert.equal((await gateHour(keys[1]!)).status, "gate-skipped", "and only once")
 })
 
 await test("a commit trigger's tick reads HEAD with git only when the files git moves it with changed", async () => {

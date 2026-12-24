@@ -30,6 +30,8 @@ import {
   satisfies,
   SESSION_LOST_BEATS,
   WAIT_MAX_MS,
+  RELEASED_RETIRE_MS,
+  RETIRE_MS,
 } from "../dist/borrow.js"
 
 const ACCOUNT = "acct-a"
@@ -745,6 +747,40 @@ describe("borrowing: exact cases", () => {
     }
     assert.ok(Object.keys(state.leases).length <= 24 * 7 + 1, `${Object.keys(state.leases).length} leases kept`)
     assert.ok(Object.keys(state.answers).length <= 24 * 7 + 1, `${Object.keys(state.answers).length} answers kept`)
+  })
+
+  test("a released lease leaves the state an hour after it ends, an expired one a week after; the log has each", () => {
+    let state = step(emptyBroker(ACCOUNT), { type: "grant", grant: base(), at: 1 }).state
+    const logged = []
+    const at = (input) => {
+      const result = step(state, input)
+      state = result.state
+      for (const effect of result.effects) if (effect.effect === "log") logged.push(`${effect.event.event}:${effect.event.lease ?? effect.event.correlationId}`)
+      return result
+    }
+    const content = { version: sha("x"), size: 1 }
+    at({ type: "borrow", need: need({ correlationId: "released" }), at: 10, lease: "l-released", ask: "a1", content })
+    at({ type: "borrow", need: need({ correlationId: "expiring" }), at: 10, lease: "l-expiring", ask: "a2", content })
+    at({ type: "release", lease: "l-released", at: 20 })
+    at({ type: "tick", at: 20 + RELEASED_RETIRE_MS - 1 })
+    assert.equal(state.leases["l-released"]?.ended?.why, "released", "kept until its hour is up")
+    at({ type: "tick", at: 20 + RELEASED_RETIRE_MS })
+    assert.equal(state.leases["l-released"], undefined, "a released lease is let go an hour after")
+    assert.equal(state.answers[needKey(mac, "released")], undefined, "and the answer naming it")
+    const expiredAt = state.leases["l-expiring"].lease.expiresAt
+    at({ type: "tick", at: expiredAt + RELEASED_RETIRE_MS })
+    const expired = state.leases["l-expiring"]?.ended
+    assert.equal(expired?.why, "expired", "an expired one ends")
+    at({ type: "tick", at: expired.at + RELEASED_RETIRE_MS })
+    assert.ok(state.leases["l-expiring"], "and is kept past the hour")
+    at({ type: "tick", at: expired.at + RETIRE_MS - 1 })
+    assert.ok(state.leases["l-expiring"], "until its week is up")
+    at({ type: "tick", at: expired.at + RETIRE_MS })
+    assert.equal(state.leases["l-expiring"], undefined)
+    assert.deepEqual(logged, ["granted:l-released", "granted:l-expiring", "released:l-released", "expired:l-expiring"], "the log records every lend and end, whatever the state keeps")
+    // A replay of the released need once it's gone is decided afresh: a new lease, not the old answer.
+    const again = at({ type: "borrow", need: need({ correlationId: "released" }), at: expired.at + RETIRE_MS, lease: "l-again", ask: "a3", content })
+    assert.equal(again.answer.lease?.id, "l-again")
   })
 
   test("a cloud Thread's simulator waits for a busy Mac, starts the moment a slot frees, runs on heartbeats and is lost without them", () => {

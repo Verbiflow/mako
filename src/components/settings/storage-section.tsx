@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { FolderOpenIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
-import type { StorageBudgetSettings, StorageCollection, StoragePart, StorageReport } from "@mako/host/contracts/storage"
+import type { ScratchBudget, StorageBudgetSettings, StorageCollection, StoragePart, StorageReport } from "@mako/host/contracts/storage"
 import { Action, Chip, IconAction, ListCard, ListCardRow, MendLine, Meter } from "@/components/ui/kit"
 import { mend, type Mend } from "@/lib/mend"
 import { IfCanReveal } from "@/components/ui/machine-gate"
@@ -25,7 +25,14 @@ const TRIGGERS = {
   "low disk": "when the disk ran low",
 } satisfies Record<StorageCollection["trigger"], string>
 
-function PartRow({ part, largest }: { part: StoragePart; largest: number }) {
+/** Every Thread's scratch against its budget, under the folder that holds it. */
+function scratchLine(scratch: ScratchBudget): string {
+  const over = scratch.usedBytes > scratch.bytes
+  const freed = scratch.freedBytes ? `; its last pass freed ${formatBytes(scratch.freedBytes)} of the longest quiet Threads'` : ""
+  return `Scratch holds ${formatBytes(scratch.usedBytes)} of its ${formatBytes(scratch.bytes)} budget${over && !scratch.freedBytes ? ", over it: what's in use or quiet under half a day stays" : ""}${freed}.`
+}
+
+function PartRow({ part, largest, scratch }: { part: StoragePart; largest: number; scratch?: ScratchBudget }) {
   return (
     <ListCardRow className="flex items-center gap-3">
       <div className="min-w-0 flex-1">
@@ -34,6 +41,7 @@ function PartRow({ part, largest }: { part: StoragePart; largest: number }) {
           {part.collected ? <Chip tone="positive">Collected by Mako</Chip> : null}
         </div>
         {part.detail ? <div className="mt-0.5 text-label text-faint">{part.detail}</div> : null}
+        {scratch ? <div className="mt-0.5 text-label text-muted-foreground" data-scratch-budget>{scratchLine(scratch)}</div> : null}
         <Meter className="mt-1.5" value={largest ? part.bytes / largest : 0} />
       </div>
       <span className="w-20 shrink-0 text-right font-mono text-label text-muted-foreground tabular-nums">{formatBytes(part.bytes)}</span>
@@ -201,7 +209,7 @@ export function StorageSection() {
         {parts.length ? (
           <div data-storage-parts>
             <ListCard>
-              {parts.map((part) => <PartRow key={`${part.path}:${part.id}`} part={part} largest={largest} />)}
+              {parts.map((part) => <PartRow key={`${part.path}:${part.id}`} part={part} largest={largest} scratch={part.id === "thread-data" ? report?.scratch : undefined} />)}
             </ListCard>
           </div>
         ) : null}

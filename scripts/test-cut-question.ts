@@ -181,7 +181,8 @@ try {
       const reports = () => world.store.reportsOf(child, 0)
       const cutQuestions = () => reports().filter((report) => report.id.includes(":cut:"))
       const digests = () => world.prompts.filter((prompt) => prompt.conversation === apex && prompt.text.startsWith(FROM_AGENTS))
-      const carrying = (id: string) => digests().filter((prompt) => prompt.text.split("<mako-reports>")[1]?.includes(`"report":${JSON.stringify(id)}`)).length
+      // The harness is sent a digest's words without its cards (`withoutFinReports`); the words Mako shows keep them.
+      const carrying = (id: string) => digests().filter((prompt) => (prompt.shown ?? prompt.text).split("<mako-reports>")[1]?.includes(`"report":${JSON.stringify(id)}`)).length
       const heardOnce = async () => {
         await world.settle()
         assert.equal(world.store.undeliveredReports().length, 0, `${ending}: every report was heard`)

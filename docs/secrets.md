@@ -59,6 +59,29 @@ a handed host, and `test-data-key.ts` with one stuck on a keychain prompt. `test
 with SIGKILL at each persistence boundary, resumes, races two rotators, quarantines unopenable records, and checks a live host, grants and rollback;
 `npm run test:secrets-keychain` uses the real one, in a scratch home's own keychain, with two binaries: it fails on any prompt.
 
+### A Thread's keys under leases
+
+A saved value a Thread's launch takes is lent to that Thread under a lease of the device's grant
+(`GrantedSecrets.lend`), and the lease log records it by name and version. A server on Mako's MCP list takes its
+values per grant (`McpProxy`); a model connection's key is taken as a session's launch is prepared: execution
+admission passes the launching Thread and its checkout to `HarnessAccounts.launch`, and `routeLaunches` lends each key
+under a correlation of that launch's own, released with the account hold when the session ends (`AccountLaunch.lent`).
+A launch for the host itself (a discovery, a sign-in) has no Thread and reads the key without a lease. The release
+runs after the close. `test-model-connections.ts` and `test-mcp-proxy.ts` hold it, through the facade the host hands
+its domains (`openedSecrets`).
+
+The saved keys' grants, leases and lease log are kept in a borrowing folder of their own, `secret-borrowing` beside
+the host's data (`secretBorrowingFolder`). Until then they shared the device's `borrowing` folder with the worktrees'
+carried files, one lease per file per worktree, so a lend stepped and rewrote all of those and waited out their hourly
+renewal: a working Mac's shared state was 6.9 MB, 4,408 leases, none of them a saved key's. A lend there took 1.2 ms
+alone, 5.3 ms beside 800 other leases and 27 to 29 ms beside 5,000; in its own folder it takes about 1 ms however many
+the worktrees hold (`npx tsx scripts/bench-secret-lend.ts`). Its own leases still count, at 3.9 ms with 800 of them:
+a saved key's lease is released as its launch or grant closes and leaves the state an hour later, so they are tens. An older build beside this one, or the same Mac rolled back, still lends
+saved keys in the shared folder, so a value replaced or deleted here and a grant closed here (`releaseLent`) reach the
+leases it holds there too, each written in that folder's log, while it holds any; once it holds none it's read again
+only after its state changes (`GrantedSecrets.#former`). Setup's Stop ends a grant in every broker of the device that
+holds it. `test-secret-grants.ts` and `test-setup.ts` hold it.
+
 ## Mako API keys
 
 A key for Mako's public API (`mk_live_…`) is the account's, not the host's: the person makes, lists and revokes keys in

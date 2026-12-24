@@ -101,6 +101,33 @@ assert.ok("lease" in again && again.lease.id === lent.lease.id, "one launch, one
   await secrets.delete("saved-key", "connection/held")
 }
 
+// A launch's leases are released as its grant closes (`releaseLent`), by its correlation alone: another launch of the
+// same Thread and value, open at once, keeps its lease, and its kept lease still answers. The released one, kept in
+// memory before, answers no more.
+{
+  await secrets.write("saved-key", "connection/shared", CANARY)
+  const lendAs = (correlation: string) => secrets.lend("saved-key", "connection/shared", thread, "a launch's key", correlation)
+  const closing = await lendAs("grant-a:server:value")
+  const staying = await lendAs("grant-b:server:value")
+  assert.ok("lease" in closing && "lease" in staying && closing.lease.id !== staying.lease.id)
+  assert.ok("lease" in await lendAs("grant-a:server:value"), "kept in memory")
+  await secrets.releaseLent(thread.thread, "grant-a:")
+  assert.equal((await secrets.broker.lease(closing.lease.id))?.ended, "released", "the closed grant's lease is released")
+  assert.equal((await secrets.broker.lease(staying.lease.id))?.ended, undefined, "another live launch's lease of the same value stays")
+  await secrets.releaseLent("another-thread", "grant-b:")
+  assert.equal((await secrets.broker.lease(staying.lease.id))?.ended, undefined, "another Thread's release never reaches it")
+  const after = await lendAs("grant-b:server:value")
+  assert.ok("lease" in after && after.lease.id === staying.lease.id && after.record.value === CANARY, "and it goes on under the lease it had")
+  const released = await lendAs("grant-a:server:value")
+  assert.ok("refusal" in released, "a released lease isn't answered from memory")
+  const logged: string[] = []
+  for await (const event of secrets.broker.events()) if (event.lease === closing.lease.id) logged.push(event.event)
+  assert.deepEqual(logged, ["granted", "released"])
+  await secrets.releaseLent(thread.thread, "grant-b:")
+  assert.equal((await secrets.broker.lease(staying.lease.id))?.ended, "released")
+  await secrets.delete("saved-key", "connection/shared")
+}
+
 // Replacing the value ends the lease on the old one and its grant; the next launch takes the new one.
 await secrets.write("saved-key", "connection/one", SECOND)
 assert.equal((await secrets.broker.lease(lent.lease.id))?.ended, "revoked")
@@ -162,6 +189,96 @@ assert.equal(olderRead(join(root, "secrets", "saved-key", "rolling.json")), "rol
   assert.ok("refusal" in after && after.refusal.refused === "revoked", "a revoke from another host stands")
 }
 
+// The saved keys keep a folder of their own, beside the device's shared one an older build still lends them in: a lend
+// here neither reads nor writes the shared state, and a replaced value or a closed grant made here reaches the older
+// build's leases there too, each in that folder's log.
+{
+  const shared = join(root, "borrowing-shared"), own = join(root, "secret-borrowing")
+  const older = new GrantedSecrets(store, shared)
+  const apart = new GrantedSecrets(store, own, {}, shared)
+  await apart.write("saved-key", "apart/one", CANARY)
+  const olderLent = await older.lend("saved-key", "apart/one", { thread: "t-older" }, "an older build's launch", "older-1")
+  assert.ok("lease" in olderLent, JSON.stringify(olderLent))
+  const sharedState = readFileSync(join(shared, "state.json"), "utf8")
+  const lent = await apart.lend("saved-key", "apart/one", { thread: "t-apart" }, "this build's launch", "apart-1")
+  assert.ok("lease" in lent && lent.record.value === CANARY)
+  assert.equal(readFileSync(join(shared, "state.json"), "utf8"), sharedState, "a lend here leaves the shared state as it was")
+  assert.deepEqual((await apart.broker.leases({ borrower: { thread: "t-apart" } })).map((lease) => lease.id), [lent.lease.id])
+  assert.ok(!(await older.broker.leases()).some((lease) => lease.id === lent.lease.id), "lent in the saved keys' own folder alone")
+
+  await apart.write("saved-key", "apart/one", SECOND)
+  assert.equal((await apart.broker.lease(lent.lease.id))?.ended, "revoked", "a replaced value ends this build's lease")
+  assert.equal((await older.broker.lease(olderLent.lease.id))?.ended, "revoked", "and the older build's, in the shared folder")
+  const sharedLog: string[] = []
+  for await (const event of older.broker.events()) if (event.lease === olderLent.lease.id) sharedLog.push(event.event)
+  assert.deepEqual(sharedLog, ["granted", "revoked"], "the shared folder's log says so")
+
+  // A grant closing here releases the older build's leases of its own need, and no other's.
+  await older.write("mcp-secret", "apart/key", CANARY)
+  const closing = await older.lend("mcp-secret", "apart/key", { thread: "t-older" }, "an older build's server", "mcp-proxy:closing:apart:Key")
+  const staying = await older.lend("mcp-secret", "apart/key", { thread: "t-older" }, "an older build's other server", "mcp-proxy:staying:apart:Key")
+  assert.ok("lease" in closing && "lease" in staying)
+  await apart.releaseLent("t-older", "mcp-proxy:closing:")
+  assert.equal((await older.broker.lease(closing.lease.id))?.ended, "released", "an older build's lease of the closed grant is released")
+  assert.equal((await older.broker.lease(staying.lease.id))?.ended, undefined, "another grant's stays")
+  await Promise.all([older.close(), apart.close()])
+}
+
+// A lease lasts a day, and a launch can go on longer (a server on Mako's list asks for its value on every request): the
+// next day's lease is lent, under a correlation of its own, and a host started since finds it again. A revoke, or a
+// record whose own time has passed, still refuses.
+{
+  const realNow = Date.now
+  let now = realNow()
+  Date.now = () => now
+  try {
+    const folder = join(root, "borrowing-days")
+    const days = new GrantedSecrets(store, folder)
+    await days.write("mcp-secret", "remote/x-api-key", CANARY)
+    const need = () => days.lend("mcp-secret", "remote/x-api-key", { thread: "t-day" }, "a long launch's server", "mcp-proxy:long:remote:X-Api-Key")
+    const first = await need()
+    assert.ok("lease" in first)
+    now += 23 * 60 * 60_000
+    const sameDay = await need()
+    assert.ok("lease" in sameDay && sameDay.lease.id === first.lease.id, "within its day, the one lease")
+    now += 2 * 60 * 60_000
+    const nextDay = await need()
+    assert.ok("lease" in nextDay && nextDay.record.value === CANARY, `a launch past its lease's day still has its value: ${JSON.stringify("refusal" in nextDay ? nextDay.refusal : "")}`)
+    assert.notEqual(nextDay.lease.id, first.lease.id)
+    assert.equal((await days.broker.lease(first.lease.id))?.ended, "expired", "the first day's lease ended as expired")
+    const again = await need()
+    assert.ok("lease" in again && again.lease.id === nextDay.lease.id, "the next day's lease, again")
+    const restarted = new GrantedSecrets(store, folder)
+    const found = await restarted.lend("mcp-secret", "remote/x-api-key", { thread: "t-day" }, "a long launch's server", "mcp-proxy:long:remote:X-Api-Key")
+    assert.ok("lease" in found && found.lease.id === nextDay.lease.id, "a host started since finds the current day's lease")
+    now += 25 * 60 * 60_000
+    const third = await need()
+    assert.ok("lease" in third && third.lease.id !== nextDay.lease.id, "and a third day's")
+    const granted: string[] = []
+    for await (const event of days.broker.events()) if (event.event === "granted" && event.borrower?.thread === "t-day") granted.push(event.lease ?? "")
+    assert.deepEqual(granted, [first.lease.id, nextDay.lease.id, third.lease.id], "one lease a day, each in the log")
+    await days.write("mcp-secret", "remote/x-api-key", SECOND)
+    const replaced = await need()
+    assert.ok("refusal" in replaced && replaced.refusal.refused === "revoked", "a replaced value still ends the launch's lease")
+    await days.write("mcp-secret", "remote/lapsing", CANARY, { expiresAt: new Date(now + 60 * 60_000).toISOString() })
+    const lapsing = () => days.lend("mcp-secret", "remote/lapsing", { thread: "t-day" }, "a value that lapses", "mcp-proxy:long:remote:Lapsing")
+    assert.ok("lease" in await lapsing())
+    now += 2 * 60 * 60_000
+    const lapsed = await lapsing()
+    assert.ok("refusal" in lapsed && lapsed.refusal.refused === "expired", "a record past its own time isn't lent another day")
+    // Its grant closing releases the day's lease it's on, as the first day's.
+    const closing = () => days.lend("mcp-secret", "remote/x-api-key", { thread: "t-day" }, "a long launch's server", "mcp-proxy:closing:remote:X-Api-Key")
+    assert.ok("lease" in await closing())
+    now += 25 * 60 * 60_000
+    const onDay = await closing()
+    assert.ok("lease" in onDay)
+    await days.releaseLent("t-day", "mcp-proxy:closing:")
+    assert.equal((await days.broker.lease(onDay.lease.id))?.ended, "released", "a closed grant's next day's lease is released")
+  } finally {
+    Date.now = realNow
+  }
+}
+
 // The host's own store hands the domains a facade over the store it opens (`openedSecrets`): its lending must reach
 // through it, or every Thread's value would be read without a lease (model connections' keys, MCP servers' values).
 {
@@ -172,6 +289,10 @@ assert.equal(olderRead(join(root, "secrets", "saved-key", "rolling.json")), "rol
   const lent = await facade.lend("mcp-secret", "linear/linear_api_key", { thread: "t-f" }, "linear's key on Mako's list", "facade-1")
   assert.ok("lease" in lent && lent.record.value === CANARY, JSON.stringify("refusal" in lent ? lent.refusal : "lent"))
   assert.deepEqual((await granted.broker.leases({ borrower: { thread: "t-f" } })).map((lease) => lease.id), [lent.lease.id], "under a lease the device's broker holds")
+  // Its releasing too: a grant's leases released through the facade end, as through the store.
+  assert.ok(facade.releaseLent, "the facade releases")
+  await facade.releaseLent("t-f", "facade-")
+  assert.equal((await granted.broker.lease(lent.lease.id))?.ended, "released", "a lease released through the facade ends")
 }
 
-console.log("secret grants: the host store's facade lends under the device's grant, older records read and never rewritten, format 2 read, every write readable by an older build, the checkout broker and another host over the same folder never undo a revoke, records saved earlier granted, a launch's key lent under a lease, one launch one lease, a replaced value ends its lease, the device's grants keep to it, deleting ends its grants, no value in the broker's log or state, grants kept across hosts")
+console.log("secret grants: the host store's facade lends under the device's grant, older records read and never rewritten, format 2 read, every write readable by an older build, the checkout broker and another host over the same folder never undo a revoke, the saved keys' own folder lends without the shared one and reaches an older build's leases there, records saved earlier granted, a launch's key lent under a lease, one launch one lease, a closed launch's leases released and only its own, a launch past its lease's day lent the next day's, a replaced value ends its lease, the device's grants keep to it, deleting ends its grants, no value in the broker's log or state, grants kept across hosts")

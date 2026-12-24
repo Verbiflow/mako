@@ -4,11 +4,12 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir } from "no
 import { dirname, join, sep } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
+import { removeTree } from "../base/physical-files.js"
 import { edgeStopped } from "../contracts/agents.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { ThreadScratchEntry, ThreadScratchReport, ThreadScratchSettings } from "../contracts/thread-scratch.js"
-import type { ReclaimItem } from "../contracts/storage.js"
+import { SCRATCH_BUDGET_QUIET_MS, type ReclaimItem, type ScratchBudget } from "../contracts/storage.js"
 
 export const SCRATCH_PASS_MS = 60 * 60_000
 export const ThreadScratchSettingsSchema = z.lazy(() => z.object({
@@ -17,31 +18,60 @@ export const ThreadScratchSettingsSchema = z.lazy(() => z.object({
 const RecordSchema = z.lazy(() => z.object({
   thread: ThreadIdSchema, generation: z.string().uuid(), usedAt: z.number().finite(),
   retiring: z.boolean().optional(),
-  identity: z.object({ device: z.string().regex(/^\d+$/), inode: z.string().regex(/^\d+$/) }).strict().optional(),
+  identity: z.object({ device: z.string().regex(/^\d+$/), inode: z.string().regex(/^\d+$/), born: z.string().regex(/^\d+$/).optional() }).strict().optional(),
 }).strict())
 type Record = z.infer<typeof RecordSchema>
+/** When `folder` was made, to the nanosecond, where its disk says (APFS, NTFS, ext4 through statx); none where it doesn't. */
+function bornAt(folder: BigIntStats): string | undefined {
+  return folder.birthtimeNs > 0n ? String(folder.birthtimeNs) : undefined
+}
 function identityOf(folder: BigIntStats): NonNullable<Record["identity"]> {
-  return { device: String(folder.dev), inode: String(folder.ino) }
+  const born = bornAt(folder)
+  return { device: String(folder.dev), inode: String(folder.ino), ...born !== undefined && { born } }
 }
 /**
- * Whether `folder` is the one registered. A disk's number can change when the computer restarts: a Mac's went from
- * 16777233 to 16777232 on 2026-12-19, and 516 Threads' folders were taken for replaced ones. A folder with the
- * registered inode under another disk number is still it when it was made before the record was last written, since the
- * folder was looked at then; one made since is a replacement.
+ * Whether `folder` is the one registered. An inode alone doesn't say: ext4 gives the next folder made the inode of one
+ * just removed (20 of 20 in an Ubuntu container), so a folder removed and made again in its place has the registered
+ * one's number. When it was made does say, and a record names it once its folder was looked at since 2026-12-24: the
+ * inode and that time are the folder, whatever the disk's number. A disk's number can change when the computer
+ * restarts (a Mac's went from 16777233 to 16777232 on 2026-12-19, and 516 Threads' folders were taken for replaced
+ * ones). An older record has no such time, so a folder made after the record was last written is a replacement, since
+ * the registered one was looked at then; one made before is still it, on either disk number, and is named in full the
+ * next time its Thread uses it.
  */
 function sameFolder(record: Record, folder: BigIntStats): boolean {
-  if (record.identity?.inode !== String(folder.ino)) return false
-  return record.identity.device === String(folder.dev) || (folder.birthtimeMs > 0n && folder.birthtimeMs <= BigInt(Math.trunc(record.usedAt)))
+  const identity = record.identity, born = bornAt(folder)
+  if (identity?.inode !== String(folder.ino)) return false
+  if (identity.born !== undefined) return identity.born === born
+  if (born !== undefined) return folder.birthtimeMs <= BigInt(Math.trunc(record.usedAt))
+  return identity.device === String(folder.dev)
 }
+/**
+ * Whether `folder` is the registered one surely enough to remove: where its disk keeps no time it was made, a folder
+ * made in the registered one's place can't be told from it (`sameFolder`), so it's kept rather than risked.
+ */
+function removableFolder(record: Record, folder: BigIntStats): boolean {
+  return bornAt(folder) !== undefined && sameFolder(record, folder)
+}
+const UNDATED = "This disk doesn't keep when a folder was made, so this folder can't be told from one made in its place; it is kept."
 const OwnerReceiptSchema = z.lazy(() => z.object({ pid: z.number().int().positive().max(2_147_483_647) }))
 class ScratchRefused extends Error {}
 /** A guard the person may waive (Settings › Maintenance, "Needs your OK"): a waiting period, or an ancestor still open. */
 class ScratchWaits extends ScratchRefused {}
 /**
- * Scratch goes by default: agents are told it is disposable, and before it did, a Mac filled with 35 GB in one
- * Thread's scratch and nothing ever removed any. Three quiet days, since a personal Thread "finishes" with every turn.
+ * Who lets a waiting period go: nobody, the person (who waives every wait), or the budget, which waives only a Thread's
+ * quiet days and only for a Thread quiet since `quietBefore`.
  */
-const DEFAULT_SCRATCH_SETTINGS: ThreadScratchSettings = { mode: "remove", dataMode: "preview", idleDays: 3, kept: [] }
+type Waiver = boolean | { quietBefore: number }
+/**
+ * Nothing goes by itself unless the person turns it on: on 2026-12-23 they chose never to have scratch cleared
+ * automatically, since Threads doing important work keep renders and builds there. A profile with no saved settings is
+ * off, older ones included; one the person saved keeps what they chose. Three quiet days once they turn it on, since a
+ * personal Thread "finishes" with every turn.
+ */
+const DEFAULT_SCRATCH_SETTINGS: ThreadScratchSettings = { mode: "preview", dataMode: "preview", idleDays: 3, kept: [] }
+/** What a root that could go waits for while removing it by itself is off: the person's own choice to remove it. */
+const OFF_REASON = "Mako removes nothing here by itself; it goes when you choose to remove it."
 interface Deps {
   /** Only registered roots under this namespace are removable; legacy app folders are never adopted. */
   root: string
@@ -62,6 +92,13 @@ interface Deps {
   openFiles(): Promise<string[]>
   /** Exclusive bytes where the platform can measure them; null is never represented as zero. */
   privateBytes(path: string): Promise<number | null>
+  /**
+   * What this store's registered roots may hold together (`scratchBudgetBytes`). Over it, the roots whose Threads were
+   * quiet longest go before their quiet days, under every other guard. Absent or null: no budget.
+   */
+  budget?(): Promise<number | null>
+  /** A root's allocated bytes, as `du` counts them, for the budget; null unreadable. */
+  allocated?(path: string): Promise<number | null>
   now?(): number
 }
 
@@ -104,6 +141,7 @@ export class ThreadScratch {
   readonly #deps: Deps
   readonly #acquisitions = new Map<ThreadId, Promise<string>>()
   #pass: Promise<ThreadScratchReport> | undefined
+  #budget: ScratchBudget | undefined
   #timer: NodeJS.Timeout | undefined
   #closed = false
   constructor(deps: Deps) { this.#deps = deps }
@@ -236,8 +274,8 @@ export class ThreadScratch {
     return false
   }
 
-  /** `waive`: the person agreed to remove it, so only a waiting period or an open ancestor no longer keeps it. */
-  async #inspect(thread: ThreadId, settings: ThreadScratchSettings, open: string[] | undefined, waive = false): Promise<ThreadScratchEntry> {
+  /** `waiver`: who agreed to remove it (`Waiver`), so a waiting period, or for the person an open ancestor, no longer keeps it. */
+  async #inspect(thread: ThreadId, settings: ThreadScratchSettings, open: string[] | undefined, waiver: Waiver = false): Promise<ThreadScratchEntry> {
     const entry: ThreadScratchEntry = { kind: this.kind, thread, title: this.#deps.title?.(thread), path: this.path(thread), privateBytes: null, reason: "Ownership is unavailable.", eligible: false, class: "keep" }
     // A waiting period or an open ancestor is noted and the rest still looked at, so "Needs your OK" lists only roots
     // nothing uses.
@@ -252,12 +290,17 @@ export class ThreadScratch {
       }
       if (!record?.identity) throw new ScratchRefused("No complete ownership record; legacy and incomplete scratch are kept.")
       entry.generation = record.generation; entry.usedAt = record.usedAt
-      if (!sameFolder(record, await this.#folder(thread))) throw new ScratchRefused("The owned scratch folder was replaced.")
+      const folder = await this.#folder(thread)
+      if (!sameFolder(record, folder)) throw new ScratchRefused("The owned scratch folder was replaced.")
+      if (!removableFolder(record, folder)) throw new ScratchRefused(UNDATED)
       if (settings.kept.includes(thread) || await lstat(join(entry.path, ".keep")).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return false; throw error }))
         throw new ScratchRefused("Explicitly kept.")
       const owner = this.#deps.owner(thread)
       if (!owner) throw new ScratchRefused("The Thread is active, elsewhere, or its state is unknown.")
       const quietAt = Math.max(owner.quietAt, record.usedAt)
+      entry.quietAt = quietAt
+      // The budget waives the quiet days only, and only for a Thread quiet long enough; the person waives any wait.
+      const waive = waiver === true || (waiver !== false && this.kind !== "data" && quietAt <= waiver.quietBefore)
       const finished = owner.finishedAt !== undefined && owner.finishedAt >= record.usedAt
       const archived = this.#deps.archived?.(thread) === true, fin = this.#deps.fin?.(thread) === true
       const quiet = this.#now() - quietAt >= settings.idleDays * 86_400_000
@@ -274,7 +317,7 @@ export class ThreadScratch {
       if (await this.#receiptHeld(entry.path)) throw new ScratchRefused("A scratch receipt's process is live or its absence is unknown.")
       entry.privateBytes = await this.#deps.privateBytes(entry.path)
       if (JSON.stringify(this.#deps.owner(thread)) !== JSON.stringify(owner) || JSON.stringify(await this.#record(thread)) !== JSON.stringify(record) ||
-        !sameFolder(record, await this.#folder(thread))) throw new ScratchRefused("The Thread or scratch changed during inspection.")
+        !removableFolder(record, await this.#folder(thread))) throw new ScratchRefused("The Thread or scratch changed during inspection.")
       if (this.kind === "data" && !waive && !archived && this.#deps.ancestorsClosed?.(thread) !== true) throw new ScratchRefused("An ancestor reopened during inspection.")
       if ((this.#deps.archived?.(thread) === true) !== archived) throw new ScratchRefused("The Thread or scratch changed during inspection.")
       if (waits && !waive) throw new ScratchWaits(waits)
@@ -305,7 +348,8 @@ export class ThreadScratch {
 
   async #run(): Promise<ThreadScratchReport> {
     const settings = await this.settings()
-    if ((this.kind === "data" ? settings.dataMode : settings.mode) !== "remove" || this.#closed) return { settings, entries: [], at: this.#now(), everyMs: SCRATCH_PASS_MS }
+    if (!this.#removing(settings) || this.#closed) return { settings, entries: [], at: this.#now(), everyMs: SCRATCH_PASS_MS }
+    await this.#finishRetirements()
     const report = await this.preview()
     for (const planned of report.entries) {
       if (!planned.eligible) continue
@@ -314,16 +358,68 @@ export class ThreadScratch {
         planned.removed = true
       } catch (error) { planned.eligible = false; planned.class = "keep"; planned.reason = error instanceof ScratchRefused ? error.message : "Scratch cleanup is unknown; kept for review." }
     }
+    if (this.kind === "scratch") {
+      const budget = await this.#overBudget(report.entries)
+      if (budget) {
+        report.budget = budget
+        this.#budget = { at: new Date(this.#now()).toISOString(), ...budget }
+      }
+    }
     return report
+  }
+
+  /**
+   * Over the budget, the roots only their quiet days keep go, the longest quiet first, until the rest are a sixteenth
+   * under it. Each is looked at again as it goes, with every guard but the quiet days.
+   */
+  async #overBudget(entries: ThreadScratchEntry[]): Promise<ThreadScratchReport["budget"]> {
+    const bytes = await this.#deps.budget?.().catch(() => null)
+    const allocated = this.#deps.allocated
+    if (!bytes || !allocated) return undefined
+    const sizes = new Map<ThreadScratchEntry, number>()
+    let used = 0
+    for (const entry of entries) {
+      if (entry.removed || this.#closed) continue
+      const size = await allocated(entry.path).catch(() => null)
+      if (size === null) continue
+      sizes.set(entry, size)
+      used += size
+    }
+    const budget = { bytes, usedBytes: used, freedBytes: 0 }
+    if (used <= bytes) return budget
+    const goal = bytes - bytes / 16, quietBefore = this.#now() - SCRATCH_BUDGET_QUIET_MS
+    const candidates = entries
+      .filter((entry) => entry.class === "approve" && !entry.removed && entry.quietAt !== undefined && entry.quietAt <= quietBefore && sizes.has(entry))
+      .sort((a, b) => a.quietAt! - b.quietAt!)
+    for (const entry of candidates) {
+      if (used <= goal || this.#closed) break
+      try {
+        await this.#retire(entry, { quietBefore }, (settings) => settings.mode === "remove")
+        const size = sizes.get(entry)!
+        Object.assign(entry, { removed: true, overBudget: true, eligible: true, class: "now", reason: "Scratch was over its budget, and this Thread had been quiet longest." })
+        used -= size
+        budget.freedBytes += size
+      } catch (error) { entry.reason = error instanceof ScratchRefused ? error.message : "Scratch cleanup is unknown; kept for review." }
+    }
+    return budget
   }
 
   /** Settings › Maintenance's rows: each registered root with how expendable it is. Sizes are the caller's to measure. */
   async items(): Promise<ReclaimItem[]> {
     const store = this.kind === "data" ? "thread-data" : "scratch"
-    return (await this.preview()).entries.map((entry) => ({
-      id: `${store}:${entry.path}`, store, path: entry.path, label: entry.title ?? `Thread ${entry.thread}`, thread: entry.thread,
-      bytes: entry.privateBytes, ...(entry.usedAt !== undefined && { usedAt: entry.usedAt }), class: entry.class ?? "keep", reason: entry.reason,
-    }))
+    const report = await this.preview(), on = this.#removing(report.settings)
+    // Off, nothing is `now`: the low-disk pass takes only those, so a root goes only when the person asks.
+    return report.entries.map((entry) => {
+      const off = !on && entry.class === "now"
+      return {
+        id: `${store}:${entry.path}`, store, path: entry.path, label: entry.title ?? `Thread ${entry.thread}`, thread: entry.thread,
+        bytes: entry.privateBytes, ...(entry.usedAt !== undefined && { usedAt: entry.usedAt }), class: off ? "approve" : entry.class ?? "keep", reason: off ? OFF_REASON : entry.reason,
+      }
+    })
+  }
+
+  #removing(settings: ThreadScratchSettings): boolean {
+    return (this.kind === "data" ? settings.dataMode : settings.mode) === "remove"
   }
 
   /**
@@ -336,34 +432,64 @@ export class ThreadScratch {
       const thread = ThreadIdSchema.safeParse(item.thread)
       if (!thread.success || item.path !== this.path(thread.data)) { outcome.set(item.id, "Not a registered root of this store."); continue }
       try {
-        await this.#retire({ thread: thread.data, path: item.path }, consent === "approve", () => true)
+        // `now` is what Mako may do by itself (the low-disk pass); off, only the person's own OK removes a root.
+        await this.#retire({ thread: thread.data, path: item.path }, consent === "approve", (settings) => consent === "approve" || this.#removing(settings))
         outcome.set(item.id, true)
       } catch (error) { outcome.set(item.id, error instanceof ScratchRefused ? error.message : "Scratch cleanup is unknown; kept for review.") }
     }
     return outcome
   }
 
-  async #retire(planned: { thread: ThreadId; path: string; generation?: string }, waive: boolean, enabled: (settings: ThreadScratchSettings) => boolean): Promise<void> {
+  async #retire(planned: { thread: ThreadId; path: string; generation?: string }, waive: Waiver, enabled: (settings: ThreadScratchSettings) => boolean): Promise<void> {
     await this.#settingsLocked(() => this.#locked(planned.thread, async () => {
       const settings = await this.settings(), open = await this.#deps.openFiles()
       const current = await this.#inspect(planned.thread, settings, open, waive)
-      if (!enabled(settings) || !current.eligible || (planned.generation !== undefined && current.generation !== planned.generation)) throw new ScratchRefused(current.eligible ? "Scratch retirement changed or was cancelled." : current.reason)
+      if (!enabled(settings)) throw new ScratchRefused(OFF_REASON)
+      if (!current.eligible || (planned.generation !== undefined && current.generation !== planned.generation)) throw new ScratchRefused(current.eligible ? "Scratch retirement changed or was cancelled." : current.reason)
       const record = await this.#record(planned.thread)
       if (!record?.identity || record.retiring) throw new ScratchRefused("Scratch ownership disappeared.")
       const parent = dirname(planned.path), retired = join(parent, `.${this.kind}-retiring-${record.generation}`)
       if (this.#closed) throw new ScratchRefused("The host is stopping; scratch retirement was cancelled.")
       await this.#publish(this.#note(planned.thread), { ...record, retiring: true })
       if (this.#closed) throw new ScratchRefused("The host stopped after retirement intent; the generation is kept for review.")
-      if (this.kind === "data" && !waive && this.#deps.archived?.(planned.thread) !== true && this.#deps.ancestorsClosed?.(planned.thread) !== true) throw new ScratchRefused("An ancestor reopened after retirement intent; the generation is kept for review.")
+      if (this.kind === "data" && waive !== true && this.#deps.archived?.(planned.thread) !== true && this.#deps.ancestorsClosed?.(planned.thread) !== true) throw new ScratchRefused("An ancestor reopened after retirement intent; the generation is kept for review.")
       await rename(planned.path, retired)
       const info = await lstat(retired, { bigint: true })
-      if (!sameFolder(record, info) || !info.isDirectory() || info.isSymbolicLink())
+      if (!removableFolder(record, info) || !info.isDirectory() || info.isSymbolicLink())
         throw new ScratchRefused("Scratch retirement identity is unknown; it is kept for review.")
       // The registered generation only: never an app or legacy Thread folder. Nested links are not followed.
-      await rm(retired, { recursive: true, force: false })
+      await removeTree(retired)
       await rm(this.#note(planned.thread))
     }))
   }
+
+  /**
+   * A retirement that stopped after its folder was renamed aside (the host quit, or the removal failed): its intent is
+   * on disk and the folder aside is still the registered one, so the pass finishes it. Until 2026-12 a removal under
+   * Electron's Node stopped at the first `.asar` file and left such generations for good. Anything else about a
+   * retiring record (the folder back in place, another folder aside) stays for review.
+   */
+  async #finishRetirements(): Promise<void> {
+    const names = await readdir(this.#deps.registry).catch(() => [])
+    for (const name of names) {
+      const parsed = ThreadIdSchema.safeParse(name.endsWith(".json") ? name.slice(0, -5) : "")
+      if (!parsed.success || this.#closed) continue
+      const thread = parsed.data
+      await this.#locked(thread, async () => {
+        const record = await this.#record(thread)
+        if (!record?.retiring || !record.identity) return
+        const retired = join(dirname(this.path(thread)), `.${this.kind}-retiring-${record.generation}`)
+        const info = await lstat(retired, { bigint: true }).catch(() => undefined)
+        const back = await lstat(this.path(thread)).then(() => true, () => false)
+        if (!info || back || !info.isDirectory() || info.isSymbolicLink() || !removableFolder(record, info)) return
+        await removeTree(retired)
+        await rm(this.#note(thread))
+      }).catch(() => undefined)
+    }
+  }
+
+  /** Scratch against its budget as the last pass measured it, for Settings › Storage. */
+  budgetReport(): ScratchBudget | undefined { return this.#budget }
 
   changed(): void {
     if (this.#closed || this.#timer) return
