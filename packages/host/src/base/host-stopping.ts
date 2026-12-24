@@ -156,8 +156,3 @@ export function stoppingSignal(signal?: AbortSignal | null): AbortSignal | undef
   const stopping = hostStopping()?.signal
   return stopping && signal ? AbortSignal.any([stopping, signal]) : stopping ?? signal ?? undefined
 }
-
-export const hostFetch: typeof fetch = (input, init) => {
-  const signal = stoppingSignal(init?.signal ?? (input instanceof Request ? input.signal : undefined))
-  return fetch(input, { ...init, ...signal && { signal } })
-}

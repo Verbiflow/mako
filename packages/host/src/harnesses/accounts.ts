@@ -1,5 +1,5 @@
 import { listConnectionModels } from "./model-connections.js"
-import { hostFetch } from "../base/host-stopping.js"
+import { hostFetch } from "../base/host-fetch.js"
 import type { ConnectionModel } from "../contracts/model-connections.js"
 import { apiKeyAccountName, isApiKeyAccount } from "./api-key-accounts.js"
 import { HostFailureError } from "../contracts/provider-failure.js"
@@ -32,7 +32,8 @@ import { HostFailureError } from "../contracts/provider-failure.js"
  * admission and the process launchers ask.
  */
 
-import { sealedHost, sealedRefusal, type ModelEndpoint } from "./sealed-launch.js"
+import { sealedHost } from "../base/sealed-host.js"
+import { sealedRefusal, type ModelEndpoint } from "./sealed-launch.js"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { readdir, rm } from "node:fs/promises"

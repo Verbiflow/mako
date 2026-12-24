@@ -1,5 +1,5 @@
 import { HostFailureError } from "../../contracts/provider-failure.js"
-import { hostFetch } from "../../base/host-stopping.js"
+import { hostFetch } from "../../base/host-fetch.js"
 import { createHash } from "node:crypto"
 import { homedir } from "node:os"
 import { join } from "node:path"

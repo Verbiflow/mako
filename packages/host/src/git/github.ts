@@ -1,5 +1,6 @@
 import { hostCommand } from "../base/host-command.js"
-import { hostFetch, hostStopping, type HostStopping } from "../base/host-stopping.js"
+import { hostStopping, type HostStopping } from "../base/host-stopping.js"
+import { hostFetch } from "../base/host-fetch.js"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"

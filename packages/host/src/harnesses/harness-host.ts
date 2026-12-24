@@ -12,25 +12,23 @@ import { installCodex } from "./codex/index.js"
 import { installCursor } from "./cursor/index.js"
 import { installDevin } from "./devin/index.js"
 import { installGrok } from "./grok/index.js"
+import { HARNESSES, type HarnessId } from "./harness-list.js"
 import { createProviderHost, type HarnessContext, type ProviderHost, type ProviderModule } from "./host.js"
 import { installOpenCode } from "./opencode/index.js"
 
-/**
- * Every harness, in Mako's order: the order it tries them in when it must
- * pick one itself, such as setting a project up or drafting a commit
- * message, until the person reorders them in Settings › Models. The one list
- * a harness joins: the host, its live drivers and the conformance suite all
- * install from it.
- */
-export const harnessModules: readonly ProviderModule[] = [
-  installClaude,
-  installCodex,
-  installCursor,
-  installOpenCode,
-  installGrok,
-  installDevin,
-  installAntigravity,
-]
+/** How each harness Mako ships is installed, by its id: keyed by `HarnessId`, so none on the list is left out. */
+const INSTALLS = {
+  claude: installClaude,
+  codex: installCodex,
+  cursor: installCursor,
+  opencode: installOpenCode,
+  grok: installGrok,
+  devin: installDevin,
+  antigravity: installAntigravity,
+} satisfies Readonly<Record<HarnessId, ProviderModule>>
+
+/** Every harness's install, in Mako's order (`HARNESSES`, the one list a harness joins): the host, its live drivers and the conformance suite all install from it. */
+export const harnessModules: readonly ProviderModule[] = HARNESSES.map(({ provider }) => INSTALLS[provider])
 
 /** A provider host with every harness Mako ships installed on it. */
 export function createHarnessHost(context: HarnessContext): ProviderHost {

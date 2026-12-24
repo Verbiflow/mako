@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 import { z } from "zod"
-import { flag, jsoncSettings, onThisComputer, placed, text, type ModelEndpoint, type ModelPlace, type SealedLaunch } from "../sealed-launch.js"
+import { onThisComputer } from "../../base/sealed-host.js"
+import { flag, jsoncSettings, placed, text, type ModelEndpoint, type ModelPlace, type SealedLaunch } from "../sealed-launch.js"
 import { SIGN_IN_FILE } from "./sign-in-file.js"
 
 /** What of an app data dir's `settings.json` says how agy signs in: a Google, Gemini Enterprise or Agent Platform sign-in. */

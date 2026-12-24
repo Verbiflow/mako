@@ -1,6 +1,6 @@
 import { hostCommand } from "../../base/host-command.js"
 import { isLaunchedProgram } from "../../base/process-liveness.js"
-import { hostFetch } from "../../base/host-stopping.js"
+import { hostFetch } from "../../base/host-fetch.js"
 import type { PrefetchLaunch } from "../start-prefetch.js"
 import type { StartedFor } from "../../base/command-groups.js"
 import { endProviderPart, shareProvider } from "../../base/followed-child.js"

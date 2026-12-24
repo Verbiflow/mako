@@ -28,8 +28,8 @@ import type { OneShotCapability } from "./one-shot.js"
 import type { ProviderProcessProbe } from "../threads/index.js"
 import type { ProviderProfileLoader } from "./profile-loader.js"
 import type { ProviderRegistry, ProviderCapability } from "./registry.js"
-import { HARNESS_MODEL_ENDPOINTS } from "./model-endpoints.js"
-import { HARNESS_RUNS_AS } from "./runs-as.js"
+import { HARNESS_RUNS_AS } from "./harness-list.js"
+import { modelEndpointOf } from "./model-endpoints.js"
 import type { HarnessRunsAs, ModelEndpoint } from "./sealed-launch.js"
 import type { ProviderUpdateSource } from "./update-source.js"
 import type { ProviderUsageHistory } from "../usage/index.js"
@@ -97,7 +97,7 @@ export interface HarnessDefinition {
   /**
    * What tells its launch apart and signs it in: its command's names, the script it is on Node, its folders and its
    * account variables (`HarnessRunsAs`). A sealed host knows the user's own home by its folders; a script's launch guard
-   * reads it from `HARNESS_RUNS_AS`, which names each harness as its definition does.
+   * reads it from `HARNESSES`, which names each harness as its definition does.
    */
   runsAs: HarnessRunsAs
   hooks: ProviderAuthoringCapability | Absent
@@ -338,8 +338,8 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   if (!runsAs?.executables.length) throw new Error(`${provider} doesn't say what its command is called (\`runsAs\`), so a script's launch guard couldn't know it`)
   // A script's launch guard reads these registries, not the definitions: each harness they name must declare the same.
   const listed = HARNESS_RUNS_AS.get(provider)
-  if (listed && (listed !== runsAs || HARNESS_MODEL_ENDPOINTS.get(provider) !== modelEndpoint))
-    throw new Error(`${provider}'s \`runsAs\` and \`modelEndpoint\` aren't the ones HARNESS_RUNS_AS and HARNESS_MODEL_ENDPOINTS name, which a script's launch guard reads`)
+  if (listed && (listed !== runsAs || modelEndpointOf(provider) !== modelEndpoint))
+    throw new Error(`${provider}'s \`runsAs\` and \`modelEndpoint\` aren't the ones HARNESSES and HARNESS_MODEL_ENDPOINTS name, which a script's launch guard reads`)
   const several = severalAccountsProblem(severalAccounts, harness)
   if (several) throw new Error(`${provider} ${several}`)
   const cloudRefusal = cloudProblem(cloud, harness)

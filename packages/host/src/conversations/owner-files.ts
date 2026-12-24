@@ -1,4 +1,4 @@
-import { hostFetch } from "../base/host-stopping.js"
+import { hostFetch } from "../base/host-fetch.js"
 import { z } from "zod"
 import type { FileOwner } from "../workspaces/index.js"
 import { runtimeFile } from "../transport/index.js"

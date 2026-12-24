@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { z } from "zod"
-import { onThisComputer, placed, Setting, text, tomlSettings, type ModelEndpoint, type ModelPlace, type SealedLaunch } from "../sealed-launch.js"
+import { onThisComputer } from "../../base/sealed-host.js"
+import { placed, Setting, text, tomlSettings, type ModelEndpoint, type ModelPlace, type SealedLaunch } from "../sealed-launch.js"
 
 /** What of `config.toml` says where Grok's models are: each model's base URL. */
 const GrokConfig = z.lazy(() => z.object({

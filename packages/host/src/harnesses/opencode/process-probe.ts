@@ -1,4 +1,4 @@
-import { hostFetch } from "../../base/host-stopping.js"
+import { hostFetch } from "../../base/host-fetch.js"
 import { probeOpenFiles, type OpenFilesResult } from "../open-files-probe.js"
 import { processIdentityMatches } from "../../base/process-liveness.js"
 import { open, readdir, realpath } from "node:fs/promises"

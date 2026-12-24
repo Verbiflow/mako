@@ -3,7 +3,7 @@ import {
   machineArtifactBlobPath, machineArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer, type ArtifactUpload,
 } from "@mako/protocol/run-artifacts"
 import { fileSpan } from "../base/file-span.js"
-import { hostFetch } from "../base/host-stopping.js"
+import { hostFetch } from "../base/host-fetch.js"
 import type { ArtifactBlobAnswer, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 import type { ArtifactAccount, ArtifactFile } from "./run-artifacts.js"
 

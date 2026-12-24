@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { z } from "zod"
-import { flag, foldersDownTo, jsoncContent, jsoncSettings, onThisComputer, placed, Setting, type ModelEndpoint, type ModelPlace, type SealedLaunch } from "../sealed-launch.js"
+import { onThisComputer } from "../../base/sealed-host.js"
+import { flag, foldersDownTo, jsoncContent, jsoncSettings, placed, Setting, type ModelEndpoint, type ModelPlace, type SealedLaunch } from "../sealed-launch.js"
 
 /** What of an OpenCode config says where its model is: the providers it enables, their base URLs, and its models. */
 const OpenCodeConfig = z.lazy(() => z.object({
@@ -45,7 +46,8 @@ export const openCodeModelEndpoint: ModelEndpoint = {
   read(launch: SealedLaunch): ModelPlace {
     const sources = configs(launch)
     const lists = sources.map((source) => source.enabled_providers).filter((names) => names !== undefined)
-    if (!lists.length || lists.some((names) => !names.length)) return placed("OpenCode Zen's hosted free models")
+    // An empty list enables no provider at all (OpenCode's `isProviderAllowed`), so it adds none; with no list, every one is on.
+    if (!lists.length) return placed("OpenCode Zen's hosted free models")
     const enabled = [...new Set(lists.flat())]
     const named = [flag(launch.args, "--model", "-m"), ...sources.flatMap((source) => [source.model, source.small_model])].filter((model) => model !== undefined)
     const elsewhere = named.find((model) => !enabled.includes(model.split("/")[0] ?? ""))

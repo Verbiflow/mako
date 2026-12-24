@@ -1,5 +1,5 @@
 import type { RawData, WebSocket } from "ws"
-import { hostFetch } from "../base/host-stopping.js"
+import { hostFetch } from "../base/host-fetch.js"
 import {
   decodePortSocketMessage,
   encodePortHead,
