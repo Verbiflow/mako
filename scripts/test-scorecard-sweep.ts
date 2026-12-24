@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { deviceCleanup, processesToEnd, runnerScript, sweep, type RemoteProcess, type RemoteRuns } from "./lib/scorecard-sweep.ts"
+import { cleanUpDevice, commandLine, deviceRoots, endDevice, runnerScript, sweep, type Ending, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
 
 // What the scorecard's sweep takes on a remote Windows computer (scripts/scorecard-sync.ts): only what a scorecard
 // run provably made and ended without its cleanup, never another tool's task or file, nor a live run's.
@@ -76,42 +76,82 @@ assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.log`, text: "someone else
 assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.cmd`, text: "@echo off\r\n" }, { name: `${dead}.log`, text: "its folder is x" }] })), nothing, "a log beside a runner that isn't the scorecard's")
 assert.deepEqual(sweep(runs({ files: [{ name: "MakoScorecard-0a1b2c3d-nightly.log", text: "its folder is x" }] })), nothing, "a log of a name the scorecard never gives")
 
-// A device still running when its cleanup comes is ended by its own processes: its task's headless console, the device
-// (should its console have gone), and what each started, by parent and start time. Nothing else that names it.
-const deviceRunner = `${folder}\\${dead}.cmd`
+// A device still running when its cleanup comes is ended by its own node processes only: node.exe, whose command line
+// ends with the device's own command. Nothing that only names it, nor its console or runner, nor what it started.
 const deviceHome = `${temp}\\${dead}`
-const at = (pid: number, parent: number, created: number, name: string, line: string): RemoteProcess => ({ pid, parent, created, name, line })
-const device = `scripts/scorecard-sync.ts --role device --listen 47001 --run 0a1b2c3d --root ${deviceHome}`
-const tree = [
-  at(10, 1, 10, "explorer.exe", "C:\\WINDOWS\\Explorer.EXE"),
-  at(100, 900, 1000, "conhost.exe", `C:\\WINDOWS\\system32\\conhost.exe --headless "${deviceRunner}"`),
-  at(101, 100, 1001, "cmd.exe", `C:\\WINDOWS\\system32\\cmd.exe /c ""${deviceRunner}""`),
-  at(102, 101, 1002, "node.exe", `node "C:\\work\\mako\\node_modules\\tsx\\dist\\cli.mjs" --tsconfig tsconfig.scripts.json ${device}`),
-  at(103, 102, 1003, "node.exe", `node --require preflight.cjs --import loader.mjs ${device} --codex C:\\codex`),
-  at(104, 103, 1004, "electron.exe", "electron.exe C:\\work\\mako\\dist-electron\\entry.js"),
-  at(105, 104, 1005, "codex.exe", "codex.exe app-server"),
-  at(200, 10, 2000, "notepad.exe", `notepad.exe ${deviceRunner}`),
-  at(201, 10, 2001, "powershell.exe", `powershell.exe Get-Content -Wait ${folder}\\${dead}.log`),
-  at(202, 104, 900, "chrome.exe", "chrome.exe"),
-  at(203, 900, 1000, "conhost.exe", `conhost.exe --headless "${folder}\\MakoScorecard-0a1b2c3d-owner.cmd"`),
-  at(204, 1, 1000, "node.exe", "node scripts/scorecard-sync.ts --role device --listen 47002 --run ffffffff --root C:\\x"),
-  at(205, 1, 1000, "node.exe", `node scripts/scorecard-sync.ts --role device --listen 47002 --run 0a1b2c3d --root ${temp}\\MakoScorecard-0a1b2c3d-owner`),
-  at(206, 900, 1000, "conhost.exe", `conhost.exe --headless "${deviceRunner}.bak"`),
-  at(207, 900, 1000, "conhost.exe", `conhost.exe --headless "${deviceRunner}" --then "C:\\other.cmd"`),
+const deviceRunner = `${folder}\\${dead}.cmd`
+const deviceArgs = ["scripts/scorecard-sync.ts", "--role", "device", "--listen", "47001", "--run", "0a1b2c3d", "--root", deviceHome]
+const command = "scripts/scorecard-sync.ts --role device --listen 47001 --run 0a1b2c3d --root " + deviceHome
+const at = (pid: number, created: number, name: string, line: string): RemoteProcess => ({ pid, created, name, line })
+const processes = [
+  at(100, 1000, "conhost.exe", `C:\\WINDOWS\\system32\\conhost.exe --headless "${deviceRunner}"`),
+  at(101, 1001, "cmd.exe", `C:\\WINDOWS\\system32\\cmd.exe /c ""${deviceRunner}"" ${command}`),
+  at(102, 1002, "node.exe", `"C:\\Program Files\\nodejs\\node.exe" "C:\\work\\mako\\node_modules\\tsx\\dist\\cli.mjs" --tsconfig tsconfig.scripts.json ${command}`),
+  at(103, 1003, "node.exe", `"C:\\Program Files\\nodejs\\node.exe" --require preflight.cjs --import loader.mjs ${command} `),
+  at(104, 1004, "electron.exe", `electron.exe C:\\work\\mako\\dist-electron\\entry.js ${command}`),
+  at(200, 2000, "notepad.exe", `notepad.exe ${deviceRunner}`),
+  at(201, 2001, "powershell.exe", `powershell.exe Get-Content -Wait ${folder}\\${dead}.log ${command}`),
+  at(202, 2002, "NODE.EXE", `node.exe -e "console.log('${command}')"`),
+  at(203, 2003, "node.exe", `node.exe watch.js ${command} --then`),
+  at(204, 2004, "node.exe", `node.exe ${command.replace("--listen 47001", "--listen 47002")}`),
+  at(205, 2005, "node.exe", `node.exe x${command}`),
 ]
 const pids = (chosen: RemoteProcess[]) => chosen.map((process) => process.pid)
-const ofDevice = { task: dead, runner: deviceRunner, home: deviceHome }
-assert.deepEqual(pids(processesToEnd(tree, ofDevice)), [100, 101, 102, 103, 104, 105], "the device's own tree, parents first")
-assert.deepEqual(pids(processesToEnd(tree, { ...ofDevice, runner: deviceRunner.toUpperCase() })), [100, 101, 102, 103, 104, 105], "its runner's path however it's cased")
-assert.deepEqual(pids(processesToEnd(tree.filter((process) => process.pid > 101), ofDevice)), [102, 103, 104, 105], "the device itself, once its console has gone")
-assert.deepEqual(pids(processesToEnd([...tree.filter((process) => process.pid >= 104), at(300, 103, 3000, "cmd.exe", "cmd.exe")], { ...ofDevice, ended: [{ pid: 103, created: 1003, at: 2500 }] })), [104, 105],
-  "what a process it ended had started, and not what a process that took that id since started")
-for (const task of ["", "MakoScorecard-0a1b2c3d", "MakoScorecard-0a1b2c3d-", "0a1b2c3d", "MakoScorecard-0a1b2c3d-nightly"])
-  assert.deepEqual(processesToEnd(tree, { ...ofDevice, task }), [], `nothing for a name the scorecard doesn't give (${JSON.stringify(task)})`)
+assert.deepEqual(pids(deviceRoots(processes, { task: dead, deviceArgs })), [102, 103], "the device's own node processes, and nothing else")
+for (const task of ["", "MakoScorecard-0a1b2c3d", "MakoScorecard-0a1b2c3d-", "0a1b2c3d", "MakoScorecard-0a1b2c3d-nightly", "MakoScorecard-ffffffff-watcher"])
+  assert.deepEqual(deviceRoots(processes, { task, deviceArgs }), [], `nothing for a name the scorecard doesn't give, or another run's (${JSON.stringify(task)})`)
+// Its command as its runner wrote it: a path with a space in quotes, so its processes are known by it.
+const spacedArgs = [...deviceArgs.slice(0, -1), "C:\\Users\\someone\\My Runs\\x"]
+assert.deepEqual(pids(deviceRoots([at(300, 3000, "node.exe", `node.exe cli.mjs ${commandLine(spacedArgs)}`)], { task: dead, deviceArgs: spacedArgs })), [300], "a folder with a space, quoted")
+assert.deepEqual(deviceRoots([at(301, 3001, "node.exe", `node.exe cli.mjs ${spacedArgs.join(" ")}`)], { task: dead, deviceArgs: spacedArgs }), [], "and not unquoted")
 
-// Its cleanup: its processes only when it's still running, then its task, runner, log and folder, which --keep keeps.
+// Ending it: listed, ended, and listed again; anything short of that says why, and then nothing of it may be removed.
+const listing = (list: RemoteProcess[]): RemoteProcesses => ({ known: true, processes: list })
+const ending = async (lists: (RemoteProcesses | Error)[], { endFails = false } = {}) => {
+  const asked: { pid: number; created: number }[][] = []
+  const outcome = await endDevice({
+    list: async () => {
+      const next = lists.shift()
+      if (!next || next instanceof Error) throw next ?? new Error("listed too often")
+      return next
+    },
+    end: async (targets) => {
+      asked.push(targets)
+      if (endFails) throw new Error("ending on the remote computer didn't answer in 120 s")
+    },
+    task: dead, deviceArgs,
+  })
+  return { outcome, asked }
+}
+const gone = processes.filter((process) => process.pid !== 102 && process.pid !== 103)
+assert.deepEqual(await ending([listing(processes), listing(gone)]), { outcome: { ended: true, what: ["node.exe 102", "node.exe 103"] }, asked: [[{ pid: 102, created: 1002 }, { pid: 103, created: 1003 }]] }, "ended, and checked")
+assert.deepEqual(await ending([listing(gone)]), { outcome: { ended: true, what: [] }, asked: [] }, "nothing to end")
+assert.deepEqual((await ending([listing(processes), listing([...gone, at(103, 1003, "node.exe", "anything")])])).outcome, { ended: false, why: "node.exe 103 still running" }, "one still there")
+assert.deepEqual((await ending([listing(processes), listing([...gone, at(103, 5000, "node.exe", "another")])])).outcome.ended, true, "its id taken by another since is no longer it")
+assert.deepEqual((await ending([{ known: false, processes: [] }])), { outcome: { ended: false, why: "its processes couldn't be listed" }, asked: [] }, "a listing that failed there")
+assert.deepEqual((await ending([listing(processes), { known: false, processes: [] }])).outcome, { ended: false, why: "its processes couldn't be listed once ended" }, "and once ended")
+assert.deepEqual((await ending([new Error("listing processes on the remote computer: 255 Connection closed")])).outcome, { ended: false, why: "listing processes on the remote computer: 255 Connection closed" }, "a dropped link")
+assert.deepEqual((await ending([listing(processes)], { endFails: true })).outcome, { ended: false, why: "ending on the remote computer didn't answer in 120 s" }, "an ending past its deadline")
+assert.deepEqual((await ending([listing(processes), new SyntaxError("Unexpected end of JSON input")])).outcome, { ended: false, why: "Unexpected end of JSON input" }, "a cut-off answer")
+
+// Its cleanup: a device still running is ended first and its runner given its time; nothing is removed unless that's
+// certain; then its task, runner, log and folder, which --keep keeps.
 const files = { task: dead, runner: deviceRunner, log: `${folder}\\${dead}.log`, home: deviceHome }
-assert.deepEqual(deviceCleanup({ ...files, keep: false, ended: false }), { end: true, remove: { tasks: [dead], paths: [deviceRunner, files.log, deviceHome] } }, "a device still running")
-assert.deepEqual(deviceCleanup({ ...files, keep: true, ended: true }), { end: false, remove: { tasks: [dead], paths: [deviceRunner, files.log] } }, "a device that ended, kept")
+const endedCleanly: Ending = { ended: true, what: [] }
+const cleanUp = async ({ ended, keep = false, outcome = endedCleanly }: { ended: boolean; keep?: boolean; outcome?: Ending }) => {
+  const steps: string[] = []
+  const left = await cleanUpDevice({
+    ...files, keep, ended,
+    endIt: async () => (steps.push("end"), outcome),
+    runnerGone: async () => void steps.push("runner gone"),
+    remove: async (what) => (steps.push(`remove ${[...what.tasks, ...what.paths].join(" ")}`), ["C:\\held"]),
+  })
+  return { steps, left }
+}
+assert.deepEqual(await cleanUp({ ended: true }), { steps: [`remove ${dead} ${deviceRunner} ${files.log} ${deviceHome}`], left: ["C:\\held stays on the remote computer"] }, "a device that ended")
+assert.deepEqual((await cleanUp({ ended: true, keep: true })).steps, [`remove ${dead} ${deviceRunner} ${files.log}`], "kept")
+assert.deepEqual((await cleanUp({ ended: false })).steps, ["end", "runner gone", `remove ${dead} ${deviceRunner} ${files.log} ${deviceHome}`], "a device still running is ended first")
+assert.deepEqual(await cleanUp({ ended: false, outcome: { ended: false, why: "node.exe 103 still running" } }),
+  { steps: ["end"], left: [`${dead}'s device may still be running (node.exe 103 still running), so its task, runner, log and folder stay`] }, "and nothing is removed unless that's certain")
 
-console.log("scorecard sweep: only an ended run's own task, runner, log and folder go; another tool's, or a live run's, stay; a device is ended by its own process tree only")
+console.log("scorecard sweep: only an ended run's own task, runner, log and folder go; another tool's, or a live run's, stay; a device is ended by its own node processes only, and nothing of it removed unless that's certain")

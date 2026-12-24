@@ -22,7 +22,7 @@ import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, connected, DRIVER_GONE, DRIVER_SILENCE_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
-import { COPY_LOG, deviceCleanup, END_PROCESSES, EndedSchema, LIST_PROCESSES, LIST_RUNS, MAKE_TASK, ProcessesSchema, processesToEnd, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, sweep, type Ended, type Sweep } from "./lib/scorecard-sweep.ts"
+import { cleanUpDevice, COPY_LOG, END_PROCESSES, endDevice, LIST_PROCESSES, LIST_RUNS, MAKE_TASK, ProcessesSchema, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -876,8 +876,10 @@ async function driver(): Promise<void> {
     for (const tunnel of tunnels) tunnel.kill()
   })
   // A link that drops without closing ends each SSH session within 30 s (no answer to six keepalives, 5 s apart), so a
-  // tunnel's device sees its channel close and stops, and a cleanup command can't hang on a computer that's gone.
-  const sshOptions = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=6"]
+  // tunnel's device sees its channel close and stops, and a cleanup command can't hang on a computer that's gone. Each
+  // session its own connection, whatever the person's ssh config says: a shared master (ControlPersist) would hold a
+  // command's output open past its end, so it would end only at its deadline.
+  const sshOptions = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=6", "-o", "ControlMaster=no", "-o", "ControlPath=none"]
   /**
    * Port forwards to the remote computer that end with this process, however it ends: the session's command there
    * reads its input until it closes, which it does when this process goes, even killed. That command names this run,
@@ -934,23 +936,10 @@ async function driver(): Promise<void> {
     const left = (await powershell("removing", REMOVE, { tasks, paths }, 300_000)).trim()
     return left ? left.split(/\r?\n/) : []
   }
-  /**
-   * Ends device `task`'s processes on the remote computer, those `processesToEnd` picks, in passes for any they started
-   * meanwhile: what's still there after the last, or undefined when its processes couldn't be listed.
-   */
-  const endDevice = async (task: string, runner: string, home: string) => {
-    const ended: Ended[] = []
-    for (let pass = 1; ; pass++) {
-      const listing = ProcessesSchema.parse(JSON.parse(await powershell("listing processes", LIST_PROCESSES, {})))
-      if (!listing.known) return undefined
-      const targets = processesToEnd(listing.processes, { task, runner, home, ended })
-      if (!targets.length || pass > 3) return targets.map((process) => `its process ${process.pid} (${process.name})`)
-      const { at } = EndedSchema.parse(JSON.parse(await powershell(`ending ${task}'s processes`, END_PROCESSES, { targets: targets.map(({ pid, created }) => ({ pid, created })) })))
-      ended.push(...targets.map(({ pid, created }) => ({ pid, created, at })))
-    }
-  }
   /** Whether a file or folder is on the remote computer. */
   const remoteHas = async (path: string) => (await powershell(`looking for ${path}`, "Test-Path -LiteralPath $v.path", { path })).trim() === "True"
+  /** The remote computer's processes, read and checked. */
+  const remoteProcesses = async () => ProcessesSchema.parse(JSON.parse(await powershell("listing processes", LIST_PROCESSES, {})))
   // What the remote computer has of scorecard runs: where runners go, its temp folder, and what earlier runs left when
   // they were killed before their cleanup, which `sweep` picks out and this removes. A removal that fails is said, not a
   // failed run: it's what earlier runs left, not this one's.
@@ -1029,6 +1018,9 @@ async function driver(): Promise<void> {
     const runner = `${runnerFolder}\\${task}.cmd`
     const log = `${runnerFolder}\\${task}.log`
     const home = `${remoteHome}\\${task}`
+    // The port the device listens on there, and its command, which is also how its processes are told from any other.
+    const devicePort = 47_000 + Math.floor(Math.random() * 900)
+    const deviceArgs = [...script, "--listen", String(devicePort), "--run", runId, "--root", home, ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
     /** Writing its runner and making its task, then reaching the device: what the cleanup waits for, and stops. */
     let made: Promise<unknown> | undefined
     let reaching: Promise<Peer> | undefined
@@ -1058,23 +1050,22 @@ async function driver(): Promise<void> {
             }, (error: Error) => leftBehind(`${task}'s log couldn't be copied, so it stays at ${log}: ${error.message}`))
         }
       }
-      // A device still running is ended by its own processes first; when they can't be listed, nothing of it is removed,
-      // since it may still be writing there. Each removed, and then looked for: what's still there is named, however the
-      // command that removed it ended.
-      const plan = deviceCleanup({ task, runner, log, home, keep: Boolean(values.keep), ended })
-      if (plan.end) {
-        const running = await endDevice(task, runner, home).catch((error: Error) => [`its processes, which couldn't be ended: ${error.message}`])
-        if (!running) return leftBehind(`${task}'s device may still be running: the remote computer's processes couldn't be listed, so its task, runner, log and folder stay`)
-        for (const what of running) leftBehind(`${task}'s ${what} stays on the remote computer`)
-      }
-      const left = await removeRemote(plan.remove)
-      for (const what of left) leftBehind(`${what} stays on the remote computer`)
+      // A device still running is ended by its own node processes first, and nothing of it is removed unless that's
+      // certain. Each removed, and then looked for: what's still there is named, however the command that removed it ended.
+      const left = await cleanUpDevice({
+        task, runner, log, home, keep: Boolean(values.keep), ended,
+        endIt: () => endDevice({ list: remoteProcesses, end: async (targets) => void (await powershell(`ending ${task}'s device`, END_PROCESSES, { targets })), task, deviceArgs }),
+        runnerGone: async () => {
+          for (const deadline = Date.now() + 30_000; Date.now() < deadline && (await remoteHas(runner).catch(() => true)); await sleep(2_000));
+        },
+        remove: removeRemote,
+      })
+      for (const what of left) leftBehind(what)
     })
     // The device's loopback port: free here, which the tunnel forwards to the port it listens on there. Another run's
     // device that drew the same port there turns this driver away (the run's identity goes first), so one run can't stop
     // another's device; this one finds its port taken and says so in its log.
     const localPort = await freePort()
-    const devicePort = 47_000 + Math.floor(Math.random() * 900)
     // Its link's port there is one of its own, not the ephemeral one its link listens on here: Windows reserves ranges
     // among those for Hyper-V and WSL. It's drawn below them, and drawn again should it be taken there. The tunnel is up
     // before the runner is written, so the run is alive to a sweep for as long as its runner and task are.
@@ -1094,8 +1085,7 @@ async function driver(): Promise<void> {
     if (ending) throw new Error("the run is ending")
     let tunnelCode: number | null | undefined
     void tunnelEnded.then((code) => void (tunnelCode = code))
-    const remoteArgs = ["--tsconfig", "tsconfig.scripts.json", ...script, "--listen", String(devicePort), "--run", runId, "--root", home, ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
-    const runnerText = runnerScript({ dir, args: remoteArgs, log, home: values.keep ? undefined : home })
+    const runnerText = runnerScript({ dir, args: ["--tsconfig", "tsconfig.scripts.json", ...deviceArgs], log, home: values.keep ? undefined : home })
     // The runner written, and its task made and run, in one command, so a driver ended partway can't leave a task that
     // never runs. The task ends itself (MAKE_TASK), so it goes even if no run comes back to remove it; nothing relies on
     // it once it has started: a run is told to be alive, and its device ended, by its own processes. Then reached even once
