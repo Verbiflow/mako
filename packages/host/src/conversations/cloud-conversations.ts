@@ -86,6 +86,24 @@ const ConversationArgSchema = z.string()
 const KEPT = 50
 /** A device found off is read from the account's copy for this long before it's asked again. */
 const ASLEEP_MS = 15_000
+/**
+ * A device the account has just said is off may only be linking again: a Mac that wakes, or whose link went quiet,
+ * replaces its link, and the account says it's off until the new one is in, a second or a few later. For this long
+ * after it was first found off, something the person asks of it (an approval, a message) waits for it rather than
+ * being refused or queued at once, and is asked of it again once it answers. The account's refusal applied nothing,
+ * so asking again does it once.
+ */
+const RELINK_MS = 5_000
+/** How often a device that may be linking again is asked whether it's back, while something waits on it. */
+const RELINK_ASK_MS = 500
+/**
+ * What the person asks of another device's open Thread, which the account's copy can only refuse or queue: worth
+ * waiting a moment for a device that is only linking again (`RELINK_MS`).
+ */
+const PERSON_CHANGES: ReadonlySet<string> = new Set([
+  "mako:live-prompt", "mako:live-permission", "mako:live-edit-queued", "mako:live-steer-queued", "mako:live-clear-queue",
+  "mako:live-cancel", "mako:live-cancel-request", "mako:live-action", "mako:live-mode",
+])
 /** A message for this Mac's own Session that couldn't be taken yet (the host still starting) is tried again after this. */
 const TAKE_AGAIN_MS = 30_000
 /** For this long after a wake, a follow tries again this often: the network comes back within a second or two. */
@@ -358,6 +376,8 @@ export type CloudConversationsOptions = {
   peerFolder?: string
   /** How long a device found off is read from its copy before it's asked again (`ASLEEP_MS`); a test's is short. */
   asleepMs?: number
+  /** How long a change waits for a device just found off to link again (`RELINK_MS`). */
+  relinkMs?: number
   /**
    * Takes a message that waited in the account for one of this Mac's own Sessions: once the host could run it now, it
    * claims it (`claim`, the account's word, by the message's ID), and only if that's granted admits it here, under its
@@ -428,7 +448,8 @@ type Peer = {
   heard: number
   /** A passive answer on this route overtook this particular quiet notice. */
   answeredQuiet?: { since: string; readers: Map<Entry, "reading" | "live"> }
-  off?: { until: number; readers: Set<Entry>; checking?: AbortController; checkedPath?: number; checkedActivity?: true }
+  /** Found off at `since`; read from its copy until `until`. */
+  off?: { since: number; until: number; readers: Set<Entry>; checking?: AbortController; checkedPath?: number; checkedActivity?: true }
 }
 
 function snapshotRead(channel: string, args: readonly unknown[]): boolean {
@@ -1278,8 +1299,16 @@ export class CloudConversations {
     const firstParent = peer?.off?.readers.has(entry) && !entry.finOf && !entry.capture &&
       !this.#following.has(entry.threadId) && entry.summary?.quietSince === undefined && snapshotRead(channel, args)
     if (peer?.off && peer.off.until > Date.now() && !firstParent &&
-        !(peer.direct && peer.direct !== "removed" && peer.off.checking && !entry.capture && snapshotRead(channel, args)))
-      return { handled: true, value: await this.#offCall(entry, channel, args) }
+        !(peer.direct && peer.direct !== "removed" && peer.off.checking && !entry.capture && snapshotRead(channel, args))) {
+      const change = runtime && this.#personChange(channel, args)
+      // A Fin opened from its parent's roster has no Session listed in the account, so it has no place to lose.
+      const placed = change && sameDestination()
+      const back = change && await this.#relinked(runtime, peer, entry)
+      // While it waited, the Session may have moved: what was asked of its old owner goes nowhere else.
+      if (change && (this.#entries.get(id) !== entry || (placed && !sameDestination())))
+        throw new Error("This Session has changed. Open it again from its Thread.")
+      if (!back) return { handled: true, value: await this.#offCall(entry, channel, args) }
+    }
     let heard = peer?.heard
     let path = peer?.path
     try {
@@ -1379,6 +1408,21 @@ export class CloudConversations {
           this.#peers.get(entry.runtime) !== peer || this.#entries.get(id) !== entry) throw error
       if (!sameDestination()) throw error
       if (peer.heard === heard) this.#deviceOff(entry, peer, path)
+      // Refused unapplied: a device only linking again is asked once more as it's back, so the person's change lands.
+      if (peer.off && this.#personChange(channel, args)) {
+        const back = await this.#relinked(entry.runtime, peer, entry)
+        // A refusal for the former owner never sends or queues anything to a Session that moved while it waited.
+        if (this.#entries.get(id) !== entry || !sameDestination()) throw error
+        if (back) {
+          try {
+            return { handled: true, value: await this.#call(entry, channel, args) }
+          } catch (again) {
+            if (!(again instanceof OwnerUnavailableError) || again.unconfirmed || this.#peers.get(entry.runtime) !== peer) throw again
+            if (this.#entries.get(id) !== entry || !sameDestination()) throw again
+            this.#deviceOff(entry, peer, peer.path)
+          }
+        }
+      }
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     }
   }
@@ -1726,7 +1770,7 @@ export class CloudConversations {
     const runtime = entry.runtime
     if (!runtime) return
     if (!peer.off) {
-      peer.off = { until: 0, readers: new Set() }
+      peer.off = { since: Date.now(), until: 0, readers: new Set() }
       hostLog("cloud-conversations", "another device is off; its conversation is read from its copy", { stage: "route", route: "copy", outcome: "offline" })
     }
     for (const reader of peer.answeredQuiet?.readers.keys() ?? []) if (!reader.readerClosed) peer.off.readers.add(reader)
@@ -1750,6 +1794,39 @@ export class CloudConversations {
     if (!(Date.parse(at) > refused) || (batch.emittedAt !== undefined && batch.emittedAt <= refused)) return
     off.checkedActivity = true
     void this.#checkOwner(runtime, peer, entry)
+  }
+
+  /**
+   * Whether a call is a change the person asked for, which waits for a device that may only be linking again: a
+   * message Mako sends for itself (a service's continuation) or carries on from elsewhere is refused by the copy
+   * either way (`CopyHistory`), and isn't held up for it.
+   */
+  #personChange(channel: string, args: readonly unknown[]): boolean {
+    if (!PERSON_CHANGES.has(channel)) return false
+    if (channel !== "mako:live-prompt") return true
+    const [, , , , , origin, carried] = this.#inputs.of("mako:live-prompt").parse(args)
+    return (!origin || origin === "queue") && !carried
+  }
+
+  /**
+   * Whether a device found off is back, for something the person asked of it: within `RELINK_MS` of its being found
+   * off it's asked again (`#checkOwner`) every `RELINK_ASK_MS` until it answers, since it may only have been replacing
+   * its link; past that it's as off as the account said, and nothing waits. Nor does anything wait for a device the
+   * account says went quiet (it said it's sleeping, quitting or signing out): that one isn't linking again.
+   */
+  async #relinked(runtime: string, peer: Peer, entry: Entry): Promise<boolean> {
+    const off = peer.off
+    if (!off) return true
+    const device = runtime.slice(2)
+    const deadline = off.since + (this.#options.relinkMs ?? RELINK_MS)
+    while (Date.now() < deadline && !this.#closed && this.#peers.get(runtime) === peer && peer.off === off && peer.direct !== "removed" &&
+        !this.#list.quietSince(device)) {
+      await this.#checkOwner(runtime, peer, entry)
+      if (!peer.off) return true
+      const left = deadline - Date.now()
+      if (left > 0) await new Promise<void>((resolve) => setTimeout(resolve, Math.min(RELINK_ASK_MS, left)))
+    }
+    return this.#peers.get(runtime) === peer && !peer.off
   }
 
   /** Only conversations that needed a copy should be read again, including one opened during the outage. */
