@@ -238,7 +238,7 @@ async function device(): Promise<void> {
   const carried = { events: new Map<string, { n: number; bytes: number }>(), reads: { n: 0, bytes: 0 } }
   const followed = new Set<string>()
   const seen = new Map<string, number>()
-  const rereads: Array<{ at: number; why: string }> = []
+  const rereads: Array<{ at: number; why: string; bytes: number }> = []
   let state: typeof import("../src/state/live-recovery.ts") | undefined
   let acp: typeof import("../src/state/acp-state.ts") | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
@@ -352,7 +352,7 @@ async function device(): Promise<void> {
             carried.reads.n += 1
             carried.reads.bytes += encoded?.length ?? 0
             const why = WhySchema.safeParse(callArgs[1]).data?.why
-            rereads.push({ at: now(), why: why ?? channel })
+            rereads.push({ at: now(), why: why ?? channel, bytes: encoded?.length ?? 0 })
           }
           // SAFETY: the desk's bridge decodes each answer as the window does.
           return decodeRuntimeValue(encoded) as Result
@@ -757,7 +757,8 @@ async function driver(): Promise<void> {
    * screen) and is reached on a loopback port through a tunnel that also carries its link back here.
    */
   const start = async (name: string, remote: boolean, port: number) => {
-    if (!remote) return peer(name, spawned(tsx, [...script, ...(values.codex ? ["--codex", values.codex] : [])]))
+    // A device here keeps its data where the driver's is asked to be, and past the run with `--keep`, as one over SSH does.
+    if (!remote) return peer(name, spawned(tsx, [...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : [])]))
     const dir = TextSchema.parse(values["remote-dir"])
     const devicePort = 47_000 + Math.floor(Math.random() * 900)
     const remoteArgs = [...script, "--listen", String(devicePort), ...(values["remote-root"] ? ["--root", values["remote-root"]] : []), ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
