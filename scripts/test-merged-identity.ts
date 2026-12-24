@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import type { ThreadPage } from "@mako/sessions"
 import type { Entry, RecordRef } from "@mako/sessions/entries"
 import { mergedBase } from "@mako/host/conversations/stream-merging"
+import { HistoryVersions, historyCapture } from "@mako/host/contracts/history-pages"
+import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { ChatMessage } from "../src/lib/types.ts"
 import { projectLive } from "../src/state/live-projection.ts"
 
@@ -36,21 +38,37 @@ const live = projectLive({ blocks, base: null, session })
 // The record covers the first turn's four blocks, as `LiveSources.refreshedSnapshot` merges it.
 const merged = mergedBase(page, blocks, 4, 0)
 assert.ok(merged.merge && !merged.merge.unaligned, "the record aligns with the blocks it covers")
+// A desk that took the new base in place, holding every block.
 const covered = { blocks, base: merged.base, baseCoveredBlocks: 4, session }
 const after = projectLive(covered, live)
 
 assert.ok(after.messages.some((message) => message.anchor), "the first turn is drawn from the record's copy, which a fork can name")
 assert.deepEqual(names(after.messages), names(live.messages), "every message and call keeps the name it had live once the record covers it")
-assert.deepEqual(names(projectLive(covered).messages), names(live.messages), "a desk that reads the covered conversation afresh names its items alike")
 assert.deepEqual(after.exchanges.map((exchange) => exchange.id), live.exchanges.map((exchange) => exchange.id), "each turn keeps its exchange")
+
+// A desk that read the conversation again (a reread, a stall's catch-up, a reload, another device opening it) holds
+// what the host's read gives it: the newest page, from the first block the record doesn't cover. It names the turn
+// as the desk that took the base in place does.
+const snapshot: LiveSnapshot = {
+  session: { id: "conversation", harness, nativeId: "native-1", cwd: "/tmp", connection: "connected", status: "ready", modes: [], currentMode: null, configOptions: [] },
+  revision: 2, createdAt: 1, base: merged.base, baseCoveredBlocks: 4, blocks, requests: [], permissions: [],
+}
+const reread = historyCapture("view", snapshot, new HistoryVersions())
+assert.equal(reread.history?.blockStart, 4, "the read holds none of the covered blocks")
+assert.deepEqual(names(projectLive({ ...reread, session }).messages), names(after.messages), "a desk that read the conversation again names its items alike")
 
 // The turn after what the record covers keeps its call's name too: a call isn't named by the turns counted since it.
 const edit = (projection: typeof live) => projection.messages.flatMap((message) => message.blocks).flatMap((block) => block.type === "toolCall" && block.name === "apply_patch" ? [block.id] : [])[0]
 assert.equal(edit(after), edit(live), "a call past what the record covers keeps its name")
 
-// What the record never merged with a held block keeps the record's own name, each once.
-const unheld = projectLive({ blocks: blocks.slice(4), history: { token: "view", blockStart: 4, blockEnd: blocks.length, turnStart: 0, earlierRequests: [], before: null }, base: merged.base, baseCoveredBlocks: 4, session })
-assert.ok(unheld.messages.some((message) => message.id.startsWith("native-assistant-")), "a view holding none of the covered blocks draws the record's names")
+// What the record holds that no live block streamed carries no stamp, and keeps the record's own name.
+const extra: Entry = { type: "thinking", id: "@350", text: "Thought only in the record.", record: { ranges: [[350, 380]] } }
+const recordOnly = mergedBase({ ...page, entries: [...record, extra], total: record.length + 1 }, blocks, 4, 0)
+assert.deepEqual(recordOnly.base.entries.map((entry) => entry.block), [0, 1, 2, 3, undefined], "each merged entry is stamped with its block's place")
 assert.equal(new Set(after.messages.map((message) => message.id)).size, after.messages.length, "no two messages share a name")
 
-console.log("merged identity: the record's copy of a turn keeps each live item's name, on every desk that holds the turn")
+// A merge stamps anew: a base kept from an earlier merge, merged over other blocks, keeps no stamp of the first.
+const again = mergedBase(merged.base, blocks.slice(0, 1), 0, 0)
+assert.ok(again.base.entries.every((entry) => entry.block === undefined), "a base no block covers carries no stamp")
+
+console.log("merged identity: the record's copy of a turn keeps each live item's name, on every desk, whatever it holds of the blocks")
