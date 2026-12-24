@@ -127,6 +127,8 @@ export interface WorldOptions {
   versionPerTurn?: boolean
   /** Whether a conversation's next request waits before it runs (`LiveDependencies.ownerCheck`), as the host's `ownerHold` says. */
   ownerCheck?: ConstructorParameters<typeof LiveConversations>[0]["ownerCheck"]
+  /** The account a fresh launch here is the person's on (`LiveDependencies.publicationOwner`): what its store publishes for. */
+  publicationOwner?: string
   script: Script
   /**
    * Whether a Fin whose turn ends with no report is asked once to make one (`AgentsDeps.reportAsks`). Off unless true,
@@ -439,6 +441,7 @@ export class AgentsWorld {
       contextRoom: this.contextRoom,
       ...(this.options.stopping && { stopping: this.options.stopping }),
       ...(this.options.ownerCheck && { ownerCheck: this.options.ownerCheck }),
+      ...(this.options.publicationOwner && { publicationOwner: () => this.options.publicationOwner }),
       workMoved: (conversation) => this.options.workMoved?.(conversation),
       appPath: this.root,
       root: join(this.root, "journals"),

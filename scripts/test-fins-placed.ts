@@ -13,7 +13,7 @@ import { PROTOCOL_VERSION, problem, serveRuntime, type Actor, type ClientSession
 import { createFakeGateway, type FakeGateway } from "@mako/protocol/fake-gateway"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import type { AccessTier } from "@mako/host/contracts/access"
-import { ORCHESTRATION_VERSION, PlacedRulesSchema, type AgentCaller, type AgentRefused, type AgentsNoticed, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type ThreadParent } from "@mako/host/contracts/agents"
+import { listedUnderApex, ORCHESTRATION_VERSION, PlacedRulesSchema, type AgentCaller, type AgentRefused, type AgentsNoticed, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type ThreadParent } from "@mako/host/contracts/agents"
 import type { AgentsMoveResult, AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
@@ -31,7 +31,8 @@ import { ReportedSessionSchema, type ListedSession } from "@mako/protocol/thread
 import { listedFins } from "@mako/host/contracts/children"
 import { listedApexOf, listedSummary } from "@mako/host/contracts/listed-conversations"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
-import { conversationShown, sessionOrderIn } from "@mako/host/conversations/session-report"
+import { conversationShown, ownedSessions, sessionOrderIn } from "@mako/host/conversations/session-report"
+import { readLocalThreads } from "@mako/host/threads/thread-index-sources"
 import { acpStore } from "../src/state/acp-state.ts"
 import { finOpening, threadChildren } from "../src/state/apex-fins.ts"
 import { childStateOf } from "@mako/host/contracts/children"
@@ -1566,11 +1567,108 @@ async function filesCross(): Promise<void> {
   }
 }
 
+/** The account each device here is signed in to, as its store publishes for (`ThreadStore.publication`). */
+const OWNER = JSON.stringify(["https://example.com", "account"])
+
+/** The rows a device reports to the account's list, made as its host makes them (`core-sessions.ts`), as the account lists them. */
+function reported(on: Device): ListedSession[] {
+  const { store, live, agents } = on.world
+  return ownedSessions({
+    publication: store.publication(OWNER), summaries: () => live.summaries(), native: () => [], activity: () => undefined, work: () => [],
+    waitingOn: (id) => live.waitingOn(id), hidden: () => new Set(), lastMoved: (id) => live.lastMoved(id),
+    placement: (id) => store.journalPlacement(id), childThread: (thread) => listedUnderApex(store.edges().of(thread)),
+    executions: (ids) => store.executionsOf(ids), titles: (ids) => store.titlesOf(ids), roster: (id) => agents.roster(id), now: Date.now,
+  }).map((row) => ({ ...row, runsOn: { kind: "device", deviceId: on.id }, listedAt: new Date().toISOString() }))
+}
+
+/**
+ * A Fin placed on another device is found and opened from both. The device it runs on vouches for it as the account's
+ * from its start, so its row reaches the account's list as a Thread of its own there; its Apex's device names it among
+ * the Apex's Fins, and its Thread index row says where it runs and its conversation there. Each holds after either
+ * host restarts, and the device it runs on opens it itself while its Apex's device is quiet. Before, its row never left
+ * its device: the Apex's device listed it in the roster with nothing to open (2026-12-24).
+ */
+async function placedFinIsFound(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The sidebar's grid is fixed." : "Done."), { publicationOwner: OWNER })
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    let edgesHeard = 0
+    mac.world.store.onEdges(() => edgesHeard++)
+    const answer = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar's grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root }))
+    const fin = answer.child!
+    assert.ok(edgesHeard > 0, "the Apex's device hears its new edge as it commits, so its index reads it again then")
+    await until("the Fin's result on the Apex's device", () => wakesOf(mac, apex.conversation).length === 1)
+    await mac.world.settle()
+    await studio.world.settle()
+    const conversation = conversationOf(studio, fin)
+    const found = (when: string, quiet?: string) => {
+      const there = studio.world.store.publication(OWNER)
+      assert.ok(there.threads.has(fin) && there.conversations.has(conversation), `${when}: the device it runs on vouches for it as the account's`)
+      const studioRows = reported(studio)
+      const finRow = studioRows.find((row) => row.thread === fin)
+      assert.ok(finRow, `${when}: its row reaches the account's list from the device it runs on`)
+      assert.equal(finRow.conversation, conversation)
+      assert.equal(mac.world.store.publication(OWNER).placed?.has(fin), true, `${when}: the Apex's device keeps it as its Apex's Fin`)
+      const apexRow = reported(mac).find((row) => row.conversation === apex.conversation)
+      assert.deepEqual(apexRow?.fins?.map((listed) => listed.thread), [fin], `${when}: the Apex's row names it among its Fins`)
+      const rows = [apexRow!, ...studioRows]
+
+      // Its Apex's device: the Fin's index row says where it runs and what opens there, rather than a bare Thread.
+      const indexed = readLocalThreads(join(mac.world.root, "threads.sqlite"), undefined).patches.find((patch) => patch.thread === fin)
+      assert.deepEqual(indexed && { parent: indexed.parent, state: indexed.state, device: indexed.device, conversation: indexed.conversation },
+        { parent: mac.world.store.journalPlacement(apex.conversation)!.thread, state: "remote", device: studio.id, conversation }, `${when}: its index row on the Apex's device opens it`)
+      // And its desk, the account's row from Studio under the Apex's own: it opens that conversation, live.
+      acpStore.set({ activeKey: null, conversations: {}, threadSessions: {} })
+      listLive([listedSummary(apexRow!, "MacBook", undefined), listedSummary(finRow, "Studio", undefined, undefined, listedApexOf(finRow, rows))])
+      const underApex = threadChildren(acpStore.get(), apexRow!.thread)
+      assert.deepEqual(underApex.map((child) => child.child?.thread), [fin], `${when}: listed under its Apex`)
+      assert.deepEqual(finOpening(acpStore.get(), underApex[0]!), { kind: "conversation", key: conversation }, `${when}: and opens from there`)
+
+      // The device it runs on: a Thread of its own, with its Apex's Thread as its parent in its index, and opened as its
+      // own conversation from under that Apex too, never read through the Apex's device, which may be quiet.
+      const own = studio.world.live.summaries().find((summary) => summary.threadId === fin)
+      assert.equal(own?.parent, undefined, `${when}: a Thread of its own where it runs`)
+      const keptParent = readLocalThreads(join(studio.world.root, "threads.sqlite"), undefined).patches.find((patch) => patch.thread === fin)
+      assert.equal(keptParent?.parent, apexRow!.thread, `${when}: its index row there keeps its parent`)
+      acpStore.set({ activeKey: null, conversations: {}, threadSessions: {} })
+      listLive([...studio.world.live.summaries(), listedSummary(apexRow!, "MacBook", quiet)])
+      const fromApex = threadChildren(acpStore.get(), apexRow!.thread)
+      assert.deepEqual(fromApex.map((child) => child.child?.thread), [fin], `${when}: its Apex's row there names it`)
+      assert.deepEqual(finOpening(acpStore.get(), fromApex[0]!), { kind: "conversation", key: conversation }, `${when}: and it opens here, as itself`)
+    }
+    found("placed")
+    found("its Apex's device quiet", new Date(Date.now() - 600_000).toISOString())
+    await studio.world.restart()
+    await studio.world.settle()
+    found("its device restarted")
+    await mac.world.restart()
+    await mac.world.settle()
+    found("its Apex's device restarted")
+    // A Fin's steps change nothing the index reads, and say nothing; its move on to the cloud does, and leaves no word
+    // of the device or the conversation it left in its row.
+    let moved = 0
+    mac.world.store.onEdges(() => moved++)
+    mac.world.store.keepPlaced(fin, { heardAt: Date.now() })
+    assert.equal(moved, 0, "a placed Fin's step says nothing to the index")
+    mac.world.store.keepPlaced(fin, { target: { kind: "cloud", thread: randomUUID() } })
+    assert.equal(moved, 1, "its move says so as it commits")
+    const left = readLocalThreads(join(mac.world.root, "threads.sqlite"), undefined).patches.find((patch) => patch.thread === fin)
+    assert.deepEqual(left && { device: left.device, conversation: left.conversation, state: left.state }, { device: null, conversation: null, state: "remote" }, "moved to the cloud, its row opens by the account's list")
+    console.log("placed and found: a Fin placed on Studio is the account's there from its start, listed under its Apex on the Mac with its index row naming Studio and its conversation, and opened as itself on Studio, after either restarts and while the Mac is quiet")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
 /** Every case by its name; naming some after the script runs those alone. */
 const CASES = {
   "retained-questions": retainedQuestionCapability,
   remotes,
   starts: startsOnAnotherDevice,
+  found: placedFinIsFound,
   "project-folder": projectFolderOnAnotherDevice,
   "placed-rules": placedFinReadsItsRules,
   routed: operationsAreRouted,
