@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 44
     },
-    "sha256": "aaec2da4f129abb9e646210090273c0b602548533c99279b5cbca854b9cfdd35",
+    "sha256": "81f28d7251b0264878efdd160670214a058f563d8f61108ed56df1bdbe6d72f0",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -529,7 +529,7 @@
       "device-trust:TrustSig": "b154f6e569529f00",
       "digest-line:DIGEST_LINE_CHARS": "ddfe0e8d462af661",
       "direct-routes:DIRECT_FRAME_BYTES": "3ac5cd0af3b3c3af",
-      "direct-routes:DIRECT_LIVE_FORM": "4e07408562bedb8b",
+      "direct-routes:DIRECT_LIVE_FORM": "4b227777d4dd1fc6",
       "direct-routes:DIRECT_PROBE_MS": "5a0b83e19c5750ee",
       "direct-routes:DIRECT_RELEARN_MS": "a3c25177bb8fb18a",
       "direct-routes:DIRECT_RETRY_MS[0]": "81a83544cf93c245",
@@ -610,13 +610,14 @@
       "land-lease:LandLeaseAnswerSchema": "37e83992c3045cdf",
       "land-lease:LandLeaseAskSchema": "d52ae4edd1e86190",
       "land-lease:LandedSchema": "44341628b1cc5c72",
+      "live-form:BASE_PATCH_LIVE_FORM": "4b227777d4dd1fc6",
       "live-form:COMPACT_LIVE_FORM": "d4735e3a265e16ee",
       "live-form:EPHEMERAL_PARAM": "ba17e1ac67cbb260",
       "live-form:LIVE_FORM": "d4735e3a265e16ee",
       "live-form:LIVE_FORM_PARAM": "844546be553b9dcb",
       "live-form:ROSTER_LIVE_FORM": "4e07408562bedb8b",
       "live-form:WHOLE_LIVE_FORM": "6b86b273ff34fce1",
-      "live-form:WINDOW_LIVE_FORM": "4e07408562bedb8b",
+      "live-form:WINDOW_LIVE_FORM": "4b227777d4dd1fc6",
       "live-tail:LINGER_MS": "891937cb335016e9",
       "live-tail:PROBE_ANSWER_MS": "9f69998560dcfd80",
       "live-tail:SILENT_WHILE_WORKING_MS": "a176eeb31e601c38",
@@ -1074,6 +1075,10 @@
       {
         "sha256": "593d04428f99d81353e140812f258eceabaf037ee4e466e1227ed58eb88d8ef0",
         "reason": "DIRECT_LIVE_FORM moved from live-form.ts to direct-routes.ts with the same value (3), so Electron main's start set doesn't load it; test-direct-routes proves a host over a direct route still reads rosters as what changed"
+      },
+      {
+        "sha256": "81f28d7251b0264878efdd160670214a058f563d8f61108ed56df1bdbe6d72f0",
+        "reason": "WINDOW_LIVE_FORM and DIRECT_LIVE_FORM rose from 3 to 4 (page patches). A reader says the form it reads; a build from before maps any said form of 3 or more to 3 (its saidWindowForm), and this one keeps 3 for a reader that says 3, so each side writes only what the other reads. wire-version-migration and test-direct-routes prove both directions; the gateway link's forms stay at 2."
       }
     ]
   },
