@@ -1126,9 +1126,11 @@ test("a machine made for a lost one restores its Thread's save before its runtim
   const cloud = await machineGateway(replacement)
   let tries = 0
   let release: (() => void) | undefined
+  let resumes = 0
   const asked: Array<{ machine: string; generation: number }> = []
   const agent = machineAgent({
     dataRoot: join(scratch, "restore"),
+    resumed: () => void resumes++,
     restore: async (link, generation) => {
       asked.push({ machine: link.machine, generation })
       tries += 1
@@ -1138,8 +1140,14 @@ test("a machine made for a lost one restores its Thread's save before its runtim
     },
   })
   await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello"))
-  agent.tell({ type: "link", gatewayUrl: cloud.url, runtimeId: replacement, credential: CREDENTIAL, machine: "m-0123456789abcdef", generation: 2 })
+  const link = { type: "link", gatewayUrl: cloud.url, runtimeId: replacement, credential: CREDENTIAL, machine: "m-0123456789abcdef", generation: 2 } as const
+  agent.tell(link)
   await agent.until("restoring, once tried again", () => tries === 2 && release !== undefined)
+  // A pause while it restores: the wake, and the agent's same link again, each let the account's preferences go on
+  // past a read the restore's link made and the pause lost, and nothing more.
+  agent.tell({ type: "wake" })
+  agent.tell(link)
+  await agent.until("both said to the preferences while restoring", () => resumes === 2)
   assert.equal(agent.links.length, 1, "the records' link given first, which the restore reads")
   agent.tell({ type: "inspect" })
   await agent.until("restoring said", () => agent.state()?.restore?.state === "restoring" && agent.state()?.restore?.attempts === 2)

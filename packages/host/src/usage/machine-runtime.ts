@@ -665,9 +665,10 @@ export class MachineRuntime {
    * it's back the state says so (`lastWake`), which is what the agent holds the wake's chores for.
    */
   #woke(): void {
+    // Restoring too, before the link connects: a preferences read the restore made may be the one the pause lost.
+    this.#options.resumed?.()
     const cloud = this.#cloud
     if (!cloud) return
-    this.#options.resumed?.()
     const at = this.#now()
     void cloud.reconnect().then((how) => {
       if (this.#cloud !== cloud) return
@@ -682,7 +683,7 @@ export class MachineRuntime {
     const current = this.#link
     // Restoring as this runtime: a renewed credential is kept for the link it connects with once it's done.
     if (current && sameRuntime(current, link) && this.#restoring === link.runtimeId) {
-      if (current.credential === link.credential) return
+      if (current.credential === link.credential) return this.#options.resumed?.()
       this.#link = link
       void this.#options.linked?.({ gatewayUrl: link.gatewayUrl, machine: link.machine, credential: link.credential }).catch((error: Error) => hostWarn("machine", "the gateway's link wasn't taken", { error: error.message }))
       return
