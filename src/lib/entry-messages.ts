@@ -117,8 +117,7 @@ class EntryDrawing {
     this.plan = cursor?.plan ?? []
     this.turnProvider = source.provider
     // Only a conversion from the window's start begins where the reply does; a tail's begins at a turn.
-    const opened = source.kind === "live" ? (cursor?.start === 0 ? cursor.opened : undefined) : source.opened
-    this.opener = typeof opened === "number" ? { at: opened } : opened
+    this.opener = source.kind === "saved" ? source.opened : cursor?.start === 0 && cursor.opened !== undefined ? { at: cursor.opened } : undefined
   }
 
   draw(): EntryMessages {

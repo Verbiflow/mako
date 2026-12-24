@@ -9,6 +9,7 @@ import { finsAsChildren, listedFins, rollup } from "@mako/host/contracts/childre
 import { peerPage } from "@mako/host/conversations/peer-reading-page"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import type { Entry, RecordRef } from "@mako/sessions/entries"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
@@ -789,7 +790,7 @@ const window = (id: string) => {
   const { mergedBase } = await import("@mako/host/conversations/stream-merging")
   const { projectLive } = await import("../src/state/live-projection")
   const usage = { input: 10, output: 2 }
-  const frames = (from: number, to: number) => ({ file: "mako-streams:codex/rollout-catch-up.jsonl", ranges: [[from, to]] as [number, number][] })
+  const frames = (from: number, to: number): RecordRef => ({ file: "mako-streams:codex/rollout-catch-up.jsonl", ranges: [[from, to]] })
   for (const missed of ["next-batch", "link-gap"] as const) {
     const owner = { ...conversation(missed === "next-batch" ? 61 : 62, 0), elsewhere: "Studio" }
     const id = owner.session.id
@@ -800,17 +801,17 @@ const window = (id: string) => {
       { type: "tool", id: "call_cmd", name: "shell", status: "completed", input: "{\"command\":\"echo 1\"}", output: "1", endedAt: 5, stream: frames(10, 20) },
       { type: "text", id: "msg_done", text: "Done command 1.", stream: frames(20, 30) },
     ]
-    const record = [
-      { type: "user" as const, id: "@0", text: "Run it", record: { ranges: [[0, 10]] as [number, number][] } },
-      { type: "tool" as const, id: "call_cmd", name: "shell", status: "completed" as const, input: "{\"command\":\"echo 1\"}", output: "1", model: "gpt-test", usage, at: 4, record: { ranges: [[10, 20]] as [number, number][] } },
-      { type: "text" as const, id: "@20", text: "Done command 1.", model: "gpt-test", usage, at: 6, record: { ranges: [[20, 30]] as [number, number][] } },
+    const record: Entry[] = [
+      { type: "user", id: "@0", text: "Run it", record: { ranges: [[0, 10]] } },
+      { type: "tool", id: "call_cmd", name: "shell", status: "completed", input: "{\"command\":\"echo 1\"}", output: "1", model: "gpt-test", usage, at: 4, record: { ranges: [[10, 20]] } },
+      { type: "text", id: "@20", text: "Done command 1.", model: "gpt-test", usage, at: 6, record: { ranges: [[20, 30]] } },
     ]
     const reader = new LiveHistoryReader()
     mock.method(getMako(), "liveRead", (asked: string, input: LiveHistoryRead) => reader.read(asked, input, async () => owner))
     listLive([owner])
     acpStore.set({ activeKey: id })
     assert.ok(await hydrateLive(id, false, false, false, "open"))
-    const drawn = () => projectLive({ ...window(id), session: owner.session }).messages
+    const drawn = () => projectLive({ ...window(id), base: window(id).base ?? null, session: owner.session }).messages
       .map((message) => [message.id, ...message.blocks.map((block) => block.type === "text" ? block.text : block.type === "toolCall" ? block.id : block.type)])
     const live = drawn()
     // The record lands: the owner takes the merged base, and the batch saying so never reaches this window.
