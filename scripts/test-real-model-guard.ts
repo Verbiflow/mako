@@ -930,11 +930,21 @@ try {
     agree("cursor", { env: { ...base, CURSOR_SDK_CHILD: cursorSdkChildEntry() } }, false, "the Cursor SDK's own child")
     agree("cursor", { env: { ...base, CURSOR_SDK_CHILD: relative(sandbox.project, cursorSdkChildEntry()) } }, false, "its own child by a relative path")
     agree("cursor", { env: { ...base, CURSOR_SDK_CHILD: join(sandbox.root, "node_modules", "@cursor", "sdk", "dist", "child.mjs") } }, false, "a child in an @cursor/sdk package")
-    // A link resolves only to a file that's there: the built child, not the sources' (a run under tsx).
-    if (!onWindows && existsSync(cursorSdkChildEntry())) {
+    // Its own child through a link by another name. A link resolves only to a file that's there, and under tsx the
+    // host is its sources, with no built child: the built host's reader reads it, in plain Node, as a host runs it.
+    if (!onWindows) {
       const link = join(sandbox.root, "child-link.js")
-      symlinkSync(cursorSdkChildEntry(), link)
-      agree("cursor", { env: { ...base, CURSOR_SDK_CHILD: link } }, false, "its own child through a link")
+      const built = (module: string) => JSON.stringify(`@mako/host/harnesses/cursor/${module}`)
+      const read = execFileSync(process.execPath, ["--input-type=module", "-e", [
+        `const { cursorSdkChildEntry } = await import(${built("sdk/child-entry")})`,
+        `const { cursorModelEndpoint } = await import(${built("model-endpoint")})`,
+        `const { symlinkSync } = await import("node:fs")`,
+        `symlinkSync(cursorSdkChildEntry(), ${JSON.stringify(link)})`,
+        `const read = (child, cwd) => cursorModelEndpoint.read({ env: { CURSOR_SDK_CHILD: child }, cwd, home: ${JSON.stringify(sandbox.home)} }).here`,
+        `console.log(read(${JSON.stringify(link)}), read("child-link.js", ${JSON.stringify(sandbox.root)}))`,
+      ].join("\n")], { cwd: root, env: { ...base, NODE_OPTIONS: "" }, encoding: "utf8" }).trim()
+      assert.equal(read, "false false", "the reader: its own child through a link, by its path and relative to the launch's folder")
+      readerCases += 2
     }
   })
 
