@@ -1290,9 +1290,9 @@
   },
   "syncd": {
     "versions": {
-      "PROTOCOL_VERSION": 37
+      "PROTOCOL_VERSION": 38
     },
-    "sha256": "be7b2fcdef36b7d83e80a2cbfd7547e03172ae50b9f3d6f7a900c0e9c6c78fce",
+    "sha256": "821a1b91c30a92986fd03d48ec5c0838eb25b7cd801af7d3a972e713a7dd5163",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
@@ -1327,7 +1327,9 @@
       "daemon-wire:frames.ops[20]": "a8d1a9306f58e930",
       "daemon-wire:frames.ops[21]": "9dcfc3bc99e807ee",
       "daemon-wire:frames.ops[22]": "edec78837a5b2af1",
-      "daemon-wire:frames.ops[23]": "fb7243418c961212",
+      "daemon-wire:frames.ops[23]": "a5e2cf1e40137b83",
+      "daemon-wire:frames.ops[24]": "fb7243418c961212",
+      "daemon-wire:frames.ops[25]": "dbe37c2765fceb72",
       "daemon-wire:frames.ops[2]": "c61e262b7ebf1a44",
       "daemon-wire:frames.ops[3]": "5f3d1f822d12ff64",
       "daemon-wire:frames.ops[4]": "db6756584c1fcde3",
@@ -1347,11 +1349,6 @@
       "daemon-wire:frames.requests.sync-scope": "1b1164abbf0cce27",
       "daemon-wire:frames.requests.verify-held": "41ff8f43291ea1d9"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "be7b2fcdef36b7d83e80a2cbfd7547e03172ae50b9f3d6f7a900c0e9c6c78fce",
-        "reason": "The cold check's stamp fields (HeldQuery.known, ColdOutcome.stamp and unchanged) are optional, and each side's zod object drops keys it doesn't know; packages/sessions/test/cold-records.mjs, 'the cold check's stamp crosses builds either way', proves both directions."
-      }
-    ]
+    "compatibleChanges": []
   }
 }

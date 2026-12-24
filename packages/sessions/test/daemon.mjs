@@ -61,6 +61,8 @@ const page = {
 }
 let deliverEntries
 let reloadFollow
+/** The watches of sessions' writes the daemon holds, by path. */
+const writeWatches = new Map()
 let pageOptions
 let entryAt
 const catalog = {
@@ -96,6 +98,10 @@ const catalog = {
     return () => {
       deliverEntries = undefined
     }
+  },
+  watchWrites: (path, onWrite) => {
+    writeWatches.set(path, onWrite)
+    return () => writeWatches.delete(path)
   },
   onEvent: () => () => {},
   stop: () => {},
@@ -226,6 +232,23 @@ const reloaded = new Promise((resolve) => {
 reloadFollow?.()
 assert.deepEqual(await reloaded, { event: "reload", path: thread.ref.path })
 assert.deepEqual(parseDaemonRequest(JSON.stringify({ id: 3, op: "follow", path: "/a", fromByte: 4 })), { id: 3, op: "follow", path: "/a", fromByte: 4 }, "an older client's follow asks for no reload")
+// An agent run's watch of its session's writes: each change reaches the client as `written`, with nothing read for it.
+{
+  const written = new Promise((resolve) => {
+    client.onEvent((event) => {
+      if (event.event === "written") resolve(event)
+    })
+  })
+  await client.watchWrites(thread.ref.path)
+  writeWatches.get(thread.ref.path)?.()
+  assert.deepEqual(await written, { event: "written", path: thread.ref.path })
+  await client.unwatchWrites(thread.ref.path)
+  assert.equal(writeWatches.has(thread.ref.path), false, "unwatching ends the watch")
+  await client.watchWrites(thread.ref.path)
+  await client.watchWrites(thread.ref.path)
+  assert.equal(writeWatches.size, 1, "a second watch of a path takes the first's place")
+  assert.equal(parseDaemonRequest(JSON.stringify({ id: 7, op: "watch-writes" })), null, "a watch names its session")
+}
 {
   const link = { id: "https://gateway.test/v1/machines/m-1/records", base: "https://gateway.test/v1/machines/m-1/records", authorization: "Bearer mmc_x" }
   assert.deepEqual(parseDaemonRequest(JSON.stringify({ id: 4, op: "records", link })), { id: 4, op: "records", link }, "a records link reaches the catalog")
@@ -423,11 +446,14 @@ let portMs
   await over.follow(thread.ref.path, 0)
   deliverEntries?.([{ type: "text", text: "Port" }], false)
   assert.equal((await live).entries[0].text, "Port")
+  await over.watchWrites("/watched-over-the-port")
+  assert.ok(writeWatches.has("/watched-over-the-port"))
   const serverClosed = new Promise((resolve) => served.onClose(resolve))
   const clientClosed = new Promise((resolve) => over.onClose(resolve))
   over.close()
   await Promise.all([serverClosed, clientClosed])
   assert.equal(deliverEntries, undefined, "closing the port unfollows")
+  assert.equal(writeWatches.has("/watched-over-the-port"), false, "and ends its watches")
   await assert.rejects(over.refresh(), /went away/, "a closed port rejects new requests too")
 
   // A port that crosses into a real worker thread: retire from the client

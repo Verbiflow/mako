@@ -70,6 +70,9 @@ export type DaemonRequestFrame =
   /** `reloads`: the client takes a `reload` event, where a follow would otherwise read a large session whole in the daemon. */
   | { id: number; op: "follow"; path: string; fromByte: number; reloads?: true }
   | { id: number; op: "unfollow"; path?: string }
+  /** Says `written` when the session's files change, with nothing read for it (`SessionCatalog.watchWrites`). */
+  | { id: number; op: "watch-writes"; path: string }
+  | { id: number; op: "unwatch-writes"; path?: string }
   | { id: number; op: "retire" }
   /** Where the store's records are kept in step (`SessionCatalog.syncRecords`); null stops. */
   | { id: number; op: "records"; link: RecordsLink | null }
@@ -132,6 +135,8 @@ export type DaemonEvent =
     }
   /** A follow that asked for `reloads` ended: page the session again and follow it from there. */
   | { event: "reload"; path: string }
+  /** A session watched for writes (`watch-writes`) changed. */
+  | { event: "written"; path: string }
   /** A link's token is due or was refused (`LinkCredential`): send that link again, renewed. */
   | { event: "link-due"; form: LinkForm }
 
@@ -361,7 +366,7 @@ const CopyPageRequest = z.lazy(() => z.object({ link: RecordsLinkSchema, harness
 /** Every op this build reads: one outside it is another build's (`refusedRequest`). */
 const DAEMON_OPS = {
   ping: true, list: true, open: true, page: true, entry: true, original: true, children: true, hold: true, restore: true, foreign: true,
-  follow: true, unfollow: true, retire: true, records: true, copies: true, originals: true, "sync-scope": true,
+  follow: true, unfollow: true, "watch-writes": true, "unwatch-writes": true, retire: true, records: true, copies: true, originals: true, "sync-scope": true,
   "sync-status": true, "verify-held": true, "cold-records": true, "send-records": true, "receive-records": true,
   "stage-records": true, "copy-page": true,
 } as const satisfies Record<DaemonRequestFrame["op"], true>
@@ -459,7 +464,12 @@ export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
       return readBoolean(record, "reloads") === true ? { id, op, path, fromByte, reloads: true } : { id, op, path, fromByte }
     }
     case "unfollow":
+    case "unwatch-writes":
       return { id, op, path: readString(record, "path") }
+    case "watch-writes": {
+      const path = readString(record, "path")
+      return path ? { id, op, path } : null
+    }
     case "retire":
       return { id, op }
     case "records": {
@@ -616,7 +626,8 @@ export function parseDaemonEvent(record: JsonObject): DaemonEvent | null {
       return ref ? { event, ref } : null
     }
     case "removed":
-    case "reload": {
+    case "reload":
+    case "written": {
       const path = readString(record, "path")
       return path ? { event, path } : null
     }
