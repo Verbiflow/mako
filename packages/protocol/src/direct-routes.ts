@@ -43,8 +43,10 @@ import {
  * - **Removal.** A device removed from the account (`device-removed` on the account's stream) is never reached directly
  *   again: its direct connection ends at once and its calls go to the gateway, which refuses them (`removed`).
  * - **Numbering.** A direct stream numbers its updates from `DIRECT_SEQ_BASE` up, far above any number a gateway gives
- *   (which counts from the clock), so a follower moving between the two never takes one's number for the other's: it
- *   reads the conversation again, once, rather than skip or repeat an update.
+ *   (which counts from the clock), so a follower moving between the two never takes one's number for the other's. It
+ *   keeps its place on each (`StreamCursor.places`) and resumes the one it moves to from its place there, where that
+ *   route still keeps what came after (`LINGER_MS` after it left): what it heard meanwhile on the other comes again, and
+ *   is dropped by its revision. Where the route doesn't keep it, the follower reads the conversation again, once.
  */
 
 /** How a device is reached directly: on its local network, or on the person's tailnet. */
@@ -96,6 +98,27 @@ export const DIRECT_LIVE_FORM: LiveForm = BASE_PATCH_LIVE_FORM
 
 /** A direct stream's first number is above this: far above any gateway's, which count from the clock in ms. */
 export const DIRECT_SEQ_BASE = 2 ** 52
+
+/** The route a stream's number is from: a direct route numbers from `DIRECT_SEQ_BASE` up, the gateway below it. */
+export type StreamRoute = "direct" | "gateway"
+export function routeOf(seq: number): StreamRoute {
+  return seq > DIRECT_SEQ_BASE ? "direct" : "gateway"
+}
+
+/**
+ * Where a follower is on each route of a conversation's stream, which number it apart: the last it applied from each.
+ * A follower moving to the other route resumes from its place there (`resumeOn`) rather than reading everything again.
+ */
+export type StreamPlaces = Partial<Record<StreamRoute, number>>
+
+/**
+ * What to subscribe after on `route`: `after` where it's that route's number, else the follower's place there; `after`
+ * as it is where it has none, which the route answers with `reread`.
+ */
+export function resumeOn(after: number, route: StreamRoute, places: StreamPlaces | undefined): number {
+  if (after === 0 || routeOf(after) === route) return after
+  return places?.[route] ?? after
+}
 
 /** Keep the full client message within the 4 MiB accepted by installed direct listeners. */
 export const DIRECT_FRAME_BYTES = 4 * 1024 * 1024
@@ -438,7 +461,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
         release(device, direct)
       }
     },
-    subscribe(request: Subscribe): Subscription {
+    subscribe(request: Subscribe, places?: StreamPlaces): Subscription {
       const conversation = streamConversation(request.stream)
       if (!conversation) return gateway.subscribe(request)
       const device = deviceOf(conversation.runtimeId)
@@ -446,7 +469,9 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       // A stream asked for again replaces its last subscription, on whichever session that was.
       const previous = device.routed.get(request.stream)
       if (previous) unsubscribe(device, previous)
-      const routed: Routed = { stream: request.stream, direct, inner: (direct ?? gateway).subscribe(request) }
+      // Moved from the other route, it resumes this one from where it was on it, as that route numbers it.
+      const after = resumeOn(request.after, direct ? "direct" : "gateway", places)
+      const routed: Routed = { stream: request.stream, direct, inner: (direct ?? gateway).subscribe({ ...request, after }) }
       if (direct) direct.users += 1
       device.routed.set(request.stream, routed)
       return {

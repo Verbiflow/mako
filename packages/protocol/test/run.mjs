@@ -10,7 +10,7 @@ import { MOVE_CHECKPOINT_MAX_BYTES, MoveAnswerSchema, MoveCarrySchema, MoveCheck
 import { RECIPE_WIRE_BYTES, recipeFits } from "../dist/recipes.js"
 import { recipesOverHttp } from "../dist/recipes-http.js"
 import { createFakeGateway } from "../dist/fake-gateway.js"
-import { DIRECT_FRAME_BYTES, directRoutedSession } from "../dist/direct-routes.js"
+import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE, directRoutedSession, resumeOn } from "../dist/direct-routes.js"
 import { sessionStream, streamConversation } from "../dist/socket.js"
 import { AccountSessions } from "../dist/account-sessions.js"
 import { AccountEventSchema } from "../dist/account-events.js"
@@ -562,6 +562,28 @@ describe("a runtime served through serveRuntime", () => {
     assert.deepEqual(log.heard({ seq: 11, text: "{}" }), { kind: "apply" })
     assert.equal(followAgainInMs(0, () => 0.5), 50)
     assert.equal(followAgainInMs(1), 250)
+  })
+
+  test("a follower keeps its place on each route, resumes the one it moves to from its place there, and reads again where it has none", () => {
+    const direct = DIRECT_SEQ_BASE + 5_000
+    const cursor = new StreamCursor("live")
+    cursor.heard({ seq: direct, text: streamNoticeText({ streamNotice: "head", head: direct }) })
+    assert.deepEqual(cursor.heard({ seq: direct + 1, text: "u1" }), { kind: "apply" })
+    // Moved to the gateway, where it never was: the gateway can't place a direct number, so it reads again there.
+    assert.equal(resumeOn(cursor.resumeAfter(), "gateway", cursor.places()), direct + 1, "no place there: the gateway says to read again")
+    assert.deepEqual(cursor.heard({ seq: 2_000, text: streamNoticeText({ streamNotice: "reread", head: 2_000 }) }), { kind: "reread" })
+    assert.deepEqual(cursor.heard({ seq: 2_001, text: "u2" }), { kind: "apply" })
+    assert.deepEqual(cursor.places(), { direct: direct + 1, gateway: 2_001 })
+    // Back on the direct route, from its place there: its head, then what came since.
+    assert.equal(resumeOn(cursor.resumeAfter(), "direct", cursor.places()), direct + 1)
+    assert.deepEqual(cursor.heard({ seq: direct + 3, text: streamNoticeText({ streamNotice: "head", head: direct + 3 }) }), { kind: "notice" })
+    assert.equal(cursor.last, direct + 1, "it holds the direct route's numbering from its place there")
+    assert.deepEqual(cursor.heard({ seq: direct + 2, text: "u2, heard on the gateway too" }), { kind: "apply" })
+    assert.deepEqual(cursor.heard({ seq: direct + 3, text: "u3" }), { kind: "apply" })
+    // A head below its place there is a stream that started over: it reads again.
+    assert.equal(resumeOn(cursor.resumeAfter(), "gateway", cursor.places()), 2_001)
+    assert.deepEqual(cursor.heard({ seq: 1_500, text: streamNoticeText({ streamNotice: "head", head: 1_500 }) }), { kind: "reread" })
+    assert.equal(resumeOn(0, "direct", cursor.places()), 0, "a new watcher starts at the head on either")
   })
 
   test("a live update goes with its runtime's number and trace, and a report with when it went, only on a link that knows them; older links get them without", async () => {

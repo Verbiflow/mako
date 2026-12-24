@@ -2,6 +2,7 @@ import type { Actor, Operation, Reply } from "./envelope.js"
 import type { EventFrame, Subscribe } from "./events.js"
 import type { MediaWatch, MediaWatchRequest } from "./media.js"
 import type { LiveForm } from "./live-form.js"
+import type { StreamPlaces } from "./direct-routes.js"
 import type { GatewayFrame, RuntimeFrame } from "./runtime-frames.js"
 
 export class LinkClosedError extends Error {
@@ -47,7 +48,11 @@ export interface ClientSession {
   /** The reply says what happened, including that the gateway refused an operation it couldn't read.
    * Aborting stops waiting locally. It says nothing about whether the operation ran. */
   call(operation: Operation, signal?: AbortSignal): Promise<Reply>
-  subscribe(request: Subscribe): Subscription
+  /**
+   * `places`: a follower's place on each route of a conversation's stream (`StreamCursor.places`), which a session that
+   * reaches a device directly resumes the route it takes from, where `after` is the other route's number.
+   */
+  subscribe(request: Subscribe, places?: StreamPlaces): Subscription
   /** Watches a live stream of the Thread's runtime (`media.ts`). A stream of the same name already watched is closed first. */
   watch(request: MediaWatchRequest): MediaWatch
 }
