@@ -423,14 +423,20 @@ What a device's agent does on its screen (a control activity) has no
 revision, so it's ordered by when it happened, by the device's clock. The
 direct route's tail can arrive after the gateway brought a newer activity: an
 activity older than the last one shown isn't shown, so the preview never steps
-back. A preview's end always goes through: a source that ended never comes
-back, and a window ignores the end of a source it doesn't show. This holds
-only for a device's conversations, the ones two routes carry. A cloud Thread's
+back. The end of the preview shown goes through even stamped before what it
+ended, as after the device's clock stepped back. A preview source that ended
+never comes back (the next preview has a new id), so what's heard of one after
+its end, its end again among it, is a repeat and isn't shown; the last few
+ended sources are remembered for each conversation. An older preview's end,
+and one from a device build whose previews have no ids, is ordered by its time
+like any activity, so it never takes down the preview shown. This holds only
+for a device's conversations, the ones two routes carry. A cloud Thread's
 conversation comes as one log on one route, and the machine that writes it can
 be replaced by one whose clock is behind, so its activity shows as it comes. A
 known limit: if a device's own clock steps back (an NTP correction), its
-activity stays hidden until its clock passes the last time shown, the
-conversation moves or is forgotten here, or this host restarts. Ordering by the
+activity stays hidden until its clock reaches the last time shown, the
+conversation moves to another device or the cloud or is forgotten here, or this
+host restarts. A move between its routes doesn't reset it. Ordering by the
 owner's update number, which never steps back, instead of its clock removes
 that.
 
