@@ -92,7 +92,7 @@ const View = z.object({
  * and refuses the other as out of order, so either may be the one on the list. A call one desktop makes on another is
  * refused without this (`caller-key-unknown`), so a placed Fin starts only after it.
  */
-async function pair(owner: FinPeer, watcher: FinPeer): Promise<void> {
+async function pair(owner: FinPeer, watcher: FinPeer): Promise<string> {
   const act = async (it: FinPeer, change: JsonObject) => {
     const acted = ActedSchema.parse(await it.ask("call", { channel: "mako:device-trust-act", args: [change] }))
     if (acted.error) throw new Error(`${it.name} ${String(change.kind)}: ${acted.error}`)
@@ -132,6 +132,7 @@ async function pair(owner: FinPeer, watcher: FinPeer): Promise<void> {
     return (await view(joining)).key?.listed || undefined
   })
   await act(trusted, { kind: "refresh" })
+  return trusted.name
 }
 
 const Snapshot = z.object({ threadId: z.string().optional(), sessionId: z.string().optional() }).loose()
@@ -145,7 +146,7 @@ export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversat
   const apex = Snapshot.parse(await owner.ask("call", { channel: "mako:live-snapshot", args: [conversation] }))
   if (!apex.threadId || !apex.sessionId) throw new Error("the owner's Apex has no Thread yet")
   const cwd = cloneable(root)
-  await pair(owner, watcher)
+  const listStartedBy = await pair(owner, watcher)
   const started = Started.parse(await owner.ask("call", {
     channel: "mako:agents-start",
     args: [{ kind: "agent", session: apex.sessionId }, { brief: { objective: "Reply with the single word Ready." }, harness: "codex", name: "placed", place: `device:${watcherName}`, cwd, clientKey: `fin-${randomUUID()}` }],
@@ -199,7 +200,7 @@ export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversat
   // What follows opening it is tried only once both sides open it; until then the run has failed already.
   const opened = Object.values(checks).every(Boolean) && last.finConversation ? await follows(owner, watcher, apex.threadId, child, last.finConversation) : undefined
   const all = { ...checks, ...opened }
-  return { child, apexThread: apex.threadId, first, last, checks: all, ok: opened !== undefined && Object.values(all).every(Boolean), msFromPlacing: Date.now() - placedAt }
+  return { child, apexThread: apex.threadId, listStartedBy, first, last, checks: all, ok: opened !== undefined && Object.values(all).every(Boolean), msFromPlacing: Date.now() - placedAt }
 }
 
 /**
