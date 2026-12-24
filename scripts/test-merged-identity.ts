@@ -148,5 +148,9 @@ assert.equal(EntrySchema.parse(stamped).block, stamped.block, "a stamped entry r
 assert.equal(EntrySchema.parse({ type: "text", id: "@90", text: "On it." }).block, undefined, "an entry from before reads with none")
 const before = z.object({ type: z.literal("text"), text: z.string(), id: z.string().optional(), record: z.unknown().optional(), stream: z.unknown().optional() })
 assert.ok(!("block" in before.parse(stamped)), "a reader from before drops it")
+const named: Entry = { type: "tool", id: "call_1", liveId: "ses_1:call_1", name: "bash", block: 2 }
+assert.equal(EntrySchema.parse(named).type === "tool" && EntrySchema.parse(named).liveId, "ses_1:call_1", "a call's live id reads back")
+const callBefore = z.object({ type: z.literal("tool"), id: z.string(), name: z.string().optional() })
+assert.ok(!("liveId" in callBefore.parse(named)), "and a reader from before drops it")
 
 console.log("merged identity: the record's copy of a turn keeps each live item's name, on every desk, whatever it holds of the blocks")
