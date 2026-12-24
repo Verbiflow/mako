@@ -300,7 +300,7 @@ Work from before ownership was recorded, work started signed out, conflicting id
 
 One Session held back never stops the device from sending its full list. Every real device has harness Sessions Mako only found, which no launch speaks for, so a list that waited for all of them would never go, and the account would keep every row the device had ever listed, whatever became of its Session. The publication names the Sessions this host can't vouch for (`SessionPublication.unvouched`: without an owner, another account's, a Fin still pending, or in a Thread one of those shares). The full list (`owned`) names every Session the host reports and, beside them, each row the account already lists for this device for an unvouched Session at rest (`standingRows`), so that row stays exactly as it was, neither listed again nor erased. Every other row the account holds for this device follows the list. This needs no gateway change: the gateway already keeps the rows a full list names and leaves rows it isn't sent untouched, so older gateways and older hosts work as before. Only while the account's list isn't known here, or the two together are more than one list may name, does the host fall back to sending changes alone and withholding the full list; it goes once it can, without every row again. Either way an earlier entry the account still shows at work, working or waiting on the person, that this host no longer reports is withdrawn: nothing reports that work any more, so every other device would show it running, with a Stop. The host withdraws it, once per connection, at the generation the account holds; it comes back once the person confirms it in review. Settling it at rest instead would announce a finished turn that never happened. None of this assigns old work to anyone or removes existing backups.
 
-Launches from before ownership was recorded are owned once per sign-in, when the desk is idle, where the sign-in proves them (`ThreadStore.ownLaunches`, `threads/journal-owners.ts`). Mako minted the Session for a launch (a new Thread, a `+` tab or a fork) at least ten minutes after the account says this computer's current enrollment began, so the host was signed in to this account when it started; each sign-in is a new enrollment. Its journal is in this host's own folder: the installed app and `dev` share the store, and either may be signed in to another account. It has run only here. A Fin's parent Thread, and a fork's source, are already this account's. A Fin an Apex on another device placed here before this store kept placements' marks needs no parent here: a placement reaches this device only from a device on the account it's signed in to, so one placed since the sign-in began is this account's; since the marks began, only a mark proves a placement (proof version 3 looks at every store again, for those Fins and for the account each Fin placed from here was placed under). Nothing ties it to another account: an owner or reservation of another account on its Session, Thread, a child or the Thread it was opened from, a native record another Session or journal claims, or a record from another device. A Thread is owned whole or not at all. Everything else stays unowned and is logged by why (`discovered`, `before-enrollment`, `not-here`, `merged`, `conflict`, `not-a-launch`, `parent`, `shared`). The pass is remembered in `store_meta` by its proof version, owner and enrollment (a newer version's pass counts, so an older and a newer host sharing the store don't each run it again at every start), and runs again after the person confirms Sessions in review, so the Fins of a Thread they add follow it. There is no import of a harness Session Mako didn't start without the person's confirmation.
+Launches from before ownership was recorded are owned once per sign-in, when the desk is idle, where the sign-in proves them (`ThreadStore.ownLaunches`, `threads/journal-owners.ts`). Mako minted the Session for a launch (a new Thread, a `+` tab or a fork) at least ten minutes after the account says this computer's current enrollment began, so the host was signed in to this account when it started; each sign-in is a new enrollment. Its journal is in this host's own folder: the installed app and `dev` share the store, and either may be signed in to another account. It has run only here. A Fin's parent Thread, and a fork's source, are already this account's. A Fin an Apex on another device placed here needs no parent here: a placement reaches this device only from a device on the account it's signed in to, so one placed since the sign-in began is this account's (proof version 3 looks at every store again, for those Fins and for the account each Fin placed from here was placed under). Nothing ties it to another account: an owner or reservation of another account on its Session, Thread, a child or the Thread it was opened from, a native record another Session or journal claims, or a record from another device. A Thread is owned whole or not at all. Everything else stays unowned and is logged by why (`discovered`, `before-enrollment`, `not-here`, `merged`, `conflict`, `not-a-launch`, `parent`, `shared`). The pass is remembered in `store_meta` by its proof version, owner and enrollment (a newer version's pass counts, so an older and a newer host sharing the store don't each run it again at every start), and runs again after the person confirms Sessions in review, so the Fins of a Thread they add follow it. There is no import of a harness Session Mako didn't start without the person's confirmation.
 
 On a connected desktop, Settings › Devices & sync › Sessions on this computer opens the review ("These look like yours"). Nothing starts selected.
 An inactive local launch needs one journal and no existing owner. A Thread or Fin started here needs
@@ -485,16 +485,17 @@ observed work and recorded result, leaving the parent's own time unchanged.
 A pending decision for the person keeps the parent listed. That decision alone
 does not qualify a copy. A Fin whose parent runs elsewhere has its own row.
 A Fin placed on this device by an Apex on another (`mako:agents-place`) is the account's from its start, as a Thread
-the person starts here is (`startFin`). Its owner is the account this device was signed in to as it admitted the call,
-never one the call names. `place` marks the start once it has passed its grant (`placed_starts`,
-`ThreadStore.markPlacedStart`), and that mark is the only proof it was placed: an edge of the same shape is anyone's,
-since `mako:live-start` takes a Fin's edge from any of its callers, and such a start is nobody's. A placement admitted
-under one account never starts under another. If the person switches this device's account while its checkout is
-being made, the start is refused with why, and one that reaches its launch under another account fails there before
-anything is written. Only a placement starts a Fin here for an Apex on another device: `mako:agents-start` refuses a
-caller that says it's one. Another device's Apex places only under the grant this device gave it, checked against the
-account's key list (`held` in `agent-tools.ts`). A cloud machine's runtime can't place (`runtimeAllows`): a cloud
-Apex's start comes relayed by the account, held to this device's grant too (`relayedTrust`). The person, on this computer's socket or a browser or phone
+the person starts here is (`startFin`). Its owner is the account this device was signed in to as the call arrived,
+read before its grant is checked (which can wait on the person) and never one the call names. `place` marks the start
+with it (`placed_starts`, `ThreadStore.markPlacedStart`) until the start has launched or been refused, and that mark is
+what owns it at its start: an edge of the same shape, which `mako:live-start` takes from any of its callers, owns
+nothing then. A placement admitted under one account never starts under another. If the person switches this
+device's account while its grant is asked or its checkout is being made, the start is refused with why, and one that
+reaches its launch under another account fails there before anything is written. Only a placement starts a Fin here
+for an Apex on another device: `mako:agents-start` and `mako:agents-link` refuse a caller that says it's one. Another device's Apex places only under the grant this device gave it, checked against the
+account's key list (`held` in `agent-tools.ts`). Nothing places on a device for a cloud Apex: a machine's runtime
+can't call `mako:agents-place` (`runtimeAllows`), and the account relays a cloud Apex's start only to a cloud machine
+(`relayedCloud`). The person, on this computer's socket or a browser or phone
 signed in to the account, is held to no grant, since they can start the same Thread here themselves
 (`mako:live-start`). Without that owner its row never left its device, and its Apex's device listed it with nothing to
 open.
@@ -505,11 +506,14 @@ later brings none of the Fins it placed before, and a placed Fin isn't handed to
 edge again under the Apex's account now. On the device it runs on, that row names it too, and it opens there as its
 own conversation (`finOpening`), never read through the Apex's device, which may be quiet.
 
-A Fin placed by an older build is owned where it runs by the pass for launches from before ownership was recorded
-(`ThreadStore.ownLaunches`), when it was placed since this device's current sign-in began and before this store kept
-marks. On its Apex's device the same pass names it under its Apex when both the placement and its Apex's launch came
-since the sign-in began, so the Apex was the account's when it placed it, and the Apex's Session is the account's now.
-One placed by an Apex launched before the sign-in stays unnamed there: that Apex may have been assigned only later. It
+A Fin placed by an older build, before or after this one first opened the store (a build sharing it, or one rolled back
+to), is owned where it runs by the pass for launches from before ownership was recorded (`ThreadStore.ownLaunches`),
+when it was placed since this device's current sign-in began. The pass takes the edge's shape as proof: whoever can
+write it here (the person's own clients and devices, through `mako:live-start`) can start a Thread the account owns
+here anyway. On its Apex's device the same pass names it under its Apex when both the placement and its Apex's launch
+came since the sign-in began, its Apex is a Session Mako launched in this host's own folder (as the pass proves any
+launch), and the Apex's Session is the account's now. One placed by an Apex launched before the sign-in, adopted, or
+another host's sharing the store, stays unnamed there: that Apex may have been assigned only later. It
 is still listed as a Thread of its own from the device it runs on, and opens from its Apex's device by its index row.
 `test-fins-placed.ts` (`found`, `forged-placements`, `placement-account`, `older-placements`, `placed-hand`) and
 `test-journal-owners.ts` hold this.
