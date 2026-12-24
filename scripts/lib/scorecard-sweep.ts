@@ -624,7 +624,7 @@ function runnerOf(text: string, run: string): boolean {
 export function sweep(runs: RemoteRuns, { homes = [runs.temp] }: { homes?: string[] } = {}): Sweep {
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
   const at = (name: string) => `${runs.folder}\\${name}`
-  const live = (run: string) => runs.live.includes(run)
+  const live = (run: string) => runs.live.some((each) => same(each, run))
   if (!runs.liveKnown) return { tasks: [], paths: [] }
   const file = (name: string) => runs.files.find((each) => same(each.name, name))
   const found: Sweep = { tasks: [], paths: [] }
