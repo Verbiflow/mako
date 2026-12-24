@@ -1433,10 +1433,13 @@ it subscribes after the last number it holds, what it missed from the tail,
 or `reread` past it, the one case that reads a snapshot. Followers
 (`CloudConversations.#follow`, the web client's `#run`) keep their place with
 `StreamCursor`: a skipped number is asked for again at once from the tail, a
-stream that ends is followed again at once with jitter (`followAgainInMs`),
-backing off only while it keeps ending before it opens (an idle
-conversation's route moving costs it nothing), and a conversation at work that goes silent `SILENT_WHILE_WORKING_MS` (3 s)
-has its connection pinged (`probe`) and replaced unless it answers in
+stream that ends is followed again at once with jitter (`followAgainInMs`)
+and backs off while it keeps ending, until a frame applies or its link is
+heard with it open (`heardOn`, a heartbeat's answer among it): opening alone
+says only that the route is up. A stream that moved route (`RouteMovedError`,
+the device's direct route came up, went down or changed) counts no failure.
+A conversation at work that goes silent `SILENT_WHILE_WORKING_MS` (3 s) has
+its connection pinged (`probe`) and replaced unless it answers in
 `PROBE_ANSWER_MS`. A gateway that sends no notice is read as before. A
 device's direct listener keeps the same tail for its own watchers
 (`DirectWatchers`), numbered from `DIRECT_SEQ_BASE` (2^52), so a follower
