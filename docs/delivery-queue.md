@@ -206,11 +206,15 @@ The host tells its windows which answers it's sending, and how each ended (`held
 a window reads the list with `mako:held-answers` as it starts and after a reconnect). Every window's card says
 "Sending your answer…" while its own call is out or its host has the answer, and takes no second click. A window
 whose own call stopped waiting (45 seconds) hears how the answer ended from its host: taken, read back; refused, said,
-and the card asks again; or gone with a host that stopped, said, and asked again. The card's Take back shows only
-while the answer waits for its owner (`waiting`), with no try on its way: a try out may still land, so one taken back
-then stays on its way until that try ends, and the same answer given again goes after it rather than joining the one
-taken back. One taken back after a try may have reached the owner ends `unconfirmed`, and the window reads it back and
-says it may have been taken. An answer held for a Thread the account no longer lists here, one that moved to another
+and the card asks again; or gone with a host that stopped, said, and asked again. The card's Take back shows in
+every window as soon as the host says the answer waits for its owner (`waiting`), with no try on its way, including the
+window that gave it while its own call is still out: that call then ends with the host's word on how the answer ended,
+so a take-back is never said as a failure. Before, that window showed Take back only once its call's 45 seconds were up,
+about 16 seconds after the others. A try out may still land, so one taken back then stays on its way until that try
+ends, and the same answer given again goes after it rather than joining the one taken back. If that try lands, the
+window where Take back was pressed says the answer was already sent, rather than the card going from sending to
+answered with nothing said. One taken back after a try may have reached the owner ends `unconfirmed`, and the window
+reads it back and says it may have been taken. An answer held for a Thread the account no longer lists here, one that moved to another
 device or a cloud Thread, and every one when this Mac signs in to another account is let go, and the card says why.
 A take-back the host can't answer (it's away) changes nothing; the window reads what's held again as it's back.
 Before, the card waited for the approval to leave the
