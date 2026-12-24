@@ -888,10 +888,11 @@ export class LiveSources {
     this.personReads += 1
     this.personReadAt = performance.now()
     try {
-      const resident = this.access.resident(id) ? this.access.load(id) : await this.access.loadSliced(id)
+      const held = Boolean(this.access.resident(id))
+      const resident = held ? this.access.load(id) : await this.access.loadSliced(id)
       if (!resident) return null
       const source = resident.snapshot.baseSource
-      if (!source || !baseUnread(resident.snapshot)) return await this.refreshedSnapshot(id)
+      if (!source || !baseUnread(resident.snapshot)) return await this.readSnapshot(id, held)
       const whole = this.refreshedSnapshot(id)
       // Whichever comes first: a history read whole from a view at hand is as quick as its newest page.
       type First = { snapshot: LiveSnapshot | null } | { page: ThreadPage } | undefined
@@ -911,6 +912,36 @@ export class LiveSources {
       this.personReadAt = performance.now()
       this.windowsChanged()
     }
+  }
+
+  /**
+   * What a read of conversation `id` is answered with. A read moves nothing: a turn's record copy lands as the turn ends
+   * (`checkpointIdle`), and a record moved outside Mako as its store says so (`recordMoved`), so a read takes what they
+   * left. When every read merged the record, each read after a turn's end moved the page for every reader on every
+   * device, a whole window's read again each where its route can't carry what changed, and a turn nobody read left the
+   * page as it was. A read still merges where no event could have landed it: a conversation it loads from disk (`held`
+   * false), whose record may have moved meanwhile, and one whose record covers turns its page doesn't hold yet.
+   */
+  async readSnapshot(id: string, held = Boolean(this.access.resident(id))): Promise<LiveSnapshot | null> {
+    const resident = held ? this.access.load(id) : undefined
+    if (!resident || baseUnread(resident.snapshot) || !landed(resident.snapshot)) return this.refreshedSnapshot(id)
+    return this.access.snapshot(id)
+  }
+
+  /**
+   * The record of a conversation held here moved, as its store says: a turn run outside Mako (its CLI continuing the
+   * session) lands now, as one run here lands as it ends. Under a turn of Mako's own its end lands it, and a history
+   * still to be read is merged by the read that reads it.
+   */
+  private recordMoved(resident: Resident): void {
+    if (!settled(resident.snapshot.session.status) || resident.opening || resident.transferring || baseUnread(resident.snapshot)) return
+    void this.landRecord(resident.snapshot.session.id)
+  }
+
+  /** The record's copy merged now: after any merge under way, which began before what this one is for. */
+  private async landRecord(id: string): Promise<void> {
+    await this.refreshes.get(id)
+    await this.refreshedSnapshot(id)
   }
 
   /** Whether a window read a conversation within `ms`, or is reading one: background work waits for it. */
@@ -1180,6 +1211,7 @@ export class LiveSources {
         if (binding?.provider !== only.harness || binding.nativeId !== only.nativeId) continue
       }
       this.discoverNativePath(resident)
+      if (only) this.recordMoved(resident)
     }
   }
 
@@ -1272,9 +1304,18 @@ export class LiveSources {
           },
         }
         this.access.flush(resident)
+        // The turn's record copy lands now, once, whether or not anyone reads the conversation (`readSnapshot`).
+        if (!baseUnread(resident.snapshot)) return this.landRecord(resident.snapshot.session.id)
       })
       .catch(() => {})
   }
+}
+
+/** Whether the page holds every turn its record covers: a single binding's coverage, as `refreshedSnapshot` merges it. */
+function landed(snapshot: LiveSnapshot): boolean {
+  const bindings = snapshot.control?.bindings ?? []
+  const binding = bindings.length === 1 ? bindings[0] : undefined
+  return (snapshot.baseCoveredBlocks ?? 0) === (binding?.coveredBlocks ?? 0)
 }
 
 /** The active binding as the connected `session` reports it: its native ID, record, account and settings. */

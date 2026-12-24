@@ -1054,6 +1054,11 @@ export class LiveConversations {
     return this.sources.refreshedSnapshot(id)
   }
 
+  /** What a read of conversation `id` is answered with, which moves nothing (`LiveSources.readSnapshot`). */
+  readSnapshot(id: string): Promise<LiveSnapshot | null> {
+    return this.sources.readSnapshot(id)
+  }
+
   /** What a window opening conversation `id` reads: its newest history first while the rest is read (`LiveSources.windowSnapshot`). */
   windowSnapshot(id: string): Promise<LiveSnapshot | null> {
     return this.sources.windowSnapshot(id)

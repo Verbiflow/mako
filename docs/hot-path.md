@@ -59,7 +59,12 @@ was idle (another device's offline copy takes its newest page within 10 s of a
 turn's end) moved such a page by the turn the record gained, and every window,
 the owner's own included, read its whole window again: 2.4 to 3.3 MB of a
 watcher's reads in a two-round scorecard run on one computer
-(`scripts/test-paged-page-patch.ts`). A paged window, which read everything it
+(`scripts/test-paged-page-patch.ts`). The record's copy of a turn now lands as
+the turn ends, once, whether anyone reads the conversation or not
+(`checkpointIdle`), a record moved outside Mako as its store says so
+(`recordMoved`), and a read moves nothing (`readSnapshot`): only one that loads
+a conversation from disk, or finds a turn's copy that didn't land, merges the
+record (`scripts/test-record-copy-at-turn-end.ts`). A paged window, which read everything it
 held again for every page change (9 of a watcher's 12 reads in six turns), now
 takes the new page into what it holds (`splicedBase`, `splicePage`): its earlier
 entries stay, the page's replace the rest from where it began, and its view and

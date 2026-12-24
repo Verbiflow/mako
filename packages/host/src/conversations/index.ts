@@ -1510,7 +1510,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-fin", localFin)
   methods.handle("mako:live-snapshot", (id: string) => readPeerHistory(deps.peerHistory, id, async published => {
     await restored(id)
-    const snapshot = await live.refreshedSnapshot(id)
+    const snapshot = await live.readSnapshot(id)
     if (!snapshot || !published) return snapshot
     return publishedWork(hostHistoryPaging() ? history.capture(snapshot) : snapshot, published)
   }))
