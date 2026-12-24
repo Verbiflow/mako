@@ -1945,7 +1945,7 @@ export class CloudMoves {
     }
     // A prewarmed destination may have read the account before a local change reached it.
     await Promise.all([
-      !plan.binding && this.#options.syncMcp?.().catch(() => { throw new Error("Couldn’t refresh MCP definitions. Reconnect to Mako and try again.") }),
+      !plan.binding && this.#options.syncMcp?.().catch(() => { throw new Error("This device couldn’t bring the account’s MCP servers up to date, so this Thread stays here.") }),
       !plan.to && this.#carried(plan.folder, plan.repository),
     ])
     if (!plan.to) {

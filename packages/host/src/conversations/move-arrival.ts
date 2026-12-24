@@ -324,7 +324,8 @@ export async function readyForMove(
     })))
     hostLog("moves", "a project's other repositories were cloned for a move", { repositories: others.length, ms: Math.round(performance.now() - began) })
   }
-  if (await definitions === false) throw new Error("Couldn’t refresh MCP definitions. Reconnect the destination to Mako and try again.")
+  // Why the account didn't answer is in this host's log (`syncForMove`); the move stays where it was, to be asked again.
+  if (await definitions === false) throw new Error("The destination couldn’t read the account’s MCP servers, so this Thread stays where it was.")
   // Read ahead, not judged: a harness that can't start here says so when its session opens, as the move arrives.
   // A session's own settings first, which is what its start reads; then each harness the move names without them.
   // Not waited for: the device goes on sending ahead meanwhile (OpenCode's catalog took 9.4 s on a cold machine,
