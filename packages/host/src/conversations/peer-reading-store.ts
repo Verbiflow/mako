@@ -71,7 +71,7 @@ const Entries = z.lazy(() => z.array(EntrySchema).max(PAGE_ITEMS))
 const Head = z.lazy(() => z.object({
   reclaiming: z.number(), stamp: z.string(), at: z.number(), total: z.number(), bytes: z.number(), pages: z.number(),
   first: z.string(), blocks: z.number(), base: z.number(),
-  revision: z.string(), epoch: z.string().nullable(), version: z.number(), complete: z.number(), bounded: z.number(),
+  revision: z.string(), listed: z.string().nullable(), epoch: z.string().nullable(), version: z.number(), complete: z.number(), bounded: z.number(),
 }))
 type Head = z.infer<typeof Head>
 
@@ -123,7 +123,17 @@ export function readingId(key: PeerReadingKey): string {
     ...key.finPath ? [JSON.stringify(key.finPath)] : []])
 }
 
+/** Where the reading stands: what its owner last said changed, and a repair of the listing since, which a copy is checked again for. */
 export function readingRevision(row: PeerReadingRow): string {
+  return digest([row.revision, row.live?.epoch, row.live?.revision, ...row.repair ? [row.repair] : []])
+}
+
+/**
+ * What the owner last said changed, without this desktop's own repairs: what a saved output and the images a saved page
+ * shows depend on. A repair only means the copy is to be checked again; an owner that's off can't, and what it said
+ * still holds.
+ */
+export function listedRevision(row: PeerReadingRow): string {
   return digest([row.revision, row.live?.epoch, row.live?.revision])
 }
 
@@ -178,7 +188,8 @@ export class PeerReadingStore {
         id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, activity INTEGER NOT NULL,
         stamp TEXT NOT NULL, at INTEGER NOT NULL, total INTEGER NOT NULL, bytes INTEGER NOT NULL, pages INTEGER NOT NULL,
         first TEXT NOT NULL, blocks INTEGER NOT NULL, base INTEGER NOT NULL,
-        revision TEXT NOT NULL, epoch TEXT, version INTEGER NOT NULL, complete INTEGER NOT NULL, retired INTEGER DEFAULT 0, bounded INTEGER NOT NULL DEFAULT 0
+        revision TEXT NOT NULL, epoch TEXT, version INTEGER NOT NULL, complete INTEGER NOT NULL, retired INTEGER DEFAULT 0, bounded INTEGER NOT NULL DEFAULT 0,
+        listed TEXT
       );
       CREATE INDEX IF NOT EXISTS expiry ON copies(retired,activity);
       CREATE TABLE IF NOT EXISTS pages (
@@ -232,6 +243,10 @@ export class PeerReadingStore {
         `)
       })
     }
+    // A copy saved before the owner's revision was kept apart from this desktop's repairs: outside a repair the two were
+    // one, and a copy saved during one will not match, so its outputs wait for the owner as they did.
+    if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name='listed'").get())
+      this.#write(() => this.#db.exec("ALTER TABLE copies ADD COLUMN listed TEXT; UPDATE copies SET listed=revision"))
     this.#db.exec(`CREATE TEMP VIEW readable AS SELECT * FROM copies
       WHERE retired=0 AND NOT EXISTS (SELECT 1 FROM access.pending p WHERE p.id=copies.id)`)
   }
@@ -283,7 +298,7 @@ export class PeerReadingStore {
     const now = Date.now()
     const id = readingId(row)
     const valid = (source: PeerReadingRow | undefined) => source && source.activity >= now - SYNC_WINDOW_MS &&
-      this.head(readingId(source))?.revision === readingRevision(source)
+      this.head(readingId(source))?.listed === listedRevision(source)
     if (!valid(row)) return
     const image = assetDigest(path)
     const name = digest([enrollment, image ? imageReference(path) : path])
@@ -577,10 +592,10 @@ export class PeerReadingStore {
     const total = held.total - old.length + size + moved
     const stamp = randomUUID()
     const ok = this.#write(() => {
-      const updated = this.#db.prepare(`UPDATE copies SET stamp=?, at=?, activity=?, first=?, revision=?, version=?, bytes=?, pages=?, total=?
+      const updated = this.#db.prepare(`UPDATE copies SET stamp=?, at=?, activity=?, first=?, revision=?, listed=?, version=?, bytes=?, pages=?, total=?
         WHERE id=? AND stamp=? AND pages=? AND retired=0
         AND NOT EXISTS (SELECT 1 FROM access.pending WHERE id=?) AND NOT EXISTS (SELECT 1 FROM refusals WHERE id=?)`)
-        .run(stamp, now, row.activity, first, readingRevision(row), version, bytes, pages, total, id, held.stamp, held.pages, id, id)
+        .run(stamp, now, row.activity, first, readingRevision(row), listedRevision(row), version, bytes, pages, total, id, held.stamp, held.pages, id, id)
       if (!updated.changes) return false
       this.#db.prepare("DELETE FROM outputs WHERE id=? OR producer=?").run(id, id)
       this.#db.prepare("DELETE FROM page_bodies WHERE id=? AND tail IN (?,?)").run(id, head.tail, joined ?? head.tail)
@@ -675,9 +690,9 @@ export class PeerReadingStore {
     const held = this.head(id)
     if (stats) stats.previousPages = held?.pages ?? 0
     if (!held || held.stamp !== stamp || held.epoch !== view.epoch || held.version !== view.revision) return
-    const written = this.#write(() => this.#db.prepare(`UPDATE copies SET revision=?, activity=? WHERE id=? AND stamp=? AND pages=? AND retired=0
+    const written = this.#write(() => this.#db.prepare(`UPDATE copies SET revision=?, listed=?, activity=? WHERE id=? AND stamp=? AND pages=? AND retired=0
       AND NOT EXISTS (SELECT 1 FROM access.pending WHERE id=?) AND NOT EXISTS (SELECT 1 FROM refusals WHERE id=?)`)
-      .run(readingRevision(row), row.activity, id, stamp, held.pages, id, id).changes > 0)
+      .run(readingRevision(row), listedRevision(row), row.activity, id, stamp, held.pages, id, id).changes > 0)
     if (!written) return
     if (stats) Object.assign(stats, { sameHead: true, revisionChanged: false, reused: true, pages: held.pages, entries: held.total,
       complete: !!held.complete, bounded: !!held.bounded })
@@ -747,10 +762,10 @@ export class PeerReadingStore {
         const cursor = complete ? { blocks: 0, base: 0 } : { blocks: shift?.blocks ?? boundary, base: shift?.base ?? span.base }
         const incoming = this.#offered(row, page, now, enrollment)
         const ok = this.#write(() => {
-          const updated = this.#db.prepare(`UPDATE copies SET stamp=?, at=?, activity=?, first=?, revision=?, version=?, bytes=?, bounded=?, complete=?,
+          const updated = this.#db.prepare(`UPDATE copies SET stamp=?, at=?, activity=?, first=?, revision=?, listed=?, version=?, bytes=?, bounded=?, complete=?,
             pages=?, total=?, blocks=?, base=? WHERE id=? AND stamp=? AND pages=? AND retired=0
             AND NOT EXISTS (SELECT 1 FROM access.pending WHERE id=?) AND NOT EXISTS (SELECT 1 FROM refusals WHERE id=?)`)
-            .run(stamp, now, row.activity, first, readingRevision(row), identity.revision, size, Number(bounded), Number(complete), pages, total, cursor.blocks, cursor.base,
+            .run(stamp, now, row.activity, first, readingRevision(row), listedRevision(row), identity.revision, size, Number(bounded), Number(complete), pages, total, cursor.blocks, cursor.base,
               id, held.stamp, held.pages, id, id)
           if (!updated.changes) return false
           this.#db.prepare("DELETE FROM outputs WHERE id=? OR producer=?").run(id, id)
@@ -840,7 +855,7 @@ export class PeerReadingStore {
             !held && this.#db.prepare("SELECT 1 FROM access.pending WHERE id=?").get(id)) return false
       }
       if (reuse) {
-        this.#db.prepare("UPDATE copies SET revision=?, activity=? WHERE id=?").run(readingRevision(row), row.activity, id)
+        this.#db.prepare("UPDATE copies SET revision=?, listed=?, activity=? WHERE id=?").run(readingRevision(row), listedRevision(row), row.activity, id)
       } else if (identity && first) {
         // Leave space below the old origin for the entire incoming generation.
         // Appends move the origin left, while backfill occupies the reserved span.
@@ -852,17 +867,17 @@ export class PeerReadingStore {
           if (!Number.isSafeInteger(origin)) return false
           this.#db.prepare("DELETE FROM outputs WHERE id=? OR producer=?").run(id, id)
           this.#db.prepare(`UPDATE copies SET activity=?,stamp=?,at=?,total=?,bytes=?,pages=1,first=?,blocks=?,base=?,
-            revision=?,epoch=?,version=?,complete=?,bounded=0,retired=0 WHERE id=?`)
-            .run(row.activity, version, now, total, size, first, blocks, base, readingRevision(row), identity.epoch ?? null,
+            revision=?,listed=?,epoch=?,version=?,complete=?,bounded=0,retired=0 WHERE id=?`)
+            .run(row.activity, version, now, total, size, first, blocks, base, readingRevision(row), listedRevision(row), identity.epoch ?? null,
               identity.revision, Number(!page.next), id)
           this.#db.prepare("INSERT INTO page_bodies VALUES(?,?,?)").run(id, origin, body)
           this.#db.prepare("INSERT OR REPLACE INTO discarded VALUES(?,?)").run(id, old.tail)
           reclaim = true
         } else {
           this.#db.prepare(`INSERT OR REPLACE INTO copies
-            (id,account,device,activity,stamp,at,total,bytes,pages,first,blocks,base,revision,epoch,version,complete) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+            (id,account,device,activity,stamp,at,total,bytes,pages,first,blocks,base,revision,listed,epoch,version,complete) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
             .run(id, digest(row.account), digest(row.device), row.activity, version, now, total, size, pages, first, blocks, base,
-              readingRevision(row), identity.epoch ?? null, identity.revision, Number(!page.next))
+              readingRevision(row), listedRevision(row), identity.epoch ?? null, identity.revision, Number(!page.next))
         }
       } else if (previous) {
         // Compare again in the write transaction so a concurrent append or

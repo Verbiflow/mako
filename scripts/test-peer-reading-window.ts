@@ -2396,6 +2396,8 @@ test("output bytes deduplicate within an account while names, placement and expi
   assert.equal(store.output(first, "other desktop", path, routes), undefined)
   assert.equal(read({ ...first, generation: 2 }), undefined)
   assert.equal(read({ ...first, revision: "changed" }), undefined)
+  // A repair is this desktop's own bookkeeping: the owner said nothing changed, so what it answered holds.
+  assert.equal(read({ ...first, repair: "listing read again" }), text)
   assert.equal(read({ ...first, activity: 0 }), undefined)
   assert.equal(read(other), undefined)
   save(other, path, text)
@@ -2429,6 +2431,25 @@ test("output bytes deduplicate within an account while names, placement and expi
   assert.equal(read(row, path + 64), undefined)
   store.prune(0, new Set(), new Set())
   assert.equal(count().bytes, 0)
+})
+
+test("a copy saved before the owner's revision was kept apart from repairs keeps its outputs", t => {
+  const home = folder(t)
+  const row = listed()
+  const routes = { current: () => undefined, producer: () => undefined }
+  const contents = "saved before the upgrade"
+  let store = new PeerReadingStore(home)
+  assert.ok(store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now()))
+  store.output(row, "desktop", "/tmp/output.md", routes, JSON.stringify({ path: "/tmp/output.md", contents,
+    generatedSha256: createHash("sha256").update(contents).digest("hex"), size: contents.length, binary: false, truncated: false }))
+  store.close()
+  const db = new DatabaseSync(join(home, "peer-reading.db"))
+  db.exec("ALTER TABLE copies DROP COLUMN listed")
+  db.close()
+  store = new PeerReadingStore(home)
+  cleanup(t).defer(() => store.close())
+  assert.equal(store.output(row, "desktop", "/tmp/output.md", routes)?.contents, contents)
+  assert.equal(store.output({ ...row, repair: "listing read again" }, "desktop", "/tmp/output.md", routes)?.contents, contents)
 })
 
 test("a suspended Fin loses its readers, pending reads and outputs without extending expiry", async t => {
