@@ -939,6 +939,17 @@ async function driver(): Promise<void> {
    * makes is undone however the run ends, by a cleanup registered before anything of it exists, so it is undone before
    * the tunnels: the device stopped, then its task, runner, log and folder.
    */
+  /** A device reached as the run starts. One that ends before the run does has lost it: the run ends then, not at its next ask. */
+  const reached = (name: string, it: Peer) => {
+    if (ending) throw new Error("the run is ending")
+    void it.gone.then((why) => {
+      if (ending) return
+      runFailed = true
+      progress(`the ${name} device ${why} during the run; ending it`)
+      void cleanUp().finally(() => process.exit(1))
+    })
+    return it
+  }
   const start = async (name: string, remote: boolean, port: number): Promise<Peer> => {
     if (ending) throw new Error("the run is ending")
     // A device here keeps its data where the driver's is asked to be, and past the run with `--keep`, as one over SSH does.
@@ -953,9 +964,7 @@ async function driver(): Promise<void> {
         channel.output.end()
         if (!(await Promise.race([channel.exited.then(() => true), sleep(70_000).then(() => false)]))) leftBehind(`the ${name} device didn't end`)
       })
-      const it = await reaching
-      if (ending) throw new Error("the run is ending")
-      return it
+      return reached(name, await reaching)
     }
     const task = `MakoScorecard-${runId}-${name}`
     const runner = `${dir}\\..\\${task}.cmd`
@@ -1018,9 +1027,7 @@ async function driver(): Promise<void> {
         }
       }
     })
-    const it = await reaching
-    if (ending) throw new Error("the run is ending")
-    return it
+    return reached(name, await reaching)
   }
   const owner = await start("owner", ownerRemote, ownerPort)
   const watcher = await start("watcher", !ownerRemote && Boolean(values.remote), watcherPort)
