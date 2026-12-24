@@ -13,23 +13,27 @@ client (on a Mac, to the menu bar); explicit Stop closes managed agents and hold
 Do not close a window with failed draft persistence or interpret a missing
 acknowledgement as consent.
 
-Each `/events` reader says what it is (`subscribeRuntime`'s `role`), and the host owes each kind something different:
+Each `/events` reader of this build says what it is (`subscribeRuntime`'s `role`, a follower when the caller doesn't
+say), and the host owes each kind something different:
 
-- **A window** (`x-mako-window-stream: 1`): a desk window or the browser desk, which hold drafts. Only windows are asked
-  to save and acknowledge before the host stops, and only a window may own its sampling demand.
-- **A follower** (says nothing): a `@mako/client` script, the CLI following a conversation, a reader from before
-  windows said so. It holds a profile host up and makes it attended, like a window, but a stopping host never waits for
-  it: it has no drafts.
+- **A window** (`x-mako-window-stream: 1`): a desk window or the browser desk, which hold drafts. The host asks every
+  window to save and waits for its word before it stops, and only a window may own its sampling demand.
+- **A follower** (`x-mako-follower: 1`): a `@mako/client` script, the CLI following a conversation, an agent. It holds
+  a profile host up and makes it attended, like a window, but a stopping host never waits for it: it has no drafts.
 - **An observer** (`x-mako-observer: 1`): another host or an agent view. It holds nothing and is never waited on.
 
-Every reader hears `app-shutdown`, whether or not a window is open, and the host takes any reader's acknowledgement of
-the current request without counting it. A desk from before windows said so reads as a follower: it still saves and
-closes when asked, and its word doesn't fail beside a newer window's. The host doesn't wait for it, so its save races
-the host's exit, as an older peer host's does (`shared-conversations.ts`).
+A reader that says none of these comes from an older build. One that asked for history is an older desk: the host
+treats it as a window, so it is asked to save and the quit waits for its word, or for its stream to end, within the
+same 15 s deadline a window has. Its stream ending counts as its word, since a desk that has gone can't save any more.
+One that didn't ask for history is an older script, a follower: it is never waited for, so an older `@mako/client`
+that never answers doesn't hold a quit.
+
+Every reader hears `app-shutdown`, whether or not a window is open, and the host takes any reader's word for the
+current or just-finished request without counting it; a word for any other request is refused.
 
 Until 2026-12-24 a stopping host waited for every reader but an observer, so one `events()` from `@mako/client` held a
 quit for 15 s and then failed it. A follower can't get this wrong by leaving out a step it doesn't know about.
-`scripts/test-window-shutdown-streams.ts` and `scripts/test-follower-holds-host.mjs` hold this.
+`scripts/test-window-shutdown-streams.ts` and `scripts/test-quit-readers-host.mjs` hold this.
 
 A Thread's composer keeps its words under the Thread's path, however it is on screen: viewed, resumed, started, or
 a Session the host lists (`listedDraftKey` in `src/state/drafts.ts`). After a restart the Thread can open by its path
