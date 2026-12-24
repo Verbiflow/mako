@@ -260,6 +260,11 @@ export interface SessionPublication {
   sessions: ReadonlySet<string>
   threads: ReadonlySet<string>
   natives: ReadonlyMap<string, string>
+  /**
+   * The Fins this account's Sessions here placed on its other devices (`ThreadParent.placed`): each is named among its
+   * Apex's Fins, so every device shows it there, while its own row is the device's that runs it. Never a row here.
+   */
+  placed?: ReadonlySet<string>
   /** Something here isn't vouched for (a Session, `unvouched`, or a native record), or nothing can be: this host only reads the store. */
   review: boolean
   /**
@@ -1205,7 +1210,9 @@ export class ThreadStore {
       unvouched = new Set<string>()
       for (const row of rows) if (!sessions.has(String(row.session))) unvouched.add(String(row.session))
     }
-    const value = { conversations, sessions, threads, natives, review, ...unvouched && { unvouched } }
+    const placed = new Set<string>()
+    for (const edge of this.edges().all) if (edge.placed && sessions.has(edge.parentSession)) placed.add(edge.child)
+    const value = { conversations, sessions, threads, natives, placed, review, ...unvouched && { unvouched } }
     this.published = { owner, value }
     return value
   }

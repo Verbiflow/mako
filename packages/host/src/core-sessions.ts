@@ -15,7 +15,7 @@ import { HistoryIndex } from "./usage/index.js"
 import { harnessLabel } from "./harnesses/index.js"
 import { declareUnreadRecordMethods } from "./threads/index.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { folderRepository, QuietSessions, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CheckoutRepositories, ListedRepositories, readBackfill, windowStart, sessionOrderIn, CloudThreadIndex, declareThreadIndexMethods } from "./conversations/index.js"
+import { folderRepository, QuietSessions, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CheckoutRepositories, ListedRepositories, readBackfill, windowStart, sessionOrderIn, CloudThreadIndex, declareThreadIndexMethods, namesFin } from "./conversations/index.js"
 import { backgroundWork } from "./contracts/background-work.js"
 import { withChildren } from "./contracts/native-agents.js"
 import { projectFolderOf, worktreeIn } from "./contracts/worktree-paths.js"
@@ -256,7 +256,7 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
         background: heldWork(id),
         // Read off its listing line, which keeps it until its requests or actions change: no batch scans them again.
         promptedAt: held ? live.listedOne(id)?.promptedAt : undefined,
-        finAllowed: deviceInventory ? (fin) => publication().threads.has(fin) : undefined,
+        finAllowed: deviceInventory ? (fin) => namesFin(publication(), fin) : undefined,
         asking: (conversation) => finAsking(late.conversations?.agents?.personAsk(conversation)),
         asked: (conversation) => live.askWaiting(conversation),
         fins: (conversation) => listedFins(late.conversations?.agents?.roster(conversation)),
