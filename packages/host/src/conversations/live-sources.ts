@@ -1030,14 +1030,16 @@ export class LiveSources {
           // it adds (`holdBase`); the same history, moved or decoded by
           // another build, is still the one it holds.
           const sameHistory = base !== null && (before.baseCoveredBlocks ?? 0) === covered && sameEntries(base.entries, refreshed.entries)
-          const next = { ...resident.snapshot, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined }
+          const mergedInto = (snapshot: LiveSnapshot): LiveSnapshot =>
+            ({ ...snapshot, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined })
           // An idle read no longer stages the history. A changed record can be the first work that needs
           // a copy, so give it the same sliced write as a turn and check ownership again after yielding.
-          if (before.baseSource && storedBase(next)) {
+          if (before.baseSource && storedBase(mergedInto(resident.snapshot))) {
             await resident.journal.writeAhead(refreshed)
             if (!current()) return this.access.stamp(resident.snapshot)
           }
-          resident.snapshot = next
+          // Onto the conversation as it is now: what moved during the write is kept, not written over with what it was.
+          resident.snapshot = mergedInto(resident.snapshot)
           this.access.flush(resident)
           if (completing) { completion?.applied(); if (recovering) recovery?.applied() }
           // A block the record held before was compared then; the record standing alone is one finding.
