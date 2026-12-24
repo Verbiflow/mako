@@ -15,7 +15,7 @@ import { readRecording } from "./native-decoding.ts"
 // record no longer holds loses its names: one the person rewound (Grok), and a failed one its harness drops (Devin).
 
 const root = join(import.meta.dirname, "fixtures", "native-decoding")
-const names = (messages: ChatMessage[]) => messages.flatMap((message) => [message.id, ...message.blocks.flatMap((block) => block.type === "toolCall" ? [block.id] : [])])
+const names = (messages: ChatMessage[]) => messages.flatMap((message) => [message.id, ...message.blocks.flatMap((block) => block.type === "toolCall" && block.id ? [block.id] : [])])
 const lost: Record<string, string[]> = {}
 let pairs = 0
 for (const harness of (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name)) {

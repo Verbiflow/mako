@@ -114,7 +114,7 @@ class EntryDrawing {
   }
 
   draw(): EntryMessages {
-    const { entries, source, live, offset } = this
+    const { entries, source, offset } = this
     for (let index = source.kind === "live" ? (source.cursor?.start ?? 0) : 0; index < entries.length; index += 1) {
       const entry = entries[index]!
       const at = index + offset
