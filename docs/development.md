@@ -356,10 +356,14 @@ Every `live-batch` and `LiveSummary` carries the host's `epoch`, minted per
 `takeHostStart`, one past the last, kept on disk before it's used), or, from a
 build before starts, none. On a cloud machine the root is made from the machine
 runtime its agent started the host as (`MAKO_MACHINE_RUNTIME_ID`) and kept only
-for that runtime: a machine restored or forked from another's disk never says
-that one's epochs, however alike their randomness, so it never takes a resend
-meant for the lost host as its own (`live-resend.ts`). Revisions climb within
-one epoch, but a recovering
+for that runtime: a host started on a machine restored or forked from another's
+disk never says that one's epochs, however alike their randomness, so it never
+takes a resend meant for the lost host as its own (`live-resend.ts`). A copy
+made from a memory snapshot still runs the copied host, under the copied epoch,
+until its agent starts it again as the copy's own runtime at its boot; until
+then the agent has unlinked it (`unlink`), so no resend reaches it. A record's
+rename is made durable too, so a power loss never brings back the start before.
+Revisions climb within one epoch, but a recovering
 host rewrites what it reopens at the same revision and two hosts never share a
 counter, so `live-recovery.ts` merges a batch onto held state only within the
 epoch, and orders what hosts said by their start, then revision (`olderThan`),
