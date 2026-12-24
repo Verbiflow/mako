@@ -14,7 +14,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { noteFinAsks, noteListedOutcome, syncThreadStatus } from "@/state/acp-live"
 import { threadsStore } from "@/state/thread-store"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
-import { changesSession, expandLiveBatch, isCompactBatch, requestsAfter, sameListedFolder, sessionAfter, splicePage, type HeardLiveBatch, type LiveAhead } from "@mako/host/contracts/live-conversations"
+import { changesSession, expandLiveBatch, isCompactBatch, requestsAfter, sameListedFolder, sessionAfter, splicePage, unrepairedRead, type HeardLiveBatch, type LiveAhead } from "@mako/host/contracts/live-conversations"
 import { laterPrompt, personPromptedAt, promptedAfter } from "@mako/host/contracts/worked-at"
 import { projectAcp, projectLive, shownBlocks } from "@/state/live-projection"
 import { windowShown } from "@/lib/window-shown"
@@ -610,6 +610,13 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       if (read.unlisted || hydration.superseded) return false
       if (cloudHold(id)) {
         restoredLive(id)
+        return false
+      }
+      // Refused while this computer reads the account's list again (`UNREPAIRED_READ`): nothing failed that the person
+      // can mend. The host names the conversation once it can (`live-listed` with `ownerBack`), which reads its view
+      // again; until then the window keeps what it holds, and the words go to the log.
+      if (unrepairedRead(description)) {
+        console.warn(`A conversation's view waits for the account's list ${JSON.stringify({ id, why, error: description })}`)
         return false
       }
       const refusal = peerReadRefusal(description)
