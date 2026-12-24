@@ -464,7 +464,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
    * a Linux machine's own host, never a fixture desk's nor a cloud machine's, whose only way in is the gateway. A test
    * hands in its own Tailscale and interfaces.
    */
-  directRoutes?: Pick<DirectRoutesHostOptions, "tailscale" | "addresses" | "fetch" | "off">
+  directRoutes?: Pick<DirectRoutesHostOptions, "tailscale" | "addresses" | "saidPort" | "fetch" | "off">
   watchNetwork?: CloudAccountOptions["watchNetwork"]
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
   /** Device grants here (`DeviceTrustHost`): the account's word that its trust changed, a gap, or a new link. */
