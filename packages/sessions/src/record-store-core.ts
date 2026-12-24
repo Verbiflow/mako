@@ -190,6 +190,14 @@ export class RecordStoreCore {
   protected readonly step: RecordStoreOptions["step"]
   /** `RecordStoreOptions.newestOnly`. */
   protected readonly newestOnly: boolean
+  /**
+   * In a newest-only store, the version of each unit (by id) a push carries, from its export (`exportSteps`) until the
+   * remote takes it (`remoteHolds`): kept, as one a remote holds is, since once taken it's what the remote holds, and
+   * the next push leaves out the chunks it names (`RecordSync.#heldBefore`). Dropped by a capture while its push
+   * waited, the remote's version was one this store no longer knew, and the next push carried every chunk again: every
+   * other push of a busy Session's copy (`burst-cost.mjs`). A push that fails leaves it until the next export moves it.
+   */
+  protected readonly pushing = new Map<number, number>()
   /** Puts what was committed since the last look on the disk each `SETTLE_MS` (`settle`). */
   private readonly settler: NodeJS.Timeout
   /** This connection's changes as last put on the disk (`total_changes()`). */
@@ -433,13 +441,13 @@ export class RecordStoreCore {
     this.prepared("UPDATE units SET head = ? WHERE id = ?").run(seq, unit.id)
     this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(VERSIONS_ADDED)
     unit.head = seq
-    // A whole version supersedes the one before it: kept only while a remote holds it (`newestOnly`).
+    // A whole version supersedes the one before it: kept only while a remote holds it, or a push carries it (`newestOnly`).
     if (this.newestOnly && kind !== "append" && seq > 0 && !this.remoteHeld(unit.id, seq - 1)) this.dropVersion(unit.id, seq - 1, chunks)
   }
 
-  /** Whether any remote is known to hold the unit's version `seq` as its head there (`remoteHolds`). */
+  /** Whether any remote is known to hold the unit's version `seq` as its head there (`remoteHolds`), or a push carries it to one (`pushing`). */
   protected remoteHeld(unit: number, seq: number): boolean {
-    return Boolean(this.prepared("SELECT 1 FROM remote_session_units WHERE unit = ? AND head = ? LIMIT 1").get(unit, seq))
+    return this.pushing.get(unit) === seq || Boolean(this.prepared("SELECT 1 FROM remote_session_units WHERE unit = ? AND head = ? LIMIT 1").get(unit, seq))
   }
 
   /**

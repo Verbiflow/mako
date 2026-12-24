@@ -256,6 +256,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
       // Numbered as the remote numbers the unit: shifted past a line of it this store lost (`rebased`), or past
       // versions a newest-only store dropped.
       current.unit.versions.push(exportedVersion({ ...row, seq: row.seq + current.shift }))
+      if (this.newestOnly) this.pushing.set(row.id, row.seq)
     }
     if (!more) return { bundle: { ...this.sessionHead(found.id, harness, nativeId, found.layout), units: bundled }, cursor: null }
     // A unit taken whole moves the cursor past it; one cut short is the next batch's first, taken up past what the
@@ -334,6 +335,11 @@ export class RecordStoreCrossing extends RecordStoreCore {
               this.noteRemoteHead(remote, session, harness, key, head - shift, shift)
             }
             if (before) this.dropOnceHeldPast(remote, session, before)
+            // The version its push carried is held now, as the remote's head, or a newer one is.
+            if (this.pushing.size && !("holdings" in held)) {
+              const now = this.remoteHeadOf(remote, session, harness, key)
+              if (now && (this.pushing.get(now.unit) ?? Infinity) <= now.head) this.pushing.delete(now.unit)
+            }
           }
         }
         this.db.exec("COMMIT")
