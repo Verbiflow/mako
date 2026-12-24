@@ -68,6 +68,7 @@ import { PeerArtifacts } from "./peer-artifacts.js"
 import { publishedWork } from "./fin-window.js"
 import { peerLocation, readPeerChunk, readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { takeResent, type ResentArgument, type ResentChannel } from "../contracts/live-resend.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
 import { NativeRuns } from "./native-runs.js"
@@ -1581,6 +1582,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
         carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {}))
       .finally(() => live.releaseAttachments(requestId))
   })
+  // A message or steer whose answer was lost, sent again once its sender's link is back: taken only by the process the
+  // first went to, which answers a repeat by its id as it answered the first (`live-resend.ts`). It goes in as the
+  // sender's own call would, with the same checks of who sent it.
+  methods.handle("mako:live-resend", (id: string, epoch: string, channel: ResentChannel, carried: ResentArgument[]) =>
+    takeResent(live.epoch, id, epoch, carried, (args) => deps.invoke(channel, args, hostClient())))
   // A message whose history its provider refused goes on in a new session with the conversation ("Continue with history").
   methods.handle("mako:live-continue-with-history", (id: string, requestId: string) => live.continueWithHistory(id, requestId) ?? null)
   // A failed message sent again at a time: a usage limit's reset.

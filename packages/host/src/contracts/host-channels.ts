@@ -375,6 +375,7 @@ export const HOST_CHANNELS = [
   "mako:live-prompt",
   "mako:live-prompt-versions",
   "mako:live-read",
+  "mako:live-resend",
   "mako:live-review",
   "mako:live-rewind",
   "mako:live-rewind-preview",

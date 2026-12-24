@@ -21,6 +21,8 @@ export const conversationCalls: ReadonlySet<string> = new Set([
   "mako:live-files-folders", "mako:live-files-find", "mako:live-files-grep",
   "mako:live-merge-fork",
   "mako:live-rewind-preview", "mako:live-rewind", "mako:live-turn-changes", "mako:live-turn-diff", "mako:live-turn-hunks", "mako:live-turn-writers", "mako:live-turn-undo-preview", "mako:live-turn-undo", "mako:live-action", "mako:live-steer-queued",
+  // A message or steer whose answer was lost, sent again to the host process the first went to (`live-resend.ts`).
+  "mako:live-resend",
   "mako:live-action-acknowledge", "mako:live-fork", "mako:live-transfer",
   // A Thread's next-prompt suggestion is made where it runs, by the window that shows it.
   "mako:live-suggest",

@@ -3683,6 +3683,18 @@ const inputs = {
         }),
       ]),
     ]),
+  "mako:live-resend": () =>
+    z.tuple([
+      z.string(),
+      z.string(),
+      z.union([z.literal("mako:live-action"), z.literal("mako:live-prompt")]),
+      z.array(
+        z.union([
+          z.object({ kind: z.literal("absent") }),
+          z.object({ kind: z.literal("value"), value: z.json() }),
+        ])
+      ),
+    ]),
   "mako:live-review": () =>
     z.tuple([
       z.string(),
@@ -6791,6 +6803,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:live-prompt", "conversations"],
   ["mako:live-prompt-versions", "conversations"],
   ["mako:live-read", "conversations"],
+  ["mako:live-resend", "conversations"],
   ["mako:live-review", "conversations"],
   ["mako:live-rewind", "conversations"],
   ["mako:live-rewind-preview", "conversations"],
