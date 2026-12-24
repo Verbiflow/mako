@@ -1530,7 +1530,8 @@ describe("direct route selection", () => {
     t.mock.method(local, "close", () => {})
     session.wake()
     await turn()
-    await tick(3_000)
+    // The wake's 3 s run past the round trip the route's probe measured on its socket: its first answer, 3 ms.
+    await tick(3_000 + 3)
     assert.equal(session.routeOf(laptop.runtimeId).why, "unreachable")
     assert.equal((await pending).problem.outcome, "unknown")
     peer.send(encodeGatewayClientFrame({ type: "reply", reply: answer(operation, "late") }))
