@@ -3110,6 +3110,9 @@ for (const via of ["gateway", "direct"]) {
 }
 
 /** The real route picker over an in-memory socket. The gateway can lose the owner while its direct ping is in flight. */
+/** A message's conversation, request id and words, as a fake owner reads them. */
+const PromptHeadSchema = z.tuple([z.string(), z.string(), z.string()]).rest(z.unknown())
+
 async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   const { account, gateway } = await cloudMachine()
   const deviceId = randomUUID()
@@ -3151,7 +3154,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
         return encodeRuntimeValue(null)
       }
       if (channel === "mako:live-prompt") {
-        const [, request, text] = z.tuple([z.string(), z.string(), z.string()]).rest(z.unknown()).parse(args)
+        const [, request, text] = PromptHeadSchema.parse(args)
         if (text === "refuse me") throw new AdmissionRefusedError("A provider switch is pending. Wait for it to settle before sending another message.")
         // `LiveConversations.submit`: a repeat of an id it took answers as the first did.
         if (!receipts.has(request)) {

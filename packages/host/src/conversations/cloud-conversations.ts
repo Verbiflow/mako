@@ -466,7 +466,7 @@ const WINDOW_LOOKS: ReadonlySet<string> = new Set(["mako:resolve-file-references
 
 // Only reads of the same immutable answer can share it. Watches renew a lease, and calls that change work never join.
 /** A message's or steer's own id: a held one made again under it (another window, a reload) joins the first. */
-const ResentIdSchema = z.union([z.string(), z.looseObject({ id: z.string() }).transform((action) => action.id)])
+const ResentIdSchema = z.lazy(() => z.union([z.string(), z.looseObject({ id: z.string() }).transform((action) => action.id)]))
 const SHARED_LOOKUPS = new Set(["mako:git-status", "mako:pull-request", "mako:live-read", "mako:live-state", "mako:live-prompt-versions"])
 
 const liveIndexes = new Map([
