@@ -146,10 +146,16 @@ export class HeldWrites<T> {
         return value
       } catch (error) {
         if (!(error instanceof RuntimeDisconnectedError) || this.#closed || error === held.lost) throw error
+        const first = error.unconfirmed && !held.lost
         // A loss that may have reached the owner stays the write's loss: a later one before anything did can't undo it.
         if (error.unconfirmed) held.lost ??= error
         if (held.stopped) throw this.#stopped(held, held.stopped)
         if (!held.lost && (held.again || error instanceof OwnerUnavailableError)) throw error
+        // The gateway carries a message on its way across its owner's relink, and answers one it couldn't as unknown
+        // only once that owner is back (or past its quiet moment); nothing else may follow, as its agent may have nothing
+        // to say. So a message's first such loss goes again once at once, through its owner's check: an owner still
+        // away refuses it unapplied, and then only the owner's own signals send it. An answer's tries repeat it already.
+        if (first && held.again) continue
         this.#log("a write waits for the link to its owner", { stage: "send", outcome: "held", kind: held.of.kind, held: tries, delivery: held.lost ? "unconfirmed" : "not-applied" })
         held.listed = true
         held.waiting = true

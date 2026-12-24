@@ -3144,7 +3144,12 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
     /** The owner's host process (`LiveConversations.epoch`); `older`: a build before `mako:live-resend`. */
     epoch: "owner", older: false,
     /** The owner is rewinding its workspace: it refuses every message, one it took included. */
-    rewinding: false }
+    rewinding: false,
+    /**
+     * The owner takes the next call, and the gateway answers it unknown with the owner already back: as the hosted one
+     * does a call it couldn't keep across the owner's relink (past what it keeps, or one a repeat could do twice).
+     */
+    unknownAtRelink: false }
   /** The messages the owner's harness got, in order: what a duplicate would show twice. */
   const prompts: string[] = []
   /** The message ids this owner process holds receipts for: a restored one starts with none. */
@@ -3233,6 +3238,11 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
         // This Mac's own link is down: nothing reaches the gateway.
         if (control.linkDown) throw new Error("The link closed")
         if (control.gatewayClosing) return { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: problem("unavailable", "Unavailable", operation.correlationId, "not-applied", { status: 503 }) }
+        if (control.online && control.unknownAtRelink) {
+          await client.call(operation)
+          control.unknownAtRelink = false
+          return { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: problem("owner-unavailable", "Unavailable", operation.correlationId, "unknown", { status: 503 }) }
+        }
         if (control.online && control.loseReply) {
           // The owner took it, and the link went down before its answer came back.
           await client.call(operation)
@@ -3654,6 +3664,11 @@ async function heardPeer(t: TestContext) {
   return peer
 }
 
+/** The ids of the resends that went: each try of one is the same operation. */
+function resends(peer: { gatewayCalls: string[]; gatewayIds: string[] }): string[] {
+  return peer.gatewayIds.filter((_, at) => peer.gatewayCalls[at] === "host.live-resend")
+}
+
 /** Holds a message sent while the link is down through the call's repeats and more, then brings the link back. */
 async function heldThenBack(t: TestContext, peer: Awaited<ReturnType<typeof heardPeer>>, sent: Promise<unknown>, back = () => {}) {
   let settled = false
@@ -3662,7 +3677,9 @@ async function heldThenBack(t: TestContext, peer: Awaited<ReturnType<typeof hear
   await outlastRepeats(t)
   await outlastRepeats(t)
   assert.equal(settled, false, "the message is held, not failed as one to check")
-  assert.ok(!peer.gatewayCalls.includes("host.live-resend"), "nothing goes again until the link is back")
+  // It went again once at once, as its owner might have been back: still away, it refused it unapplied, and nothing
+  // more goes until the link is back.
+  assert.equal(resends(peer).length, 1, "once at once, then nothing until the link is back")
   assert.ok(!peer.gatewayCalls.includes("host.live-state"), "nothing asks whether its owner is back")
   back()
   peer.control.online = true
@@ -3700,7 +3717,7 @@ test("a message whose answer was lost after its owner took it is held, goes agai
   assert.deepEqual(decodeRuntimeValue(answer.value), { id: "request", text: "hello", status: "queued" }, "the owner's receipt, as the first would have had it")
   assert.ok((await again).handled)
   assert.deepEqual(peer.prompts, ["request"], "the harness gets it once")
-  assert.equal(peer.gatewayCalls.filter((call) => call === "host.live-resend").length, 1, "it went again once, checked by its owner")
+  assert.equal(new Set(resends(peer)).size, 1, "it went again as one operation, checked by its owner")
   const held = { kind: "message", conversationId: peer.first.conversation, requestId: "request" }
   assert.deepEqual(heldTold(peer.events), [
     { type: "held-writes", held: [{ ...held, waiting: true }] },
@@ -3722,7 +3739,7 @@ test("a steer whose answer was lost goes again once through its owner's check, a
   assert.deepEqual(decodeRuntimeValue(answer.value), { id: steer.id, status: "steered" })
   assert.ok((await again).handled)
   assert.deepEqual(peer.prompts, [steer.id], "the turn gets it once")
-  assert.equal(peer.gatewayCalls.filter((call) => call === "host.live-resend").length, 1)
+  assert.equal(new Set(resends(peer)).size, 1, "as one operation")
 })
 
 for (const owner of ["restored without its receipt", "a build before the resend"] as const)
@@ -3770,6 +3787,20 @@ test("a message on its way as its device's link blips is carried to its next lin
   assert.deepEqual(heldTold(peer.events), [], "never held here")
 })
 
+// The gateway answers a message it couldn't carry across its owner's relink as unknown once the owner is back, and
+// nothing else may follow: the owner's quiet moment never came, and its agent may have nothing to say. That answer
+// is the word, so the message goes again once at once, through its owner's check.
+test("a message the gateway answers unknown as its owner relinks goes again at once, and is taken once, with nothing else to wake it", async (t) => {
+  const peer = await heardPeer(t)
+  peer.control.unknownAtRelink = true
+  const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, "request", "hello", []])
+  const answer = await sent
+  assert.ok(answer.handled)
+  assert.deepEqual(decodeRuntimeValue(answer.value), { id: "request", text: "hello", status: "queued" }, "the owner's receipt")
+  assert.deepEqual(peer.prompts, ["request"], "the harness gets it once")
+  assert.deepEqual(peer.gatewayCalls, ["host.live-prompt", "host.live-resend"], "once more, checked by its owner, and nothing else")
+})
+
 test("a message whose resend its owner refuses after taking the first ends as a lost reply, never as refused", async (t) => {
   const peer = await heardPeer(t)
   peer.control.loseReply = true
@@ -3811,12 +3842,13 @@ test("a held message let go as its Thread moves is never sent again, and is said
   await soon("tried", () => peer.gatewayCalls.length > 0)
   await outlastRepeats(t)
   assert.deepEqual(peer.router.heldWrites(), [{ ...held, waiting: true }])
+  const tried = resends(peer).length
   t.mock.timers.reset()
   peer.move()
   await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed && /This Thread moved/.test(error.message))
   assert.deepEqual(heldTold(peer.events).at(-1)?.ended, { ...held, outcome: "dropped", reason: "This Thread moved, so your message wasn't sent again. Send it where it runs now.", perhapsTaken: true },
     "its row follows it by its receipt")
-  assert.ok(!peer.gatewayCalls.includes("host.live-resend"), "never sent again")
+  assert.equal(resends(peer).length, tried, "never sent again")
 })
 
 test("a held message dismissed from its row is never sent again, and is said as perhaps taken", async (t) => {
@@ -3828,6 +3860,7 @@ test("a held message dismissed from its row is never sent again, and is said as 
   await soon("tried", () => peer.gatewayCalls.length > 0)
   await outlastRepeats(t)
   assert.deepEqual(peer.router.heldWrites(), [{ ...held, waiting: true }])
+  const tried = resends(peer).length
   assert.deepEqual(peer.router.heldWrites(held), [], "dismissed")
   await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed && /may have reached its device/.test(error.message))
   assert.deepEqual(heldTold(peer.events).at(-1), { type: "held-writes", held: [], ended: { ...held, outcome: "cancelled", reason: "You dismissed your message before it was sent again.", perhapsTaken: true } })
@@ -3835,7 +3868,7 @@ test("a held message dismissed from its row is never sent again, and is said as 
   peer.control.linkDown = false
   peer.link()
   await new Promise<void>((resolve) => setImmediate(resolve))
-  assert.ok(!peer.gatewayCalls.includes("host.live-resend"), "never sent again")
+  assert.equal(resends(peer).length, tried, "never sent again")
 })
 
 test("a resend for a conversation that moved away from the process it named is unproven where it's routed, never sent on to its new owner", async () => {
