@@ -26,7 +26,8 @@ import { createHook, createStore } from "@/state/store"
 import type { LiveListing } from "@mako/host/contracts/host-events-boot"
 import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
-import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
+import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistoryWindow, type ReplyOpener, baseReplyOpened } from "@mako/host/contracts/live-history"
+
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
@@ -902,7 +903,7 @@ export function viewSpliced(id: string): boolean {
  * - no turn it let go of (`releasedTurns`) has entries that changed, or blocks the page now covers or no longer does.
  * Undefined anywhere else: it reads the conversation again, as it did for every change of its page.
  */
-function splicedBase(current: LiveAcpConversation, history: NonNullable<LiveAcpConversation["history"]>, batch: LiveBatch): { base: LiveSnapshot["base"] } | undefined {
+function splicedBase(current: LiveAcpConversation, history: NonNullable<LiveAcpConversation["history"]>, batch: LiveBatch): { base: LiveSnapshot["base"]; opener?: ReplyOpener | null } | undefined {
   const covered = current.baseCoveredBlocks ?? 0
   const next = batch.baseCoveredBlocks ?? covered
   const low = Math.min(covered, next), high = Math.max(covered, next)
@@ -910,16 +911,28 @@ function splicedBase(current: LiveAcpConversation, history: NonNullable<LiveAcpC
   const held = current.base ?? null
   let base = held
   let from = Infinity
+  // A page beginning before the window's own holds the reply the window's page begins inside of, which the merge may
+  // have named otherwise since the window read it (`Entry.reply`): the window names it as that page does now.
+  let opener: ReplyOpener | null | undefined
   if (batch.base !== undefined) {
     const taken = held && batch.base ? splicePage(held, batch.base) : undefined
     if (!taken) return undefined
     base = taken.page
     from = taken.from
+    if (held && batch.base && batch.base.start < held.start) opener = baseReplyOpened(batch.base, held.start) ?? null
   }
   const touched = (current.releasedTurns ?? []).some((turn) =>
     (turn.base.end > turn.base.start && turn.base.end > from) ||
     (turn.blocks.end > turn.blocks.start && turn.blocks.end > low && turn.blocks.start < high))
-  return touched ? undefined : { base }
+  return touched ? undefined : { base, ...opener !== undefined && { opener } }
+}
+
+/** `history` naming the reply its page begins inside of by `opener`, where a spliced page said it (null: none). */
+function withOpener(history: LiveHistoryWindow, opener: ReplyOpener | null | undefined): LiveHistoryWindow {
+  if (opener === undefined) return history
+  const next = { ...history }
+  delete next.baseReplyOpened
+  return opener ? { ...next, baseReplyOpened: opener } : next
 }
 
 function takeBatch(heard: HeardLiveBatch): void {
@@ -1024,8 +1037,8 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
   if (current?.kind !== "live" || batch.revision <= (current.revision ?? 0)) return
   const session = sessionAfter(current.session, batch)
   const blocks = reduceLiveUpdates(current.blocks, batch.updates)
-  const history = current.history ? { ...current.history,
-    blockEnd: batch.blockCount ?? current.history.blockStart + blocks.length } : undefined
+  const history = current.history ? withOpener({ ...current.history,
+    blockEnd: batch.blockCount ?? current.history.blockStart + blocks.length }, spliced?.opener) : undefined
   const base = spliced ? spliced.base : batch.base === undefined ? (current.base ?? null) : batch.base
   const baseCoveredBlocks = batch.baseCoveredBlocks ?? current.baseCoveredBlocks
   if (spliced && history && base !== (current.base ?? null)) splicedViews.set(batch.id, history.token)

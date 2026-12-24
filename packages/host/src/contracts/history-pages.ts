@@ -2,7 +2,6 @@ import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import type { EntryOriginal } from "@mako/sessions/record-original"
-import { isReplyEntry, replyOpened, replyRole } from "@mako/sessions/entries"
 import { changedEntryStart, isTurnStart } from "@mako/sessions/live-content"
 import { mediaFacts } from "@mako/sessions/turn-media"
 import type { JsonObject, JsonValue } from "./json.js"
@@ -10,7 +9,8 @@ import type { ContextManifest } from "./conversation-control.js"
 import { CHILDREN_BINDING, type ChildStateReading } from "./native-agents.js"
 import type { LiveSnapshot } from "./live-conversations.js"
 import type { PromptIndex, PromptWords } from "./prompt-index.js"
-import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type FinPath, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot, type LiveHistoryWindow, type ReplyOpener, begunAt } from "./live-history.js"
+import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type FinPath, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot, type LiveHistoryWindow, baseReplyOpened, begunAt, openedBefore } from "./live-history.js"
+import { replyOpened } from "@mako/sessions/entries"
 
 /**
  * How a view of a conversation's history goes to a window, whichever reader holds the view: a host's of its own
@@ -203,31 +203,11 @@ function repliesOpened(source: LiveSnapshot, live: HistoryBlocks, blockStart: nu
   const covered = source.baseCoveredBlocks ?? 0
   const block = blockStart > covered ? openedBefore((index) => live.at(index), blockStart, live.length,
     (index) => live.replyOpened(index, covered)) : undefined
-  const entries = source.base?.entries ?? []
-  const origin = source.base?.start ?? 0
-  const entry = (index: number) => entries[index - origin]
-  const at = baseStart > origin ? openedBefore(entry, baseStart, origin + entries.length,
-    (index) => replyOpened(entry, index, origin)) : undefined
-  const opener = at === undefined ? undefined : entries[at - origin]
+  const opener = source.base ? baseReplyOpened(source.base, baseStart) : undefined
   return {
     ...block !== undefined && { replyOpened: block },
-    ...opener && { baseReplyOpened: replyOpener(opener, at!) },
+    ...opener && { baseReplyOpened: opener },
   }
-}
-
-/** What names the reply `entry`, at `at`, opens on a desk: its id and the live places it stands for. */
-function replyOpener(entry: Entry, at: number): ReplyOpener {
-  const reply = isReplyEntry(entry) ? entry.reply : undefined
-  return { at, ...entry.id !== undefined && { id: entry.id }, ...entry.block !== undefined && { block: entry.block }, ...reply !== undefined && { reply } }
-}
-
-/** Where the reply the first entry from `start` that draws in opened (`opened`), when before `start`. */
-function openedBefore(at: (index: number) => Entry | undefined, start: number, end: number, opened: (index: number) => number | undefined): number | undefined {
-  let first = start
-  for (let entry = at(first); first < end && entry && replyRole(entry) === "passes"; entry = at(++first));
-  if (first >= end) return undefined
-  const found = opened(first)
-  return found !== undefined && found < start ? found : undefined
 }
 
 /** The pages of `source` from `from` to `to`, as one: what a window that let pages go reads back. */

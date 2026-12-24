@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
 import type { LiveSnapshot } from "./live-conversations.js"
-import type { Entry } from "@mako/sessions/entries"
+import { isReplyEntry, replyOpened, replyRole, type Entry } from "@mako/sessions/entries"
 
 export const LiveHistoryCursorSchema = z.lazy(() => z.object({
   blocks: z.number().int().nonnegative(),
@@ -126,6 +126,36 @@ export interface ReplyOpener {
   id?: string
   block?: number
   reply?: number
+}
+
+/**
+ * Where the reply the entry of `page` at `baseStart` draws in opened, when before it, and what names that reply
+ * (`LiveHistoryWindow.baseReplyOpened`): read back no further than the page begins. A window holding a page from
+ * `baseStart` reads it again from each later reading of the page that begins before it, where a merge may have named
+ * the reply otherwise since.
+ */
+export function baseReplyOpened(page: Pick<ThreadPage, "entries" | "start">, baseStart: number): ReplyOpener | undefined {
+  const { entries, start: origin } = page
+  const entry = (index: number) => entries[index - origin]
+  const at = baseStart > origin ? openedBefore(entry, baseStart, origin + entries.length,
+    (index) => replyOpened(entry, index, origin)) : undefined
+  const opener = at === undefined ? undefined : entries[at - origin]
+  return opener && replyOpener(opener, at!)
+}
+
+/** What names the reply `entry`, at `at`, opens on a desk: its id and the live places it stands for. */
+function replyOpener(entry: Entry, at: number): ReplyOpener {
+  const reply = isReplyEntry(entry) ? entry.reply : undefined
+  return { at, ...entry.id !== undefined && { id: entry.id }, ...entry.block !== undefined && { block: entry.block }, ...reply !== undefined && { reply } }
+}
+
+/** Where the reply the first entry from `start` that draws in opened (`opened`), when before `start`. */
+export function openedBefore(at: (index: number) => Entry | undefined, start: number, end: number, opened: (index: number) => number | undefined): number | undefined {
+  let first = start
+  for (let entry = at(first); first < end && entry && replyRole(entry) === "passes"; entry = at(++first));
+  if (first >= end) return undefined
+  const found = opened(first)
+  return found !== undefined && found < start ? found : undefined
 }
 
 /** Earlier pages carry content only, never a second copy of old controls. */

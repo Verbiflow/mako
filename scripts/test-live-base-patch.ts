@@ -192,4 +192,64 @@ async function windows(form: "whole" | "patched") {
 await windows("patched")
 await windows("whole")
 
+// (c) A window whose page begins inside a reply longer than a page names that reply by where it opened, on an earlier
+// page (`baseReplyOpened`). A merge can name that reply otherwise later (a record entry that came after restamps its
+// opener, `Entry.reply`): the window names it as the page the batch carries does, as a read of it would.
+async function restamped(form: "whole" | "patched") {
+  const id = auditId(form === "whole" ? 702 : 703)
+  const session = { id, harness: "codex", nativeId: "native-1", cwd: "/fixture", title: "Fixture", status: "ready" as const, connection: "connected" as const, modes: [], currentMode: null, configOptions: [] }
+  const blocks: Entry[] = Array.from({ length: 10 }, (_, at): Entry => ({ type: "text", id: `live-${at}`, text: `Live ${at}.` }))
+  blocks[0] = { type: "user", text: "Go through every file.", requestId: auditId(1) }
+  /** The record of one long reply: its opener, named by live reply `reply` where the merge said one, then its calls. */
+  const longReply = (bytes: number, reply?: number): ThreadPage => {
+    const entries: Entry[] = [
+      { type: "user", id: "user-0", text: "Go through every file.", block: 0 },
+      { type: "text", id: "opener", text: "Starting.", model: "gpt-test", block: 3, ...reply !== undefined && { reply } },
+      ...Array.from({ length: 1_200 }, (_, at): Entry => ({ type: "tool", id: `call-${at}`, name: "exec", status: "completed", input: `file ${at}`, output: "ok" })),
+    ]
+    return { ref: ref(bytes), entries, start: 0, total: entries.length, hasEarlier: false }
+  }
+  let source: LiveSnapshot = { session, revision: 1, epoch: "e1", createdAt: 1, base: longReply(2_000, 1), baseCoveredBlocks: blocks.length, blocks, requests: [], permissions: [] }
+  const reader = new LiveHistoryReader()
+  const reads: string[] = []
+  mock.method(getMako(), "liveRead", (async (_id, input) => {
+    reads.push(input.kind === "snapshot" ? `snapshot:${input.why ?? ""}` : input.kind)
+    return reader.read(id, input, async () => source)
+  }) satisfies MakoBridge["liveRead"])
+  assert.equal(await hydrateLive(id), true)
+  acpStore.set({ activeKey: id })
+  const replies = () => {
+    const held = acpStore.get().conversations[id]
+    assert.ok(held?.kind === "live" && held.projection)
+    return held.projection.messages.filter((message) => message.role === "assistant").map((message) => message.id)
+  }
+  const opened = acpStore.get().conversations[id]
+  assert.ok(opened?.kind === "live" && opened.base && opened.base.start > 1, "the window's page begins inside the reply")
+  assert.equal(opened.history?.baseReplyOpened?.reply, 1)
+  assert.ok(replies().includes("acp-assistant-1"), "named by the live reply the merge said")
+  reads.length = 0
+
+  // The merge names the reply by its opener's own place now.
+  const previous = source
+  source = { ...source, revision: 2, base: longReply(2_100) }
+  const batch: LiveBatch = { id, revision: 2, epoch: "e1", updates: [], base: source.base }
+  const patched = basePatchedLiveBatch(compactLiveBatch(batch, { blocks: previous.blocks, requests: previous.requests }), previous.base)
+  assert.ok(patched?.basePatch && patched.basePatch.from <= 1, "what changed begins at the opener")
+  applyLiveBatch(JSON.parse(JSON.stringify(form === "patched" ? patched : batch)))
+  await tick()
+  await tick()
+  // A patch from before the window's page can't be read against it: the window reads again. The page whole is taken in.
+  assert.deepEqual(reads, form === "patched" ? ["snapshot:unread-form"] : [], `the ${form} page`)
+  const shown = replies()
+  assert.ok(shown.includes("acp-assistant-3") && !shown.includes("acp-assistant-1"), `the ${form} page renames the reply as its merge does: ${shown.slice(0, 3)}`)
+  const read: LiveSnapshot = JSON.parse((await reader.read(id, { kind: "snapshot" }, async () => source)).data)
+  const after = acpStore.get().conversations[id]
+  assert.ok(after?.kind === "live")
+  assert.deepEqual(after.history?.baseReplyOpened, read.history?.baseReplyOpened, "and holds the opener a read gives")
+  mock.restoreAll()
+  installMockBridge()
+}
+await restamped("whole")
+await restamped("patched")
+
 console.log("live base patch: a turn's end sends what it added to the page, read back exactly or refused; a paged window takes it in without a read")
