@@ -9,17 +9,15 @@
  *   miss and go on showing the old one.
  * - 4, page patches: form 3, with a history page as what changed of it (`BASE_PATCH_LIVE_FORM`).
  *
- * A host's own windows say theirs (`WINDOW_LIVE_FORM`), another host over a direct route its own (`DIRECT_LIVE_FORM`,
- * `direct-routes.ts`), and a client of the gateway its own, on its connection's URL (`LIVE_FORM_PARAM`), for every
- * subscription of that connection; one that says nothing reads form 1. From link version 13 (`COMPACT_LIVE_VERSION`),
- * the gateway tells a runtime the form every current reader of each of its watched conversations reads (`watch`'s
- * `forms`) and of each Thread it runs (`live-form`), again each time that changes; the runtime marks an update it writes
- * in a form above 1 (`live`'s and `event`'s `form`), and the gateway gives a reader of an older form the notice to read
- * the conversation again in its place (`streamNotice: "reread"`). So a reader never sees a form it doesn't read, and a
- * reader that comes or goes changes what's written from the runtime's next update on, with nothing missed or applied
- * twice between. The gateway's link carries forms 3 and 4 from link version 45 (`BASE_PATCH_LIVE_VERSION`): a runtime on
- * an older one is told form 2 at most (`linkLiveForm`), and a gateway from before them reads any form above 2 its
- * clients say as 2.
+ * A window says `WINDOW_LIVE_FORM`, a host over a direct route `DIRECT_LIVE_FORM` (`direct-routes.ts`), a gateway
+ * client its own on its connection's URL (`LIVE_FORM_PARAM`); one that says nothing reads form 1. From link version 13
+ * (`COMPACT_LIVE_VERSION`), the gateway tells a runtime the form every current reader of each of its watched
+ * conversations reads (`watch`'s `forms`) and of each Thread it runs (`live-form`), again each time that changes; the
+ * runtime marks an update it writes in a form above 1 (`live`'s and `event`'s `form`), and the gateway gives a reader
+ * of an older form the notice to read the conversation again in its place (`streamNotice: "reread"`). So a reader never
+ * sees a form it doesn't read, and a reader that comes or goes changes what's written from the runtime's next update
+ * on, with nothing missed or applied twice between. Forms 3 and 4 go on the link from version 45
+ * (`BASE_PATCH_LIVE_VERSION`); an older runtime is told 2 at most (`linkLiveForm`).
  *
  * Imports no code, so a window's preload reads it without bundling zod.
  */
@@ -39,7 +37,7 @@ export const WINDOW_LIVE_FORM: LiveForm = BASE_PATCH_LIVE_FORM
 /** The first link version whose gateway may tell a runtime, and take from it, forms 3 and 4 (`version.ts`). */
 export const BASE_PATCH_LIVE_VERSION = 45
 
-/** The form a runtime on a link at `version` is told its readers read, where they read `form`: 2 at most before forms 3 and 4 went on the link. */
+/** What a runtime on a link at `version` is told its readers of `form` read: 2 at most before 45. */
 export function linkLiveForm(form: LiveForm, version: number): LiveForm {
   return version >= BASE_PATCH_LIVE_VERSION || form <= COMPACT_LIVE_FORM ? form : COMPACT_LIVE_FORM
 }

@@ -179,10 +179,7 @@ export function splitRuntimeEventLine(line: string): { head: string; payload: st
   return { head: `${line.slice(0, at)}}`, payload: line.slice(at + PAYLOAD_FIELD.length, -1) }
 }
 
-/**
- * The live form a `live-batch` event's payload is written in: the compact form's batch says it, and its newest field says
- * which of the forms past it (`heardForm`); form 1 for any other.
- */
+/** The form a `live-batch` payload is in: its compact batch says 2, and a patch in it a newer one (`heardForm`); else 1. */
 export function batchPayloadForm(payload: string): LiveForm {
   // SAFETY: a `live-batch` event's payload as its host wrote it, whose batch says `form` only in the compact form.
   const batch = (JSON.parse(payload) as { batch?: { form?: LiveForm; basePatch?: unknown; rosterPatch?: unknown } } | null)?.batch
