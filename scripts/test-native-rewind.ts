@@ -14,6 +14,9 @@ import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-id
 import { projectLive } from "../src/state/live-projection.ts"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 
+/** The harness's store as the fixture keeps it: what it holds, and how many times it was written. */
+interface NativeStore { revision: number; entries: ThreadPage["entries"] }
+
 // A harness that reverts its own history (OpenCode's `session.revert.*`, from
 // Mako or another client of the shared service) says so live. The live blocks
 // still hold the dropped turn; the host draws the store's history instead.
@@ -64,7 +67,7 @@ try {
     { type: "user", id: `u${index}`, text: prompts[index]! },
     { type: "text", id: `a${index}`, text: answers[index]! },
   ]
-  let store: { revision: number; entries: ThreadPage["entries"] } = { revision: 1, entries: [] }
+  let store: NativeStore = { revision: 1, entries: [] }
   let reads = 0
   const owner = new LiveConversations({
     appPath: root, root: join(root, "journals"), driver: () => driver, emit: () => {},
