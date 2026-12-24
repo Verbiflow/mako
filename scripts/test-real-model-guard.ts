@@ -1,13 +1,17 @@
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { exec, execFile, execFileSync, execSync, spawn, spawnSync } from "node:child_process"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
-import { join, relative } from "node:path"
+import { delimiter, dirname, join, relative, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { z } from "zod"
+import { sandboxed } from "./harness-sandbox.ts"
 import { PackagedApp } from "./lib/packaged-app.mjs"
 import { proofDataRoot } from "./lib/proof-host.ts"
 import { IF_REAL_MODELS_FLAG, REAL_MODELS_VARIABLE, shellApiKey } from "./lib/real-models.mjs"
+import { HARNESSES, modelEndpoint } from "./lib/stand-in-endpoints.mjs"
 import { openCodeFreeModels } from "./opencode-free-models.ts"
+import { pointAt } from "./scripted-harness-env.ts"
 import { enterScratchHome, personSignInFile, readPersonSignIns, scratchHarnessHome, scratchHostHome } from "./scratch-harness-home.ts"
 
 /**
@@ -22,7 +26,11 @@ import { enterScratchHome, personSignInFile, readPersonSignIns, scratchHarnessHo
  * - a chain or CI list that runs a real-model script beside other tests passes it `--if-real-models`, so without the
  *   opt-in it says it skipped and the rest runs; a suite that is only real-model scripts refuses;
  * - the guard refuses (exit 1), or skips in a chain (exit 0), before anything else runs, and the chokepoint refuses
- *   the person's own home without the opt-in while a test's stand-in person's is read.
+ *   the person's own home without the opt-in while a test's stand-in person's is read;
+ * - a harness started with no stand-in for its model is refused, however a script starts it: a sealed home keeps it off
+ *   the person's accounts but not off a hosted model, such as OpenCode Zen's free ones, which need no account. Every
+ *   script that can start a harness loads `lib/harness-launch-guard.mjs`, which reads where each harness's model is
+ *   (`lib/stand-in-endpoints.mjs`) as it starts.
  *
  * A script run on the person's sign-in in their own home (no chokepoint to pass) is held by `test-scratch-home.ts`:
  * it must be named there, in `onTheirSignIn`, and call `requireRealModels`.
@@ -104,6 +112,40 @@ for (const [name, text] of texts) {
   const bypass = BYPASSES.find(([pattern]) => pattern.test(text))
   if (bypass && !GUARDED.test(text) && !(name in EXEMPT)) faults.push(`scripts/${name}: ${bypass[1]}`)
 }
+
+// Harness launches: every script that can start a harness CLI loads the launch guard, itself or through what it
+// imports. What can start one: the Agent SDK's query, Codex's engine, a spawn of a harness or its executable, a
+// harness source's launch it then spawns, the harnesses' own drivers it starts, or a host it runs and starts sessions in.
+const LAUNCH_GUARD = "lib/harness-launch-guard.mjs"
+const SPAWNS = /\b(?:spawn|execFile|exec|spawnSync|execFileSync|execSync|execa|fork)\(/
+const HARNESS_NAME = String.raw`["'\`](?:claude|codex|grok|opencode2?|devin|agy|cursor-agent)["'\`]`
+const STARTS_A_HARNESS: ((text: string) => boolean)[] = [
+  (text) => /\bfrom\s+["']@anthropic-ai\/claude-agent-sdk["']/.test(text) && /\bquery\(/.test(text),
+  (text) => /\bcreateCodexEngine\(/.test(text),
+  (text) => new RegExp(String.raw`\b(?:codexBinary|claudeSdkBinary)\(|\bresolveExecutable\(\s*${HARNESS_NAME}`).test(text) && SPAWNS.test(text),
+  (text) => new RegExp(String.raw`\b(?:spawn|execFile|exec|spawnSync|execFileSync|execSync|execa)\(\s*${HARNESS_NAME}`).test(text),
+  (text) => /(?<!chromium|puppeteer|firefox|webkit|browser|browserType)\.launch\(\{/.test(text) && SPAWNS.test(text),
+  (text) => /\bharnessModules\b|\binstall(?:Claude|Codex|Grok|OpenCode|Devin|Antigravity|Cursor)\b|\bsealedDrivers\(/.test(text) && /\.start\(/.test(text),
+  (text) => /node_modules\/\.bin\/electron|\(\s*["']electron["']\s*\)|electronExecutable|spawnHost\(|hostCommand\(|startHost\(/.test(text) && /liveStart|mako:live-start|\bdriver\.start\(|\bowner\.start\(/.test(text),
+]
+const withFixtures = [...files, ...walk(join(scripts, "fixtures")).map((path) => relative(scripts, path).split("\\").join("/"))]
+const sources = new Map(withFixtures.map((name) => [name, texts.get(name) ?? readFileSync(join(scripts, name), "utf8")]))
+/** The scripts `name` imports by a relative path, as files under scripts/. */
+function imported(name: string): string[] {
+  return [...(sources.get(name) ?? "").matchAll(/(?:^|[\s;])(?:import|export)\s[^"']*?["'](\.[^"']+)["']|import\(\s*["'](\.[^"']+)["']\s*\)/g)].flatMap((match) => {
+    const base = resolve(scripts, dirname(name), match[1] ?? match[2] ?? "")
+    const found = ["", ".ts", ".mts", ".mjs", ".js", ".tsx", "/index.ts"].map((suffix) => relative(scripts, base + suffix).split("\\").join("/")).find((candidate) => sources.has(candidate))
+    return found ? [found] : []
+  })
+}
+function loadsLaunchGuard(name: string, seen = new Set<string>()): boolean {
+  if (name === LAUNCH_GUARD) return true
+  if (seen.has(name)) return false
+  seen.add(name)
+  return imported(name).some((next) => loadsLaunchGuard(next, seen))
+}
+const starters = [...sources].filter(([, text]) => STARTS_A_HARNESS.some((starts) => starts(text))).map(([name]) => name)
+for (const name of starters) if (!loadsLaunchGuard(name)) faults.push(`scripts/${name}: can start a harness, so it loads the launch guard: import "${relative(dirname(join(scripts, name)), join(scripts, LAUNCH_GUARD)).replace(/^(?!\.)/, "./")}" first`)
 
 // Chains and CI. A suite whose every test is real refuses at the first, which is what running it means. One that mixes
 // them would stop at its first real test without the opt-in and lose the rest: that test runs with --if-real-models
@@ -202,4 +244,78 @@ try {
   else process.env["HOME"] = saved.home
 }
 
-console.log(`Real-model guard: of ${files.length} scripts none reaches a credential or key around the chokepoints (${Object.keys(EXEMPT).length} named that send nothing); ${realSuites.size} npm suites are real-model scripts alone and refuse; chains and CI (${ciFiles.length} files) skip each of their ${skipped} real parts; the guard refuses without ${REAL_MODELS_VARIABLE}=1 and skips in a chain, and each of the ${Object.keys(CHOKEPOINT_CALLS).length} chokepoints refuses before it makes or reads anything`)
+// Harness launches, as this process (which loads the launch guard) starts them. A harness's own executable stands for
+// it: a link to a system binary, so it is no test's stand-in script and the guard treats it as the real one.
+const launchRefusal = (harness: string) => new RegExp(`refused starting ${harness} \\(.*\\) with no stand-in for its model .*: it sends prompts to .*, which isn't on this computer\\. It runs only with MAKO_REAL_MODELS=1`)
+const EXECUTABLES = { claude: "claude", codex: "codex", grok: "grok", opencode: "opencode", devin: "devin", antigravity: "agy", cursor: "cursor-agent" } satisfies Record<string, string>
+assert.deepEqual(Object.keys(EXECUTABLES).sort(), [...HARNESSES].sort(), "each harness the launch guard reads has an executable here")
+const executableOf = (harness: string) => z.enum(Object.keys(EXECUTABLES) as [keyof typeof EXECUTABLES]).transform((key) => EXECUTABLES[key]).parse(harness)
+let launches = 0
+if (process.platform !== "win32") {
+  const shelf = mkdtempSync(join(tmpdir(), "mako-launch-guard-"))
+  try {
+    const system = existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true"
+    for (const name of Object.values(EXECUTABLES)) symlinkSync(system, join(shelf, name))
+    for (const harness of HARNESSES) {
+      await sandboxed("mako-launch-guard", harness, async (sandbox) => {
+        const env: NodeJS.ProcessEnv = { ...sandbox.env, PATH: `${shelf}${delimiter}${sandbox.env["PATH"] ?? ""}` }
+        const executable = executableOf(harness)
+        const start = () => execFileSync(executable, ["-p", "hi"], { env, cwd: sandbox.project })
+        const unpointed = modelEndpoint(harness, { env, cwd: sandbox.project })
+        assert.equal(unpointed.standIn, false, `${harness}'s own default is a hosted model (${unpointed.endpoint})`)
+        assert.throws(start, launchRefusal(harness), `${harness}, with nothing pointing it at a stand-in, is refused`)
+        execFileSync(executable, ["--version"], { env, cwd: sandbox.project })
+        if (harness === "cursor") env["CURSOR_BACKEND_URL"] = "http://127.0.0.1:9"
+        else await pointAt(harness, sandbox, "http://127.0.0.1:9", env, "launch-guard")
+        assert.equal(modelEndpoint(harness, { env, cwd: sandbox.project }).standIn, true, `${harness} pointed at a stand-in reads as one (pointAt and stand-in-endpoints.mjs agree)`)
+        start()
+        launches += 1
+      })
+    }
+    await sandboxed("mako-launch-guard", "opencode", async (sandbox) => {
+      // OpenCode with nothing set answers from OpenCode Zen's hosted free models: every way of starting it is refused.
+      const env: NodeJS.ProcessEnv = { ...sandbox.env, PATH: `${shelf}${delimiter}${sandbox.env["PATH"] ?? ""}` }
+      const options = { env, cwd: sandbox.project }
+      const zen = launchRefusal("opencode")
+      assert.throws(() => spawn("opencode", ["run", "hi"], options), zen, "spawn")
+      assert.throws(() => execFile("opencode", ["run", "hi"], options), zen, "execFile")
+      assert.throws(() => exec("cd . && opencode run hi", options), zen, "a shell line")
+      assert.throws(() => spawn("opencode run hi", { ...options, shell: true }), zen, "spawn with a shell")
+      assert.throws(() => spawnSync("opencode", ["run", "hi"], options), zen, "spawnSync")
+      assert.throws(() => execSync("OPENCODE_X=1 opencode run hi", options), zen, "execSync")
+      const child = spawnSync(process.execPath, ["-e", "require('node:child_process').execFileSync('opencode', ['run', 'hi'])"], { ...options, encoding: "utf8" })
+      assert.notEqual(child.status, 0, "a Node child starting it is refused too")
+      assert.match(child.stderr, zen)
+      const optedIn = spawnSync(process.execPath, ["--import", pathToFileURL(join(scripts, LAUNCH_GUARD)).href, "-e", "require('node:child_process').execFileSync('opencode', ['run', 'hi'])"], { ...options, env: { ...env, [REAL_MODELS_VARIABLE]: "1" }, encoding: "utf8" })
+      assert.equal(optedIn.status, 0, `with the opt-in it starts: ${optedIn.stderr}`)
+      // Zen off isn't enough: each provider left on is the stand-in.
+      env["OPENCODE_CONFIG_CONTENT"] = JSON.stringify({ enabled_providers: ["anthropic"] })
+      assert.throws(() => execFileSync("opencode", ["run", "hi"], options), zen, "a provider with no base URL")
+      // A test's own stand-in in the harness's name, a script in the temporary folder, starts.
+      const own = join(sandbox.root, "bin")
+      mkdirSync(own)
+      writeFileSync(join(own, "opencode"), "#!/bin/sh\nexit 0\n")
+      chmodSync(join(own, "opencode"), 0o755)
+      execFileSync(join(own, "opencode"), ["run", "hi"], options)
+    })
+    await sandboxed("mako-launch-guard", "each", async (sandbox) => {
+      const env = (extra: NodeJS.ProcessEnv) => ({ ...sandbox.env, ...extra })
+      const local = "http://127.0.0.1:9"
+      assert.equal(modelEndpoint("codex", { args: ["-c", 'model_provider="standin"', "-c", `model_providers.standin.base_url="${local}/v1"`], env: env({}) }).standIn, true, "Codex's provider from -c overrides")
+      mkdirSync(join(sandbox.home, ".codex"), { recursive: true })
+      writeFileSync(join(sandbox.home, ".codex", "config.toml"), `openai_base_url = "${local}/v1"\n`)
+      writeFileSync(join(sandbox.home, ".codex", "auth.json"), JSON.stringify({ tokens: { access_token: "x" } }))
+      assert.equal(modelEndpoint("codex", { env: env({}) }).standIn, false, "Codex signed in with ChatGPT talks to ChatGPT's backend, whatever openai_base_url says")
+      assert.equal(modelEndpoint("claude", { env: env({ ANTHROPIC_BASE_URL: local, CLAUDE_CODE_USE_BEDROCK: "1" }) }).standIn, false, "Claude on Bedrock")
+      assert.equal(modelEndpoint("antigravity", { env: env({ GOOGLE_GEMINI_BASE_URL: local, GOOGLE_GENAI_USE_VERTEXAI: "true" }) }).standIn, false, "Antigravity on Vertex")
+      assert.equal(modelEndpoint("grok", { env: env({ GROK_XAI_API_BASE_URL: local, GROK_CLI_CHAT_PROXY_BASE_URL: "https://api.x.ai" }) }).standIn, false, "Grok with one base URL left on xAI")
+      mkdirSync(join(sandbox.home, ".grok"), { recursive: true })
+      writeFileSync(join(sandbox.home, ".grok", "config.toml"), `[models]\ndefault = "double"\n\n[model.double]\nbase_url = "${local}/v1"\n`)
+      assert.equal(modelEndpoint("grok", { env: env({ GROK_HOME: join(sandbox.home, ".grok") }) }).standIn, true, "Grok's default model in its config.toml")
+    })
+  } finally {
+    rmSync(shelf, { recursive: true, force: true })
+  }
+}
+
+console.log(`Real-model guard: of ${files.length} scripts none reaches a credential or key around the chokepoints (${Object.keys(EXEMPT).length} named that send nothing); ${realSuites.size} npm suites are real-model scripts alone and refuse; chains and CI (${ciFiles.length} files) skip each of their ${skipped} real parts; the guard refuses without ${REAL_MODELS_VARIABLE}=1 and skips in a chain, and each of the ${Object.keys(CHOKEPOINT_CALLS).length} chokepoints refuses before it makes or reads anything; the ${starters.length} scripts that can start a harness load the launch guard, and each of ${launches} harnesses is refused with nothing pointing it at a stand-in and starts once pointed at one`)
