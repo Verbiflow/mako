@@ -643,7 +643,8 @@ export class CloudConversations {
   #unlisten: (() => void) | undefined
   #listing: Promise<void> | undefined
   /** Reads waiting out a repair (`#afterRepair`), each for the first pass of `#readList` begun at or after its generation. */
-  readonly #passWaiters = new Set<{ generation: number; ended: () => void }>()
+  /** The reads waiting out a repair (`#afterRepair`), by the pass of the list each waits for. */
+  readonly #passWaiters = new Map<number, Array<() => void>>()
   /**
    * Conversations a read of was refused because the listing couldn't be repaired yet (`UNREPAIRED_READ`): once a repair
    * completes, their windows are told to read again (`#resumeReaders`), once, and the set is emptied. A conversation
@@ -1738,15 +1739,12 @@ export class CloudConversations {
    * probes or follows per listing.
    */
   #resumeReaders(device?: string): void {
-    const ids = new Set(this.#reading?.interrupted(device))
-    // While the listing is repaired no read of theirs is answered (`#afterRepair`): they're told once it completes.
-    if (this.#reading?.repairing) {
-      for (const id of ids) this.#unrepaired.add(id)
-      return
-    }
-    for (const id of this.#unrepaired) ids.add(id)
-    this.#unrepaired.clear()
     const summaries: LiveSummary[] = []
+    const ids = new Set(this.#reading?.interrupted(device))
+    if (!device && !this.#reading?.repairing) {
+      for (const id of this.#unrepaired) ids.add(id)
+      this.#unrepaired.clear()
+    }
     for (const id of ids) {
       const entry = this.#entries.get(id)
       if (entry?.summary && !entry.readerClosed) summaries.push(this.#overview(entry.summary))
@@ -1963,8 +1961,13 @@ export class CloudConversations {
     if (this.#listing) {
       const generation = this.#ownerCheck.generation()
       // Once for the reads that wait on a pass, however many (a transcript's every picture); `#passEnded` says how many.
-      if (![...this.#passWaiters].some(waiter => waiter.generation === generation)) hostLog("cloud-conversations", "reads wait for the account's Threads to be read again", { stage: "repair", outcome: "waiting" })
-      await new Promise<void>(ended => this.#passWaiters.add({ generation, ended }))
+      let waiting = this.#passWaiters.get(generation)
+      if (!waiting) {
+        hostLog("cloud-conversations", "reads wait for the account's Threads to be read again", { stage: "repair", outcome: "waiting" })
+        this.#passWaiters.set(generation, waiting = [])
+      }
+      const wait = waiting
+      await new Promise<void>(ended => wait.push(ended))
     }
     if (!held) return
     if (reading.repairing) {
@@ -4086,7 +4089,6 @@ export class CloudConversations {
         this.#suspendProjects()
         this.#waitingChanges.clear()
         this.#reading?.account(current?.account, current?.device)
-        this.#unrepaired.clear()
         this.#askedNames.clear()
         this.#deviceNames.clear()
         this.#deviceKinds.clear()
@@ -4194,7 +4196,6 @@ export class CloudConversations {
           if (!account?.sessionListings || !accountId) {
             this.#suspendProjects()
             if (account && !accountId) this.#reading?.account(undefined)
-            this.#unrepaired.clear()
             return this.#ownerCheck.none()
           }
           account.checkAccountWaiting?.()
@@ -4206,6 +4207,8 @@ export class CloudConversations {
             if (this.#closed) return
             if (this.#device !== deviceId || this.#accountId !== accountId) {
               this.#resetDeferred()
+              // What another account or device was refused is never named: the first pass for this one forgets it, a
+              // sign-out leaving it unnamed until then (`#accountId` goes with the account).
               this.#unrepaired.clear()
             }
             // A stale full snapshot cannot account for missing per-key events. Keep the affected
@@ -4276,11 +4279,11 @@ export class CloudConversations {
   /** A pass of `#readList` begun at `generation` ended, however: the reads that waited for it are judged now. */
   #passEnded(generation: number): void {
     let reads = 0
-    for (const waiter of this.#passWaiters) {
-      if (waiter.generation > generation) continue
-      this.#passWaiters.delete(waiter)
-      waiter.ended()
-      reads++
+    for (const [waited, ended] of this.#passWaiters) {
+      if (waited > generation) continue
+      this.#passWaiters.delete(waited)
+      for (const end of ended) end()
+      reads += ended.length
     }
     if (reads) hostLog("cloud-conversations", "reads waited for the account's Threads to be read again", {
       stage: "repair", outcome: this.#reading?.repairing ? "unrepaired" : "repaired", reads })
