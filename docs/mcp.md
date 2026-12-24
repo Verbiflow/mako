@@ -396,12 +396,13 @@ The tools a Thread sees depend on its role, access and setup. The full
 | All `agents_*` and `simulator_*` tools | One JSON object |
 | `thread_move`, `thread`, `settings`, `appearance_set`, `harness`, `machine`, `automation`, `automation_run`, `wait`, `apex`, `memory_save`, `memory_recall`, `skill`, `hook`, `mcp` | One JSON object |
 | `worktree_status`, `worktree_bring`, `worktree_update`, `app_status`, `pull_request_status` | YAML reports or a short message |
-| Other `worktree_*`, `app_*` and `pull_request_*` tools, `recipe_*`, `port_holder`, `diff_comments`, `issue_link`, `thread_history`, `show`, `environment_variables` | Text for the reader, including logs, recipes or requested history |
+| Other `worktree_*`, `app_*` and `pull_request_*` tools, `recipe_*`, `port_holder`, `diff_comments`, `issue_link`, `thread_search`, `thread_read`, `show`, `environment_variables` | Text for the reader, including logs, recipes or requested history |
 | `more_tools` and `call_tool` when other servers exceed the listing budget | Tool descriptions and schemas, or the other server's own content |
 
 ### Merged tools
 
-A tool that was only a mode of another is that tool's mode, so a listing pays for one tool, not two
+A tool that was only a mode of another is that tool's mode, so a listing pays for one tool, not two, and
+`thread_history`, whose seven actions shared one schema, is two tools with a small schema each
 (`contracts/merged-tools.ts`, 2026-12-23):
 
 | Old tool | Now |
@@ -411,6 +412,7 @@ A tool that was only a mode of another is that tool's mode, so a listing pays fo
 | `app_probe` | `app_status` with `probe: true` |
 | `appearance_get` | `appearance_set` naming nothing to change |
 | `recipe_guide` | `recipe_save` with `guide` (`index`, a section or `all`) |
+| `thread_history` | `thread_search` for `action: "search"`; `thread_read` for the rest, picked by what the call names: nothing or `index: true` for `turns`, `turns` for `read`, `ref` for `payload`, `export: true`, `thread: "project"` for `list`, `sessions` for `batch`; `read` without `turns`, the newest turn, is that turn's number from the index |
 
 No listing names the old tools (`hideMergedTools`), and each still answers a call as it did: a harness session
 listed before an update, or a model that read an old name in its transcript, may call one. They go once the link
