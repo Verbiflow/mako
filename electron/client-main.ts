@@ -154,6 +154,8 @@ let checkoutBuilder: CheckoutBuilder | undefined
 let shutdownAction: "quit" | "install" | "restart" | null = null
 const draftShutdown = new WindowShutdown()
 let closingLocally = false
+/** Closing locally's ask, said again to a page booting meanwhile: it was loading. */
+let asked: HostEvent | undefined
 
 /**
  * Notifications and the badge belong to this client, not the shared host: the
@@ -348,7 +350,8 @@ function editCommand(way: "undo" | "redo"): void {
 function closeClient(how: "exit" | "menu-bar" | "relaunch" = "exit", beforeRelaunch?: () => Promise<void>): Promise<void> {
   closingLocally = true
   return draftShutdown.request([...clients.keys()].filter((id) => !agentViews.has(id)).map(String), (requestId) => {
-    for (const window of personWindows()) sendEvent(window.webContents, { type: "app-shutdown", requestId, action: "quit" })
+    asked = { type: "app-shutdown", requestId, action: "quit" }
+    for (const window of personWindows()) sendEvent(window.webContents, asked)
   }).then(async () => {
     if (how === "menu-bar" && menuBar) {
       await toMenuBar()
@@ -1109,6 +1112,7 @@ async function serveWindows() {
         if (pendingProject) { sendEvent(event.sender, { type: "app-open-project", path: pendingProject }); pendingProject = null }
         if (pendingSubject) { sendEvent(event.sender, { type: "notification-activated", id: randomUUID(), subject: pendingSubject }); pendingSubject = null }
         if (pendingConversation) { sendEvent(event.sender, { type: "app-open-conversation", id: pendingConversation }); pendingConversation = null }
+        if (closingLocally && asked && !agentViews.has(event.sender.id)) sendEvent(event.sender, asked)
         // This app answers the folder chooser with its own dialog, whatever the host's machine offers: said beside the
         // host's answer, which crosses unread, and read with it by the window (`bootMachine`).
         return withDesktopBoot(encoded, { chooseFolder: true, sourceRoot: isDev ? app.getAppPath() : undefined })
