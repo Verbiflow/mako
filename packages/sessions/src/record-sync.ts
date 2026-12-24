@@ -182,6 +182,9 @@ const REFUSED_SPLIT = 16
  */
 const HEADS_KEPT = 256
 
+/** A part as it goes (`RecordSync.#lean`): the bundle sent, its session's key, and the digest of its head. */
+type LeanPart = { bundle: RecordBundle; session: string; head: string }
+
 /**
  * What a store's pushes to one remote know of its answers, shared by each sync that pushes there (a device's urgent,
  * paced and whole-history lanes take turns with one Session), so a Session going from one lane to another keeps it.
@@ -393,7 +396,7 @@ export class RecordSync {
    * they are: the same layout, and no mark it lacks (`headDigest`). Whole where the head changed, where this process hasn't pushed the session, and where a
    * unit begins: a remote that lost the session takes a part of new units without a gap, and would keep its head.
    */
-  #lean(part: RecordBundle): { bundle: RecordBundle; session: string; head: string } {
+  #lean(part: RecordBundle): LeanPart {
     const session = `${part.harness}\n${part.nativeId}`
     const head = headDigest(part)
     const whole = this.#memory.headsTaken.get(session) !== head || part.units.some((unit) => unit.versions[0]?.seq === 0)
@@ -401,7 +404,7 @@ export class RecordSync {
   }
 
   /** The remote took a part: its session's head is held there as the part said it. */
-  #tookHead({ session, head }: { session: string; head: string }): void {
+  #tookHead({ session, head }: LeanPart): void {
     this.#memory.headsTaken.delete(session)
     this.#memory.headsTaken.set(session, head)
     if (this.#memory.headsTaken.size > HEADS_KEPT) for (const oldest of this.#memory.headsTaken.keys()) {
