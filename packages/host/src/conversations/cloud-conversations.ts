@@ -55,7 +55,7 @@ import { OperationLog, gatewayHostCalls, type GatewayHostCallsOptions } from "..
 import { safeCorrelation, sampledTrace } from "../contracts/correlation.js"
 import { hostOperationName, hostOperations } from "../contracts/host-operations.js"
 import { sendWithRepeats } from "../contracts/gateway-host-calls.js"
-import type { CloudAccount, CloudThreadMaking } from "../usage/index.js"
+import { cloudFailure, type CloudAccount, type CloudFailure, type CloudThreadMaking } from "../usage/index.js"
 import { carryError, ownerFileRead, type ElsewhereFolder, type FileOwner } from "../workspaces/index.js"
 import { CloudControlPreviews } from "./cloud-control-previews.js"
 import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
@@ -642,10 +642,11 @@ export class CloudConversations {
   readonly #askedNames = new Set<string>()
   #unlisten: (() => void) | undefined
   #listing: Promise<void> | undefined
-  /** The last read of the list failed: it's read again when the cloud next answers the account's link (`#readList`). */
-  #listOwed = false
-  /** What the last failed read of the list said, logged once until a read succeeds. */
-  #listFailure: string | undefined
+  /**
+   * The list's reads have failed since it was last read whole: how (`CloudFailure`), since when, how many reads, and
+   * whether a pong of the account's link has already been given its one read (`#readList`).
+   */
+  #listFailure: { kind: CloudFailure; since: number; reads: number; pongTried: boolean } | undefined
   #unanswered: (() => void) | undefined
   #repairThrough = 0
   #completeListing = false
@@ -4075,14 +4076,17 @@ export class CloudConversations {
         }
         if (heard.event.type === "device-quiet" && heard.event.deviceId === this.#device) this.#ownerCheck.quiet(this.#heldQuiet())
       }
-      // A list read once stays in step from the stream. One whose read failed is read on the link's next heartbeat.
-      else if (!this.#list.known && !this.#listOwed) void this.#readList()
+      // A list read once stays in step from the stream. One whose read failed waits for what can cure it (`#readList`).
+      else if (!this.#list.known && !this.#listFailure) void this.#readList()
     })
     // A read that failed after a gap or a new link left what it was for undone (the gap repaired, the owner check
-    // answered), and the stream may say nothing more for hours. The cloud answering the link's heartbeat says it's
-    // there again, so the list is read then: at most once a heartbeat, however often the read fails.
+    // answered), and the stream may say nothing more for hours. A read that heard no answer is read again when the cloud
+    // answers the link's heartbeat, once: if that read fails too, the link answering isn't what it lacked.
     this.#unanswered = account.onAccountAnswered?.(() => {
-      if (this.#listOwed) void this.#readList()
+      const failed = this.#listFailure
+      if (failed?.kind !== "unreachable" || failed.pongTried) return
+      failed.pongTried = true
+      void this.#readList()
     })
     void this.#readList()
   }
@@ -4131,9 +4135,9 @@ export class CloudConversations {
         try {
           const deviceId = await account.deviceId()
           const [listings, devices, blocked] = await Promise.all([account.sessionListings(), account.devices?.().catch(() => undefined), account.cloudBlocked?.()])
-          this.#listOwed = false
-          if (this.#listFailure) hostLog("cloud-conversations", "the account's Threads were listed again", { stage: "listing", outcome: "ok" })
+          const failed = this.#listFailure
           this.#listFailure = undefined
+          this.#options.readings?.listRead(failed ? { ok: true, failedReads: failed.reads, failingMs: Date.now() - failed.since } : { ok: true })
           // A sign-in can change while the old account's response is in flight. Never restore its routes.
           if (this.#ownerCheck.behind(generation)) continue
           if (this.#closed) return
@@ -4188,12 +4192,14 @@ export class CloudConversations {
             if (peer.off && !peer.direct) void this.#checkOwner(runtime, peer)
           }
         } catch (error) {
-          // Its reads already went again where a kept connection closed under them: this is a cloud that didn't answer,
-          // or an answer this build can't take. Read again on the link's next heartbeat, or when it or the network changes.
-          this.#listOwed = true
-          const said = errorMessage({ error })
-          if (said !== this.#listFailure) hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the cloud next answers", { stage: "listing", outcome: "failed", error: said })
-          this.#listFailure = said
+          // Its reads already went again where a kept connection closed under them. What can cure it decides when it's
+          // read again: one that heard no answer, the link's next pong; a refusal, a server's failure or an answer this
+          // build can't read, only a change: a new link, a wake, a gap, another account, or a relist.
+          // Never on a timer. The sync area says it's failing meanwhile, a line each time how it fails changes.
+          const last = this.#listFailure
+          const failed = { kind: cloudFailure({ error }), since: last?.since ?? Date.now(), reads: (last?.reads ?? 0) + 1, pongTried: last?.pongTried ?? false }
+          this.#listFailure = failed
+          this.#options.readings?.listRead({ failed: failed.kind, error: errorMessage({ error }), reads: failed.reads, failingMs: Date.now() - failed.since })
         }
         // A newer link or wake joined this read. Its own request is still due even when the old link failed.
         if (!this.#ownerCheck.behind(generation)) return
