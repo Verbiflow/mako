@@ -2,6 +2,7 @@ import { useCopy } from "@/components/ui/use-copy"
 import type { ToolIdentity } from "@mako/sessions/tool-identity"
 import { memo, useContext, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react"
 import { readPersonTokenProblem } from "@mako/host/contracts/github-person"
+import { unrepairedRead } from "@mako/host/contracts/host-connection"
 import { useToolView, type ToolCall } from "@/extend/slots"
 import {
   failedExitCode,
@@ -42,6 +43,7 @@ import { TranscriptAttachment } from "./attachment"
 import { viewer } from "@/state/viewer"
 import { loadThreadEntry } from "@/state/thread-viewing"
 import { loadLiveHistoryDetail } from "@/state/live-history"
+import { readAgainCount, whenReadAgain } from "@/state/transcript-owner"
 import {
   ChevronRightIcon,
   CheckIcon,
@@ -95,14 +97,23 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
   useEffect(() => {
     if (!rest) return
     let active = true
+    let unwatch = () => {}
+    const askedAt = readAgainCount(liveId)
     const read = "live" in rest && liveId
       ? loadLiveHistoryDetail(liveId, rest.live.token, rest.live.at)
       : "entry" in rest && threadPath ? loadThreadEntry(threadPath, rest.entry)
       : Promise.reject(new Error("The source of this output is unavailable."))
     void read.then(() => { if (active) setReadError(null) }, error => {
-      if (active) setReadError(error instanceof Error ? error.message : String(error))
+      if (!active) return
+      const message = error instanceof Error ? error.message : String(error)
+      setReadError(message)
+      // Refused while the host couldn't confirm the conversation: read again once it says it can (`readAgain`).
+      if (unrepairedRead(message)) unwatch = whenReadAgain(liveId, askedAt, () => setReadAttempt(value => value + 1))
     })
-    return () => { active = false }
+    return () => {
+      active = false
+      unwatch()
+    }
   }, [rest, threadPath, liveId, readAttempt])
 
   // A row opens only onto what its line can't say (`toolOpens`), or onto a body a view gives it.
