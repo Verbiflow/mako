@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url"
 import { toast } from "sonner"
 import { z } from "zod"
 import type { LiveAction, LiveActionInput, LiveSnapshot, PromptAttachment } from "@/lib/types"
+import type { HeldWrite } from "@mako/host/contracts/held-writes"
 import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
@@ -496,8 +497,8 @@ if (!reloaded) {
         await until(() => pending().some((prompt) => prompt.id === id && prompt.checking))
         return { kind: "message" as const, conversationId: conversation, requestId: id }
       }
-      const cancels: unknown[] = []
-      const heldWrites = mock.method(bridge, "heldWrites", async (cancel?: unknown) => {
+      const cancels: HeldWrite[] = []
+      const heldWrites = mock.method(bridge, "heldWrites", async (cancel?: HeldWrite) => {
         if (cancel) cancels.push(cancel)
         return []
       })

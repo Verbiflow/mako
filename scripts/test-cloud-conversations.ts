@@ -3112,6 +3112,8 @@ for (const via of ["gateway", "direct"]) {
 
 /** A message's conversation, request id and words, as a fake owner reads them. */
 const PromptHeadSchema = z.tuple([z.string(), z.string(), z.string()]).rest(z.unknown())
+/** A steer's own id, as a fake owner reads it. */
+const SteerIdSchema = z.looseObject({ id: z.string() })
 
 /**
  * The real route picker over an in-memory socket. The gateway can lose the owner while its direct ping is in flight.
@@ -3173,7 +3175,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
       }
       if (channel === "mako:live-action") {
         // `LiveActions.submit`: a steer is taken once by its id, and a repeat answers as the first did.
-        const { id } = z.object({ id: z.string() }).parse(args[1])
+        const { id } = SteerIdSchema.parse(args[1])
         if (!receipts.has(id)) {
           receipts.add(id)
           prompts.push(id)
