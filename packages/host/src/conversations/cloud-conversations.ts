@@ -642,6 +642,8 @@ export class CloudConversations {
   readonly #askedNames = new Set<string>()
   #unlisten: (() => void) | undefined
   #listing: Promise<void> | undefined
+  /** The last read of the list failed: it's read again on the account's next word (`#readList`). */
+  #listOwed = false
   #repairThrough = 0
   #completeListing = false
   #recent?: RecentProjects
@@ -4068,7 +4070,11 @@ export class CloudConversations {
           this.#takeWaiting(returning)
         }
         if (heard.event.type === "device-quiet" && heard.event.deviceId === this.#device) this.#ownerCheck.quiet(this.#heldQuiet())
-      } else if (!this.#list.known) void this.#readList()
+      }
+      // Unread, or its last read failed: the account's word now is what a read would say, so it's read again. A list
+      // read once stays in step from the stream, but a read that failed after a gap or a new link left what it was for
+      // undone (the gap repaired, the owner check answered).
+      if (!this.#list.known || this.#listOwed) void this.#readList()
     })
     void this.#readList()
   }
@@ -4117,6 +4123,7 @@ export class CloudConversations {
         try {
           const deviceId = await account.deviceId()
           const [listings, devices, blocked] = await Promise.all([account.sessionListings(), account.devices?.().catch(() => undefined), account.cloudBlocked?.()])
+          this.#listOwed = false
           // A sign-in can change while the old account's response is in flight. Never restore its routes.
           if (this.#ownerCheck.behind(generation)) continue
           if (this.#closed) return
@@ -4171,7 +4178,10 @@ export class CloudConversations {
             if (peer.off && !peer.direct) void this.#checkOwner(runtime, peer)
           }
         } catch {
-          hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the account or the network changes", { stage: "listing", outcome: "failed" })
+          // Its calls already went again where a kept connection closed under them: this is a cloud that didn't answer.
+          // Read again on the account's next word, or when its link or the network changes; never on a timer.
+          this.#listOwed = true
+          hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again on the account's next word, or when its link or the network changes", { stage: "listing", outcome: "failed" })
         }
         // A newer link or wake joined this read. Its own request is still due even when the old link failed.
         if (!this.#ownerCheck.behind(generation)) return

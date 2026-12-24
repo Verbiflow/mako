@@ -67,7 +67,7 @@ import { unwatchedWork } from "@mako/host/base/event-loop"
 import { HostMethods } from "@mako/host/transport/methods"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostOperationHandler, serveHostThroughGateway } from "@mako/host/transport/gateway"
-import type { CloudAccount } from "@mako/host/usage/cloud-account-methods"
+import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
 import type { WaitingClaim } from "@mako/host/usage/cloud-account"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
 import type { ListedSession, ListedState, SessionListings } from "@mako/protocol/thread-listing"
@@ -4781,4 +4781,38 @@ test("viewing a cloud Thread whose machine can't start queues nothing at the gat
   assert.deepEqual(asked.filter((each) => each.how === "queued"), [], "nothing a window asks by itself waits in the Thread's queue")
   assert.deepEqual([...new Set(asked.filter((each) => each.how === "refused if unstarted").map((each) => each.op))].sort(), ["host.git-status", "host.live-read"],
     "the transcript and changes still wake the machine, but give up when its wake fails")
+})
+
+test("a list read that failed is read again on the account's next word, not only once its link or the network changes", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  const studio = "3b7d9f1a-2c4e-4a6b-8d0f-1e3a5c7e9b2d"
+  const row = (conversation: string, title: string): ListedSession => ({ session: randomUUIDFor(conversation), thread: randomUUID(), conversation, harness: "codex", title, state: "working",
+    folder: CLONE, createdAt: "2026-12-24T09:00:00.000Z", activityAt: "2026-12-24T09:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-12-24T09:00:01.000Z" })
+  const missed = row(randomUUID(), "Listed while the link was down")
+  const later = row(randomUUID(), "Listed after")
+  const answers: Array<SessionListings | Error> = [{ sessions: [], seq: 1 }, new Error("fetch failed"), { sessions: [missed, later], seq: 3 }]
+  let reads = 0
+  machine.account.sessionListings = async () => {
+    const answer = answers[Math.min(reads++, answers.length - 1)]
+    if (answer instanceof Error) throw answer
+    return answer
+  }
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: myDevice! })
+  let tell: ((heard: AccountListNotice) => void) | undefined
+  machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
+  const { router } = conversations(machine.account, join(testScratch("mako-list-owed-"), "conversations.json"))
+  const shown = (id: string) => router.summaries().some((summary) => summary.session.id === id)
+  await router.start()
+  await until("the first list read", () => reads === 1)
+  // The account's link opens again: the list is read again, and that read fails.
+  tell?.("linked")
+  await until("the read on the new link", () => reads === 2)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(shown(missed.conversation), false)
+  // The account's next word is read with the list it changes: what the failed read would have said is said now.
+  tell?.({ seq: 3, event: { type: "sessions-listed", sessions: [later] } })
+  await until("the list read again on the account's next word", () => shown(missed.conversation), 1_000)
+  assert.equal(reads, 3, "read once more, on that word alone")
+  assert.ok(shown(later.conversation))
 })
