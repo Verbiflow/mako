@@ -58,7 +58,7 @@ type Held<T> = {
   listed: boolean
   /** Its wait for its owner's next sign of being back, armed before each try: true then, false to stop. */
   wake?: (back: boolean) => void
-  /** Woken in its conversation's turn (`#wakeInOrder`): called as the try that woke it ends, or as it ends untried. */
+  /** Its conversation's turn waits on it (`#wakeInOrder`): called once it's held again or ended, not on every try. */
   tried?: () => void
   /** Waiting for its owner, no try on its way: what the person can take back. */
   waiting?: true
@@ -129,8 +129,9 @@ export class HeldWrites<T> {
     const joined = this.#held.get(key)
     // Taken back while a try was on its way, and made again: it goes once that try ends, as its answer if it landed.
     if (joined?.held.stopped) {
-      const kept = joined.held.lost ?? lost
-      return joined.delivered.catch(() => this.#join(key, of, send, how, kept))
+      const stopped = joined.held
+      // Its loss as it ended: a try still out as this joins may yet have reached the owner.
+      return joined.delivered.catch(() => this.#join(key, of, send, how, stopped.lost ?? lost))
     }
     if (joined) return joined.delivered
     const { again, waitWhileOff } = how
@@ -147,6 +148,7 @@ export class HeldWrites<T> {
     try {
       const value = await this.#deliver(held, send)
       this.#end(key, held, { outcome: "taken" })
+      this.#answered(held)
       return value
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
@@ -178,11 +180,13 @@ export class HeldWrites<T> {
         // only once that owner is back (or past its quiet moment); nothing else may follow, as its agent may have nothing
         // to say. So a message's first such loss goes again once at once, through its owner's check: an owner still
         // away refuses it unapplied, and then only the owner's own signals send it. An answer's tries repeat it already.
-        if (first && held.again) continue
+        // One made after a write of its conversation still held waits for it instead, in order.
+        if (first && held.again && !this.#older(held)) continue
         this.#log(off ? "a write waits for its owner to wake" : "a write waits for the link to its owner", { stage: "send", outcome: "held", kind: held.of.kind, held: tries, delivery: held.lost ? "unconfirmed" : "not-applied" })
         held.listed = true
         held.waiting = true
         this.#changed(this.held())
+        this.#tried(held)
         if (!(await back)) throw held.stopped ? this.#stopped(held, held.stopped) : held.lost ?? error
         delete held.waiting
         this.#changed(this.held())
@@ -192,13 +196,28 @@ export class HeldWrites<T> {
     }
   }
 
-  /** One try: the write itself, or a lost message through its owner's check. The next of its conversation waits for it. */
-  async #try(held: Held<T>, send: () => Promise<T>, tries: number): Promise<T> {
-    try {
-      return held.lost && held.again ? await this.#again(held.again, held.lost, tries) : await send()
-    } finally {
-      this.#tried(held)
+  /** One try: the write itself, or a lost message through its owner's check. */
+  #try(held: Held<T>, send: () => Promise<T>, tries: number): Promise<T> {
+    return held.lost && held.again ? this.#again(held.again, held.lost, tries) : send()
+  }
+
+  /** Whether a write of `held`'s conversation made before it is still on its way or held. */
+  #older(held: Held<T>): boolean {
+    for (const { held: other } of this.#held.values()) {
+      if (other === held) return false
+      if (other.of.conversationId === held.of.conversationId) return true
     }
+    return false
+  }
+
+  /** Its owner answered, so it's reachable: what's held for it goes now, in order. */
+  #answered(held: Held<T>): void {
+    for (const { held: other } of this.#held.values()) if (other.wake && other.of.owner === held.of.owner) return this.back(held.of.owner)
+  }
+
+  /** Settles once `held` is held again or ended. */
+  #turn(held: Held<T>): Promise<void> {
+    return new Promise<void>((resolve) => (held.tried = resolve))
   }
 
   #tried(held: Held<T>): void {
@@ -269,9 +288,10 @@ export class HeldWrites<T> {
   }
 
   /**
-   * Wakes one conversation's held writes in the order they were made, each once the try before it ended, so two
-   * messages, or a message and an answer, reach their owner in the order the person made them. A sign that comes
-   * while they're being woken wakes them once more after.
+   * Wakes one conversation's held writes in the order they were made, each once the one before it was taken, refused or
+   * held again, so two messages, or a message and an answer, reach their owner in the order the person made them. One
+   * whose try is out isn't woken: the ones after it wait for that try's end, and it's woken in turn if it's held again.
+   * One made while they're being woken is woken in its turn too. A sign that comes meanwhile wakes them once more after.
    */
   #wakeInOrder(conversation: string): void {
     const waking = this.#waking.get(conversation)
@@ -285,9 +305,11 @@ export class HeldWrites<T> {
       do {
         round.again = false
         for (const { held } of this.#held.values()) {
+          if (held.of.conversationId !== conversation) continue
+          if (!held.waiting) await this.#turn(held)
           const wake = held.wake
-          if (held.of.conversationId !== conversation || !wake) continue
-          const tried = new Promise<void>((resolve) => (held.tried = resolve))
+          if (!held.waiting || !wake) continue
+          const tried = this.#turn(held)
           wake(true)
           await tried
         }

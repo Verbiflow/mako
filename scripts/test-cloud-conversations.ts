@@ -52,6 +52,7 @@ import type { CloudPrepareLaunch, CloudRepository } from "@mako/host/contracts/c
 import { folderUnmade, githubRepositoryUrl, startFailure } from "@mako/host/contracts/cloud-threads"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type EncodedValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { takeResent, type ResentArgument } from "@mako/host/contracts/live-resend"
+import { HeldWrites } from "@mako/host/conversations/held-writes"
 import type { JsonValue } from "@mako/host/contracts/json"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
@@ -3153,7 +3154,9 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
      * The owner takes the next call, and the gateway answers it unknown with the owner already back: as the hosted one
      * does a call it couldn't keep across the owner's relink (past what it keeps, or one a repeat could do twice).
      */
-    unknownAtRelink: false }
+    unknownAtRelink: false,
+    /** The gateway answers the next call unknown without the owner taking it: one it couldn't keep, never delivered. */
+    unknownUntaken: false }
   const slow: SlowResend = {}
   /** The message ids resends asked the owner about, in the order they reached it. */
   const resent: string[] = []
@@ -3250,6 +3253,10 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
           const resend = slow.resend
           slow.resend = undefined
           await resend
+        }
+        if (control.online && control.unknownUntaken) {
+          control.unknownUntaken = false
+          return { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: problem("owner-unavailable", "Unavailable", operation.correlationId, "unknown", { status: 503 }) }
         }
         if (control.online && control.unknownAtRelink) {
           await client.call(operation)
@@ -3875,6 +3882,61 @@ test("a message the gateway answers unknown as its owner relinks goes again at o
   assert.deepEqual(decodeRuntimeValue(answer.value), { id: "request", text: "hello", status: "queued" }, "the owner's receipt")
   assert.deepEqual(peer.prompts, ["request"], "the harness gets it once")
   assert.deepEqual(peer.gatewayCalls, ["host.live-prompt", "host.live-resend"], "once more, checked by its owner, and nothing else")
+})
+
+test("a message the gateway answers unknown waits behind an older one of its conversation still held, and goes after it", async (t) => {
+  const peer = await heardPeer(t)
+  // The first is answered unknown with its owner away: held, perhaps taken.
+  peer.control.online = false
+  peer.control.unknown = true
+  const first = peer.router.route("mako:live-prompt", [peer.first.conversation, "first", "first", []])
+  first.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  await outlastRepeats(t)
+  await soon("the first held", () => peer.router.heldWrites().some((held) => held.requestId === "first" && held.waiting))
+  // Its owner is back, and the gateway answers the second unknown too, never having delivered it.
+  peer.control.unknown = false
+  peer.control.online = peer.control.unknownUntaken = true
+  const second = peer.router.route("mako:live-prompt", [peer.first.conversation, "second", "second", []])
+  second.catch(() => undefined)
+  await outlastRepeats(t)
+  await soon("the second held", () => peer.router.heldWrites().some((held) => held.requestId === "second" && held.waiting))
+  assert.deepEqual(peer.prompts, [], "not sent again at once past the first")
+  peer.link()
+  assert.ok((await first).handled)
+  assert.ok((await second).handled)
+  assert.deepEqual(peer.prompts, ["first", "second"], "in the order they were made")
+})
+
+test("a write whose try is out as its owner is back goes on first; the ones made after it wait for its answer", async () => {
+  const writes = new HeldWrites<string>(() => {}, () => {})
+  const order: string[] = []
+  // An answer, its first try out and slow, and its next slow too.
+  const answerTry = Promise.withResolvers<string>()
+  const answerAgain = Promise.withResolvers<string>()
+  let answerTries = 0
+  const answer = writes.deliver("answer", { kind: "answer", conversationId: "c", requestId: "answer", owner: "o" }, () => {
+    if (answerTries++ === 0) return answerTry.promise
+    return answerAgain.promise.then((value) => (order.push(value), value))
+  })
+  // A message made after it, lost after it may have reached its owner: held.
+  const message = writes.deliver("message", { kind: "message", conversationId: "c", requestId: "message", owner: "o" },
+    () => Promise.reject(new RuntimeDisconnectedError(true)), { again: async () => { order.push("message"); return { value: "message" } } })
+  await until("the message held", () => writes.held().some((held) => held.requestId === "message" && held.waiting))
+  // The owner is back as the answer's try is still out.
+  writes.back("o")
+  for (let turn = 0; turn < 20; turn++) await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.deepEqual(order, [], "the message waits for the answer's try")
+  // That try fails before reaching the owner: the answer is held, and goes again before the message.
+  answerTry.reject(new RuntimeDisconnectedError(false))
+  await until("the answer tried again", () => answerTries === 2)
+  for (let turn = 0; turn < 20; turn++) await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.deepEqual(order, [], "the message waits for the answer's next try too")
+  answerAgain.resolve("answer")
+  assert.equal(await answer, "answer")
+  assert.equal(await message, "message")
+  assert.deepEqual(order, ["answer", "message"])
 })
 
 test("a message whose resend its owner refuses after taking the first ends as a lost reply, never as refused", async (t) => {
