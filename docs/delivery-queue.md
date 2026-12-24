@@ -258,8 +258,11 @@ back, which the gateway and the owner answer as they answered the first (`Carrie
 answers as unknown while its owner may already be back (a call it couldn't keep across the owner's relink) goes again
 once at once, since no later sign may come; still away, its owner refuses it unapplied, and it waits.
 
-A Thread's held writes go again in the order they were made: each waits for the try before it to end, so two messages
-from two windows, or an answer and a message, reach the owner as they were sent. A message made again while one with
+Held writes for one conversation go again in the order they were made: each waits until the one before it was taken,
+refused or held again, so two messages from two windows, or an answer and a message, reach the owner as they were
+sent. One whose try is out as its owner comes back isn't sent again alongside: the ones after it wait for that try's
+end. A message the gateway answers unknown goes again at once only when nothing older of its conversation is held;
+otherwise it waits its turn. An owner that takes a write is back, so what's held for it goes then too. A message made again while one with
 its id was dismissed but its resend still out goes after that resend, and through its owner's check by that id when
 the resend may have landed, so it's never taken twice.
 
