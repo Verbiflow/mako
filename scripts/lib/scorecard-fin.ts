@@ -86,9 +86,11 @@ const View = z.object({
 }).loose()
 
 /**
- * The two devices made each other's trusted devices, as the person does in Settings › Devices: the owner starts the
- * account's key list, the watcher asks to join, the owner answers and types the code the watcher shows. A call one
- * desktop makes on another is refused without this (`caller-key-unknown`), so a placed Fin starts only after it.
+ * The two devices made each other's trusted devices, as the person does in Settings › Devices: whichever started the
+ * account's key list answers, the other asks to join and shows the code the first types. Both signed in at once with
+ * an empty list, and each one's first reading tries to start it (`DeviceTrust`'s genesis): the account takes the first
+ * and refuses the other as out of order, so either may be the one on the list. A call one desktop makes on another is
+ * refused without this (`caller-key-unknown`), so a placed Fin starts only after it.
  */
 async function pair(owner: FinPeer, watcher: FinPeer): Promise<void> {
   const act = async (it: FinPeer, change: JsonObject) => {
@@ -97,35 +99,39 @@ async function pair(owner: FinPeer, watcher: FinPeer): Promise<void> {
   }
   const view = async (it: FinPeer) => View.parse(await it.ask("call", { channel: "mako:device-trust", args: [] }))
   const until = async <T>(what: string, found: () => Promise<T | undefined>): Promise<T> => {
-    for (const deadline = Date.now() + 60_000; Date.now() < deadline; await sleep(250)) {
+    for (const deadline = Date.now() + 30_000; Date.now() < deadline; await sleep(250)) {
       const value = await found()
       if (value !== undefined) return value
     }
-    throw new Error(`pairing: ${what} never came; the owner's trust: ${JSON.stringify(await owner.ask("call", { channel: "mako:device-trust", args: [] }))}`)
+    throw new Error(`pairing: ${what} never came`)
   }
-  await act(owner, { kind: "refresh" })
-  await until("the owner's key on the list", async () => (await view(owner)).key?.listed || undefined)
-  await act(watcher, { kind: "pair-start" })
-  const asking = await until("the watcher's ask on the owner", async () => {
-    await act(owner, { kind: "refresh" })
-    return (await view(owner)).pairings.find((each) => each.role === "trusted")
+  const [trusted, joining] = await until("a key on the account's list", async () => {
+    await Promise.all([act(owner, { kind: "refresh" }), act(watcher, { kind: "refresh" })])
+    if ((await view(owner)).key?.listed) return [owner, watcher] as const
+    if ((await view(watcher)).key?.listed) return [watcher, owner] as const
+    return undefined
   })
-  await act(owner, { kind: "pair-answer", pairing: asking.id })
-  const code = await until("the watcher's code", async () => {
-    await act(watcher, { kind: "refresh" })
-    return (await view(watcher)).pairings.find((each) => each.role === "joining")?.code
+  await act(joining, { kind: "pair-start" })
+  const asking = await until(`${joining.name}'s ask on ${trusted.name}`, async () => {
+    await act(trusted, { kind: "refresh" })
+    return (await view(trusted)).pairings.find((each) => each.role === "trusted")
   })
-  // The watcher's reveal is the account's to carry: the owner reads it before it takes the code.
-  await until("the watcher's reveal on the owner", async () => {
-    await act(owner, { kind: "refresh" })
-    return ReadySchema.parse(await owner.ask("call", { channel: "mako:device-trust", args: [] })).pairings.find((each) => each.id === asking.id && each.ready)
+  await act(trusted, { kind: "pair-answer", pairing: asking.id })
+  const code = await until(`${joining.name}'s code`, async () => {
+    await act(joining, { kind: "refresh" })
+    return (await view(joining)).pairings.find((each) => each.role === "joining")?.code
   })
-  await act(owner, { kind: "pair-confirm", pairing: asking.id, code })
-  await until("the watcher's key on the list", async () => {
-    await act(watcher, { kind: "refresh" })
-    return (await view(watcher)).key?.listed || undefined
+  // The joining device's reveal is the account's to carry: the trusted one reads it before it takes the code.
+  await until(`${joining.name}'s reveal on ${trusted.name}`, async () => {
+    await act(trusted, { kind: "refresh" })
+    return ReadySchema.parse(await trusted.ask("call", { channel: "mako:device-trust", args: [] })).pairings.find((each) => each.id === asking.id && each.ready)
   })
-  await act(owner, { kind: "refresh" })
+  await act(trusted, { kind: "pair-confirm", pairing: asking.id, code })
+  await until(`${joining.name}'s key on the list`, async () => {
+    await act(joining, { kind: "refresh" })
+    return (await view(joining)).key?.listed || undefined
+  })
+  await act(trusted, { kind: "refresh" })
 }
 
 const Snapshot = z.object({ threadId: z.string().optional(), sessionId: z.string().optional() }).loose()
