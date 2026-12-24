@@ -1,0 +1,135 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { ThreadPage } from "@mako/sessions"
+import type { Entry } from "@mako/sessions/entries"
+import { HistoryVersions, historyCapture, historyPage, historyRange } from "@mako/host/contracts/history-pages"
+import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import type { LiveHistoryCursor } from "@mako/host/contracts/live-history"
+import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
+import type { ChatMessage } from "../src/lib/types.ts"
+import { prependLiveHistory } from "../src/state/live-history.ts"
+import { projectLive } from "../src/state/live-projection.ts"
+
+// A desk holds the newest page of a conversation and pages back as its reader scrolls, so two desks often begin at
+// different blocks. A reply longer than a page (a long turn's live blocks, which name no model, are one reply) is
+// named by the block that opened it, which a desk holding only its later pages doesn't have: the host says where it
+// opened (`LiveHistoryWindow.replyOpened`), and every desk names it alike (the sync scorecard's owner and watcher).
+
+const harness = "codex"
+const session = { status: "ready" as const, harness }
+const names = (messages: ChatMessage[]) => messages.map((message) => message.id)
+const requestId = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`
+
+/** A short turn, then one long reply: thinking, calls and words, none naming its model, ended by the next prompt. */
+function longTurn(steps: number): Entry[] {
+  const blocks: Entry[] = [
+    { type: "user", id: "u-0", text: "Ask 0", requestId: requestId(0) },
+    { type: "text", id: "t-0", text: "Short answer." },
+    { type: "user", id: "u-1", text: "Ask 1", requestId: requestId(1) },
+  ]
+  for (let step = 0; step < steps; step++) {
+    blocks.push({ type: "thinking", id: `th-${step}`, text: `Thinking ${step}` })
+    blocks.push({ type: "tool", id: `call-${step}`, name: "Bash", status: "completed", input: JSON.stringify({ command: `ls ${step}` }), output: "ok" })
+    // An unread record line draws nothing and leaves the reply open: a page may begin at one.
+    if (step % 37 === 5) blocks.push({ type: "unread", id: `unread-${step}`, kind: "fixture", reason: "unknown" })
+    blocks.push({ type: "text", id: `t-${step}`, text: `Step ${step} done.` })
+  }
+  return blocks
+}
+
+function snapshotOf(id: string, blocks: Entry[], base: LiveSnapshot["base"] = null, baseCoveredBlocks?: number): LiveSnapshot {
+  return {
+    session: { id, harness, nativeId: `native-${id}`, cwd: "/tmp", connection: "connected", status: "ready", modes: [], currentMode: null, configOptions: [] },
+    revision: 1, createdAt: 1, base, blocks, permissions: [], ...baseCoveredBlocks !== undefined && { baseCoveredBlocks },
+    requests: [0, 1].map((n) => ({ id: requestId(n), text: `Ask ${n}`, attachments: [], status: "completed" as const, createdAt: 1 })),
+  }
+}
+
+const blocks = longTurn(400)
+const conversation = "00000000-0000-4000-9000-0000000000a1"
+const snapshot = snapshotOf(conversation, blocks)
+const versions = new HistoryVersions()
+// The owner's desk holds all of it, read from the first page; the reply is one message, named by its first block.
+const owner = projectLive({ ...historyCapture("view", snapshot, versions, { blocks: 0, base: 0 }), session })
+const reply = owner.messages.filter((message) => message.role === "assistant").at(-1)!
+assert.equal(reply.id, "acp-assistant-3", "the long reply is named by the block that opened it")
+const ownerNames = new Set(names(owner.messages))
+
+// A watcher holds the newest page, which begins inside the reply.
+let watcher = historyCapture("view", snapshot, versions)
+assert.ok(watcher.history!.blockStart > 3, "the newest page begins inside the long reply")
+assert.equal(watcher.history!.replyOpened, 3, "the host says where that reply opened")
+assert.deepEqual(names(projectLive({ ...watcher, session }).messages), [reply.id], "the watcher names the reply as the owner does")
+
+// Paging back, the window begins on each page in turn, inside the reply or at its start: always the same name.
+let pages = 0
+while (watcher.history!.before) {
+  const page = historyPage("view", snapshot, watcher.history!.before, versions)
+  watcher = prependLiveHistory(watcher, page)
+  const drawn = names(projectLive({ ...watcher, session }).messages)
+  assert.ok(drawn.every((id) => ownerNames.has(id)), `page ${pages}: every message is named as the owner names it`)
+  assert.ok(drawn.includes(reply.id), `page ${pages}: the reply keeps its name`)
+  pages++
+}
+assert.ok(pages >= 4, "the reply spans several pages")
+assert.deepEqual(names(projectLive({ ...watcher, session }).messages), names(owner.messages), "paged back to the start, the watcher holds what the owner does")
+
+// A page that begins at a block drawing nothing, inside the reply, names the reply the same.
+const unread = blocks.findIndex((block) => block.type === "unread")
+const fromUnread = historyRange("view", snapshot, { blocks: unread, base: 0 }, { blocks: blocks.length, base: 0 }, versions)
+assert.equal(fromUnread.history.blockStart, unread)
+assert.equal(fromUnread.history.replyOpened, 3, "read from the first block that draws")
+assert.equal(projectLive({ ...snapshot, blocks: fromUnread.blocks, history: fromUnread.history, session }).messages[0]!.id, reply.id)
+
+// The same pages read cold, where the journal lies: the same reply openers, read from its rows.
+const root = mkdtempSync(join(tmpdir(), "mako-long-reply-"))
+try {
+  const journal = new LiveJournal(root, conversation)
+  journal.commit(snapshot)
+  journal.close()
+  const cold = ColdJournal.open(root, conversation)
+  assert.ok(cold, "the journal opens cold")
+  try {
+    let before: LiveHistoryCursor | null = { blocks: blocks.length, base: 0 }
+    while (before) {
+      const warm = historyPage("view", snapshot, before, versions)
+      const read = historyPage("view", { ...cold.snapshot, blocks: [] }, before, versions, cold)
+      assert.equal(read.history.replyOpened, warm.history.replyOpened, `cold page at ${before.blocks} says where its reply opened`)
+      before = read.history.before
+    }
+    // A page read again, from the rows the first read kept.
+    assert.equal(cold.replyOpened(blocks.length - 1, 0), 3)
+    assert.equal(cold.replyOpened(unread, 0), undefined, "a block drawing nothing draws in no reply")
+    assert.equal(cold.replyOpened(1, 0), 1, "a reply opened by its own block")
+  } finally {
+    cold.close()
+  }
+} finally {
+  rmSync(root, { recursive: true, force: true })
+}
+
+// A base page beginning inside a reply of the record: named by the record's entry that opened it.
+const recordEntries: Entry[] = [
+  { type: "user", id: "r-u", text: "Ask 0" },
+  { type: "thinking", id: "r-th", text: "Thinking", model: "gpt-fixture" },
+  ...Array.from({ length: 300 }, (_, n): Entry => n % 2
+    ? { type: "text", id: `r-t-${n}`, text: `Recorded step ${n}.` }
+    : { type: "tool", id: `r-call-${n}`, name: "Bash", status: "completed", input: "{}", output: "ok" }),
+]
+const page: ThreadPage = { ref: { harness, nativeId: "native-record", path: "/tmp/record.jsonl" }, entries: recordEntries, start: 0, total: recordEntries.length, hasEarlier: false }
+const recorded = snapshotOf("recorded", [], page, 0)
+const ownerBase = projectLive({ ...historyCapture("view", recorded, versions, { blocks: 0, base: 0 }), session })
+assert.equal(ownerBase.messages.at(-1)!.id, "native-assistant-r-th", "the record's reply is named by its opener's id")
+let watcherBase = historyCapture("view", recorded, versions)
+assert.ok(watcherBase.base!.start > 1, "the newest base page begins inside the reply")
+assert.deepEqual(watcherBase.history!.baseReplyOpened, { at: 1, id: "r-th" })
+assert.equal(projectLive({ ...watcherBase, session }).messages[0]!.id, "native-assistant-r-th", "the watcher names it alike")
+while (watcherBase.history!.before) {
+  watcherBase = prependLiveHistory(watcherBase, historyPage("view", recorded, watcherBase.history!.before, versions))
+  assert.ok(names(projectLive({ ...watcherBase, session }).messages).includes("native-assistant-r-th"))
+}
+assert.deepEqual(names(projectLive({ ...watcherBase, session }).messages), names(ownerBase.messages))
+
+console.log("long reply names: ok")
