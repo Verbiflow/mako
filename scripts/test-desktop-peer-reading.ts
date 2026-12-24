@@ -882,7 +882,7 @@ async function heldImage(t: TestContext) {
     release.resolve()
     return answer
   }
-  return { d, expected, read }
+  return { d, path, expected, read }
 }
 
 test("a tool image read while the owner's next batch arrives still loads", async t => {
@@ -913,6 +913,58 @@ test("a tool image read across a withdrawal is refused, even once its Session is
     d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
     d.change({ type: "sessions-listed", sessions: [d.row] })
   }))
+})
+
+/** Starts a repair of the account's listing (a skipped number) and holds its reread until `release` resolves. */
+async function repairing(d: Awaited<ReturnType<typeof heldImage>>["d"]) {
+  const reading = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.beforeList = async () => {
+    reading.resolve()
+    await release.promise
+  }
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await reading.promise
+  return release
+}
+
+test("a tool image asked for while the listing is repaired loads once the repair lists its Session", async t => {
+  const { d, path, expected } = await heldImage(t)
+  const repaired = await repairing(d)
+  const answer = d.bridge.readLiveFile(d.row.conversation, path, "preview")
+  repaired.resolve()
+  assert.equal((await answer).previewUrl, expected)
+})
+
+test("a tool image answered as the listing's repair begins loads once the repair lists its Session", async t => {
+  const lines: HostLogFields[] = []
+  t.after(followHostLog(line => {
+    if (line.fields) lines.push(line.fields)
+  }))
+  const { d, path, expected } = await heldImage(t)
+  const asked = Promise.withResolvers<void>()
+  const answered = Promise.withResolvers<void>()
+  d.state.before = async () => {
+    asked.resolve()
+    await answered.promise
+  }
+  const answer = d.bridge.readLiveFile(d.row.conversation, path, "preview")
+  await asked.promise
+  const repaired = await repairing(d)
+  answered.resolve()
+  // The owner's answer is back on this desktop while the listing is still being read again.
+  await t.waitFor(() => assert.ok(lines.some(fields => fields.op === "host.read-live-file" && fields.stage === "reply")))
+  repaired.resolve()
+  assert.equal((await answer).previewUrl, expected)
+})
+
+test("a tool image asked for while the listing is repaired is refused when the repaired listing withdrew its Session", async t => {
+  const { d, path } = await heldImage(t)
+  d.state.rows = d.state.rows.filter(row => row.session !== d.row.session)
+  const repaired = await repairing(d)
+  const answer = d.bridge.readLiveFile(d.row.conversation, path, "preview")
+  repaired.resolve()
+  await assert.rejects(answer)
 })
 
 test("a desktop sees journal images inside a refreshed native history and its offline pages", async t => {
