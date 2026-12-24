@@ -196,5 +196,18 @@ test("a move carries the account its Thread's journals were all launched for, an
   stray.store.claim({ operationId: randomUUID(), handoff: released(named[0]!, stray), actor: stray.store.person(), owner })
   assert.notEqual(stray.store.journalPlacement(filed.conversation)?.thread, named[0]!.thread, "it stays in the Thread it was filed in")
   assert.deepEqual(ownersAt(stray, named), [owner, undefined], "the Thread's own journal is its account's; the other Thread's stays no one's")
-  for (const each of [source, same, other, stray]) each.store.close()
+  // A Session that left here in one Thread and comes back in another (moved there while it was away) is laid into the
+  // Thread it comes back in, and its journals are that Thread's account's, as they were where it came from.
+  const rehomed = world("carried-rehomed")
+  const away = rehomed.launch()
+  const leaving = MoveIdSchema.parse(randomUUID())
+  rehomed.store.beginMove({ move: leaving, thread: away.thread, target: other.store.self, actor: rehomed.store.person() })
+  const left = rehomed.store.release({ operationId: randomUUID(), move: leaving, actor: rehomed.store.person() }).sessions[0]!
+  const joined = thread(owner, owner)
+  const back = released(joined[0]!, rehomed)
+  const withMoved = { ...back, sessions: [...back.sessions, { ...left, position: back.sessions.length, generation: left.generation + 2 }] }
+  rehomed.store.claim({ operationId: randomUUID(), handoff: withMoved, actor: rehomed.store.person(), owner })
+  assert.equal(rehomed.store.journalPlacement(away.conversation)?.thread, joined[0]!.thread, "the Session is laid into the Thread it came back in")
+  assert.deepEqual(ownersAt(rehomed, [away]), [owner], "and its journal is that Thread's account's, as it was there")
+  for (const each of [source, same, other, stray, rehomed]) each.store.close()
 })
