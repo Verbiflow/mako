@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
-import { sweep, type RemoteRuns } from "./lib/scorecard-sweep.ts"
+import { runnerScript, sweep, type RemoteRuns } from "./lib/scorecard-sweep.ts"
 
 // What the scorecard's sweep takes on a remote Windows computer (scripts/scorecard-sync.ts): only what a scorecard
 // run provably made and ended without its cleanup, never another tool's task or file, nor a live run's.
 const folder = "C:\\work"
 const temp = "C:\\Users\\someone\\AppData\\Local\\Temp"
 const runner = (name: string, run: string, home = `${temp}\\${name}`) =>
-  `@echo off\r\ncd /d "C:\\work\\mako" && call node_modules\\.bin\\tsx.cmd --tsconfig tsconfig.scripts.json scripts/scorecard-sync.ts --role device --listen 47001 --run ${run} --root "${home}" > "C:\\work\\${name}.log" 2>&1\r\nrmdir /s /q "${home}" 2>nul\r\n`
+  runnerScript({ dir: "C:\\work\\mako", args: ["--tsconfig", "tsconfig.scripts.json", "scripts/scorecard-sync.ts", "--role", "device", "--listen", "47001", "--run", run, "--root", home], log: `${folder}\\${name}.log`, home })
 const task = (name: string, { state = "Ready", lastResult = 0, execute = "conhost.exe", path = `${folder}\\${name}.cmd` } = {}) =>
   ({ name, state, execute, arguments: `--headless "${path}"`, lastResult })
 const runs = (more: Partial<RemoteRuns>): RemoteRuns => ({ folder, temp, live: [], tasks: [], files: [], ...more })
@@ -30,6 +30,17 @@ assert.deepEqual(sweep(runs({ tasks: [task(dead)], files: [{ name: `${dead}.cmd`
 assert.deepEqual(sweep(runs({ tasks: [task(dead)] })), { tasks: [dead], paths: [`${folder}\\${dead}.log`] }, "an ended task whose runner went")
 assert.deepEqual(sweep(runs({ tasks: [task(dead, { lastResult: 1 })], files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d") }] })),
   { tasks: [dead], paths: [`${folder}\\${dead}.cmd`, `${folder}\\${dead}.log`, `${temp}\\${dead}`] }, "an ended task whose runner was killed")
+
+// Its folder found however it's named, a space and all.
+const spaced = `C:\\Users\\some one\\AppData\\Local\\Temp\\${dead}`
+assert.deepEqual(sweep(runs({ tasks: [task(dead, { lastResult: 1 })], files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d", spaced) }] })).paths.at(-1), spaced, "a folder with a space in its path")
+
+// The runner holds a path with a space, or a `%`, as written.
+const odd = "C:\\My Dir\\100% done"
+const written = runnerScript({ dir: "C:\\My Dir\\mako", args: ["--run", "0a1b2c3d", "--root", odd], log: "C:\\My Dir\\x.log", home: odd })
+assert.ok(written.includes('cd /d "C:\\My Dir\\mako" && call node_modules\\.bin\\tsx.cmd --run 0a1b2c3d --root "C:\\My Dir\\100%% done" > "C:\\My Dir\\x.log" 2>&1\r\n'), written)
+assert.ok(written.includes('rmdir /s /q "C:\\My Dir\\100%% done" 2>nul\r\n'), written)
+assert.equal(sweep(runs({ files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d", `${odd}\\${dead}`) }] })).paths.at(-1), `${odd}\\${dead}`, "and the sweep reads it back as it is")
 
 // A run still going keeps everything: its task running, its tunnel up, or its task not yet run.
 assert.deepEqual(sweep(runs({ tasks: [task(dead, { state: "Running" })] })), nothing, "a running task")

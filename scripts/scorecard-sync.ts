@@ -21,7 +21,7 @@ import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, connected, DRIVER_GONE, DRIVER_SILENCE_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
-import { LIST_RUNS, RemoteRunsSchema, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
+import { LIST_RUNS, RemoteRunsSchema, runnerScript, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -880,14 +880,46 @@ async function driver(): Promise<void> {
   /**
    * Port forwards to the remote computer that end with this process, however it ends: the session's command there
    * reads its input until it closes, which it does when this process goes, even killed. That command names this run,
-   * so a sweep there sees the run is alive and leaves its tasks. Settles with the session's exit code.
+   * so a sweep there sees the run is alive and leaves its tasks. `up` once that command has said so from there (its
+   * forwards are set up before it runs), so whatever comes next happens while the run is alive to a sweep; `ended`
+   * with the session's exit code.
    */
   const tunnel = (...forwards: string[]) => {
     // A group of their own, so a Ctrl-C at the terminal doesn't cut a remote device off while it's being stopped.
-    const child = spawn("ssh", [...sshOptions, "-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote), `more > nul & rem MakoScorecard-${runId}`], { stdio: ["pipe", "ignore", "ignore"], detached: true })
+    const child = spawn("ssh", [...sshOptions, "-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote), `echo up& more > nul & rem MakoScorecard-${runId}`], { stdio: ["pipe", "pipe", "ignore"], detached: true })
     child.once("error", (error) => progress(`tunnel ${forwards.join(" ")}: ${error.message}`))
     tunnels.push(child)
-    return new Promise<number | null>((resolve) => child.once("exit", resolve))
+    const ended = new Promise<number | null>((resolve) => child.once("exit", resolve))
+    const up = new Promise<void>((resolve, reject) => {
+      let said = ""
+      const late = setTimeout(() => {
+        reject(new Error(`the tunnel ${forwards.join(" ")} wasn't up in 30 s`))
+        child.kill()
+      }, 30_000)
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (!(said += chunk).includes("up")) return
+        clearTimeout(late)
+        resolve()
+      })
+      void ended.then((code) => {
+        clearTimeout(late)
+        reject(new Error(`the tunnel ${forwards.join(" ")} ended (${code}) before it was up`))
+      })
+    })
+    up.catch(() => undefined)
+    return { up, ended }
+  }
+  /** Something the run measures through ended before the run did: the run ends then, failed, not at its next use. */
+  const lost = (what: string) => {
+    if (ending) return
+    runFailed = true
+    progress(`${what} during the run; ending it`)
+    void cleanUp().finally(() => process.exit(1))
+  }
+  /** A tunnel the run measures through, once it's up. */
+  const carrying = async (what: string, { up, ended }: ReturnType<typeof tunnel>) => {
+    await up
+    void ended.then((code) => lost(`the ${what} tunnel ended (${code})`))
   }
   // A group of their own too, so a second Ctrl-C at the terminal doesn't end a cleanup's own commands.
   const ssh = (...args: string[]) => new Promise<string>((resolve, reject) => {
@@ -903,6 +935,10 @@ async function driver(): Promise<void> {
   /** A PowerShell script run on the remote computer, carried whole so nothing in it is read by its shell first. */
   const powershell = (script: string) => ssh("powershell", "-NoProfile", "-EncodedCommand", Buffer.from(`$ProgressPreference = "SilentlyContinue"; ${script}`, "utf16le").toString("base64"))
   const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`
+  /** A path for the remote computer's cmd.exe, quoted whatever it holds. */
+  const inQuotes = (text: string) => `"${text}"`
+  /** The port each device reaches its link at, on its own computer. */
+  const linkPorts = new Map<string, number>()
   const dir = values.remote ? TextSchema.parse(values["remote-dir"]) : ""
   /**
    * Removes tasks by name, ending each first, and files and folders by full path from the remote computer, then looks
@@ -969,12 +1005,7 @@ async function driver(): Promise<void> {
   /** A device reached as the run starts. One that ends before the run does has lost it: the run ends then, not at its next ask. */
   const reached = (name: string, it: Peer) => {
     if (ending) throw new Error("the run is ending")
-    void it.gone.then((why) => {
-      if (ending) return
-      runFailed = true
-      progress(`the ${name} device ${why} during the run; ending it`)
-      void cleanUp().finally(() => process.exit(1))
-    })
+    void it.gone.then((why) => lost(`the ${name} device ${why}`))
     return it
   }
   const start = async (name: string, remote: boolean, port: number): Promise<Peer> => {
@@ -998,26 +1029,31 @@ async function driver(): Promise<void> {
     const runner = `${runnerFolder}\\${task}.cmd`
     const log = `${runnerFolder}\\${task}.log`
     const home = `${remoteHome}\\${task}`
-    /** Reaching the device, from the moment its task is being made: what the cleanup stops. */
+    /** Writing its runner and making its task, then reaching the device: what the cleanup waits for, and stops. */
+    let made: Promise<unknown> | undefined
     let reaching: Promise<Peer> | undefined
     let reachBy = 0
     cleanups.push(async () => {
+      // A runner still being written as the run began to end lands before it's removed, not after.
+      if (made && !(await Promise.race([made.then(() => true, () => true), sleep(60_000).then(() => false)]))) leftBehind(`${task}'s runner and task were still being made`)
       if (reaching) {
         await stop(name, reaching, reachBy)
         // Its runner goes once its device has stopped its host and removed its folder; ending the task before that cuts
         // it short.
         let ended = false
         for (const deadline = Date.now() + 30_000; Date.now() < deadline && !ended; await sleep(2_000))
-          ended = await ssh(`if exist ${runner} (exit 1)`).then(() => true, () => false)
+          ended = await ssh(`if exist ${inQuotes(runner)} (exit 1)`).then(() => true, () => false)
         if (!ended) leftBehind(`${task}'s device was still running; ending its task`)
         // The device's log comes here, beside the report (or in the temp folder), before it goes from there, when the
-        // run failed or something stayed: what explains it is in there.
+        // run failed or something stayed: what explains it is in there. A device whose driver had gone removed it.
         if (runFailed || cleanupFailed || values.keep) {
           const here = values.out ? `${values.out}.${task}.log` : join(tmpdir(), `${task}.log`)
-          await ssh("type", log).then((text) => {
-            writeFileSync(here, text)
-            progress(`${task}'s log: ${here}`)
-          }, (error: Error) => leftBehind(`${task}'s log couldn't be copied, so it stays at ${log}: ${error.message}`))
+          if (await ssh(`if exist ${inQuotes(log)} (exit 1)`).then(() => true, () => false)) progress(`${task}'s log is gone: its device ended as one whose driver had gone, which removes it`)
+          else
+            await ssh("type", inQuotes(log)).then((text) => {
+              writeFileSync(here, text)
+              progress(`${task}'s log: ${here}`)
+            }, (error: Error) => leftBehind(`${task}'s log couldn't be copied, so it stays at ${log}: ${error.message}`))
         }
       }
       // Each removed, and then looked for: what's still there is named, however the command that removed it ended.
@@ -1029,22 +1065,44 @@ async function driver(): Promise<void> {
     // another's device; this one finds its port taken and says so in its log.
     const localPort = await freePort()
     const devicePort = 47_000 + Math.floor(Math.random() * 900)
-    // Up before the task, so the run is alive to a sweep for as long as its task is.
-    const tunnelEnded = tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${port}:127.0.0.1:${port}`)
-    const remoteArgs = ["--tsconfig", "tsconfig.scripts.json", ...script, "--listen", String(devicePort), "--run", runId, "--root", home, ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
-    // `call`, so the runner goes on once the device ends however it ended: it removes the device's folder (a device
-    // killed with its process tree can't) and then deletes itself, which is what says its task has ended. (The task
-    // can't delete itself: it runs without the right to.)
-    await ssh(`echo cd /d ${dir} ^&^& call node_modules\\.bin\\tsx.cmd ${remoteArgs.join(" ")} ^> ${log} 2^>^&1 ${values.keep ? "" : `^& rmdir /s /q ${home} 2^>nul `}^& del "%~f0" > ${runner}`)
+    // Its link's port there is drawn there, from below the ports Windows keeps for itself (Hyper-V's and WSL's ranges
+    // sit among the ephemeral ports this computer's link listens on); another is drawn should one be taken. Up before
+    // the runner is written, so the run is alive to a sweep for as long as its runner and task are.
+    let tunnelEnded: Promise<number | null> | undefined
+    for (let attempt = 1; !tunnelEnded; attempt++) {
+      const linkPort = 48_000 + Math.floor(Math.random() * 900)
+      const forwards = tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)
+      try {
+        await forwards.up
+        tunnelEnded = forwards.ended
+        linkPorts.set(name, linkPort)
+      } catch (error) {
+        if (attempt === 3 || ending) throw error
+        progress(`${String(error)}; trying another port there`)
+      }
+    }
     if (ending) throw new Error("the run is ending")
     let tunnelCode: number | null | undefined
     void tunnelEnded.then((code) => void (tunnelCode = code))
-    // Made and run in one command, so a driver ended between them can't leave a task that never runs (and whose runner,
-    // never run, never deletes itself for the sweep). Then reached even once the run is ending, so a device still
-    // starting then is stopped through its own stop.
-    // Made, and reached within 3 minutes of being asked for: each try at its port waits only so long for it to speak.
+    const remoteArgs = ["--tsconfig", "tsconfig.scripts.json", ...script, "--listen", String(devicePort), "--run", runId, "--root", home, ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
+    const runnerText = runnerScript({ dir, args: remoteArgs, log, home: values.keep ? undefined : home })
+    // The runner written, and its task made and run, in one command, so a driver ended partway can't leave a task that
+    // never runs. The task ends itself: it can start only within a minute of being made, and Windows deletes it once
+    // that minute is past and it has ended, so it goes even if no run comes back to remove it. Then reached even once
+    // the run is ending, so a device still starting then is stopped through its own stop: within 3 minutes of being
+    // asked for, each try at its port waiting only so long for it to speak.
+    made = powershell(`$ErrorActionPreference = "Stop"
+      Set-Content -LiteralPath ${quoted(runner)} -Value ${quoted(runnerText)} -NoNewline -Encoding OEM
+      $now = Get-Date
+      $trigger = New-ScheduledTaskTrigger -Once -At $now.AddMinutes(-1)
+      $trigger.EndBoundary = $now.AddMinutes(1).ToString("s")
+      $action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument ${quoted(`--headless "${runner}"`)}
+      $settings = New-ScheduledTaskSettingsSet -DeleteExpiredTaskAfter ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+      $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive
+      Register-ScheduledTask -TaskName ${quoted(task)} -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+      Start-ScheduledTask -TaskName ${quoted(task)}`)
     reachBy = Date.now() + 200_000
-    reaching = ssh(`schtasks /Create /F /TN ${task} /SC ONCE /ST 00:00 /TR "conhost.exe --headless ${runner}"`, "&&", `schtasks /Run /TN ${task}`).then(async () => {
+    reaching = made.then(async () => {
       for (const deadline = reachBy; ; await sleep(1_000)) {
         if (tunnelCode !== undefined) throw new Error(`the ${name} device's tunnel ended (${tunnelCode}); its log is ${log}`)
         try {
@@ -1068,7 +1126,7 @@ async function driver(): Promise<void> {
   if (values.direct && values.remote) {
     const carried = 45_000 + Math.floor(Math.random() * 900)
     if (ownerRemote) {
-      tunnel("-L", `${carried}:127.0.0.1:${directPort}`)
+      await carrying("direct route's", tunnel("-L", `${carried}:127.0.0.1:${directPort}`))
       directLink = link("direct", carried)
       cleanups.push(async () => {
         directLink?.close()
@@ -1080,11 +1138,11 @@ async function driver(): Promise<void> {
         directLink?.close()
       })
       await directLink.listen(carried)
-      tunnel("-R", `${directPort}:127.0.0.1:${carried}`)
+      await carrying("direct route's", tunnel("-R", `${directPort}:127.0.0.1:${carried}`))
     }
   }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
-    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort }) }))
+    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${linkPorts.get(it.name) ?? port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort }) }))
     if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(started.signIn) })
     const deviceId = TextSchema.parse(await it.ask("signedIn"))
     await it.ask("desk")

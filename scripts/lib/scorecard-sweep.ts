@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { DRIVER_GONE } from "./scorecard-peer.ts"
 
 /**
  * What the scorecard (`scripts/scorecard-sync.ts`) leaves on a remote Windows computer when a run ends without its
@@ -28,6 +29,26 @@ $live = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" -ErrorAction 
 $tasks = @(Get-ScheduledTask -TaskName "MakoScorecard-*" -ErrorAction SilentlyContinue | ForEach-Object { $action = @($_.Actions)[0]; $info = $_ | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue; [ordered]@{ name = [string]$_.TaskName; state = [string]$_.State; execute = [string]$action.Execute; arguments = [string]$action.Arguments; lastResult = [int64]$info.LastTaskResult } })
 $files = @(Get-ChildItem -LiteralPath $folder -File -Filter "MakoScorecard-*" -ErrorAction SilentlyContinue | ForEach-Object { $text = ""; try { $reader = [IO.StreamReader]::new($_.FullName); $buffer = [char[]]::new(4096); $text = [string]::new($buffer, 0, $reader.Read($buffer, 0, 4096)); $reader.Close() } catch { }; [ordered]@{ name = [string]$_.Name; text = $text } })
 [ordered]@{ folder = $folder; temp = [string]$env:TEMP; live = $live; tasks = $tasks; files = $files } | ConvertTo-Json -Depth 4 -Compress`
+
+/**
+ * The runner of a device's task: `call`, so it goes on once the device ends however it ended. It removes the device's
+ * log if its driver had gone, and its folder (a device killed with its process tree can't), and then deletes itself,
+ * which is what says its device has ended. (The task can't delete itself: it runs without the right to.) Paths are
+ * quoted, and `%` doubled, which a batch file would read as a variable.
+ */
+export function runnerScript({ dir, args, log, home }: { dir: string; args: string[]; log: string; home: string | undefined }): string {
+  const quoted = (text: string) => `"${text}"`
+  const arg = (text: string) => (/^[\w.:\\/-]+$/.test(text) ? text : quoted(text))
+  const batch = (line: string) => line.replaceAll("%", "%%")
+  return [
+    "@echo off",
+    batch(`cd /d ${quoted(dir)} && call node_modules\\.bin\\tsx.cmd ${args.map(arg).join(" ")} > ${quoted(log)} 2>&1`),
+    batch(`if errorlevel ${DRIVER_GONE} if not errorlevel ${DRIVER_GONE + 1} del ${quoted(log)}`),
+    ...(home ? [batch(`rmdir /s /q ${quoted(home)} 2>nul`)] : []),
+    `(goto) 2>nul & del "%~f0"`,
+    "",
+  ].join("\r\n")
+}
 
 /** A task that has never run: one being set up. */
 const NEVER_RAN = 267011
@@ -59,7 +80,7 @@ export function sweep(runs: RemoteRuns): Sweep {
     const text = file(`${task}.cmd`)?.text
     if (text === undefined) return []
     if (!runnerOf(text, run)) return undefined
-    const home = HOME.exec(text)?.[1]
+    const home = HOME.exec(text)?.[1]?.replaceAll("%%", "%")
     return [at(`${task}.cmd`), ...(home && same(home.split("\\").at(-1) ?? "", task) ? [home] : [])]
   }
   for (const task of runs.tasks) {
