@@ -191,6 +191,11 @@ desk (`Foreground.awaitFirstDesk`, 10 s at most): what it takes up besides, the 
 work, waits until the first `mako:boot` answer has left the host (the server's `answered`, on the response's `finish`),
 not merely been made. A person-sized desk's answer is 0.6 MB, written over many turns of the loop; released as it was
 made, the resume took those turns and the desktop had its boot 1.3–2.1 s after the core loaded rather than 0.5–0.9 s.
+The Fins the last host left wait for that desk alone (`Foreground.firstDeskAnswered`, `takeUpLeft`), never for the
+foreground to be free: every harness launch waits for them while it holds the foreground itself, and a cloud machine
+holds it until its first harness has started (`awaitFirstStart`). Waiting for the foreground to be free, each waited
+for the other until a cap ran out: a fresh cloud machine's first harness started 120 s late, and a desktop's launch
+made before the resume waited up to 60 s.
 
 Each domain file has an `open…` factory that takes its dependencies and
 returns its services, and a `declare…Methods(methods, deps)` that declares the

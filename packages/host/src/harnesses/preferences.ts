@@ -75,9 +75,23 @@ const settled = (held: Preferences, unsent: Preferences): Preferences =>
  */
 const SyncFailureCodeSchema = z.lazy(() => z.object({ code: z.union([z.string(), z.number()]).optional(), status: z.number().optional() }).loose())
 function failureFields(error: Error) {
+  // A timed-out or abandoned request says so by name: its numeric code (a DOMException's 23 for a timeout) doesn't.
+  if (error.name === "TimeoutError" || error.name === "AbortError") return { reason: error.name === "TimeoutError" ? "timeout" : "aborted", errorClass: error.name }
   const said = SyncFailureCodeSchema.safeParse(error).data
   const code = said?.code ?? said?.status
   return { reason: code === undefined ? "account-unreachable" : String(code).slice(0, 40), errorClass: error.name.slice(0, 40) }
+}
+
+/** A move's preferences check that didn't pass, with a code its log can say (`failureFields`). */
+const moveCheckFailed = (message: string, code: string) => Object.assign(new Error(message), { code })
+
+/** A promise the next relink settles (`PreferenceStore.#behind`). */
+function relinkSignal() {
+  let resolve = () => {}
+  const promise = new Promise<void>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
 }
 
 const named = (preferences: Preferences) => ({ keys: Object.keys(preferences).join(","), ops: Object.values(preferences).map((entry) => entry.op).join(",") })
@@ -103,6 +117,10 @@ export class PreferenceStore {
   #stored: Stored = { held: {}, unsent: {}, offered: [] }
   #readAt = -1
   #syncing: Promise<void> = Promise.resolve()
+  /** Settles each time the link comes back (`linked`, `bind`): see `#behind`. */
+  #relink = relinkSignal()
+  /** The link count (`#links`) the last request queued under: the first after a relink doesn't queue behind earlier ones. */
+  #syncingLinks = 0
   #queued = false
   #last: string | undefined
   #refused: PreferenceRefusal[] = []
@@ -124,6 +142,7 @@ export class PreferenceStore {
     this.#retry = false
     this.#stored = { held: {}, unsent: {}, offered: [] }
     this.#syncing = Promise.resolve()
+    this.#relinked()
     this.#queued = false
     this.#last = undefined
     this.#refused = []
@@ -177,8 +196,36 @@ export class PreferenceStore {
 
   /** Repair a failed request on reconnect, without duplicating a successful startup read. */
   linked(): void {
-    this.#links++
+    this.resumed()
     if (this.#retry) void this.sync()
+  }
+
+  /**
+   * The link went on after a pause with nothing about it new (a machine's wake that renewed no credential): a request
+   * the pause lost holds no later one up (`#behind`), as after a relink. Nothing is read again here. A request that had
+   * failed before waits for the next sync; one still in flight that fails afterwards is retried once (`#sync`).
+   */
+  resumed(): void {
+    this.#links++
+    this.#relinked()
+  }
+
+  #relinked(): void {
+    this.#relink.resolve()
+    this.#relink = relinkSignal()
+  }
+
+  /**
+   * What a new read or write waits for: the ones before it, or the link coming back, whichever is first; the first one
+   * asked after the link came back waits for none. A request made
+   * before a machine paused can hang on its dead connection until it times out (20 s), and a move's check queued behind
+   * it would wait as long after the machine resumed. Going on beside it is safe: the account settles edits by their IDs,
+   * and an older answer arriving after a newer one is skipped (`heard`).
+   */
+  #behind(): Promise<void> {
+    const behind = this.#syncingLinks === this.#links ? Promise.race([this.#syncing, this.#relink.promise]) : Promise.resolve()
+    this.#syncingLinks = this.#links
+    return behind
   }
 
   /** Every preference in effect: for each, the later of the account's and an edit made here it hasn't taken yet. */
@@ -337,7 +384,7 @@ export class PreferenceStore {
     const account = this.#account
     if (!account || this.#queued) return this.#syncing
     this.#queued = true
-    this.#syncing = this.#syncing.then(() => {
+    this.#syncing = this.#behind().then(() => {
       if (account !== this.#account) return
       this.#queued = false
       return this.#sync(account)
@@ -351,13 +398,15 @@ export class PreferenceStore {
   /** Background sync can keep working offline. A move needs a positive answer before warming the destination. */
   syncForMove(): Promise<void> {
     const account = this.#account
-    const run = this.#syncing.then(() => this.#sync(account, true))
-    this.#syncing = run.catch(() => undefined)
+    const run = this.#behind().then(() => this.#sync(account, true))
+    this.#syncing = run.catch((error: Error) => {
+      this.#deps.log?.("the account's preferences couldn't be checked for a move", { outcome: "failed", ...failureFields(error) })
+    })
     return run
   }
 
   async #sync(account: PreferencesAccount | undefined, required = false): Promise<void> {
-    if (account !== this.#account) throw new Error("The account changed during the move’s preferences check.")
+    if (account !== this.#account) throw moveCheckFailed("The account changed during the move’s preferences check.", "account-changed")
     const links = this.#links
     this.#retry = false
     const correlationId = randomUUID()
@@ -377,11 +426,11 @@ export class PreferenceStore {
       throw error
     }
     if (account !== this.#account || (answer && answer.account !== account?.account)) {
-      if (required) throw new Error("The account changed during the move’s preferences check.")
+      if (required) throw moveCheckFailed("The account changed during the move’s preferences check.", "account-changed")
       return
     }
     if (!answer) {
-      if (required) throw new Error("The account didn’t answer the move’s preferences check.")
+      if (required) throw moveCheckFailed("The account didn’t answer the move’s preferences check.", "no-answer")
       return
     }
     if (answer.rejected && Object.keys(answer.rejected).length) {
@@ -389,7 +438,7 @@ export class PreferenceStore {
       this.#write({ ...this.#stored, unsent: Object.fromEntries(Object.entries(this.#read().unsent).filter(([key, entry]) => !sameEntry(entry, unsent[key]) || !answer.rejected?.[key])) })
     }
     this.heard(answer, true, correlationId)
-    if (required && this.#read().unsent["mcp.list"]) throw new Error("MCP definitions changed during the move’s preferences check.")
+    if (required && this.#read().unsent["mcp.list"]) throw moveCheckFailed("MCP definitions changed during the move’s preferences check.", "mcp-changed")
   }
 
   /**
