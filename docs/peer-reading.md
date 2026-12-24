@@ -813,7 +813,10 @@ run before and after the read.
 Once the native record covers live blocks, the merge puts the journal's image in place of the
 record's inline copy of the same bytes (`mergedBaseSteps`, `retainedPreview`). The completed call
 ID, attachment position, MIME type and content hash must agree, and the file must be here at the
-record's size: a journal moved or restored without its assets keeps the record's copy. It does this once, so every reading
+record's size: a journal moved or restored without its assets keeps the record's copy. A journal
+that keeps its own copy of the history writes each such call to its rows as the record holds it,
+read back from the file (`recordCopy`), so its copy stays whole wherever its assets go; read in, the
+call takes the file again, its row isn't written again for that, and it isn't paged from that row. It does this once, so every reading
 of the history holds one source for an image: a batch, a page another of the person's devices reads,
 and this computer's windows. Memory holds no base64 the journal keeps as a file. The native record
 and its full detail stay intact. The merge keeps the matched row of every such call with the

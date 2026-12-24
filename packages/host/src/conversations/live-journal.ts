@@ -65,7 +65,8 @@ import { topic } from "../base/topic.js"
 import { APPEND, appended, appendRows, BLOCK_APPENDS_TABLE, prepareRangeWrite } from "./journal-append-ranges.js"
 import { BASE_HEADER_TABLES, baseHeaderOf } from "./journal-base-header.js"
 import type { JournalWriteOp, JournalWriter, JournalWrites } from "./journal-writer.js"
-import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
+import { coveredAttachments, cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
+import { holdsRetainedFile, recordCopy } from "./tool-images.js"
 import { errorMessage } from "../base/error-message.js"
 import { EntrySchema, type Entry } from "@mako/sessions/entries"
 import type { PageCounts } from "../contracts/history-pages.js"
@@ -1580,6 +1581,8 @@ export class LiveJournal implements Sleeper {
       if (this.closed) break
       const held = this.baseRows[at] === entry
       if (!held && (this.rowsNamed !== false || this.staging || this.baseRowsCut || this.baseRows.length)) continue
+      // Its row holds the record's inline copy of an image it holds as a file (`recordCopy`): read back, it would be that.
+      if (held && holdsRetainedFile(entry)) continue
       const paged = this.pager.page(entry, held ? "base" : "temporary", at, inlineChars)
       if (paged !== entry) {
         // Only a row bound by entry identity can certify a prior copy.
@@ -1803,6 +1806,7 @@ export class LiveJournal implements Sleeper {
     const base = read
       ? yield* sharedBase(read.base, (yield* mergedBaseSteps(read.base, blocks, metadata.baseCoveredBlocks ?? 0, baseLiveStart, { cutOff: cutOffRequests(requests) })).base)
       : null
+    if (read && !read.whole && base) this.bindRecordCopies(base)
     return {
       ...metadata,
       ...harnessTurns.length && { harnessTurns },
@@ -2050,6 +2054,20 @@ export class LiveJournal implements Sleeper {
     return { kept: true, rows, length: entries.length }
   }
 
+  /**
+   * A row holds the record's inline copy of each image the merge read in as a retained file (`recordCopy`): the entry
+   * the merge made of it is what the row holds, so the next commit doesn't write it again.
+   */
+  private bindRecordCopies(base: ThreadPage): void {
+    for (const [index] of coveredAttachments(base) ?? []) {
+      const at = index - base.start
+      const row = this.baseRows[at]
+      const entry = base.entries[at]
+      if (row && entry && row !== entry && entry.type === "tool" && row.type === "tool" && holdsRetainedFile(entry) &&
+          isDeepStrictEqual({ ...entry, attachments: row.attachments }, row)) this.baseRows[at] = entry
+    }
+  }
+
   /** Writes `entries[from, to)` whose rows don't hold them, until `until` when given; what each row then holds. */
   private writeBaseRows(entries: readonly Entry[], from: number, to: number, until?: number): RowsWritten {
     const upsert = this.db.prepare("INSERT OR REPLACE INTO base_entries VALUES (?, ?)")
@@ -2058,7 +2076,8 @@ export class LiveJournal implements Sleeper {
     for (; at < to && (until === undefined || performance.now() < until); at++) {
       const entry = entries[at]
       if (this.baseRows[at] === entry) continue
-      const value = JSON.stringify(entry)
+      // The row keeps the record's copy whole: the journal's history may be the only one, and go where its assets don't.
+      const value = JSON.stringify(recordCopy(entry))
       this.pager.detach("base", at, entry)
       upsert.run(at, value)
       rows.set(at, entry)

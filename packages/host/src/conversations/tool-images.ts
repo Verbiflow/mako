@@ -185,6 +185,27 @@ export async function readInlinedPreview(entry: Entry, block: Entry | undefined)
   return withSources(entry, sources)
 }
 
+/** Whether `entry` holds a file the merge took in place of the record's inline copy of an image (`retainedPreview`). */
+export function holdsRetainedFile(entry: Entry): boolean {
+  return entry.type === "tool" && Boolean(entry.attachments?.some((attachment) => retainedImage(attachment)))
+}
+
+/**
+ * `entry` as its record holds it, for the journal's own copy of a history: each retained file the merge put in place
+ * of the record's inline copy given back inline, read from the file and checked against the hash it is named by. A
+ * journal restored without its assets then still holds every image. A file that can't be read stays as it is.
+ */
+export function recordCopy(entry: Entry): Entry {
+  if (entry.type !== "tool" || !entry.attachments?.length) return entry
+  const sources = new Map<number, AttachmentContent["source"]>()
+  entry.attachments.forEach((attachment, index) => {
+    const image = retainedImage(attachment)
+    const source = image && readInline(attachment, image.path, image.digest)
+    if (source) sources.set(index, source)
+  })
+  return withSources(entry, sources)
+}
+
 /** The copy keeps only an opaque location. Its actual grant is still scoped to the enrollment and page. */
 export function imageReference(path: string) {
   return PEER_IMAGE + createHash("sha256").update(path).digest("hex")

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import crypto, { createHash, randomUUID } from "node:crypto"
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import fs, { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { syncBuiltinESMExports } from "node:module"
 import { basename, join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { serveRuntime, sessionStream, type Subscription } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { ThreadPage } from "@mako/sessions"
@@ -19,6 +20,7 @@ import { LiveAssets } from "@mako/host/conversations/live-assets"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
+import { storedBase } from "@mako/host/conversations/base-source"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
 import { mergedBase, readInlinedBase } from "@mako/host/conversations/stream-merging"
 import { retainedPreview } from "@mako/host/conversations/tool-images"
@@ -296,6 +298,53 @@ try {
     await later.stop()
   }
   console.log("PASS: an image a batch carried loads after the owner let the conversation go")
+
+  // A journal that keeps its own copy of the history (here, while its session doesn't hold a turn Mako began) keeps the
+  // record's bytes of each image whole: a journal restored without its assets still shows it. Read in while the file
+  // is here, it holds the file again, and its row isn't written again for that.
+  const keeping = new LiveJournal(root, id)
+  const before = keeping.read()!
+  const turned: LiveSnapshot = { ...merged, revision: before.revision + 1, blocks: [...merged.blocks, { type: "user", requestId: "r3", text: "One more", stream: frames(9_000, 9_100) }] }
+  assert.ok(storedBase(turned), "the journal keeps its own copy of the history")
+  keeping.commit(turned)
+  await keeping.close()
+  const rows = new DatabaseSync(join(root, `${id}.sqlite`), { readOnly: true })
+  const kept = z.object({ value: z.string() }).array().parse(rows.prepare("SELECT value FROM base_entries").all())
+  rows.close()
+  assert.deepEqual(image(kept.map(({ value }) => EntrySchema.parse(JSON.parse(value)))), shown(inline), "its row holds the record's inline copy")
+  const reading = new LiveJournal(root, id)
+  const readIn = reading.read()!
+  assert.deepEqual(image(readIn.base?.entries), fromBatch, "read in, it holds the retained file")
+  const paged = [...readIn.base!.entries]
+  reading.pageBase(paged, 0, paged.length, Infinity, 0)
+  assert.deepEqual(image(paged), fromBatch, "and still does once its history is paged")
+  const opens: string[] = []
+  const realOpen = fs.openSync
+  fs.openSync = (file, ...rest) => {
+    opens.push(String(file))
+    return realOpen(file, ...rest)
+  }
+  syncBuiltinESMExports()
+  try {
+    // A later page of the same entries, as a refresh that changed nothing of them leaves it.
+    reading.commit({ ...readIn, revision: readIn.revision + 1, base: { ...readIn.base!, entries: [...readIn.base!.entries] } }, readIn)
+  } finally {
+    fs.openSync = realOpen
+    syncBuiltinESMExports()
+  }
+  // Its paged entries hold its rows open until they are collected, so its close settles only then.
+  void reading.close()
+  assert.deepEqual(opens.filter((file) => file === retained.source.path), [], "and the next commit doesn't write its row again")
+  const away = `${retained.source.path}.away`
+  renameSync(retained.source.path, away)
+  try {
+    const restored = new LiveJournal(root, id)
+    assert.deepEqual(image(restored.read()?.base?.entries), shown(inline), "restored without its assets, it shows the record's bytes")
+    await restored.close()
+  } finally {
+    renameSync(away, retained.source.path)
+  }
+  console.log("PASS: a journal that keeps its own history keeps the record's copy of an image whole")
 } finally {
   viewer.close?.()
   direct.close()
