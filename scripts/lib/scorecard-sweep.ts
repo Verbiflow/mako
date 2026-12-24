@@ -34,6 +34,15 @@ export const RemoteRunsSchema = z.object({
   tasks: z.array(z.object({ name: z.string(), path: z.string(), state: z.string(), execute: z.string(), arguments: z.string(), lastResult: z.number() })),
   /** Files in `folder` named `MakoScorecard-*`, with the start of each. */
   files: z.array(z.object({ name: z.string(), text: z.string() })),
+  /** Whether its listening ports could be listed. */
+  listenersKnown: z.boolean(),
+  /** Every TCP port something there listens on, which a run draws its own around. */
+  ports: z.array(z.number()),
+  /**
+   * Loopback ports an ssh session holds there (a tunnel's `-R`), not the ssh service's own: the session, and the run its
+   * command names (`openTunnel`), or "" for a session that runs none.
+   */
+  listeners: z.array(z.object({ port: z.number(), pid: z.number(), run: z.string() })),
 })
 export type RemoteRuns = z.infer<typeof RemoteRunsSchema>
 
@@ -44,10 +53,58 @@ export type Sweep = { tasks: string[]; paths: string[] }
 export const LIST_RUNS = `$folder = (Resolve-Path -LiteralPath (Join-Path $v.dir '..')).Path
 $liveKnown = $true
 $live = @()
-try { foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) { foreach ($match in [regex]::Matches([string]$process.CommandLine, 'MakoScorecard-([0-9a-f]{8})')) { $live += $match.Groups[1].Value } } } catch { $liveKnown = $false }
+$processes = @{}
+$runOf = @{}
+try {
+  foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
+    $processes[[int64]$process.ProcessId] = $process
+    foreach ($match in [regex]::Matches([string]$process.CommandLine, 'MakoScorecard-([0-9a-f]{8})')) { $live += $match.Groups[1].Value; $runOf[[int64]$process.ParentProcessId] = $match.Groups[1].Value }
+  }
+} catch { $liveKnown = $false }
+$listenersKnown = $liveKnown
+$ports = @()
+$listeners = @()
+try {
+  foreach ($socket in @(Get-NetTCPConnection -ErrorAction Stop | Where-Object { [string]$_.State -eq 'Listen' })) {
+    $ports += [int64]$socket.LocalPort
+    $owner = $processes[[int64]$socket.OwningProcess]
+    if (-not $owner -or [string]$owner.Name -notlike 'sshd*' -or @('127.0.0.1', '::1') -notcontains [string]$socket.LocalAddress) { continue }
+    if ([string]$processes[[int64]$owner.ParentProcessId].Name -eq 'services.exe') { continue }
+    $listeners += [ordered]@{ port = [int64]$socket.LocalPort; pid = [int64]$owner.ProcessId; run = [string]$runOf[[int64]$owner.ProcessId] }
+  }
+} catch { $listenersKnown = $false; $ports = @(); $listeners = @() }
 $tasks = @(Get-ScheduledTask -TaskName "MakoScorecard-*" -ErrorAction SilentlyContinue | ForEach-Object { $action = @($_.Actions)[0]; $info = $_ | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue; [ordered]@{ name = [string]$_.TaskName; path = [string]$_.TaskPath; state = [string]$_.State; execute = [string]$action.Execute; arguments = [string]$action.Arguments; lastResult = [int64]$info.LastTaskResult } })
 $files = @(Get-ChildItem -LiteralPath $folder -File -Filter "MakoScorecard-*" -ErrorAction SilentlyContinue | ForEach-Object { $text = ""; try { $reader = [IO.StreamReader]::new($_.FullName); $buffer = [char[]]::new(4096); $text = [string]::new($buffer, 0, $reader.Read($buffer, 0, 4096)); $reader.Close() } catch { }; [ordered]@{ name = [string]$_.Name; text = $text } })
-[ordered]@{ folder = $folder; temp = [string]$env:TEMP; liveKnown = $liveKnown; live = @($live | Sort-Object -Unique); tasks = $tasks; files = $files } | ConvertTo-Json -Depth 4 -Compress`
+[ordered]@{ folder = $folder; temp = [string]$env:TEMP; liveKnown = $liveKnown; live = @($live | Sort-Object -Unique); tasks = $tasks; files = $files; listenersKnown = $listenersKnown; ports = @($ports | Sort-Object -Unique); listeners = $listeners } | ConvertTo-Json -Depth 4 -Compress`
+
+/**
+ * Loopback ports on the remote computer an ssh session holds that runs no scorecard tunnel's command, a line for each
+ * session. A driver whose tunnel ran none (`-N`) and was killed leaves one, which can hold a port a later run draws:
+ * said so it can be ended, never ended here, since it may be someone's own.
+ */
+export function strayListeners(runs: RemoteRuns): string[] {
+  if (!runs.listenersKnown) return ["its listening ports couldn't be listed, so a port a stale tunnel holds there can't be told"]
+  const bySession = new Map<number, Set<number>>()
+  for (const { port, pid, run } of runs.listeners) if (!run) bySession.set(pid, (bySession.get(pid) ?? new Set()).add(port))
+  return [...bySession].map(([pid, held]) => `ssh session ${pid} holds ${held.size === 1 ? "port" : "ports"} ${[...held].join(", ")} on the remote computer and runs no scorecard tunnel: a stale tunnel's, left by a killed driver whose tunnel ran no command, or someone's own`)
+}
+
+/** PowerShell that lists the processes listening on TCP port `$v.port`, for `PortOwnersSchema`. */
+export const PORT_OWNERS = `$known = $true
+$owners = @()
+try { $owners = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object { [string]$_.State -eq 'Listen' -and [int64]$_.LocalPort -eq [int64]$v.port } | ForEach-Object { [int64]$_.OwningProcess } | Sort-Object -Unique) } catch { $known = $false }
+[ordered]@{ known = $known; owners = $owners } | ConvertTo-Json -Compress`
+export const PortOwnersSchema = z.object({ known: z.boolean(), owners: z.array(z.number()) })
+
+/**
+ * Why a tunnel's `-R` port on the remote computer, just set up, is no use: another process listens on it too, which
+ * Windows allows a second listener beside, so the run's device could reach a stale tunnel and never its own link. Nothing
+ * when it's the tunnel's alone, or when that can't be told.
+ */
+export function portShared(port: number, { known, owners }: z.infer<typeof PortOwnersSchema>): string | undefined {
+  if (!known || owners.length < 2) return undefined
+  return `port ${port} on the remote computer is taken: processes ${owners.join(", ")} all listen on it`
+}
 
 /**
  * PowerShell that removes each of `$v.tasks` from the root task folder and each of `$v.paths`, and writes what's still

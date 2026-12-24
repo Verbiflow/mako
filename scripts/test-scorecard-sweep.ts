@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { cleanUpDevice, commandLine, deviceRoots, endDevice, runnerScript, sweep, type Ending, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
+import { cleanUpDevice, commandLine, deviceRoots, endDevice, portShared, runnerScript, strayListeners, sweep, type Ending, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
 
 // What the scorecard's sweep takes on a remote Windows computer (scripts/scorecard-sync.ts): only what a scorecard
 // run provably made and ended without its cleanup, never another tool's task or file, nor a live run's.
@@ -9,7 +9,7 @@ const runner = (name: string, run: string, home = `${temp}\\${name}`) =>
   runnerScript({ dir: "C:\\work\\mako", args: ["--tsconfig", "tsconfig.scripts.json", "scripts/scorecard-sync.ts", "--role", "device", "--listen", "47001", "--run", run, "--root", home], log: `${folder}\\${name}.log`, home })
 const task = (name: string, { state = "Ready", lastResult = 0, execute = "conhost.exe", runnerAt = `${folder}\\${name}.cmd`, path = "\\" } = {}) =>
   ({ name, path, state, execute, arguments: `--headless "${runnerAt}"`, lastResult })
-const runs = (more: Partial<RemoteRuns>): RemoteRuns => ({ folder, temp, liveKnown: true, live: [], tasks: [], files: [], ...more })
+const runs = (more: Partial<RemoteRuns>): RemoteRuns => ({ folder, temp, liveKnown: true, live: [], tasks: [], files: [], listenersKnown: true, ports: [], listeners: [], ...more })
 const nothing = { tasks: [], paths: [] }
 
 // Another tool's task and file that happen to share the prefix are never touched.
@@ -153,5 +153,26 @@ assert.deepEqual((await cleanUp({ ended: true, keep: true })).steps, [`remove ${
 assert.deepEqual((await cleanUp({ ended: false })).steps, ["end", "runner gone", `remove ${dead} ${deviceRunner} ${files.log} ${deviceHome}`], "a device still running is ended first")
 assert.deepEqual(await cleanUp({ ended: false, outcome: { ended: false, why: "node.exe 103 still running" } }),
   { steps: ["end"], left: [`${dead}'s device may still be running (node.exe 103 still running), so its task, runner, log and folder stay`] }, "and nothing is removed unless that's certain")
+
+
+// A port an ssh session holds there that runs no scorecard tunnel (a killed driver's -N tunnel) is said, once a session,
+// with each of its ports; a live tunnel's (its command names its run) isn't, nor anything when none is held.
+assert.deepEqual(strayListeners(runs({})), [], "nothing held")
+assert.deepEqual(strayListeners(runs({ listeners: [{ port: 48123, pid: 700, run: "0a1b2c3d" }] })), [], "a live tunnel's port")
+assert.deepEqual(
+  strayListeners(runs({ listeners: [{ port: 50001, pid: 700, run: "" }, { port: 50001, pid: 700, run: "" }, { port: 46002, pid: 700, run: "" }, { port: 50003, pid: 701, run: "" }, { port: 48123, pid: 702, run: "0a1b2c3d" }] })),
+  [
+    "ssh session 700 holds ports 50001, 46002 on the remote computer and runs no scorecard tunnel: a stale tunnel's, left by a killed driver whose tunnel ran no command, or someone's own",
+    "ssh session 701 holds port 50003 on the remote computer and runs no scorecard tunnel: a stale tunnel's, left by a killed driver whose tunnel ran no command, or someone's own",
+  ],
+  "each stale session, its ports once each (127.0.0.1 and ::1 are one port)",
+)
+assert.deepEqual(strayListeners(runs({ listenersKnown: false })), ["its listening ports couldn't be listed, so a port a stale tunnel holds there can't be told"], "a listing that failed is said")
+
+// A tunnel's port there that another process listens on too is taken, and says so; one of its own, or one that can't be
+// told, isn't.
+assert.equal(portShared(48123, { known: true, owners: [700] }), undefined, "its own")
+assert.equal(portShared(48123, { known: false, owners: [] }), undefined, "can't be told")
+assert.equal(portShared(48123, { known: true, owners: [700, 912] }), "port 48123 on the remote computer is taken: processes 700, 912 all listen on it")
 
 console.log("scorecard sweep: only an ended run's own task, runner, log and folder go; another tool's, or a live run's, stay; a device is ended by its own node processes only, and nothing of it removed unless that's certain")

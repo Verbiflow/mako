@@ -19,10 +19,10 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
-import { boundedCommand } from "./lib/scorecard-command.ts"
+import { boundedCommand, openTunnel } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, connected, DRIVER_GONE, DRIVER_SILENCE_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
-import { cleanUpDevice, COPY_LOG, END_PROCESSES, endDevice, LIST_PROCESSES, LIST_RUNS, MAKE_TASK, ProcessesSchema, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
+import { cleanUpDevice, COPY_LOG, END_PROCESSES, endDevice, LIST_PROCESSES, LIST_RUNS, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, portShared, ProcessesSchema, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, strayListeners, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -880,37 +880,11 @@ async function driver(): Promise<void> {
   // session its own connection, whatever the person's ssh config says: a shared master (ControlPersist) would hold a
   // command's output open past its end, so it would end only at its deadline.
   const sshOptions = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=6", "-o", "ControlMaster=no", "-o", "ControlPath=none"]
-  /**
-   * Port forwards to the remote computer that end with this process, however it ends: the session's command there
-   * reads its input until it closes, which it does when this process goes, even killed. That command names this run,
-   * so a sweep there sees the run is alive and leaves its tasks. `up` once that command has said so from there (its
-   * forwards are set up before it runs), so whatever comes next happens while the run is alive to a sweep; `ended`
-   * with the session's exit code.
-   */
+  /** Port forwards to the remote computer that end with this process, however it ends (`openTunnel`). */
   const tunnel = (...forwards: string[]) => {
-    // A group of their own, so a Ctrl-C at the terminal doesn't cut a remote device off while it's being stopped.
-    const child = spawn("ssh", [...sshOptions, "-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote), `echo up& more > nul & rem MakoScorecard-${runId}`], { stdio: ["pipe", "pipe", "ignore"], detached: true })
-    child.once("error", (error) => progress(`tunnel ${forwards.join(" ")}: ${error.message}`))
-    tunnels.push(child)
-    const ended = new Promise<number | null>((resolve) => child.once("exit", resolve))
-    const up = new Promise<void>((resolve, reject) => {
-      let said = ""
-      const late = setTimeout(() => {
-        reject(new Error(`the tunnel ${forwards.join(" ")} wasn't up in 30 s`))
-        child.kill()
-      }, 30_000)
-      child.stdout.on("data", (chunk: Buffer) => {
-        if (!(said += chunk).includes("up")) return
-        clearTimeout(late)
-        resolve()
-      })
-      void ended.then((code) => {
-        clearTimeout(late)
-        reject(new Error(`the tunnel ${forwards.join(" ")} ended (${code}) before it was up`))
-      })
-    })
-    up.catch(() => undefined)
-    return { up, ended }
+    const opened = openTunnel("ssh", [...sshOptions, "-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote)], { run: runId, what: `the tunnel ${forwards.join(" ")}` })
+    tunnels.push(opened.child)
+    return opened
   }
   /** Something the run measures through ended before the run did: the run ends then, failed, not at its next use. */
   const lost = (what: string) => {
@@ -922,7 +896,7 @@ async function driver(): Promise<void> {
   /** A tunnel the run measures through, once it's up. */
   const carrying = async (what: string, { up, ended }: ReturnType<typeof tunnel>) => {
     await up
-    void ended.then((code) => lost(`the ${what} tunnel ended (${code})`))
+    void ended.then((how) => lost(`the ${what} route: ${how}`))
   }
   /** A PowerShell script run on the remote computer, `what` it does, with `input` as its `$v`: its answer, in time. */
   const powershell = (what: string, script: string, input: JsonObject, withinMs = 120_000) =>
@@ -951,7 +925,10 @@ async function driver(): Promise<void> {
       if (swept.tasks.length || swept.paths.length) progress(`removed what earlier runs left: ${[...swept.tasks, ...swept.paths].filter((what) => !left.includes(what)).join(", ")}`)
       if (left.length) progress(`couldn't remove what earlier runs left: ${left.join(", ")}`)
     }, (error: Error) => progress(`couldn't remove what earlier runs left: ${error.message}`))
+    for (const stray of strayListeners(remoteRuns)) progress(stray)
   }
+  /** Ports something on the remote computer listens on, which this run's own aren't drawn from. */
+  const remotePortsTaken = new Set(remoteRuns?.ports)
   /** Where remote runners and their logs go: beside the checkout. */
   const runnerFolder = remoteRuns?.folder ?? ""
   /** Where a remote device keeps its folders: one of this run's own, which its runner removes once the device has ended. */
@@ -1069,22 +1046,29 @@ async function driver(): Promise<void> {
     // Its link's port there is one of its own, not the ephemeral one its link listens on here: Windows reserves ranges
     // among those for Hyper-V and WSL. It's drawn below them, and drawn again should it be taken there. The tunnel is up
     // before the runner is written, so the run is alive to a sweep for as long as its runner and task are.
-    let tunnelEnded: Promise<number | null> | undefined
+    // One another process listens on too (a stale tunnel's) is given up for another: Windows lets a second listener
+    // share a port, and the device might reach that one, never its own link.
+    let tunnelEnded: Promise<string> | undefined
     for (let attempt = 1; !tunnelEnded; attempt++) {
-      const linkPort = 48_000 + Math.floor(Math.random() * 900)
+      const free = Array.from({ length: 900 }, (_, at) => 48_000 + at).filter((each) => !remotePortsTaken.has(each))
+      const linkPort = free[Math.floor(Math.random() * free.length)] ?? 48_000
+      remotePortsTaken.add(linkPort)
       const forwards = tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)
       try {
         await forwards.up
+        const shared = portShared(linkPort, PortOwnersSchema.parse(JSON.parse(await powershell(`looking at port ${linkPort}`, PORT_OWNERS, { port: linkPort }))))
+        if (shared) throw new Error(shared)
         tunnelEnded = forwards.ended
         linkPorts.set(name, linkPort)
       } catch (error) {
-        if (attempt === 3 || ending) throw error
+        forwards.child.kill()
+        if (attempt === 3 || ending) throw new Error(`the ${name} device's link couldn't be set up: ${error instanceof Error ? error.message : String(error)}`)
         progress(`${String(error)}; trying another port there`)
       }
     }
     if (ending) throw new Error("the run is ending")
-    let tunnelCode: number | null | undefined
-    void tunnelEnded.then((code) => void (tunnelCode = code))
+    let tunnelGone: string | undefined
+    void tunnelEnded.then((how) => void (tunnelGone = how))
     const runnerText = runnerScript({ dir, args: ["--tsconfig", "tsconfig.scripts.json", ...deviceArgs], log, home: values.keep ? undefined : home })
     // The runner written, and its task made and run, in one command, so a driver ended partway can't leave a task that
     // never runs. The task ends itself (MAKE_TASK), so it goes even if no run comes back to remove it; nothing relies on
@@ -1095,7 +1079,7 @@ async function driver(): Promise<void> {
     reachBy = Date.now() + 200_000
     reaching = made.then(async () => {
       for (const deadline = reachBy; ; await sleep(1_000)) {
-        if (tunnelCode !== undefined) throw new Error(`the ${name} device's tunnel ended (${tunnelCode}); its log is ${log}`)
+        if (tunnelGone !== undefined) throw new Error(`the ${name} device's ${tunnelGone}; its log is ${log}`)
         try {
           return await peer(name, await connected(localPort, runId), { readyWithinMs: Math.max(1_000, deadline - Date.now()) })
         } catch (error) {
