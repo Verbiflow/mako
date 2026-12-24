@@ -665,6 +665,14 @@ function peer(name: string, channel: Channel): Promise<Peer> {
   })
 }
 
+/** The fields that say how an item is kept, not what a desk draws of it: a record's entry and the live item differ in them. */
+const KEPT_AS = new Set(["id", "anchor", "origin", "timestamp", "requestId"])
+
+/** What a family's items show, as `items` wrote them, one JSON line each, with how each is kept left out. */
+function shownWords(text: string): string {
+  return text.split("\n").map((line) => JSON.stringify(JSON.parse(line, (key: string, value: JsonValue) => (KEPT_AS.has(key) ? undefined : value)))).join("\n")
+}
+
 /** Where two desks' drawings of an item part: the first character they differ at, and a little of each from there. */
 function difference(key: string, mine: string | undefined, theirs: string | undefined): string {
   if (mine === undefined || theirs === undefined) return `${key}: ${mine === undefined ? "the owner" : "the watcher"} drew none of it`
@@ -810,7 +818,7 @@ async function driver(): Promise<void> {
   await sleep(2_000)
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -898,6 +906,8 @@ async function driver(): Promise<void> {
       const differs = families.filter((key) => mine?.[key] !== theirs?.[key])
       sample.complete = families.every((key) => mine?.[key] !== undefined) ? differs.length === 0 : null
       if (differs.length) sample.diff = differs.map((key) => difference(key, mine?.[key], theirs?.[key])).join("\n")
+      // Whether what differs is only how the items are kept: the same words shown, under other ids on one of the two desks.
+      if (differs.length) sample.sameWords = differs.every((key) => mine?.[key] !== undefined && theirs?.[key] !== undefined && shownWords(mine[key]) === shownWords(theirs[key]))
       if (kind === "image") {
         // An image is complete where the watcher's desk loads the same bytes the owner's does, however it's carried.
         const [ownerImage, watcherImage] = await Promise.all([owner.ask("media", { conversation: id, name: `mkimg${n}w1.png` }), watcher.ask("media", { conversation: id, name: `mkimg${n}w1.png` })]).then((both) => both.map((each) => MediaSchema.parse(each)))
