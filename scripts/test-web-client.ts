@@ -17,7 +17,7 @@ import { typedRepository } from "../src/web-client/account"
 import { applyPreferenceWrites, PreferenceWritesSchema, type PreferencesAnswer } from "@mako/protocol/preferences"
 import { WebPreferences, webPreference, webPreferencesStore } from "../src/web-client/account-preferences"
 import { WebClient } from "../src/web-client/client"
-import { Gateway, GatewayError, SignedOutError, type WebConnection } from "../src/web-client/gateway"
+import { Gateway, GatewayError, SignedOutError, browserEndpointPath, type WebConnection } from "../src/web-client/gateway"
 import { renewAtMs } from "@mako/protocol"
 import { DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
@@ -1347,6 +1347,12 @@ test("a browser following a Mac's conversation starts its backoff over once its 
   } finally {
     await heard.close()
   }
+})
+
+test("a browser asks the gateway and a Mac's direct route alike for the owner's numbers and passing state", () => {
+  const path = new URL(browserEndpointPath({ kind: "runtime", runtimeId: "d-studio" }), "https://example.test")
+  assert.equal(path.searchParams.get("numbered"), "1", "placed on either route by the owner's numbers")
+  assert.equal(path.searchParams.get("ephemeral"), "1")
 })
 
 test("a browser whose first subscription went through the gateway resumes a Mac's direct route by its owner's numbers, reading nothing again", async (t) => {
