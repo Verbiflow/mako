@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 45
     },
-    "sha256": "7fad1650ece0f4c3941012ee4f6a9bd2ec7b0f7f50a7787762a65a38262cf42e",
+    "sha256": "cc7094bd07320252bcb06ba69ce764b7edac4166ab5254a147a8baa1acbf872f",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -348,7 +348,7 @@
       "borrow:WAIT_REASONS[1]": "3e36c13c5367e78a",
       "borrow:WAIT_REASONS[2]": "fc6ccb6d96d39185",
       "client-frames:ClientFrameEnvelopeSchema": "e5aef56153d9ab43",
-      "client-frames:GatewayClientFrameEnvelopeSchema": "4d8c3ab0a1f639b8",
+      "client-frames:GatewayClientFrameEnvelopeSchema": "f80fd3de27f6ecc9",
       "cloud-fins:CLOUD_FINS_PATH": "c20b28e08f179ccb",
       "cloud-fins:CLOUD_FIN_START_PATH": "cccdf52c69ebfc19",
       "cloud-fins:CloudFinAnswerSchema": "38429efd4bafbf7b",
@@ -568,7 +568,7 @@
       "envelope:ReplyEnvelopeSchema": "562d30b995525d91",
       "envelope:TargetSchema": "f01e34aab0ab74ed",
       "events:EphemeralFrameEnvelopeSchema": "7fe3463daffbe998",
-      "events:EventFrameEnvelopeSchema": "3c4c2fe07addd38d",
+      "events:EventFrameEnvelopeSchema": "f07810ecf3e0bb33",
       "events:StreamIdSchema": "7d353b2b8eb0faf3",
       "events:SubscribeSchema": "6afdfdabfe028780",
       "gateway-http:CORRELATION_HEADER": "728a84d7fe4929ee",
@@ -616,13 +616,14 @@
       "live-form:EPHEMERAL_PARAM": "ba17e1ac67cbb260",
       "live-form:LIVE_FORM": "4b227777d4dd1fc6",
       "live-form:LIVE_FORM_PARAM": "844546be553b9dcb",
+      "live-form:NUMBERED_PARAM": "b576ce1679d278d3",
       "live-form:ROSTER_LIVE_FORM": "4e07408562bedb8b",
       "live-form:WHOLE_LIVE_FORM": "6b86b273ff34fce1",
       "live-form:WINDOW_LIVE_FORM": "4b227777d4dd1fc6",
       "live-tail:LINGER_MS": "891937cb335016e9",
       "live-tail:PROBE_ANSWER_MS": "9f69998560dcfd80",
       "live-tail:SILENT_WHILE_WORKING_MS": "a176eeb31e601c38",
-      "live-tail:StreamNoticeSchema": "f8d8333867a481e4",
+      "live-tail:StreamNoticeSchema": "2039c5177f5b21a7",
       "live-tail:TAIL_BYTES": "54faea9b3eeffce2",
       "live-tail:TAIL_FRAMES": "94f8607915dff25f",
       "live-tail:TRACE_PREFIX": "7f6f2ad2f5bdc337",
@@ -1072,7 +1073,12 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "cc7094bd07320252bcb06ba69ce764b7edac4166ab5254a147a8baa1acbf872f",
+        "reason": "An event frame and a stream notice may carry the owner's update number n, sent only on a connection whose URL says numbered=1: an older client never asks and is never sent it, an older gateway or device never sends it and a newer client reads frames without it, falling back to each route's own numbers and the direct-tail ask. Proved by test:protocol's 'a gateway says the owner's number of each update only on a connection that said it reads them' and 'a follower of a gateway or device that says no owner's numbers places itself by each route's own', and test-direct-routes' 'a direct route numbers a conversation by its owner's numbers, and says them to a watcher that reads them'."
+      }
+    ]
   },
   "public-api": {
     "versions": {
