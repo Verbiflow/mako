@@ -6,9 +6,20 @@ import type { StreamPlaces } from "./direct-routes.js"
 import type { GatewayFrame, RuntimeFrame } from "./runtime-frames.js"
 
 export class LinkClosedError extends Error {
-  constructor() {
-    super("The link to the gateway closed")
+  constructor(message = "The link to the gateway closed") {
+    super(message)
     this.name = "LinkClosedError"
+  }
+}
+
+/**
+ * A subscription ended because its stream moved to another route (`directRoutedSession`: the device's direct route came
+ * up, went down or changed), not because anything failed: its follower subscribes again at once, and counts no failure.
+ */
+export class RouteMovedError extends LinkClosedError {
+  constructor() {
+    super("The stream moved to another route")
+    this.name = "RouteMovedError"
   }
 }
 

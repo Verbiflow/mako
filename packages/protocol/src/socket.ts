@@ -306,6 +306,12 @@ export type ClientSessionOverSockets = ClientSession & SshClient & {
    * subscriptions end and their readers follow again on a new one. Nothing happens without such a connection.
    */
   probe(stream: StreamId, answerMs?: number): void
+  /**
+   * Calls `heard` once, the next time anything comes on the connection that carries `stream` now (its heartbeat's answer
+   * among it); returns what stops it. A follower whose subscription is still open when it's called knows its link is
+   * sound, not only that it opened. Nothing happens without such a connection.
+   */
+  heardOn?(stream: StreamId, heard: () => void): () => void
 }
 
 export type ClientSessionOptions = {
@@ -719,6 +725,17 @@ export function clientSessionOverSockets(
     },
     discoveryRtt(runtimeId) {
       return connections.get(endpointKey({ kind: "runtime", runtimeId }))?.discoveryRtt
+    },
+    heardOn(stream, heard) {
+      const carrying = connections.get(endpointKey(endpointOfStream(stream)))
+      if (!carrying) return () => {}
+      const hear = (connection: Connection) => {
+        if (connection !== carrying) return
+        hearing.delete(hear)
+        heard()
+      }
+      hearing.add(hear)
+      return () => void hearing.delete(hear)
     },
     onHeard(heard) {
       const hear = () => heard()
