@@ -194,5 +194,9 @@ const read = EntrySchema.parse(named)
 assert.equal(read.type === "tool" ? read.liveId : undefined, "ses_1:call_1", "a call's live id reads back")
 const callBefore = z.object({ type: z.literal("tool"), id: z.string(), name: z.string().optional() })
 assert.ok(!("liveId" in callBefore.parse(named)), "and a reader from before drops it")
+const opening: Entry = { type: "tool", id: "call_e", name: "exec_command", block: 2, reply: 1 }
+const opened = EntrySchema.parse(opening)
+assert.equal(isReplyEntry(opened) ? opened.reply : undefined, 1, "a reply's live name reads back")
+assert.ok(!("reply" in callBefore.parse(opening)), "and a reader from before drops it, naming the reply by its own place as before")
 
 console.log("merged identity: the record's copy of a turn keeps each live item's name, on every desk, whatever it holds of the blocks")

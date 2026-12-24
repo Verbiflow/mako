@@ -1292,14 +1292,14 @@
     "versions": {
       "PROTOCOL_VERSION": 37
     },
-    "sha256": "cbe5c57ead0f15f1c2227f14fcd009cc169bee4e78edab152d48cdc4f9fbc962",
+    "sha256": "c911cde52876d97c5e5e3c36e1fe48cae195f8f936a5c9066c5f42a7318b3c2c",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
       "daemon-wire:frames.answers.ColdOutcomeList": "b4df24fb1bb73f80",
-      "daemon-wire:frames.answers.CopyPageSchema": "69a3ada299586d91",
+      "daemon-wire:frames.answers.CopyPageSchema": "f88e19644f20308c",
       "daemon-wire:frames.answers.EntryOriginalSchema": "4dbcf26f0a1837e0",
-      "daemon-wire:frames.answers.EntrySchema": "3fdecd80cf4ee0a0",
+      "daemon-wire:frames.answers.EntrySchema": "b65dae847590385a",
       "daemon-wire:frames.answers.ForeignWritesSchema": "dd367ca6f95de978",
       "daemon-wire:frames.answers.HeldVerdictList": "4653e810ed5b5000",
       "daemon-wire:frames.answers.InstalledReadingSchema": "15c0035f2be53727",
@@ -1359,6 +1359,10 @@
       {
         "sha256": "cbe5c57ead0f15f1c2227f14fcd009cc169bee4e78edab152d48cdc4f9fbc962",
         "reason": "Entry gains an optional liveId on a call, beside its block stamp: an older build's non-strict schema drops it, and a call without one is named by its id as before (scripts/test-merged-identity.ts reads both ways; scripts/test-merged-pair-names.ts names the OpenCode calls that carry it)"
+      },
+      {
+        "sha256": "c911cde52876d97c5e5e3c36e1fe48cae195f8f936a5c9066c5f42a7318b3c2c",
+        "reason": "Entry.reply is an optional field on reply entries: a build from before drops it and names the reply by its own place as it did, and this one reads an entry without it (scripts/test-merged-identity.ts)"
       }
     ]
   }
