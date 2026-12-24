@@ -146,6 +146,8 @@ export function InlineFilePreview({
   // A read refused while the host couldn't confirm its conversation (its listing was being read again) asks once more
   // when the host says it can (`readAgain`), with nothing for the person to do.
   const failedAgain = result?.error === undefined ? undefined : loaded?.again
+  // Said as a wait, with nothing to press, until then.
+  const waiting = failedAgain !== undefined
   useEffect(() => failedAgain === undefined ? undefined :
     whenReadAgain(context.liveId, failedAgain, () => setAttempt((count) => count + 1)), [context.liveId, failedAgain])
   const file = resolvedFile ?? result?.file
@@ -197,6 +199,7 @@ export function InlineFilePreview({
           format={format}
           file={file}
           error={failure}
+          waiting={waiting && result?.error === failure}
           tile={tile}
           size={size}
           openPath={openPath}
@@ -218,6 +221,7 @@ export function InlineFilePreview({
           name={name}
           file={page}
           error={result?.error}
+          waiting={waiting}
           openPath={openPath}
           onExpand={() => changeEnlarged(true)}
           onOpen={() => void viewer.open(path, undefined, context.threadPath, context.liveId, undefined, query)}
@@ -286,14 +290,16 @@ export function InlineFilePreview({
       </div>
       {result?.error ? (
         <div className="flex items-center gap-2 border-t border-hairline px-3 py-2 text-label text-faint">
-          <span className="min-w-0 flex-1">{result.error}</span>
-          <button
-            className="pressable p-1"
-            aria-label={`Retry ${name}`}
-            onClick={() => setAttempt(attempt + 1)}
-          >
-            <RotateCwIcon className="size-3.5" />
-          </button>
+          <span className="min-w-0 flex-1" role={waiting ? "status" : undefined}>{result.error}</span>
+          {waiting ? null : (
+            <button
+              className="pressable p-1"
+              aria-label={`Retry ${name}`}
+              onClick={() => setAttempt(attempt + 1)}
+            >
+              <RotateCwIcon className="size-3.5" />
+            </button>
+          )}
         </div>
       ) : expanded && !enlarged ? (
         <div ref={body} className="border-t border-hairline">

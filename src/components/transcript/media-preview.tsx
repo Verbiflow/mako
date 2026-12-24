@@ -151,6 +151,26 @@ function MediaPlaceholder({ name }: { name: string }) {
   )
 }
 
+/**
+ * A file read that waits for this computer to be able to read it (`CATCHING_UP`) and loads by itself once it can: said
+ * whole, with nothing to press and no sign that it broke.
+ */
+export function MediaWaiting({ name, reason }: { name: string; reason: string }) {
+  useAssetPreview(undefined, "preview", reason)
+  return (
+    <span
+      role="status"
+      className="inline-flex max-w-full items-center gap-2 asset-surface bg-raised py-1.5 px-2.5 text-ui"
+      data-media-waiting
+      title={reason}
+    >
+      <Skeleton className="size-3.5 shrink-0" />
+      <span className="min-w-0 shrink truncate text-muted-foreground">{name}</span>
+      <span className="min-w-0 text-label text-faint">{reason}</span>
+    </span>
+  )
+}
+
 export function MediaUnavailable({
   name,
   reason,

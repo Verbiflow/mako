@@ -206,7 +206,8 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
           {consoleLook && state === "failed" && !rest ? <FailedFoot call={call} /> : null}
           {rest ? (
             <p className="text-label">
-              {readError ? <><span role="alert">{readError}</span>{" "}<button type="button" className="pressable underline" onClick={() => { setReadError(null); setReadAttempt(value => value + 1) }}>Try again</button></>
+              {readError === CATCHING_UP ? <span role="status">{readError}</span>
+                : readError ? <><span role="alert">{readError}</span>{" "}<button type="button" className="pressable underline" onClick={() => { setReadError(null); setReadAttempt(value => value + 1) }}>Try again</button></>
                 : <Shimmer text={`Reading the rest of this output${rest.length ? ` · ${rest.length.toLocaleString()} characters` : ""}`} />}
             </p>
           ) : null}
