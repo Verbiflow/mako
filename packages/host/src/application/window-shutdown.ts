@@ -7,11 +7,6 @@ interface PendingShutdown {
   complete(): void
 }
 
-/**
- * Asks every reader to save and close before the host stops, and waits only for the windows it names. Every reader
- * hears the request, so a desk from before windows said so (which reads as a follower) still saves and closes; its
- * word is taken without being waited for, as an older peer host's is (`shared-conversations.ts`).
- */
 export class WindowShutdown {
   private pending: PendingShutdown | null = null
   private completedId: string | null = null
@@ -50,7 +45,7 @@ export class WindowShutdown {
     return promise
   }
 
-  /** False only for a request that isn't the current one; any reader's word for it is taken, a window's counted. */
+  // Any reader's word is taken; only a window's counts.
   acknowledge(id: string, client: string): boolean {
     if (this.completedId === id) return true
     if (this.pending?.id !== id) return false

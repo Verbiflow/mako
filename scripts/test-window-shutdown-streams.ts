@@ -39,7 +39,7 @@ const desk = (role?: "window") => {
     else if (packet.type === "app-shutdown") {
       state.asked++
       invokeRuntime(socket, client, "mako:shutdown-ack", [JSON.parse(packet.payload).requestId])
-        .catch((error: unknown) => ackFailures.push(`${state.client}: ${String(error)}`))
+        .catch((error: Error) => ackFailures.push(`${state.client}: ${error.message}`))
     }
   }, () => undefined, { history: true, ...role && { role } }))
   return state
