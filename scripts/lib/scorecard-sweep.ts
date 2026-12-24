@@ -134,8 +134,11 @@ function Remove-Tree([string]$path) {
 foreach ($path in @($v.paths)) { Remove-Tree $path; if (Test-Path -LiteralPath $path) { $left += $path } }
 $left -join [Environment]::NewLine`
 
-/** A process on the remote computer, as `LIST_PROCESSES` writes it: `created` in microseconds since 1970. */
-const ProcessSchema = z.object({ pid: z.number(), name: z.string(), created: z.number(), line: z.string() })
+/**
+ * A process on the remote computer, as `LIST_PROCESSES` writes it: `created` in microseconds since 1970, and `path` its
+ * program's.
+ */
+const ProcessSchema = z.object({ pid: z.number(), name: z.string(), created: z.number(), line: z.string(), path: z.string() })
 export type RemoteProcess = z.infer<typeof ProcessSchema>
 /** Its processes, or `known: false` when they couldn't be listed. */
 export const ProcessesSchema = z.object({ known: z.boolean(), processes: z.array(ProcessSchema) })
@@ -151,32 +154,51 @@ try {
   foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
     $at = $process.CreationDate
     if (-not $at) { continue }
-    $processes += [ordered]@{ pid = [int64]$process.ProcessId; name = [string]$process.Name; created = [int64]${MICROSECONDS}; line = [string]$process.CommandLine }
+    $processes += [ordered]@{ pid = [int64]$process.ProcessId; name = [string]$process.Name; created = [int64]${MICROSECONDS}; line = [string]$process.CommandLine; path = [string]$process.ExecutablePath }
   }
 } catch { $known = $false; $processes = @() }
 [ordered]@{ known = $known; processes = $processes } | ConvertTo-Json -Depth 3 -Compress`
 
 /**
+ * How far apart, in microseconds, two readings of one process's start may be: Win32_Process's and the process's own
+ * (`Process.StartTime`), which may round where the other truncates. A process given a pid since started after the one
+ * listed had ended, after the listing: milliseconds later at the least, never this close.
+ */
+export const START_SKEW_US = 10
+
+/** Whether `process` is the one listed as `target`: the same id, started at the same time. */
+const isTarget = (process: { pid: number; created: number }, target: { pid: number; created: number }) =>
+  process.pid === target.pid && Math.abs(process.created - target.created) <= START_SKEW_US
+
+/**
  * PowerShell that ends each of `$v.targets` (`{ pid, created }`), and only a process that is still that one: each is
  * held open first (which keeps its id from being given to another process), checked to have started when it was listed
- * as starting, and only then ended. Nothing else is ended: not a tree, not a child.
+ * as starting (within `$v.skew` microseconds, `START_SKEW_US`), and only then ended. Nothing else is ended: not a tree,
+ * not a child.
  */
 export const END_PROCESSES = `foreach ($target in @($v.targets)) {
   try {
     $process = [Diagnostics.Process]::GetProcessById([int]$target.pid)
     [void]$process.Handle
     $at = $process.StartTime
-    if ([int64]${MICROSECONDS} -eq [int64]$target.created) { $process.Kill(); [void]$process.WaitForExit(5000) }
+    if ([Math]::Abs([int64]${MICROSECONDS} - [int64]$target.created) -le [int64]$v.skew) { $process.Kill(); [void]$process.WaitForExit(5000) }
     $process.Dispose()
   } catch { }
 }`
 
+/** A remote device's command, as its runner runs it: its port, its run and its folder (`--root`), which it's known by. */
+export function deviceCommand({ port, run, home, codex, keep }: { port: number; run: string; home: string; codex: string | undefined; keep: boolean }): string[] {
+  return ["scripts/scorecard-sync.ts", "--role", "device", "--listen", String(port), "--run", run, "--root", home, ...(codex ? ["--codex", codex] : []), ...(keep ? ["--keep"] : [])]
+}
+
 /**
  * The processes of device `task` still on the remote computer that this may end: the device's own node processes, and
- * nothing else. Each is node.exe, and its command line ends with the device's own command (`deviceArgs`, as its runner
- * wrote it), which names its run, its port and its folder. Its host and what that started end with it, since Node puts
- * each child it starts on Windows in a job that's closed when it ends; the runner then goes on to remove its folder and
- * itself. Its console and runner are left to end once it has. Nothing for a name the scorecard doesn't give.
+ * nothing else. Each is node.exe (in any case), and its command line ends with the device's own command (`deviceArgs`,
+ * as its runner wrote it), which names its run, its port and its folder. Ending them ends its host, which Node put in a
+ * job closed when its parent ends, and then its runner goes on to remove its folder and itself. Not everything its host
+ * started: Node's job lets a child's own children (what a `.cmd` shim runs, codex's commands and MCP servers) start
+ * outside it, and a child started detached is in none, so those may outlive it (`lingering`). Its console and runner are
+ * left to end once it has. Nothing for a name the scorecard doesn't give.
  */
 export function deviceRoots(processes: RemoteProcess[], { task, deviceArgs }: { task: string; deviceArgs: string[] }): RemoteProcess[] {
   const run = TASK.exec(task)?.[1]
@@ -203,7 +225,9 @@ export async function endDevice({ list, end, task, deviceArgs }: { list: () => P
     await end(targets.map(({ pid, created }) => ({ pid, created })))
     const after = await list()
     if (!after.known) return { ended: false, why: "its processes couldn't be listed once ended" }
-    const alive = targets.filter((target) => after.processes.some((process) => process.pid === target.pid && process.created === target.created))
+    // This proves only these are gone. Their host ends with their job, a moment later, and what it started may not:
+    // the cleanup waits for the runner and then looks for what still names the device's folder (`cleanUpDevice`).
+    const alive = targets.filter((target) => after.processes.some((process) => isTarget(process, target)))
     if (alive.length) return { ended: false, why: `${alive.map(named).join(", ")} still running` }
     return { ended: true, what: targets.map(named) }
   } catch (error) {
@@ -212,21 +236,71 @@ export async function endDevice({ list, end, task, deviceArgs }: { list: () => P
 }
 
 /**
- * A remote device's cleanup once its stop has had its time: a device still running (`ended`: whether its runner has
- * deleted itself) is ended first, and its runner given its time to finish; then its task, runner, log and, unless kept,
- * its folder are removed. When it couldn't be ended for certain, nothing is removed. What stays, said.
+ * Processes on the remote computer that name device `task` (its folder, runner or log, all named after it) in their
+ * command line or program path: what its host started that outlived it. Its task's name, not its run's, which the run's
+ * tunnels and its other device name too. Win32_Process doesn't give a process's working folder, so one that only works
+ * in the folder, naming it nowhere, isn't seen.
  */
-export async function cleanUpDevice({ task, runner, log, home, keep, ended, endIt, runnerGone, remove }: {
-  task: string; runner: string; log: string; home: string; keep: boolean; ended: boolean
-  endIt: () => Promise<Ending>; runnerGone: () => Promise<void>; remove: (what: Sweep) => Promise<string[]>
-}): Promise<string[]> {
-  if (!ended) {
-    const ending = await endIt()
-    if (!ending.ended) return [`${task}'s device may still be running (${ending.why}), so its task, runner, log and folder stay`]
-    await runnerGone()
+export function lingering(processes: RemoteProcess[], task: string): RemoteProcess[] {
+  const name = task.toLowerCase()
+  return processes.filter((process) => process.line.toLowerCase().includes(name) || process.path.toLowerCase().includes(name))
+}
+
+/** What a remote device's cleanup works through: the remote computer, the device's own stop, and time. */
+export type DeviceCleanup = {
+  task: string; runner: string; log: string; home: string; keep: boolean; deviceArgs: string[]
+  /** Stops the device through its own stop, when it was made: it answers once its host has stopped. */
+  stop: (() => Promise<void>) | undefined
+  /** Done once the device has had its time to end and before anything is ended or removed (its log copied), told whether it ended. */
+  afterStop: (ended: boolean) => Promise<void>
+  has: (path: string) => Promise<boolean>
+  list: () => Promise<RemoteProcesses>
+  end: (targets: { pid: number; created: number }[]) => Promise<void>
+  remove: (what: Sweep) => Promise<string[]>
+  /** What stays, or had to be ended, said as it's found. */
+  leftBehind: (what: string) => void
+  sleep: (ms: number) => Promise<void>
+  now: () => number
+}
+
+/**
+ * A remote device's cleanup: stopped through its own stop, and its runner, which deletes itself once the device has
+ * ended, given 30 s to go. A device whose runner is still there is ended by its own processes (`endDevice`) and its runner
+ * given 30 s more: unless both are certain, nothing of it is removed, since it may still be writing there (none of its
+ * processes recognised, with its runner still there, is no proof it ended). Then what still names its folder is looked
+ * for, for 10 s while its host's job closes: anything there is named and never ended (it may be anyone's), and its
+ * folder stays while it is, as it does when that can't be told. Then its task, runner, log and, unless kept, folder go.
+ */
+export async function cleanUpDevice(device: DeviceCleanup): Promise<void> {
+  const { task, runner, log, home, keep, deviceArgs, stop, afterStop, has, list, end, remove, leftBehind, sleep, now } = device
+  const runnerGone = async () => {
+    for (const deadline = now() + 30_000; ; await sleep(2_000)) {
+      if (!(await has(runner).catch(() => true))) return true
+      if (now() >= deadline) return false
+    }
   }
-  const left = await remove({ tasks: [task], paths: [runner, log, ...(keep ? [] : [home])] })
-  return left.map((what) => `${what} stays on the remote computer`)
+  if (stop) await stop()
+  const ended = await runnerGone()
+  if (!ended) leftBehind(`${task}'s device was still running; ending its processes`)
+  await afterStop(ended)
+  if (!ended) {
+    const ending = await endDevice({ list, end, task, deviceArgs })
+    if (!ending.ended) return leftBehind(`${task}'s device may still be running (${ending.why}), so its task, runner, log and folder stay`)
+    if (!(await runnerGone())) {
+      const how = ending.what.length ? `${ending.what.join(", ")} ended, but its runner is still there` : "none of its processes was recognised, and its runner is still there"
+      return leftBehind(`${task}'s device may still be running (${how}), so its task, runner, log and folder stay`)
+    }
+  }
+  let still: RemoteProcess[] | undefined
+  for (const deadline = now() + 10_000; ; await sleep(1_000)) {
+    const listed = await list().catch(() => undefined)
+    still = listed?.known ? lingering(listed.processes, task) : undefined
+    if (!still?.length || now() >= deadline) break
+  }
+  if (!still) leftBehind(`what ${task}'s device started couldn't be listed, so its folder ${home} stays`)
+  else if (still.length) leftBehind(`${still.map((process) => `${process.name} ${process.pid}`).join(", ")} outlived ${task}'s device and still name its folder, so ${home} stays; never ended here`)
+  const left = await remove({ tasks: [task], paths: [runner, log, ...(keep || !still || still.length ? [] : [home])] })
+  for (const what of left) leftBehind(`${what} stays on the remote computer`)
 }
 
 /** PowerShell that writes out `$v.path`, a device's log, though its device may still be writing it. */
@@ -251,7 +325,14 @@ $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIden
 Register-ScheduledTask -TaskPath '\\' -TaskName $v.task -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
 Start-ScheduledTask -TaskPath '\\' -TaskName $v.task`
 
-/** Arguments as cmd.exe and Node quote them on a command line: one holding more than a word in quotes. */
+/**
+ * Arguments as a device's runner writes them for cmd.exe: one holding anything but letters, digits and `_.:\/-` in
+ * quotes, which cmd would otherwise read (`&`, `(`, `@`, a space). cmd hands that text to the tsx CLI's node as it is
+ * (`%*`), so the outer node.exe's command line always ends with it. The node tsx starts is quoted by Node, which quotes
+ * an argument only when it holds a space, a tab or a quote: an argument with `~` (an 8.3 temp folder such as
+ * `C:\Users\RUNNER~1`), a letter outside ASCII, `(`, `&` or `@` but no space is quoted here and bare there, so that inner
+ * node's line doesn't end with this. Ending the outer one is enough: the inner one, in its job, ends with it.
+ */
 export const commandLine = (args: string[]) => args.map((text) => (/^[\w.:\\/-]+$/.test(text) ? text : `"${text}"`)).join(" ")
 
 /**

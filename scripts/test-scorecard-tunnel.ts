@@ -58,9 +58,11 @@ else if (args.at(-1).includes("more > nul")) {
       ${opening}
       setInterval(() => undefined, 60_000)
     `], { stdio: [input, "pipe", "inherit"] })
+    const { stdout } = child
+    assert.ok(stdout, "the stand-in's output is a pipe")
     const pid = new Promise<number>((resolve, reject) => {
       let said = ""
-      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout.setEncoding("utf8").on("data", (chunk: string) => {
         const match = /^(\d+)$/m.exec((said += chunk))
         if (match) resolve(Number(match[1]))
       })

@@ -19,10 +19,10 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
-import { boundedCommand, openTunnel } from "./lib/scorecard-command.ts"
+import { boundedCommand, openTunnel, SSH_OPTIONS } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, connected, DRIVER_GONE, DRIVER_SILENCE_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
-import { cleanUpDevice, COPY_LOG, END_PROCESSES, endDevice, LIST_PROCESSES, LIST_RUNS, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, portShared, ProcessesSchema, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, strayListeners, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
+import { cleanUpDevice, COPY_LOG, deviceCommand, END_PROCESSES, LIST_PROCESSES, LIST_RUNS, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, portShared, ProcessesSchema, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, START_SKEW_US, strayListeners, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -90,7 +90,7 @@ const { values } = parseArgs({
 })
 
 const now = () => performance.timeOrigin + performance.now()
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 const progress = (line: string) => process.stderr.write(`${line}\n`)
 const MARKER = /\bmk([a-z]+)(\d+)w(\d+)\b/g
 
@@ -875,14 +875,9 @@ async function driver(): Promise<void> {
   cleanups.push(async () => {
     for (const tunnel of tunnels) tunnel.kill()
   })
-  // A link that drops without closing ends each SSH session within 30 s (no answer to six keepalives, 5 s apart), so a
-  // tunnel's device sees its channel close and stops, and a cleanup command can't hang on a computer that's gone. Each
-  // session its own connection, whatever the person's ssh config says: a shared master (ControlPersist) would hold a
-  // command's output open past its end, so it would end only at its deadline.
-  const sshOptions = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=6", "-o", "ControlMaster=no", "-o", "ControlPath=none"]
   /** Port forwards to the remote computer that end with this process, however it ends (`openTunnel`). */
   const tunnel = (...forwards: string[]) => {
-    const opened = openTunnel("ssh", [...sshOptions, "-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote)], { run: runId, what: `the tunnel ${forwards.join(" ")}` })
+    const opened = openTunnel("ssh", [...SSH_OPTIONS, "-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote)], { run: runId, what: `the tunnel ${forwards.join(" ")}` })
     tunnels.push(opened.child)
     return opened
   }
@@ -900,7 +895,7 @@ async function driver(): Promise<void> {
   }
   /** A PowerShell script run on the remote computer, `what` it does, with `input` as its `$v`: its answer, in time. */
   const powershell = (what: string, script: string, input: JsonObject, withinMs = 120_000) =>
-    boundedCommand("ssh", [...sshOptions, TextSchema.parse(values.remote), ...REMOTE_BOOT], { what: `${what} on the remote computer`, input: remoteInput(script, input), withinMs })
+    boundedCommand("ssh", [...SSH_OPTIONS, TextSchema.parse(values.remote), ...REMOTE_BOOT], { what: `${what} on the remote computer`, input: remoteInput(script, input), withinMs })
   /** The port each device reaches its link at, on its own computer. */
   const linkPorts = new Map<string, number>()
   const dir = values.remote ? TextSchema.parse(values["remote-dir"]) : ""
@@ -997,7 +992,7 @@ async function driver(): Promise<void> {
     const home = `${remoteHome}\\${task}`
     // The port the device listens on there, and its command, which is also how its processes are told from any other.
     const devicePort = 47_000 + Math.floor(Math.random() * 900)
-    const deviceArgs = [...script, "--listen", String(devicePort), "--run", runId, "--root", home, ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
+    const deviceArgs = deviceCommand({ port: devicePort, run: runId, home, codex: values["remote-codex"], keep: Boolean(values.keep) })
     /** Writing its runner and making its task, then reaching the device: what the cleanup waits for, and stops. */
     let made: Promise<unknown> | undefined
     let reaching: Promise<Peer> | undefined
@@ -1005,39 +1000,31 @@ async function driver(): Promise<void> {
     cleanups.push(async () => {
       // A runner still being written as the run began to end lands before it's removed, not after.
       if (made && !(await Promise.race([made.then(() => true, () => true), sleep(60_000).then(() => false)]))) leftBehind(`${task}'s runner and task were still being made`)
-      let ended = true
-      if (reaching) {
-        await stop(name, reaching, reachBy)
-        // Its runner goes once its device has stopped its host and removed its folder; ending the task before that cuts
-        // it short.
-        ended = false
-        for (const deadline = Date.now() + 30_000; Date.now() < deadline && !ended; await sleep(2_000))
-          ended = await remoteHas(runner).then((there) => !there, () => false)
-        // Ended by its processes, not its task, which Windows may have deleted already once its minute was past.
-        if (!ended) leftBehind(`${task}'s device was still running; ending its processes`)
-        // The device's log comes here, beside the report (or in the temp folder), before it goes from there, when the
-        // run failed or something stayed: what explains it is in there. A device whose driver had gone removed it.
-        if (runFailed || cleanupFailed || values.keep) {
+      // Stopped through its own stop and ended by its own processes, and nothing of it removed unless that's certain
+      // (`cleanUpDevice`). Its log comes here, beside the report (or in the temp folder), before it goes from there,
+      // when the run failed or something stayed: what explains it is in there. A device whose driver had gone removed it.
+      const shown = reaching
+      await cleanUpDevice({
+        task, runner, log, home, keep: Boolean(values.keep), deviceArgs,
+        stop: shown && (() => stop(name, shown, reachBy)),
+        afterStop: async (ended) => {
+          if (!shown || !(runFailed || cleanupFailed || values.keep || !ended)) return
           const here = values.out ? `${values.out}.${task}.log` : join(tmpdir(), `${task}.log`)
-          if (!(await remoteHas(log).catch(() => true))) progress(`${task}'s log is gone: its device ended as one whose driver had gone, which removes it`)
-          else
-            await powershell(`copying ${task}'s log`, COPY_LOG, { path: log }).then((text) => {
-              writeFileSync(here, text)
-              progress(`${task}'s log: ${here}`)
-            }, (error: Error) => leftBehind(`${task}'s log couldn't be copied, so it stays at ${log}: ${error.message}`))
-        }
-      }
-      // A device still running is ended by its own node processes first, and nothing of it is removed unless that's
-      // certain. Each removed, and then looked for: what's still there is named, however the command that removed it ended.
-      const left = await cleanUpDevice({
-        task, runner, log, home, keep: Boolean(values.keep), ended,
-        endIt: () => endDevice({ list: remoteProcesses, end: async (targets) => void (await powershell(`ending ${task}'s device`, END_PROCESSES, { targets })), task, deviceArgs }),
-        runnerGone: async () => {
-          for (const deadline = Date.now() + 30_000; Date.now() < deadline && (await remoteHas(runner).catch(() => true)); await sleep(2_000));
+          if (!(await remoteHas(log).catch(() => true))) {
+            progress(`${task}'s log is gone: its device ended as one whose driver had gone, which removes it`)
+            return
+          }
+          await powershell(`copying ${task}'s log`, COPY_LOG, { path: log }).then((text) => {
+            writeFileSync(here, text)
+            progress(`${task}'s log: ${here}`)
+          }, (error: Error) => leftBehind(`${task}'s log couldn't be copied, so it stays at ${log}: ${error.message}`))
         },
+        has: remoteHas,
+        list: remoteProcesses,
+        end: async (targets) => void (await powershell(`ending ${task}'s device`, END_PROCESSES, { targets, skew: START_SKEW_US })),
         remove: removeRemote,
+        leftBehind, sleep, now: Date.now,
       })
-      for (const what of left) leftBehind(what)
     })
     // The device's loopback port: free here, which the tunnel forwards to the port it listens on there. Another run's
     // device that drew the same port there turns this driver away (the run's identity goes first), so one run can't stop
