@@ -1489,7 +1489,7 @@ test("a watched conversation's updates go out on a link as soon as it's served; 
   assert.equal(live.length, 2, "not before the link is served")
   publisher.linked(second)
   assert.deepEqual(live.slice(2).map((each) => [each.revision, each.n]), [[2, two], [3, two! + 1], [4, two! + 2]])
-  assert.deepEqual(publisher.readings(), { watched: 1, compact: 0, negotiated: false, resent: 3, notices: 0 }, "Diagnostics counts what went again")
+  assert.deepEqual(publisher.readings(), { watched: 1, compact: 0, patched: 0, negotiated: false, resent: 3, notices: 0 }, "Diagnostics counts what went again")
   // Said again with the same word, nothing goes twice.
   publisher.watch(second.link, ["c-1"], { "c-1": two! + 2 })
   assert.equal(live.length, 5)
@@ -1559,7 +1559,7 @@ test("one batch in twenty-five is traced, and each that starts or ends a turn, a
   readings.listHeard(512)
   readings.listChanged(new Date(now - 38).toISOString())
   readings.listGap({ after: 500, seq: 502, why: "skipped" })
-  readings.ownerFrom(() => ({ watched: 2, compact: 1, negotiated: true, resent: 14, notices: 0 }))
+  readings.ownerFrom(() => ({ watched: 2, compact: 1, patched: 0, negotiated: true, resent: 14, notices: 0 }))
   now += 1_000
   const read = readings.readings()
   assert.deepEqual(read.follows[0]?.lagMs, { samples: 4, p50: 80, p95: 400 })
@@ -1568,7 +1568,7 @@ test("one batch in twenty-five is traced, and each that starts or ends a turn, a
   readings.listFrom(() => [{ promptedAt: new Date(NOW).toISOString() }, {}, { promptedAt: new Date(NOW).toISOString() }])
   assert.equal(describeList(readings.readings().list), "at event 512 · changes arrive in 38 ms typically, 38 ms at worst · read whole again after 1 gap · 2 of 3 Sessions say when you last wrote to them; the rest rank by their start", "how many rows a rail can rank by your messages, and that the rest go by their start")
   assert.equal(describeOwner(read.owner), "2 conversations watched from another device · 1 sent whole, as a device watching reads only the older form · 14 updates sent again after a reconnect")
-  assert.equal(describeOwner({ watched: 0, compact: 0, negotiated: false, resent: 0, notices: 0 }), undefined, "nothing to say")
+  assert.equal(describeOwner({ watched: 0, compact: 0, patched: 0, negotiated: false, resent: 0, notices: 0 }), undefined, "nothing to say")
   for (let index = 0; index < 60; index++) readings.follow(`session:d-1:c-${index + 2}`)
   assert.equal(readings.readings().follows.length, 50, "the latest fifty followed")
 })

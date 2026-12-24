@@ -3,10 +3,8 @@ import type { Duplex } from "node:stream"
 import type { RawData, WebSocket, WebSocketServer } from "ws"
 import {
   CLOSE_CODES,
-  BASE_PATCH_LIVE_FORM,
   COMPACT_LIVE_FORM,
   LiveTail,
-  ROSTER_LIVE_FORM,
   PING,
   PONG,
   PROTOCOL_VERSION,
@@ -26,7 +24,6 @@ import {
   frameFor,
   portTunnelPath,
   readersForm,
-  readsLiveForm,
   saidLiveForm,
   type GatewayClientFrame,
   type MediaStreamId,
@@ -41,6 +38,7 @@ import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-route
 import { LINGER_MS } from "@mako/protocol/live-tail"
 import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
 import { OperationLog } from "./operation-log.js"
+import { writtenFor, type LiveLines } from "./gateway.js"
 import { TunnelMux, type TunnelOpener, type TunnelReadings } from "./port-tunnel.js"
 
 /**
@@ -477,18 +475,7 @@ export interface DirectSink {
 type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof setTimeout> | undefined }
 
 /** An update's number on its runtime, its trace, and the forms it has besides whole. */
-type LiveForms = { n: number; correlationId?: string; compact?: string; rostered?: string; patched?: string }
-
-/** An update as written for its watchers, and its form when above 1. */
-type Written = { line: string; form?: LiveForm }
-
-/** `text`, or the newest of its other forms that `reads`, the form every watcher reads, takes. */
-function writtenFor(text: string, forms: LiveForms, reads: LiveForm): Written {
-  if (forms.patched !== undefined && readsLiveForm(reads, BASE_PATCH_LIVE_FORM)) return { line: forms.patched, form: BASE_PATCH_LIVE_FORM }
-  if (forms.rostered !== undefined && readsLiveForm(reads, ROSTER_LIVE_FORM)) return { line: forms.rostered, form: ROSTER_LIVE_FORM }
-  if (forms.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM)) return { line: forms.compact, form: COMPACT_LIVE_FORM }
-  return { line: text }
-}
+type LiveForms = LiveLines & { n: number; correlationId?: string }
 
 /**
  * Each conversation watched directly: its stream numbered from `DIRECT_SEQ_BASE` up and its last updates kept, as the
