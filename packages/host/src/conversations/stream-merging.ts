@@ -4,7 +4,7 @@ import type { ThreadPage } from "@mako/sessions"
 import type { LiveRequest } from "../contracts/live-conversations.js"
 import { mergeStreamSteps, recordSpanSteps, type StreamMerge } from "@mako/sessions/stream-merge"
 import { atOnce, type Steps } from "@mako/sessions/slices"
-import { inlinedPreview, retainedPreview, toolImages } from "./tool-images.js"
+import { inlinedPreview, readInlinedPreview, retainedPreview, toolImages } from "./tool-images.js"
 
 export const IMAGE_ROWS = 512
 // Each merge gets its own reference. Reusing or paging the entries leaves these coordinates intact. One is kept for
@@ -28,19 +28,42 @@ export function retainedRow(base: ThreadPage, path: string): number | undefined 
 /**
  * `base` as a reader that reads no file of this computer is shown it (a shared page's viewer, a machine): each image
  * the merge took from a live row (`retainedPreview`) back inline, as the record holds it. `at` reads a live row.
+ * Undefined once the images given back come to more than `most` bytes, which no line that carries a page holds: its
+ * reader reads the conversation again instead, page by page.
  */
-export function inlinedBase(base: ThreadPage, at: (row: number) => Entry | undefined): ThreadPage {
-  const rows = attachmentRows.get(base.ref)
-  if (!rows) return base
+export function inlinedBase(base: ThreadPage, at: (row: number) => Entry | undefined, most: number): ThreadPage | undefined {
   let entries: Entry[] | undefined
-  for (const [index, row] of rows) {
+  let added = 0
+  for (const [index, row] of attachmentRows.get(base.ref) ?? []) {
     const entry = base.entries[index - base.start]
     const inlined = entry && inlinedPreview(entry, at(row))
+    if (!inlined || inlined === entry) continue
+    if ((added += inlinedBytes(inlined) - inlinedBytes(entry)) > most) return undefined
+    entries ??= [...base.entries]
+    entries[index - base.start] = inlined
+  }
+  return entries ? { ...base, entries } : base
+}
+
+/**
+ * `inlinedBase` for a whole snapshot, which carries every image of its history: each file read off the loop, one at a
+ * time, so the loop is never held for all of them and no more than one file's bytes are read but not yet given back.
+ */
+export async function readInlinedBase(base: ThreadPage, at: (row: number) => Entry | undefined): Promise<ThreadPage> {
+  let entries: Entry[] | undefined
+  for (const [index, row] of attachmentRows.get(base.ref) ?? []) {
+    const entry = base.entries[index - base.start]
+    const inlined = entry && await readInlinedPreview(entry, at(row))
     if (!inlined || inlined === entry) continue
     entries ??= [...base.entries]
     entries[index - base.start] = inlined
   }
   return entries ? { ...base, entries } : base
+}
+
+function inlinedBytes(entry: Entry): number {
+  if (entry.type !== "tool") return 0
+  return (entry.attachments ?? []).reduce((sum, { source }) => sum + (source.kind === "inline" ? source.data.length : 0), 0)
 }
 
 interface MergedBase {
@@ -108,12 +131,15 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
     }
   }
   const at = { ...supplied !== undefined && { liveStart: start, supplied } }
-  if (covered <= 0 || start === undefined || start < base.start) {
+  if (covered <= 0 || start === undefined) {
     // No block is covered: a place an earlier merge gave names none.
     entries = yield* unplacedSteps(entries, entries.length)
     return { base: entries === base.entries ? base : { ...base, entries }, ...at }
   }
-  const from = Math.min(start - base.start, entries.length)
+  // A page beginning after the live part does is all of it, and the end of what the blocks hold: it is stamped as the
+  // whole would be, so its items keep their names when the pages before it are read in.
+  const suffix = start < base.start
+  const from = suffix ? 0 : Math.min(start - base.start, entries.length)
   const rows = new Map<number, number>()
   // Each entry the merge places is stamped with its live place (`Entry.block`, `MergedEntry`): every desk names the
   // record's copy of an item as it named the live item, whatever it holds of the blocks. One stamped so already, by
@@ -138,7 +164,7 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
       if (reply !== undefined && isReplyEntry(next)) next.reply = reply
       if (next.type === "tool" && liveId !== undefined) next.liveId = liveId
       return next
-    })
+    }, suffix)
   const earlier = from ? yield* unplacedSteps(entries, from) : entries
   const ref = rows.size ? { ...base.ref } : base.ref
   if (rows.size) attachmentRows.set(ref, rows)
