@@ -349,6 +349,14 @@ naming a machine (the person's rule of 2026-10-28): "Changes in its last 40 s we
 **Built:** the words, and the notice goes by itself once the Thread's next turn has run and ended (its agent went on
 from the save), so it never waits on a "Got it". `test:machine-notice-ui`.
 
+**Archiving a Thread whose machine can't start** (2026-12-24). Archiving asks the machine to pack the checkout, so a
+machine that can't start used to leave one way out, "Archive anyway", which kept nothing of the checkout. Now the
+cloud's refusal says what its newest save of the Thread holds. When that save holds all its work, the device archives
+from it at once and asks nothing. Otherwise the toast says exactly what archiving anyway leaves out (what changed after
+the save, and why its newest changes weren't saved, or that no save reached the cloud), with "Try again" first and
+"Archive anyway" beside it. An archive from a save can be restored on a Mac like any other. `CloudArchiver` in
+`packages/host/src/contracts/cloud-archive.ts`; `scripts/test-cloud-archive.ts`.
+
 ## 8. Private repositories, and the wake
 
 **Private repositories without the App.** Every "can't read it" ends in an action: **Give access** with the App's

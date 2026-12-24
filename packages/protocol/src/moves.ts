@@ -294,7 +294,8 @@ export type MoveAnswer = z.infer<typeof MoveAnswerSchema>
  * of the account's devices: begun only while nothing in it works and nothing moves it, packed the same way, released,
  * then `archived`: its machine is deleted, its Sessions leave the account's list, and what the machine packed is kept
  * with its records, so a Mac can take it back later (`done`, as any return ends: `returned`). One whose machine has
- * nothing to pack, or can't start, is archived from `returning`, keeping only its records. An archived Thread takes no
+ * nothing to pack, or can't start, is archived from `returning`, keeping its records and the cloud's newest save of its
+ * checkout, if it has one. An archived Thread takes no
  * work. Any Thread of the cloud's may be archived; only one that came from a device, packed, goes back to one.
  */
 
@@ -326,7 +327,8 @@ export const ReturnStateSchema = z.lazy(() => z.discriminatedUnion("phase", [
   z.object({ phase: z.literal("given-back"), move: z.uuid(), at: z.number(), reason: z.string(), departure: ReturnDepartureSchema, ...ArchiveMarkSchema }).strict(),
   /**
    * Archived: its machine deleted, its Sessions off the account's list, what the machine packed kept for a Mac to take.
-   * Without a departure when its machine had nothing to pack, or couldn't start and the person archived it anyway.
+   * Without a departure when its machine had nothing to pack, or couldn't start and no save of it reached the cloud;
+   * one that couldn't start keeps its newest save as its departure.
    */
   z.object({ phase: z.literal("archived"), move: z.uuid(), at: z.number(), departure: ReturnDepartureSchema.optional(), to: z.literal("archive"), by: z.uuid().optional() }).strict(),
   z.object({ phase: z.literal("returned"), move: z.uuid(), at: z.number(), departure: ReturnDepartureSchema, ...ArchiveMarkSchema }).strict(),
