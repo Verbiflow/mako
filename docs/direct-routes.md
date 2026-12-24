@@ -313,6 +313,9 @@ session. The person never sees which way a call went.
    socket while available and the gateway once that socket is gone. A call
    first sent through the gateway stays there. The gateway link and direct
    listener share `CarriedOperations`, so a repeat joins an existing run.
+   An approval or question answer is such a caller: its host holds it while
+   the link is down and repeats its operation ID when a route comes back
+   (`docs/delivery-queue.md`, "Answers given while the link is down").
 3. **Coming back.**
    - Routes are tried again after 2 s, 10 s, 30 s, 1 min, then every 5 min
      (`DIRECT_RETRY_MS`).

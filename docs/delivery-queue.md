@@ -173,6 +173,28 @@ steer to become a message for the next turn. A late answer or a receipt in the o
 ID. While the bridge call is pending the automatic check waits. After a lost answer the desk backs off and stops
 polling after three checks. The person can check status again or dismiss the local message without canceling it.
 
+### Answers given while the link is down
+
+An approval or a question answered on one device for a Thread another runs is held, not refused, while the link
+between them is down (`HeldAnswers`, `heldOnLoss`). The owner settles an answer by its own id: an approval keeps one
+answer by its digest and answers a repeat of it as it answered the first, a host that restarted refuses an approval
+it didn't raise, and a question's answer goes as the request of the question's id. So the answer is held in the
+watcher's host with its operation id and sent again as that same operation each time something says a link may be
+back: the gateway opening again, a wake, a direct route opening or closing, the account saying the device is
+reachable, or the device's events arriving. A repeat joins the first run while the owner keeps it
+(`CarriedOperations`, ten minutes after it settles); the owner's own receipt answers one after that. Nothing is timed
+or capped beyond the repeats any id-settled call makes (`sendWithRepeats`). The owner's answer settles it: taken, or
+refused when the approval ended or was answered differently, which the card says. The same answer given again while
+one is held (another window, a reload) joins it. An owner the cloud found off before anything reached it refuses the
+answer as it refuses any change there, unless an earlier try may have reached it. The card says "Sending your
+answer…" meanwhile and takes no second click; a window that stops waiting before its host keeps saying so until the
+approval leaves the conversation. Before, the answer failed as "check that your last action went through", and the
+person had to look and answer again once the link was back (`test:cloud-conversations`, `scripts/test-live-door.ts`,
+and the scorecard's `--write-while-down`).
+
+Messages and steers don't go again this way. A repeat of one could reach a restored cloud machine without the first
+one's receipt, so they follow the outbox's receipts as above.
+
 Direct messages and answers to a Fin also have request IDs. If the reply is lost, the Fin may have moved
 to a host that lacks the receipt. Reconnecting never resends the message or answer.
 

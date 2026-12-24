@@ -1573,7 +1573,10 @@ bytes, a long output once its row opens), how long after the owner it shows
 sleeping owner. It also counts what the watcher was sent, how much of that
 was a whole history page, and its desk's rereads. `--direct` measures over a
 direct route, with `--cloud-delay` putting the cloud as far off as a real
-one. It stops before measuring unless the owner's first turn reached the
+one. `--write-while-down` makes the watcher's writes (its approval answer,
+its question answer and its message) while its link is down, a cut keeping
+the link refusing for as long as a stall lasts, and reports each write's
+outcome and `writeMs`. It stops before measuring unless the owner's first turn reached the
 stand-in model, so a harness that found a real sign-in never answers it.
 
 The account's rows here (`CloudConversations`) take nothing from a catalog that
