@@ -280,9 +280,10 @@ conversations?.live`) rather than a domain importing another's files.
 - **A journal keeps a turn index** (`turn_index`, `turnRowOf`): a line for
   each block that begins a turn or names a request, written in the
   transaction that writes the block, on the journal's connection and on the
-  writer's, and removed with it at a rewind. A cold open reads the index and
-  the newest blocks (`readTurnIndex`) and never walks `blocks`, on the host's thread and with
-  no reader (`turnIndexWhole`): 35 to 50 ms in slices for a 150 MB
+  writer's, and removed with it at a rewind. A cold open of a journal whose
+  turn index is whole reads it and the newest blocks (`readTurnIndex`) and
+  never walks `blocks`, on the host's thread and with no reader
+  (`journalIndexes`): 35 to 50 ms in slices for a 150 MB
   conversation of 5,330 requests that took 2.3 s to walk, 8 to 10 s with its
   pages out of the disk's cache. The index is whole only once built from a walk
   (`buildTurnIndex`, on the reader's thread at a journal's first cold open);
@@ -294,12 +295,24 @@ conversations?.live`) rather than a domain importing another's files.
 - **And a reply index** (`reply_index`, `replyRowOf`): a line for each block
   that changes where a reply opens or ends (a marker, a provider's retries, an
   unread record line, a block naming its model or carrying the turn's usage),
-  kept as the turn index is and whole through `progress` row 3. A cold read
-  finds where the reply a page begins inside of opened from these lines
-  (`ColdJournal.replyOpened`), never by reading back through a long reply's
-  rows: for a 50,000-block reply, 0.1 ms after a 1 to 3 ms open, where
-  reading the rows back took 270 ms of CPU in 48 slices. Across the 60
-  largest journals on one machine it held 0.17 lines a turn (at most 3.2).
+  kept as the turn index is and whole through `progress` row 3. Where both
+  indexes are whole, a cold read finds where the reply a page begins inside
+  of opened from these lines (`ColdJournal.replyOpened`), never by reading
+  back through a long reply's rows: for a 50,000-block reply, 0.1 ms after a
+  1 to 3 ms open, where reading the rows back took 270 ms of CPU in 48 slices.
+  A journal whose turn index is whole and whose reply index isn't (one an
+  older build wrote, or committed to since) opens from its turn index at
+  once and reads a reply's rows in steps; the open asks a reader thread to
+  build the reply index (`buildReplyIndex`), which walks only the rows it
+  keeps and writes its few lines in a short transaction, and the next open
+  reads it. Waiting on a full walk instead, the first open of a 50,000-block
+  journal took 173 to 247 ms with its pages cached; from the turn index it
+  takes 16 to 63 ms. The view holds only the reply index's own lines beside
+  the turn rows it holds already: 3 to 10 KB for 2,500 to 10,000 turns, where
+  a copy of every turn row took 223 to 860 KB. Across the 60 largest journals
+  on one machine it held 0.17 lines a turn (at most 3.2). A build that
+  doesn't know a journal's tables (a later build's) keeps it as
+  `newer-layout` in the cold journal check, not as unreadable.
 - **The Thread store keeps what a commit didn't change.** The parent edges,
   each Thread's record and its conversations stand through a commit that
   wrote none of the tables they're read from, and are read again after one

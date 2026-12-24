@@ -213,9 +213,10 @@ Four rules hold this together, and each has a specific failure it prevents:
   that reply opened (`replyOpened`, `baseReplyOpened`), so a desk holding
   only its later pages names it as one holding all of it
   (`test-long-reply-names.ts`). A cold journal answers from its reply index
-  (`reply_index`, below in `docs/architecture.md`) in a few lookups; one an
-  older build wrote reads the reply's rows back in steps until it is indexed
-  again. A whole base page a batch carries that begins before the window says
+  (`reply_index`, below in `docs/architecture.md`) in a few lookups. One
+  whose reply index isn't whole (an older build wrote it) opens from its turn
+  index all the same and reads the reply's rows back in steps, while a reader
+  thread builds the reply index for its next open. A whole base page a batch carries that begins before the window says
   where its reply opened as of the merge that named it, and the desk takes
   that opener with it (`splicedBase`), so a watcher whose page begins inside a
   reply follows the owner when a later merge names the reply otherwise
