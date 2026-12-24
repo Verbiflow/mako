@@ -20,6 +20,11 @@ import { atSize, capturedPage, navigate, wheelUntil, withMotion } from "./lib/te
  *   refusal arrives after the repair completed; and a turn the window let go of (`&release`), read again as the reader
  *   scrolls back to it.
  *
+ * Each also when it's shown or asked for again while its read is out, joining that read, and the refusal it shares
+ * arrives after the repair completed. While a read waits it says so with nothing to press, a view refused meanwhile
+ * raises no notice, and a row closed while it waits stops waiting; one still waiting when this desk's host restarts
+ * asks again, though the new host names nothing.
+ *
  * The mock desk's host refuses as Electron hands a refusal to a window, after its own words.
  *
  * Screenshots go to the printed directory, or to the directory given as the first argument.
@@ -61,9 +66,9 @@ async function check() {
   withMotion(app)
   await app.whenReady()
   const watchdog = setTimeout(() => {
-    console.error("Read again verification exceeded its 360-second limit")
+    console.error("Read again verification exceeded its 540-second limit")
     app.exit(1)
-  }, 360_000)
+  }, 540_000)
   const window = new BrowserWindow({ width: 1280, height: 800, useContentSize: true, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   atSize(window, 1280, 800)
   const page = window.webContents
@@ -140,6 +145,21 @@ async function check() {
   await until(drawn, "the chart refused as the repair completed drawn")
   console.log("A chart whose refusal arrives after the repair completed draws by itself")
 
+  // Shown again while its read is still out, a chart joins that read. Told meanwhile that it can be read, the refusal it
+  // shares came after, so it asks again, though it began after the telling.
+  await openChart("&repairing", holdFiles)
+  await until("window.__released.length > 0", "the chart's read on its way")
+  await evaluate("window.awayScene.repaired(), true")
+  await evaluate(`${button("checkout-latency.png")}.click(), true`)
+  await until(`!document.querySelector('[data-live-conversation] [data-inline-file-preview]')`, "the chart's call closed")
+  await evaluate(`${button("checkout-latency.png")}.click(), true`)
+  await until(`Boolean(document.querySelector('[data-live-conversation] [data-inline-file-preview]'))`, "the chart's call open again")
+  await wait(500)
+  assert.equal(await evaluate("window.__fileReads"), 1, "shown again, it joins the read already out")
+  await evaluate(release)
+  await until(drawn, "the chart that joined a read refused as the repair completed drawn")
+  console.log("A chart shown again while its read was out, refused after the repair completed, draws by itself")
+
   // Another failure isn't the host's to fix by reading its list again: it stays until the person asks.
   await openChart("", `(() => {
     window.__fileReads = 0
@@ -189,18 +209,74 @@ async function check() {
   })()`
 
   // The rest of the newest turn's long command output, read as its row opens.
-  await showLong()
+  // How many reads and components wait to be told a conversation can be read again (`readAgain`).
+  const waitingNow = "import('/src/state/transcript-owner.ts').then(({ readAgainWaiting }) => readAgainWaiting())"
   // Its id carries the place of the page it came on.
   const run = `document.querySelector('[data-transcript-tool$=":long-run"] button')`
+  const runWords = `(document.querySelector('[data-transcript-tool$=":long-run"]')?.innerText ?? "")`
   const group = `[...document.querySelectorAll('[data-live-conversation] button')].filter((node) => node.innerText.includes("Ran a command")).at(-1)`
+  const outputRead = `!${refusal}.test(${words}) && (${words}).split("keeps its rows by path").length > 100`
+  await showLong()
   await until(`Boolean(${group})`, "the newest turn's calls")
   await evaluate(`${group}.click(), true`)
   await until(`Boolean(${run})`, "the newest turn's command")
+  // The prompt index, refused as the Thread opened, waits too.
+  await wait(1_000)
+  const listening = await evaluate(waitingNow)
   await evaluate(`${run}.click(), true`)
-  await until(`${refusal}.test(${words})`, "the rest of its output refused while the listing is repaired")
+  await until(`${refusal}.test(${runWords})`, "the rest of its output refused while the listing is repaired")
+  await wait(1_000)
+  // The window's view, read again as the Thread opened, was refused as well, and says nothing either.
+  assert.doesNotMatch(await evaluate("document.body.innerText"), /could not refresh|Error invoking remote method/, "a view refused during a repair raises no notice")
+  assert.doesNotMatch(await evaluate(runWords), /Try again/, "the output waits, offering nothing to press")
+  await capture("tool-output-waiting-during-repair")
+  assert.equal(await evaluate(waitingNow), listening + 1, "the row waits to be told it can read it")
+  // Closed while it waits, it no longer does.
+  await evaluate(`${run}.click(), true`)
+  await until(`${waitingNow}.then((count) => count === ${listening})`, "the closed row's wait gone")
+  await evaluate(`${run}.click(), true`)
+  await until(`${refusal}.test(${runWords})`, "refused again as it opens again")
+  // This desk's host restarts during the repair: the new one never refused it and names nothing, yet the row asks again.
+  await evaluate("window.longScene.restarted(), true")
+  await until(outputRead, "the rest of its output read once the host restarted")
+  console.log("The rest of a long output refused while the listing was repaired, with no notice, is read by itself once the host restarts")
+
+  await showLong()
+  await evaluate(`${group}.click(), true`)
+  await until(`Boolean(${run})`, "the newest turn's command")
+  await evaluate(`${run}.click(), true`)
+  await until(`${refusal}.test(${runWords})`, "the rest of its output refused while the listing is repaired")
   await evaluate("window.longScene.repaired(), true")
-  await until(`!${refusal}.test(${words}) && (${words}).split("keeps its rows by path").length > 100`, "the rest of its output read once the repair completed")
+  await until(outputRead, "the rest of its output read once the repair completed")
   console.log("The rest of a long output refused while the listing was repaired is read by itself once the repair completes")
+
+  // Opened again while its read is out, the row joins that read, and asks again once it's refused after the telling.
+  await showLong()
+  await evaluate(`(() => {
+    const read = window.mako.liveRead
+    Object.assign(window, { __details: 0, __released: [], __holding: true })
+    window.mako.liveRead = (id, input) => {
+      if (input?.kind !== "detail") return read(id, input)
+      window.__details++
+      const answer = read(id, input)
+      if (!window.__holding) return answer
+      answer.catch(() => {})
+      return new Promise((resolve, reject) => window.__released.push(() => answer.then(resolve, reject)))
+    }
+    return true
+  })()`)
+  await evaluate(`${group}.click(), true`)
+  await until(`Boolean(${run})`, "the newest turn's command")
+  await evaluate(`${run}.click(), true`)
+  await until("window.__released.length > 0", "the rest of its output asked for")
+  await evaluate("window.longScene.repaired(), true")
+  await evaluate(`${run}.click(), true`)
+  await evaluate(`${run}.click(), true`)
+  await wait(500)
+  assert.equal(await evaluate("window.__details"), 1, "opened again, it joins the read already out")
+  await evaluate(release)
+  await until(outputRead, "the rest of an output that joined a read refused as the repair completed")
+  console.log("A long output opened again while its read was out, refused after the repair completed, is read by itself")
 
   // The rest of that output failing otherwise isn't the host's to fix by reading its list again: it waits for the person.
   await showLong("")
@@ -234,9 +310,28 @@ async function check() {
   await wait(1_000)
   const loaded = await evaluate(questions)
   assert.ok(loaded < 200, `only the newest page's questions while the index is refused (${loaded})`)
+  const promptWaits = "import('/src/state/prompt-index.ts').then(({ promptIndexWaits }) => JSON.stringify(promptIndexWaits()))"
+  assert.equal(JSON.parse(await evaluate(promptWaits)).reasking, 1)
+  // Asked again while the repair lasts (its next demand, 5 s on) and refused again: it still waits once.
+  const indexWaiting = await evaluate(waitingNow)
+  await wait(5_100)
+  await evaluate(`import('/src/state/prompt-index.ts').then(({ wantPromptIndex }) => (wantPromptIndex(${JSON.stringify(long)}), true))`)
+  await wait(1_000)
+  assert.equal(await evaluate(waitingNow), indexWaiting, "a second refusal replaces the first one's wait")
+  assert.equal(JSON.parse(await evaluate(promptWaits)).reasking, 1)
   await evaluate("window.longScene.repaired(), true")
   await until(`${questions} === 200`, "every question once the repair completed")
+  // Read, it waits on nothing, and no longer watches the window's store.
+  assert.deepEqual(JSON.parse(await evaluate(promptWaits)), { reasking: 0, askAgain: 0, watching: false })
   console.log(`A prompt index refused while the listing was repaired is read by itself once the repair completes (${loaded} questions, then 200)`)
+
+  // This desk's host restarts during the repair, before the next demand (5 s on) would ask: the new host names
+  // nothing, yet the index is asked for again.
+  await showLong()
+  await until(`${promptWaits}.then((waits) => JSON.parse(waits).reasking === 1)`, "the index refused as the Thread opened")
+  await evaluate("window.longScene.restarted(), true")
+  await until(`${questions} === 200`, "every question once the host restarted")
+  console.log("A prompt index refused while the listing was repaired is read by itself once the host restarts")
 
   // A turn the window let go of, read again as the reader scrolls back down to it during a repair.
   const releasedTurns = `import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[${JSON.stringify(long)}]?.releasedTurns?.length ?? 0)`
@@ -268,6 +363,7 @@ async function check() {
   await wait(1_500)
   const asked = await evaluate("window.__earlier")
   assert.equal(await evaluate(held), before, "the earlier page refused while the listing is repaired")
+  assert.doesNotMatch(await evaluate("document.body.innerText"), /could not refresh|Error invoking remote method/, "a view refused during a repair raises no notice")
   await capture("earlier-refused-during-repair")
   await evaluate("window.longScene.repaired(), true")
   await until(`${held}.then((count) => count > ${before})`, "the earlier page read in once the repair completed")

@@ -26,6 +26,7 @@ const { hydrateLive, applyLiveBatch, applyLiveSnapshot, listLive, recaptureLive,
 const { loadReleasedLiveTurn } = await import("../src/state/live-history")
 const { watchLiveResidency } = await import("../src/state/live-residency")
 const { readingLive } = await import("../src/state/live-door")
+const { readAgain, readAgainCount, readBeganAt } = await import("../src/state/transcript-owner")
 const { liveReadingSource, transcriptReaders } = await import("../src/state/transcript-reading")
 installMockBridge()
 
@@ -298,6 +299,23 @@ try {
     assert.equal(current(fixture).history!.token, token)
     assert.ok(current(fixture).releasedTurns?.includes(turn))
     assert.equal(fixture.calls.filter(input => input.kind === "range").length, 0, "a failed recapture never falls back to the stale range")
+  }
+  {
+    // A turn asked for again while its load is out joins that load, and is asked again past the count the load began
+    // at: told meanwhile that the conversation can be read, the refusal it shares came after the telling.
+    const { fixture, turn } = await released()
+    const id = fixture.source.session.id
+    const waiting = gate(fixture, "snapshot")
+    const first = loadReleasedLiveTurn(id, turn.id)
+    await waiting.arrived
+    const began = readAgainCount(id)
+    readAgain([id])
+    const joined = loadReleasedLiveTurn(id, turn.id)
+    assert.equal(joined, first, "it joins the load already out")
+    assert.equal(readBeganAt(id, joined), began)
+    waiting.release()
+    await first
+    console.log("PASS: a turn asked for again while its load is out is asked again past the count that load began at")
   }
   assert.equal(readingLive(), false, "every operation releases its retirement record")
 } finally {
