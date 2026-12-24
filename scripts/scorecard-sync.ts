@@ -230,7 +230,7 @@ async function device(): Promise<void> {
   const carried = { events: new Map<string, { n: number; bytes: number }>(), reads: { n: 0, bytes: 0 } }
   const followed = new Set<string>()
   const seen = new Map<string, number>()
-  const rereads: Array<{ at: number; why: string }> = []
+  const rereads: Array<{ at: number; why: string; bytes: number }> = []
   let state: typeof import("../src/state/live-recovery.ts") | undefined
   let acp: typeof import("../src/state/acp-state.ts") | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
@@ -347,7 +347,7 @@ async function device(): Promise<void> {
             carried.reads.n += 1
             carried.reads.bytes += encoded?.length ?? 0
             const why = WhySchema.safeParse(callArgs[1]).data?.why
-            rereads.push({ at: now(), why: why ?? channel })
+            rereads.push({ at: now(), why: why ?? channel, bytes: encoded?.length ?? 0 })
           }
           // SAFETY: the desk's bridge decodes each answer as the window does.
           return decodeRuntimeValue(encoded) as Result
@@ -682,6 +682,14 @@ function peer(name: string, channel: Channel): Promise<Peer> {
   })
 }
 
+/** The fields that say how an item is kept, not what a desk draws of it: a record's entry and the live item differ in them. */
+const KEPT_AS = new Set(["id", "anchor", "origin", "timestamp", "requestId"])
+
+/** What a family's items show, as `items` wrote them, one JSON line each, with how each is kept left out. */
+function shownWords(text: string): string {
+  return text.split("\n").map((line) => JSON.stringify(JSON.parse(line, (key: string, value: JsonValue) => (KEPT_AS.has(key) ? undefined : value)))).join("\n")
+}
+
 /** Where two desks' drawings of an item part: the first character they differ at, and a little of each from there. */
 function difference(key: string, mine: string | undefined, theirs: string | undefined): string {
   if (mine === undefined || theirs === undefined) return `${key}: ${mine === undefined ? "the owner" : "the watcher"} drew none of it`
@@ -733,7 +741,8 @@ async function driver(): Promise<void> {
    * screen) and is reached on a loopback port through a tunnel that also carries its link back here.
    */
   const start = async (name: string, remote: boolean, port: number) => {
-    if (!remote) return peer(name, spawned(tsx, [...script, ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : [])]))
+    // A device here keeps its data where the driver's is asked to be, and past the run with `--keep`, as one over SSH does.
+    if (!remote) return peer(name, spawned(tsx, [...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : [])]))
     const dir = TextSchema.parse(values["remote-dir"])
     const devicePort = 47_000 + Math.floor(Math.random() * 900)
     const remoteArgs = [...script, "--listen", String(devicePort), ...(values["remote-root"] ? ["--root", values["remote-root"]] : []), ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
@@ -841,7 +850,7 @@ async function driver(): Promise<void> {
   await sleep(2_000)
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -929,6 +938,8 @@ async function driver(): Promise<void> {
       const differs = families.filter((key) => mine?.[key] !== theirs?.[key])
       sample.complete = families.every((key) => mine?.[key] !== undefined) ? differs.length === 0 : null
       if (differs.length) sample.diff = differs.map((key) => difference(key, mine?.[key], theirs?.[key])).join("\n")
+      // Whether what differs is only how the items are kept: the same words shown, under other ids on one of the two desks.
+      if (differs.length) sample.sameWords = differs.every((key) => mine?.[key] !== undefined && theirs?.[key] !== undefined && shownWords(mine[key]) === shownWords(theirs[key]))
       if (kind === "image") {
         // An image is complete where the watcher's desk loads the same bytes the owner's does, however it's carried.
         const [ownerImage, watcherImage] = await Promise.all([owner.ask("media", { conversation: id, name: `mkimg${n}w1.png` }), watcher.ask("media", { conversation: id, name: `mkimg${n}w1.png` })]).then((both) => both.map((each) => MediaSchema.parse(each)))
