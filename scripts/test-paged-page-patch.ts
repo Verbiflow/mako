@@ -105,7 +105,9 @@ try {
   const direct = new DirectWatchers<string>("direct-test", (_watcher, frame) => void (frame.type === "event" && delivered.push(frame.event.event.text)), () => BASE_PATCH_LIVE_FORM, () => 1_000)
   direct.watch(id, "watcher", 0)
   const forms = { compact: gatewayCompactLine(sentLong), rostered: directRosteredLine(sentLong), patched: directPatchedLine(sentLong) }
-  direct.live(id, gatewayEventLine("event", sentLong).text, { n: 1, ...Object.fromEntries(Object.entries(forms).filter(([, text]) => text !== undefined)) })
+  const whole = gatewayEventLine("event", sentLong)
+  assert.ok(whole.fit !== "too-large", "its whole line, the notice that the history changed, goes")
+  direct.live(id, whole.text, { n: 1, ...Object.fromEntries(Object.entries(forms).filter(([, text]) => text !== undefined)) })
   direct.close()
   assert.equal(delivered.length, 1)
   // SAFETY: a live batch event's line in any form is written as `{ batch }`.
