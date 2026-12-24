@@ -115,6 +115,8 @@ const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().option
 const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
 const MaybePermissionSchema = PermissionSchema.nullable()
 const ItemsSchema = z.record(z.string(), z.string())
+/** A device's answer to `stop`: what it couldn't remove or end. */
+const StoppedSchema = z.object({ left: z.array(z.string()) })
 const MediaSchema = z.object({ kind: z.string().optional(), sha256: z.string().optional(), size: z.number().optional(), error: z.string().optional() })
 /** Each kind's marker family: what the owner's desk and the watcher's both draw of it. */
 const FAMILY = {
@@ -249,7 +251,7 @@ function killHost(child: ChildProcess | undefined): void {
  * kill from outside reaches. One that doesn't answer, or isn't gone in time, gets a SIGTERM (the same stop, by signal),
  * and past that is killed.
  */
-async function quitHost(child: ChildProcess | undefined, socket: string, client: string): Promise<void> {
+async function quitHost(child: ChildProcess | undefined, socket: string, client: string, stays: (what: string) => void): Promise<void> {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return
   const exited = new Promise<true>((resolve) => child.once("exit", () => resolve(true)))
   const within = (ms: number) => Promise.race([exited, sleep(ms).then(() => false)])
@@ -266,7 +268,7 @@ async function quitHost(child: ChildProcess | undefined, socket: string, client:
     child.kill("SIGTERM")
     if (await within(10_000)) return
   }
-  process.stderr.write(`host ${child.pid} didn't stop; killing it, which can leave what it started\n`)
+  stays(`host ${child.pid} didn't stop; killing it, which can leave what it started`)
   killHost(child)
   await within(10_000)
 }
@@ -547,12 +549,19 @@ async function device(): Promise<void> {
       return tools.map((tool) => `${tool.name ?? tool.type}(${Object.keys(tool.parameters?.properties ?? {}).join(",")})${tool.tools ? `[${tool.tools.map((inner) => inner.name).join(",")}]` : ""}`)
     },
     stop: async () => {
-      // Its folders are gone before it answers, so a driver that ends this device's task next takes nothing with it.
+      // Its folders are gone before it answers, so a driver that ends this device's task next takes nothing with it;
+      // what couldn't go is in the answer, for the driver to count.
       await finish()
       setTimeout(() => process.exit(0), 500)
-      return true
+      return { left: stayed }
     },
   } satisfies Record<string, Op>
+  /** What this device's stop couldn't remove or end, as it says it, so the run that stopped it can count it. */
+  const stayed: string[] = []
+  const stays = (what: string) => {
+    stayed.push(what)
+    process.stderr.write(`${what}\n`)
+  }
   let removed = false
   const removeFolders = () => {
     if (values.keep) return
@@ -561,7 +570,7 @@ async function device(): Promise<void> {
       try {
         rmSync(folder, { recursive: true, force: true, maxRetries: 5 })
       } catch (error) {
-        process.stderr.write(`its folder ${folder} stays: ${error instanceof Error ? error.message : String(error)}\n`)
+        stays(`its folder ${folder} stays: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
     removed = true
@@ -569,15 +578,16 @@ async function device(): Promise<void> {
   let finished: Promise<void> | undefined
   /** Stops the host, then removes this device's folders once nothing it started is left to write into them. Once. */
   const finish = () => (finished ??= (async () => {
-    await quitHost(child, socket, client)
+    await quitHost(child, socket, client, stays)
     await release?.()
     removeFolders()
     if (values.keep) return
-    // Said rather than hidden: a process the host's stop didn't end that wrote into the folder after its removal.
+    // Said rather than hidden: a process the host's stop didn't end, or a call still under way (a lease taken as the
+    // host started), that wrote into either folder after its removal.
     await sleep(1_000)
-    if (!existsSync(root)) return
-    process.stderr.write(`its folder ${root} came back after its removal: ${readdirSync(root, { recursive: true }).slice(0, 20).join(", ")}\n`)
-    removeFolders()
+    const back = [root, hostFolder].flatMap((folder) => (folder && existsSync(folder) ? [folder] : []))
+    for (const folder of back) stays(`its folder ${folder} came back after its removal: ${readdirSync(folder, { recursive: true }).slice(0, 20).join(", ")}`)
+    if (back.length) removeFolders()
   })())
   // The last resort, for an exception nothing caught: no time to wait for the host's own stop there.
   process.once("exit", () => {
@@ -919,7 +929,8 @@ async function driver(): Promise<void> {
    * what says it ended, not a guess at how long that takes; one that doesn't answer or end in time is ended with its task.
    */
   const stopping = (it: Peer) => cleanups.push(async () => {
-    await Promise.race([it.ask("stop").catch(() => null), sleep(60_000)])
+    const stopped = await Promise.race([it.ask("stop").catch(() => null), sleep(60_000)])
+    for (const what of StoppedSchema.safeParse(stopped).data?.left ?? []) leftBehind(`the ${it.name} device: ${what}`)
     if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) leftBehind(`the ${it.name} device didn't end when stopped`)
   })
   const owner = await start("owner", ownerRemote, ownerPort)
@@ -982,7 +993,6 @@ async function driver(): Promise<void> {
   const firstTurn = heard ? await idle(owner, conversation) : "unheard"
   if (!heard) {
     const requests = JSON.stringify(await owner.ask("prompts")).length
-    await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
   }
   await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: approvals, modeId: "access:ask", title: "Scorecard approvals", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
