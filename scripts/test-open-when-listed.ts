@@ -1,7 +1,7 @@
 // A window asked to open a conversation it doesn't list yet (another device's, on a slow link, listed here seconds
 // after its owner reported it) opens it once the listing names it: the one it last showed at its first start, a
 // reload's, one a notification or a link names, and one the menu bar names, past the 8 s it used to give up after.
-// Unless the person picked something else meanwhile: then it stays theirs.
+// Unless the person opened anything meanwhile, a pane included, even if they came back: then the screen stays theirs.
 import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { setImmediate as tick, setTimeout as sleep } from "node:timers/promises"
@@ -35,6 +35,9 @@ const { acpStore } = await import("../src/state/acp-state")
 const { acp } = await import("../src/state/acp")
 const { hydrateLiveSummaries, listLive } = await import("../src/state/live-recovery")
 const { installNotificationEnvironment, notificationsStore, openSubjectId } = await import("../src/state/notifications")
+const { openWhenListed, heldOpen } = await import("../src/state/open-when-listed")
+const { automationsPane, inboxView, inboxViewStore } = await import("../src/state/inbox-view")
+const { openNotificationSubject } = await import("../src/state/notification-open")
 installMockBridge()
 mock.method(toast, "error", () => "fixture")
 mock.method(toast, "info", () => "fixture")
@@ -131,7 +134,6 @@ await test("a conversation listed after the person opened another doesn't take t
 await test("a notification and a link open their conversation once it's listed", async () => {
   // A notification, and a link, naming a conversation the window doesn't list yet open it once it's listed.
   // The desk's environment (`bindNotifications`), but for what opens a notice's subject, which is the window's own.
-  const { openNotificationSubject } = await import("../src/state/notification-open")
   const stop = installNotificationEnvironment({
     visibleSubjects: () => new Set(), focused: () => true, now: () => Date.now(), cue: () => {}, toast: () => {}, dismissToast: () => {},
     desktop: async () => true, dismissDesktop: () => {}, badge: () => {}, schedule: () => () => {}, announces: () => true,
@@ -156,6 +158,89 @@ await test("a notification and a link open their conversation once it's listed",
   await settled()
   assert.ok(shown(linked.session.id), "a link's conversation opens once it's listed")
   stop()
+})
+
+await test("a reconnect's listing opens the ask it names", async () => {
+  acpStore.set({ activeKey: null })
+  const own = elsewhere(8)
+  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  listed.add(own.session.id)
+  hydrateLiveSummaries([own], true)
+  await settled()
+  assert.ok(shown(own.session.id), "the host coming back lists it, and that opens it")
+})
+
+await test("a listing of another conversation leaves the ask held", async () => {
+  acpStore.set({ activeKey: null })
+  const own = elsewhere(9)
+  const other = elsewhere(10)
+  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  list(other)
+  await settled()
+  assert.deepEqual(heldOpen(), { id: own.session.id, cause: "menu-bar" }, "still held for its own listing")
+  list(own)
+  await settled()
+  assert.ok(shown(own.session.id))
+})
+
+await test("a pane the person opened meanwhile stays open, and the conversation doesn't take the screen", async () => {
+  // A notice for a conversation not listed yet; the person turns to Automations before it's listed.
+  const stop = installNotificationEnvironment({
+    visibleSubjects: () => new Set(), focused: () => true, now: () => Date.now(), cue: () => {}, toast: () => {}, dismissToast: () => {},
+    desktop: async () => true, dismissDesktop: () => {}, badge: () => {}, schedule: () => () => {}, announces: () => true,
+    open: (subject) => void openNotificationSubject(subject),
+  })
+  acpStore.set({ activeKey: null })
+  const own = elsewhere(11)
+  inboxView.open()
+  openSubjectId(`live:${own.session.id}`)
+  await settled()
+  assert.equal(inboxViewStore.get().open, true, "the Inbox stays open until the conversation opens")
+  automationsPane.open()
+  list(own)
+  await settled()
+  assert.equal(acpStore.get().activeKey, null, "the listing doesn't swap the conversation in")
+  assert.equal(inboxViewStore.get().automations, true, "nor close the pane the person opened")
+  automationsPane.close()
+  stop()
+})
+
+await test("the person going to another conversation and back keeps the screen theirs", async () => {
+  // A-B-A: what's on screen when the listing lands is what it was at the ask, but the person moved meanwhile.
+  const first = elsewhere(12)
+  const second = elsewhere(13)
+  const own = elsewhere(14)
+  list(first)
+  list(second)
+  acp.open(first.session.id)
+  openWhenListed(own.session.id, "reload", (key) => acp.open(key))
+  acp.open(second.session.id)
+  acp.open(first.session.id)
+  list(own)
+  await settled()
+  assert.equal(acpStore.get().activeKey, first.session.id, "the person's own pick stays")
+})
+
+await test("the scorecard's start measures the held open, and leaves the window's storage as it was", async () => {
+  const { restoreAtStart } = await import("./lib/scorecard-restore")
+  const desk = (live: LiveSnapshot[]) => ({ boot: async () => ({ live }), hydrateLiveSummaries, store: acpStore, heldOpen })
+  // Made as the owner creates it: not listed yet, so held until the listing names it.
+  acpStore.set({ activeKey: null })
+  const own = elsewhere(15)
+  const starting = restoreAtStart(desk([]), own.session.id, 5_000)
+  await settled()
+  assert.equal(globalThis.localStorage, local, "the app's storage is back as soon as the start has read it")
+  assert.equal(globalThis.sessionStorage, perWindow, "and the window's")
+  list(own)
+  const restored = await starting
+  assert.equal(restored.held, true, "the start held it for its listing")
+  assert.ok(shown(own.session.id))
+  // Listed already: said so, as the other path.
+  acpStore.set({ activeKey: null })
+  const listedAlready = elsewhere(16)
+  list(listedAlready)
+  await settled()
+  assert.equal((await restoreAtStart(desk([listedAlready]), listedAlready.session.id, 5_000)).held, false)
 })
 
 await test("the menu bar opens its conversation once it's listed, past 8 s", async () => {
