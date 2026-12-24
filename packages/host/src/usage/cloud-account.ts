@@ -576,8 +576,13 @@ export class CloudAccounts {
   #joining = false
   #token: HeldToken | undefined
   #tokenRequest: Promise<string> | undefined
-  /** How long the last request for a connection token took to be answered: a round trip to the cloud, or a little more. */
+  /**
+   * How long the last request for a connection token took to be answered, a round trip to the cloud or a little more:
+   * none once the network changes or the Mac wakes (`#checkLinks`), as a link's own round trip is measured afresh then.
+   */
   #tokenMs: number | undefined
+  /** When the links were last told the path may have changed: a token asked for before then timed the old path. */
+  #pathAt = 0
   #networkWatch: AbortController | undefined
   #networkBurst: NodeJS.Timeout | undefined
   #networkQuietUntil = 0
@@ -792,6 +797,7 @@ export class CloudAccounts {
       for (;;) {
         await delay(interval * 1000, undefined, { signal: stoppingSignal(signal) })
         if (Date.now() >= deadline) return this.#joinEnded({ kind: "timed-out", message: "The code expired before it was confirmed. Join again for a new one." })
+        const asked = performance.now()
         const polled = await this.#fetch("devices.code-token", new URL("/oauth/token", cloud), {
           method: "POST",
           headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
@@ -805,6 +811,7 @@ export class CloudAccounts {
         })
         if (!polled) continue
         if (polled.ok) {
+          this.#tokenAnswered(asked)
           const token = DeviceTokenSchema.parse(await polled.json())
           await this.#signedIn({
             credential: token.refresh_token,
@@ -2452,6 +2459,8 @@ export class CloudAccounts {
 
   /** A viewer can lose its socket while both of this device's own links keep answering. */
   #checkLinks(reason: "path" | "network"): void {
+    this.#tokenMs = undefined
+    this.#pathAt = performance.now()
     this.#accountLink?.wake(reason)
     this.#runtimeLink?.wake(reason)
     for (const session of this.#sessions) session.wake()
@@ -2549,6 +2558,8 @@ export class CloudAccounts {
 
   async #enroll(code: string, verifier: string): Promise<void> {
     const cloud = this.#require()
+    // The enrolment brings the first connection token: what it took times the first dial, as a refresh's would.
+    const asked = performance.now()
     const response = await this.#fetch("devices.enroll", new URL("/v1/devices/enroll", cloud), {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
@@ -2556,6 +2567,7 @@ export class CloudAccounts {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_MS),
     })
+    this.#tokenAnswered(asked)
     if (!response.ok) throw new CloudAccountError(await problemOf(response, "Mako couldn't finish signing in. Try again."))
     await this.#signedIn(EnrollmentSchema.parse(await response.json()))
   }
@@ -2789,8 +2801,9 @@ export class CloudAccounts {
         credential: this.#credential(),
         heartbeatMs: PING_MS,
         // Its connections are dialed to the address its token comes from, with that token: before one has shown its
-        // round trip, a dial is timed at what the account's links have shown, or at what asking for the token took.
-        roundTrip: () => this.#accountLink?.roundTrip() ?? this.#runtimeLink?.roundTrip() ?? this.#tokenMs,
+        // round trip, a dial is timed at the longest of what the account's links show for the path now and what asking
+        // for the token took.
+        roundTrip: () => longest([this.#accountLink?.roundTrip(), this.#runtimeLink?.roundTrip(), this.#tokenMs]),
         onClosing: (_endpoint, reason) => {
           const ending = endingOf(reason)
           if (ending === "removed") void this.#removed()
@@ -2859,6 +2872,11 @@ export class CloudAccounts {
     return this.#tokenRequest
   }
 
+  /** A request for a connection token, asked at `asked`, was answered now: unless the path changed since. */
+  #tokenAnswered(asked: number): void {
+    if (asked >= this.#pathAt) this.#tokenMs = performance.now() - asked
+  }
+
   async #refresh(): Promise<string> {
     const stored = this.#stored
     if (!stored) throw new Removed()
@@ -2869,7 +2887,7 @@ export class CloudAccounts {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_MS),
     })
-    this.#tokenMs = performance.now() - asked
+    this.#tokenAnswered(asked)
     if (response.status === 401) {
       const reused = /used somewhere else/.test(await problemOf(response, ""))
       if (this.#stored !== stored) throw new Removed()
@@ -3338,4 +3356,11 @@ async function directSocket(route: DirectRoute, url: URL, token: string, signal:
 
 function routeFields(state: DirectRouteState): Record<string, string | number> {
   return state.via === "direct" ? { via: "direct", kind: state.kind } : { via: "gateway", why: state.why, failures: state.failures }
+}
+
+/** The longest of the round trips that stand, if any does. */
+function longest(roundTrips: Array<number | undefined>): number | undefined {
+  let most: number | undefined
+  for (const ms of roundTrips) if (ms !== undefined && (most === undefined || ms > most)) most = ms
+  return most
 }

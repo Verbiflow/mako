@@ -581,10 +581,35 @@ test("a connection that never opens ends with the quiet check though nothing els
   assert.deepEqual(sockets[0].closes, [4000], "ended at the first look past it")
   const reply = await read
   assert.equal(!reply.ok && reply.problem.type, "urn:mako:problem:unavailable", "the read is answered, not left waiting")
+  // A call is written only to an open socket: one that never opened sent nothing, so the call is safe to repeat.
+  assert.equal(reply.problem.outcome, "not-applied", "said never sent")
   void call()
   await tick(0)
   assert.equal(opened.length, 2, "the next call dials afresh")
   session.close()
+})
+
+test("a connection's checks stop with it: none is left running once it closes, from either end", async (t) => {
+  // On mock timers, so a check left running fails here rather than keeping the process alive. The quiet check looks at
+  // its connection's opening each time it runs.
+  const tick = clock(t)
+  for (const end of ["session", "far end"]) {
+    const socket = new Socket()
+    const looked = t.mock.method(answerTime(socket), "opening")
+    const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+    session.subscribe({ stream, after: 0 })
+    await tick(0)
+    await tick(5_000)
+    assert.equal(looked.mock.callCount(), 1, `its quiet check runs (${end})`)
+    const pings = socket.pings
+    if (end === "session") session.close()
+    else socket.close(1006)
+    await tick(0)
+    await tick(60_000)
+    assert.equal(looked.mock.callCount(), 1, `its quiet check stops once it's closed by the ${end}`)
+    assert.equal(socket.pings, pings, `and its heartbeat (${end})`)
+    session.close()
+  }
 })
 
 test("a wake ends at once a connection not heard from in a heartbeat, opening or open", async (t) => {
