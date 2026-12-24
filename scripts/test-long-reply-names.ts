@@ -3,11 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ThreadPage } from "@mako/sessions"
-import type { Entry } from "@mako/sessions/entries"
+import { replyOpened, type Entry } from "@mako/sessions/entries"
 import { HistoryVersions, PAGE_ITEMS, historyCapture, historyPage, historyRange } from "@mako/host/contracts/history-pages"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { begunAt, type LiveHistoryCursor } from "@mako/host/contracts/live-history"
-import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
+import { ColdJournal, LiveJournal, buildTurnIndex, coldScan } from "@mako/host/conversations/live-journal"
+import { DatabaseSync } from "node:sqlite"
 import type { ChatMessage } from "../src/lib/types.ts"
 import { prependLiveHistory } from "../src/state/live-history.ts"
 import { projectLive } from "../src/state/live-projection.ts"
@@ -134,6 +135,32 @@ function pagesAgree(label: string, blocks: Entry[], opened: number) {
       assert.equal(page.history.replyOpened, opened, `${label}: and the page reads where it opened from what the steps read`)
     } finally {
       stepped.close()
+    }
+    // Its indexes built from a walk, as a reader thread builds them at its first cold open: where each block's reply
+    // opened is looked up from the reply index's few lines, and is where the rows and memory say, from any block.
+    const db = new DatabaseSync(join(root, `${conversation}.sqlite`))
+    try {
+      db.exec("BEGIN")
+      const scan = coldScan(db)
+      db.exec("COMMIT")
+      assert.ok(buildTurnIndex(db, scan), "the walk builds the indexes")
+      assert.ok(scan.replies.length < 100, `${label}: the reply index holds a few lines (${scan.replies.length}) of ${blocks.length} blocks`)
+    } finally {
+      db.close()
+    }
+    const indexed = ColdJournal.open(root, conversation)!
+    try {
+      for (const from of [0, 2, Math.floor(blocks.length / 2)])
+        for (let index = 0; index < blocks.length; index++)
+          assert.equal(indexed.replyOpened(index, from), replyOpened((at) => blocks[at], index, from), `${label}: the indexed opener of block ${index} from ${from}`)
+      let before: LiveHistoryCursor | null = { blocks: blocks.length, base: 0 }
+      while (before) {
+        const read = historyPage("view", { ...indexed.snapshot, blocks: [] }, before, versions, indexed)
+        assert.equal(read.history.replyOpened, historyPage("view", snapshot, before, versions).history.replyOpened)
+        before = read.history.before
+      }
+    } finally {
+      indexed.close()
     }
   } finally {
     rmSync(root, { recursive: true, force: true })

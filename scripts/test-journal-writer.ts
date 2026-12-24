@@ -83,6 +83,7 @@ if (process.argv[2] === "stream") {
   // Its turn index is whole from the start, so every block it streams writes its line with it.
   assert.ok(buildTurnIndex(turn.journal["connection"]!, coldScan(turn.journal["connection"]!)))
   turn.journal["indexed"] = true
+  turn.journal["repliesIndexed"] = true
   for (;;) {
     for (let burst = 0; burst < 5; burst += 1) turn.flush()
     if (turn.words() % 25 === 0) {
@@ -370,12 +371,15 @@ try {
     for (let word = 0; word < 40; word += 1) {
       const blocks = snapshot.blocks.map((block) => block.type === "text" && block.id === "answer-2" ? { ...block, text: block.text + WORD(word) } : block)
       if (word % 9 === 8) blocks.push({ type: "provider-turn", id: `own-${word}`, reason: "woke" })
+      // And a marker, which the reply index has a line for.
+      if (word % 13 === 5) blocks.push({ type: "event", id: `note-${word}`, label: "Context compacted" })
       commit({ ...snapshot, revision: snapshot.revision + 1, blocks })
     }
     journal["settleWrites"]()
     same("after a stream through the writer")
     // A block that began a turn becomes one that doesn't, in place.
-    commit({ ...snapshot, revision: snapshot.revision + 1, blocks: snapshot.blocks.map((block) => block.id === "own-8" ? { type: "text", id: "own-8", text: "not a turn" } : block) })
+    commit({ ...snapshot, revision: snapshot.revision + 1, blocks: snapshot.blocks.map((block) => block.id === "own-8" ? { type: "text", id: "own-8", text: "not a turn" }
+      : block.id === "note-5" ? { type: "text", id: "note-5", text: "not a marker" } : block) })
     journal["settleWrites"]()
     same("after a block changed kind")
     commit({ ...snapshot, revision: snapshot.revision + 1, session: { ...snapshot.session, status: "ready" } })
@@ -394,6 +398,15 @@ try {
     const again = await readers.scan(join(folder, `${first.id}.sqlite`))
     assert.equal(again.turns.at(-1)?.request, "request-older")
     same("after it was built again")
+    // A build that keeps the turn index but knows no reply index commits: both are built again, from a walk.
+    const turnsOnly = new DatabaseSync(join(folder, `${first.id}.sqlite`))
+    turnsOnly.prepare("INSERT OR REPLACE INTO blocks VALUES (?, ?)").run(snapshot.blocks.length + 1, JSON.stringify({ type: "event", id: "older-note", label: "From an older build" }))
+    turnsOnly.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(snapshot.revision + 2)
+    turnsOnly.prepare("INSERT OR REPLACE INTO progress VALUES (2, ?)").run(snapshot.revision + 2)
+    turnsOnly.close()
+    assert.equal(scans(folder, first.id).indexed, undefined, "a commit that kept no reply index leaves both unread")
+    assert.equal((await readers.scan(join(folder, `${first.id}.sqlite`))).replies.at(-1)?.id, snapshot.blocks.length + 1)
+    same("after both were built again")
     await readers.stop()
     await writer.stop()
   }
