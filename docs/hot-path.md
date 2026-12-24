@@ -45,7 +45,19 @@ hears it as what changed (`BasePatch`, `basePatchedLiveBatch`): the index from
 which it keeps what it holds, the entries from there on, and the ids of the
 entries it keeps nearest there, which it checks (`applyBasePatch`). A reader
 whose page differs reads the conversation again. A reader of form 3 or less,
-and the gateway's link, hear the page whole, as before. A paged window, which
+and the gateway's link, hear the page whole, as before. A page that can't go
+whole (its entries paged, as a long conversation's are once a sweep passes, or
+more than 512 of them) goes to those readers as the notice that the history
+changed (`historyChanged`); a reader of form 4 hears what changed of it in the
+notice's place, where only entries the batch can carry changed. Each entry is
+compared by identity first, and a paged one by identity alone, so nothing paged
+is read back to write it; where what changed reaches into paged entries, every
+reader reads again. Before, a read of the record while the conversation was
+idle (another device's offline copy takes its newest page within 10 s of a
+turn's end) moved such a page by the turn the record gained, and every
+window, the owner's own included, read its whole window again: about 2.4 MB of
+a two-round scorecard run on one computer (`scripts/test-paged-page-patch.ts`).
+A paged window, which
 read everything it held again for every page change (9 of a watcher's 12 reads
 in six turns), now takes the new page into what it holds (`splicedBase`,
 `splicePage`): its earlier entries stay, the page's replace the rest from where
