@@ -11,6 +11,11 @@ interface SimulatorToolDoor {
   invoke(channel: SimulatorToolDefinition["channel"], args: Json[]): Promise<Json | undefined>
   /** The agent calling, by its Session alone (`via` is the host's to stamp); none for a server no Thread's Session holds. */
   caller(): { kind: "agent"; session: string } | undefined
+  /**
+   * The Session the server was granted for, read before any turn, as `caller` would read it once one runs; undefined
+   * when the grant names none or its Session isn't known yet.
+   */
+  granted?(): { kind: "agent"; session: string } | undefined
 }
 
 /** A tool's MCP input: its host call's generated input, each field described for the model. */
@@ -79,13 +84,14 @@ export class SimulatorTools {
 
   register(server: McpServer, door: SimulatorToolDoor): void {
     if (!this.#borrowed && (!this.#setup || !iosAvailability(this.#setup).ready)) return
-    // A server built as its agent launches (Claude's in-process one) has no turn yet to name its Thread by: its tools
-    // are offered, and `Simulators` decides each call by the project's consent.
+    // A server built as its agent launches has no turn yet to name its Thread by. Its grant's Session decides, as a
+    // turn's would: a harness that lists once at launch (agy) isn't handed eight tools its project never allowed. With
+    // no Session known yet (Claude's in-process server), its tools are offered, and `Simulators` decides each call.
     let caller: ReturnType<SimulatorToolDoor["caller"]> | "not yet"
     try {
       caller = door.caller()
     } catch {
-      caller = "not yet"
+      caller = door.granted?.() ?? "not yet"
     }
     if (caller !== "not yet" && !this.offered(caller?.session)) return
     for (const tool of SIMULATOR_TOOLS) {
