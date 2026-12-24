@@ -1,0 +1,150 @@
+import assert from "node:assert/strict"
+import { existsSync, readdirSync, renameSync, writeFileSync } from "node:fs"
+import { appendFile, mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join, sep } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { setTimeout as delay } from "node:timers/promises"
+import { SessionCatalog } from "../dist/catalog.js"
+import { identityOf } from "../dist/file-identity.js"
+import { CodexProvider } from "../dist/providers/codex.js"
+import { NativeStores } from "../dist/read-only-sqlite.js"
+
+/**
+ * An agent run is told its session changed by a watch of each file the session is kept in (`watchWrites`). The watch
+ * must stay on the file that's there, whatever happens to it, let go of every file handle it opened, and watch only the
+ * files a session's entries are written to: a Codex turn writes the state database every Codex session shares about
+ * ten times, and every watched Codex run read its tail for each of those writes.
+ */
+
+/** The root watches, fed by the test: what the catalog's watch of a session folder hears. */
+class FedWatches {
+  roots = new Map()
+  watchRoot(root, onChange) {
+    this.roots.set(root, onChange)
+    return { close: () => this.roots.delete(root) }
+  }
+  hear(path, heard) {
+    for (const [root, onChange] of this.roots) if (path.startsWith(root + sep)) onChange(path, heard)
+  }
+}
+
+async function until(check, what, ms = 2_000) {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    if (await check()) return
+    await delay(10)
+  }
+  assert.fail(`timed out waiting for ${what}`)
+}
+
+/** The file handles this process holds, where the platform lists them. */
+const fdFolder = ["/dev/fd", "/proc/self/fd"].find((folder) => process.platform !== "win32" && existsSync(folder))
+const openFiles = () => (fdFolder ? readdirSync(fdFolder).length : 0)
+
+// Which file a path holds is its device, inode and birth time, read whole: the same inode number given again with a
+// new birth time is another file, and an NTFS file ID past 2^53 keeps its low bits.
+const stats = (ino, birthtimeNs) => ({ dev: 1n, ino, birthtimeNs, nlink: 1n, size: 10n })
+assert.notEqual(identityOf(stats(7n, 100n)).id, identityOf(stats(7n, 200n)).id, "an inode given again is another file")
+assert.notEqual(identityOf(stats(2n ** 53n, 1n)).id, identityOf(stats(2n ** 53n + 1n, 1n)).id, "file IDs past 2^53 stay apart")
+assert.equal(identityOf({ ...stats(7n, 1n), nlink: 0n }), null, "a file with no links left is none")
+
+const home = await mkdtemp(join(tmpdir(), "mako-write-watches-"))
+const measured = []
+try {
+  const dated = join(home, ".codex", "sessions", "2026", "12", "24")
+  await mkdir(dated, { recursive: true })
+  const line = (type, payload) => `${JSON.stringify({ timestamp: new Date().toISOString(), type, payload })}\n`
+  const message = (text) => line("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text }] })
+  const rollout = (id) => join(dated, `rollout-2026-12-24T10-00-00-${id}.jsonl`)
+  const begin = (id) => line("session_meta", { id, cwd: home }) + line("turn_context", { model: "gpt-5.6-sol" }) + message(`Session ${id}`)
+  const ids = Array.from({ length: 6 }, (_, index) => `01a0f000-0000-7000-8000-00000000000${index}`)
+  const database = join(home, ".codex", "state_5.sqlite")
+  const state = new DatabaseSync(database)
+  state.exec("PRAGMA journal_mode=WAL; CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT, title TEXT, cwd TEXT, updated_at_ms INTEGER, thread_source TEXT, rollout_path TEXT)")
+  for (const id of ids) {
+    state.prepare("INSERT INTO threads VALUES (?, NULL, ?, ?, ?, 'user', ?)").run(id, `Session ${id}`, home, Date.now(), rollout(id))
+    await writeFile(rollout(id), begin(id))
+  }
+
+  const watches = new FedWatches()
+  const catalog = new SessionCatalog([new CodexProvider(new NativeStores(false), home)], { watches })
+  await catalog.scan()
+  catalog.startWatching()
+  await until(() => watches.roots.size > 0, "the roots are watched")
+  const watchRun = (id) => {
+    const told = []
+    const stop = catalog.watchWrites(rollout(id), () => told.push(Date.now()))
+    return { told, stop }
+  }
+  const toldOf = async (run, write, what) => {
+    const had = run.told.length
+    const at = Date.now()
+    await write()
+    await until(() => run.told.length > had, what)
+    return run.told.at(-1) - at
+  }
+  const baselineFiles = openFiles()
+
+  // A file replaced as its watch is made (in the same turn of the event loop, before macOS registers the watch) left
+  // the watch on the file that went: a run heard none of its session's writes again.
+  const [replaced, shared, quiet, missing, failed] = ids
+  const early = watchRun(replaced)
+  writeFileSync(`${rollout(replaced)}.next`, begin(replaced) + message("Rewritten whole as it was watched."))
+  renameSync(`${rollout(replaced)}.next`, rollout(replaced))
+  await delay(100)
+  measured.push(`a write to a file replaced as its watch was made: told in ${await toldOf(early, () => appendFile(rollout(replaced), message("Written to the new file.")), "a write to a file replaced as it was watched")} ms`)
+  early.stop()
+
+  // The state database every Codex session shares holds their names, none of their entries: a write there tells no run.
+  const named = watchRun(shared)
+  const others = [quiet, missing].map(watchRun)
+  await delay(100)
+  const touch = state.prepare("UPDATE threads SET updated_at_ms = ? WHERE id = ?")
+  for (let write = 0; write < 10; write++) {
+    touch.run(Date.now(), ids[5])
+    await delay(30)
+  }
+  state.prepare("UPDATE threads SET name = ? WHERE id = ?").run("Renamed", shared)
+  await delay(300)
+  assert.deepEqual([named, ...others].map((run) => run.told.length), [0, 0, 0], "a write to the shared database tells no run")
+  assert.deepEqual([...catalog["writeFiles"].keys()].filter((file) => file.startsWith(database)), [], "as no run watches it")
+  measured.push(`${await toldOf(named, () => appendFile(rollout(shared), message("A step.")), "a run's own write")} ms to tell a run of its own write`)
+
+  // A session file that went and came back is watched again when the root hears it come: its writes are heard.
+  const gone = others[1]
+  await unlink(rollout(missing))
+  await until(() => gone.told.length > 0, "a watched session whose file went")
+  await writeFile(rollout(missing), begin(missing))
+  watches.hear(rollout(missing), "rename")
+  await delay(100)
+  await toldOf(gone, () => appendFile(rollout(missing), message("Written to the file that came back.")), "a write to a file the root heard come back")
+
+  // And at the active look, when nothing heard it come.
+  await unlink(rollout(missing))
+  await until(() => catalog["writeFiles"].get(rollout(missing))?.watcher === null, "the watch of the file that went is let go")
+  await writeFile(rollout(missing), begin(missing))
+  await catalog.reconcileActive()
+  await delay(100)
+  await toldOf(gone, () => appendFile(rollout(missing), message("Written after the active look.")), "a write to a file the active look found back")
+
+  // A watch that fails is made again: its writes go on being heard.
+  const failing = watchRun(failed)
+  await delay(100)
+  const held = catalog["writeFiles"].get(rollout(failed))
+  const broken = held.watcher
+  broken.emit("error", new Error("The watch failed."))
+  assert.notEqual(held.watcher, broken, "a failed watch is made again")
+  await toldOf(failing, () => appendFile(rollout(failed), message("Written after the watch failed.")), "a write after the watch failed")
+
+  // Every watch made along the way is let go: a run's watch of a file it replaced, failed or lost leaks no handle.
+  for (const run of [named, failing, ...others]) run.stop()
+  assert.equal(catalog["writeFiles"].size, 0, "no watched file is kept")
+  if (fdFolder) assert.equal(openFiles(), baselineFiles, "and no file handle")
+  state.close()
+
+  await catalog.stop()
+  console.log(`write watches: on the file that's there, only the files a session's entries are in, no handle kept\n  ${measured.join("\n  ")}`)
+} finally {
+  await rm(home, { recursive: true, force: true })
+}
