@@ -78,8 +78,9 @@ type EventStream = {
    */
   window: boolean
   /**
-   * A desk from before readers said what they are: it said nothing, and asked for history, as every desk did and no
-   * older script did. A stopping host waits for its word or for its stream to end (`olderLeft`).
+   * A desk from before readers said what they are: it said nothing, and asked for history, as every desk did (and only
+   * a few dev scripts, docs/updates-and-exit.md). A stopping host waits for its word or for it to end its stream
+   * (`olderLeft`).
    */
   older: boolean
   /** Its reader said it only watches for another (`x-mako-observer`: another host, an agent view): it holds nothing. */
@@ -338,7 +339,9 @@ export async function startWebHost(
         if (stream.ending) hostWarn("stream", "a client's event stream ended", said)
         else hostLog("stream", "a client's event stream ended", said)
         subscribersChanged()
-        if (stream.older && ![...streams.values()].some((entry) => entry.client === clientId && entry.window))
+        // Only the desk's own going is its word: one the host let go for not reading may still be saving, and answers
+        // over /rpc.
+        if (stream.older && !stream.ending && ![...streams.values()].some((entry) => entry.client === clientId && entry.window))
           for (const left of olderLeft) left(clientId)
         if (!closed && client.data && ![...streams.values()].some((entry) => entry.client === clientId)) {
           const timer = setTimeout(() => { releases.delete(clientId); disconnected?.(clientId) }, 5_000)
