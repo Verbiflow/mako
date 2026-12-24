@@ -107,6 +107,8 @@ type Device = {
   /** Set to make the next arrival fail here before its claim: its records can't be read. */
   failArrival?: string
   acceptsFins?: boolean
+  /** The account it's signed in to, which owns a Thread that arrives having been that account's. */
+  owner?: string
   oldReceiver?: boolean
   revoked?: boolean
   free?: RecordStore
@@ -207,6 +209,7 @@ const device = (name: string, oneConversation = false): Device => {
       throw new Error("Unknown repository")
     },
     finAccess: { load: async () => {}, allowed: () => made.acceptsFins !== false },
+    owner: () => made.owner,
     git: new class extends Git {
       override async output(cwd: string, args: readonly string[], background = false) {
         if (args.join(" ") === "rev-parse HEAD") await made.readHead?.(cwd)
@@ -639,14 +642,17 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset" | "larg
     source.store.keepEdge({ parent: parent.thread, parentSession: parent.session, child: fin.thread, op, name, role: "worker", origin: "started", asked: { brief: { objective: name } }, createdAt: now(), startedBy: { kind: "agent", session: parent.session } })
     return { ...fin, child: fin.thread, op }
   })
-  if (scenario === "partial") {
+  if (scenario === "partial" || scenario === "subset") {
     // The account each was launched for here (`startFin`): the Apex and its first two Fins this account's, the third
     // another's, the fourth none's.
     const launched = new DatabaseSync(source.store.path)
     for (const [item, owner] of [[parent, OWNER], [fins[0]!, OWNER], [fins[1]!, OWNER], [fins[2]!, OTHER]] as const)
       launched.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(item.conversation, item.session, item.thread, owner)
     launched.close()
+    // Signed in to the Apex's account where it goes, or to another.
+    destination.owner = scenario === "partial" ? OWNER : OTHER
   }
+  if (scenario === "all") destination.owner = OWNER
   if (native) {
     const { writer, home } = native
     for (const { harness, nativeId, nativePath } of source.sessions.values()) {
@@ -816,6 +822,18 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset" | "larg
       assert.deepEqual(readFileSync(join(root, destination.name, "native", file)), readFileSync(join(native.home, file)))
     }
   }
+  // The Apex's account went with it: where it arrived signed in to the same account, it's that account's there, as it was
+  // here, so it places Fins as it did; a Fin moved with it, the same. One that was another account's, or none's, stays
+  // as it was; and where it arrived signed in to another account, or from a device that held it for none, none is.
+  const arrivedFor = (account: string, item: { session: string }) => destination.store.publication(account).sessions.has(item.session)
+  if (scenario === "partial") {
+    assert.equal(arrivedFor(OWNER, parent), true, "an Apex that moved in is its account's where it arrived")
+    assert.equal(arrivedFor(OWNER, fins[0]!), true, "and so is a Fin of that account's that came with it")
+    assert.equal(arrivedFor(OWNER, fins[2]!) || arrivedFor(OTHER, fins[2]!), false, "one launched for another account isn't owned there")
+    assert.equal(arrivedFor(OWNER, fins[3]!), false, "nor one no account owned")
+  }
+  if (scenario === "subset") assert.equal(arrivedFor(OWNER, parent) || arrivedFor(OTHER, parent), false, "arrived signed in to another account, it's no one's there")
+  if (scenario === "all") assert.equal(arrivedFor(OWNER, parent), false, "from a device that held it for no account, it's no one's there")
   if (scenario === "partial") {
     const back = move()
     const actor = destination.store.person()

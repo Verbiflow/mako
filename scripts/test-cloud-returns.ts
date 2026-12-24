@@ -8,6 +8,7 @@ import { join } from "node:path"
 import fs from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import { mock } from "node:test"
+import { DatabaseSync } from "node:sqlite"
 import { Git } from "@mako/git"
 import type { ReturnDeparture, ReturnState } from "@mako/protocol/moves"
 import type { ReceivedRecords } from "@mako/sessions/record-sync"
@@ -110,7 +111,14 @@ const REPOSITORY = "https://github.com/octocat/Hello-World"
  * the remote for it. Otherwise the checkout is a clone of its own. `branch`: the worktree's branch is named so, on the
  * remote's `main`, and the machine stays on `main`, as a continue's machine clones the branch pushed by its remote's name.
  */
-function setup(name: string, options: { worktree?: boolean; branch?: string; ignoreLocal?: boolean } = {}) {
+const OWNER = JSON.stringify(["https://example.com", "account"])
+const OTHER = JSON.stringify(["https://example.com", "other"])
+
+/**
+ * `owner`: the account the Thread's conversation was launched for on this Mac before it left (`journal_accounts`);
+ * `signedIn`: the account this Mac is signed in to as it claims it back, `owner` unless given.
+ */
+function setup(name: string, options: { worktree?: boolean; branch?: string; ignoreLocal?: boolean; owner?: string; signedIn?: string } = {}) {
   const folder = join(root, name)
   const remote = join(folder, "remote.git")
   const project = join(folder, "Users", "ada", "project")
@@ -142,6 +150,11 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
   const conversation = randomUUID()
   const facts: JournalFacts = { conversationId: conversation, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1", path: "/codex/n-1.jsonl" }] }
   const placed = threads.registerJournal(facts, threads.person())
+  if (options.owner) {
+    const launched = new DatabaseSync(join(folder, "threads.sqlite"))
+    launched.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(conversation, placed.session, placed.thread, options.owner)
+    launched.close()
+  }
   // The move that took it there, as this Mac's store and its plan keep it.
   const cloudThread = `t-${name.padEnd(16, "0").slice(0, 16).replace(/[^0-9a-f]/g, "a")}`
   const forwardMove = MoveIdSchema.parse(randomUUID())
@@ -240,7 +253,8 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
         claimFails -= 1
         throw new Error("database is locked")
       }
-      return threads.claim(input)
+      // As `LiveMoves.claim` does: under the account this Mac is signed in to now.
+      return threads.claim({ ...input, owner: options.signedIn ?? options.owner })
     },
     ready: (input) => worktrees.readyForReturn(input),
     stageRecords: async (_link, sessions) => {
@@ -970,6 +984,23 @@ try {
     const group = s.threads.thread(s.thread)
     assert.deepEqual(group?.sessions, [s.session, tab.session, forked.session, empty.session, unsent.session], "in the same Thread, in tab order")
     assert.deepEqual(s.steps.at(-1), { kind: "back", conversations: [s.conversation, tab.conversationId, forked.conversationId] })
+  }
+
+  // The account the Thread was this Mac's for as it left is the account of what it begun in the cloud: the machine is
+  // that account's, and only this Mac's own record of the departure says which, never the machine. Signed in to another
+  // account as it comes back, or having left for none, nothing begun there is anyone's here.
+  for (const [owner, signedIn] of [[OWNER, OWNER], [OWNER, OTHER], [undefined, OWNER]] as const) {
+    const s = setup(`begun-${owner ? "owned" : "none"}-${signedIn === OWNER ? "same" : "other"}`, { ...(owner && { owner }), signedIn })
+    const tab = s.tab("claude", "n-2")
+    const forked = s.fork("codex", "n-3", false)
+    assert.deepEqual(await s.returns.bringBack(s.conversation, move()), { kind: "back" })
+    const owners = new DatabaseSync(s.threads.path, { readOnly: true })
+    const ownerOf = (conversation: string | undefined) => z.object({ owner: z.string() }).optional().parse(owners.prepare("SELECT owner FROM journal_accounts WHERE conversation = ?").get(conversation ?? ""))?.owner
+    const carried = owner === signedIn ? owner : undefined
+    assert.equal(ownerOf(tab.conversationId), carried, `a tab begun in the cloud: ${carried ? "its account's" : "no one's"} here`)
+    assert.equal(ownerOf(forked.conversationId), carried, `a fork begun there: ${carried ? "its account's" : "no one's"} here`)
+    assert.equal(ownerOf(s.conversation), owner, "and the conversation that left keeps whose it was")
+    owners.close()
   }
 
   // A tab begun in the cloud just as the Thread set off back: it isn't left on a machine that ends; the Thread is
