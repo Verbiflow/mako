@@ -28,6 +28,7 @@ import type { JsonValue } from "@mako/host/contracts/json"
 import { controlLine, controlNote } from "@mako/host/base/control-launch"
 import { ORCHESTRATION_INSTRUCTIONS } from "@mako/host/contracts/agent-tools"
 import { MAKO_SERVER_INSTRUCTIONS, POLICY, ROUTES_LEAD } from "@mako/host/contracts/primer"
+import { MERGED_TOOLS } from "@mako/host/contracts/merged-tools"
 import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/thread-environments"
 import { makoNote } from "@mako/host/conversations/mako-note"
 import { startConversationMcp, type MakoTools } from "@mako/host/tools/conversation-mcp"
@@ -62,7 +63,8 @@ const recording: MakoTools = (server: McpServer) => {
   // SAFETY: every registrar calls `registerTool(name, config, handler)`, which this signature names; nothing else is read.
   const register = server.registerTool.bind(server) as Register
   const recorded: Register = (name, config, handler) => {
-    listed.set(name, config.description ?? "")
+    // A merged tool's old name answers a call but is never listed (`hideMergedTools`): no model is offered it.
+    if (!MERGED_TOOLS.has(name)) listed.set(name, config.description ?? "")
     return register(name, config, handler)
   }
   // SAFETY: `recorded` passes every registration on to the server's own, unchanged.
