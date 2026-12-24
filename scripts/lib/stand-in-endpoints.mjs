@@ -104,7 +104,9 @@ function codex({ args, env, home }) {
     const auth = (() => { try { return record(JSON.parse(readText(join(codexHome, "auth.json")) ?? "{}")) } catch { return {} } })()
     // Signed in with ChatGPT, Codex talks to ChatGPT's backend; with a key, to the API.
     if (auth.tokens) return { endpoint: text(setting("chatgpt_base_url")) ?? "https://chatgpt.com/backend-api" }
-    return { endpoint: text(setting("openai_base_url")) ?? text(env.OPENAI_BASE_URL) ?? "https://api.openai.com/v1" }
+    // Not OPENAI_BASE_URL: Codex's built-in provider takes its base URL from its config alone, so a launch pointed only
+    // through its environment may still reach OpenAI.
+    return { endpoint: text(setting("openai_base_url")) ?? "https://api.openai.com/v1" }
   }
   if (provider === "ollama") return { endpoint: "http://localhost:11434/v1" }
   if (provider === "lmstudio") return { endpoint: "http://localhost:1234/v1" }

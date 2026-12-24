@@ -107,8 +107,14 @@ function check(command, args, env, cwd) {
   const path = located(command, env, cwd)
   if (path && standInScript(path)) return
   const { endpoint, standIn } = modelEndpoint(harness, { args, env, cwd })
-  if (!standIn)
-    assertRealModels(`starting ${harness} (${[name, ...args.slice(0, 2)].join(" ")}${args.length > 2 ? " …" : ""}) with no stand-in for its model (pointAt in scripts/scripted-harness-env.ts sets one)`, `prompts to ${endpoint}, which isn't on this computer`)
+  if (standIn) return
+  try {
+    assertRealModels(`starting ${harness} (${[name, ...args.slice(0, 2)].join(" ")}${args.length > 2 ? " …" : ""}) with no stand-in for its model (pointNowhere or pointAt in scripts/scripted-harness-env.ts sets one)`, `prompts to ${endpoint}, which isn't on this computer`)
+  } catch (refusal) {
+    // Said here too: code that reads a failed start as an answer ("unsure", "not installed") would otherwise hide it.
+    process.stderr.write(`${refusal.message}\n`)
+    throw refusal
+  }
 }
 
 /** `NODE_OPTIONS` with this guard in it, for a Node child. */
