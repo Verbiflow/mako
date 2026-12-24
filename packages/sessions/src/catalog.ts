@@ -2715,7 +2715,7 @@ export class SessionCatalog {
     this.stopped = true
     this.watching = false
     this.aside?.stop()
-    for (const path of [...this.follows.keys()]) this.endFollow(path)
+    for (const path of this.follows.keys()) this.endFollow(path)
     for (const watch of this.writeWatches.values()) {
       watch.unobserve?.()
       watch.listeners.clear()

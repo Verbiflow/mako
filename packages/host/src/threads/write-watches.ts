@@ -43,7 +43,7 @@ export class WriteWatches {
 
   /** The reader says `path` changed. */
   written(path: string): void {
-    for (const listener of [...(this.watchers.get(path) ?? [])]) listener()
+    for (const listener of this.watchers.get(path) ?? []) listener()
   }
 
   /** The reader stopped, and its watches with it; each goes on from the next one (`adopt`). */
