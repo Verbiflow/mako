@@ -1960,7 +1960,8 @@ export class CloudConversations {
     const held = reading.current(id)
     if (this.#listing) {
       const generation = this.#ownerCheck.generation()
-      hostLog("cloud-conversations", "a read waits for the account's Threads to be read again", { stage: "repair", outcome: "waiting" })
+      // Once for the reads that wait on a pass, however many (a transcript's every picture); `#passEnded` says how many.
+      if (!this.#passWaiters.size) hostLog("cloud-conversations", "reads wait for the account's Threads to be read again", { stage: "repair", outcome: "waiting" })
       await new Promise<void>(ended => this.#passWaiters.add({ generation, ended }))
     }
     if (!held) return
@@ -4271,11 +4272,15 @@ export class CloudConversations {
 
   /** A pass of `#readList` begun at `generation` ended, however: the reads that waited for it are judged now. */
   #passEnded(generation: number): void {
+    let reads = 0
     for (const waiter of this.#passWaiters) {
       if (waiter.generation > generation) continue
       this.#passWaiters.delete(waiter)
       waiter.ended()
+      reads++
     }
+    if (reads) hostLog("cloud-conversations", "reads waited for the account's Threads to be read again", {
+      stage: "repair", outcome: this.#reading?.repairing ? "unrepaired" : "repaired", reads })
   }
 
   /** The list holds this Mac quiet in a way the account continues its Sessions from: a continue may begin any moment. */

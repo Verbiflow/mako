@@ -1118,7 +1118,7 @@ test("an image and a page refused while a flapping link kept the listing unrepai
   })
   listLive(d.router.summaries())
   acpStore.set({ activeKey: id })
-  const passes = [0, 1].map(() => ({ began: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }))
+  const passes = [0, 1, 2].map(() => ({ began: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }))
   const pass = (n: number) => passes[n]!
   let reads = 0
   d.state.beforeList = async () => {
@@ -1127,26 +1127,32 @@ test("an image and a page refused while a flapping link kept the listing unrepai
     held.began.resolve()
     await held.release.promise
   }
+  // Said once for each pass that reads wait on.
   let waiting = 0
   t.after(followHostLog(line => {
     if (line.fields?.stage === "repair" && line.fields.outcome === "waiting") waiting++
   }))
   d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
   await pass(0).began.promise
-  // The desk's preview and its newest page, both asked while the listing is repaired.
+  // The desk's preview, asked while the listing is repaired; the link drops and opens again before the repair ends.
   const askedAt = readAgainCount(id)
   const image = readTranscriptMedia({ path, liveId: id, settled: true })
-  const page = hydrateLive(id)
-  await t.waitFor(() => assert.ok(waiting >= 2))
+  await t.waitFor(() => assert.equal(waiting, 1))
   d.notice("linked")
   pass(0).release.resolve()
   await pass(1).began.promise
   await assert.rejects(image, /couldn't read the account's Threads again/)
+  // Its newest page, asked during the next pass, which the link interrupts the same way.
+  const page = hydrateLive(id)
+  await t.waitFor(() => assert.equal(waiting, 2))
+  d.notice("linked")
+  pass(1).release.resolve()
+  await pass(2).began.promise
   await page
   assert.equal(acpStore.get().conversations[id]?.hydrated, false)
   // The repair the link began completes. The window is told once, as the session tells it, and nothing else asks.
   const cursor = d.events.length
-  pass(1).release.resolve()
+  pass(2).release.resolve()
   await t.waitFor(() => assert.ok(returnedReaders(d.events.slice(cursor)).includes(id)))
   for (const event of d.events.slice(cursor)) if (event.type === "live-listed") {
     const listing = decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload)
