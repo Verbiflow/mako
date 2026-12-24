@@ -943,6 +943,31 @@ test("an owner that's off still opens its saved tool image after its conversatio
   await t.waitFor(() => assert.ok(d.calls.slice(from).some((channel, index) => channel === "mako:live-read" && d.ids[from + index] === id)), { timeout: 30_000 })
 })
 
+test("a conversation's repair mark goes once its owner says something new, so a restart doesn't read its copy again", async t => {
+  // A window opened it, which follows its stream.
+  const { d, id } = await toolImageRead(t)
+  /** What the owner was asked for this conversation since `from`. */
+  const reads = (from: number) => d.calls.slice(from).filter((channel, index) => channel === "mako:live-read" && d.ids[from + index] === id).length
+  let from = d.calls.length
+  // Each step past the next refresh (an injected clock), so the head it asks for goes at once.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 11_000 })
+  await rereadStream(t, d, id)
+  await t.waitFor(() => assert.ok(reads(from) >= 1), { timeout: 10_000 })
+  // The owner says something new: the copy is read for it, and what this desktop marked has nothing left to check.
+  from = d.calls.length
+  t.mock.timers.setTime(Date.now() + 11_000)
+  const later = new Date().toISOString()
+  const changed = { ...d.row, activityAt: later, changedAt: later }
+  d.state.rows = d.state.rows.map(row => row.conversation === id ? changed : row)
+  d.change({ type: "sessions-listed", sessions: [changed] })
+  await t.waitFor(() => assert.ok(reads(from) >= 1), { timeout: 10_000 })
+  await new Promise(resolve => setTimeout(resolve, 500))
+  from = d.calls.length
+  await d.restart()
+  await new Promise(resolve => setTimeout(resolve, 3_000))
+  assert.equal(reads(from), 0)
+})
+
 test("an owner that's off still opens and shows its saved tool image after a rollback to a build that kept no listed revision", async t => {
   for (const listed of [null, "an owner revision from before"]) {
     // An older build saved or updated the copy without the owner's revision kept apart; this one opened it again after.
