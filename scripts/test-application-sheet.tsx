@@ -33,9 +33,12 @@ let fails: string[] = []
 const commands: LifecycleCommand[] = []
 const builtFrom: Array<UpdateBuildFrom | "recommended"> = []
 const acknowledged: string[] = []
+/** Requests whose next answer fails, as a host gone mid-answer would. */
+const refuseOnce = new Set<string>()
 const calls = { quit: 0, commands, builtFrom, measuredAgain: 0, handedOff: 0, checked: 0, acknowledged }
 const bridge = {
   acknowledgeShutdown: async (requestId: string) => {
+    if (refuseOnce.delete(requestId)) throw new Error("The host did not take this window's answer.")
     acknowledged.push(requestId)
   },
   lifecycleState: async () => lifecycle,
@@ -279,5 +282,11 @@ console.log("PASS: Build builds the upstream or the checkout as chosen, Retry me
   assert.equal(calls.quit, quits + 1, "and closes the window once")
   await application.shutdown("request-two")
   assert.deepEqual(acknowledged, ["request-one", "request-two"], "a new request is answered")
-  console.log("PASS: a window answers each stopping host's request once, however often it hears it")
+  refuseOnce.add("request-three")
+  await application.shutdown("request-three")
+  assert.equal(applicationStore.get().error, "The host did not take this window's answer.", "a failed answer says why")
+  await application.shutdown("request-three")
+  await application.shutdown("request-three")
+  assert.deepEqual(acknowledged, ["request-one", "request-two", "request-three"], "a request whose answer failed is answered when heard again, once")
+  console.log("PASS: a window answers each stopping host's request once, however often it hears it, and again after its answer failed")
 }
