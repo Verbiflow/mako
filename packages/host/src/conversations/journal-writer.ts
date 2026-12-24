@@ -5,15 +5,22 @@ import { hostWarn } from "../base/host-log.js"
 import { workerLimits } from "../base/worker-limits.js"
 
 /** One row a streamed flush writes: a block whole (its appends cleared), or what a block grew by, at its place among its appends. */
+/** Which of a journal's indexes hold every block as of its last commit, and so are said whole again at this one. */
+export interface JournalIndexes {
+  turns: boolean
+  replies: boolean
+}
+
 export type JournalWriteOp =
-  | ["block", index: number, value: string, turn: [type: string, steering: number, request: string | null, message: string | null] | null]
+  | ["block", index: number, value: string, turn: [type: string, steering: number, request: string | null, message: string | null] | null,
+      reply: [type: string, model: number, usage: number, retries: number] | null]
   | ["activity", at: number]
   | ["append", index: number, sequence: number, value: string, patch: string | null]
 
 /** A journal's streamed writes, in the writer's hands. */
 export interface JournalWrites {
   /** Rows of one flush, written after every one given before. While a write is under way they join the next, one transaction for all that came meanwhile. */
-  write(revision: number, ops: readonly JournalWriteOp[], indexed: boolean): void
+  write(revision: number, ops: readonly JournalWriteOp[], indexed: JournalIndexes): void
   /** Whether any of them isn't written yet. */
   pending(): boolean
   /** Await the writes already given, without blocking the host or following later progress. */
@@ -47,7 +54,7 @@ interface Handle {
   cell: Int32Array
   /** The last message sent, and what waits for it to be done. */
   posted: number
-  next: { revision: number; ops: JournalWriteOp[]; indexed: boolean } | undefined
+  next: { revision: number; ops: JournalWriteOp[]; indexed: JournalIndexes } | undefined
   failure: string | undefined
   closed: boolean
 }

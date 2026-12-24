@@ -68,6 +68,7 @@ import type { JournalWriteOp, JournalWriter, JournalWrites } from "./journal-wri
 import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
 import { errorMessage } from "../base/error-message.js"
 import { EntrySchema, replyGoesBack, replyRole, type Entry, type ReplyFacts } from "@mako/sessions/entries"
+import { REPLY_INDEX_DROP, REPLY_INDEX_PUT, REPLY_INDEX_TABLE, REPLY_INDEX_THROUGH, replyFactsOf, replyRowOf } from "./reply-index.js"
 import type { PageCounts } from "../contracts/history-pages.js"
 import { sharedBase } from "./shared-entries.js"
 import { EntryPager, type PagedRows, type PagedTable } from "./paged-entries.js"
@@ -1043,6 +1044,8 @@ export class LiveJournal implements Sleeper {
   private settling = false
   /** Whether the turn index holds every block (`turnIndexed`): then each commit says so again at its revision. */
   private indexed = false
+  /** Whether the reply index holds every block (`repliesIndexed`): then each commit says so again at its revision. */
+  private repliesIndexed = false
   /** Log events `streamed` found while it looked whether a flush could go to the writer: the commit that follows writes them. */
   private carried?: readonly MakoLogEvent[]
   private readonly path: string
@@ -1152,6 +1155,7 @@ export class LiveJournal implements Sleeper {
       CREATE TABLE IF NOT EXISTS harness_turns (id TEXT PRIMARY KEY, value TEXT NOT NULL);
       ${BLOCK_APPENDS_TABLE};
       ${TURN_INDEX_TABLE};
+      ${REPLY_INDEX_TABLE};
       ${MAKO_LOG_TABLE};
       ${BASE_HEADER_TABLES}
       COMMIT`)
@@ -1160,6 +1164,7 @@ export class LiveJournal implements Sleeper {
       this.moved = this.movedKept = activity.at
       this.activityReady = activity.ready
       this.indexed = turnIndexed(connection)
+      this.repliesIndexed = repliesIndexed(connection)
       for (const value of this.db
         .prepare(
           "SELECT block_id, count(*) AS count FROM block_appends GROUP BY block_id"
@@ -1289,6 +1294,7 @@ export class LiveJournal implements Sleeper {
         db.exec("BEGIN IMMEDIATE")
         db.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(queued.revision)
         if (this.indexed) db.prepare(TURN_INDEX_THROUGH).run(queued.revision)
+        if (this.repliesIndexed) db.prepare(REPLY_INDEX_THROUGH).run(queued.revision)
         // The writer's own activity rows can be lost with it: write the time exact.
         db.prepare(STREAM_ACTIVITY).run(this.moved)
         this.movedKept = this.moved
@@ -1301,6 +1307,9 @@ export class LiveJournal implements Sleeper {
           const turn = turnRowOf(queued.blocks[index])
           if (turn) db.prepare(TURN_INDEX_PUT).run(index, ...turn)
           else db.prepare(TURN_INDEX_DROP).run(index)
+          const reply = replyRowOf(queued.blocks[index])
+          if (reply) db.prepare(REPLY_INDEX_PUT).run(index, ...reply)
+          else db.prepare(REPLY_INDEX_DROP).run(index)
         }
         db.exec("COMMIT")
       } catch (error) {
@@ -1366,7 +1375,7 @@ export class LiveJournal implements Sleeper {
         counts.set(index, count + 1)
       } else {
         this.pager.detach("blocks", index, block)
-        ops.push(["block", index, JSON.stringify(block), turnRowOf(block)])
+        ops.push(["block", index, JSON.stringify(block), turnRowOf(block), replyRowOf(block)])
         counts.set(index, 0)
       }
     }
@@ -1379,7 +1388,7 @@ export class LiveJournal implements Sleeper {
       this.moved = next.activityAt
       if (this.streamMoved()) ops.push(["activity", this.moved])
     }
-    writes.write(next.revision, ops, this.indexed)
+    writes.write(next.revision, ops, { turns: this.indexed, replies: this.repliesIndexed })
     this.handed = next.revision
     return true
   }
@@ -1392,7 +1401,7 @@ export class LiveJournal implements Sleeper {
     try {
       // Closing, the row takes the exact time the streamed flushes held back within their second.
       if (this.writes && this.handed !== undefined && this.moved !== this.movedKept) {
-        this.writes.write(this.handed, [["activity", this.moved]], this.indexed)
+        this.writes.write(this.handed, [["activity", this.moved]], { turns: this.indexed, replies: this.repliesIndexed })
         this.movedKept = this.moved
       }
       this.settleWrites()
@@ -1879,6 +1888,7 @@ export class LiveJournal implements Sleeper {
           .run(JSON.stringify({ ...metadata, session: { ...session, failureEvidence: session.failureEvidence && storedFailureEvidence(session.failureEvidence) }, nativeAgents: providerRoster(metadata.nativeAgents), control: controlRow(metadata.control), base: undefined, activityAt: undefined, nativeActivity: undefined, side: undefined, turnWait: undefined, suggestion: undefined, historyFailure: undefined, spentThrough: undefined }))
       this.kept("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(next.revision)
       if (this.indexed) this.kept(TURN_INDEX_THROUGH).run(next.revision)
+      if (this.repliesIndexed) this.kept(REPLY_INDEX_THROUGH).run(next.revision)
       // An unread base stays unread here: Mako's own blocks can follow it
       // meanwhile, and nothing reaches its harness until it is read.
       const stored = storedBase(next)
@@ -1897,6 +1907,9 @@ export class LiveJournal implements Sleeper {
         const turn = turnRowOf(blocks[index])
         if (turn) this.kept(TURN_INDEX_PUT).run(index, ...turn)
         else this.kept(TURN_INDEX_DROP).run(index)
+        const reply = replyRowOf(blocks[index])
+        if (reply) this.kept(REPLY_INDEX_PUT).run(index, ...reply)
+        else this.kept(REPLY_INDEX_DROP).run(index)
       }
       const from = previous ? changedEntryStart(previous.blocks, blocks) : 0
       for (let index = from; index < blocks.length; index++) {
@@ -1923,6 +1936,7 @@ export class LiveJournal implements Sleeper {
         this.pager.detachFrom("blocks", blocks.length)
         this.db.prepare("DELETE FROM blocks WHERE id>=?").run(blocks.length)
         this.db.prepare("DELETE FROM turn_index WHERE id>=?").run(blocks.length)
+        this.db.prepare("DELETE FROM reply_index WHERE id>=?").run(blocks.length)
         this.db
           .prepare("DELETE FROM block_appends WHERE block_id>=?")
           .run(blocks.length)
@@ -2726,6 +2740,20 @@ export function listJournal(root: string, id: string): ListedJournal {
 /** A block that begins a turn or names a request, as a cold journal's index holds it (`ColdJournal`). */
 const TurnRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), type: z.string().nullable(), steering: z.number().int(), request: z.string().nullable(), message: z.string().nullable() }))
 const BlockCountSchema = z.lazy(() => z.object({ count: z.number().int().nonnegative(), last: z.number().int().nullable() }))
+/** What a block the reply index names none of says to the reply rule: it draws, naming no model, carrying no usage. */
+const DRAWS_ON: ReplyFacts = { type: "text" }
+
+/** The first place in `sorted` holding `value` or more. */
+function lowerBound(sorted: readonly number[], value: number): number {
+  let lo = 0, hi = sorted.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (sorted[mid]! < value) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
 /** What `replyOpened` reads of a block, newest first: what `ReplyFacts` says of it. */
 const REPLY_ROWS = `SELECT id, json_extract(value,'$.type') AS type, json_extract(value,'$.model') IS NOT NULL AS model,
   json_extract(value,'$.usage') IS NOT NULL AS usage, json_extract(value,'$.retries') IS NOT NULL AS retries
@@ -2748,6 +2776,7 @@ const TURN_INDEX_TABLE = "CREATE TABLE IF NOT EXISTS turn_index (id INTEGER PRIM
 const TURN_INDEX_PUT = "INSERT OR REPLACE INTO turn_index VALUES (?, ?, ?, ?, ?)"
 const TURN_INDEX_DROP = "DELETE FROM turn_index WHERE id=?"
 const TURN_INDEX_THROUGH = "INSERT OR REPLACE INTO progress VALUES (2, ?)"
+const TablesFoundSchema = z.lazy(() => z.object({ found: z.number().int() }))
 const ThroughRowsSchema = z.lazy(() => z.array(z.object({ id: z.number(), revision: z.number() })))
 const LastBlockSchema = z.lazy(() => z.object({ last: z.number().int().nullable() }))
 
@@ -2762,17 +2791,33 @@ function turnRowOf(block: Entry): [type: string, steering: number, request: stri
 
 /** Whether the journal's turn index holds every block as of its last commit. */
 function turnIndexed(db: DatabaseSync): boolean {
-  const rows = ThroughRowsSchema.safeParse(db.prepare("SELECT id, revision FROM progress WHERE id IN (1, 2)").all()).data ?? []
-  const through = rows.find((row) => row.id === 2)?.revision
-  return through !== undefined && through === rows.find((row) => row.id === 1)?.revision
+  return indexedThrough(db, 2)
 }
 
-/** Whether the journal at `path` has a whole turn index: its cold open then needs no reader's walk. */
+/** Whether the journal's reply index holds every block as of its last commit (`REPLY_INDEX_TABLE`). */
+function repliesIndexed(db: DatabaseSync): boolean {
+  return indexedThrough(db, 3)
+}
+
+/** Whether `progress` row `row`, the revision an index is whole through, is the journal's last commit's. */
+function indexedThrough(db: DatabaseSync, row: number): boolean {
+  const rows = ThroughRowsSchema.safeParse(db.prepare("SELECT id, revision FROM progress WHERE id IN (1, ?)").all(row)).data ?? []
+  const through = rows.find((found) => found.id === row)?.revision
+  return through !== undefined && through === rows.find((found) => found.id === 1)?.revision
+}
+
+/** Whether the journal holds both indexes whole: then its cold open reads them and walks no row. */
+function indexesWhole(db: DatabaseSync): boolean {
+  const tables = db.prepare("SELECT count(*) AS found FROM sqlite_master WHERE type='table' AND name IN ('turn_index', 'reply_index')").get()
+  return TablesFoundSchema.parse(tables).found === 2 && turnIndexed(db) && repliesIndexed(db)
+}
+
+/** Whether the journal at `path` has its turn and reply indexes whole: its cold open then needs no reader's walk. */
 export function turnIndexWhole(path: string): boolean {
   try {
     const db = new DatabaseSync(path, { readOnly: true })
     try {
-      return Boolean(db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type='table' AND name='turn_index'").get()) && turnIndexed(db)
+      return indexesWhole(db)
     } finally {
       db.close()
     }
@@ -2781,9 +2826,9 @@ export function turnIndexWhole(path: string): boolean {
   }
 }
 
-/** `coldScan`, from the turn index and no walk of `blocks`; undefined for a journal whose index doesn't hold every block. */
+/** `coldScan`, from the turn and reply indexes and no walk of `blocks`; undefined for a journal whose indexes don't hold every block. */
 export function readTurnIndex(db: DatabaseSync): ColdScan | undefined {
-  if (!db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type='table' AND name='turn_index'").get() || !turnIndexed(db)) return undefined
+  if (!indexesWhole(db)) return undefined
   const revision = ProgressSchema.safeParse(db.prepare("SELECT revision FROM progress WHERE id=1").get()).data?.revision ?? 0
   const last = LastBlockSchema.parse(db.prepare("SELECT max(id) AS last FROM blocks").get()).last
   const appended = db.prepare("SELECT block_id, count(*) AS count FROM block_appends GROUP BY block_id").all().map((value): [number, number] => {
@@ -2791,8 +2836,9 @@ export function readTurnIndex(db: DatabaseSync): ColdScan | undefined {
     return [row.block_id, row.count]
   })
   const turns = db.prepare("SELECT id, type, steering, request, message FROM turn_index ORDER BY id").all().map((row) => TurnRowSchema.parse(row))
+  const replies = db.prepare("SELECT id, type, model, usage, retries FROM reply_index ORDER BY id").all().map((row) => ReplyRowSchema.parse(row))
   // Blocks are written by index from the first, so the newest one's id is how many there are: what the walk counted.
-  return { revision, count: last === null ? 0 : last + 1, last, appended, turns }
+  return { revision, count: last === null ? 0 : last + 1, last, appended, turns, replies }
 }
 
 /**
@@ -2808,10 +2854,13 @@ export function buildTurnIndex(db: DatabaseSync, scan: ColdScan): boolean {
       db.exec("ROLLBACK")
       return false
     }
-    db.exec(`${TURN_INDEX_TABLE}; DELETE FROM turn_index`)
+    db.exec(`${TURN_INDEX_TABLE}; DELETE FROM turn_index; ${REPLY_INDEX_TABLE}; DELETE FROM reply_index`)
     const put = db.prepare(TURN_INDEX_PUT)
     for (const turn of scan.turns) put.run(turn.id, turn.type, turn.steering, turn.request, turn.message)
+    const reply = db.prepare(REPLY_INDEX_PUT)
+    for (const row of scan.replies) reply.run(row.id, row.type, row.model, row.usage, row.retries)
     db.prepare(TURN_INDEX_THROUGH).run(scan.revision)
+    db.prepare(REPLY_INDEX_THROUGH).run(scan.revision)
     db.exec("COMMIT")
     return true
   } catch (error) {
@@ -2833,6 +2882,7 @@ export const ColdScanSchema = z.lazy(() => z.object({
   last: z.number().int().nullable(),
   appended: z.array(z.tuple([z.number().int(), z.number().int()])),
   turns: z.array(z.object({ id: z.number().int().nonnegative(), type: z.string().nullable(), steering: z.number().int(), request: z.string().nullable(), message: z.string().nullable() })),
+  replies: z.array(ReplyRowSchema),
 }))
 export type ColdScan = z.infer<typeof ColdScanSchema>
 
@@ -2844,12 +2894,27 @@ export function coldScan(db: DatabaseSync): ColdScan {
     const row = AppendCountSchema.parse(value)
     return [row.block_id, row.count]
   })
-  const turns = db.prepare(`${TURN_ROWS} ${TURN_ROWS_WHERE}`).all().map((row) => TurnRowSchema.parse(row))
-  return { revision, count: counted.count, last: counted.last, appended, turns }
+  // One walk of the blocks for both indexes' lines.
+  const turns: z.infer<typeof TurnRowSchema>[] = []
+  const replies: z.infer<typeof ReplyRowSchema>[] = []
+  for (const value of db.prepare(INDEX_ROWS).iterate()) {
+    const row = IndexRowSchema.parse(value)
+    if (row.type === "user" || row.type === "provider-turn") turns.push(TurnRowSchema.parse(row))
+    else if (row.type !== null) replies.push(ReplyRowSchema.parse(row))
+  }
+  return { revision, count: counted.count, last: counted.last, appended, turns, replies }
 }
 
 const TURN_ROWS = `SELECT id, json_extract(value,'$.type') AS type, json_extract(value,'$.steeringFor') IS NOT NULL AS steering,
   json_extract(value,'$.requestId') AS request, json_extract(value,'$.messageId') AS message FROM blocks`
+/** What a walk reads of each block for the turn index and the reply index (`replyRowOf`), only of the rows either keeps. */
+const INDEX_ROWS = `SELECT * FROM (SELECT id, json_extract(value,'$.type') AS type, json_extract(value,'$.steeringFor') IS NOT NULL AS steering,
+  json_extract(value,'$.requestId') AS request, json_extract(value,'$.messageId') AS message,
+  json_extract(value,'$.model') IS NOT NULL AS model, json_extract(value,'$.usage') IS NOT NULL AS usage,
+  json_extract(value,'$.retries') IS NOT NULL AS retries FROM blocks)
+  WHERE type IN ('user', 'provider-turn', 'event', 'unread') OR model OR usage ORDER BY id`
+const IndexRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), type: z.string().nullable(), steering: z.number().int(),
+  request: z.string().nullable(), message: z.string().nullable(), model: z.number().int(), usage: z.number().int(), retries: z.number().int() }))
 
 /**
  * A journal read where it lies, for a window reading a conversation no host holds in memory (`LiveHistoryReader`'s cold
@@ -2874,6 +2939,9 @@ export class ColdJournal {
   readonly #appended: ReadonlyMap<number, number>
   readonly #read = new Map<number, Entry>()
   #turns: z.infer<typeof TurnRowSchema>[] | undefined
+  // The reply index's lines with the turn index's, by block: where a reply can open or end. Present only where the
+  // journal's reply index holds every block (`ColdScan.replies`), so a block none names draws on in its reply.
+  readonly #bounds?: { ids: number[]; facts: Map<number, ReplyFacts> }
   // The replies `repliesOpenedSteps` read, back to `from`: where each opened, the newest block read of it, and the
   // blocks in it that draw nothing; and the blocks it read them for.
   readonly #replies: { from: number; opened: number; to: number; passes: ReadonlySet<number> }[] = []
@@ -2881,10 +2949,17 @@ export class ColdJournal {
   #chars = 0
   readonly #stamp?: string
 
-  private constructor(db: DatabaseSync, key: string, snapshot: LiveSnapshot, length: number, appended: ReadonlyMap<number, number>, turns?: z.infer<typeof TurnRowSchema>[], stamp?: string) {
+  private constructor(db: DatabaseSync, key: string, snapshot: LiveSnapshot, length: number, appended: ReadonlyMap<number, number>,
+    scan?: Pick<ColdScan, "turns" | "replies">, stamp?: string) {
     this.#stamp = stamp
     this.#db = db
-    this.#turns = turns
+    this.#turns = scan?.turns
+    if (scan) {
+      const facts = new Map<number, ReplyFacts>()
+      for (const turn of scan.turns) if (turn.type !== null) facts.set(turn.id, { type: turn.type })
+      for (const reply of scan.replies) facts.set(reply.id, replyFactsOf(reply.type, reply.model, reply.usage, reply.retries))
+      this.#bounds = { ids: [...facts.keys()].sort((a, b) => a - b), facts }
+    }
     this.key = key
     this.snapshot = snapshot
     this.length = length
@@ -2957,7 +3032,7 @@ export class ColdJournal {
         blocks: [],
         requests,
       }
-      return new ColdJournal(db, key, snapshot, counted.count, appended, scan?.turns, stamp)
+      return new ColdJournal(db, key, snapshot, counted.count, appended, scan, stamp)
     } catch (error) {
       ColdJournal.#end(db)
       throw error
@@ -3039,12 +3114,46 @@ export class ColdJournal {
    * changes. Read once (`repliesOpenedSteps`): a page read in steps first finds it read.
    */
   replyOpened(index: number, from: number): number | undefined {
+    if (this.#bounds) return this.#indexedReplyOpened(this.#bounds, index, from)
     let reply = this.#replyHolding(index, from)
     if (!reply && !this.#repliesRead.some((read) => read.from === from && read.lo <= index && index < read.hi)) {
       atOnce(this.repliesOpenedSteps(index, index + 1, from))
       reply = this.#replyHolding(index, from)
     }
     return reply && !reply.passes.has(index) ? reply.opened : undefined
+  }
+
+  /**
+   * `replyOpened` from the reply index: back from `index`, block by block as `replyOpened` goes, but over each run of
+   * blocks the index names none of (each draws on in the reply before it, naming no model and carrying no usage) at
+   * once, to the line before it. A long reply is a few lines, whatever its rows.
+   */
+  #indexedReplyOpened(bounds: { ids: number[]; facts: Map<number, ReplyFacts> }, index: number, from: number): number | undefined {
+    if (index < 0 || index >= this.length) return undefined
+    let opener = bounds.facts.get(index) ?? DRAWS_ON
+    if (replyRole(opener) !== "draws") return undefined
+    let opened = index
+    // The index's lines before `index`, newest first.
+    let line = lowerBound(bounds.ids, index) - 1
+    for (let cursor = index; ;) {
+      const named = line >= 0 && bounds.ids[line]! >= from ? bounds.ids[line]! : from - 1
+      // The blocks between it and `cursor` each draw on in the reply: the reply goes back through them unless it opens here.
+      if (named < cursor - 1) {
+        if (replyGoesBack(opener, DRAWS_ON) !== "continues") return opened
+        opened = named + 1
+        opener = DRAWS_ON
+      }
+      if (named < from) return opened
+      const earlier = bounds.facts.get(named)!
+      const goes = replyGoesBack(opener, earlier)
+      if (goes === "ends") return opened
+      if (goes === "continues") {
+        opened = named
+        opener = earlier
+      }
+      cursor = named
+      line--
+    }
   }
 
   #replyHolding(index: number, from: number) {
@@ -3057,6 +3166,8 @@ export class ColdJournal {
    * never reaches back past its turn's start, so the read begins at the newest turn row before `lo`.
    */
   *repliesOpenedSteps(lo: number, hi: number, from: number): Steps<void> {
+    // The reply index answers each at once.
+    if (this.#bounds) return
     const held = this.#replyHolding(lo, from)
     if ((held && hi - 1 <= held.to) || this.#repliesRead.some((read) => read.from === from && read.lo <= lo && hi <= read.hi)) return
     let bound = from

@@ -3,6 +3,7 @@ import { parentPort } from "node:worker_threads"
 import { z } from "zod"
 import { APPEND, appended, prepareRangeWrite } from "./journal-append-ranges.js"
 import { STREAM_ACTIVITY } from "./last-moved.js"
+import { REPLY_INDEX_DROP, REPLY_INDEX_PUT, REPLY_INDEX_THROUGH } from "./reply-index.js"
 import { errorMessage } from "../base/error-message.js"
 
 /**
@@ -15,13 +16,14 @@ import { errorMessage } from "../base/error-message.js"
  * without waiting for a message, and waits on it when it must have everything written before it goes on.
  */
 const OpSchema = z.lazy(() => z.union([
-  z.tuple([z.literal("block"), z.number().int().nonnegative(), z.string(), z.tuple([z.string(), z.number(), z.string().nullable(), z.string().nullable()]).nullable()]),
+  z.tuple([z.literal("block"), z.number().int().nonnegative(), z.string(), z.tuple([z.string(), z.number(), z.string().nullable(), z.string().nullable()]).nullable(),
+    z.tuple([z.string(), z.number(), z.number(), z.number()]).nullable()]),
   z.tuple([z.literal("activity"), z.number().nonnegative()]),
   z.tuple([z.literal("append"), z.number().int().nonnegative(), z.number().int().nonnegative(), z.string(), z.string().nullable()]),
 ]))
 const AskSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("open"), key: z.number(), path: z.string(), cell: z.instanceof(SharedArrayBuffer), keptBytes: z.number() }),
-  z.object({ kind: z.literal("write"), key: z.number(), seq: z.number(), revision: z.number(), ops: z.array(OpSchema), indexed: z.boolean() }),
+  z.object({ kind: z.literal("write"), key: z.number(), seq: z.number(), revision: z.number(), ops: z.array(OpSchema), indexed: z.object({ turns: z.boolean(), replies: z.boolean() }) }),
   z.object({ kind: z.literal("close"), key: z.number(), seq: z.number() }),
 ]))
 
@@ -37,6 +39,10 @@ interface Connection {
   turn: StatementSync
   noTurn: StatementSync
   through: StatementSync
+  /** The reply index's line of a block, the same way (`REPLY_INDEX_TABLE`). */
+  reply: StatementSync
+  noReply: StatementSync
+  repliesThrough: StatementSync
 }
 
 interface Journal {
@@ -68,6 +74,9 @@ parentPort?.on("message", (message) => {
           turn: db.prepare("INSERT OR REPLACE INTO turn_index VALUES (?, ?, ?, ?, ?)"),
           noTurn: db.prepare("DELETE FROM turn_index WHERE id=?"),
           through: db.prepare("INSERT OR REPLACE INTO progress VALUES (2, ?)"),
+          reply: db.prepare(REPLY_INDEX_PUT),
+          noReply: db.prepare(REPLY_INDEX_DROP),
+          repliesThrough: db.prepare(REPLY_INDEX_THROUGH),
         },
       })
     } catch (error) {
@@ -93,7 +102,8 @@ parentPort?.on("message", (message) => {
     try {
       db.exec("BEGIN IMMEDIATE")
       connection.progress.run(ask.revision)
-      if (ask.indexed) connection.through.run(ask.revision)
+      if (ask.indexed.turns) connection.through.run(ask.revision)
+      if (ask.indexed.replies) connection.repliesThrough.run(ask.revision)
       for (const op of ask.ops) {
         if (op[0] === "activity") connection.activity.run(op[1])
         else if (op[0] === "block") {
@@ -101,6 +111,8 @@ parentPort?.on("message", (message) => {
           connection.clear.run(op[1])
           if (op[3]) connection.turn.run(op[1], ...op[3])
           else connection.noTurn.run(op[1])
+          if (op[4]) connection.reply.run(op[1], ...op[4])
+          else connection.noReply.run(op[1])
         } else {
           appended(connection.append.run(op[1], op[2], op[3]))
           if (op[4] !== null) {

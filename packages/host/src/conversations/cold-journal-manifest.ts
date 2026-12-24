@@ -44,7 +44,10 @@ function entries(db: DatabaseSync, table: "blocks" | "base_entries") {
 /** A local comparison only. The binding and retained row digests must stay on the owner. */
 export function coldJournalManifest(db: DatabaseSync, binding: string, revision: number) {
   const schema = db.prepare("SELECT type, name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name").all()
-  const tables = new Set<string>([...RETAINED, "blocks", "base_entries"])
+  // The reply index (`REPLY_INDEX_TABLE`) is a later build's: a journal holds it or not, and its rows stay in place too.
+  const replies = schema.some(row => row.type === "table" && row.name === "reply_index")
+  const kept: readonly string[] = replies ? [...RETAINED, "reply_index"] : RETAINED
+  const tables = new Set<string>([...kept, "blocks", "base_entries"])
   // The optional range table is empty after settlement. Permit only its
   // exact layout and cleanup triggers and include them in the schema digest.
   // The base row's header (`base_header`) is permitted whole or not at all, and its rows stay in place like the base's.
@@ -57,7 +60,7 @@ export function coldJournalManifest(db: DatabaseSync, binding: string, revision:
     throw new Error("Unknown journal layout")
   const header = Header.parse(JSON.parse(String(db.prepare("SELECT value FROM base WHERE id=1").get()?.value)))
   const retained = createHash("sha256").update(JSON.stringify(schema))
-  for (const table of headers.length ? [...RETAINED, "base_header" as const] : RETAINED) {
+  for (const table of headers.length ? [...kept, "base_header"] : kept) {
     retained.update(table)
     for (const row of db.prepare(`SELECT rowid AS position, * FROM ${table} ORDER BY rowid`).iterate())
       retained.update(JSON.stringify(row))
