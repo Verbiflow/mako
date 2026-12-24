@@ -7,6 +7,7 @@
  * the provider is scripted, and the keychain is what its sign-in read answers (`keychainReadError`), as the harnesses'
  * account reads throw it. On macOS the real `readKeychain` is also asked through a stand-in `security`.
  */
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"

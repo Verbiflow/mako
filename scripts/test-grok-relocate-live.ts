@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
 // A Grok session going on in another folder, as a Thread's move into its
 // worktree needs: the real grok binary in a sealed HOME, with a stand-in

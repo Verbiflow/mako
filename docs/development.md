@@ -101,9 +101,24 @@ branch among stand-ins wraps it in `realModelsFor`, which says it skipped that p
 the person's sign-in in their own home has no chokepoint to pass: `scripts/test-scratch-home.ts` makes it be named
 there (`onTheirSignIn`) and call `requireRealModels`.
 
+A sealed home keeps a harness off the person's accounts, but not off a hosted model that needs none: OpenCode with
+nothing set answers from OpenCode Zen's free models, and a harness given a fixture key and no endpoint sends its prompt
+to its provider. So every script that can start a harness loads `scripts/lib/harness-launch-guard.mjs`, itself or
+through the sealed-run helpers (`harness-sandbox.ts`, `sealed-drivers.ts`, `scripted-model.ts`, `scripted-harness-env.ts`,
+`harness-binaries.ts`, `scratch-harness-home.ts`, `lib/proof-host.ts`). From then on, starting a harness CLI, by
+`spawn`, `exec`, a shell line, the Agent SDK or a host the script runs on Node, reads where its model is, the way the
+harness reads it (`scripts/lib/stand-in-endpoints.mjs`: its environment, its settings files in the home it runs in, its
+command-line overrides), and refuses unless that is on this computer: `<script>: refused starting opencode (opencode run
+hi) with no stand-in for its model (pointAt in scripts/scripted-harness-env.ts sets one): it sends prompts to OpenCode
+Zen's hosted free models, which isn't on this computer. …`. `pointAt` points each harness at a scripted model.
+`--version` and `--help` start anyway, and so does a script a test wrote into the temporary folder in a harness's name,
+its own stand-in. A packaged app doesn't take the guard through `NODE_OPTIONS`; it runs on the person's sign-ins only
+through `readPersonSignIns`.
+
 `npm run test:real-model-guard` (in the pull request gate) holds all of this: no script reads a credential, API key or
-keychain item around the chokepoints, every chain and CI list skips its real parts, and the guard refuses and skips as
-it says. No CI job runs a real model; one that must would set `MAKO_REAL_MODELS=1` on its own command line.
+keychain item around the chokepoints, every chain and CI list skips its real parts, every script that can start a
+harness loads the launch guard, each harness is refused with nothing pointing it at a stand-in and starts once
+`pointAt` points it at one, and the guard refuses and skips as it says. No CI job runs a real model; one that must would set `MAKO_REAL_MODELS=1` on its own command line.
 
 ## Testing a host or desk change
 

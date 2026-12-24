@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"

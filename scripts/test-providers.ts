@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { classifyProviderText } from "@mako/host/contracts/provider-failure"
 import { antigravityCatalog } from "@mako/host/harnesses/antigravity/profile"

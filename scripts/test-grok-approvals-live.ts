@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
 // Grok's shell approvals against the real grok binary in a sealed HOME, with
 // a scripted model and no account: for each of Grok's four answers to a

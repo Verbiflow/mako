@@ -8,6 +8,7 @@
 // brief, without what Mako adds beneath it and with it. Files in a scratch project say whether the fact got there. The
 // lead has the whole conversation, long as a real one is, the summary the model itself made of it, or has lost it
 // (`--memory`): what Mako adds is for facts the lead no longer has, and the last says whether a Fin uses them.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"

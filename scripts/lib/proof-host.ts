@@ -1,3 +1,4 @@
+import "./harness-launch-guard.mjs"
 import { resolve, sep } from "node:path"
 import { z } from "zod"
 import type { RuntimeValue } from "@mako/host/contracts/runtime"

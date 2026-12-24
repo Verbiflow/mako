@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
 // Grok's own side question against the real grok binary in a sealed HOME,
 // asked through Mako's Grok source with a stand-in model: answered while a

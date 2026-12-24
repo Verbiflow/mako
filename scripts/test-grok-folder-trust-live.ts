@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
 // Grok's folder trust against the real grok binary in a sealed HOME, with no
 // account and no model call. A project with an `.mcp.json` and an

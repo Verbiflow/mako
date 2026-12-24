@@ -2,6 +2,7 @@
 // installed agent is replaced by a recorder that writes the environment it
 // was started with and exits, under a private HOME, so no provider store or
 // account is touched.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"

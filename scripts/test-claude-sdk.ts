@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import { claudeRecoveryControls } from "./lib/claude-recovery-controls.ts"
 import type { PromptDeliveryEvidence } from "@mako/host/contracts/prompt-delivery"
 import assert from "node:assert/strict"

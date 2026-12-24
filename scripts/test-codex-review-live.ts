@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
 // Codex's own review as Mako starts it: the real `codex app-server` in a
 // sealed CODEX_HOME with a stand-in model, driven by Mako's Codex engine.

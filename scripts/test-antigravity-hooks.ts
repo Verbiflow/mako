@@ -2,6 +2,7 @@
 // Mako's real conversation server, the gate's answers in agy's words (a deny, a held write, a note for the next
 // request, a Fin's stop ask), when the person's own code keeps a launch from holding writes, and the launch's
 // arguments. The live proof is `npm run harness:layer -- antigravity`.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"

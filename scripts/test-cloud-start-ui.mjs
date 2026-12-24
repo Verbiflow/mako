@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"

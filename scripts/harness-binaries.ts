@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import { existsSync } from "node:fs"
 import { readdir, realpath } from "node:fs/promises"
 import { dirname, join } from "node:path"

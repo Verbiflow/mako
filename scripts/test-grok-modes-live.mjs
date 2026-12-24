@@ -4,6 +4,7 @@
 // a session started in Plan beside a launch tier, the approved plan
 // returning to that tier, Plan set and left live, and Ask's edits asking
 // with Claude Code's settings at auto beside them.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"

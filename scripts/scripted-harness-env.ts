@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Sandbox } from "./harness-sandbox.ts"

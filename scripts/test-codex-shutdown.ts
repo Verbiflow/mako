@@ -8,6 +8,7 @@
  * "Outlived" needs a process Mako's signals can't reach: while `unkillable`, the app-server's handle drops every signal,
  * as test-close-again.ts does, and the process leaves only when the test kills it by its pid.
  */
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import type { ChildProcess, SpawnOptions } from "node:child_process"
 import { randomUUID } from "node:crypto"

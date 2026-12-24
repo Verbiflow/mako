@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import { execFile, execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"

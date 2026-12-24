@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import { createHash } from "node:crypto"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"

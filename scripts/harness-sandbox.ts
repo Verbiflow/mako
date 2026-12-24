@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, realpath } from "node:fs/promises"

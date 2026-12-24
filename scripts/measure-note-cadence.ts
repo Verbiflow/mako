@@ -9,6 +9,7 @@
 //   tsx --tsconfig tsconfig.app.json scripts/measure-note-cadence.ts <out.json>
 // The note's text is a fixture of the real one's size and shape
 // (`fixtures/standing-note.txt`), with its machine's values replaced.
+import "./lib/harness-launch-guard.mjs"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"

@@ -1,3 +1,4 @@
+import "../lib/harness-launch-guard.mjs"
 import { detachedHarnessContext, harnessModules } from "@mako/host/harnesses/harness-host"
 import { createProviderHost, type HarnessContext, type ProviderModule } from "@mako/host/harnesses/host"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"

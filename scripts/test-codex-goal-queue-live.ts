@@ -5,6 +5,7 @@
 // shows as its own. A message sent the moment a goal turn ends, as Mako's
 // queue sends it, is taken every time, whichever of the two starts first.
 // A token budget goes with the goal, and Codex stops starting turns at it.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"

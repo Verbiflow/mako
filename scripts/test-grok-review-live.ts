@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
 // Mako's review on a harness without one: the real grok binary in a sealed
 // HOME, a stand-in model, and the prompt Mako's review sends. The model

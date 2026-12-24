@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
 // Grok's own goal against the real grok binary in a sealed HOME, driven with
 // the messages Mako's Grok source sends and read through Mako's decoder. A
