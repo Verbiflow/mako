@@ -1663,12 +1663,45 @@ async function placedFinIsFound(): Promise<void> {
   }
 }
 
+/**
+ * The same, placed by a Fin that leads, as the person's own was (2026-12-24): its Apex's Thread is itself a Fin on the
+ * Mac, with no row of its own on the account's list. The device it runs on still vouches for it and lists it, the Mac
+ * still keeps it as its lead's Fin, and its index row there opens it.
+ */
+async function placedByAFinThatLeads(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    const lead = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Lead the sidebar work." }, role: "lead", harness: "codex", name: "lead", clientKey: "lead", cwd: mac.world.root }))
+    await until("the lead's turn", () => mac.world.live.session(lead.conversation!) !== undefined)
+    const answer = started(await mac.world.agents.start(mac.world.caller(lead.conversation!), { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root }))
+    const fin = answer.child!
+    await until("the Fin's turn on Studio", () => studio.world.prompts.some((prompt) => isBrief(prompt.text)))
+    await mac.world.settle()
+    await studio.world.settle()
+    const conversation = conversationOf(studio, fin)
+    assert.ok(studio.world.store.publication(OWNER).threads.has(fin), "the device it runs on vouches for it")
+    assert.ok(reported(studio).some((row) => row.thread === fin && row.conversation === conversation), "and lists it")
+    assert.equal(mac.world.store.publication(OWNER).placed?.has(fin), true, "the Mac keeps it as its lead's Fin, the lead vouched for by its Apex")
+    const indexed = readLocalThreads(join(mac.world.root, "threads.sqlite"), undefined).patches.find((patch) => patch.thread === fin)
+    assert.deepEqual(indexed && { parent: indexed.parent, device: indexed.device, conversation: indexed.conversation },
+      { parent: mac.world.store.journalPlacement(lead.conversation!)!.thread, device: studio.id, conversation }, "its index row on the Mac opens it")
+    console.log("placed by a lead: a Fin a Fin placed on Studio is vouched for and listed there, and its index row on the Mac names Studio and its conversation")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
 /** Every case by its name; naming some after the script runs those alone. */
 const CASES = {
   "retained-questions": retainedQuestionCapability,
   remotes,
   starts: startsOnAnotherDevice,
   found: placedFinIsFound,
+  "found-by-lead": placedByAFinThatLeads,
   "project-folder": projectFolderOnAnotherDevice,
   "placed-rules": placedFinReadsItsRules,
   routed: operationsAreRouted,
