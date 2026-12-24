@@ -50,7 +50,7 @@ const page = createServer((request, response) => {
       }
       response.end("completed")
     } else if (request.url === "/status") {
-      response.end(JSON.stringify({ clients: host.clients(), forwarded }))
+      response.end(JSON.stringify({ clients: host.clients(), windows: host.windows(), forwarded }))
     } else response.end(`<!doctype html><title>Crash fixture</title><script>
       window.finished = 0;
       window.mako.onEvent(event => {

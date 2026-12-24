@@ -19,8 +19,11 @@ let dispatches = 0
 let promptCalls = 0
 let lostReply = false
 let invalidReads = 0
+/** What each event stream said it is: a browser desk holds drafts, so it says it's a window through the proxy. */
+const declared = []
 const host = createServer(async (request, response) => {
   if (request.url === '/events') {
+    declared.push(request.headers['x-mako-window-stream'])
     response.writeHead(200, { 'content-type': 'application/x-ndjson' })
     response.write(JSON.stringify({ channel: 'ready' }) + '\n')
     streams.add(response)
@@ -134,6 +137,8 @@ try {
   assert.equal(promptCalls, 4, 'no automatic resend after a lost response')
   assert.equal(dispatches, 4, 'lost response and abandoned tab did not cause duplicate provider dispatches')
   assert.equal(invalidReads, 1, 'Malformed read is not misclassified as a disconnect and replayed')
+  assert.ok(declared.length >= 3, 'every page opened and reopened its stream')
+  assert.deepEqual(declared.filter(said => said !== '1'), [], 'every browser desk stream, reconnects included, says it is a window')
   await invokeRuntime(socket, 'desktop-fixture', 'mako:live-prompt', ['conversation', 'desktop-next', 'Desktop continues', []])
   assert.equal(requests.size, 5)
   console.log('PASS: desktop socket transport continues the same host conversation')

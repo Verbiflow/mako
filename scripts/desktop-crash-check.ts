@@ -109,7 +109,7 @@ async function check() {
     const response = await fetch(`${process.env.VITE_DEV_SERVER_URL}${path}`, { method: "POST" })
     assert.equal(response.status, 200)
   }
-  const status = async () => z.object({ clients: z.array(z.string()), forwarded: z.array(z.string()) }).parse(
+  const status = async () => z.object({ clients: z.array(z.string()), windows: z.array(z.string()), forwarded: z.array(z.string()) }).parse(
     await (await fetch(`${process.env.VITE_DEV_SERVER_URL}/status`)).json()
   )
   try {
@@ -120,6 +120,8 @@ async function check() {
     assert.equal(app.getPath("crashDumps"), join(`${dataRoot}-ui-crash-test`, "Crashpad"))
     await until(async () => (await status()).clients.length === 1, "client should attach once")
     const clientIds = (await status()).clients
+    // The desk window says it's one, so a stopping host asks it to save its drafts and waits for it.
+    assert.deepEqual((await status()).windows, clientIds, "the desk window declares itself a window")
     await control("/complete")
     await until(async () => (await window.webContents.executeJavaScript("window.finished")) === 20, "completion events should keep reaching the window")
     await window.webContents.executeJavaScript(`localStorage.setItem('draft', 'unsent fixture draft')`)
