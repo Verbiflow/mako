@@ -208,16 +208,30 @@ large, or past what it keeps) gets no such word, so the device is found off as a
 for devices found off (every 15 seconds, while a window has one of its conversations open) says when it's back.
 Before, the answer failed as "is off", and the person answered again once the device woke.
 
+An answer on its way is kept on disk from its first try until its owner settles it, it's taken back or it's let go
+(`KeptAnswers`, `cloud/kept-answers.json`), so a host that stops (the person quits Mako, it updates, or it crashes)
+doesn't lose it: as the host starts, its windows list it as waiting at once, and once the account's list is read it
+goes again as the same gateway operation, under the same correlation ID, which its owner settles once by the answer's
+own id. One whose Thread isn't listed here any more, runs elsewhere now, or was given under another account or device
+is let go, said as that. A stop waits for the file to be written. Each answer costs one durable rewrite of that file as
+it starts and one as it ends, about 700 bytes on disk while it's on its way (26 bytes with none), and the same in
+memory. A message needs none of this: its sender's outbox keeps it and follows it by its receipt. Before, an answer
+waiting hours for an asleep device lived only in the host's memory: quitting dropped it, and the card asked again on
+the device that gave it as though the person never had.
+
 The host tells its windows which answers it's sending, and how each ended (`held-writes`, `contracts/held-writes.ts`;
 a window reads the list with `mako:held-writes` as it starts and after a reconnect). Every window's card says
-"Sending your answer…" while its own call is out or its host has the answer, and takes no second click. A window
-whose own call stopped waiting (45 seconds) hears how the answer ended from its host: taken, read back; refused, said,
-and the card asks again; or gone with a host that stopped, said, and asked again. The card's Take back shows in
+"Sending your answer…" while its own call is out or its host has the answer, and takes no second click. Once the host
+holds it for its device, the card says why it waits, by where the Thread runs: "Sending once Studio can be reached." A window
+whose own call stopped waiting (45 seconds) hears how the answer ended from its host: taken, read back; or refused,
+said, and the card asks again. The card's Take back shows in
 every window as soon as the host says the answer waits for its owner (`waiting`), with no try on its way, including the
 window that gave it while its own call is still out: that call then ends with the host's word on how the answer ended,
 so a take-back is never said as a failure. Before, that window showed Take back only once its call's 45 seconds were
 up, about 16 seconds after the others. A try out may still land, so one taken back then stays on its way until that try
-ends, and the same answer given again goes after it rather than joining the one taken back. If that try lands, the
+ends, and the same answer given again goes after it rather than joining the one taken back. A write made again so
+goes after the writes of its conversation made since it was taken back, not in its first place: the person made it
+after them. If that try lands, the
 window where Take back was pressed says the answer was already sent, rather than the card going from sending to
 answered with nothing said. One taken back after a try may have reached the owner ends `perhapsTaken`, and the window
 reads it back and says it may have been taken. An answer held for a Thread the account no longer lists here, one that
