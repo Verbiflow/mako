@@ -202,11 +202,22 @@ back. The same answer given again while one is held (another window, a reload) j
 before anything reached it refuses the answer as it refuses any change there, unless an earlier try may have reached
 it.
 
+An answer on its way is kept on disk from its first try until its owner settles it, it's taken back or it's let go
+(`KeptAnswers`, `cloud/kept-answers.json`), so a host that stops (the person quits Mako, it updates, or it crashes)
+doesn't lose it: as the host starts, its windows list it as waiting at once, and once the account's list is read it
+goes again as the same gateway operation, under the same correlation ID, which its owner settles once by the answer's
+own id. One whose Thread isn't listed here any more, runs elsewhere now, or was given under another account or device
+is let go, said as that. A stop waits for the file to be written. Each answer costs one durable rewrite of that file as
+it starts and one as it ends, about 700 bytes on disk while it's on its way (26 bytes with none), and the same in
+memory. A message needs none of this: its sender's outbox keeps it and follows it by its receipt. Before, an answer
+waiting hours for an asleep device lived only in the host's memory: quitting dropped it, and the card asked again on
+the device that gave it as though the person never had.
+
 The host tells its windows which answers it's sending, and how each ended (`held-answers`, `contracts/held-answers.ts`;
 a window reads the list with `mako:held-answers` as it starts and after a reconnect). Every window's card says
 "Sending your answer…" while its own call is out or its host has the answer, and takes no second click. A window
-whose own call stopped waiting (45 seconds) hears how the answer ended from its host: taken, read back; refused, said,
-and the card asks again; or gone with a host that stopped, said, and asked again. The card's Take back shows in
+whose own call stopped waiting (45 seconds) hears how the answer ended from its host: taken, read back; or refused,
+said, and the card asks again. The card's Take back shows in
 every window as soon as the host says the answer waits for its owner (`waiting`), with no try on its way, including the
 window that gave it while its own call is still out: that call then ends with the host's word on how the answer ended,
 so a take-back is never said as a failure. Before, that window showed Take back only once its call's 45 seconds were up,
