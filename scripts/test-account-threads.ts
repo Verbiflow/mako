@@ -3352,7 +3352,7 @@ test("only the person can assign a split local launch across verified transfers,
     assert.equal(snapshot.control.questions?.length, 1)
     const updates: string[] = []
     const publisher = new SessionPublisher({ rows: () => [], publication: () => store.publication(owner()), schedule: () => {} })
-    publisher.direct({ watches: () => true, live: (_id, text) => updates.push(text), ephemeral: () => {} })
+    publisher.direct({ watches: () => true, from: () => {}, live: (_id, text) => updates.push(text), ephemeral: () => {} })
     try {
       const batch = { id, revision: 2, updates: [], control: snapshot.control, nativeAgents: { agents: [agent], limited: false } }
       publisher.own({ type: "live-batch", batch })
