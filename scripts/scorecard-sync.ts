@@ -39,8 +39,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * and its diff, a plan, an image a tool viewed (complete when both desks load the same bytes), a question, an approval
  * (asked on the owner, answered from the watcher), and a message sent from the watcher.
  * Then each kind again while the watcher's link is cut, while it is stalled as a sleeping computer's is, and while the
- * owner's is. The
- * report says which is shown, complete, its p50 and p90, and whether it survived.
+ * owner's is; `--disturb-rounds <n>` does each disturbance n times, to measure a race one pass rarely meets. The
+ * report says which is shown, complete, its p50 and p90, and whether it survived (how many of n, past one).
  *
  * Every device reaches the fake gateway through a TCP link in the driver that the driver can cut or stall. A device
  * over SSH reaches it through a reverse tunnel to that link, so nothing listens beyond loopback on either computer.
@@ -57,7 +57,7 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * found a real sign-in would answer it instead.
  *
  *   npm run scorecard:sync -- --remote <ssh host> --remote-dir <checkout there> [--owner local|remote] [--out <file>]
- *     [--direct --cloud-delay 30] [--rounds 3] [--only text,image] [--codex <folder with codex>]
+ *     [--direct --cloud-delay 30] [--rounds 3] [--disturb-rounds 1] [--only text,image] [--codex <folder with codex>]
  *   npm run scorecard:sync -- --owner local   both devices on this computer, to check the scorecard itself
  */
 const { values } = parseArgs({
@@ -72,6 +72,7 @@ const { values } = parseArgs({
     root: { type: "string" },
     out: { type: "string" },
     rounds: { type: "string", default: "3" },
+    "disturb-rounds": { type: "string", default: "1" },
     words: { type: "string", default: "120" },
     pace: { type: "string", default: "20" },
     only: { type: "string" },
@@ -925,7 +926,8 @@ async function driver(): Promise<void> {
     uploaded: since(deliveredBefore.uploaded, deliveredAfter.uploaded),
   } satisfies Delivered
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
-  for (const disturbance of ["cut", "stall", "owner-stall"] as const) for (const kind of kinds) await item(kind, 0, disturbance)
+  for (const disturbance of ["cut", "stall", "owner-stall"] as const)
+    for (let round = 0; round < Number(values["disturb-rounds"]); round++) for (const kind of kinds) await item(kind, round, disturbance)
 
   /* -- the scorecard */
   const pct = (xs: number[], p: number) => (xs.length ? Math.round(xs[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))]! * 10) / 10 : null)
@@ -940,9 +942,10 @@ async function driver(): Promise<void> {
     const drawn = steady.reduce((sum, sample) => sum + sample.watcherAt.filter((at) => at !== undefined).length, 0)
     const total = steady.reduce((sum, sample) => sum + sample.markers.length, 0)
     const survived = (disturbance: string) => {
-      const sample = samples.find((each) => each.kind === kind && each.disturbance === disturbance)
-      if (!sample) return null
-      return sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error
+      const disturbed = samples.filter((each) => each.kind === kind && each.disturbance === disturbance)
+      const passed = disturbed.filter((sample) => sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error).length
+      if (disturbed.length <= 1) return disturbed.length ? passed === 1 : null
+      return `${passed}/${disturbed.length}`
     }
     return {
       kind,
