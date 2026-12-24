@@ -75,11 +75,18 @@ function wireTag(declaration, name) {
 }
 /**
  * A property of a type zod infers has no declared type, only the schema's own property: its `@wire` tag, when it has
- * one, says what TypeScript can't of it, as a type alias's does.
+ * one, says what TypeScript can't of it, as a type alias's does. The tag must be the schema the property is (less an
+ * `.optional()` the generated input adds itself), so the door never says a bound the schema doesn't hold.
  */
 function inferredWire(symbol) {
   const declaration = symbol.valueDeclaration ? undefined : symbol.declarations?.[0]
-  return declaration && ts.isPropertyAssignment(declaration) ? wireTag(declaration, symbol.name) : undefined
+  if (!declaration || !ts.isPropertyAssignment(declaration)) return undefined
+  const value = wireTag(declaration, symbol.name)
+  if (!value) return undefined
+  const bare = (text) => text.replace(/\s+/g, "").replace(/\.optional\(\)$/, "")
+  if (bare(declaration.initializer.getText()) !== bare(value))
+    throw new Error(`${symbol.name}'s @wire tag (${value}) isn't its schema (${declaration.initializer.getText()})`)
+  return value
 }
 function declaredSchema(symbol) {
   const declaration = symbol.valueDeclaration

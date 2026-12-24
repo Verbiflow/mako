@@ -181,6 +181,7 @@ export const PlacedSchema = z.lazy(() => z.object({
    * names it only for that account, while the account still owns its Apex (`SessionPublication.placed`); it travels
    * with the edge when its Apex moves. Absent from a placement an older build made, or from an Apex no account held:
    * named for none.
+   * @wire z.string().min(1).max(512)
    */
   owner: z.string().min(1).max(512).optional(),
   /**
