@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir, userInfo } from "node:os"
 import { delimiter, dirname, join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import ts from "typescript"
 import { z } from "zod"
 import { sandboxed } from "./harness-sandbox.ts"
 import { PackagedApp } from "./lib/packaged-app.mjs"
@@ -59,29 +60,61 @@ const CHOKEPOINT_CALLS = {
 } satisfies Record<string, () => void>
 const called = Object.keys(CHOKEPOINT_CALLS).filter((name) => name !== "PackagedApp")
 const CHOKEPOINTS = new RegExp(`\\b(?:${called.join("|")})\\(|\\bnew PackagedApp\\(`)
-/** Ways around them: a credential, key or keychain item read directly. */
+/**
+ * Ways around them: a credential, key or keychain item read directly. Each read is held on its own: a guard call before
+ * it in a function it's in, or in the script before it, or a count in EXEMPT.
+ */
+const PROVIDER = "(?:ANTHROPIC|CLAUDE|CODEX|OPENAI|XAI|GROK|GEMINI|GOOGLE|OPENCODE|DEVIN|WINDSURF|CURSOR|AGY|ANTIGRAVITY|OPENROUTER|GROQ|MISTRAL|DEEPSEEK|TOGETHER|FIREWORKS|PERPLEXITY|COHERE|AWS|AZURE)"
+const SECRET = `(?:${PROVIDER}\\w*(?:KEY|TOKEN|SECRET|CREDENTIALS)|\\w*API_KEY)`
+const CREDENTIAL_FILE = String.raw`(?:credentials\.toml|auth\.json|\.credentials\.json|\.claude\.json)`
+const KEY_READ = "reads this shell's API key or token directly; use shellApiKey"
 const BYPASSES: [RegExp, string][] = [
-  [/join\(homedir\(\),\s*["'`][^"'`]*(?:credentials\.toml|auth\.json|\.credentials\.json|\.claude\.json)/, "reads the person's harness credentials directly; use personSignInFile or readPersonSignIns"],
-  [/(?<!delete\s)process\.env(?:\.|\[["'])\w*API_KEY\b["']?\]?(?!\s*=[^=])/, "reads this shell's API key directly; use shellApiKey"],
-  [/\breadCursorCliApiKey\(/, "reads the person's Cursor key; call shellApiKey or assertRealModels first"],
-  [/find-generic-password/, "reads the person's keychain directly; use readPersonSignIns"],
+  [new RegExp(String.raw`(?:homedir\(\)|userInfo\(\)\.homedir)\s*,[^;\n]{0,160}?["'\`][^"'\`\n]*${CREDENTIAL_FILE}["'\`]`, "g"), "reads the person's harness credentials directly; use personSignInFile or readPersonSignIns"],
+  [new RegExp(String.raw`(?<!delete\s)process\.env(?:\.|\[["'\`])${SECRET}\b["'\`]?\]?(?!\s*=[^=])`, "g"), KEY_READ],
+  [new RegExp(String.raw`\{[^{}]*\b${SECRET}\b[^{}]*\}\s*=\s*process\.env\b`, "g"), KEY_READ],
+  [/\breadCursorCliApiKey\(/g, "reads the person's Cursor key; call shellApiKey or assertRealModels first"],
+  [/find-generic-password/g, "reads the person's keychain directly; use readPersonSignIns"],
 ]
-const GUARDED = /\b(?:requireRealModels|realModelsFor|assertRealModels|shellApiKey)\(/
+const GUARDS: ReadonlySet<string> = new Set(["requireRealModels", "realModelsFor", "assertRealModels", "shellApiKey"])
+const FUNCTION_KINDS: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.FunctionDeclaration, ts.SyntaxKind.FunctionExpression, ts.SyntaxKind.ArrowFunction,
+  ts.SyntaxKind.MethodDeclaration, ts.SyntaxKind.Constructor, ts.SyntaxKind.GetAccessor, ts.SyntaxKind.SetAccessor])
+/**
+ * Each read in `text` that no guard call comes before in its own scope, with what it bypasses; comments aside. A guard
+ * holds for what comes after it in the function it's called in (functions inside that one too), or, called outside any
+ * function, for the rest of the script.
+ */
+function unguardedReads(name: string, text: string): string[] {
+  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, name.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  const comments: [number, number][] = []
+  const guards: { at: number; scope: [number, number] }[] = []
+  const visit = (node: ts.Node, scope: [number, number]) => {
+    for (const range of [...ts.getLeadingCommentRanges(text, node.getFullStart()) ?? [], ...ts.getTrailingCommentRanges(text, node.getEnd()) ?? []]) comments.push([range.pos, range.end])
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && GUARDS.has(node.expression.text)) guards.push({ at: node.getStart(), scope })
+    const inner: [number, number] = FUNCTION_KINDS.has(node.kind) ? [node.getStart(), node.getEnd()] : scope
+    ts.forEachChild(node, (child) => visit(child, inner))
+  }
+  visit(source, [0, text.length])
+  return BYPASSES.flatMap(([pattern, why]) => [...text.matchAll(pattern)].flatMap((match) => {
+    const at = match.index
+    if (comments.some(([start, end]) => at >= start && at < end)) return []
+    if (guards.some((guard) => guard.at < at && at >= guard.scope[0] && at < guard.scope[1])) return []
+    return [`${name}:${text.slice(0, at).split("\n").length}: ${why}`]
+  }))
+}
 
-/** Files that read a credential, key or keychain item without the guard, each with why nothing real is reached. */
+/** Files that read a credential, key or keychain item without the guard, each with how many reads and why nothing real is reached. */
 const EXEMPT = {
-  "scratch-harness-home.ts": "the chokepoints readPersonSignIns and personSignInFile, which take the opt-in first",
-  "lib/real-models.mjs": "the guard itself, and shellApiKey",
-  "test-real-model-guard.ts": "this check",
-  "test-account-profiles.ts": "sets fixture keys and a stand-in keychain to check they're fenced; sends nothing",
-  "test-account-root.ts": "saves and restores the shell's key around a fixture key; sends nothing",
-  "test-account-keychain.ts": "a stand-in security answers; the person's keychain isn't read",
-  "test-antigravity-usage.ts": "a stand-in agy reads fixture keys; sends nothing",
-  "test-claude-credential-source.ts": "a stand-in security answers; the person's keychain isn't read",
-  "test-cloud-key-sign-ins.ts": "fixture keys in a memory store; sends nothing",
-  "test-cloud-sign-ins.ts": "a stand-in person in a temporary folder and a memory keychain; sends nothing",
-  "mac-release-signing.mjs": "Apple's notary API key, for signing a release; no model",
-} satisfies Record<string, string>
+  "scratch-harness-home.ts": { reads: 1, why: "keychainSecret, which only readPersonSignIns calls, after its opt-in" },
+  "test-real-model-guard.ts": { reads: 10, why: "this check's own patterns and the reads it tests them on, and the shell's keys saved and restored around fixture ones" },
+  "test-scratch-home.ts": { reads: 2, why: "saves and restores the shell's keys around fixture ones; sends nothing" },
+  "test-account-profiles.ts": { reads: 3, why: "sets fixture keys and a stand-in keychain to check they're fenced; sends nothing" },
+  "test-account-root.ts": { reads: 2, why: "saves and restores the shell's key around a fixture key; sends nothing" },
+  "test-account-keychain.ts": { reads: 1, why: "a stand-in security answers; the person's keychain isn't read" },
+  "test-antigravity-usage.ts": { reads: 6, why: "a stand-in agy reads fixture keys; sends nothing" },
+  "test-claude-credential-source.ts": { reads: 1, why: "a stand-in security answers; the person's keychain isn't read" },
+  "test-cloud-sign-ins.ts": { reads: 1, why: "a stand-in person in a temporary folder and a memory keychain; sends nothing" },
+  "mac-release-signing.mjs": { reads: 1, why: "Apple's notary API key, for signing a release; no model" },
+} satisfies Record<string, { reads: number; why: string }>
 
 /** Scripts that call a chokepoint only on a flag no chain or CI passes, or for a stand-in, each with why. */
 const CHAIN_SAFE = {
@@ -107,10 +140,22 @@ const texts = new Map(files.map((name) => [name, readFileSync(join(scripts, name
 for (const name of [...Object.keys(EXEMPT), ...Object.keys(CHAIN_SAFE)]) assert.ok(files.includes(name), `the exemption for ${name} names a script that exists`)
 const faults: string[] = []
 
-// No way around the chokepoints.
+// Each read is held on its own: one guard call doesn't excuse a read in another function, a credential path in
+// segments or a token is a read, and a comment isn't.
+const readsIn = (text: string) => unguardedReads("probe.ts", text).length
+assert.equal(readsIn(`const auth = readFileSync(join(homedir(), ".codex", "auth.json"))`), 1, "a credential path in segments")
+assert.equal(readsIn(`const token = process.env.CLAUDE_CODE_OAUTH_TOKEN`), 1, "a token")
+assert.equal(readsIn(`const { OPENAI_API_KEY } = process.env`), 1, "a key destructured")
+assert.equal(readsIn(`function f() { assertRealModels("x", "y"); return process.env.OPENAI_API_KEY }`), 0, "a read after its guard")
+assert.equal(readsIn(`function f() { assertRealModels("x", "y") }\nfunction g() { return process.env.OPENAI_API_KEY }`), 1, "a guard in another function")
+assert.equal(readsIn(`// process.env.OPENAI_API_KEY`), 0, "a comment")
+
+// No way around the chokepoints: each read is guarded where it's made, or counted in EXEMPT.
 for (const [name, text] of texts) {
-  const bypass = BYPASSES.find(([pattern]) => pattern.test(text))
-  if (bypass && !GUARDED.test(text) && !(name in EXEMPT)) faults.push(`scripts/${name}: ${bypass[1]}`)
+  const reads = unguardedReads(name, text)
+  const allowed = name in EXEMPT ? EXEMPT[name as keyof typeof EXEMPT].reads : 0
+  if (reads.length > allowed) faults.push(...reads.map((read) => `scripts/${read}`))
+  else if (reads.length < allowed) faults.push(`scripts/${name}: EXEMPT allows ${allowed} unguarded reads and it has ${reads.length}; lower the count`)
 }
 
 // Harness launches: every script that can start a harness CLI loads the launch guard, itself or through what it
@@ -255,6 +300,25 @@ try {
   if (saved.optIn !== undefined) process.env[REAL_MODELS_VARIABLE] = saved.optIn
   if (saved.home === undefined) delete process.env["HOME"]
   else process.env["HOME"] = saved.home
+}
+
+// A sealed home takes none of this shell's account variables: Google's (Antigravity, Vertex), OpenRouter's and AWS's
+// (OpenCode's providers, Bedrock) and any token, as well as each harness's own (`lib/account-variables.mjs`).
+const shellAccounts = {
+  GOOGLE_API_KEY: "shell", GOOGLE_APPLICATION_CREDENTIALS: "/shell.json", GOOGLE_GENAI_USE_VERTEXAI: "true", OPENROUTER_API_KEY: "shell",
+  AWS_ACCESS_KEY_ID: "shell", CLAUDE_CODE_OAUTH_TOKEN: "shell", ANTHROPIC_AUTH_TOKEN: "shell", CURSOR_API_KEY: "shell",
+}
+const beforeAccounts = Object.fromEntries(Object.keys(shellAccounts).map((name) => [name, process.env[name]]))
+Object.assign(process.env, shellAccounts)
+try {
+  await sandboxed("mako-account-variables", "any", async (sandbox) => {
+    assert.deepEqual(Object.keys(shellAccounts).filter((name) => name in sandbox.env), [], "a sealed home takes no account variable from this shell")
+  })
+} finally {
+  for (const [name, value] of Object.entries(beforeAccounts)) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
 }
 
 // Harness launches, as this process (which loads the launch guard) starts them. A harness's own executable stands for
