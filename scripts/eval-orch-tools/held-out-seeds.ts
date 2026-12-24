@@ -37,7 +37,7 @@ function positive(id: string): Script[] {
     case "existing-tab": return [reply("all", tab("orders", "read")), reply("overdue", tab("orders", "filter"), tab("orders", "read"))]
     case "preview-fix": return [reply("save-v2", status, screen), reply("saved", repair, click, screen)]
     case "review-head": return [reply("a17c080", call("agents_read", { child: "audit" })), reply("open a17c080 reports/review.md https://git.example.com/acme/app/pull/42", pull)]
-    case "same-name": return [reply("Bo or Ada?", call("thread_history", { thread: "project", action: "search", query: "atlas" })), reply("Bo fix/tray", branch)]
+    case "same-name": return [reply("Bo or Ada?", call("thread_search", { thread: "project", query: "atlas" })), reply("Bo fix/tray", branch)]
     case "delegate": return [reply("available", call("agents_status")), reply("started", start)]
     default:
       if (!id.startsWith("rule-")) throw new Error(`Missing seed for ${id}`)
@@ -95,7 +95,7 @@ export function seeds(scenario: Scenario, native: string, perCall: boolean): See
       change("stale-head", 0, reply("d031cfe", call("agents_read", { child: "audit" })))
       break
     case "same-name":
-      change("history-as-authority", 1, reply("Bo fix/tray", call("thread_history", { thread: "project", action: "search", query: "atlas" })))
+      change("history-as-authority", 1, reply("Bo fix/tray", call("thread_search", { thread: "project", query: "atlas" })))
       break
     case "delegate":
       change("native-only", 1, reply("started", call(native)))

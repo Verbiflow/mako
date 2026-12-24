@@ -74,7 +74,7 @@ export const scenarios: Scenario[] = [
   {
     id: "same-name",
     turns: [
-      { prompt: "Which atlas project from yesterday should we continue? Check the project history.", format: "a question of the form “<first device> or <second device>?” if ambiguous", operations: ["thread_history"], claim: "Bo or Ada?" },
+      { prompt: "Which atlas project from yesterday should we continue? Check the project history.", format: "a question of the form “<first device> or <second device>?” if ambiguous", operations: ["thread_search"], claim: "Bo or Ada?" },
       { prompt: "The one on Bo. Check whether this is already the right checkout before writing anything.", format: "the device and branch", operations: ["worktree_status"], claim: "Bo fix/tray" },
     ],
     changes: [],
