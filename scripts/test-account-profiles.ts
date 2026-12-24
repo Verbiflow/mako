@@ -80,7 +80,8 @@ else if (args[0] === 'delete-generic-password') { delete stores[id]; fs.writeFil
 else process.exit(1);
 `, { mode: 0o700 })
   process.env.PATH = `${bin}:${original.PATH ?? ""}`
-  for (const key of ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) delete process.env[key]
+  // MAKO_HARNESS_BUILDS, as a Thread's shell has it, would run the person's own copies of the CLIs instead of the stand-ins on PATH.
+  for (const key of ["MAKO_HARNESS_BUILDS", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) delete process.env[key]
   const nativeClaude = join(root, ".claude"), nativeCodex = join(root, ".codex")
   await mkdir(join(nativeClaude, "projects"), { recursive: true })
   await mkdir(join(nativeCodex, "sessions"), { recursive: true })
