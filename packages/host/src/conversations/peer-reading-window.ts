@@ -8,7 +8,7 @@ import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryCh
 import { maskReadingEntries, peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow, type PeerView } from "./peer-reading-page.js"
 import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn, type TurnDecision } from "./peer-reading-diagnostics.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
-import { PeerReadingStore, ReadingBusy, listedRevision, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
+import { PeerReadingStore, ReadingBusy, copyListed, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
 
 export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
 
@@ -515,7 +515,7 @@ export class PeerReadingWindow {
     // the requested entries, including reads from a previously opened view.
     const page = (before: number, limit: number) => {
       const saved = this.#store.page(id, key, head, before, limit,
-        head.listed === listedRevision(job.row) ? this.#options.enrollment?.() : undefined)
+        copyListed(head, job.row) ? this.#options.enrollment?.() : undefined)
       if (saved) maskReadingEntries(saved.entries)
       return saved
     }

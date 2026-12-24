@@ -138,6 +138,15 @@ export function listedRevision(row: PeerReadingRow): string {
 }
 
 /**
+ * Whether a saved copy still stands for what its owner last said (`listedRevision`), or is current outright
+ * (`readingRevision`): an older build saves and updates copies without `listed`, so after a rollback and a later
+ * upgrade a copy it wrote holds a NULL or past one until its owner's conversation changes.
+ */
+export function copyListed(head: { revision: string; listed: string | null } | undefined, row: PeerReadingRow): boolean {
+  return !!head && (head.listed === listedRevision(row) || head.revision === readingRevision(row))
+}
+
+/**
  * Just derived pages. A new newest page replaces a generation atomically. Coordinates count backwards
  * from its end so adding an older page never changes a cursor already handed to a window.
  */
@@ -298,7 +307,7 @@ export class PeerReadingStore {
     const now = Date.now()
     const id = readingId(row)
     const valid = (source: PeerReadingRow | undefined) => source && source.activity >= now - SYNC_WINDOW_MS &&
-      this.head(readingId(source))?.listed === listedRevision(source)
+      copyListed(this.head(readingId(source)), source)
     if (!valid(row)) return
     const image = assetDigest(path)
     const name = digest([enrollment, image ? imageReference(path) : path])

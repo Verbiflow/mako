@@ -932,6 +932,21 @@ test("a conversation this desktop read again while its owner slept is checked wi
   await t.waitFor(() => assert.ok(d.calls.slice(from).some((channel, index) => channel === "mako:live-read" && d.ids[from + index] === id)), { timeout: 30_000 })
 })
 
+test("an owner that's off still opens and shows its saved tool image after a rollback to a build that kept no listed revision", async t => {
+  for (const listed of [null, "an owner revision from before"]) {
+    // An older build saved or updated the copy without the owner's revision kept apart; this one opened it again after.
+    const { id, path, expected, shown, image, d } = await offlineAfterRepair(t, async d => {
+      const db = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"))
+      try { db.prepare("UPDATE copies SET listed=?").run(listed) }
+      finally { db.close() }
+      // Opened again by this build, which captures its newest page afresh.
+      await d.offline()
+    })
+    assert.deepEqual(await shown(), image, `the saved page shows the image (listed ${listed})`)
+    assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
+  }
+})
+
 test("an owner back after the listing was repaired while it was off has its copy checked again, once", async t => {
   const { d, id } = await offlineAfterRepair(t)
   // What the owner was asked for this conversation since `from`.
