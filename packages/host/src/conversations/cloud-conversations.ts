@@ -55,6 +55,7 @@ import { OperationLog, gatewayHostCalls, type GatewayHostCallsOptions } from "..
 import { safeCorrelation, sampledTrace } from "../contracts/correlation.js"
 import { hostOperationName, hostOperations } from "../contracts/host-operations.js"
 import { sendWithRepeats } from "../contracts/gateway-host-calls.js"
+import { HeldAnswers, heldOnLoss } from "./held-answers.js"
 import type { CloudAccount, CloudThreadMaking } from "../usage/index.js"
 import { carryError, ownerFileRead, type ElsewhereFolder, type FileOwner } from "../workspaces/index.js"
 import { CloudControlPreviews } from "./cloud-control-previews.js"
@@ -572,6 +573,8 @@ export class CloudConversations {
   #wakes = 0
   #wokeAt = Number.NEGATIVE_INFINITY
   readonly #pauses = new Set<() => void>()
+  /** Answers to another device's or cloud Thread's approvals and questions, kept while the link to it is down. */
+  readonly #answers = new HeldAnswers((message, fields) => hostLog("cloud-conversations", message, fields))
   /** By repository: one made ahead at a time for each. */
   readonly #prepared = new Map<string, Prepared>()
   /** A Send that finishes checking the folder first cancels a preparation still checking it. */
@@ -1694,6 +1697,8 @@ export class CloudConversations {
     const direct = route.via === "direct" ? route : route.why === "removed" ? "removed" : undefined
     if (peer.direct === direct || peer.direct === "removed") return
     peer.direct = direct
+    // A held answer goes again on the route there is now: a direct one opened, or the gateway's in place of one that dropped.
+    this.#answers.back()
     if (direct === "removed") {
       this.#reading?.revoke(runtime.slice(2))
       this.refreshWorktrees()
@@ -1751,6 +1756,7 @@ export class CloudConversations {
     const off = peer.off
     if (!off) return
     peer.off = undefined
+    this.#answers.back()
     this.#reading?.reconnect(runtime.slice(2))
     off.checking?.abort()
     const summaries: LiveSummary[] = []
@@ -1768,6 +1774,7 @@ export class CloudConversations {
 
   /** A reconnect can leave the list unchanged. Check once on the new link after reconciling its owners. */
   #gatewayBack(why: "linked" | "wake"): void {
+    this.#answers.back()
     this.#suspendProjects()
     for (const peer of this.#peers.values()) if (!peer.direct) {
       const reader = peer.answeredQuiet?.readers.keys().next().value
@@ -2467,6 +2474,7 @@ export class CloudConversations {
    */
   dispose(): Promise<void> {
     this.#closed = true
+    this.#answers.close()
     this.#suspendProjects()
     this.#recent = undefined
     this.#intake.dispose()
@@ -3580,10 +3588,14 @@ export class CloudConversations {
     const ended = wakes && !how.passive ? this.#calling(threadId) : undefined
     try {
       const signal = how.signal
-      const value = await sendWithRepeats(channel, (attempt, deadline) => {
+      // A held write goes again as the same operation: its tries are numbered on from its first, up to the 8 an
+      // operation's envelope counts (the gateway knows a repeat by its id; the number is for the logs).
+      let tries = 0
+      const repeat = () => sendWithRepeats(channel, (_attempt, deadline) => {
         current()
-        return send(attempt, signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline)
+        return send(Math.min(++tries, 8), signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline)
       }, { ...how, threadId, correlationId, log: this.#routes })
+      const value = heldOnLoss.has(channel) ? await this.#answers.deliver(JSON.stringify([how.runtime ?? threadId, channel, args]), repeat) : await repeat()
       if (hostCallReplay(channel) === "read") current()
       if (wakes) this.#heardAwake(threadId)
       return value
@@ -3699,6 +3711,8 @@ export class CloudConversations {
             const fresh = entry.runtime && frame.seq > openingHead && frame.seq < DIRECT_SEQ_BASE && frame.stream === stream &&
               this.#session?.session === session && follow.subscription === subscription
             this.#relay(entry, frame.event.text, fresh ? frame.at : undefined)
+            // Another device's events say it's there: an answer held for it goes now.
+            if (entry.runtime && this.#answers.size) this.#answers.back()
             this.#saveSoon()
             failures = 0
             gapsInRow = 0
@@ -3975,6 +3989,7 @@ export class CloudConversations {
         // Only the rows the change names are looked at again: one Session's state, while hundreds are listed.
         this.#reconcile(named)
         if (event.type === "device-quiet" && event.since === null) {
+          this.#answers.back()
           this.#reading?.reconnect(event.deviceId)
           const runtime = "d-" + event.deviceId
           const peer = this.#peers.get(runtime)

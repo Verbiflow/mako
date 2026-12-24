@@ -484,6 +484,14 @@ const replays = [
   "mako:live-start",
   /** `LiveTransfers.accept`: the transfer id; content is fingerprinted. */
   "mako:live-transfer",
+  /**
+   * `LiveConversations.permission`: the approval's or question's id. An approval keeps one answer by its digest, and a
+   * repeat of that answer is taken as the first was; a question's answer goes as the request of the question's id. A
+   * host that restarted refuses an approval it didn't raise, so a repeat never answers one twice. The carried
+   * operation answers a repeat while the first still runs. So a watcher's answer given while its link is down goes
+   * once the link is back, never twice.
+   */
+  "mako:live-permission",
   /** `LiveActions.submit`: the action id. */
   "mako:live-action",
   "mako:live-steer-queued",

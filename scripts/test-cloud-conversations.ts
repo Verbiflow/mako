@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { link, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer, connect, type AddressInfo, type Socket } from "node:net"
 import { join } from "node:path"
-import { after, test } from "node:test"
+import { after, test, type TestContext } from "node:test"
 import { WebSocketServer } from "ws"
 import {
   PING,
@@ -3125,9 +3125,11 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   account.devices = async () => ({ devices: [{ id: deviceId, name: "Studio" }], current: (await account.deviceId())! })
   let notify: ((change: AccountListHeard | "account-changed" | "linked") => void) | undefined
   account.onThreadListings = (listener) => ((notify = listener), () => {})
-  const control = { holdRefusal: false, holdProof: false, unknown: false, online: false, wrongId: false }
+  const control = { holdRefusal: false, holdProof: false, unknown: false, online: false, wrongId: false, loseReply: false, linkDown: false }
   const history = new LiveHistoryReader()
   const ownerCalls: string[] = []
+  /** The answers the owner took, as a harness's approval takes one: each approval once, and one that's gone refused. */
+  const answers: string[] = []
   const checks: string[] = []
   const missing = new Set<string>()
   const owner = await serveHostThroughGateway(await gateway.connectRuntime(), {
@@ -3137,6 +3139,12 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
       const listed = sessions.find((session) => session.conversation === args[0])
       assert.ok(listed)
       const summary = listedSummary(listed, "Studio", undefined)
+      if (channel === "mako:live-permission") {
+        const approval = String(args[1])
+        if (approval === "gone") throw new Error("That approval is no longer pending on this connection")
+        answers.push(approval)
+        return encodeRuntimeValue(null)
+      }
       if (channel === "mako:live-state") {
         checks.push(listed.conversation)
         if (missing.has(listed.conversation)) return encodeRuntimeValue(null)
@@ -3149,6 +3157,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   })
   after(() => owner.close())
   const gatewayCalls: string[] = []
+  const gatewayIds: string[] = []
   const direct: Operation[] = []
   const refused = Promise.withResolvers<void>()
   const proof = Promise.withResolvers<void>()
@@ -3163,6 +3172,15 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
       ...client,
       call: async (operation) => {
         gatewayCalls.push(operation.op)
+        gatewayIds.push(operation.id)
+        // This Mac's own link is down: nothing reaches the gateway.
+        if (control.linkDown) throw new Error("The link closed")
+        if (control.online && control.loseReply) {
+          // The owner took it, and the link went down before its answer came back.
+          await client.call(operation)
+          control.online = control.loseReply = false
+          throw new Error("The link closed")
+        }
         if (control.online) return client.call(operation)
         if (control.holdRefusal) await refused.promise
         return { v: PROTOCOL_VERSION, id: operation.id, ok: false,
@@ -3205,12 +3223,90 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   }
   const listings = () => events.filter((event) => event.type === "live-listed").map((event) =>
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
-  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, gatewayCalls, direct, proof, refused,
+  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, answers, gatewayCalls, gatewayIds, direct, proof, refused,
     relocate: () => notify?.({ seq: 2, event: { type: "sessions-listed", sessions: [{ ...first, generation: 2 }] } }),
     hear: (seq: number, messages: WaitingMessage[]) => notify?.({ seq, event: { type: "messages-waiting", session: first.session, messages } }),
     link: () => notify?.("linked"), remove: () => routed?.removed(runtimeId), change: () => notify?.("account-changed"), drop: () => socket.emit("close"),
     unlist: () => notify?.({ seq: 2, event: { type: "sessions-unlisted", sessions: [first.session] } }), dispose: () => router.dispose() }
 }
+
+/** Waits for `check` without a timer, for a test whose timers are mocked. */
+async function soon(what: string, check: () => boolean): Promise<void> {
+  for (let turn = 0; !check(); turn++) {
+    if (turn > 10_000) assert.fail(`never ${what}`)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+}
+
+/** Runs the repeats of a call whose link is down (`sendWithRepeats`, about 29 s of them) at once. */
+async function outlastRepeats(t: TestContext): Promise<void> {
+  for (let step = 0; step < 12; step++) {
+    t.mock.timers.tick(10_000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+}
+
+for (const lost of ["before the owner took it", "after the owner took it"] as const)
+  test(`an answer given while the link to its owner is down, ${lost}, is kept and taken once when the link is back`, async (t) => {
+    const peer = await peerRoutes("lan")
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    // This Mac's link down for longer than a call's repeats last, or the owner's dropping with the answer taken.
+    if (lost === "after the owner took it") peer.control.online = peer.control.loseReply = true
+    else peer.control.linkDown = true
+    const answer = [peer.first.conversation, "approval", { kind: "choice", optionId: "allow" }]
+    let settled = false
+    const sent = peer.router.route("mako:live-permission", answer).finally(() => (settled = true))
+    // The same answer from another window, or the card after a reload, joins the one held.
+    const again = peer.router.route("mako:live-permission", answer)
+    await soon("tried", () => peer.gatewayCalls.length > 0)
+    await outlastRepeats(t)
+    const tries = peer.gatewayCalls.length
+    await outlastRepeats(t)
+    assert.equal(settled, false, "the answer is held, not refused as a call to check")
+    assert.deepEqual(peer.gatewayCalls, Array(tries).fill("host.live-permission"), "nothing goes again until the link is back")
+    peer.control.online = true
+    peer.control.linkDown = false
+    peer.link()
+    assert.ok((await sent).handled)
+    assert.ok((await again).handled)
+    assert.deepEqual(peer.answers, ["approval"], "the owner takes it once")
+    assert.equal(peer.gatewayCalls.length, tries + 1, "it went again once")
+    assert.equal(new Set(peer.gatewayIds).size, 1, "every try was the same operation")
+  })
+
+test("an answer held while the link was down says the owner's refusal once it's back", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.linkDown = true
+  const sent = peer.router.route("mako:live-permission", [peer.first.conversation, "gone", { kind: "choice", optionId: "allow" }])
+  sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  peer.control.online = true
+  peer.control.linkDown = false
+  peer.link()
+  await assert.rejects(sent, /no longer pending/)
+  assert.deepEqual(peer.answers, [])
+})
+
+test("an answer held while the link was down fails with its loss when the host stops", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.linkDown = true
+  const sent = peer.router.route("mako:live-permission", [peer.first.conversation, "approval", { kind: "choice", optionId: "allow" }])
+  sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  void peer.dispose()
+  await assert.rejects(sent, RuntimeDisconnectedError)
+  assert.deepEqual(peer.answers, [])
+})
+
+test("an answer to a device the cloud found off is refused as any change there is, never held", async () => {
+  const peer = await peerRoutes("lan")
+  await assert.rejects(peer.router.route("mako:live-permission", [peer.first.conversation, "approval", { kind: "choice", optionId: "allow" }]), /is off/)
+  assert.deepEqual(peer.gatewayCalls, ["host.live-permission"])
+})
 
 for (const resume of ["wake", "linked"] as const)
   test(`an unchanged list after ${resume} checks open offline readers once through the gateway`, async () => {
