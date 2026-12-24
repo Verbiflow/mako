@@ -78,9 +78,9 @@ type EventStream = {
    */
   window: boolean
   /**
-   * A desk from before readers said what they are: it said nothing, and asked for history, as every desk did (and only
-   * a few dev scripts, docs/updates-and-exit.md). A stopping host waits for its word or for it to end its stream
-   * (`olderLeft`).
+   * A desk from before readers said what they are: it said nothing, and asked for history, as every desk did. So did a
+   * few older dev scripts (docs/updates-and-exit.md). A stopping host waits for its word, or for the desk to end its
+   * last stream itself (`olderLeft`).
    */
   older: boolean
   /** Its reader said it only watches for another (`x-mako-observer`: another host, an agent view): it holds nothing. */
@@ -185,6 +185,7 @@ export async function startWebHost(
   subscribersChanged()
   const releases = new Map<string, ReturnType<typeof setTimeout>>()
   const olderLeft = new Set<(client: string) => void>()
+  const windowOpened = new Set<(client: string) => void>()
   const pending = new Set<ServerResponse>()
   const media = new Map<ServerResponse, string>()
   const videoReads = new Map<ServerResponse, string>()
@@ -330,6 +331,7 @@ export async function startWebHost(
         live: saidWindowForm(request.headers[LIVE_FORM_HEADER]?.toString()), openedAt: Date.now(), missedBytes: 0 }
       streams.set(response, stream)
       subscribersChanged()
+      if (isWindow) for (const opened of windowOpened) opened(clientId)
       response.once("close", () => {
         streams.delete(response)
         // After the host's close it's the host leaving, which every client hears; any other end is a window re-attaching.
@@ -339,9 +341,9 @@ export async function startWebHost(
         if (stream.ending) hostWarn("stream", "a client's event stream ended", said)
         else hostLog("stream", "a client's event stream ended", said)
         subscribersChanged()
-        // Only the desk's own going is its word: one the host let go for not reading may still be saving, and answers
-        // over /rpc.
-        if (stream.older && !stream.ending && ![...streams.values()].some((entry) => entry.client === clientId && entry.window))
+        // Only the desk's own going is its word. A stream the host ended, closing or letting go a reader that stopped
+        // reading, says nothing of the desk, which may still be saving or reconnect and hear the request again.
+        if (stream.older && !stream.ending && !closed && ![...streams.values()].some((entry) => entry.client === clientId && entry.window))
           for (const left of olderLeft) left(clientId)
         if (!closed && client.data && ![...streams.values()].some((entry) => entry.client === clientId)) {
           const timer = setTimeout(() => { releases.delete(clientId); disconnected?.(clientId) }, 5_000)
@@ -551,10 +553,18 @@ export async function startWebHost(
     clients: () => [...new Set([...streams.values()].filter((entry) => !entry.observer).map((entry) => entry.client))],
     /** The clients with a desk window open, older desks included: the ones a stopping host waits for to save their drafts. */
     windows: () => [...new Set([...streams.values()].filter((entry) => entry.window).map((entry) => entry.client))],
-    /** Calls `left` with an older desk's client once its last window stream ends: it can't answer a stopping host now. */
+    /**
+     * Calls `left` with an older desk's client once it ends its last window stream itself: it can't answer a stopping
+     * host now. A stream the host ended (its close, or a reader let go for not reading) is never told.
+     */
     olderLeft(left: (client: string) => void): () => void {
       olderLeft.add(left)
       return () => olderLeft.delete(left)
+    },
+    /** Calls `opened` with a window's client each time it opens a window stream, a reconnect or a reload included. */
+    windowOpened(opened: (client: string) => void): () => void {
+      windowOpened.add(opened)
+      return () => windowOpened.delete(opened)
     },
     /** The newest real window stream for this client, replaced even when a reload reuses its client ID. */
     windowStream: (client: string): string | undefined => {
