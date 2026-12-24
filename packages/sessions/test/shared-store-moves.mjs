@@ -186,7 +186,10 @@ for (const make of [opencode, devin, cursor]) {
     const third = runs[2]
     measured.push(`${world.name}: a run told of its session's write in ${await toldOf(third, () => world.write(3), "a write to a watched session")} ms`)
     await delay(300)
-    assert.deepEqual(told(runs), before.map((count, n) => (n === 2 ? count + 1 : count)), `${world.name}: only the written session's run is told`)
+    // Once, or twice when the look began in the millisecond of the write it read (a stamp that late isn't kept).
+    const after = told(runs)
+    assert.deepEqual(after.filter((_, n) => n !== 2), before.filter((_, n) => n !== 2), `${world.name}: only the written session's run is told`)
+    assert.ok(after[2] > before[2] && after[2] <= before[2] + 2, `${world.name}: the written session's run is told of it`)
 
     // Never missed: each of a run's writes is told, one after another, and the last of a burst after it landed.
     for (let write = 0; write < 5; write++) await toldOf(runs[0], () => world.write(1), `write ${write} to a watched session`)
