@@ -4031,8 +4031,11 @@ export class CloudConversations {
     }
     const notice = ThreadMachineNoticeSchema.safeParse(parsed)
     if (!notice.success) return
-    const conversationIds = [...this.#entries.values()].filter((each) => each.threadId === entry.threadId).map((each) => each.conversationId)
+    const shown = [...this.#entries.values()].filter((each) => each.threadId === entry.threadId)
+    const conversationIds = shown.map((each) => each.conversationId)
     if (!conversationIds.length) return
+    // Its machine was lost: the next one's clock says when its agent acts, whatever the lost one's said.
+    for (const each of shown) this.#activityAt.delete(each)
     hostLog("cloud-conversations", "the cloud's word on a cloud Thread's work", { stage: "machine", state: notice.data.state, savedAt: notice.data.savedAt ?? -1 })
     if (notice.data.state === "failed") this.#heldForRecovery(entry.threadId, "notice")
     this.#options.emit(encodeRuntimeEvent({ type: "cloud-machine-notice", conversationIds, notice: notice.data }))
