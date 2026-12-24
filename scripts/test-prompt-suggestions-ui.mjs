@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
@@ -34,7 +35,7 @@ if (process.versions.electron) {
   const shots = process.env.MAKO_UI_SHOTS ?? join(root, "shots")
   await mkdir(shots, { recursive: true })
   await mkdir(join(root, "home"), { recursive: true })
-  const env = { ...process.env, HOME: join(root, "home"), MAKO_UI_TEST_ROOT: root, MAKO_UI_SHOTS: shots, MAKO_UI_TEST_URL: server.resolvedUrls.local[0] }
+  const env = { ...withoutAccounts(process.env), HOME: join(root, "home"), MAKO_UI_TEST_ROOT: root, MAKO_UI_SHOTS: shots, MAKO_UI_TEST_URL: server.resolvedUrls.local[0] }
   delete env.ELECTRON_RUN_AS_NODE
   try {
     const child = spawn(resolve("node_modules/.bin/electron"), [root], { stdio: "inherit", env })

@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { spawn, type ChildProcess } from "node:child_process"
 import { cpSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -100,7 +101,7 @@ let client: DaemonClient | undefined
 let live: LiveConversations | undefined
 try {
   const profile = values["cpu-prof"] ? ["--cpu-prof", "--cpu-prof-dir", resolve(values["cpu-prof"])] : []
-  const child = spawn(process.execPath, [...ON_DEMAND_CATALOG_NODE_ARGS, ...profile, daemonScript], { env: { ...process.env, ...ON_DEMAND_CATALOG_ENV, HOME: home }, stdio: ["ignore", "ignore", openSync(join(root, "daemon.err"), "w")] })
+  const child = spawn(process.execPath, [...ON_DEMAND_CATALOG_NODE_ARGS, ...profile, daemonScript], { env: { ...withoutAccounts(process.env), ...ON_DEMAND_CATALOG_ENV, HOME: home }, stdio: ["ignore", "ignore", openSync(join(root, "daemon.err"), "w")] })
   daemon = child
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { child.kill("SIGTERM"); process.exit(1) })
   const started = performance.now()

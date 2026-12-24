@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import "./lib/scratch-git.mjs"
 import { execFileSync, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -405,7 +406,7 @@ if (hasApp) {
 await writeFile(join(api, "test", "payments.mjs"), `const runs = Number(process.argv.at(-1)) || 1\nfor (let run = 1; run <= runs; run++) await new Promise((done) => setTimeout(done, 100))\nconsole.log(\`✓ 412 passed (\${runs} runs)\`)\n`)
 // A repository with its first commit, as a real project is: a turn's changes are counted against it.
 for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=Ana", "-c", "user.email=ana@example.invalid", "commit", "-q", "-m", "The payments service"]])
-  execFileSync("git", args, { cwd: api, stdio: "ignore", env: { ...process.env, HOME: home } })
+  execFileSync("git", args, { cwd: api, stdio: "ignore", env: { ...withoutAccounts(process.env), HOME: home } })
 
 // The host, screenless, from this checkout's build, on the scratch home.
 const { socket } = runtimeLocation(dataRoot)
@@ -435,7 +436,7 @@ const listen = (port: number) => new Promise<void>((done, fail) => relay.once("e
 if (relayed) await listen(0)
 const relayPort = relayed ? z.object({ port: z.number() }).parse(relay.address()).port : 0
 const reach = relayed ? `http://127.0.0.1:${relayPort}${cloud.pathname}` : cloud.href
-const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach.replace(/\/$/, ""), MAKO_SCREENLESS: "1" }
+const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach.replace(/\/$/, ""), MAKO_SCREENLESS: "1" }
 for (const name of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[name]
 const command = hostCommand({ executable: electron, args: [process.cwd()], env })
 const host = spawn(command.executable, command.args, { env: command.env, stdio: "ignore" })

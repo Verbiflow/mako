@@ -1,3 +1,5 @@
+import "./lib/harness-launch-guard.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs"
@@ -176,7 +178,7 @@ try {
   }
   const { directory, socket } = runtimeLocation(world.dataRoot)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAKO_|CLAUDE_|CODEX_HOME|CURSOR_|GROK_|XAI_)/.test(name)))
+  const env = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !/^MAKO_/.test(name)))
   const profileDir = values["cpu-prof"] && resolve(values["cpu-prof"])
   if (profileDir) mkdirSync(profileDir, { recursive: true })
   const started = performance.now()

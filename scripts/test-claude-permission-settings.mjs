@@ -1,4 +1,5 @@
 // Run after build:electron; exercises the actual isolated native settings reader.
+import { withoutAccounts } from './lib/account-variables.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -10,7 +11,7 @@ import { ClaudeSettingsReader } from '@mako/host/harnesses/claude/approval-setti
 const root = await mkdtemp(join(tmpdir(), 'mako-claude-permission-settings-'))
 const configRoot = join(root, 'claude-config')
 await mkdir(configRoot)
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('OTEL_') && !key.includes('TELEMETRY') && !key.startsWith('ANT_OTEL_') && !key.startsWith('CLAUDE_CODE_OTEL_') && !['BETA_TRACING_ENDPOINT', 'DO_NOT_TRACK'].includes(key)))
+const env = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([key]) => !key.startsWith('OTEL_') && !key.includes('TELEMETRY') && !key.startsWith('ANT_OTEL_') && !key.startsWith('CLAUDE_CODE_OTEL_') && !['BETA_TRACING_ENDPOINT', 'DO_NOT_TRACK'].includes(key)))
 env.CLAUDE_CONFIG_DIR = configRoot
 let observer
 // One reader for the run, as a driver keeps one: its worker loads the SDK once and takes each check's environment.

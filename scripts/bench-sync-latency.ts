@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -532,7 +533,7 @@ async function startHost(name: string): Promise<Host> {
   const own = proxied ? link(name, new URL(cloud.url)) : undefined
   const reach = own ? await own.listen() : cloud.url
   const { socket } = runtimeLocation(dataRoot)
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach, MAKO_SCREENLESS: "1", MAKO_DIRECT_ROUTES: values.direct ? "1" : "0", ...(values.direct && { MAKO_DIRECT_ADDRESSES: "127.0.0.1" }) }
+  const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach, MAKO_SCREENLESS: "1", MAKO_DIRECT_ROUTES: values.direct ? "1" : "0", ...(values.direct && { MAKO_DIRECT_ADDRESSES: "127.0.0.1" }) }
   for (const variable of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
   const command = hostCommand({ executable: electron, args: [process.cwd()], env })
   const child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore" })

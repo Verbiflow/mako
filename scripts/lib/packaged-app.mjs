@@ -9,6 +9,7 @@ import { probeRuntime } from "@mako/host/transport/connection"
 import { threadDebugPort } from "../thread-debug-port.mjs"
 import { assertScratchEnvironment, harnessPath, scratchHostHome } from "../scratch-harness-home.ts"
 import { withoutAccounts } from "./account-variables.mjs"
+import { realModelsAllowed } from "./real-models.mjs"
 
 const PROBE_CLIENT = "packaged-probe"
 
@@ -60,6 +61,9 @@ export class PackagedApp {
    * variables (a probe started from inside a Mako Thread inherits that
    * Mako's control session, ports and data folder; none may reach the
    * package). Refused before anything starts when its home is the person's.
+   * Sealed (`MAKO_SEALED=1`, whatever `env` says) unless the person opted in:
+   * the desktop hands its environment to the host it starts, so that host
+   * starts a harness only on a stand-in model on this computer.
    */
   environment() {
     // Its sessions stay between a stop and the next start; its sign-ins and keychain go at each stop.
@@ -72,6 +76,7 @@ export class PackagedApp {
       MAKO_DATA_ROOT: this.profile,
       MAKO_CLIENT_ID: PROBE_CLIENT,
       ...this.extraEnv,
+      ...!realModelsAllowed() && { MAKO_SEALED: "1" },
     }
     env.PATH = harnessPath(undefined, env.PATH)
     delete env.ELECTRON_RUN_AS_NODE

@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
@@ -92,15 +93,15 @@ const reply = (heard: string): ScriptedReply => {
 // The scripted model speaks Gemini's wire too, for agy.
 const model = await (harness === "devin" ? scriptedWindsurf : scriptedModel)({ answers: SCRIPTED_GETS, aside: "Title", reply })
 
-/** Credentials, endpoints and homes a harness would otherwise take from this shell. */
-const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|GEMINI_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_|npm_)/
+/** Beside every account variable (`withoutAccounts`): Mako's own, and npm's. */
+const INHERITED = /^(MAKO_|npm_)/
 
 /** A home of its own for one build, its harness pointed at the scripted model, its PATH finding that build first. */
 async function homeFor(name: string, exe: string): Promise<{ home: string; env: NodeJS.ProcessEnv }> {
   const home = join(root, name)
   await mkdir(join(root, `${name}-tmp`), { recursive: true })
   await mkdir(home, { recursive: true })
-  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !INHERITED.test(key)))
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([key]) => !INHERITED.test(key)))
   Object.assign(env, await sealedHomeEnv(home), { TMPDIR: join(root, `${name}-tmp`), PATH: [exe, env.PATH].filter(Boolean).join(delimiter) })
   assertSealed(env, root, `${harness} ${name}`)
   await pointAt(harness, { root, home, project, env, scrub: (text) => text } satisfies Sandbox, model.url, env, `key-${name}`)

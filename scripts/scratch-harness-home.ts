@@ -8,7 +8,7 @@ import { promisify } from "node:util"
 import { z } from "zod"
 import { executableCandidates } from "@mako/host/base/executable"
 import { CURSOR_CLI_KEYCHAIN_ACCOUNT, CURSOR_CLI_KEYCHAIN_SERVICE } from "@mako/host/harnesses/cursor/sdk/cli-keychain"
-import { ACCOUNT_VARIABLE } from "./lib/account-variables.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { assertRealModels } from "./lib/real-models.mjs"
 import { removeScratchSync } from "./lib/scratch-processes.mjs"
 import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/sealed-profile.ts"
@@ -64,10 +64,10 @@ const run = promisify(execFile)
 const SECURITY = "/usr/bin/security"
 
 /**
- * Credentials, endpoints, homes and the parent Claude Code session a harness would otherwise take from this shell
- * (`ACCOUNT_VARIABLE`), Mako's own, and where npm installs globals (a harness's own updater installs there).
+ * Beside the credentials, endpoints, homes and the parent Claude Code session a harness would otherwise take from this
+ * shell (`withoutAccounts`): Mako's own, and where npm installs globals (a harness's own updater installs there).
  */
-const fromThisShell = (name: string) => ACCOUNT_VARIABLE.test(name) || /^(MAKO_|XDG_|npm_config_prefix$|NPM_CONFIG_PREFIX$)/.test(name)
+const fromThisShell = (name: string) => /^(MAKO_|XDG_|npm_config_prefix$|NPM_CONFIG_PREFIX$)/.test(name)
 
 const ClaudeKeychain = z.object({ claudeAiOauth: z.object({ accessToken: z.string(), expiresAt: z.number() }).loose() }).loose()
 /** Who the person is signed in to Claude as, from Claude's state file: names the account, holds no secret. */
@@ -112,7 +112,7 @@ function jwtExpiry(token: string): number {
 function keychainSecret(service: string, account?: string): string | undefined {
   if (process.platform !== "darwin") return undefined
   try {
-    return execFileSync(SECURITY, ["find-generic-password", "-s", service, ...(account ? ["-a", account] : []), "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, HOME: homedir() } }).trim()
+    return execFileSync(SECURITY, ["find-generic-password", "-s", service, ...(account ? ["-a", account] : []), "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...withoutAccounts(process.env), HOME: homedir() } }).trim()
   } catch {
     return undefined
   }
@@ -214,7 +214,7 @@ function removeSecrets(home: string, keep: boolean): void {
   const keychain = join(home, ...KEYCHAIN)
   if (process.platform === "darwin" && existsSync(keychain)) {
     // Out of the home's search list too; the file goes below either way.
-    try { execFileSync(SECURITY, ["delete-keychain", keychain], { env: { ...process.env, HOME: home }, stdio: "ignore" }) } catch { /* removed below */ }
+    try { execFileSync(SECURITY, ["delete-keychain", keychain], { env: { ...withoutAccounts(process.env), HOME: home }, stdio: "ignore" }) } catch { /* removed below */ }
   }
   // The sign-ins go first, so a home a process still writes into keeps none of them.
   for (const parts of SECRET_FILES) rmSync(join(home, ...parts), { force: true })
@@ -309,7 +309,7 @@ export function seedScratchHome(root: string, signIns: PersonSignIns, options: S
   assertOutsideRepository(home)
   sweepScratchHomes()
   const expiries: number[] = []
-  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !fromThisShell(name)))
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !fromThisShell(name)))
   const profile = profileEnv(home)
   Object.assign(env, {
     // The XDG folders are left to default under the home: `cursor-agent` keeps its chats under `XDG_CONFIG_HOME` when it's set, where Mako's reader doesn't look.
@@ -382,7 +382,7 @@ export async function scratchHarnessHome(root: string, trusted: readonly string[
 export function scratchKeychain(home: string): void {
   if (process.platform !== "darwin") return
   const keychain = join(home, ...KEYCHAIN)
-  const env = { ...process.env, HOME: home }
+  const env = { ...withoutAccounts(process.env), HOME: home }
   const security = (...args: string[]) => execFileSync(SECURITY, args, { env, stdio: "ignore" })
   // The search list and default are preferences of this home: without its folder, they'd be kept nowhere.
   mkdirSync(join(home, "Library", "Preferences"), { recursive: true })
@@ -411,6 +411,17 @@ export function scratchHostHome(root: string, options: ScratchHomeOptions = {}):
   const scratch = seedScratchHome(root, readPersonSignIns(), options)
   scratchKeychain(scratch.home)
   assertScratchEnvironment(scratch.env, "a proof's host")
+  return scratch
+}
+
+/**
+ * `scratchHostHome` with none of the person's sign-ins, for a host whose harnesses all answer from stand-ins: it reads
+ * nothing of theirs, so it needs no opt-in.
+ */
+export function standInHostHome(root: string, options: ScratchHomeOptions = {}): ScratchHome {
+  const scratch = seedScratchHome(root, {}, options)
+  scratchKeychain(scratch.home)
+  assertScratchEnvironment(scratch.env, "a stand-in host")
   return scratch
 }
 

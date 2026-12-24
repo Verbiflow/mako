@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { spawn, type ChildProcess } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -295,7 +296,7 @@ async function device(): Promise<void> {
       }
       ;({ socket } = runtimeLocation(dataRoot))
       const env: NodeJS.ProcessEnv = {
-        ...process.env, HOME: home, USERPROFILE: home, MAKO_DATA_ROOT: dataRoot, MAKO_CLOUD_URL: cloud, MAKO_SCREENLESS: "1",
+        ...withoutAccounts(process.env), HOME: home, USERPROFILE: home, MAKO_DATA_ROOT: dataRoot, MAKO_CLOUD_URL: cloud, MAKO_SCREENLESS: "1",
         // Direct routes only where asked, and then on loopback alone, as on a local network the driver carries between them.
         ...(args.direct === true ? { MAKO_DIRECT_ROUTES: "1", MAKO_DIRECT_ADDRESSES: "127.0.0.1" } : { MAKO_DIRECT_ROUTES: "0" }),
         // A Unix socket is named here; a Windows host draws its pipe's name as it listens and publishes it.

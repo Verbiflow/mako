@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from 'node:assert/strict'
 import { spawn, fork } from 'node:child_process'
 import { once } from 'node:events'
@@ -41,7 +42,7 @@ if (process.argv[2] === 'client') {
       { type: 'response_item', payload: { type: 'message', role: 'user', content: [{type:'input_text',text:'Fixture history'}] } },
     ].map(row => JSON.stringify(row)).join('\n')+'\n')
   }
-  const env = { ...process.env, HOME: home, ELECTRON_RUN_AS_NODE: '1' }
+  const env = { ...withoutAccounts(process.env), HOME: home, ELECTRON_RUN_AS_NODE: '1' }
   if (!native) for (const name of ['CLAUDE_CONFIG_DIR', 'XDG_DATA_HOME', 'OPENCODE_DB']) delete env[name]
   const daemon = resolve('packages/sessions/dist/daemon-main.js')
   // Resolve the same root/runtime scope in the prospective reader's environment.

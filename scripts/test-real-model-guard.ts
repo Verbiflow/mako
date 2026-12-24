@@ -1,10 +1,15 @@
 import assert from "node:assert/strict"
 import { exec, execFile, execFileSync, execSync, spawn, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { delimiter, dirname, join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import ts from "typescript"
+import { cursorSdkChildEntry } from "@mako/host/harnesses/cursor/sdk/client"
+import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
+import { createProviderHost } from "@mako/host/harnesses/host"
+import { placed, SEALED_VARIABLE } from "@mako/host/harnesses/sealed-launch"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
 import { sandboxed } from "./harness-sandbox.ts"
 import { PackagedApp } from "./lib/packaged-app.mjs"
@@ -186,7 +191,14 @@ const STARTS_A_HARNESS: ((text: string) => boolean)[] = [
   (text) => /(?<!chromium|puppeteer|firefox|webkit|browser|browserType)\.launch\(\{/.test(text) && SPAWNS.test(text),
   (text) => /\bharnessModules\b|\binstall(?:Claude|Codex|Grok|OpenCode|Devin|Antigravity|Cursor)\b|\bsealedDrivers\(/.test(text) && /\.start\(/.test(text),
   (text) => /node_modules\/\.bin\/electron|\(\s*["']electron["']\s*\)|electronExecutable|spawnHost\(|hostCommand\(|startHost\(/.test(text) && /liveStart|mako:live-start|\bdriver\.start\(|\bowner\.start\(/.test(text),
+  // An ACP agent (Antigravity, Grok) started through Mako's engine or one of its sources.
+  (text) => /\bcreateAcpEngine\(|\bcreate\w*AcpSource\(|\b\w+Acp\.start\(/.test(text) && /\.start\(/.test(text),
+  // A host of its own, as the app starts one: it starts harnesses, so it must be sealed (the guard seals every child).
+  (text) => /\bHOST_NODE_OPTIONS\b|\bhostCommand\((?!\s*["'`])/.test(text) && SPAWNS.test(text),
 ]
+/** Helpers that seal the host they start themselves (`MAKO_SEALED=1` unless the person opted in), so a caller needn't. */
+const SEALS_ITS_HOST = new Set(["lib/dev-host.mjs", "lib/packaged-app.mjs"])
+for (const name of SEALS_ITS_HOST) assert.match(readFileSync(join(scripts, name), "utf8"), /\.\.\.!realModelsAllowed\([^)]*\) && \{ MAKO_SEALED: "1" \}/, `${name} seals the host it starts`)
 const withFixtures = [...files, ...walk(join(scripts, "fixtures")).map((path) => relative(scripts, path).split("\\").join("/"))]
 const sources = new Map(withFixtures.map((name) => [name, texts.get(name) ?? readFileSync(join(scripts, name), "utf8")]))
 /** The scripts `name` imports by a relative path, as files under scripts/. */
@@ -198,7 +210,7 @@ function imported(name: string): string[] {
   })
 }
 function loadsLaunchGuard(name: string, seen = new Set<string>()): boolean {
-  if (name === LAUNCH_GUARD) return true
+  if (name === LAUNCH_GUARD || SEALS_ITS_HOST.has(name)) return true
   if (seen.has(name)) return false
   seen.add(name)
   return imported(name).some((next) => loadsLaunchGuard(next, seen))
@@ -206,13 +218,42 @@ function loadsLaunchGuard(name: string, seen = new Set<string>()): boolean {
 const starters = [...sources].filter(([, text]) => STARTS_A_HARNESS.some((starts) => starts(text))).map(([name]) => name)
 for (const name of starters) if (!loadsLaunchGuard(name)) faults.push(`scripts/${name}: can start a harness, so it loads the launch guard: import "${relative(dirname(join(scripts, name)), join(scripts, LAUNCH_GUARD)).replace(/^(?!\.)/, "./")}" first`)
 
+// A child given a home of its own takes none of this shell's accounts: its environment starts from withoutAccounts
+// (`lib/account-variables.mjs`), the one list, never this shell's whole environment or a list of the script's own,
+// which went stale as providers were added (OpenRouter's, AWS's and any *_API_KEY were missed). Held: an object that
+// names a home (HOME, USERPROFILE, CLAUDE_CONFIG_DIR, CODEX_HOME) beside `...process.env`, and, in a script that gives a
+// child a home at all, any filter of `Object.entries(process.env)`.
+const keyOf = (property: ts.ObjectLiteralElementLike) => property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : undefined
+const HOME_KEYS: ReadonlySet<string> = new Set(["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"])
+const GIVES_A_HOME = /\b(?:HOME|USERPROFILE|CLAUDE_CONFIG_DIR|CODEX_HOME)\b|\bsealedHomeEnv\(/
+function adHocHomesIn(name: string, text: string): string[] {
+  if (!GIVES_A_HOME.test(text)) return []
+  const source = parsed(name, text)
+  const found: string[] = []
+  const at = (node: ts.Node) => `scripts/${name}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`
+  const visit = (node: ts.Node): void => {
+    if (ts.isObjectLiteralExpression(node) && node.properties.some((property) => HOME_KEYS.has(keyOf(property) ?? "")))
+      for (const property of node.properties)
+        if (ts.isSpreadAssignment(property) && property.expression.getText(source) === "process.env") found.push(`${at(property)}: a home of its own beside this shell's whole environment; spread withoutAccounts(process.env)`)
+    if (ts.isCallExpression(node) && node.expression.getText(source) === "Object.entries" && node.arguments[0]?.getText(source) === "process.env")
+      found.push(`${at(node)}: a list of its own of what this shell keeps from a child with a home of its own; start from Object.entries(withoutAccounts(process.env))`)
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return found
+}
+assert.equal(adHocHomesIn("probe.ts", "spawn(x, [], { env: { ...process.env, HOME: home } })").length, 1, "a home beside this shell's environment")
+assert.equal(adHocHomesIn("probe.ts", "const env = Object.fromEntries(Object.entries(process.env).filter(([n]) => !/^CLAUDE_/.test(n))); env.HOME = home").length, 1, "a list of its own")
+assert.equal(adHocHomesIn("probe.ts", "spawn(x, [], { env: { ...withoutAccounts(process.env), HOME: home } })").length, 0, "withoutAccounts")
+assert.equal(adHocHomesIn("probe.ts", "const env = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([n]) => !n.startsWith('MAKO_'))); env.HOME = home").length, 0, "withoutAccounts, then the script's own")
+for (const [name, text] of texts) faults.push(...adHocHomesIn(name, text))
+
 // OpenCode stand-ins: a config that points a provider at a stand-in comes from openCodeStandIn, which enables that
 // provider alone and names its small model on it. A config written by hand without enabled_providers leaves OpenCode
 // Zen's hosted models on beside the stand-in, and the session's title or a model it picks goes to them. Each such
 // config is an object with a provider and a baseURL, or enabled_providers, or JSON text with a "baseURL".
 // The helper's own, and this test's: a sample of JSON text, and a provider list with no stand-in that must be refused.
 const STAND_IN_CONFIGS = { "scripted-harness-env.ts": 1, "test-real-model-guard.ts": 2 } satisfies Record<string, number>
-const keyOf = (property: ts.ObjectLiteralElementLike) => property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : undefined
 function openCodeConfigsIn(name: string, text: string): number {
   const source = parsed(name, text)
   let count = 0
@@ -453,83 +494,274 @@ function executableOf(harness: string): string {
   return executable
 }
 let launches = 0
-if (process.platform !== "win32") {
-  const shelf = mkdtempSync(join(tmpdir(), "mako-launch-guard-"))
-  try {
-    const system = existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true"
-    for (const name of Object.values(EXECUTABLES)) symlinkSync(system, join(shelf, name))
-    for (const harness of HARNESSES) {
-      await sandboxed("mako-launch-guard", harness, async (sandbox) => {
-        const env: NodeJS.ProcessEnv = { ...sandbox.env, PATH: `${shelf}${delimiter}${sandbox.env["PATH"] ?? ""}` }
-        const executable = executableOf(harness)
-        const start = () => execFileSync(executable, ["-p", "hi"], { env, cwd: sandbox.project })
-        const unpointed = modelEndpoint(harness, { env, cwd: sandbox.project })
-        assert.equal(unpointed.standIn, false, `${harness}'s own default is a hosted model (${unpointed.endpoint})`)
-        assert.throws(start, launchRefusal(harness), `${harness}, with nothing pointing it at a stand-in, is refused`)
-        execFileSync(executable, ["--version"], { env, cwd: sandbox.project })
-        const nowhere = pointNowhere(harness)
-        assert.equal(modelEndpoint(harness, { args: nowhere.args, env: { ...env, ...nowhere.env }, cwd: sandbox.project }).standIn, true, `${harness} pointed nowhere reads as a stand-in (pointNowhere and stand-in-endpoints.mjs agree)`)
-        execFileSync(executable, [...nowhere.args, "-p", "hi"], { env: { ...env, ...nowhere.env }, cwd: sandbox.project })
-        if (harness === "cursor") env["CURSOR_BACKEND_URL"] = "http://127.0.0.1:9"
-        else await pointAt(harness, sandbox, "http://127.0.0.1:9", env, "launch-guard")
-        assert.equal(modelEndpoint(harness, { env, cwd: sandbox.project }).standIn, true, `${harness} pointed at a stand-in reads as one (pointAt and stand-in-endpoints.mjs agree)`)
-        start()
-        launches += 1
-      })
-    }
-    await sandboxed("mako-launch-guard", "opencode", async (sandbox) => {
-      // OpenCode with nothing set answers from OpenCode Zen's hosted free models: every way of starting it is refused.
+const onWindows = process.platform === "win32"
+const local = "http://127.0.0.1:9"
+const shelf = mkdtempSync(join(tmpdir(), "mako-launch-guard-"))
+/**
+ * Each harness's executable for these launches does nothing, and isn't a test's stand-in script, so the guard holds it
+ * as the real harness: a link to the system's `true`, which takes any arguments; on Windows, where there's none, Node
+ * linked under the harness's name and started on a script that exits (`lead`).
+ */
+const exits = join(shelf, "exits.js")
+writeFileSync(exits, "")
+const lead: string[] = onWindows ? [exits] : []
+for (const name of Object.values(EXECUTABLES)) {
+  if (!onWindows) symlinkSync(existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true", join(shelf, name))
+  else try { linkSync(process.execPath, join(shelf, `${name}.exe`)) } catch { copyFileSync(process.execPath, join(shelf, `${name}.exe`)) }
+}
+/** A stand-in script a test writes into the temporary folder: a shell script, or a batch file on Windows. */
+function standInScript(folder: string, name: string, lines: string[]): string {
+  const path = join(folder, onWindows ? `${name}.cmd` : name)
+  writeFileSync(path, onWindows ? ["@echo off", ...lines, ""].join("\r\n") : ["#!/bin/sh", ...lines, ""].join("\n"))
+  chmodSync(path, 0o755)
+  return path
+}
+/** Runs a stand-in script: directly, or on Windows through its shell, as Node runs a batch file only there. */
+function runScript(path: string, args: string[], options: { env: NodeJS.ProcessEnv; cwd: string }): Buffer {
+  return onWindows ? execSync(`"${path}" ${args.join(" ")}`, options) : execFileSync(path, args, options)
+}
+/** A line that runs the harness on the shelf with the arguments its script was given. */
+const runsShelf = (executable: string) => (onWindows ? `"${join(shelf, `${executable}.exe`)}" "${exits}" %*` : `exec "${join(shelf, executable)}" "$@"`)
+const inPersonsHome = (harness: string) => new RegExp(`refused starting ${harness} \\(.*\\) in the person's own home \\(its \\w+\\)`)
+try {
+  for (const harness of HARNESSES) {
+    await sandboxed("mako-launch-guard", harness, async (sandbox) => {
       const env: NodeJS.ProcessEnv = { ...sandbox.env, PATH: `${shelf}${delimiter}${sandbox.env["PATH"] ?? ""}` }
-      const options = { env, cwd: sandbox.project }
-      const zen = launchRefusal("opencode")
-      assert.throws(() => spawn("opencode", ["run", "hi"], options), zen, "spawn")
-      assert.throws(() => execFile("opencode", ["run", "hi"], options), zen, "execFile")
-      assert.throws(() => exec("cd . && opencode run hi", options), zen, "a shell line")
-      assert.throws(() => spawn("opencode run hi", { ...options, shell: true }), zen, "spawn with a shell")
-      assert.throws(() => spawnSync("opencode", ["run", "hi"], options), zen, "spawnSync")
-      assert.throws(() => execSync("OPENCODE_X=1 opencode run hi", options), zen, "execSync")
-      const child = spawnSync(process.execPath, ["-e", "require('node:child_process').execFileSync('opencode', ['run', 'hi'])"], { ...options, encoding: "utf8" })
-      assert.notEqual(child.status, 0, "a Node child starting it is refused too")
-      assert.match(child.stderr, zen)
-      const optedIn = spawnSync(process.execPath, ["--import", pathToFileURL(join(scripts, LAUNCH_GUARD)).href, "-e", "require('node:child_process').execFileSync('opencode', ['run', 'hi'])"], { ...options, env: { ...env, [REAL_MODELS_VARIABLE]: "1" }, encoding: "utf8" })
-      assert.equal(optedIn.status, 0, `with the opt-in it starts: ${optedIn.stderr}`)
-      // Zen off isn't enough: each provider left on is the stand-in.
-      env["OPENCODE_CONFIG_CONTENT"] = JSON.stringify({ enabled_providers: ["anthropic"] })
-      assert.throws(() => execFileSync("opencode", ["run", "hi"], options), zen, "a provider with no base URL")
-      // A test's own stand-in in the harness's name, a script in the temporary folder, starts.
-      const own = join(sandbox.root, "bin")
-      mkdirSync(own)
-      writeFileSync(join(own, "opencode"), "#!/bin/sh\nexit 0\n")
-      chmodSync(join(own, "opencode"), 0o755)
-      execFileSync(join(own, "opencode"), ["run", "hi"], options)
+      const executable = executableOf(harness)
+      const start = () => execFileSync(executable, [...lead, "-p", "hi"], { env, cwd: sandbox.project })
+      const unpointed = modelEndpoint(harness, { env, cwd: sandbox.project })
+      assert.equal(unpointed.standIn, false, `${harness}'s own default is a hosted model (${unpointed.endpoint})`)
+      assert.throws(start, launchRefusal(harness), `${harness}, with nothing pointing it at a stand-in, is refused`)
+      execFileSync(executable, ["--version"], { env, cwd: sandbox.project })
+      const nowhere = pointNowhere(harness)
+      assert.equal(modelEndpoint(harness, { args: nowhere.args, env: { ...env, ...nowhere.env }, cwd: sandbox.project }).standIn, true, `${harness} pointed nowhere reads as a stand-in (pointNowhere and stand-in-endpoints.mjs agree)`)
+      execFileSync(executable, [...lead, ...nowhere.args, "-p", "hi"], { env: { ...env, ...nowhere.env }, cwd: sandbox.project })
+      if (harness === "cursor") env["CURSOR_BACKEND_URL"] = local
+      else await pointAt(harness, sandbox, local, env, "launch-guard")
+      assert.equal(modelEndpoint(harness, { env, cwd: sandbox.project }).standIn, true, `${harness} pointed at a stand-in reads as one (pointAt and stand-in-endpoints.mjs agree)`)
+      start()
+      launches += 1
     })
-    await sandboxed("mako-launch-guard", "each", async (sandbox) => {
-      const env = (extra: NodeJS.ProcessEnv) => ({ ...sandbox.env, ...extra })
-      const local = "http://127.0.0.1:9"
-      const standIn = openCodeStandIn(`${local}/v1`, "launch-guard", "openai")
-      assert.deepEqual([standIn.enabled_providers, standIn.small_model], [["openai"], "openai/gpt-5-mini"], "OpenCode's stand-in enables its provider alone and names its small model there")
-      const openCode = (config: OpenCodeStandIn & { model?: string }, args: string[] = []) => modelEndpoint("opencode", { args, env: env({ OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }) }).standIn
-      assert.equal(openCode(standIn), true, "OpenCode's stand-in reads as one")
-      assert.equal(openCode({ ...standIn, model: "opencode/big-pickle" }), false, "OpenCode with a model on a provider that isn't enabled")
-      assert.equal(openCode({ ...standIn, small_model: "anthropic/claude-haiku-4-5" }), false, "OpenCode with a small model on a provider that isn't enabled")
-      assert.equal(openCode(standIn, ["run", "-m", "opencode/big-pickle", "hi"]), false, "OpenCode run on a model of a provider that isn't enabled")
-      assert.equal(openCode(standIn, ["run", "--model=openai/gpt-5", "hi"]), true, "OpenCode run on the stand-in's provider")
-      assert.equal(modelEndpoint("codex", { env: env({ OPENAI_BASE_URL: `${local}/v1` }) }).standIn, false, "Codex's built-in provider takes no base URL from its environment")
-      assert.equal(modelEndpoint("codex", { args: ["-c", 'model_provider="standin"', "-c", `model_providers.standin.base_url="${local}/v1"`], env: env({}) }).standIn, true, "Codex's provider from -c overrides")
-      mkdirSync(join(sandbox.home, ".codex"), { recursive: true })
-      writeFileSync(join(sandbox.home, ".codex", "config.toml"), `openai_base_url = "${local}/v1"\n`)
-      writeFileSync(join(sandbox.home, ".codex", "auth.json"), JSON.stringify({ tokens: { access_token: "x" } }))
-      assert.equal(modelEndpoint("codex", { env: env({}) }).standIn, false, "Codex signed in with ChatGPT talks to ChatGPT's backend, whatever openai_base_url says")
-      assert.equal(modelEndpoint("claude", { env: env({ ANTHROPIC_BASE_URL: local, CLAUDE_CODE_USE_BEDROCK: "1" }) }).standIn, false, "Claude on Bedrock")
-      assert.equal(modelEndpoint("antigravity", { env: env({ GOOGLE_GEMINI_BASE_URL: local, GOOGLE_GENAI_USE_VERTEXAI: "true" }) }).standIn, false, "Antigravity on Vertex")
-      assert.equal(modelEndpoint("grok", { env: env({ GROK_XAI_API_BASE_URL: local, GROK_CLI_CHAT_PROXY_BASE_URL: "https://api.x.ai" }) }).standIn, false, "Grok with one base URL left on xAI")
-      mkdirSync(join(sandbox.home, ".grok"), { recursive: true })
-      writeFileSync(join(sandbox.home, ".grok", "config.toml"), `[models]\ndefault = "double"\n\n[model.double]\nbase_url = "${local}/v1"\n`)
-      assert.equal(modelEndpoint("grok", { env: env({ GROK_HOME: join(sandbox.home, ".grok") }) }).standIn, true, "Grok's default model in its config.toml")
-    })
-  } finally {
-    rmSync(shelf, { recursive: true, force: true })
   }
+  await sandboxed("mako-launch-guard", "opencode", async (sandbox) => {
+    // OpenCode with nothing set answers from OpenCode Zen's hosted free models: every way of starting it is refused.
+    const env: NodeJS.ProcessEnv = { ...sandbox.env, PATH: `${shelf}${delimiter}${sandbox.env["PATH"] ?? ""}` }
+    const options = { env, cwd: sandbox.project }
+    const zen = launchRefusal("opencode")
+    assert.throws(() => spawn("opencode", ["run", "hi"], options), zen, "spawn")
+    assert.throws(() => execFile("opencode", ["run", "hi"], options), zen, "execFile")
+    assert.throws(() => exec("cd . && opencode run hi", options), zen, "a shell line")
+    assert.throws(() => spawn("opencode run hi", { ...options, shell: true }), zen, "spawn with a shell")
+    assert.throws(() => spawnSync("opencode", ["run", "hi"], options), zen, "spawnSync")
+    assert.throws(() => execSync("OPENCODE_X=1 opencode run hi", options), zen, "execSync")
+    const child = spawnSync(process.execPath, ["-e", "require('node:child_process').execFileSync('opencode', ['run', 'hi'])"], { ...options, encoding: "utf8" })
+    assert.notEqual(child.status, 0, "a Node child starting it is refused too")
+    assert.match(child.stderr, zen)
+    const optedIn = spawnSync(process.execPath, ["--import", pathToFileURL(join(scripts, LAUNCH_GUARD)).href, "-e", "require('node:child_process').execFileSync('opencode', ['run', 'hi'])"], { ...options, env: { ...env, [REAL_MODELS_VARIABLE]: "1" }, encoding: "utf8" })
+    assert.equal(optedIn.status, 0, `with the opt-in it starts: ${optedIn.stderr}`)
+    // Zen off isn't enough: each provider left on is the stand-in.
+    env["OPENCODE_CONFIG_CONTENT"] = JSON.stringify({ enabled_providers: ["anthropic"] })
+    assert.throws(() => execFileSync("opencode", ["run", "hi"], options), zen, "a provider with no base URL")
+    // A test's own stand-in in the harness's name, a script in the temporary folder, starts.
+    const own = join(sandbox.root, "bin")
+    mkdirSync(own)
+    runScript(standInScript(own, "opencode", ["exit 0"]), ["run", "hi"], options)
+  })
+  await sandboxed("mako-launch-guard", "each", async (sandbox) => {
+    const env = (extra: NodeJS.ProcessEnv) => ({ ...sandbox.env, ...extra })
+    const standIn = openCodeStandIn(`${local}/v1`, "launch-guard", "openai")
+    assert.deepEqual([standIn.enabled_providers, standIn.small_model], [["openai"], "openai/gpt-5-mini"], "OpenCode's stand-in enables its provider alone and names its small model there")
+    const openCode = (config: OpenCodeStandIn & { model?: string }, args: string[] = []) => modelEndpoint("opencode", { args, env: env({ OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }) }).standIn
+    assert.equal(openCode(standIn), true, "OpenCode's stand-in reads as one")
+    assert.equal(openCode({ ...standIn, model: "opencode/big-pickle" }), false, "OpenCode with a model on a provider that isn't enabled")
+    assert.equal(openCode({ ...standIn, small_model: "anthropic/claude-haiku-4-5" }), false, "OpenCode with a small model on a provider that isn't enabled")
+    assert.equal(openCode(standIn, ["run", "-m", "opencode/big-pickle", "hi"]), false, "OpenCode run on a model of a provider that isn't enabled")
+    assert.equal(openCode(standIn, ["run", "--model=openai/gpt-5", "hi"]), true, "OpenCode run on the stand-in's provider")
+    assert.equal(modelEndpoint("codex", { env: env({ OPENAI_BASE_URL: `${local}/v1` }) }).standIn, false, "Codex's built-in provider takes no base URL from its environment")
+    assert.equal(modelEndpoint("codex", { args: ["-c", 'model_provider="standin"', "-c", `model_providers.standin.base_url="${local}/v1"`], env: env({}) }).standIn, true, "Codex's provider from -c overrides")
+    mkdirSync(join(sandbox.home, ".codex"), { recursive: true })
+    writeFileSync(join(sandbox.home, ".codex", "config.toml"), `openai_base_url = "${local}/v1"\n`)
+    writeFileSync(join(sandbox.home, ".codex", "auth.json"), JSON.stringify({ tokens: { access_token: "x" } }))
+    assert.equal(modelEndpoint("codex", { env: env({}) }).standIn, false, "Codex signed in with ChatGPT talks to ChatGPT's backend, whatever openai_base_url says")
+    assert.equal(modelEndpoint("claude", { env: env({ ANTHROPIC_BASE_URL: local, CLAUDE_CODE_USE_BEDROCK: "1" }) }).standIn, false, "Claude on Bedrock")
+    assert.equal(modelEndpoint("antigravity", { env: env({ GOOGLE_GEMINI_BASE_URL: local, GOOGLE_GENAI_USE_VERTEXAI: "true" }) }).standIn, false, "Antigravity on Vertex")
+    assert.equal(modelEndpoint("grok", { env: env({ GROK_XAI_API_BASE_URL: local, GROK_CLI_CHAT_PROXY_BASE_URL: "https://api.x.ai" }) }).standIn, false, "Grok with one base URL left on xAI")
+    mkdirSync(join(sandbox.home, ".grok"), { recursive: true })
+    writeFileSync(join(sandbox.home, ".grok", "config.toml"), `[models]\ndefault = "double"\n\n[model.double]\nbase_url = "${local}/v1"\n`)
+    assert.equal(modelEndpoint("grok", { env: env({ GROK_HOME: join(sandbox.home, ".grok") }) }).standIn, true, "Grok's default model in its config.toml")
+  })
+
+  // However a script starts it: through a command that runs another, a shell's line in any of its forms, a lookup of
+  // its path, or Node behind a shell (which loads the guard through NODE_OPTIONS). OpenCode with nothing set answers
+  // from OpenCode Zen's hosted free models, so each is refused.
+  await sandboxed("mako-launch-guard", "wrapped", async (sandbox) => {
+    const options = { env: { ...sandbox.env, PATH: `${shelf}${delimiter}${sandbox.env["PATH"] ?? ""}` }, cwd: sandbox.project }
+    const zen = launchRefusal("opencode")
+    const line = "opencode run hi"
+    const wrapped: [string, () => unknown][] = [
+      ["nice", () => execFileSync("nice", ["-n", "5", "opencode", "run", "hi"], options)],
+      ["env, its options and a variable", () => execFileSync("env", ["-u", "NOTHING", "OPENCODE_X=1", "opencode", "run", "hi"], options)],
+      ["env -S", () => execFileSync("env", ["-S", line], options)],
+      ["timeout", () => execFileSync("timeout", ["--signal", "TERM", "5", "opencode", "run", "hi"], options)],
+      ["nohup", () => execFileSync("nohup", ["opencode", "run", "hi"], options)],
+      ["caffeinate", () => execFileSync("caffeinate", ["-i", "opencode", "run", "hi"], options)],
+      ["arch", () => execFileSync("arch", ["-arm64", "-e", "X=1", "opencode", "run", "hi"], options)],
+      ["npx, its package", () => execFileSync("npx", ["-y", "opencode-ai@latest", "run", "hi"], options)],
+      ["npx -c", () => execFileSync("npx", ["-c", line], options)],
+      ["sh -c exec", () => execFileSync("sh", ["-c", `exec ${line}`], options)],
+      ["bash -ec", () => execFileSync("bash", ["-ec", line], options)],
+      ["bash -ic", () => execFileSync("bash", ["-ic", line], options)],
+      ["zsh -lc", () => execFileSync("zsh", ["-lc", line], options)],
+      ["fish -c", () => execFileSync("fish", ["-c", line], options)],
+      ["$(which …)", () => execFileSync("sh", ["-c", "$(which opencode) run hi"], options)],
+      ["`command -v …`", () => execFileSync("sh", ["-c", "`command -v opencode` run hi"], options)],
+      ["its quoted path", () => execFileSync("sh", ["-c", `"${join(shelf, "opencode")}" run hi`], options)],
+      ["pwsh -Command", () => execFileSync("pwsh", ["-NoProfile", "-Command", line], options)],
+      ["pwsh -EncodedCommand", () => execFileSync("pwsh", ["-EncodedCommand", Buffer.from(line, "utf16le").toString("base64")], options)],
+      ["powershell.exe -c", () => execFileSync("powershell.exe", ["-c", line], options)],
+      ["cmd /c", () => execFileSync("cmd.exe", ["/d", "/s", "/c", line], options)],
+      ["one inside another", () => execFileSync("nice", ["sh", "-c", `env timeout 5 ${line}`], options)],
+    ]
+    for (const [how, start] of wrapped) assert.throws(start, zen, how)
+    const node = `"${process.execPath}" -e "require('node:child_process').execFileSync('opencode', ['run', 'hi'])"`
+    const grandchild = spawnSync(node, { ...options, shell: true, encoding: "utf8" })
+    assert.notEqual(grandchild.status, 0, "Node behind a shell starting it is refused")
+    assert.match(grandchild.stderr, zen)
+
+    // Every child is sealed, and loads the guard, though the environment it was given has neither: a host started
+    // behind a wrapper or a shell is a sealed host.
+    const report = `"${process.execPath}" -e "console.log(process.env.MAKO_SEALED + ' ' + Boolean(globalThis[Symbol.for('mako.harnessLaunchGuard')]))"`
+    const bare = Object.fromEntries(Object.entries(options.env).filter(([name]) => name !== SEALED_VARIABLE && name !== "NODE_OPTIONS"))
+    assert.equal(execSync(report, { env: bare, encoding: "utf8" }).trim(), "1 true", "a Node grandchild behind a shell")
+    if (!onWindows) assert.equal(execFileSync("nice", ["-n", "1", "sh", "-c", report], { env: bare, encoding: "utf8" }).trim(), "1 true", "and behind nice too")
+
+    // A stand-in script in the temporary folder that runs the real harness is held as that harness: a shim that runs
+    // it after something of its own (test-claude-sdk-startup.ts's) is no stand-in for its model.
+    const own = join(sandbox.root, "bin")
+    mkdirSync(own)
+    assert.throws(() => runScript(standInScript(own, "claude-startup", [runsShelf("claude")]), ["-p", "hi"], options), launchRefusal("claude"), "a shim that runs the real harness")
+    runScript(standInScript(own, "claude-pointed", [onWindows ? `set ANTHROPIC_BASE_URL=${local}` : `export ANTHROPIC_BASE_URL=${local}`, runsShelf("claude")]), ["-p", "hi"], options)
+
+    // A stand-in on this computer isn't enough in the person's own home, where it may be a proxy to their account or a
+    // local model they keep: the home, or a harness's folder in it, is refused, as is a launch with no home at all.
+    const pointed = { ...options.env, ANTHROPIC_BASE_URL: local }
+    const real = userInfo().homedir
+    assert.throws(() => execFileSync("claude", [...lead, "-p", "hi"], { env: { ...pointed, HOME: real, USERPROFILE: real }, cwd: sandbox.project }), inPersonsHome("claude"), "their HOME")
+    assert.throws(() => execFileSync("claude", [...lead, "-p", "hi"], { env: { ...pointed, CLAUDE_CONFIG_DIR: join(real, ".claude") }, cwd: sandbox.project }), inPersonsHome("claude"), "their Claude folder")
+    const codex = pointNowhere("codex")
+    assert.throws(() => execFileSync("codex", [...lead, ...codex.args, "exec", "hi"], { env: { ...options.env, CODEX_HOME: join(real, ".codex") }, cwd: sandbox.project }), inPersonsHome("codex"), "their Codex folder")
+    const homeless = Object.fromEntries(Object.entries(pointed).filter(([name]) => name !== "HOME" && name !== "USERPROFILE"))
+    assert.throws(() => execFileSync("claude", [...lead, "-p", "hi"], { env: homeless, cwd: sandbox.project }), inPersonsHome("claude"), "no home")
+    execFileSync("claude", [...lead, "-p", "hi"], { env: pointed, cwd: sandbox.project })
+
+    // The Cursor SDK's child, which Mako starts on Node with no NODE_OPTIONS, is held where it starts.
+    const child = join(shelf, "cursor", "sdk", "child.js")
+    mkdirSync(dirname(child), { recursive: true })
+    writeFileSync(child, "")
+    assert.throws(() => execFileSync(process.execPath, ["--max-old-space-size=512", child], options), launchRefusal("cursor"), "the Cursor SDK's child")
+    execFileSync(process.execPath, [child], { ...options, env: { ...options.env, CURSOR_BACKEND_URL: local } })
+  })
+} finally {
+  rmSync(shelf, { recursive: true, force: true })
 }
 
-console.log(`Real-model guard: of ${files.length} scripts none reaches a credential or key around the chokepoints (${Object.keys(EXEMPT).length} named that send nothing); ${realSuites.size} npm suites are real-model scripts alone and refuse; chains and CI (${ciFiles.length} files) skip each of their ${skipped} real parts; the guard refuses without ${REAL_MODELS_VARIABLE}=1 and skips in a chain, and each of the ${Object.keys(CHOKEPOINT_CALLS).length} chokepoints refuses before it makes or reads anything; the ${starters.length} scripts that can start a harness load the launch guard, and each of ${launches} harnesses is refused with nothing pointing it at a stand-in and starts once pointed at one`)
+// A sealed host: the chokepoint for every harness a host starts, however the host itself was started. This process
+// loaded the launch guard, so every host it makes is sealed, as is every host a child of it starts. The host reads
+// each harness's model through the harness contract (`modelEndpoint`) as it launches one for a session, a run or a
+// utility call, and refuses one that isn't on this computer or that runs in the user's own home.
+assert.equal(process.env[SEALED_VARIABLE], "1", "the launch guard seals this process, so every host it makes is sealed")
+const outside = /A sealed host \(MAKO_SEALED=1\) starts [\w-]+ only on a model on this computer; this launch sends its prompts to /
+const usersHome = /A sealed host \(MAKO_SEALED=1\) doesn't start [\w-]+ in the user's own home/
+const stores = new NativeStores(false)
+const hostRoot = mkdtempSync(join(tmpdir(), "mako-sealed-host-"))
+let sealedHarnesses = 0
+try {
+  const host = createHarnessHost(detachedHarnessContext(stores, join(hostRoot, "harnesses")))
+  for (const harness of HARNESSES) {
+    await sandboxed("mako-sealed-host", harness, async (sandbox) => {
+      const env: NodeJS.ProcessEnv = { ...sandbox.env }
+      const refusal = () => host.accounts.sealedRefusal(harness, env, sandbox.project)
+      assert.match(refusal() ?? "", outside, `a sealed host doesn't start ${harness} on its own default, a hosted model`)
+      if (harness === "cursor") env["CURSOR_BACKEND_URL"] = local
+      else await pointAt(harness, sandbox, local, env, "sealed-host")
+      assert.equal(refusal(), undefined, `it starts ${harness} pointed at a stand-in`)
+      assert.equal(modelEndpoint(harness, { env, cwd: sandbox.project }).standIn, true, `and the launch guard reads ${harness} alike`)
+      const real = userInfo().homedir
+      assert.match(host.accounts.sealedRefusal(harness, { ...env, HOME: real, USERPROFILE: real }, sandbox.project) ?? "", usersHome, `but not in the user's own home, stand-in or not`)
+      sealedHarnesses += 1
+    })
+  }
+
+  // The host and the launch guard read each harness's model alike, as each harness reads it.
+  await sandboxed("mako-sealed-host", "readers", async (sandbox) => {
+    const agree = (harness: string, env: NodeJS.ProcessEnv, standIn: boolean, what: string) => {
+      assert.equal(modelEndpoint(harness, { env, cwd: sandbox.project }).standIn, standIn, `the launch guard: ${what}`)
+      assert.equal(host.accounts.sealedRefusal(harness, env, sandbox.project) === undefined, standIn, `a sealed host: ${what}`)
+    }
+    const base = { ...sandbox.env }
+    // Claude applies each settings file's `env` over the process's: managed, the project's local and shared, the user's.
+    mkdirSync(join(sandbox.home, ".claude"), { recursive: true })
+    writeFileSync(join(sandbox.home, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } }))
+    agree("claude", { ...base, ANTHROPIC_BASE_URL: local }, false, "Claude's user settings put it back on Anthropic's API over a stand-in in its environment")
+    writeFileSync(join(sandbox.home, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: local } }))
+    agree("claude", base, true, "Claude pointed by its user settings")
+    mkdirSync(join(sandbox.project, ".claude"), { recursive: true })
+    writeFileSync(join(sandbox.project, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://proxy.example.com" } }))
+    agree("claude", base, false, "a project's settings over the user's")
+    writeFileSync(join(sandbox.project, ".claude", "settings.local.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: local, CLAUDE_CODE_USE_VERTEX: "1" } }))
+    agree("claude", base, false, "a project's local settings turning Vertex on")
+    rmSync(join(sandbox.project, ".claude"), { recursive: true, force: true })
+    agree("claude", { ...base, CLAUDE_CODE_USE_BEDROCK: "1" }, false, "Claude on Bedrock")
+    agree("codex", { ...base, OPENAI_BASE_URL: `${local}/v1` }, false, "Codex's built-in provider, which takes no base URL from its environment")
+    agree("opencode", base, false, "OpenCode Zen")
+    agree("opencode", { ...base, OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeStandIn(`${local}/v1`, "sealed")) }, true, "OpenCode's stand-in")
+    agree("opencode", { ...base, OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...openCodeStandIn(`${local}/v1`, "sealed"), model: "opencode/big-pickle" }) }, false, "OpenCode on a model of a provider that isn't enabled")
+    agree("grok", { ...base, GROK_XAI_API_BASE_URL: local, GROK_CLI_CHAT_PROXY_BASE_URL: "https://api.x.ai" }, false, "Grok with one base URL left on xAI")
+    agree("antigravity", { ...base, GOOGLE_GEMINI_BASE_URL: local, GOOGLE_GENAI_USE_VERTEXAI: "true" }, false, "Antigravity on Vertex")
+    agree("devin", { ...base, WINDSURF_API_SERVER_URL: local }, true, "Devin's server")
+    agree("cursor", { ...base, CURSOR_BACKEND_URL: "https://api2.cursor.sh" }, false, "Cursor's agent service")
+    // A test's stand-in for the Cursor SDK's whole child sends nothing; the SDK's own child sends to Cursor unless pointed.
+    assert.equal(host.accounts.sealedRefusal("cursor", { ...base, CURSOR_SDK_CHILD: join(sandbox.root, "child.mjs") }, sandbox.project), undefined, "a stand-in for the Cursor SDK's child")
+    assert.match(host.accounts.sealedRefusal("cursor", { ...base, CURSOR_SDK_CHILD: cursorSdkChildEntry() }, sandbox.project) ?? "", outside, "the Cursor SDK's own child named")
+  })
+
+  // Where the host launches: a session's, a run's and a utility call's launch is held, whether the harness keeps
+  // accounts or not; reading a harness's settings or sign-in (no holder) sends nothing and isn't.
+  const bare = createProviderHost(detachedHarnessContext(stores, join(hostRoot, "bare")))
+  const fixture = { via: "`FIXTURE_URL`", read: ({ env }: { env: NodeJS.ProcessEnv }) => placed(env["FIXTURE_URL"] || "https://fixture.example.com") }
+  const hosted: NodeJS.ProcessEnv = { PATH: process.env["PATH"], HOME: join(hostRoot, "home") }
+  const nearby: NodeJS.ProcessEnv = { ...hosted, FIXTURE_URL: local }
+  bare.accounts.readsModelAt("fixture", fixture)
+  for (const holder of [{ kind: "session", binding: "one" }, { kind: "run" }, { kind: "utility" }] as const)
+    await assert.rejects(bare.accounts.launch("fixture", hosted, { holder, trackCredential: false }), outside, `a ${holder.kind}'s launch on a hosted model`)
+  ;(await bare.accounts.launch("fixture", nearby, { holder: { kind: "run" }, trackCredential: false })).hold?.release()
+  ;(await bare.accounts.launch("fixture", hosted, { trackCredential: false })).hold?.release()
+  await assert.rejects(bare.accounts.launch("fixture", { ...nearby, HOME: userInfo().homedir }, { holder: { kind: "run" }, trackCredential: false }), usersHome, "a launch in the user's own home")
+  bare.accountCapabilities.register({
+    provider: "fixture-accounts", mode: "selectable", label: "Fixture", loginCommand: "fixture", listAccounts: async () => [],
+    accountEnv: async (_name, env) => env, selectedAccount: (name) => ({ name: name ?? "default", dir: join(hostRoot, "accounts", name ?? "default") }),
+    credentialRevision: async () => "one",
+  })
+  bare.accounts.readsModelAt("fixture-accounts", fixture)
+  await assert.rejects(bare.accounts.launch("fixture-accounts", hosted, { holder: { kind: "session", binding: "two" }, trackCredential: false }), outside, "a launch on an account, on a hosted model")
+  ;(await bare.accounts.launch("fixture-accounts", nearby, { holder: { kind: "session", binding: "two" }, trackCredential: false })).hold?.release()
+
+  // The person's own host isn't sealed: it reads nothing and refuses nothing.
+  delete process.env[SEALED_VARIABLE]
+  try {
+    const persons = createProviderHost(detachedHarnessContext(stores, join(hostRoot, "persons")))
+    persons.accounts.readsModelAt("fixture", fixture)
+    assert.equal(persons.accounts.sealedRefusal("fixture", hosted, undefined), undefined, "an unsealed host refuses nothing")
+    ;(await persons.accounts.launch("fixture", hosted, { holder: { kind: "run" }, trackCredential: false })).hold?.release()
+  } finally {
+    process.env[SEALED_VARIABLE] = "1"
+  }
+
+  // A packaged app's desktop hands its environment to the host it starts, which is sealed whatever its caller says.
+  const packaged = new PackagedApp({ executable: process.execPath, root: join(hostRoot, "app"), workspace: hostRoot, env: { HOME: join(hostRoot, "app-home"), npm_config_prefix: undefined, NPM_CONFIG_PREFIX: undefined, [SEALED_VARIABLE]: "0" } })
+  assert.equal(packaged.environment()[SEALED_VARIABLE], "1", "a packaged app's host is sealed")
+} finally {
+  rmSync(hostRoot, { recursive: true, force: true })
+}
+
+console.log(`Real-model guard: of ${files.length} scripts none reaches a credential or key around the chokepoints (${Object.keys(EXEMPT).length} named that send nothing); ${realSuites.size} npm suites are real-model scripts alone and refuse; chains and CI (${ciFiles.length} files) skip each of their ${skipped} real parts; the guard refuses without ${REAL_MODELS_VARIABLE}=1 and skips in a chain, and each of the ${Object.keys(CHOKEPOINT_CALLS).length} chokepoints refuses before it makes or reads anything; the ${starters.length} scripts that can start a harness load the launch guard, and each of ${launches} harnesses is refused with nothing pointing it at a stand-in, however it is started, and starts once pointed at one; a sealed host refuses each of ${sealedHarnesses} on a hosted model or in the user's own home`)

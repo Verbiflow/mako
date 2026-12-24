@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import type { JsonObject } from "@mako/host/contracts/json"
-import { ACCOUNT_VARIABLE } from "./lib/account-variables.mjs"
+import { ACCOUNT_VARIABLE, withoutAccounts } from "./lib/account-variables.mjs"
 import { removeScratch } from "./lib/scratch-processes.mjs"
 import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/sealed-profile.ts"
 
@@ -58,7 +58,7 @@ export async function sandboxed<T>(prefix: string, harness: string, work: (sandb
   await mkdir(join(project, ".git"), { recursive: true })
   // Codex sets up nothing in a home that sits inside TMPDIR, so temporary files get a sibling folder.
   await mkdir(join(root, "tmp"))
-  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !fromThisShell(name)))
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !name.startsWith("MAKO_")))
   Object.assign(env, await sealedHomeEnv(home), { TMPDIR: join(root, "tmp") })
   assertSealed(env, root, `${prefix} ${harness}`)
   const unprivate = root.replace(/^\/private/, "")

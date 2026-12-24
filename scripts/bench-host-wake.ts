@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
@@ -52,8 +53,8 @@ try {
   symlinkSync(process.execPath, join(scratch, "bin", "node"))
   const { directory, socket } = runtimeLocation(dataRoot)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    !/^(MAKO_|CLAUDE_|ANTHROPIC_|CODEX_HOME|CURSOR_|GROK_|XAI_|npm_|ELECTRON_|NODE_OPTIONS$|VITE_|TSX_)/.test(name)))
+  const env = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) =>
+    !/^(MAKO_|npm_|ELECTRON_|NODE_OPTIONS$|VITE_|TSX_)/.test(name)))
   Object.assign(env, {
     HOME: home, TMPDIR: join(scratch, "tmp"), MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_PROD: "1", MAKO_TELEMETRY: "off",
     MAKO_HARNESS_BUILDS: "none", PATH: [join(scratch, "bin"), "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":"),

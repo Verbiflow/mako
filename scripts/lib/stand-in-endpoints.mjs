@@ -78,17 +78,27 @@ function codexOverrides(args) {
   return table
 }
 
-/** Claude Code: the Anthropic API unless `ANTHROPIC_BASE_URL` (its environment, `--settings`, or its settings file) says otherwise. */
-function claude({ args, env, home }) {
-  for (const cloud of ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"])
-    if (env[cloud] && env[cloud] !== "0") return { endpoint: `the cloud ${cloud} names` }
+/** Where Claude Code's managed settings are, by platform (`packages/host/src/harnesses/claude/authoring.ts` has the same). */
+const CLAUDE_MANAGED = new Map([["darwin", "/Library/Application Support/ClaudeCode/managed-settings.json"], ["linux", "/etc/claude-code/managed-settings.json"], ["win32", "C:\\ProgramData\\ClaudeCode\\managed-settings.json"]])
+
+/**
+ * Claude Code: the Anthropic API unless `ANTHROPIC_BASE_URL` says otherwise, or a cloud's when one is turned on. Each
+ * settings layer's `env` goes over the process's, as Claude applies them: managed, `--settings`, the project's local
+ * and shared settings, then the user's.
+ */
+function claude({ args, env, home, cwd }) {
   const passed = flag(args, "--settings")
-  const settings = [
+  const layers = [
+    readJsonc(CLAUDE_MANAGED.get(process.platform)),
     passed && (passed.trim().startsWith("{") ? parseJsonc(passed) : readJsonc(passed)),
+    cwd && readJsonc(join(cwd, ".claude", "settings.local.json")),
+    cwd && readJsonc(join(cwd, ".claude", "settings.json")),
     readJsonc(join(env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "settings.json")),
-  ]
-  const url = text(env.ANTHROPIC_BASE_URL) ?? settings.map((each) => text(record(record(each).env).ANTHROPIC_BASE_URL)).find(Boolean)
-  return { endpoint: url ?? "https://api.anthropic.com" }
+  ].map((layer) => record(record(layer).env))
+  const value = (name) => layers.map((layer) => text(layer[name])).find(Boolean) ?? text(env[name])
+  const cloud = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"].find((name) => { const on = value(name); return on !== undefined && on !== "0" && on !== "false" })
+  if (cloud) return { endpoint: `the cloud ${cloud} turns on` }
+  return { endpoint: value("ANTHROPIC_BASE_URL") ?? "https://api.anthropic.com" }
 }
 
 /** Codex: its model provider's base URL, from `-c` overrides, a `--profile`, then `config.toml`; OpenAI's API by default. */

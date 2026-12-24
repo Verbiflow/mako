@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -62,7 +63,7 @@ createInterface({input:process.stdin}).on('line', line => {
   { mode: 0o700 }
 )
 const env = {
-  ...process.env,
+  ...withoutAccounts(process.env),
   CLAUDE_CODE_EXECUTABLE: executable,
   CLAUDE_CONFIG_DIR: root,
 }

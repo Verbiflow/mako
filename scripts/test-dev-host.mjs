@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { createServer } from "node:net"
@@ -27,7 +28,7 @@ let reached = 0
 const decoyServer = createServer((socket) => { reached += 1; socket.destroy() })
 await new Promise((resolve) => decoyServer.listen(decoy, resolve))
 const env = {
-  ...process.env,
+  ...withoutAccounts(process.env),
   HOME: person,
   USERPROFILE: person,
   MAKO_THREAD_SCRATCH_DIR: hosts,
@@ -35,7 +36,9 @@ const env = {
   MAKO_DATA_ROOT: join(scratch, "persons-data"),
   MAKO_PROFILE: "dev",
   ANTHROPIC_API_KEY: "fixture-key",
+  OPENROUTER_API_KEY: "fixture-key", GROQ_API_KEY: "fixture-key", AWS_ACCESS_KEY_ID: "fixture-key", AZURE_OPENAI_ENDPOINT: "https://example.com", SOME_SERVICE_API_KEY: "fixture-key",
 }
+delete env.MAKO_REAL_MODELS
 
 // What a host inherits: none of the launcher's host, key or home.
 const paths = { root: join(hosts, "x"), data: join(hosts, "x", "data"), home: join(hosts, "x", "home") }
@@ -43,7 +46,11 @@ const inherited = devHostEnv(paths, { name: "x", env })
 assert.equal(inherited.MAKO_DATA_ROOT, paths.data)
 assert.equal(inherited.MAKO_WEB_SOCKET, undefined, "the socket is the host's own, set as it starts")
 assert.equal(inherited.MAKO_PROFILE, "throwaway-x")
-assert.equal(inherited.ANTHROPIC_API_KEY, undefined)
+for (const name of ["ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "AWS_ACCESS_KEY_ID", "AZURE_OPENAI_ENDPOINT", "SOME_SERVICE_API_KEY"])
+  assert.equal(inherited[name], undefined, `a throwaway host takes no ${name}`)
+// Sealed whatever its caller adds: it starts a harness only on a stand-in model on this computer.
+assert.equal(inherited.MAKO_SEALED, "1")
+assert.equal(devHostEnv(paths, { name: "x", env, extra: { MAKO_SEALED: "0" } }).MAKO_SEALED, "1", "and no caller unseals it")
 assert.equal(inherited.HOME, paths.home)
 assert.ok(inherited.MAKO_SECRET_KEY_FILE.startsWith(paths.data + sep))
 

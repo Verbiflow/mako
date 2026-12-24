@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
@@ -1222,7 +1223,7 @@ async function devinAppJournal(home: string, recording: Recording, loads: readon
   for (const opening of recording.openings ?? []) if (opening.opened === recording.messages.length) events.push({ endReplay: { meta: loads[loaded++]?._meta ?? null } })
   if (!sessionId) throw new Error("Devin sent no session update for Devin.app's journal")
   const child = spawn(join(DEVIN_APP, "Contents", "MacOS", "Devin"), [join(import.meta.dirname, "devin-app-journal.mjs")], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", HOME: home }, stdio: ["pipe", "pipe", "inherit"],
+    env: { ...withoutAccounts(process.env), ELECTRON_RUN_AS_NODE: "1", HOME: home }, stdio: ["pipe", "pipe", "inherit"],
   })
   let out = ""
   child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString("utf8") })

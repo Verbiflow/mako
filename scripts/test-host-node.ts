@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import { execFileSync } from "node:child_process"
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"

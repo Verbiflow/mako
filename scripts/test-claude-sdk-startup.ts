@@ -9,10 +9,15 @@ import { createClaudeSdkDriver } from "@mako/host/harnesses/claude/sdk-driver"
 import { installHostLog } from "@mako/host/base/host-log"
 import { classifyStartFailure, failureEvidenceOf } from "@mako/host/contracts/provider-failure"
 import { admitted } from "./fixtures/admitted-start.ts"
+import { withoutAccounts } from "./lib/account-variables.mjs"
+import { pointNowhere } from "./scripted-harness-env.ts"
 
 // Exercise the real SDK handshake and driver's spawn boundary without sending
 // a model prompt. Progress continues beyond the old fixed 20-second deadline.
+// The real Claude runs in a home of its own, with none of this shell's keys and its model pointed nowhere: the shim
+// execs it, so it would otherwise start as the person, on their sign-in.
 const root = await mkdtemp(join(tmpdir(), "mako-claude-startup-"))
+const env = { ...withoutAccounts(process.env), HOME: join(root, "home"), USERPROFILE: join(root, "home"), CLAUDE_CONFIG_DIR: join(root, ".claude"), ...pointNowhere("claude").env }
 const logPath = join(root, "host.log")
 const log = installHostLog(logPath)
 const shim = join(root, "claude-startup")
@@ -29,6 +34,7 @@ const driver = createClaudeSdkDriver({
     options: {
     cwd: root,
     pathToClaudeCodeExecutable: shim,
+    env,
     settingSources: [],
     strictMcpConfig: true,
     sessionId: randomUUID(),
@@ -38,7 +44,7 @@ const driver = createClaudeSdkDriver({
 const id = randomUUID()
 try {
   const startedAt = performance.now()
-  const session = await driver.start(root, admitted("claude", { conversationId: id, emit() {} }))
+  const session = await driver.start(root, admitted("claude", { conversationId: id, emit() {} }, { env }))
   const elapsed = performance.now() - startedAt
   assert.ok(elapsed >= 25_000)
   assert.equal(session.status, "ready")
@@ -49,7 +55,7 @@ try {
   const failedId = randomUUID()
   const failedAt = performance.now()
   try {
-    await assert.rejects(driver.start(root, admitted("claude", { conversationId: failedId, emit() {} })), (error: Error) => {
+    await assert.rejects(driver.start(root, admitted("claude", { conversationId: failedId, emit() {} }, { env })), (error: Error) => {
       assert.match(error.message, /exit/i)
       assert.match(error.message, /private-startup-payload/, "the person sees what Claude said; only the durable log omits it")
       assert.equal(classifyStartFailure(error.message, false, failureEvidenceOf({ error })), "launch-failed")

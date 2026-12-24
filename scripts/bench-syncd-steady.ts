@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
@@ -148,7 +149,7 @@ try {
     .map((path) => ({ path, mtimeMs: statSync(path).mtimeMs })).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, Number(values.busy)).map(({ path }) => ({ path, id: basename(path, ".jsonl") }))
 
   await stand.start()
-  const env: NodeJS.ProcessEnv = { ...process.env, ...ON_DEMAND_CATALOG_ENV, HOME: home, USERPROFILE: home }
+  const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), ...ON_DEMAND_CATALOG_ENV, HOME: home, USERPROFILE: home }
   for (const name of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_DATA_ROOT", "CURSOR_CONFIG_DIR", "GEMINI_HOME", "GEMINI_API_KEY", "MAKO_AGY_DATA_DIRECTORY", "NODE_OPTIONS"]) delete env[name]
   const profile = values["cpu-prof"] ? ["--cpu-prof", `--cpu-prof-dir=${resolve(values["cpu-prof"])}`] : []
   daemon = spawn(process.execPath, [...ON_DEMAND_CATALOG_NODE_ARGS, ...profile, daemonScript], { env, stdio: "ignore" })

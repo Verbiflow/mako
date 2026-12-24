@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, openSync, closeSync, readFileSync, writeFileSync
 import { tmpdir } from "node:os"
 import { join, resolve, sep } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { withoutAccounts } from "./account-variables.mjs"
+import { realModelsAllowed } from "./real-models.mjs"
 import { removeScratch } from "./scratch-processes.mjs"
 
 /**
@@ -16,7 +18,10 @@ import { removeScratch } from "./scratch-processes.mjs"
  * harnesses it starts read and write no session, setting or sign-in of the person's, a Mac's login keychain isn't
  * reachable from it (`keychainReachable`), and its secrets are sealed with a key file in its root instead
  * (`MAKO_SECRET_KEY_FILE`). It inherits no launch variable of the host a Fin runs under (`MAKO_*`), no harness
- * credential or endpoint, and no cloud: it is signed in nowhere, so it has no device identity and no device links.
+ * credential or endpoint (`withoutAccounts`), and no cloud: it is signed in nowhere, so it has no device identity and
+ * no device links. It is sealed (`MAKO_SEALED=1`, whatever `extra` says): it starts a harness only on a stand-in model
+ * on this computer, so a Thread an agent starts in it to try a change sends nothing to a hosted model, OpenCode Zen's
+ * free models included. Only the person's own `MAKO_REAL_MODELS=1` leaves it unsealed.
  *
  * Its compiled modules are cached in one folder every throwaway host of this checkout shares
  * (`MAKO_COMPILE_CACHE_DIR`), so only the first start compiles them: a start took 9 to 13 s to answer its first
@@ -27,8 +32,11 @@ import { removeScratch } from "./scratch-processes.mjs"
  * (`host-idle.ts`), and the next start of the same name removes the root.
  */
 
-/** What a throwaway host must not inherit: a host's launch variables, harness credentials and endpoints, the person's bus and agents. */
-const NOT_INHERITED = /^(MAKO_|ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|GEMINI_|GOOGLE_|AGY_|XDG_|npm_|NODE_OPTIONS$|NODE_COMPILE_CACHE$|ELECTRON_|VITE_|GH_TOKEN$|GITHUB_TOKEN$|SSH_AUTH_SOCK$|DBUS_SESSION_BUS_ADDRESS$|GIT_ASKPASS$|SSH_ASKPASS$)/i
+/**
+ * What a throwaway host must not inherit beside every account variable (`withoutAccounts`): a host's launch variables,
+ * the person's folders, bus and agents.
+ */
+const NOT_INHERITED = /^(MAKO_|XDG_|npm_|NODE_OPTIONS$|NODE_COMPILE_CACHE$|ELECTRON_|VITE_|SSH_AUTH_SOCK$|DBUS_SESSION_BUS_ADDRESS$|GIT_ASKPASS$|SSH_ASKPASS$)/i
 
 /** This checkout's root. */
 export const CHECKOUT = resolve(import.meta.dirname, "..", "..")
@@ -58,7 +66,7 @@ function compileCache(env) {
 
 /** The environment a throwaway host runs with: the launcher's, less what would tie it to the person's. */
 export function devHostEnv(paths, { name, env = process.env, extra = {} } = {}) {
-  const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !NOT_INHERITED.test(key)))
+  const kept = Object.fromEntries(Object.entries(withoutAccounts(env)).filter(([key]) => !NOT_INHERITED.test(key)))
   const home = paths.home
   return {
     ...kept,
@@ -76,6 +84,7 @@ export function devHostEnv(paths, { name, env = process.env, extra = {} } = {}) 
     MAKO_COMPILE_CACHE_DIR: compileCache(env),
     MAKO_TELEMETRY: "off",
     ...extra,
+    ...!realModelsAllowed(env) && { MAKO_SEALED: "1" },
   }
 }
 

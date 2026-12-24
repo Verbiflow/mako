@@ -21,6 +21,7 @@
 //      (compare the two "first words after" lines), not a relaunch later;
 //   6. asked what it was doing when interrupted, the model knows its command was interrupted and does not claim it
 //      finished, and never mentions the steer's word (`PELICAN`), which Stop dropped from the queue.
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs"
@@ -45,7 +46,7 @@ const home = realpathSync(seeded?.env["HOME"] ?? resolve(values.home ?? ""))
 if (!existsSync(join(home, ".claude")) && !seeded) throw new Error(`${home} holds no .claude: sign Claude Code in there first (or pass --seed)`)
 // Credentials, endpoints and the parent session's variables stay behind: the sign-in is the scratch home's own.
 // npm's own variables too: run through `npm run` or under nvm they name folders in the person's home.
-const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(ANTHROPIC_|CLAUDE|MAKO_)/.test(name) && !/^(npm_|XDG_)/i.test(name)))
+const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) => !/^MAKO_/.test(name) && !/^(npm_|XDG_)/i.test(name)))
 Object.assign(env, { HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), TMPDIR: join(home, "tmp") })
 if (seeded) Object.assign(env, { CLAUDE_CODE_OAUTH_TOKEN: seeded.env["CLAUDE_CODE_OAUTH_TOKEN"], PATH: seeded.env["PATH"] })
 assertScratchEnvironment(env, "probe:claude-stop")

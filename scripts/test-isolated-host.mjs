@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
@@ -94,7 +95,7 @@ assert.deepEqual(readerFiles(join(home, ".mako")), [], "the person's Cursor stor
 const host = await startHost({
   dataRoot,
   output: join(scratch, "host-output.log"),
-  env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("MAKO_"))), HOME: home, PATH: `${bin}:${process.env.PATH}` },
+  env: { ...Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([key]) => !key.startsWith("MAKO_"))), HOME: home, PATH: `${bin}:${process.env.PATH}` },
 })
 let codex
 let connections

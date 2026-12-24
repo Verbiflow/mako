@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
@@ -46,7 +47,7 @@ await writeFile(join(standIn, "chromium"), "#!/bin/sh\necho 'stand-in Chromium s
 const project = join(scratch, "project")
 await mkdir(project)
 await promisify(execFile)("git", ["init", "-q", project])
-const env = { ...process.env, MAKO_PROD: "1", MAKO_TELEMETRY: "off", MAKO_DATA_ROOT: join(scratch, "data"), MAKO_WEB_SOCKET: socket, HOME: scratch, PATH: [standIn, process.env.PATH].join(delimiter), MEASURE_STREAM_MS: "1500" }
+const env = { ...withoutAccounts(process.env), MAKO_PROD: "1", MAKO_TELEMETRY: "off", MAKO_DATA_ROOT: join(scratch, "data"), MAKO_WEB_SOCKET: socket, HOME: scratch, PATH: [standIn, process.env.PATH].join(delimiter), MEASURE_STREAM_MS: "1500" }
 for (const key of ["ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "VITE_DEV_SERVER_URL"]) delete env[key]
 const host = spawn(process.execPath, [resolve("packages/host/dist/mako-host.js")], { env, stdio: ["ignore", "ignore", "pipe"] })
 let said = ""

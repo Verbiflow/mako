@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { spawn as handoff } from "node:child_process"
 import { randomUUID } from "node:crypto"

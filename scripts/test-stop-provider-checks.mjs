@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { chmod, cp, mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
@@ -66,7 +67,7 @@ setInterval(() => {}, 1_000)
 `, { mode: 0o700 })
 
 const env = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("MAKO_") && !key.startsWith("CURSOR_"))),
+  ...Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([key]) => !key.startsWith("MAKO_"))),
   PATH: `${bin}:${process.env.PATH}`,
   CURSOR_SDK_CHILD: child,
   CLAUDE_CODE_EXECUTABLE: loginChild,

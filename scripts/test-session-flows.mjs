@@ -49,7 +49,10 @@ import { REVIEW_FENCE, makoReviewReport } from "@mako/sessions/review"
 import { testScratch } from "./lib/test-scratch.mjs"
 import { requireRealModels } from "./lib/real-models.mjs"
 
-requireRealModels("session flows", "prompts on each named harness, signed in as the person")
+// `--stand-in` runs only the scripted seventh harness, on no sign-in of the person's; its Electron child has the
+// arguments in MAKO_FLOWS_ARGS.
+const STAND_IN = [...process.argv, ...JSON.parse(process.env.MAKO_FLOWS_ARGS ?? "[]")].includes("--stand-in")
+if (!STAND_IN) requireRealModels("session flows", "prompts on each named harness, signed in as the person")
 
 const nativeStores = new NativeStores(false)
 
@@ -65,9 +68,9 @@ if (!process.versions.electron) {
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-session-flows", main: fileURLToPath(import.meta.url) }))
   console.log(`Session flows: ${root}`)
   // The host, the stream check and the clean-up all run as the scratch home, so each reads the stores the run wrote.
-  const { scratchHostHome } = await import("./scratch-harness-home.ts")
+  const { scratchHostHome, standInHostHome } = await import("./scratch-harness-home.ts")
   // Its sign-ins go as the run ends; a recorded or kept run keeps its sessions there for `--continue`.
-  const { env: scratch } = scratchHostHome(root, { keep: args.includes("--keep") || Boolean(kept) })
+  const { env: scratch } = (STAND_IN ? standInHostHome : scratchHostHome)(root, { keep: args.includes("--keep") || Boolean(kept) })
   const env = { ...scratch, MAKO_FLOWS_ROOT: root, MAKO_FLOWS_REPO: resolve("."), MAKO_FLOWS_ARGS: JSON.stringify(args) }
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(resolve("node_modules/.bin/electron"), [root], { env, stdio: "inherit" })

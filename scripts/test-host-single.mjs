@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { once } from "node:events"
 import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises"
@@ -17,7 +18,7 @@ const location = runtimeLocation(dataRoot)
 await mkdir(home, { recursive: true })
 await mkdir(location.directory, { recursive: true, mode: 0o700 })
 const env = {
-  ...process.env,
+  ...withoutAccounts(process.env),
   HOME: home,
   MAKO_DATA_ROOT: dataRoot,
   MAKO_WEB_SOCKET: location.socket,

@@ -1,3 +1,5 @@
+import "./lib/harness-launch-guard.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import "./lib/scratch-git.mjs"
 import { execFileSync, spawn } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
@@ -80,7 +82,7 @@ for (let index = 0; index < SESSIONS; index++) {
 const { socket } = runtimeLocation(dataRoot)
 // SAFETY: the electron package's main export is the path of its executable.
 const electron = createRequire(import.meta.url)("electron") as string
-const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: values.cloud, MAKO_SCREENLESS: "1" }
+const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: values.cloud, MAKO_SCREENLESS: "1" }
 for (const name of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "CURSOR_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) delete env[name]
 
 type Host = { stop(): Promise<void>; call(channel: string, args: unknown[]): Promise<RuntimeValue> }

@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -46,7 +47,7 @@ const value = randomBytes(24).toString("base64url")
 const desktopBinary = resolve("node_modules/electron/dist/Electron.app/Contents/MacOS/Electron")
 const helperBinary = resolve("node_modules/electron/dist/Electron.app/Contents/Frameworks/Electron Helper.app/Contents/MacOS/Electron Helper")
 const socket = join(root, "host.sock")
-const security = (...args) => run("security", args, { env: { ...process.env, HOME: home } })
+const security = (...args) => run("security", args, { env: { ...withoutAccounts(process.env), HOME: home } })
 
 /** A step as the desktop (Electron's main binary) or the host (Electron Helper in Node mode), in the scratch home. */
 function begin(name, as, env = {}) {

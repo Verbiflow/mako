@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
@@ -114,7 +115,7 @@ exit 2
 `, { mode: 0o755 })
 
 const env = {
-  ...process.env,
+  ...withoutAccounts(process.env),
   HOME: home,
   MAKO_DATA_ROOT: dataRoot,
   MAKO_WEB_SOCKET: location.socket,

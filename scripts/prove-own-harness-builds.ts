@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { mkdir, rm } from "node:fs/promises"
@@ -25,7 +26,7 @@ const root = resolve(values.root)
 const home = join(root, "home")
 const store = join(home, ".mako", "harness-builds")
 await mkdir(store, { recursive: true })
-const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, MAKO_HARNESS_BUILDS: store }
+const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), HOME: home, MAKO_HARNESS_BUILDS: store }
 // The resolvers read the process's own environment, as a host's do once it names its folder.
 process.env.MAKO_HARNESS_BUILDS = store
 

@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
@@ -45,7 +46,7 @@ try {
   const refusals: [string, NodeJS.ProcessEnv | undefined, RegExp][] = [
     ["the process's own environment", undefined, /this process's environment/],
     ["no HOME", { PATH: scratch.PATH }, /names no HOME/],
-    ["the person's HOME", { ...process.env, HOME: real }, /person's own home or holds it/],
+    ["the person's HOME", { ...withoutAccounts(process.env), HOME: real }, /person's own home or holds it/],
     ["a HOME holding theirs", { ...scratch, HOME: "/" }, /person's own home or holds it/],
     ["GROK_HOME in the person's home", { ...scratch, GROK_HOME: join(real, ".grok") }, /GROK_HOME .* is outside its scratch home/],
     ["an npm prefix in the person's home", { ...scratch, npm_config_prefix: join(real, ".npm-global") }, /npm_config_prefix .* is outside its scratch home/],
@@ -70,7 +71,7 @@ try {
   // A refused install spawns nothing: the command would leave a mark.
   const mark = join(root, "ran")
   const marking = ["-e", "require('node:fs').writeFileSync(process.argv[1], process.env.HOME)", mark]
-  await assert.rejects(scratchInstall(process.execPath, marking, { env: { ...process.env, HOME: real } }, real), /person's own home/)
+  await assert.rejects(scratchInstall(process.execPath, marking, { env: { ...withoutAccounts(process.env), HOME: real } }, real), /person's own home/)
   assert.equal(existsSync(mark), false, "nothing ran with the person's home")
   await assert.rejects(scratchInstall(process.execPath, marking, { env: undefined }, real), /this process's environment/)
   assert.equal(existsSync(mark), false, "nothing ran with the process's own environment")
