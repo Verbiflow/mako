@@ -44,8 +44,17 @@ direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)
 hears it as what changed (`BasePatch`, `basePatchedLiveBatch`): the index from
 which it keeps what it holds, the entries from there on, and the ids of the
 entries it keeps nearest there, which it checks (`applyBasePatch`). A reader
-whose page differs reads the conversation again. A reader of form 3 or less,
-and the gateway's link, hear the page whole, as before. A paged window, which
+whose page differs reads the conversation again. A reader of form 3 or less
+hears the page whole, as before. The gateway's link carries page patches from
+link version 45 (`BASE_PATCH_LIVE_VERSION`): a client of the gateway says it
+reads form 4 (`LIVE_FORM`), the gateway tells the owner the form every watcher
+of the conversation reads, but never past what the owner's link carries
+(`linkLiveForm`), and the owner sends each update in the newest form it has
+that fits and that form takes (`writtenFor`, as over a direct route). One
+watcher of an older build makes the pages go whole for every watcher while it
+watches. Before this, a watcher's every page change crossed the gateway whole:
+over 30 turns between two computers, 9 to 10 whole pages were
+711 to 937 KB of the 1.47 to 1.69 MB a watcher was sent. A paged window, which
 read everything it held again for every page change (9 of a watcher's 12 reads
 in six turns), now takes the new page into what it holds (`splicedBase`,
 `splicePage`): its earlier entries stay, the page's replace the rest from where

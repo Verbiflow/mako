@@ -217,8 +217,11 @@ export function liveLines(sent: RuntimeEvent, reads: LiveForm = LIVE_FORM, maxBy
   }
 }
 
-/** `text`, or the newest of its other forms (`liveLines`) that `reads`, the form every watcher reads, takes; and its form when above 1. */
-export function writtenFor(text: string, lines: LiveLines, reads: LiveForm): { line: string; form?: LiveForm } {
+/** An update's line as written for its watchers, and its form when above 1. */
+export type WrittenLine = { line: string; form?: LiveForm }
+
+/** `text`, or the newest of its other forms (`liveLines`) that `reads`, the form every watcher reads, takes. */
+export function writtenFor(text: string, lines: LiveLines, reads: LiveForm): WrittenLine {
   if (lines.patched !== undefined && readsLiveForm(reads, BASE_PATCH_LIVE_FORM)) return { line: lines.patched, form: BASE_PATCH_LIVE_FORM }
   if (lines.rostered !== undefined && readsLiveForm(reads, ROSTER_LIVE_FORM)) return { line: lines.rostered, form: ROSTER_LIVE_FORM }
   if (lines.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM)) return { line: lines.compact, form: COMPACT_LIVE_FORM }
