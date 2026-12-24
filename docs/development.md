@@ -360,8 +360,11 @@ for that runtime: a host started on a machine restored or forked from another's
 disk never says that one's epochs, however alike their randomness, so it never
 takes a resend meant for the lost host as its own (`live-resend.ts`). A copy
 made from a memory snapshot still runs the copied host, under the copied epoch,
-until its agent starts it again as the copy's own runtime at its boot; until
-then the agent has unlinked it (`unlink`), so no resend reaches it. A record's
+until its agent starts it again as the copy's own runtime at its boot. What keeps
+resends from it meanwhile is its agent: it unlinks the host (`unlink`) once it
+notices the copy, at its next identity check (every 100 ms), and the copy holds
+only the copied machine's credential, which links no longer once a newer
+generation of that machine runs. A record's
 rename is made durable too, so a power loss never brings back the start before.
 Revisions climb within one epoch, but a recovering
 host rewrites what it reopens at the same revision and two hosts never share a
