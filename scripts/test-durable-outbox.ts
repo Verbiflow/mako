@@ -484,6 +484,48 @@ if (!reloaded) {
     assert.deepEqual(outbox(), [])
     console.log("Durable outbox: interrupted uploads resume before admission and removal cancels the exact attempt")
 
+    // A message whose answer was lost and its host holds to send again once the link to its device is back
+    // (`held-writes`): dismissing its row stops the host from sending it, and the host's word on how a held one ended
+    // refuses or settles its row at once, even after this window stopped waiting for its own call.
+    {
+      const { heldMessagesChanged } = await import("../src/state/acp-queue")
+      const lostOnItsWay = async (text: string) => {
+        const id = crypto.randomUUID()
+        host.refusals = [new HostCallTimeoutError(true)]
+        assert.equal(await sendTo(conversation, text, [], id), true)
+        await until(() => pending().some((prompt) => prompt.id === id && prompt.checking))
+        return { kind: "message" as const, conversationId: conversation, requestId: id }
+      }
+      const cancels: unknown[] = []
+      const heldWrites = mock.method(bridge, "heldWrites", async (cancel?: unknown) => {
+        if (cancel) cancels.push(cancel)
+        return []
+      })
+      reset()
+      const dismissed = await lostOnItsWay("dismissed while held")
+      heldMessagesChanged([dismissed])
+      assert.ok(discardWaiting(conversation, dismissed.requestId))
+      await until(() => cancels.length > 0)
+      assert.deepEqual(cancels, [dismissed], "the host is told not to send it again")
+      assert.deepEqual(outbox(), [])
+
+      const refused = await lostOnItsWay("refused once the link was back")
+      heldMessagesChanged([refused])
+      heldMessagesChanged([], { ...refused, outcome: "refused", reason: "A provider switch is pending." })
+      assert.equal(deliveryState(refused.requestId), "refused", "its row says it wasn't sent, and Send now can send it again")
+      assert.equal(pending().find((prompt) => prompt.id === refused.requestId)?.refused, true)
+      assert.ok(discardWaiting(conversation, refused.requestId))
+
+      const taken = await lostOnItsWay("taken once the link was back")
+      heldMessagesChanged([taken])
+      host.took.push({ how: "prompt", id: taken.requestId, text: "taken once the link was back" })
+      heldMessagesChanged([], { ...taken, outcome: "taken" })
+      await until(() => !outbox().includes(taken.requestId), 500)
+      assert.deepEqual(host.took.map((each) => each.id), [taken.requestId], "its receipt settles it, and nothing is sent from here")
+      heldWrites.mock.restore()
+      console.log("Durable outbox: a message the host holds can be dismissed, and its host's word refuses or settles its row")
+    }
+
     // 6. The page restarts mid-delivery: the reloaded page sends what the outbox kept once, and nothing the host already took.
     reset()
     hostConnectionStore.set({ kind: "disconnected", message: "Reconnecting", since: Date.now(), stage: "quiet" })
