@@ -94,6 +94,17 @@ export interface SessionProvider {
   stat?(path: string): Promise<NativeFile | null>
 
   /**
+   * `stat` for several sessions of one store many sessions share (`rescanRoot`), read in one query over the same
+   * columns: what a write to that store is checked against before it tells the agent runs watching its sessions
+   * (`watchWrites`), so a write to one session tells only that session's run. The query looks the asked sessions up by
+   * key, so its cost is set by the sessions asked about, not by how many the store holds. A session missing from the answer is told, and
+   * null (the store can't be read just now) tells every run watching it. Each answer's `mtimeMs` is the time of the
+   * newest write its stamp takes in: one as late as the look may be shared by a later write, so it's told again.
+   * Unset: every write to the store tells them all.
+   */
+  statShared?(paths: string[]): Promise<Map<string, NativeFile> | null>
+
+  /**
    * A write under the root may not be the session file itself — Grok keeps
    * `summary.json` beside `updates.jsonl`. Return the native file the catalog
    * should refresh, or null to ignore the event. Unset means the watched path
