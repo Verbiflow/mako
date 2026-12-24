@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { connect, createServer, type Server, type Socket } from "node:net"
 import { constants, tmpdir } from "node:os"
@@ -11,6 +11,7 @@ import { deflateSync } from "node:zlib"
 import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import { holdHostLease } from "@mako/host/base/host-idle"
+import { LifecycleStateSchema } from "@mako/host/contracts/app-lifecycle"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { decodeRuntimeEvent, decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
@@ -204,42 +205,38 @@ const AccountSchema = z.object({
   state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose(),
 }).loose()
 
-/** Stops a host and every process it started, so nothing writes into its folder once that goes. */
-function stopHost(child: ChildProcess | undefined): void {
-  // Only a host this process hasn't reaped: once it has, its ID (and its group's) can be another's.
+/** Ends a host outright: on Windows with its process tree, elsewhere the host alone, which leaves what it started. */
+function killHost(child: ChildProcess | undefined): void {
+  // Only a host this process hasn't reaped: once it has, its ID can be another's.
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return
   if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore" })
-  else {
-    try {
-      process.kill(-child.pid, "SIGKILL")
-    } catch {
-      child.kill("SIGKILL")
-    }
-  }
+  else child.kill("SIGKILL")
 }
 
 /**
- * Stops the host as `stopHost` does, and waits until nothing it started is left to write into the device's folder: the
- * host reaped, then the rest of its group gone. Removing the folder as soon as the kill is sent races a dying harness
- * that is still writing its home (a `.grok` folder came back after the removal).
+ * Stops a host through its own stop, as `mako-host stop` does, and resolves once it has exited. That stop ends its work
+ * and each process it started with that process's own group (every harness, probe and git call leads one), which no
+ * kill from outside reaches. One that doesn't answer, or isn't gone in time, gets a SIGTERM (the same stop, by signal),
+ * and past that is killed.
  */
-async function hostGone(child: ChildProcess | undefined): Promise<void> {
-  if (!child?.pid) return
-  const reaped = child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((resolve) => child.once("exit", resolve))
-  stopHost(child)
-  await Promise.race([reaped, sleep(10_000)])
-  // `taskkill /T /F` has ended the tree when it returns; elsewhere the group's other members outlive their leader briefly.
-  if (process.platform === "win32") return
-  const group = child.pid
-  const alive = () => {
-    try {
-      process.kill(-group, 0)
-      return true
-    } catch (error) {
-      return !(error instanceof Error && "code" in error && error.code === "ESRCH")
-    }
+async function quitHost(child: ChildProcess | undefined, call: (channel: string, args: JsonValue[]) => ReturnType<typeof invokeRuntime>): Promise<void> {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return
+  const exited = new Promise<true>((resolve) => child.once("exit", () => resolve(true)))
+  const within = (ms: number) => Promise.race([exited, sleep(ms).then(() => false)])
+  try {
+    const state = LifecycleStateSchema.parse(await call("mako:lifecycle-state", []))
+    await call("mako:lifecycle-command", [state.work.length ? { kind: "stop", action: "quit", revision: state.revision } : { kind: "wait", action: "quit" }])
+  } catch {
+    // A host that hasn't come up, or quit as it answered: whether it exits is what counts.
   }
-  for (const deadline = Date.now() + 10_000; alive() && Date.now() < deadline; ) await sleep(50)
+  if (await within(30_000)) return
+  if (process.platform !== "win32") {
+    child.kill("SIGTERM")
+    if (await within(10_000)) return
+  }
+  process.stderr.write(`host ${child.pid} didn't stop; killing it, which can leave what it started\n`)
+  killHost(child)
+  await within(10_000)
 }
 
 /**
@@ -258,6 +255,9 @@ async function device(): Promise<void> {
   }
   const client = randomUUID()
   let release: (() => Promise<void>) | undefined
+  // Elsewhere than Windows a host keeps its socket and lease in a folder of the temp directory, apart from `root`; it's
+  // named after this run's data root, so it's this run's alone.
+  let hostFolder: string | undefined
   let count = Number(values.words)
   const prompts: string[] = []
   /** Bytes the desk's host sent its window, by event type, and what its reads answered. */
@@ -332,6 +332,7 @@ async function device(): Promise<void> {
         mkdirSync(process.env.LOCALAPPDATA, { recursive: true })
       }
       ;({ socket } = runtimeLocation(dataRoot))
+      if (process.platform !== "win32") process.stderr.write(`its folder is ${(hostFolder = runtimeLocation(dataRoot).directory)}\n`)
       const env: NodeJS.ProcessEnv = {
         ...process.env, HOME: home, USERPROFILE: home, MAKO_DATA_ROOT: dataRoot, MAKO_CLOUD_URL: cloud, MAKO_SCREENLESS: "1",
         // Direct routes only where asked, and then on loopback alone, as on a local network the driver carries between them.
@@ -347,7 +348,7 @@ async function device(): Promise<void> {
       for (const variable of ["CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
       const electron = TextSchema.parse(createRequire(import.meta.url)("electron"))
       const command = hostCommand({ executable: electron, args: [process.cwd()], env })
-      // Its own process group, so the host goes with everything it started (a harness reading its version) when it's stopped.
+      // Its own process group, so a Ctrl-C at the terminal reaches this device, which stops the host through its own stop.
       child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore", detached: process.platform !== "win32" })
       let failed = ""
       for (const deadline = Date.now() + 120_000; !(await runtimeInfo((socket = runtimeLocation(dataRoot).socket)).catch((error: Error) => void (failed = error.message))); await sleep(250))
@@ -514,24 +515,46 @@ async function device(): Promise<void> {
       return tools.map((tool) => `${tool.name ?? tool.type}(${Object.keys(tool.parameters?.properties ?? {}).join(",")})${tool.tools ? `[${tool.tools.map((inner) => inner.name).join(",")}]` : ""}`)
     },
     stop: async () => {
-      await hostGone(child)
-      await release?.()
-      setTimeout(() => process.exit(0), 1_500)
+      // Its folders are gone before it answers, so a driver that ends this device's task next takes nothing with it.
+      await finish()
+      setTimeout(() => process.exit(0), 500)
       return true
     },
   } satisfies Record<string, Op>
-  // However this device ends (stopped, its driver gone, a failure), its host goes and so does its folder.
-  process.once("exit", () => {
-    stopHost(child)
+  let removed = false
+  const removeFolders = () => {
     if (values.keep) return
-    try {
-      rmSync(root, { recursive: true, force: true, maxRetries: 5 })
-    } catch (error) {
-      process.stderr.write(`its folder ${root} stays: ${error instanceof Error ? error.message : String(error)}\n`)
+    for (const folder of [root, hostFolder]) {
+      if (!folder) continue
+      try {
+        rmSync(folder, { recursive: true, force: true, maxRetries: 5 })
+      } catch (error) {
+        process.stderr.write(`its folder ${folder} stays: ${error instanceof Error ? error.message : String(error)}\n`)
+      }
     }
+    removed = true
+  }
+  let finished: Promise<void> | undefined
+  /** Stops the host, then removes this device's folders once nothing it started is left to write into them. Once. */
+  const finish = () => (finished ??= (async () => {
+    await quitHost(child, call)
+    await release?.()
+    removeFolders()
+    if (values.keep) return
+    // Said rather than hidden: a process the host's stop didn't end that wrote into the folder after its removal.
+    await sleep(1_000)
+    if (!existsSync(root)) return
+    process.stderr.write(`its folder ${root} came back after its removal: ${readdirSync(root, { recursive: true }).slice(0, 20).join(", ")}\n`)
+    removeFolders()
+  })())
+  // The last resort, for an exception nothing caught: no time to wait for the host's own stop there.
+  process.once("exit", () => {
+    killHost(child)
+    if (!removed) removeFolders()
   })
-  // A signal (Ctrl-C reaches the whole group, a closed terminal, a task ended) skips "exit" unless it's caught.
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => void hostGone(child).finally(() => process.exit(128 + constants.signals[signal])))
+  // A signal (Ctrl-C reaches the whole group, a closed terminal, a task ended) ends this device through the same stop;
+  // a second one while that runs waits for it rather than ending the process.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void finish().finally(() => process.exit(128 + constants.signals[signal])))
   process.stderr.write(`its folder is ${root}\n`)
   say({ ev: "ready", at: now(), platform: process.platform })
   for await (const line of createInterface({ input: channel.input })) {
@@ -546,7 +569,7 @@ async function device(): Promise<void> {
     }
     run(args).then((value) => say({ id, value: value ?? null }), (error: Error) => say({ id, error: error.stack ?? error.message }))
   }
-  await hostGone(child)
+  await finish()
   process.exit(0)
 }
 
@@ -655,6 +678,8 @@ type Peer = {
   /** When its desk first drew each marker, on the driver's clock. */
   seen: Map<string, number>
   platform: string
+  /** Settles when its channel closes: the device has ended, or can no longer be reached. */
+  gone: Promise<string>
 }
 
 /** A device whose channel is a process's stdio, or a loopback connection to it through a tunnel. */
@@ -678,7 +703,7 @@ function peer(name: string, channel: Channel): Promise<Peer> {
   const waiting = new Map<number, { resolve: (value: JsonValue) => void; reject: (error: Error) => void; op: string }>()
   let next = 1
   const seen = new Map<string, number>()
-  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "",
+  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "", gone: channel.exited,
     ask: (op, askArgs = {}) => new Promise((resolve, reject) => {
       const id = next++
       waiting.set(id, { resolve, reject, op })
@@ -745,11 +770,22 @@ async function align(it: Peer): Promise<void> {
 
 /** What a run made that has to go however it ends, undone newest first. */
 const cleanups: Array<() => Promise<void>> = []
-async function cleanUp(): Promise<void> {
-  for (const each of cleanups.splice(0).reverse()) await each().catch((error: Error) => progress(`cleaning up: ${error.message}`))
+/** Whether the run failed, when a device's log is worth keeping. */
+let runFailed = false
+let cleaning: Promise<void> | undefined
+function cleanUp(): Promise<void> {
+  return (cleaning ??= (async () => {
+    for (const each of cleanups.splice(0).reverse()) await each().catch((error: Error) => progress(`cleaning up: ${error.message}`))
+  })())
 }
 
 async function driver(): Promise<void> {
+  // Ctrl-C, a closed terminal or a SIGTERM undoes what the run made, as its end does; a second one waits for that.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    process.on(signal, () => {
+      runFailed = true
+      void cleanUp().finally(() => process.exit(128 + constants.signals[signal]))
+    })
   const cloud = await fakeCloud()
   cleanups.push(async () => {
     await cloud.close()
@@ -775,17 +811,40 @@ async function driver(): Promise<void> {
   cleanups.push(async () => {
     for (const tunnel of tunnels) tunnel.kill()
   })
+  /**
+   * Port forwards to the remote computer that end with this process, however it ends: the session's command there
+   * reads its input until it closes, which it does when this process goes, even killed.
+   */
+  const tunnel = (...forwards: string[]) => {
+    const child = spawn("ssh", ["-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote), "more > nul"], { stdio: ["pipe", "ignore", "ignore"] })
+    child.once("error", (error) => progress(`tunnel ${forwards.join(" ")}: ${error.message}`))
+    tunnels.push(child)
+  }
   const ssh = (...args: string[]) => new Promise<string>((resolve, reject) => {
     const child = spawn("ssh", [TextSchema.parse(values.remote), ...args], { stdio: ["ignore", "pipe", "pipe"] })
     let text = ""
     child.stdout.on("data", (chunk: Buffer) => void (text += chunk))
     child.stderr.on("data", (chunk: Buffer) => void (text += chunk))
+    child.once("error", reject)
     child.once("exit", (code) => (code === 0 ? resolve(text) : reject(new Error(`ssh ${args.join(" ")}: ${code} ${text}`))))
   })
-  // A task's device is stopped through its channel first; ending the task stops what never answered.
+  // A task's device is stopped through its channel first; ending the task stops what never answered. Its log stays
+  // only when the run failed, and says so.
   cleanups.push(async () => {
-    for (const task of tasks) await ssh(`schtasks /End /TN ${task}`, "&", `schtasks /Delete /F /TN ${task}`, "&", "del", `${TextSchema.parse(values["remote-dir"])}\\..\\${task}.cmd`).catch((error: Error) => progress(error.message))
+    const dir = TextSchema.parse(values["remote-dir"])
+    for (const task of tasks) {
+      const keepLog = runFailed || values.keep
+      await ssh(`schtasks /End /TN ${task}`, "&", `schtasks /Delete /F /TN ${task}`, "&", "del", `${dir}\\..\\${task}.cmd`, ...(keepLog ? [] : ["&", "del", `${dir}\\..\\${task}.log`])).catch((error: Error) => progress(error.message))
+      if (keepLog) progress(`${task}'s log stays for reading: ${dir}\\..\\${task}.log`)
+    }
   })
+  // Tasks a run left when it was killed before its cleanup. A task whose runner is gone has ended (the runner deletes
+  // itself as its device ends), so one being set up or still running is never taken.
+  if (values.remote) {
+    const sweep = `$ProgressPreference = "SilentlyContinue"; $dir = Join-Path "${TextSchema.parse(values["remote-dir"])}" ".."; Get-ScheduledTask -TaskName "MakoScorecard-*" -ErrorAction SilentlyContinue | Where-Object { -not (Test-Path (Join-Path $dir ($_.TaskName + ".cmd"))) } | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false; $_.TaskName }`
+    const swept = (await ssh("powershell", "-NoProfile", "-EncodedCommand", Buffer.from(sweep, "utf16le").toString("base64"))).trim()
+    if (swept) progress(`removed tasks earlier runs left: ${swept.split(/\s+/).join(", ")}`)
+  }
   /**
    * A device on this computer, or on the remote one. There a Windows host's pipe admits only its owner's logon, which
    * an SSH session isn't, so the device runs as a scheduled task of the person's (headless: nothing shows on their
@@ -799,12 +858,13 @@ async function driver(): Promise<void> {
     const remoteArgs = [...script, "--listen", String(devicePort), ...(values["remote-root"] ? ["--root", values["remote-root"]] : []), ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
     const task = `MakoScorecard-${name}-${devicePort}`
     const runner = `${dir}\\..\\${task}.cmd`
-    await ssh(`echo cd /d ${dir} ^&^& node_modules\\.bin\\tsx.cmd ${remoteArgs.join(" ")} ^> ..\\${task}.log 2^>^&1 > ${runner}`)
+    // `call`, so the runner goes on once the device ends and deletes itself: what says its task has ended, for the sweep
+    // above. (The task can't delete itself: it runs without the right to.)
+    await ssh(`echo cd /d ${dir} ^&^& call node_modules\\.bin\\tsx.cmd ${remoteArgs.join(" ")} ^> ..\\${task}.log 2^>^&1 ^& del "%~f0" > ${runner}`)
     await ssh(`schtasks /Create /F /TN ${task} /SC ONCE /ST 00:00 /TR "conhost.exe --headless ${runner}"`)
     tasks.push(task)
     await ssh(`schtasks /Run /TN ${task}`)
-    const tunnel = spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${devicePort}:127.0.0.1:${devicePort}`, "-R", `${port}:127.0.0.1:${port}`, TextSchema.parse(values.remote)], { stdio: "ignore" })
-    tunnels.push(tunnel)
+    tunnel("-L", `${devicePort}:127.0.0.1:${devicePort}`, "-R", `${port}:127.0.0.1:${port}`)
     for (const deadline = Date.now() + 180_000; ; await sleep(1_000)) {
       try {
         return await peer(name, await connected(devicePort))
@@ -813,10 +873,13 @@ async function driver(): Promise<void> {
       }
     }
   }
-  /** Stops a device's host and folder; one that no longer answers is given a few seconds. */
+  /**
+   * Stops a device: it answers once its host is stopped and its folders are gone, and then ends. Its channel closing is
+   * what says it ended, not a guess at how long that takes; one that doesn't answer or end in time is ended with its task.
+   */
   const stopping = (it: Peer) => cleanups.push(async () => {
-    await Promise.race([it.ask("stop"), sleep(5_000)])
-    await sleep(2_000)
+    await Promise.race([it.ask("stop").catch(() => null), sleep(60_000)])
+    await Promise.race([it.gone, sleep(10_000)])
   })
   const owner = await start("owner", ownerRemote, ownerPort)
   stopping(owner)
@@ -832,7 +895,7 @@ async function driver(): Promise<void> {
   if (values.direct && values.remote) {
     const carried = 45_000 + Math.floor(Math.random() * 900)
     if (ownerRemote) {
-      tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${carried}:127.0.0.1:${directPort}`, TextSchema.parse(values.remote)], { stdio: "ignore" }))
+      tunnel("-L", `${carried}:127.0.0.1:${directPort}`)
       directLink = link("direct", carried)
       cleanups.push(async () => {
         directLink?.close()
@@ -844,7 +907,7 @@ async function driver(): Promise<void> {
         directLink?.close()
       })
       await directLink.listen(carried)
-      tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-R", `${directPort}:127.0.0.1:${carried}`, TextSchema.parse(values.remote)], { stdio: "ignore" }))
+      tunnel("-R", `${directPort}:127.0.0.1:${carried}`)
     }
   }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
@@ -1073,6 +1136,7 @@ async function driver(): Promise<void> {
 if (values.role === "device") await device()
 else await driver().catch(async (error: Error) => {
   // A failed run leaves nothing behind either: its devices, their folders, tunnels and scheduled tasks go.
+  runFailed = true
   await cleanUp()
   throw error
 })
