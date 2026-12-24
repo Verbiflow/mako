@@ -256,12 +256,12 @@ export function openCloudConversations({ git, late, environment, fixtureDesk, co
     listed: () => cloudConversations?.listedRows() ?? [],
     // Every device's Threads of any age, by their words, from the account's Thread index (`CloudThreadIndex`).
     cloudSearch: async (text) => (await searchThreadIndex(late.cloud, { text }))?.rows ?? [],
+    edges: (listener) => threads.store?.onEdges(listener) ?? (() => undefined),
   })
   late.threadIndex = threadIndex
   threadIndex.declare(methods)
   setTimeout(() => threadIndex.start(), THREAD_INDEX_START_MS).unref()
   late.cloud?.onThreadListings?.(() => threadIndex.listingChanged())
-  threads.store?.onEdges(() => threadIndex.threadsChanged())
   shell.stopping.signal.addEventListener("abort", () => void threadIndex.stop(), { once: true })
   return { cloudConversations, checkpointsFile, cloudBoards }
 }

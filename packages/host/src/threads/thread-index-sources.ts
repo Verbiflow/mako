@@ -29,7 +29,7 @@ const LocatorRowSchema = z.lazy(() => z.object({ path: z.string(), thread_id: z.
  * Every Thread the Thread store holds that wasn't merged into another, with its journals and this device's native files.
  * A Fin this device placed on another (`ThreadParent.placed`) has a Thread here and nothing else: its row names the
  * device it runs on and its conversation there, as that device's own row would, so it opens from here. One moved on to
- * the cloud names neither, so it opens by the account's list, never by a conversation it left. A Thread that runs here
+ * the cloud names neither, so it opens by the account's list, never by a conversation it left. A Fin that runs here
  * names no device.
  */
 export function readLocalThreads(storePath: string, deviceId: string | undefined): LocalThreads {
@@ -43,8 +43,10 @@ export function readLocalThreads(storePath: string, deviceId: string | undefined
       .map((row) => ThreadRowSchema.parse(row))
       .map((row): ThreadIndexPatch => ({
         thread: row.id, title: row.title, createdAt: row.created_at, parent: row.parent_thread, origin: "local",
-        // Said whether placed or not, so a Fin that moves on, to the cloud or back here, leaves no other device's word behind.
-        device: row.placed ? row.placed_device : null,
+        // A Fin's says whether placed or not, so one that moves on, to the cloud or back here, leaves no other device's word
+        // behind. A Thread that's no Fin here says nothing of a device: one the account's list named keeps the device it
+        // gave (on a placed Fin's device, the Thread of its Apex).
+        ...row.parent_thread !== null && { device: row.placed ? row.placed_device : null },
         ...row.placed && { state: "remote", conversation: row.placed_conversation },
       }))
     // A merged Thread's sessions are the Thread it went into's.
