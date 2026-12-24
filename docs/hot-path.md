@@ -52,19 +52,21 @@ changed (`historyChanged`); a reader of form 4 hears what changed of it in the
 notice's place, where only entries the batch can carry changed. Its entries are
 compared by identity alone (a refresh keeps each one it didn't change as the
 one held), so nothing paged is read back and no long page is compared field by
-field; where what changed reaches into paged entries, every reader reads again. Before, a read of the record while the conversation was
-idle (another device's offline copy takes its newest page within 10 s of a
-turn's end) moved such a page by the turn the record gained, and every
-window, the owner's own included, read its whole window again: 2.4 to 3.3 MB of
-a two-round scorecard run on one computer (`scripts/test-paged-page-patch.ts`).
-A paged window, which
-read everything it held again for every page change (9 of a watcher's 12 reads
-in six turns), now takes the new page into what it holds (`splicedBase`,
-`splicePage`): its earlier entries stay, the page's replace the rest from where
-it began, and its view and page start stay, so its earlier pages read back from
-the same places. It does so only where the read would show the same: it holds
-every live block from the page's covered point on, the page is of the same
-history and begins within what it holds, and no turn it let go of changed.
+field; where what changed reaches into paged entries, every reader reads again,
+as a direct route's does where the patch is over the size its every line keeps
+to (`directPatchedLine`). Before, a read of the record while the conversation
+was idle (another device's offline copy takes its newest page within 10 s of a
+turn's end) moved such a page by the turn the record gained, and every window,
+the owner's own included, read its whole window again: 2.4 to 3.3 MB of a
+watcher's reads in a two-round scorecard run on one computer
+(`scripts/test-paged-page-patch.ts`). A paged window, which read everything it
+held again for every page change (9 of a watcher's 12 reads in six turns), now
+takes the new page into what it holds (`splicedBase`, `splicePage`): its earlier
+entries stay, the page's replace the rest from where it began, and its view and
+page start stay, so its earlier pages read back from the same places. It does so
+only where the read would show the same: it holds every live block from the
+page's covered point on, the page is of the same history and begins within what
+it holds, and no turn it let go of changed.
 Anywhere else it reads again (`base-changed`). An entry it took in this way
 that its view never held reads a current view before its original bytes are
 read (`viewSpliced`). `scripts/test-live-base-patch.ts` holds both. On the
