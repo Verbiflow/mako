@@ -398,6 +398,19 @@ one that moves to the other route resumes from its place there, where that
 route still keeps what came after. It never skips an update, and one it heard
 on both routes reaches its windows once, by its revision.
 
+What a device's agent does on its screen (a control activity) has no
+revision, so it's ordered by when it happened, by the device's clock. The
+direct route's tail can arrive after the gateway brought a newer activity: an
+activity older than the last one shown isn't shown, so the preview never steps
+back. This holds only for a device's conversations, the ones two routes carry.
+A cloud Thread's conversation comes as one log on one route, and the machine
+that writes it can be replaced by one whose clock is behind, so its activity
+shows as it comes. A known limit: if a device's own clock steps back (an NTP
+correction), its activity stays hidden until its clock passes the last time
+shown, for as long as this host follows the conversation. Ordering by the
+owner's update number, which never steps back, instead of its clock removes
+that.
+
 - Back on the direct route from the gateway, it hears from the device's tail,
   which lingers `LINGER_MS` (30 s) after its last direct watcher left. While no
   one watches, the tail keeps updates in the form the last watcher read: only a
