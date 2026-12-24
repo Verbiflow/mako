@@ -26,6 +26,8 @@ class CountingRemote extends MemoryRemote {
   carrying = "answered"
   /** Whether asking what it lacks is answered, or is absent too (a 404). */
   asking = "answered"
+  /** How the next packs end: `answered`, or `dropped` (the connection gone before any was taken). */
+  putting = "answered"
   async missing(hashes) {
     this.asked += 1
     this.hashesAsked += hashes.length
@@ -34,6 +36,7 @@ class CountingRemote extends MemoryRemote {
   }
   async putChunks(pack) {
     this.carried += pack.reduce((total, chunk) => total + chunk.body.length, 0)
+    if (this.putting === "dropped") throw new TypeError("fetch failed")
     return super.putChunks(pack)
   }
   async push(bundle) {
@@ -276,6 +279,26 @@ test("a device's lanes share what they know: a Session whose push went unanswere
     assert.ok(remote.asked > 0, "caught up, it asked what the account lacks")
     assert.equal(remote.carried, once, "and carried nothing again")
     uploads.stop()
+  } finally {
+    await close()
+  }
+})
+
+test("a part too big to carry with its bundle asks once at the try after one that went unanswered", async () => {
+  const { file, store, capture, close } = await world("push-retry-big")
+  try {
+    // A record past what one push carries with its bundle: its chunks go in packs, after asking which the remote lacks.
+    await writeFile(file, `${JSON.stringify({ text: randomBytes(4_500_000).toString("base64") })}\n`)
+    await capture()
+    const remote = new CountingRemote("account/devices/d1/originals")
+    const sync = new RecordSync(store, remote, { soleWriter: true })
+    // The connection drops as the packs go: nothing taken, the push unanswered, and still more than one push carries.
+    remote.putting = "dropped"
+    await failing(sync.push("codex", "s1"))
+    assert.equal(remote.asked, 1, "the first try asked once")
+    remote.putting = "answered"
+    await sync.push("codex", "s1")
+    assert.equal(remote.asked, 2, "the next asked once too: too big to carry, it asks about every chunk, not about some and then all")
   } finally {
     await close()
   }

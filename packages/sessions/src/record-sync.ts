@@ -425,8 +425,12 @@ export class RecordSync {
     if (!hashes.some((hash) => this.#refused.has(hash))) {
       let carrying = withoutHeld(hashes, await inSlices(this.#heldBefore(part)))
       // The session's last push went unanswered, so the remote may hold what it carried: of what this one would carry,
-      // only what the remote says it lacks goes. Any other chunk it lacks, the push's own answer names.
-      if (this.#memory.unanswered.has(sessionKey(part.harness, part.nativeId))) carrying = await this.#lacking(carrying, report)
+      // only what the remote says it lacks goes. Any other chunk it lacks, the push's own answer names. More than one
+      // push carries goes the asking way, which asks once about every chunk, as it did.
+      if (this.#memory.unanswered.has(sessionKey(part.harness, part.nativeId))) {
+        if (!(await inSlices(this.#fits(carrying)))) return this.#pushAsking(part, hashes, report, heldBack)
+        carrying = await this.#lacking(carrying, report)
+      }
       // A turn's worth, reserved as one: it never waits behind packs for room (`UploadBudget.take`).
       const reservation = await this.#budget.take(RECORD_PUSH_WITH_BYTES, { turn: true })
       try {

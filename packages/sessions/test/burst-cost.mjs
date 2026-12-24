@@ -1,19 +1,20 @@
 // A busy Session whose records change in bursts, every write captured and looked at at once, as a catalog that hears
-// each write does (a Windows owner's catalog heard about 7 times as many as a Mac's), costs no more posts or bytes than
-// it did before pushes remembered what the account holds. A Session's pushes are single-flight: while one waits on the
+// each write does (a Windows owner's catalog heard about 7 times as many as a Mac's), costs no more requests or bytes on
+// any records route than it did before pushes remembered what the account holds, and fewer bytes in all. A Session's pushes are single-flight: while one waits on the
 // account, the writes after it wait for the next, which carries them all. The bounds are main's (01f23de51c) on the
 // same writes: run this file against a build of main's record-sync.ts and scoped-uploads.ts with BURST_COST_PRINT=1.
 //
-// No post carries a chunk the account holds already, and a reading copy's posts cost at most twice an original's for
-// the same writes, though the copy is written again whole with a new head at each: its head is a chunk of its own, its
-// growing end is cut finely, and the version a push carries is kept until the account takes it (`copyLayout`,
-// `pushing`). On main the copy's posts cost 11 times the original's, and nearly half their bytes the account held.
+// No request carries a chunk the account holds already, and a reading copy's requests cost at most twice an
+// original's for the same writes, though the copy is written again whole with a new head at each: its head is a chunk
+// of its own, its growing end is cut finely, and the version a push carries is kept until the account takes it
+// (`copyLayout`, `pushing`). On main the copy's posts cost 11 times the original's, and nearly half their bytes the
+// account held.
 import assert from "node:assert/strict"
 import { appendFile, mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { encodeRecordPush } from "@mako/protocol/records"
+import { encodeChunkPack, encodeRecordPush } from "@mako/protocol/records"
 import { placeCopy, writeCopy } from "../dist/copy-writes.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { statRecord } from "../dist/record-files.js"
@@ -21,41 +22,75 @@ import { RecordStore } from "../dist/record-store.js"
 import { ScopedUploads } from "../dist/scoped-uploads.js"
 import { MemoryRemote } from "./memory-remote.mjs"
 
-/** Main's posts and bytes for these writes, each answered after `WRITES_PER_ANSWER` more. */
-const MAIN = { originals: { posts: 90, bytes: 130_856 }, copies: { posts: 90, bytes: 1_483_302 } }
+/**
+ * Main's requests and their bytes for these writes, by route, each answered after `WRITES_PER_ANSWER` more: asks
+ * (`/chunks/missing`), packs (`PUT /chunks`), plain pushes and pushes with their chunks.
+ */
+const MAIN = {
+  originals: { asks: { n: 0, bytes: 0 }, packs: { n: 0, bytes: 0 }, pushes: { n: 0, bytes: 0 }, posts: { n: 90, bytes: 130_856 } },
+  copies: { asks: { n: 0, bytes: 0 }, packs: { n: 0, bytes: 0 }, pushes: { n: 0, bytes: 0 }, posts: { n: 90, bytes: 1_483_302 } },
+}
+const ROUTES = ["asks", "packs", "pushes", "posts"]
 const TURNS = 30
 const WRITES = 6
-/** The account answers a push once this many more writes have landed: a round trip as long as a few writes. */
+/** The account answers a request once this many more writes have landed: a round trip as long as a few writes. */
 const WRITES_PER_ANSWER = 3
 const print = process.env.BURST_COST_PRINT === "1"
 
-/** The account's records routes, each with-chunks post held until the test answers it, counting posts and their bytes. */
+/** The account's records routes, each request held until the test answers it, counted with its bytes by route. */
 class HeldRemote extends MemoryRemote {
-  posts = 0
-  /** Bytes posted: `MemoryRemote`'s own `bytes` counts each chunk it keeps, which a post already counted. */
-  posted = 0
-  /** Bytes of chunks posted that the account held already. */
+  sent = Object.fromEntries(ROUTES.map((route) => [route, { n: 0, bytes: 0 }]))
+  /** Bytes of chunks sent, in packs or posts, that the account held already. */
   resent = 0
   #held = []
   #called = []
-  /** Whether a post waits on its answer: a Session's next push can't start until it lands. */
+  /** Whether a request waits on its answer: a Session's next push can't start until its push lands. */
   get waiting() {
     return this.#held.length > 0
   }
-  async pushWith(bundle, pack) {
-    this.posts += 1
-    this.posted += encodeRecordPush(bundle, pack).length
-    for (const chunk of pack) if (this.chunks.has(chunk.hash)) this.resent += chunk.body.length
+  async #hold(route, bytes) {
+    this.sent[route].n += 1
+    this.sent[route].bytes += bytes
     for (const resolve of this.#called.splice(0)) resolve()
     await new Promise((resolve) => this.#held.push(resolve))
-    return super.pushWith(bundle, pack)
   }
-  /** Resolves once a post arrives. */
+  async missing(hashes) {
+    await this.#hold("asks", JSON.stringify({ hashes }).length)
+    return super.missing(hashes)
+  }
+  #counted(pack) {
+    for (const chunk of pack) if (this.chunks.has(chunk.hash)) this.resent += chunk.body.length
+  }
+  async putChunks(pack) {
+    this.#counted(pack)
+    await this.#hold("packs", encodeChunkPack(pack).length)
+    return super.putChunks(pack)
+  }
+  async push(bundle) {
+    await this.#hold("pushes", JSON.stringify(bundle).length)
+    return super.push(bundle)
+  }
+  async pushWith(bundle, pack) {
+    this.#counted(pack)
+    await this.#hold("posts", encodeRecordPush(bundle, pack).length)
+    // MemoryRemote's own pushWith takes the bundle through `push`, which isn't a request of its own.
+    for (const chunk of pack) await super.putChunks([chunk])
+    return super.push(bundle)
+  }
+  /** Resolves once a request arrives. */
   called() {
     return new Promise((resolve) => this.#called.push(resolve))
   }
   answer() {
     for (const resolve of this.#held.splice(0)) resolve()
+  }
+  /** Answers every request until nothing more is asked: the uploads settled. */
+  async drain(uploads) {
+    while (true) {
+      this.answer()
+      const settled = uploads.settled().then(() => true)
+      if (await Promise.race([settled, this.called().then(() => false)])) return
+    }
   }
 }
 
@@ -112,10 +147,9 @@ async function burst(kind) {
     await Promise.race([called, uploads.settled()])
   }
   uploads.scope({ sessions: [{ harness: "codex", nativeId: "s1", path: file, thread: "t-1", busy: true, tier: "now" }], paused: false })
-  await Promise.race([remote.called(), uploads.settled()])
-  remote.answer()
-  await uploads.settled()
-  const before = { posts: remote.posts, bytes: remote.posted, resent: remote.resent }
+  await remote.drain(uploads)
+  const before = structuredClone(remote.sent)
+  const resentBefore = remote.resent
   grew = 0
   for (let turn = 0; turn < TURNS; turn++) {
     for (let each = 1; each <= WRITES; each++) {
@@ -124,16 +158,16 @@ async function burst(kind) {
       if (each % WRITES_PER_ANSWER === 0) remote.answer()
     }
     // The turn ends: what's in flight is answered, and the push after it carries the rest.
-    while (true) {
-      remote.answer()
-      const settled = uploads.settled().then(() => true)
-      if (await Promise.race([settled, remote.called().then(() => false)])) break
-    }
+    await remote.drain(uploads)
   }
   uploads.stop()
   await store.close()
   await rm(root, { recursive: true, force: true })
-  return { posts: remote.posts - before.posts, bytes: remote.posted - before.bytes, resent: remote.resent - before.resent, captures: TURNS * WRITES, grew }
+  return {
+    ...Object.fromEntries(ROUTES.map((route) => [route, { n: remote.sent[route].n - before[route].n, bytes: remote.sent[route].bytes - before[route].bytes }])),
+    resent: remote.resent - resentBefore,
+    grew,
+  }
 }
 
 /** Each kind's burst, run once whichever test asks first. */
@@ -143,22 +177,29 @@ const costOf = (kind) => {
   return costs.get(kind)
 }
 
+const total = (cost, part) => ROUTES.reduce((sum, route) => sum + cost[route][part], 0)
+
 for (const kind of ["originals", "copies"]) {
-  test(`${kind}: a burst of captures costs no more posts or bytes than main's, and no chunk goes up twice`, async () => {
+  test(`${kind}: a burst of captures costs no more requests or bytes than main's on any route, fewer bytes, and no chunk twice`, async () => {
     const cost = await costOf(kind)
     if (print) process.stdout.write(`${kind} ${JSON.stringify(cost)}\n`)
-    assert.ok(cost.posts < cost.captures, `single-flight: ${cost.posts} posts for ${cost.captures} captures`)
+    const captures = TURNS * WRITES
+    assert.ok(total(cost, "n") < captures, `single-flight: ${total(cost, "n")} requests for ${captures} captures`)
     if (print) return
-    assert.ok(cost.posts <= MAIN[kind].posts, `${cost.posts} posts, main made ${MAIN[kind].posts}`)
-    assert.ok(cost.bytes <= MAIN[kind].bytes, `${cost.bytes} bytes, main posted ${MAIN[kind].bytes}`)
-    assert.equal(cost.resent, 0, `${cost.resent} bytes of chunks posted that the account held already`)
+    for (const route of ROUTES) {
+      assert.ok(cost[route].n <= MAIN[kind][route].n, `${cost[route].n} ${route}, main made ${MAIN[kind][route].n}`)
+      assert.ok(cost[route].bytes <= MAIN[kind][route].bytes, `${cost[route].bytes} bytes of ${route}, main sent ${MAIN[kind][route].bytes}`)
+    }
+    // The head the account holds already stays behind (\`#lean\`): fewer bytes than main's for the same pushes.
+    assert.ok(total(cost, "bytes") < total(MAIN[kind], "bytes"), `${total(cost, "bytes")} bytes in all, main sent ${total(MAIN[kind], "bytes")}`)
+    assert.equal(cost.resent, 0, `${cost.resent} bytes of chunks sent that the account held already`)
   })
 }
 
-test("copies: a burst's copy posts cost at most twice its original's, for the same writes", async () => {
+test("copies: a burst's copy requests cost at most twice its original's, for the same writes", async () => {
   const copies = await costOf("copies")
   const originals = await costOf("originals")
   if (print) return
   // Per post: about 600 bytes of new lines, which an original carries with its bundle in about 1.4 KB.
-  assert.ok(copies.bytes <= 2 * originals.bytes, `copies posted ${copies.bytes} bytes, originals ${originals.bytes}, for ${copies.grew} bytes of new lines`)
+  assert.ok(total(copies, "bytes") <= 2 * total(originals, "bytes"), `copies sent ${total(copies, "bytes")} bytes, originals ${total(originals, "bytes")}, for ${copies.grew} bytes of new lines`)
 })
