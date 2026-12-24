@@ -907,12 +907,29 @@ test("a tool image read while its Session is relisted still loads", async t => {
   assert.equal(answer.previewUrl, expected)
 })
 
-test("a tool image read across a withdrawal is refused, even once its Session is listed again", async t => {
+test("a tool image read as its Session is placed again is refused, though its Thread stays open", async t => {
   const { d, read } = await heldImage(t)
-  await assert.rejects(read(() => {
-    d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
-    d.change({ type: "sessions-listed", sessions: [d.row] })
-  }))
+  // The same Session at a newer generation: the conversation stays open here, but what the owner answered was
+  // answered for the placement it replaced.
+  await assert.rejects(read(() => d.change({ type: "sessions-listed", sessions: [{ ...d.row, generation: d.row.generation + 1 }] })), /This Session has changed/)
+})
+
+test("a tool image answered before the owner refused the reading is refused", async t => {
+  const { d, path } = await heldImage(t)
+  const asked = Promise.withResolvers<void>()
+  const answered = Promise.withResolvers<void>()
+  let reads = 0
+  d.state.before = async () => {
+    // The first is the picture, held; the next, a read of the conversation the owner refuses meanwhile.
+    if (reads++) throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
+    asked.resolve()
+    await answered.promise
+  }
+  const answer = d.bridge.readLiveFile(d.row.conversation, path, "preview")
+  await asked.promise
+  await assert.rejects(d.bridge.liveRead(d.row.conversation, { kind: "snapshot" }), /no longer shared/)
+  answered.resolve()
+  await assert.rejects(answer, /This Session has changed/)
 })
 
 /** Starts a repair of the account's listing (a skipped number) and holds its reread until `release` resolves. */
