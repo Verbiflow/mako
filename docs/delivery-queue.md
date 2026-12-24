@@ -179,18 +179,29 @@ An approval or a question answered on one device for a Thread another runs is he
 between them is down (`HeldAnswers`, `heldOnLoss`). The owner settles an answer by its own id: an approval keeps one
 answer by its digest and answers a repeat of it as it answered the first, a host that restarted refuses an approval
 it didn't raise, and a question's answer goes as the request of the question's id. So the answer is held in the
-watcher's host with its operation id and sent again as that same operation each time something says a link may be
-back: the gateway opening again, a wake, a direct route opening or closing, the account saying the device is
-reachable, or the device's events arriving. A repeat joins the first run while the owner keeps it
-(`CarriedOperations`, ten minutes after it settles); the owner's own receipt answers one after that. Nothing is timed
-or capped beyond the repeats any id-settled call makes (`sendWithRepeats`). The owner's answer settles it: taken, or
-refused when the approval ended or was answered differently, which the card says. The same answer given again while
-one is held (another window, a reload) joins it. An owner the cloud found off before anything reached it refuses the
-answer as it refuses any change there, unless an earlier try may have reached it. The card says "Sending your
-answer…" meanwhile and takes no second click; a window that stops waiting before its host keeps saying so until the
-approval leaves the conversation. Before, the answer failed as "check that your last action went through", and the
-person had to look and answer again once the link was back (`test:cloud-conversations`, `scripts/test-live-door.ts`,
-and the scorecard's `--write-while-down`).
+watcher's host with its operation id and sent again as that same operation each time something says its owner may be
+back: this computer's own link to the gateway opening again or a wake (every owner), or, for that owner alone, a
+direct route to it opening or closing, the account saying it woke, or its own events arriving. Another device's
+events say nothing of it: before, every followed Thread's event sent every held answer again, one gateway call each
+while their owner slept. A repeat joins the first run while the owner keeps it (`CarriedOperations`, ten minutes
+after it settles); the owner's own receipt answers one after that. Nothing is timed or capped beyond the repeats any
+id-settled call makes (`sendWithRepeats`). The owner's answer settles it: taken, or refused when the approval ended or
+was answered differently. An approval answered elsewhere or gone ends this way too, at the owner's next sign of being
+back. The same answer given again while one is held (another window, a reload) joins it. An owner the cloud found off
+before anything reached it refuses the answer as it refuses any change there, unless an earlier try may have reached
+it.
+
+The host tells its windows which answers it's sending, and how each ended (`held-answers`, `contracts/held-answers.ts`;
+a window reads the list with `mako:held-answers` as it starts and after a reconnect). Every window's card says
+"Sending your answer…" while its own call is out or its host has the answer, and takes no second click. A window
+whose own call stopped waiting (45 seconds) hears how the answer ended from its host: taken, read back; refused, said,
+and the card asks again; or gone with a host that stopped, said, and asked again. The card's Take back stops a held
+answer before it's sent again; one whose try may have reached the owner is said as possibly taken. An answer held for
+a Thread the account no longer lists here is let go and said so. Before, the card waited for the approval to leave the
+conversation, so a refusal, a host restart or an owner found off left it on "Sending…" with its buttons off until a
+reload. Before that, the answer failed as "check that your last action went through", and the person had to look
+and answer again once the link was back (`test:cloud-conversations`, `scripts/test-live-door.ts`, and the scorecard's
+`--write-while-down`).
 
 Messages and steers don't go again this way. A repeat of one could reach a restored cloud machine without the first
 one's receipt, so they follow the outbox's receipts as above.
