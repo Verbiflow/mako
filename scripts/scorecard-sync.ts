@@ -40,7 +40,7 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * (asked on the owner, answered from the watcher), and a message sent from the watcher.
  * Then each kind again while the watcher's link is cut, while it is stalled as a sleeping computer's is, and while the
  * owner's is; `--disturb-rounds <n>` does each disturbance n times, to measure a race one pass rarely meets. The
- * report says which is shown, complete, its p50 and p90, and whether it survived (how many of n, past one).
+ * report says which is shown, complete, its p50 and p90, and how many of n survived (an item whose owner turn failed apart).
  *
  * Every device reaches the fake gateway through a TCP link in the driver that the driver can cut or stall. A device
  * over SSH reaches it through a reverse tunnel to that link, so nothing listens beyond loopback on either computer.
@@ -1007,7 +1007,7 @@ async function driver(): Promise<void> {
     }
     samples.push(sample)
     const shown = sample.watcherAt.filter((at) => at !== undefined).length
-    progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.error ? `, error ${sample.error}` : ""}`)
+    progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.ownerTurn ? `, owner turn ${sample.ownerTurn}` : ""}${sample.error ? `, error ${sample.error}` : ""}`)
   }
 
   const bytesBefore = { owner: { ...ownerLink.bytes }, watcher: { ...watcherLink.bytes }, direct: { ...directLink?.bytes } }
@@ -1038,11 +1038,15 @@ async function driver(): Promise<void> {
     })).sort((a, b) => a - b)
     const drawn = steady.reduce((sum, sample) => sum + sample.watcherAt.filter((at) => at !== undefined).length, 0)
     const total = steady.reduce((sum, sample) => sum + sample.markers.length, 0)
-    const survived = (disturbance: string) => {
+    // How many items the watcher caught up on after each disturbance, of those whose owner turn ran: one that failed on
+    // the owner drew nothing to catch up on, so it's counted apart rather than as the watcher's miss.
+    const survived = (disturbance: string): string | null => {
       const disturbed = samples.filter((each) => each.kind === kind && each.disturbance === disturbance)
-      const passed = disturbed.filter((sample) => sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error).length
-      if (disturbed.length <= 1) return disturbed.length ? passed === 1 : null
-      return `${passed}/${disturbed.length}`
+      if (!disturbed.length) return null
+      const ran = disturbed.filter((sample) => !sample.ownerTurn)
+      const passed = ran.filter((sample) => sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error).length
+      const failed = disturbed.length - ran.length
+      return `${passed}/${ran.length}${failed ? ` (${failed} owner turn${failed === 1 ? "" : "s"} failed)` : ""}`
     }
     return {
       kind,
@@ -1069,7 +1073,7 @@ async function driver(): Promise<void> {
     watcherSteady,
     watcherCounts: await watcher.ask("counts"),
     ownerCounts: await owner.ask("counts"),
-    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image),
+    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image || sample.ownerTurn),
     table,
   }
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}\n`)
