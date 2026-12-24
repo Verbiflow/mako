@@ -3726,6 +3726,27 @@ test("a message whose answer was lost after its owner took it is held, goes agai
   ], "shown once it was held, never as it first went, as waiting until it went again, and said as taken")
 })
 
+test("a resend whose own reply is lost is held again, goes again as the same operation, and is taken once", async (t) => {
+  const peer = await heardPeer(t)
+  peer.control.loseReply = true
+  let settled = false
+  const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, "request", "hello", []])
+  void sent.finally(() => (settled = true)).catch(() => undefined)
+  // As the link comes back, the resend reaches the owner and its reply is lost too.
+  await heldThenBack(t, peer, sent, () => (peer.control.loseReply = true))
+  await soon("the resend tried", () => resends(peer).length > 1)
+  await outlastRepeats(t)
+  await outlastRepeats(t)
+  assert.equal(settled, false, "held again, not ended as one its owner can't say")
+  peer.control.online = true
+  peer.link()
+  const answer = await sent
+  assert.ok(answer.handled)
+  assert.deepEqual(decodeRuntimeValue(answer.value), { id: "request", text: "hello", status: "queued" })
+  assert.deepEqual(peer.prompts, ["request"], "the harness gets it once")
+  assert.equal(new Set(resends(peer)).size, 1, "every resend the same operation")
+})
+
 test("a steer whose answer was lost goes again once through its owner's check, and its turn gets it once", async (t) => {
   const peer = await heardPeer(t)
   peer.control.loseReply = true
