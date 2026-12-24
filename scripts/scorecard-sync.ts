@@ -859,7 +859,7 @@ async function driver(): Promise<void> {
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
   /** The revisions the two desks held as they were compared, and when they drew the same after (`ms`), or how they still differed. */
   type Settle = { ownerRevision?: number; watcherRevision?: number; ms?: number; diff?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; settle?: Settle; lastMs?: number; behind?: { owner: number | null; watcher: number | null }; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; wordsDiff?: string; settle?: Settle; lastMs?: number; behind?: { owner: number; watcher: number | null }; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -939,8 +939,8 @@ async function driver(): Promise<void> {
         const mineAt = reached(owner, id, last), theirsAt = reached(watcher, id, last)
         if (mineAt !== undefined && theirsAt !== undefined) sample.lastMs = Math.round(theirsAt - mineAt)
       } else {
-        // The owner's desk says no revision: compare after a second, as before there was one to wait for.
-        sample.behind = { owner: null, watcher: await held() }
+        // The owner's desk says no revision: compare after a second, as before there was one to wait for. Nothing says
+        // the watcher is behind, so the sample stands on what the two draw.
         await sleep(1_000)
       }
       // A write from the watcher: from its call to the owner's desk drawing what it caused.
@@ -964,6 +964,11 @@ async function driver(): Promise<void> {
       if (differs.length) sample.diff = differs.map((key) => difference(key, mine?.[key], theirs?.[key])).join("\n")
       // Whether what differs is only how the items are kept: the same words shown, under other ids on one of the two desks.
       if (differs.length) sample.sameWords = differs.every((key) => mine?.[key] !== undefined && theirs?.[key] !== undefined && shownWords(mine[key]) === shownWords(theirs[key]))
+      // Where the words part, with how each item is kept left out: what differs in what they draw, past any id.
+      if (sample.sameWords === false) sample.wordsDiff = differs.flatMap((key) => {
+        const [shownMine, shownTheirs] = [mine?.[key], theirs?.[key]].map((text) => text === undefined ? undefined : shownWords(text))
+        return shownMine === shownTheirs ? [] : [difference(key, shownMine, shownTheirs)]
+      }).join("\n")
       if (differs.length) {
         // Whether the watcher draws it late or never: the revision each desk holds as they're compared (a watcher behind
         // the owner's hasn't had its last batch yet), and how long after that the two drew the same, read again until then.

@@ -246,6 +246,11 @@ export const EntrySchema = z.lazy(() => z.discriminatedUnion("type", [
     endedAt: at,
     record,
     stream, block,
+    /**
+     * The live block's id for the call, beside its place (`block`), where the record names the call otherwise (an
+     * OpenCode call streams as `ses_…:call_1` and is kept as `call_1`): the desk names the record's copy by it.
+     */
+    liveId: z.string().optional(),
     ...message,
     /**
      * A page's preview of the call: the length of the whole output when

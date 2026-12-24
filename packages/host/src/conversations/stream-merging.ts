@@ -92,15 +92,14 @@ export function mergedBase(base: ThreadPage, blocks: readonly Entry[], covered: 
 
 /** `mergedBase` as `Steps`, for a caller that merges a slice at a time (`inSlices`); its inputs mustn't change meanwhile. */
 export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], covered: number, liveStart: number | undefined, options: MergeOptions = {}): Steps<MergedBase> {
-  const { cutOff } = options
-  // Each merge stamps what it pairs anew: a stamp a base kept from an earlier merge, or a parent's history brought into
-  // its fork, names a block of another reading.
-  const inherited = options.inherited && (unstamped(options.inherited) ?? options.inherited)
-  let entries = unstamped(base.entries) ?? base.entries
+  const { cutOff, inherited } = options
+  let entries = base.entries
   let start = liveStart
   let supplied: number | undefined
   if (inherited?.length && liveStart !== undefined && base.start === 0 && !base.hasEarlier) {
     const prefix = Math.min(liveStart, entries.length)
+    // A parent's history brought into its fork carries the parent's places, which name blocks of another reading: it
+    // is all before the live part, which keeps no stamp (below).
     const merge = yield* mergeStreamSteps(entries.slice(0, prefix), inherited, streamDifferences(base.ref.harness))
     if (!merge.unaligned) {
       supplied = merge.entries.length - prefix
@@ -109,29 +108,43 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
     }
   }
   const at = { ...supplied !== undefined && { liveStart: start, supplied } }
-  if (covered <= 0 || start === undefined || start < base.start)
+  if (covered <= 0 || start === undefined || start < base.start) {
+    // No block is covered: a place an earlier merge gave names none.
+    entries = yield* unplacedSteps(entries, entries.length)
     return { base: entries === base.entries ? base : { ...base, entries }, ...at }
+  }
   const from = Math.min(start - base.start, entries.length)
   const rows = new Map<number, number>()
-  // Each entry paired with a live block, or taken from one, is stamped with that block's place (`Entry.block`): every
-  // desk names the record's copy of an item as it named the live item, whatever it holds of the blocks. Each image the
-  // stream retained as a file stands in for the record's copy of the same bytes, once, here: every reading of the
-  // base, a batch's, a page's, this computer's windows' and the person's other devices', holds one source for it, and
-  // memory holds no base64 the journal has as a file.
+  // Each entry the merge places is stamped with its live place (`Entry.block`, `MergedEntry`): every desk names the
+  // record's copy of an item as it named the live item, whatever it holds of the blocks. One stamped so already, by
+  // the merge before, is kept as it is; what the merge places nowhere, and what is before the live part, has no stamp.
+  // Each image the stream retained as a file stands in for the record's copy of the same bytes, once, here: every
+  // reading of the base, a batch's, a page's, this computer's windows' and the person's other devices', holds one
+  // source for it, and memory holds no base64 the journal has as a file.
   const merge = yield* mergeStreamSteps(entries.slice(from), blocks.slice(0, covered), streamDifferences(base.ref.harness), cutOff,
-    (entry, index, row) => {
-      const block = blocks[row]!
-      let kept = entry
-      if (entry.type === "tool" && block.type === "tool" && block.attachments?.length) {
-        rows.set(base.start + from + index, row)
-        kept = retainedPreview(entry, block)
+    (merged, index, { row, place }) => {
+      const block = row === undefined ? undefined : blocks[row]!
+      let entry = merged
+      if (entry.type === "tool" && block?.type === "tool" && block.attachments?.length) {
+        rows.set(base.start + from + index, row!)
+        entry = retainedPreview(entry, block)
       }
-      return kept.block === row ? kept : { ...kept, block: row }
+      if (place === undefined) return unplaced(entry)
+      // A call is named by its live id too, where the record's differs.
+      const liveId = entry.type === "tool" && block?.type === "tool" && row === place && block.id !== entry.id ? block.id : undefined
+      if (entry.block === place && (entry.type !== "tool" || entry.liveId === liveId)) return entry
+      const next = { ...entry, block: place }
+      if (next.type === "tool") {
+        if (liveId === undefined) delete next.liveId
+        else next.liveId = liveId
+      }
+      return next
     })
+  const earlier = from ? yield* unplacedSteps(entries, from) : entries
   const ref = rows.size ? { ...base.ref } : base.ref
   if (rows.size) attachmentRows.set(ref, rows)
   return {
-    base: { ...base, ref, entries: from ? [...entries.slice(0, from), ...merge.entries] : merge.entries },
+    base: { ...base, ref, entries: from ? [...earlier.slice(0, from), ...merge.entries] : merge.entries },
     merge,
     ...at,
   }
@@ -160,16 +173,28 @@ export function* firstLiveStartSteps(base: ThreadPage | null, record: ThreadPage
   return span === undefined ? undefined : base.start + span
 }
 
-/** `entries` without the stamps an earlier merge gave them (`Entry.block`), each one that had one a new object; undefined when none had. */
-function unstamped(entries: readonly Entry[]): Entry[] | undefined {
+/** How many entries a pass over a base goes through between two stops. */
+const ENTRIES_PER_STEP = 256
+
+/** `entry` without a place an earlier merge stamped it with (`Entry.block`, and a call's `liveId`). */
+function unplaced(entry: Entry): Entry {
+  if (entry.block === undefined && !(entry.type === "tool" && entry.liveId !== undefined)) return entry
+  const rest = { ...entry }
+  delete rest.block
+  if (rest.type === "tool") delete rest.liveId
+  return rest
+}
+
+/** `entries` with none of the first `end` stamped, a slice at a time; the same array when none was. */
+function* unplacedSteps(entries: Entry[], end: number): Steps<Entry[]> {
   let out: Entry[] | undefined
-  for (let index = 0; index < entries.length; index++) {
+  for (let index = 0; index < end; index++) {
+    if (index % ENTRIES_PER_STEP === ENTRIES_PER_STEP - 1) yield
     const entry = entries[index]!
-    if (entry.block === undefined) continue
-    const rest = { ...entry }
-    delete rest.block
+    const kept = unplaced(entry)
+    if (kept === entry) continue
     out ??= [...entries]
-    out[index] = rest
+    out[index] = kept
   }
-  return out
+  return out ?? entries
 }

@@ -194,7 +194,18 @@ Four rules hold this together, and each has a specific failure it prevents:
   one, with that block's place (`Entry.block`, `mergedBaseSteps`). A desk names
   the entry as it named the block, whatever it holds of the blocks: one that
   took the new base in place and one that read the conversation again name the
-  turn alike. A call is named by its block's place, not by the turns counted
+  turn alike. The merge gives each place to one entry (`MergedEntry`), so a
+  name never depends on which page a desk holds: where the record splits a
+  reply the stream said as one, only its first part takes the place; the words
+  of a reply take the place of the empty thinking that opened it live; and
+  something only the record holds at the start of a reply opens it under the
+  place of the words that follow. A call keeps its live id beside its place
+  where the record names it otherwise (OpenCode's `ses_…:call_1`, kept as
+  `call_1`: `liveId`), and a steer names its prompt by the request it streamed
+  with. A merge over a base it stamped before keeps each entry stamped so as
+  the same object, and clears a stamp a slice at a time wherever it places
+  nothing (`test-merged-pair-names.ts` holds every recorded pair to its live
+  names). A call is named by its block's place, not by the turns counted
   since the record's cover, which a merge restarts. A place moves only where a
   harness takes back what it streamed (`retract`, Claude's abandoned stream
   after a steer), and then every later block's moves with it. Before, every row
