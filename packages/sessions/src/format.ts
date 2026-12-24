@@ -284,6 +284,20 @@ export interface ThreadPage {
    * local to this page; the full page replaces it.
    */
   preview?: boolean
+  /** The decode this page was read from, asked for with `ThreadPageOptions.reading`. */
+  reading?: PageReading
+}
+
+/**
+ * The decode of a record a page was read from (`ThreadPageOptions.reading`): `id` names it, and `unchanged` says how many
+ * of its first entries are those of the decode `since` named, entry for entry, where the catalog knows (the decode only
+ * continued from that one's last turn, `ViewCache.continued`). Absent, it doesn't: a record rewound, rewritten or decoded
+ * whole again, another build's decode, or one never named. A reader that holds the earlier decode's entries then needs
+ * only the pages after them.
+ */
+export interface PageReading {
+  id: string
+  unchanged?: number
 }
 
 export interface ThreadPageOptions {
@@ -320,6 +334,11 @@ export interface ThreadPageOptions {
    * megabytes, and the viewer pages earlier history on scroll anyway.
    */
   maxChars?: number
+  /**
+   * Name the decode the page is read from (`ThreadPage.reading`), and with `since`, an earlier one's id, how many of its
+   * first entries are still that one's.
+   */
+  reading?: { since?: string }
 }
 
 /**

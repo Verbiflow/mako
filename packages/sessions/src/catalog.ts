@@ -1480,6 +1480,11 @@ export class SessionCatalog {
     }
     if (view.checkpoint !== undefined) page.checkpoint = view.checkpoint
     if (view.unread) page.unread = view.unread
+    if (options.reading && view.reading !== undefined) {
+      const since = options.reading.since
+      const unchanged = since === undefined ? undefined : view.unchangedSince?.(since)
+      page.reading = unchanged === undefined ? { id: view.reading } : { id: view.reading, unchanged }
+    }
     return page
   }
 

@@ -58,6 +58,9 @@ export type DaemonRequestFrame =
       preview?: boolean
       stale?: boolean
       asOf?: number
+      /** Name the decode the page is read from, and with `since`, how much of it is still that one's (`ThreadPageOptions.reading`). */
+      reading?: boolean
+      since?: string
     }
   | { id: number; op: "entry"; path: string; entry: string }
   | { id: number; op: "original"; path: string; entry: string }
@@ -431,7 +434,9 @@ export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
       const maxChars = readNumber(record, "maxChars")
       const preview = readBoolean(record, "preview")
       const stale = readBoolean(record, "stale")
-      return path ? { id, op, path, before, limit, toolOutput, maxChars, preview, stale } : null
+      const reading = readBoolean(record, "reading") === true
+      const since = reading ? readString(record, "since") : undefined
+      return path ? { id, op, path, before, limit, toolOutput, maxChars, preview, stale, ...reading && { reading, ...since !== undefined && { since } } } : null
     }
     case "entry":
     case "original": {
@@ -713,6 +718,11 @@ function parseThreadPage(value: JsonValue | undefined): ThreadPage | null {
   if (readBoolean(value, "preview")) result.preview = true
   const unread = parseUnread(value.unread)
   if (unread) result.unread = unread
+  const reading = isJsonObject(value.reading) ? readString(value.reading, "id") : undefined
+  if (reading !== undefined && isJsonObject(value.reading)) {
+    const unchanged = readNumber(value.reading, "unchanged")
+    result.reading = unchanged !== undefined && Number.isInteger(unchanged) && unchanged >= 0 ? { id: reading, unchanged } : { id: reading }
+  }
   return result
 }
 

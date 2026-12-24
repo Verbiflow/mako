@@ -103,6 +103,13 @@ const MetaSchema = z.lazy(() => z.object({
   resume: ResumePointSchema.optional(),
   /** Decodes continued from `resume` since the record was last decoded whole, and the last's time. */
   continued: z.object({ count: z.number().int().positive(), ms: z.number() }).optional(),
+  /** Names this decode for a page read from it (`ThreadPage.reading`); a view an earlier build wrote has none. */
+  reading: z.string().optional(),
+  /**
+   * The decodes this one continued, oldest first, each with how many of its first entries this view still holds as that
+   * one did (`unchangedSince`): at most `LINEAGE` of them. A whole decode begins none.
+   */
+  lineage: z.array(z.object({ reading: z.string(), kept: z.number().int().nonnegative() })).optional(),
   /**
    * The files that hold this view's earlier entries, in order, each named beside the view's own file and holding its
    * entries from `from` up to `to`, which `bytes` weigh; the view's own file holds the rest. Absent, it holds them all.
@@ -136,6 +143,24 @@ const SCHEMA = `
   );
 `
 
+/**
+ * How many decodes a continued view names as ones it went on from (`ViewMeta.lineage`): a reader that held one from
+ * further back reads the whole session again, which is what it did before any were named.
+ */
+const LINEAGE = 16
+
+/**
+ * How many of `meta`'s first entries are those of the decode named `since`, entry for entry: all of them for this very
+ * decode, the fewest any continuation since then kept for one it went on from, else undefined.
+ */
+function unchangedSince(meta: Pick<ViewMeta, "reading" | "lineage" | "total">, since: string): number | undefined {
+  if (meta.reading === undefined) return undefined
+  if (meta.reading === since) return meta.total
+  const lineage = meta.lineage ?? []
+  const at = lineage.findIndex((step) => step.reading === since)
+  return at === -1 ? undefined : Math.min(...lineage.slice(at).map((step) => step.kept))
+}
+
 /** A decoded session as the catalog serves it: a view on disk or in memory, or a thread held whole. */
 /** A run of a view's entries and the index of its first. */
 export interface ViewPage {
@@ -156,6 +181,10 @@ export interface SessionView {
   readonly chars?: number
   /** `translatorBuild` of the decoder that made it, for its harness. */
   readonly translator: string
+  /** Names its decode (`ViewMeta.reading`); a thread held whole, or a view an earlier build wrote, has none. */
+  readonly reading?: string
+  /** How many of its first entries are those of the decode `since` named (`unchangedSince`), where it knows. */
+  unchangedSince?(since: string): number | undefined
   page(before: number | undefined, limit: number, options: ThreadPageOptions): ViewPage
   entry(id: string): Entry | null
   /** The entry at `index`, whole. */
@@ -227,6 +256,11 @@ class WholeView extends ThreadView {
   }
 
   get chars() { return this.meta.chars }
+  get reading() { return this.meta.reading }
+
+  unchangedSince(since: string): number | undefined {
+    return unchangedSince(this.meta, since)
+  }
 
   holdsBefore(entries: readonly Entry[], index: number): boolean {
     const before = new Set(this.thread().entries.slice(0, index).map((entry) => entry.id))
@@ -286,6 +320,11 @@ export class View implements SessionView {
   get total() { return this.meta.total }
   get chars() { return this.meta.chars }
   get translator() { return this.meta.translator }
+  get reading() { return this.meta.reading }
+
+  unchangedSince(since: string): number | undefined {
+    return unchangedSince(this.meta, since)
+  }
 
   /**
    * At most `limit` entries ending before `before`, as `ThreadPageOptions`
@@ -672,6 +711,10 @@ function* continueView(db: DatabaseSync, previous: View, meta: Omit<ViewMeta, "t
     }
     const parts = kept.map((run) => ({ file: run.file ?? part, from: run.from, to: run.to, bytes: run.bytes }))
     const full: ViewMeta = { ...meta, format: parts.length ? FORMAT : SINGLE_FORMAT, total: from + tail.entries.length, chars: previous.meta.chars - previous.charsFrom(start) + chars }
+    // Its first `start` entries are `previous`'s as they were: each decode it went on from keeps as many of them as it did.
+    const lineage = [...previous.meta.lineage ?? [], ...previous.meta.reading === undefined ? [] : [{ reading: previous.meta.reading, kept: previous.meta.total }]]
+      .map((step) => ({ reading: step.reading, kept: Math.min(step.kept, start) })).slice(-LINEAGE)
+    if (full.reading !== undefined && lineage.length) full.lineage = lineage
     if (parts.length) full.parts = parts
     db.prepare("INSERT INTO meta (key, value) VALUES ('view', ?)").run(JSON.stringify(full))
     db.exec("COMMIT")
@@ -754,6 +797,7 @@ export class ViewCache {
   write(path: string, stamp: ViewStamp, thread: Thread, decodeMs: number): Promise<void> {
     const meta: Omit<ViewMeta, "total" | "chars"> = {
       format: SINGLE_FORMAT, path, bytes: stamp.bytes, mtimeMs: stamp.mtimeMs, translator: this.translator(thread.ref.harness), decodeMs: Math.round(decodeMs), at: Date.now(), ref: thread.ref,
+      reading: randomUUID(),
     }
     if (stamp.revision !== undefined) meta.revision = stamp.revision
     if (thread.checkpoint !== undefined) meta.checkpoint = thread.checkpoint
@@ -786,6 +830,7 @@ export class ViewCache {
     const meta: Omit<ViewMeta, "total" | "chars"> = {
       format: FORMAT, path, bytes: stamp.bytes, mtimeMs: stamp.mtimeMs, translator: previous.meta.translator, decodeMs: previous.meta.decodeMs, at: Date.now(), ref: tail.ref,
       checkpoint: tail.checkpoint, continued: { count: (previous.meta.continued?.count ?? 0) + 1, ms: Math.round(ms * 10) / 10 },
+      reading: randomUUID(),
     }
     if (stamp.revision !== undefined) meta.revision = stamp.revision
     if (tail.unread) meta.unread = tail.unread

@@ -456,6 +456,7 @@ function catalogService(
             const options: ThreadPageOptions = { toolOutputChars: frame.toolOutput, maxChars: frame.maxChars, preview: frame.preview }
             if (frame.stale) options.stale = true
             if (frame.asOf !== undefined) options.asOf = frame.asOf
+            if (frame.reading) options.reading = frame.since === undefined ? {} : { since: frame.since }
             reply({ id: frame.id, ok: true, result: await catalog.page(frame.path, frame.before, frame.limit, options) })
             return
           }
@@ -1057,6 +1058,7 @@ async function connectDaemonLink(
         preview: options.preview,
         stale: options.stale,
         asOf: options.asOf,
+        ...options.reading && { reading: true, ...options.reading.since !== undefined && { since: options.reading.since } },
       })
     })
 
