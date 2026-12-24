@@ -249,27 +249,33 @@ function killHost(child: ChildProcess | undefined): void {
 /**
  * Stops a host through its own stop, as `mako-host stop` does, and resolves once it has exited. That stop ends its work
  * and each process it started with that process's own group (every harness, probe and git call leads one), which no
- * kill from outside reaches. One that doesn't answer, or isn't gone in time, gets a SIGTERM (the same stop, by signal),
- * and past that is killed.
+ * kill from outside reaches. It has 30 s from when it's asked (it takes a few, once this device's desk has said it may
+ * close: see `desk`), however long the calls take. One that doesn't answer, or isn't gone in time, gets a SIGTERM (the
+ * same stop, by signal), and past that is killed.
  */
 async function quitHost(child: ChildProcess | undefined, socket: string, client: string, stays: (what: string) => void): Promise<void> {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return
+  const began = Date.now()
   const exited = new Promise<true>((resolve) => child.once("exit", () => resolve(true)))
   const within = (ms: number) => Promise.race([exited, sleep(ms).then(() => false)])
+  const stopped = () => void process.stderr.write(`host ${child.pid} stopped in ${((Date.now() - began) / 1000).toFixed(1)} s\n`)
   // A host that takes a call and never answers mustn't hold this past the stages below.
   const call = (channel: string, args: JsonValue[]) => invokeRuntime(socket, client, channel, args, 1, { timeoutMs: 10_000 })
+  let refused = ""
   try {
     const state = LifecycleStateSchema.parse(await call("mako:lifecycle-state", []))
-    await call("mako:lifecycle-command", [state.work.length ? { kind: "stop", action: "quit", revision: state.revision } : { kind: "wait", action: "quit" }])
+    const after = LifecycleStateSchema.parse(await call("mako:lifecycle-command", [state.work.length ? { kind: "stop", action: "quit", revision: state.revision } : { kind: "wait", action: "quit" }]))
+    if (after.operation.kind === "error") refused = ` (its quit failed: ${after.operation.message})`
   } catch {
-    // A host that hasn't come up, or quit as it answered: whether it exits is what counts.
+    // A host that hasn't come up, is still closing as the call gives up, or quit as it answered: whether it exits is
+    // what counts.
   }
-  if (await within(30_000)) return
+  if (await within(Math.max(0, began + 30_000 - Date.now()))) return stopped()
   if (process.platform !== "win32") {
     child.kill("SIGTERM")
-    if (await within(10_000)) return
+    if (await within(10_000)) return stopped()
   }
-  stays(`host ${child.pid} didn't stop; killing it, which can leave what it started`)
+  stays(`host ${child.pid} didn't stop${refused}; killing it, which can leave what it started`)
   killHost(child)
   await within(10_000)
 }
@@ -441,6 +447,13 @@ async function device(): Promise<void> {
         counted.n += 1
         counted.bytes += packet.payload.length
         carried.events.set(type, counted)
+        // A host quitting asks each of its clients to close and waits for each to say so, as a window does once its drafts
+        // are kept: unanswered, its quit fails after 15 s and the host stays up.
+        if (type === "app-shutdown") {
+          const asked = decodeRuntimeEvent<HostEvent>(packet.payload)
+          if (asked.type === "app-shutdown") void call("mako:shutdown-ack", [asked.requestId]).catch(() => undefined)
+          return
+        }
         if (type !== "live-batch" && type !== "live-ahead" && type !== "live-listed" && type !== "live-unlisted" && type !== "live-stream-gap") return
         const event = decodeRuntimeEvent<HostEvent>(packet.payload)
         // As the desk's `apply` (src/state/session.ts) takes a conversation's events.
@@ -958,6 +971,7 @@ async function driver(): Promise<void> {
   const stop = async (name: string, reaching: Promise<Peer>) => {
     const it = await reaching.catch(() => undefined)
     if (!it) return
+    // Its host has 30 s to stop, and a SIGTERM and a kill past that, 10 s each: this waits out all of them.
     const stopped = await Promise.race([it.ask("stop").catch(() => null), sleep(60_000)])
     for (const what of StoppedSchema.safeParse(stopped).data?.left ?? []) leftBehind(`the ${name} device: ${what}`)
     if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
