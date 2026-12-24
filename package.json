@@ -131,6 +131,7 @@
     "bench:git-index-copy": "tsx scripts/bench-git-index-copy.ts",
     "bench:view-continuation": "npm run -s build --workspace @mako/lazy && tsx scripts/bench-view-continuation.ts",
     "bench:move-place": "tsx scripts/bench-move-place.ts",
+    "bench:mcp-lazy": "tsx scripts/bench-mcp-lazy.ts",
     "bench:attribution": "npm run -s build --workspace @mako/protocol && tsx scripts/bench-attribution.ts",
     "bench:attribution-rescan": "npm run -s build --workspace @mako/protocol && tsx scripts/bench-attribution-rescan.ts",
     "bench:journal-layout": "npm run -s build --workspace @mako/protocol && tsx scripts/bench-journal-layout.ts",
