@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import type { SessionId, ThreadId } from "@mako/host/contracts/thread-identity"
+import { SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { ENROLLMENT_MARGIN_MS } from "@mako/host/threads/journal-owners"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 
@@ -113,10 +113,10 @@ test("a Fin an Apex on another device placed here since this sign-in began is th
   // on the device that placed it, never in this store.
   const placed = (name: string, source?: { account: string; device: string; name: string }): Placed => {
     const child = register(facts({ bindings: [] }))
-    const apexSession = randomUUID()
+    const apexSession = SessionIdSchema.parse(randomUUID())
     store.keepEdge({
-      child: child.thread, parent: randomUUID() as ThreadId, parentSession: apexSession as SessionId, name, role: "worker", origin: "started",
-      asked: { brief: { objective: name } }, op: `start:${apexSession}:${name}`, startedBy: { kind: "agent", session: apexSession as SessionId }, createdAt: clock++,
+      child: child.thread, parent: ThreadIdSchema.parse(randomUUID()), parentSession: apexSession, name, role: "worker", origin: "started",
+      asked: { brief: { objective: name } }, op: `start:${apexSession}:${name}`, startedBy: { kind: "agent", session: apexSession }, createdAt: clock++,
       remote: { device: randomUUID(), conversation: randomUUID(), access: "auto", ...(source && { source }) },
     })
     return child
