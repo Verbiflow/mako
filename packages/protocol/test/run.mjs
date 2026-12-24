@@ -444,13 +444,17 @@ describe("a device's runtime whose link just dropped", () => {
   })
 
   test("answers it unapplied once the link has been down that long, and keeps nothing past it", async () => {
-    const gateway = createFakeGateway({ nextLinkWaitMs: 30 })
+    const gateway = createFakeGateway({ nextLinkWaitMs: 200 })
     const session = await gateway.connectClient(client)
     const seen = []
     const first = await serve(gateway, seen)
     first.close()
     await first.done
-    const reply = await session.call(call(device, { name: "approve" }, { op: "host.live-permission" }))
+    let answered = false
+    const replied = session.call(call(device, { name: "approve" }, { op: "host.live-permission" })).finally(() => (answered = true))
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(answered, false, "kept while the wait lasts")
+    const reply = await replied
     assert.equal(reply.ok, false)
     assert.equal(reply.problem.outcome, "not-applied")
     const later = await session.call(call(device, { name: "approve" }, { op: "host.live-permission" }))
@@ -498,7 +502,8 @@ describe("a device's runtime whose link just dropped", () => {
     const session = await gateway.connectClient(client)
     const seen = []
     const { first, taken } = await taking(gateway, seen, 1)
-    const operation = call(device, { name: "send" }, { op: "host.live-prompt" })
+    // An operation a repeat could do twice (a restart the person asked for), so its client never marks it repeatable.
+    const operation = call(device, { name: "restart" }, { op: "host.file-events-restart" })
     const reply = session.call(operation)
     await taken()
     first.close()

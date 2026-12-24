@@ -3459,19 +3459,24 @@ test("an answer whose device stayed away past the quiet threshold with it on its
   peer.control.online = true
   await peer.read()
   peer.control.ownerStalls = true
+  // Every timer is mocked from before the answer goes, so one armed as it starts to wait would show below.
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] })
   const calls = peer.gatewayCalls.length
   const answer = { conversationId: peer.first.conversation, requestId: "approval" }
   let settled = false
   const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }]).finally(() => (settled = true))
-  await until("on its way", () => peer.ownerCalls.includes("mako:live-permission"))
+  await soon("on its way", () => peer.ownerCalls.includes("mako:live-permission"))
   await peer.ownerDrops()
   peer.control.ownerStalls = false
   // The gateway's wait ends: whether the device took it is unknown, so it's held here for the device.
-  await until("held for its device", () => peer.router.heldAnswers().some((held) => held.waiting))
+  for (let step = 0; step < 400 && !peer.router.heldAnswers().some((held) => held.waiting); step++) {
+    t.mock.timers.tick(250)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  assert.ok(peer.router.heldAnswers().some((held) => held.waiting), "held for its device")
   const waiting = peer.gatewayCalls.length
   peer.quiet(2)
   // A minute away: nothing here is timed to ask.
-  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] })
   for (let step = 0; step < 12; step++) {
     t.mock.timers.tick(5_000)
     await new Promise<void>((resolve) => setImmediate(resolve))
@@ -3541,6 +3546,48 @@ for (const why of ["moved to a cloud Thread", "under another account"] as const)
     await assert.rejects(sent, why === "moved to a cloud Thread" ? /This Thread moved, so/ : /another account/)
     assert.partialDeepStrictEqual(heldTold(peer.events).at(-1), { held: [], ended: { ...answer, outcome: "dropped" } })
   })
+
+// A held answer never marks its device off: this Mac's own link was down, not the device, so another answer to it is
+// held too rather than refused as off, and the next one after it was taken goes live.
+test("a second answer to the same device while the first is held is held too, not refused as off", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.linkDown = true
+  const first = peer.router.route("mako:live-permission", [peer.first.conversation, "approval", { kind: "choice", optionId: "allow" }])
+  first.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  let outcome: unknown = "pending"
+  const second = peer.router.route("mako:live-permission", [peer.second.conversation, "approval-2", { kind: "choice", optionId: "allow" }])
+  second.then(() => (outcome = "handled"), (error: Error) => (outcome = error.message))
+  await soon("settled or tried", () => outcome !== "pending" || peer.gatewayCalls.filter((op) => op === "host.live-permission").length > 1)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(outcome, "pending", "held, not refused as off")
+  await outlastRepeats(t)
+  assert.deepEqual(peer.router.heldAnswers().map((held) => [held.requestId, held.waiting]), [["approval", true], ["approval-2", true]])
+  peer.control.online = true
+  peer.control.linkDown = false
+  peer.link()
+  assert.ok((await first).handled)
+  assert.ok((await second).handled)
+  assert.deepEqual(peer.answers.toSorted(), ["approval", "approval-2"])
+})
+
+test("once a held answer is taken, the next answer to that device goes live, not refused as off", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.linkDown = true
+  const first = peer.router.route("mako:live-permission", [peer.first.conversation, "approval", { kind: "choice", optionId: "allow" }])
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  peer.control.online = true
+  peer.control.linkDown = false
+  peer.link()
+  assert.ok((await first).handled)
+  const next = await peer.router.route("mako:live-permission", [peer.first.conversation, "approval-2", { kind: "choice", optionId: "allow" }]).then(() => "handled", (error: Error) => error.message)
+  assert.equal(next, "handled")
+  assert.deepEqual(peer.answers, ["approval", "approval-2"])
+})
 
 test("an answer to a device the cloud found off is refused as any change there is, never held", async () => {
   // Past the moment a device only linking again is waited for (`relinkMs`, tested on its own below).
