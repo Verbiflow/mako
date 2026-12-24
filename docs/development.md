@@ -185,12 +185,24 @@ It holds a launch in two places (`scripts/lib/harness-launch-check.mjs`):
   harness's executable (Mako's ConPTY bridge on Windows). Every child takes the guard in `NODE_OPTIONS` and
   `MAKO_SEALED`, so Node anywhere below is held the same way, and a harness Node runs as a script is checked as it loads.
 
-What none of these sees, and isn't held by the guard: a program that isn't Node starting a harness by its full path; a
-child that resets its PATH (`env -i`); a shell line that puts a folder before the shims and then starts a harness with
-`exec`, `command` or another program (`env`, `xargs`), which look past a function; a shell that reads none of the
-guard's startup files and whose own put a harness folder first: Linux's `sh` (dash) as a login shell, fish, PowerShell's
-profile, and an interactive bash's alias for a harness; and on Windows a native program that starts a harness's `.exe`
-by name, which finds it before a batch file. A host anywhere below is still sealed.
+What none of these sees, and isn't held by the guard. Each is left because the guard is there to stop a send by
+accident, and each takes a deliberate step or a shell no script here uses. A host anywhere below is still sealed, and
+the test's static check refuses a script in the repository that starts a harness the first four ways:
+
+- A line that puts a folder before the shims (`PATH=dir:$PATH`) and then starts a harness through `exec`, `command`,
+  `env` or `xargs`: these look past the guard's function, and holding them would mean parsing every shell line.
+- Linux's `sh` (dash) as a login shell, whose `~/.profile` may put a harness folder first: a login dash reads only
+  `/etc/profile` and `~/.profile`, and no variable names another file for the guard to put first.
+- fish's and PowerShell's profiles: neither reads a startup file the guard can name in the environment, and a script
+  here starts PowerShell with `-NoProfile`.
+- An interactive bash's alias for a harness from `~/.bashrc`: an alias comes before a function, and `BASH_ENV`, the
+  file the guard can name, isn't read by an interactive bash.
+- A child that resets its PATH (`env -i`): it drops the shims with everything else, and must then name a harness's
+  folder (`PATH=`), which the static check sees in a script here.
+- A program that isn't Node starting a harness by its full path: the shims only see a name, and holding a path means
+  holding the program, which only an OS sandbox could.
+- On Windows, a native program that starts a harness's `.exe` by name: Windows finds an `.exe` before a batch file,
+  and as with a full path, only an OS sandbox could hold it.
 
 `pointAt` points each harness at a scripted model; a run that sends no prompt (listing servers, reading hooks,
 generating a schema) points it nowhere with `pointNowhere`, a closed port on this computer, so a prompt it sent anyway
@@ -221,8 +233,9 @@ process anyway.
 token or keychain item unless a guard call comes before the read in the same function (or a counted exemption says
 why it sends nothing). Every chain and CI list skips its real parts, including a script that reaches a chokepoint only
 through a helper it imports. Every script that can start a harness or a host loads the launch guard (or starts its host
-through a helper that seals it), every child given a home of its own starts from `withoutAccounts`, and every OpenCode
-stand-in config comes from `openCodeStandIn`. Each harness is refused with nothing pointing it at a stand-in, by name
+through a helper that seals it), every child given a home of its own starts from `withoutAccounts`, every OpenCode
+stand-in config comes from `openCodeStandIn`, and no script starts a harness in one of the shell forms above
+that the guard doesn't hold. Each harness is refused with nothing pointing it at a stand-in, by name
 or path from Node and by name from a shell, and starts once `pointAt` points it at one; each other way of starting
 one the guard knows of is refused (a probe of a program the computer lacks is counted as not run); each reader holds
 the cases a reader once got wrong; a harness is held after a shell's startup files put its folder first (a home whose
