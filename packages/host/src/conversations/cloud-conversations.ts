@@ -3711,8 +3711,8 @@ export class CloudConversations {
             const fresh = entry.runtime && frame.seq > openingHead && frame.seq < DIRECT_SEQ_BASE && frame.stream === stream &&
               this.#session?.session === session && follow.subscription === subscription
             this.#relay(entry, frame.event.text, fresh ? frame.at : undefined)
-            // Another device's events say it's there: an answer held for it goes now.
-            if (entry.runtime && this.#answers.size) this.#answers.back()
+            // The owner's events say it's there: an answer held for it goes now.
+            if (this.#answers.size) this.#answers.back()
             this.#saveSoon()
             failures = 0
             gapsInRow = 0
