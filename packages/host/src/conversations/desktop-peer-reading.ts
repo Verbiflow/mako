@@ -8,7 +8,7 @@ import { LISTED_FINS, LISTED_PER_OWNER, type ListedSession } from "@mako/protoco
 import type { CloudAccount } from "../usage/index.js"
 import { hostCorrelation } from "../base/host-client.js"
 import { foregroundRead, type ForegroundRead } from "./peer-reading-diagnostics.js"
-import { hostWarn } from "../base/host-log.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
 import { sendWithRepeats } from "../contracts/gateway-host-calls.js"
 import { gatewayHostCalls } from "../transport/index.js"
 import { AdmissionRefusedError, PEER_REFUSALS, type PeerRefusal } from "../contracts/host-connection.js"
@@ -18,7 +18,7 @@ import type { CopyConversation } from "../contracts/copy-history.js"
 import { busyRow, newerSession, threadActivity } from "./session-report.js"
 import { syncTier } from "./sync-window.js"
 import { readingOwner, sameReading } from "./peer-fin-index.js"
-import { readingId, ReportedOutput } from "./peer-reading-store.js"
+import { readingId, ReportedOutput, StoreRefusal } from "./peer-reading-store.js"
 import { PeerReadingWindow, type PeerReadingOptions, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-window.js"
 
 interface DesktopOptions {
@@ -93,11 +93,20 @@ export class DesktopPeerReading {
     })
   }
 
+  /**
+   * Opens the cache, or leaves this desktop without one this launch. The first open after an upgrade adds what the store
+   * now keeps (the owner's revision), and every read needs it, so a store that can't be written then (another
+   * connection holding it, a file this desktop can't write to) waits for the next launch: the line says which.
+   */
   static open(options: DesktopOptions) {
     try { return new DesktopPeerReading(options) }
-    catch {
-      hostWarn("peer-reading", "Could not open the local reading cache.", {
-        correlationId: null, op: "peer-reading", stage: "open", outcome: "failed",
+    catch (error) {
+      const parsed = StoreRefusal.safeParse(error)
+      const failure = parsed.success ? parsed.data : undefined
+      const log = failure?.outcome === "held" ? hostLog : hostWarn
+      // Never log a database error that might include conversation text.
+      log("peer-reading", failure ? `Could not open the local reading cache: its store is ${failure.why}.` : "Could not open the local reading cache.", {
+        correlationId: null, op: "peer-reading", stage: "open", outcome: failure?.outcome ?? "failed", code: failure?.code, why: failure?.why,
       })
     }
   }
@@ -249,8 +258,8 @@ export class DesktopPeerReading {
           old.busy === input.busy && old.rosterOnly === input.rosterOnly && old.retained?.listedAt === input.retained?.listedAt) return
       if (input.rosterOnly && !old.rosterOnly) this.#release(input.conversation)
       // A repair of this conversation's own (`gap(id)`) holds until the owner says something new: a listing that only
-      // says it woke or slept would otherwise drop it before its copy is checked again. (A Session's state is part of the
-      // revision; a Thread on its way to another device is busy with the same one, and keeps the mark too.)
+      // says it woke or slept would otherwise drop it before its copy is checked again. (A Session's state, `moving`
+      // too, is part of the revision; only a listed `move` is busy with the same one, and keeps the mark too.)
       this.#publish({ ...input, live: old.live, ...old.revision === input.revision && old.repair && { repair: old.repair } })
     } else {
       if (old) this.remove(old)
