@@ -1185,6 +1185,16 @@ test("an image and a page refused while a flapping link kept the listing unrepai
   assert.notEqual(readAgainCount(id), askedAt)
   assert.equal((await readTranscriptMedia({ path, liveId: id, settled: true }, { fresh: true })).previewUrl, expected)
   assert.equal(returnedReaders(d.events.slice(cursor)).filter(each => each === id).length, 1)
+  // A later read of the list that completes names it no more: it was named for the repair it was refused during.
+  let reconnected = false
+  t.after(followHostLog(line => {
+    if (line.scope === "peer-reading" && line.fields?.outcome === "reconnect") reconnected = true
+  }))
+  const later = d.events.length
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await t.waitFor(() => assert.ok(reconnected))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(returnedReaders(d.events.slice(later)).filter(each => each === id), [])
 })
 
 test("a desktop sees journal images inside a refreshed native history and its offline pages", async t => {

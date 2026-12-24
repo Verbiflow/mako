@@ -650,7 +650,7 @@ export class CloudConversations {
   /**
    * Conversations a read of was refused because the listing couldn't be repaired yet (`UNREPAIRED`): once a repair
    * completes, their windows are told to read again (`#resumeReaders`), once, and the set is emptied. A conversation
-   * leaves it when its window closes it, and all leave when the account or this device changes.
+   * leaves it when its window closes it or it's forgotten here, and all leave when the account or this device changes.
    */
   readonly #unrepaired = new Set<string>()
   #repairThrough = 0
@@ -3135,6 +3135,7 @@ export class CloudConversations {
     this.#ended.delete(entry.conversationId)
     this.#endHeard.delete(entry.conversationId)
     this.#open.delete(entry.conversationId)
+    this.#unrepaired.delete(entry.conversationId)
     if (![...this.#entries.values()].some((other) => other.threadId === entry.threadId)) this.#following.get(entry.threadId)?.subscription?.close()
   }
 
