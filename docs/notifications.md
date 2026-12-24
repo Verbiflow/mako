@@ -178,7 +178,11 @@ Clicking a banner surfaces the window that asked (`app.focus({steal:true})`
 on macOS) and sends `notification-activated` with the subject; the renderer
 opens the thread the way the rail would, once this window lists it: another
 device's conversation can reach its list seconds after the notice, and the
-open waits for the listing (`docs/renderer-loading.md`).
+open waits for the listing (`docs/renderer-loading.md`). The wait shows
+nothing on purpose: the window is already up and the person can go on, the
+listing usually lands within seconds, and anything they do meanwhile lets the
+open go, so a notice saying "waiting" would only describe a state that ends
+by itself.
 
 ### macOS authorization, verified
 

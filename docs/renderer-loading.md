@@ -230,12 +230,18 @@ reported it on a slow link, and a desk opens only what it lists. So a window hol
 (`open-when-listed.ts`): the one it last showed at its first start, a reload's that its first read didn't find, and
 one a notification, a `mako:` link or the menu bar names, even one that reaches the window before its boot does
 (`client-main.ts` sends those just before it answers `mako:boot`). The listing that names it, the boot's included,
-opens it as the person's own open does, read, followed and watched, unless the person opened anything meanwhile: a
-conversation, a Thread, the Inbox, Automations or Pulls. That's counted, not compared with what's on screen
-(`inboxView`'s intent), so going elsewhere and back still counts. A person's ask outranks the window's own restore,
-which never replaces it, and the Inbox a notice was opened from stays open until its conversation does. There's no
-timer: the menu bar's open used to give up after 8 s, which a link 3 s off each way outlasts. An ask that's never
-listed is let go by the next (`test-open-when-listed.ts`, `test-open-before-boot.ts`).
+opens it as the person's own open does, read, followed and watched, unless the person acted meanwhile. The held ask
+watches the screen itself, one choke point rather than each way there is to move: any change to what's shown (the
+active conversation, the Thread in view, the panes and the focused one) lets it go, whatever made it, so a Thread they
+started, a tab they closed, a fork, a shared link or a path added later all count. Only two changes don't: the
+window's own start choosing what it shows meanwhile (`asWindow`) and the held open's own apply. An open the person
+starts (a conversation, a Thread, a pane beside, a Fin in its Apex, the Inbox, Automations or Pulls) also moves
+`inboxView`'s intent, so going elsewhere and back before the screen settles still counts, and typing in a composer
+or sending in the conversation on screen lets it go though nothing moved. A person's ask outranks the window's own
+restore, which never replaces it while that ask still stands, and the Inbox a notice was opened from stays open until
+its conversation does. There's no timer: the menu bar's open used to give up after 8 s, which a link 3 s off each way
+outlasts, and an ask ends on the person's own activity, not on time. An ask that's never listed is let go by the
+next (`test-open-when-listed.ts`, `test-open-before-boot.ts`).
 
 The window was already shown on its first paint (`ready-to-show`): the copy
 is that paint. Drawing it costs 2–7 ms to parse and 12–19 ms of layout for a
