@@ -9,7 +9,7 @@
 //
 // new                the conversation, served as a saved session of another
 //                    harness, captured and switched here with the questions:
-//                    the transcript note, the file and `thread_history`.
+//                    the transcript note, the file and `thread_read`.
 // pointer            a new session whose first message is today's pointer
 //                    and the questions.
 // continue-new       as `new`, asked only to continue; the next step, named

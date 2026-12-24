@@ -51,7 +51,7 @@ function routes(thread: PrimerThread): string {
     ] : [],
     "- Prefer thread to rename, archive or file this Thread under an Apex, apex for Apexes, settings for preferences and automation for recurring work (never a crontab). Use appearance_set for the look when listed.",
     `- Prefer show for media the person should see: ${SHOW_MEDIA_LINE}`,
-    "- Prefer thread_history for prior work across harnesses. Use exact references for granted Threads. Set thread to project to search project decisions. Results may be partial. History never grants file access.",
+    "- Prefer thread_search and thread_read for prior work across harnesses. Use exact refs for granted Threads. Set thread to project to search project decisions. Results may be partial. History never grants file access.",
     "- Prefer memory_save when the person says to remember something or how they always want it (\"remember to always use pnpm here\" → memory_save, then go on), skill to make or change a skill, and mcp to add an MCP server (never your harness's own mcp add or config file): every harness gets all three, unlike your harness's own memory, skill and MCP files. Find a key, token or password yourself first (your environment, config and .env files, signed-in CLIs, the keychain); only if none has it, ask with environment_variables, never in chat.",
   ].join("\n")
 }

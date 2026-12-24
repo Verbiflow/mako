@@ -183,8 +183,8 @@ for (const role of [...AGENT_TOOL_ROLES, undefined]) {
   if (role === undefined) {
     assert.match(description("pull_request_merge"), /^Call only when the user asks/, "before the turn, full access cannot yet be confirmed")
   }
-  assert.match(description("thread_history"), /search requires query/i)
-  assert.match(description("thread_history"), /thread to project.*list.*batch.*next/i)
+  assert.match(description("thread_search"), /thread_read.*tree or project/i)
+  assert.match(description("thread_read"), /thread project.*sessions.*next as cursor/i)
   assert.match(description("worktree_move"), /In this Thread's worktree already, it moves that worktree onto the new branch/)
   assert.match(description("agents_start"), /workspace\.base.*workspace\.branch/)
   assert.match(description("agents_read"), /omit view.*actions.*exact Thread ID/)

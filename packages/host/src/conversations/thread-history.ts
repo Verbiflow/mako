@@ -495,10 +495,10 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     if ("refused" in cold) {
       const { refused } = cold
       if (refused.kind === "busy") return { part: { ...part, missing: "it was being read in, let go of or run as this searched: search again in a moment" }, snapshot: null }
-      if (!refused.record) return { part: { ...part, missing: `it can't be searched here (${refused.why}): thread_history read shows its turns` }, snapshot: null }
+      if (!refused.record) return { part: { ...part, missing: `it can't be searched here (${refused.why}): thread_read shows its turns` }, snapshot: null }
       // Its history is its session's own record: searched there, newest first, never read whole.
       const record = await recordOf(refused.record.path)
-      if (!record) return { part: { ...part, missing: `its session's record couldn't be read on this device: thread_history read shows what Mako kept` }, snapshot: null }
+      if (!record) return { part: { ...part, missing: `its session's record couldn't be read on this device: thread_read shows what Mako kept` }, snapshot: null }
       const window = await record.window(budget, mine)
       part.harness = refused.record.harness
       part.entries = window.entries
@@ -514,7 +514,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       // Its session's record before its blocks: the page it holds when that's all of it, else paged newest first.
       const page = snapshot.base
       const record = await recordOf(page?.ref.path, !page ? [] : page.start === 0 && !page.preview ? page.entries : undefined)
-      if (!record) return { part: { ...part, missing: "its session's record couldn't be read on this device: thread_history read shows what Mako kept" }, snapshot }
+      if (!record) return { part: { ...part, missing: "its session's record couldn't be read on this device: thread_read shows what Mako kept" }, snapshot }
       const baseTurns = record.turns
       const openers = journal.turnOpeners(covered)
       const opening = new Set(openers)
@@ -918,15 +918,15 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       // limit counts search hits and turns lines too; only list's and batch's own fields are refused, by name.
       const listOnly = (["since", "until", "cursor", "sessions"] as const).filter((field) => input[field] !== undefined)
       if (listOnly.length)
-        throw new Error(`${listOnly.join(", ")} ${listOnly.length === 1 ? "is" : "are"} for action list (thread project) or batch, not ${input.action}. Leave ${listOnly.length === 1 ? "it" : "them"} out, or call list to page Sessions by date.`)
+        throw new Error(`${listOnly.join(", ")} ${listOnly.length === 1 ? "is" : "are"} for thread_read with thread project, which pages Sessions by date. Leave ${listOnly.length === 1 ? "it" : "them"} out here.`)
       const whole = input.thread?.trim()
       if (whole === WHOLE_TREE || whole === WHOLE_PROJECT) {
-        if (input.action !== "search") throw new Error(`thread: "${whole}" is for search; read one Thread by its ID${whole === WHOLE_TREE ? " or a Fin's name" : ""}.`)
+        if (input.action !== "search") throw new Error(`thread: "${whole}" is for thread_search; read one Thread by its ID${whole === WHOLE_TREE ? " or a Fin's name" : ""}.`)
         return whole === WHOLE_TREE ? searchTree(conversationId, input) : searchProject(conversationId, input)
       }
       const token = whole && parseThreadToken(whole.replace(/^@/, ""))
       if (token && (savedReference(token.id) || peerReference(token.id))) {
-        if (input.action === "payload" || input.action === "export") throw new Error("This reference offers only message text. Use turns, read or search.")
+        if (input.action === "payload" || input.action === "export") throw new Error("This reference offers only message text: read its turns with thread_read, or search it with thread_search.")
         const page = await scoped(conversationId, whole)
         const result = input.action === "turns" ? index(page, input) : input.action === "search" ? await search(page, input) :
           await readTurns(page, input, async () => undefined)
@@ -981,7 +981,7 @@ function inheritedLength(part: Part, snapshot: LiveSnapshot): number {
 }
 
 function missingReference(): Error {
-  return new Error("This reference is missing or ambiguous here. Use a full, unambiguous reference from thread_history turns or a Thread ID you can read.")
+  return new Error("This reference is missing or ambiguous here. Use a full, unambiguous reference from thread_read or a Thread ID you can read.")
 }
 
 /** A raw catalog row or decoder may lack placement, but cannot contradict the selected identity. */
@@ -1216,7 +1216,7 @@ function index(view: View, input: ThreadHistoryInput): string {
         if (steer.k < (asked?.fromEntry ?? 0)) continue
         const text = sub(steer)
         if (chars + text.length > PAGE_CHARS) {
-          more = ` More: turns="${at}${turn.number}.${steer.k}".`
+          more = ` More: turns="${at}${turn.number}.${steer.k}" index=true.`
           break
         }
         lines.push(text)
@@ -1228,7 +1228,7 @@ function index(view: View, input: ThreadHistoryInput): string {
     const { earlier, shown } = steersShown(steers)
     const block = [
       line.text,
-      ...(earlier ? [`  - ${plural(earlier, "earlier message")} not listed: turns="${at}${turn.number}" lists every one`] : []),
+      ...(earlier ? [`  - ${plural(earlier, "earlier message")} not listed: turns="${at}${turn.number}" index=true lists every one`] : []),
       ...shown.map(sub),
     ].join("\n")
     if (lines.length && chars + block.length > PAGE_CHARS) break
@@ -1238,8 +1238,8 @@ function index(view: View, input: ThreadHistoryInput): string {
     previousHarness = line.harness
     shownTo = turn.number
   }
-  const earlier = from > turns[0].number ? ` Earlier: turns="${at}${Math.max(turns[0].number, from - INDEX_TURNS)}-${from - 1}".` : ""
-  const later = shownTo < last ? ` Later: turns="${at}${shownTo + 1}-${Math.min(last, shownTo + INDEX_TURNS)}".` : ""
+  const earlier = from > turns[0].number ? ` Earlier: turns="${at}${Math.max(turns[0].number, from - INDEX_TURNS)}-${from - 1}" index=true.` : ""
+  const later = shownTo < last ? ` Later: turns="${at}${shownTo + 1}-${Math.min(last, shownTo + INDEX_TURNS)}" index=true.` : ""
   const which = view.parts.length > 1 ? `Session ${part.session}, turns` : "Turns"
   return [...header(view), `${which} ${from}–${shownTo} of ${last}.${earlier}${later}${more}`, ...lines].join("\n")
 }
@@ -1306,7 +1306,7 @@ function renderField(field: Field, ref: string, entry: Entry): string {
     return shown.includes("\n") ? `  ${label}:\n${indented(shown)}` : `  ${label}: ${shown}`
   }
   const lines = previewLines(field.text)
-  return `  ${label}: ${count(field.text.length)} chars, ${plural(lineCount(field.text), "line")} → payload ref="${ref}/${field.name}"; it begins:\n${indented(lines.join("\n"))}`
+  return `  ${label}: ${count(field.text.length)} chars, ${plural(lineCount(field.text), "line")} → thread_read ref="${ref}/${field.name}"; it begins:\n${indented(lines.join("\n"))}`
 }
 
 /** A call's JSON arguments as `key: value` lines, the same content without quotes and braces. */
@@ -1337,12 +1337,12 @@ function renderEntry(entry: Entry, ref: string): string {
     const message = readMessage(entry.text)
     if (message.body) lines.push(renderField({ name: "text", text: message.body, prose: true }, ref, entry))
     for (const item of message.items)
-      lines.push(`  context [${item.n}] ${item.kind}${Object.entries(item.attrs).map(([name, value]) => ` ${name}="${value}"`).join("")}${item.body ? ` (${count(item.body.length)} chars in payload ref="${ref}/text")` : ""}`)
+      lines.push(`  context [${item.n}] ${item.kind}${Object.entries(item.attrs).map(([name, value]) => ` ${name}="${value}"`).join("")}${item.body ? ` (${count(item.body.length)} chars: thread_read ref="${ref}/text")` : ""}`)
   } else {
     const shown = fields(entry)
     for (const field of shown) lines.push(renderField(field, ref, entry))
     if (entry.type === "tool" && shown.some((field) => field.partial)) {
-      lines.push(`  Only a preview is shown. Try payload ref="${ref}" for the available text.`)
+      lines.push(`  Only a preview is shown. Try thread_read ref="${ref}" for the available text.`)
       return lines.join("\n")
     }
   }
@@ -1435,7 +1435,7 @@ async function readTurns(view: View, input: ThreadHistoryInput, resolve: (origin
       const text = renderEntry(turn.part.entries[turn.start + k], `${at}${turn.number}.${k}`)
       if (out.length > 1 && chars + text.length > PAGE_CHARS) {
         const until = asked.toEntry !== undefined ? `-${asked.to}.${asked.toEntry}` : asked.to !== turn.number ? `-${asked.to}` : ""
-        out.push(`\nMore: read turns="${at}${turn.number}.${k}${until}".`)
+        out.push(`\nMore: thread_read turns="${at}${turn.number}.${k}${until}".`)
         return out.join("\n")
       }
       out.push(text)
@@ -1443,7 +1443,7 @@ async function readTurns(view: View, input: ThreadHistoryInput, resolve: (origin
     }
   }
   const last = asked.part.turns.at(-1)?.number ?? 0
-  if (asked.to < last) out.push(`\n(${asked.to + 1 === last ? `Turn ${at}${last} follows` : `Turns ${at}${asked.to + 1}–${last} follow`}: read turns="${at}${asked.to + 1}${asked.to + 1 === last ? "" : `-${last}`}".)`)
+  if (asked.to < last) out.push(`\n(${asked.to + 1 === last ? `Turn ${at}${last} follows` : `Turns ${at}${asked.to + 1}–${last} follow`}: thread_read turns="${at}${asked.to + 1}${asked.to + 1 === last ? "" : `-${last}`}".)`)
   return out.join("\n")
 }
 
@@ -1634,7 +1634,7 @@ async function nativeEntry(catalog: Pick<ThreadCatalog, "entry" | "ref">, row: T
 /** One field, a page of characters at a time. Live spill attachments carry no independent proof of ownership. */
 async function payload(view: View, input: ThreadHistoryInput, catalog: Pick<ThreadCatalog, "entry" | "ref">): Promise<string> {
   const found = /^\s*(?:(\d+):)?(\d+)\.(\d+)(?:\/([a-z]+))?\s*$/.exec(input.ref ?? "")
-  if (!found) throw new Error(`payload takes a ref from read or search, such as 12.7, 12.7/output or 2:12.7/output; got ${JSON.stringify(input.ref ?? "")}.`)
+  if (!found) throw new Error(`ref takes a ref from thread_read or thread_search, such as 12.7, 12.7/output or 2:12.7/output; got ${JSON.stringify(input.ref ?? "")}.`)
   const part = partOf(view, found[1])
   const turn = turnOf(part, Number(found[2]), view)
   const k = Number(found[3])
@@ -1662,9 +1662,9 @@ async function payload(view: View, input: ThreadHistoryInput, catalog: Pick<Thre
   const ref = `${at}${turn.number}.${k}/${field.name}`
   const range = `chars ${count(start)}–${count(end)} of ${count(text.length)}`
   const span = field.partial
-    ? `partial preview, ${range} available. The original could not be verified. Use thread_history read turns="${at}${turn.number}" on the same Thread for context.`
+    ? `partial preview, ${range} available. The original could not be verified. Use thread_read turns="${at}${turn.number}" on the same Thread for context.`
     : start === 0 && end === text.length ? `${count(text.length)} chars, whole` : range
-  const more = end < text.length ? `\n\nMore: payload ref="${ref}" offset=${end}.` : ""
+  const more = end < text.length ? `\n\nMore: thread_read ref="${ref}" offset=${end}.` : ""
   return `${instead}[${ref}] ${kindOf(entry)} · ${span}\n${text.slice(start, end)}${more}`
 }
 
@@ -1676,8 +1676,8 @@ async function reply(work: () => Promise<string>) {
   }
 }
 
-/** What an agent reads before calling it, in every session: kept short. */
-const DESCRIPTION = [
+/** `thread_history`'s description, which a session that listed it before the split read. */
+const HISTORY_DESCRIPTION = [
   "Omit thread for this Thread, or use a Thread ID, a Fin's name or the exact granted thread:<harness>:<id> reference. History never grants file access.",
   "Search requires query. Set thread to tree or project to widen it. Read hits by Thread ID and turns. For payload, copy the exact ref from read or search. Tool results may be partial previews.",
   "Set thread to project to list Sessions, then batch 1–4 session objects. Follow next as cursor even on empty pages. For batch, page each Session with the same literal query. Partial means incomplete coverage.",
@@ -1689,12 +1689,81 @@ const ACTION_WORDS = [
   "list returns active Session metadata by last activity. batch returns excerpts per selected Session.",
 ].join(" ")
 
-/** `thread_history` on a conversation's `mako` server, for the Thread the calling conversation belongs to. */
+/** What an agent reads before calling `thread_search`, in every session: kept short. */
+const SEARCH_DESCRIPTION = [
+  "Find words in history, newest first: prompts, replies, thinking, tools. Each hit names the Thread and turn thread_read opens.",
+  "Omit thread for this Thread, or name a Thread ID, a Fin or the exact granted thread:<harness>:<id>; tree or project widens it.",
+  "Results may be partial; history never grants file access.",
+].join(" ")
+/** What an agent reads before calling `thread_read`, in every session: kept short. */
+const READ_DESCRIPTION = [
+  "Read history; thread as thread_search takes it. Alone or with index: one line per turn, newest first. turns: those turns, with field refs.",
+  "ref: one field's text, copied from a read or search. export: a transcript file per Session.",
+  "thread project: this project's Sessions by last activity; sessions reads 1–4 of them. Follow next as cursor, even past an empty page. Partial means incomplete coverage.",
+].join(" ")
+const TURNS_FIELD = "A turn or range: 12, 40-60, 12.7-14 (turn 12 entry 7 to turn 14), 12.7-9 (entries 7–9 of turn 12), 2:5-9 (session 2)."
+
+/** `thread_search`'s call. */
+const ThreadSearchSchema = z.object({
+  query: z.string().min(1).max(1024).describe("Text, or a JavaScript regex with regex: true."),
+  regex: z.boolean().optional(),
+  thread: z.string().max(1024).optional().describe("tree: this Thread, its Fins, its Apex and the Fins beside it. project: every Thread of this project here."),
+  turns: z.string().max(64).optional().describe("Only these turns: 12, 40-60, 2:5-9 (session 2)."),
+  limit: z.int().positive().max(LIMIT_MOST).optional().describe(`Hits per page, up to ${SEARCH_HITS}.`),
+  offset: z.number().int().nonnegative().optional().describe("Hits to skip."),
+}).strict()
+
+/** `thread_read`'s call: what it names picks what it reads (`readAction`). */
+const ThreadReadSchema = z.object({
+  thread: z.string().max(1024).optional(),
+  turns: z.string().max(64).optional().describe(TURNS_FIELD),
+  index: z.literal(true).optional().describe("List those turns one line each."),
+  ref: z.string().max(64).optional().describe("With its Session prefix, e.g. 2:12.7/output."),
+  offset: z.number().int().nonnegative().optional().describe("ref's character to start at."),
+  export: z.literal(true).optional(),
+  limit: z.int().positive().max(LIMIT_MOST).optional().describe(`Turns the index lists, up to ${INDEX_TURNS}; Sessions a page, up to ${LIST_LIMIT}.`),
+  since: z.iso.datetime({ offset: true }).optional().describe("Earliest last activity, inclusive, ISO with timezone."),
+  until: z.iso.datetime({ offset: true }).optional().describe("Latest, exclusive."),
+  cursor: z.uuid().optional().describe("The previous next, without dates; it lasts five minutes."),
+  sessions: z.array(z.strictObject({ session: z.uuid(), cursor: z.uuid().optional() })).min(1).max(BATCH_LIMIT).optional().describe("Session IDs from the list, each with its own next as cursor."),
+  query: z.string().min(1).max(1024).optional().describe("With sessions: a case-insensitive literal; repeat it each page."),
+}).strict()
+type ThreadReadCall = z.infer<typeof ThreadReadSchema>
+
+/**
+ * The history action a `thread_read` call names: its Sessions with `sessions`, the project's list with thread project,
+ * an export, a field's text by ref, turns, or else the index of turns (of those `turns` names, with `index`). Two of
+ * these at once is refused by name.
+ */
+function readAction(call: ThreadReadCall): ThreadHistoryInput {
+  const { export: exported, index, ...input } = call
+  const project = input.thread?.trim() === WHOLE_PROJECT
+  const picked = ([["sessions", input.sessions], ["thread project", project || undefined], ["export", exported], ["ref", input.ref], ["index", index], ["turns", index ? undefined : input.turns]] as const)
+    .filter(([, value]) => value !== undefined).map(([name]) => name)
+  const listing = picked[0] === "sessions" || picked[0] === "thread project"
+  const clash = listing ? picked.filter((name) => name !== "sessions" && name !== "thread project") : picked.slice(1)
+  if (clash.length) throw new Error(`${listing ? "sessions and thread project" : picked[0]} can't go with ${clash.join(" or ")}: call thread_read once for each.`)
+  if (input.sessions) return { ...input, action: "batch", thread: WHOLE_PROJECT }
+  if (input.query !== undefined) throw new Error("query filters sessions; to find words in history, call thread_search.")
+  if (project) return { ...input, action: "list", thread: WHOLE_PROJECT }
+  if (input.offset !== undefined && !input.ref) throw new Error("offset pages a ref; leave it out, or name the ref.")
+  return { ...input, action: exported ? "export" : input.ref ? "payload" : input.turns && !index ? "read" : "turns" }
+}
+
+/**
+ * `thread_search` and `thread_read` on a conversation's `mako` server, for the Thread the calling conversation belongs
+ * to, and `thread_history`, the one tool they split from, which answers as it did and isn't listed (`MERGED_TOOLS`).
+ */
 export function registerThreadHistoryTools(server: McpServer, tools: ThreadHistoryTools, conversationId: () => string): void {
+  const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  server.registerTool("thread_search", { description: SEARCH_DESCRIPTION, inputSchema: ThreadSearchSchema, annotations },
+    (input) => reply(() => tools.answer(conversationId(), { ...input, action: "search" })))
+  server.registerTool("thread_read", { description: READ_DESCRIPTION, inputSchema: ThreadReadSchema, annotations },
+    (input) => reply(() => tools.answer(conversationId(), readAction(input))))
   server.registerTool(
     "thread_history",
     {
-      description: DESCRIPTION,
+      description: HISTORY_DESCRIPTION,
       inputSchema: z.object({
         action: z.enum(ACTIONS).describe(ACTION_WORDS),
         since: z.iso.datetime({ offset: true }).optional().describe("list: earliest last activity, inclusive, ISO with timezone."),
@@ -1709,7 +1778,7 @@ export function registerThreadHistoryTools(server: McpServer, tools: ThreadHisto
         ref: z.string().max(64).optional().describe("Required for payload. Copy the ref from read or search, including the Session prefix if present, e.g. 2:12.7/output."),
         offset: z.number().int().nonnegative().optional().describe("payload: the character to start at. search: hits to skip."),
       }).strict(),
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      annotations,
     },
     (input) => reply(() => tools.answer(conversationId(), input))
   )

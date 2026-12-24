@@ -22,7 +22,7 @@ import "./lib/scratch-git.mjs"
 // harness's work default; spends a few short turns per harness. Never resends
 // an uncertain prompt.
 //
-// Every session gets the `mako` MCP server with `thread_history`, as the app
+// Every session gets the `mako` MCP server with `thread_search` and `thread_read`, as the app
 // gives it. The continuation flows (`switch` to `history-tool`) carry a
 // conversation between two harnesses: each harness's source is the next
 // selected one, so with all six each is a source once and a destination once.
@@ -233,7 +233,7 @@ async function main(app) {
     },
   }
   host.open()
-  // The `mako` MCP server every session gets in the app, with `thread_history` over this host's conversations and catalog.
+  // The `mako` MCP server every session gets in the app, with `thread_search` and `thread_read` over this host's conversations and catalog.
   const history = threadHistoryTools({
     conversations: () => owner.summaries(),
     snapshot: (id) => owner.historySnapshot(id),

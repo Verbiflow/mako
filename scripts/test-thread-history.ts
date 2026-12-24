@@ -242,7 +242,7 @@ async function previews(snapshot: LiveSnapshot) {
   target.requests = []
   const tail = async () => {
     const answer = await ask({ action: "payload", ref: "1.1/output", offset: 64_000 })
-    assert.match(answer, /partial preview.*64,000 available.*thread_history read turns="1"/)
+    assert.match(answer, /partial preview.*64,000 available.*thread_read turns="1"/)
     assert.doesNotMatch(answer, /hidden-tail|attached as|whole|More:|outside/)
   }
   await tail()
@@ -390,7 +390,14 @@ async function main() {
   }
   const agent = await connect(binding, idA)
   const Result = z.object({ isError: z.boolean().optional(), content: z.array(z.object({ type: z.literal("text"), text: z.string() })) })
-  const call = async (args: ThreadHistoryInput) => Result.parse(await agent.callTool({ name: "thread_history", arguments: { ...args } }))
+  // Each action as the tool that does it now: search is thread_search, the rest thread_read, which picks the action by
+  // what the call names (an export by export, a field's text by ref, turns by turns, the index by nothing or index).
+  const asCalled = ({ action, ...args }: ThreadHistoryInput) =>
+    action === "search" ? { name: "thread_search", arguments: args }
+      : { name: "thread_read", arguments: action === "export" ? { ...args, export: true } : action === "turns" && args.turns ? { ...args, index: true } : args }
+  const call = async (args: ThreadHistoryInput) => Result.parse(await agent.callTool(asCalled(args)))
+  // `thread_history`, which they split from, as a session that listed it before the split calls it.
+  const legacy = async (args: ThreadHistoryInput) => Result.parse(await agent.callTool({ name: "thread_history", arguments: { ...args } }))
   const text = async (args: ThreadHistoryInput) => {
     const result = await call(args)
     assert.ok(!result.isError, `${JSON.stringify(args)} answers: ${result.content[0]?.text}`)
@@ -402,16 +409,22 @@ async function main() {
     // The server says what the tool is for, and the tool says it changes nothing.
     // The route is the primer's (`contracts/primer.ts`), said once; the server names the Thread its tools act on.
     assert.match(agent.getInstructions() ?? "", /^Mako's tools for the Thread this Session belongs to\./)
-    const route = primerText({ role: "thread", noRecipe: false, computer: true }).split("\n").find((line) => line.includes("Prefer thread_history"))
-    assert.match(route ?? "", /exact references.*partial.*never grants file access/i)
-    const listed = (await agent.listTools()).tools.find((tool) => tool.name === "thread_history")
-    assert.ok(listed, "the mako server lists thread_history")
-    assert.match(listed.description ?? "", /exact granted thread:<harness>:<id>.*never grants file access.*partial preview/i)
-    const schema = JSON.stringify(listed.inputSchema)
-    assert.match(schema, /payload pages the available text.*partial preview/i)
-    assert.doesNotMatch(schema, /whole content|turns whole/i)
-    assert.deepEqual(listed.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false })
-    console.log(`tool description: ${listed.description!.length} chars, schema ${schema.length} chars`)
+    const route = primerText({ role: "thread", noRecipe: false, computer: true }).split("\n").find((line) => line.includes("Prefer thread_search"))
+    assert.match(route ?? "", /thread_read.*exact refs.*partial.*never grants file access/i)
+    const tools = (await agent.listTools()).tools
+    assert.ok(!tools.some((tool) => tool.name === "thread_history"), "thread_history, split in two, isn't listed")
+    const searchTool = tools.find((tool) => tool.name === "thread_search")
+    const readTool = tools.find((tool) => tool.name === "thread_read")
+    assert.ok(searchTool && readTool, "the mako server lists thread_search and thread_read")
+    assert.match(searchTool.description ?? "", /thread_read.*exact granted thread:<harness>:<id>.*tree or project.*partial.*never grants file access/i)
+    assert.match(readTool.description ?? "", /thread as thread_search takes it.*index.*turns.*ref.*export.*thread project.*sessions.*next as cursor/i)
+    assert.deepEqual(JSON.parse(JSON.stringify(searchTool.inputSchema)).required, ["query"], "a search takes its query, and nothing else is required")
+    for (const tool of [searchTool, readTool]) {
+      const schema = JSON.stringify(tool.inputSchema)
+      assert.doesNotMatch(schema, /whole content|turns whole|"action"/i)
+      assert.deepEqual(tool.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false })
+      console.log(`${tool.name}: description ${tool.description!.length} chars, schema ${schema.length} chars`)
+    }
 
     // turns: this session's turns numbered as its transcript numbers them, one history across A's switch of harness.
     const index = await text({ action: "turns" })
@@ -434,13 +447,13 @@ async function main() {
     const two = await text({ action: "read", turns: "2" })
     assert.match(two, /^## Turn 2 · session 1 · test-alpha/m)
     assert.match(two, /\[2\.1\] tool Bash \(completed\)\n {2}input:\n {4}command: npm test\n {4}timeout: 600/)
-    assert.match(two, /output: 100,000 chars, 2,000 lines → payload ref="2\.1\/output"; it begins:\n {4}test 0000 passed/)
+    assert.match(two, /output: 100,000 chars, 2,000 lines → thread_read ref="2\.1\/output"; it begins:\n {4}test 0000 passed/)
     assert.match(two, /\[2\.2\] reply\nAll 1,999 tests pass\./)
     const one = await text({ action: "read", turns: "1" })
     assert.match(one, /\[1\.0\] prompt\nSet up the parser like/)
     assert.match(one, /context \[1\] conversation ref="thread:test-alpha:native-d"/)
     assert.match(one, /\[1\.1\] thinking\n {2}text: Look for the inherited marker/)
-    const latest = await text({ action: "read" })
+    const latest = (await legacy({ action: "read" })).content[0]!.text
     assert.match(latest, /^## Turn 4 · session 1 · test-beta[^\n]*\n\[4\.0\] prompt\nCheck what we did before$/, "this session's newest turn by default, while it runs")
     const forked = await text({ action: "read", turns: "2:2" })
     assert.match(forked, /^## Turn 2 · session 2 · test-alpha[^\n]*\n\[2:2\.0\] prompt\nTry a hand-written parser instead\n\[2:2\.1\] reply\nWrote a recursive-descent parser\.$/)
@@ -456,7 +469,7 @@ async function main() {
       const [head, ...rest] = page.split("\n")
       assert.match(head!, /^\[2\.1\/output\] tool Bash \(completed\) · chars /)
       const body = rest.join("\n")
-      const more = /\n\nMore: payload ref="2\.1\/output" offset=(\d+)\.$/.exec(body)
+      const more = /\n\nMore: thread_read ref="2\.1\/output" offset=(\d+)\.$/.exec(body)
       whole += more ? body.slice(0, more.index) : body
       pages++
       if (!more) break
@@ -488,12 +501,12 @@ async function main() {
     assert.match(notes, /^Thread "Old parser notes" · test-alpha: turns 1–2\.\nTurns 1–2 of 2\.\n1 Write down the parser notes → 1 tool \(Read 1\) · "The tokenizer must keep trailing commas\."\n2 Ship the parser \(\+30 messages sent while it worked, below\) → 30 replies, last: "Checked case 29\."\n/)
     // Each message sent into a turn while the agent worked, under its turn, as the transcript's index lists them: the same refs and words, the same cap.
     const subLines = (listing: string) => listing.split("\n").filter((line) => /^ {2}- \d+\.\d+: "/.test(line)).map((line) => line.replace(/^ {2}- /, ""))
-    assert.match(notes, new RegExp(`^ {2}- ${30 - STEER_LINES} earlier messages not listed: turns="2" lists every one$`, "m"))
+    assert.match(notes, new RegExp(`^ {2}- ${30 - STEER_LINES} earlier messages not listed: turns="2" index=true lists every one$`, "m"))
     const built = await buildTranscript({ entries: threadE.entries, harness: ALPHA })
     const indexed = built.markdown.split("\n").filter((line) => /^ {2}- \d+\.\d+ \(line \d+\): "/.test(line)).map((line) => line.replace(/^ {2}- /, "").replace(/ \(line \d+\)/, ""))
     assert.equal(indexed.length, STEER_LINES)
     assert.deepEqual(subLines(notes), indexed, "thread_history turns and the transcript's index agree")
-    assert.ok(built.markdown.includes(`  - ${30 - STEER_LINES} earlier messages not listed: \`thread_history\` turns="2" lists every one`))
+    assert.ok(built.markdown.includes(`  - ${30 - STEER_LINES} earlier messages not listed: \`thread_read\` turns="2" index=true lists every one`))
     // Asked for the turn, every one; from an entry on, the rest.
     const all = subLines(await text({ action: "turns", thread: "thread:test-alpha:native-e", turns: "2" }))
     assert.deepEqual(all, Array.from({ length: 30 }, (_, n) => `2.${1 + 2 * n}: "Steer ${n}: check case ${n}"`))
@@ -637,8 +650,8 @@ async function main() {
     assert.ok(elsewhere.isError && /isn't in this Thread's tree, its project/.test(elsewhere.content[0]!.text), "another project's Thread isn't readable")
     const archived = await call({ action: "read", thread: threadOf(idZ) })
     assert.ok(archived.isError, "an archived Thread isn't readable by the project's door")
-    const readAll = await call({ action: "read", thread: "project" })
-    assert.ok(readAll.isError && /thread: "project" is for search/.test(readAll.content[0]!.text))
+    const readAll = await legacy({ action: "read", thread: "project" })
+    assert.ok(readAll.isError && /thread: "project" is for thread_search/.test(readAll.content[0]!.text))
 
     const listing = await text({ action: "list", thread: "project" })
     assert.match(listing, /Worktree fix/)
@@ -656,7 +669,7 @@ async function main() {
     const stale = await connect(bB, idB)
     try {
       await assert.rejects(
-        stale.callTool({ name: "thread_history", arguments: { action: "turns" } }),
+        stale.callTool({ name: "thread_read", arguments: {} }),
         /no longer owns an active turn/,
         "a stale grant is refused before the history tool runs",
       )
@@ -675,13 +688,13 @@ async function main() {
     // What agents sent that was refused for no reason (the refusal log's top thread_history groups).
     // limit on turns and search counts their lines and hits, at most each page's own, never "Use list ...".
     const lastTwo = await text({ action: "turns", limit: 2 })
-    assert.match(lastTwo, /^Session 1, turns 3–4 of 4\. Earlier: turns="1-2"\.$/m, "turns with limit lists the newest that many")
+    assert.match(lastTwo, /^Session 1, turns 3–4 of 4\. Earlier: turns="1-2" index=true\.$/m, "turns with limit lists the newest that many")
     assert.ok(!(await call({ action: "turns", limit: 100 })).isError, "a limit past the page reads as the most")
     const fewHits = await text({ action: "search", query: "test", limit: 1 })
     assert.match(fewHits, /; 1–1 shown\. More: offset=1\./, "search with limit shows that many hits")
     assert.ok(!(await call({ action: "search", thread: "tree", query: "parser", limit: 40 })).isError, "a tree search takes limit too")
-    const listOnly = await call({ action: "search", query: "parser", since: "2026-10-01T00:00:00Z" })
-    assert.ok(listOnly.isError && listOnly.content[0]!.text.startsWith("since is for action list (thread project) or batch, not search."), "a list-only field is named")
+    const listOnly = await legacy({ action: "search", query: "parser", since: "2026-10-01T00:00:00Z" })
+    assert.ok(listOnly.isError && listOnly.content[0]!.text.startsWith("since is for thread_read with thread project, which pages Sessions by date."), "a list-only field is named")
     // "2.1-2" is entries 1–2 of turn 2, as agents write it, not turn 2.1 back to turn 2.
     const entrySpan = await text({ action: "read", turns: "2.1-2" })
     assert.match(entrySpan, /\[2\.1\] tool Bash[\s\S]*\[2\.2\] reply\nAll 1,999 tests pass\./)
@@ -691,7 +704,19 @@ async function main() {
     // A field a reply hasn't (/input) reads the text it has, saying so, instead of refusing.
     const reply = await text({ action: "payload", ref: "2.2/input" })
     assert.match(reply, /^2\.2 is a reply, with no input; its text follows\. It has text\.\n\[2\.2\/text\] reply · [^\n]*\nAll 1,999 tests pass\.$/)
-    console.log("PASS: thread_history over the mako server: turns, read, search, payload, references, scoping, a switched harness, a fork, paging")
+    // thread_read picks one action by what it names, and refuses two at once by name; thread_history answers as before.
+    const clash = await agent.callTool({ name: "thread_read", arguments: { turns: "2", ref: "2.1/output" } })
+    assert.match(JSON.stringify(clash), /ref can't go with turns: call thread_read once for each/)
+    const projectTurns = await agent.callTool({ name: "thread_read", arguments: { thread: "project", turns: "1" } })
+    assert.match(JSON.stringify(projectTurns), /sessions and thread project can't go with turns/)
+    const stray = await agent.callTool({ name: "thread_read", arguments: { query: "parser" } })
+    assert.match(JSON.stringify(stray), /query filters sessions; to find words in history, call thread_search/)
+    const loose = await agent.callTool({ name: "thread_read", arguments: { offset: 4 } })
+    assert.match(JSON.stringify(loose), /offset pages a ref/)
+    assert.match(await text({ action: "list", thread: " project " }), /Worktree fix/, "thread project lists Sessions, spaced or not")
+    for (const args of [{ action: "turns" }, { action: "read", turns: "2" }, { action: "search", query: "needle-at-the-end" }, { action: "payload", ref: "2.1/output" }] as const)
+      assert.deepEqual(await legacy(args), await call(args), `thread_history ${args.action} answers as its split tool does`)
+    console.log("PASS: thread_search and thread_read over the mako server, and thread_history as their alias: turns, read, search, payload, references, scoping, a switched harness, a fork, paging")
   } finally {
     await agent.close()
     servers.close()

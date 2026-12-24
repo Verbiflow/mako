@@ -228,7 +228,7 @@ export function projectHistory(deps: ThreadHistoryDeps, excerpt: (entry: Entry, 
   return async (caller: string, input: ThreadHistoryInput, pattern?: RegExp) => {
     const project = deps.project
     if (!project || input.thread !== "project" || input.turns || input.ref || input.regex || input.offset !== undefined)
-      throw new Error("Use thread project with list or batch, without turn refs, regex or offset.")
+      throw new Error("Use thread project to list Sessions, and sessions to read them, without turns, ref, regex or offset.")
     const wanted = input.sessions && new Set(input.sessions.map(({ session }) => session))
     const { rows, identity, permission, older } = await candidates(deps, caller, wanted)
     const partial = permission.partial
@@ -280,7 +280,7 @@ export function projectHistory(deps: ThreadHistoryDeps, excerpt: (entry: Entry, 
       return JSON.stringify({ sessions, next, partial: permission.partial })
     }
     if (!input.sessions?.length || input.sessions.length > BATCH_LIMIT || input.limit || input.since || input.until || input.cursor)
-      throw new Error("Batch takes one to four Sessions from list, with each Session's cursor and an optional literal query.")
+      throw new Error("sessions takes one to four Sessions from the list, each with its own cursor, and an optional literal query; no limit, since, until or cursor.")
     const results: { session: string; thread?: string; source?: string; entries?: string[]; next?: string; limited?: boolean; unavailable?: boolean; retry?: string }[] = []
     const selected = new Map<string, string>()
     if (!rows.size) throw new Error("The selected Sessions are unavailable to this project. List again.")
