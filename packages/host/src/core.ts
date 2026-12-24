@@ -311,7 +311,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     fixture: fixtureDesk,
     token: () => late.cloud?.token() ?? Promise.resolve(undefined),
     account: () => late.cloud?.id() ?? Promise.resolve(undefined),
-    attended: () => (web()?.clients().length ?? 0) > 0,
+    attended: () => (web()?.windows().length ?? 0) > 0,
     inventory: async () => ({
       // What is held, never a discovery: the heartbeat once started six CLIs to count them.
       harnesses: (await harnesses.profiles.snapshots()).filter((profile) => profile.available).map((profile) => profile.id),

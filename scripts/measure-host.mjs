@@ -435,7 +435,7 @@ try {
   const unsubscribe = subscribeRuntime(location.socket, client, (packet) => {
     received.packets++
     received.bytes += packet.channel === "ready" ? JSON.stringify(packet).length : packet.payload.length
-  }, () => { subscribed = false })
+  }, () => { subscribed = false }, { window: true })
   const attached = () => assert.ok(subscribed, "The measuring window stayed subscribed to /events")
   await delay(10_000)
   const idleFrom = Date.now()

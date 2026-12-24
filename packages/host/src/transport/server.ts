@@ -11,7 +11,7 @@ import { packageLoads } from "@mako/lazy"
 import { z } from "zod"
 import { ROSTER_LIVE_FORM, saidWindowForm, type WindowLiveForm } from "@mako/protocol/live-form"
 import type { HostEvent } from "../contracts/host-events-boot.js"
-import { CORRELATION_HEADER, CorrelationIdSchema, LIVE_FORM_HEADER, RuntimeCallSchema, SESSION_PROOF_HEADER, decodeRuntimeArgs, runtimeEventRouting, runtimeFailure, type RuntimeInfo } from "../contracts/runtime.js"
+import { CORRELATION_HEADER, CorrelationIdSchema, LIVE_FORM_HEADER, RuntimeCallSchema, SESSION_PROOF_HEADER, WINDOW_STREAM_HEADER, decodeRuntimeArgs, runtimeEventRouting, runtimeFailure, type RuntimeInfo } from "../contracts/runtime.js"
 import { encodeRuntimeEvent, payloadFor, runtimeEventLine, runtimeSuccessBody, type EncodedValue, type RuntimeEvent, type RuntimeEventChannel, isVideoRead, type VideoRead } from "../contracts/runtime-value.js"
 import { HOST_CLOSED_CODE, HOST_RECONNECTING_MESSAGE, HOST_RESTARTING_CODE } from "../contracts/host-connection.js"
 import { historyChangedNotice } from "./gateway.js"
@@ -69,10 +69,11 @@ const proofOf = (request: IncomingMessage): SocketCall => {
 /** One client's subscription to `/events`. */
 type EventStream = {
   id: string
-  /** Only the newest non-observer stream may own this window's sampling demand; older streams never regain it. */
+  /** Only the newest window stream may own this window's sampling demand; older streams never regain it. */
   current: boolean
   client: string
-  observer: boolean
+  /** Its reader said it's a desk window (`WINDOW_STREAM_HEADER`), which saves its drafts when the host stops. */
+  window: boolean
   history: boolean
   eventLimit: number
   live: WindowLiveForm
@@ -142,7 +143,7 @@ export async function startWebHost(
   desktop?: (request: IncomingMessage, response: ServerResponse) => void,
   /** The host's scheduler, which keeps open streams alive. */
   jobs: HostJobs = new HostJobs(),
-  /** Set on while any client is subscribed to `/events`, observers included: a window, an agent view, the CLI, another host. */
+  /** Set on while any client is subscribed to `/events`, windows or not: a window, an agent view, the CLI, another host. */
   subscribed: JobDemand = jobs.demand("a client is subscribed"),
   /** Every event for all clients, as encoded once for them: a cloud machine's runtime sends them on as its Thread's. */
   outlet?: (channel: RuntimeEventChannel, event: RuntimeEvent) => void,
@@ -305,9 +306,10 @@ export async function startWebHost(
       const requestedLimit = Number(request.headers["x-mako-event-limit"])
       const eventLimit = Number.isSafeInteger(requestedLimit) && requestedLimit >= 64 * 1024 && requestedLimit <= 32 * 1024 * 1024
         ? requestedLimit : 512 * 1024
-      const observer = request.headers["x-mako-observer"] === "1"
-      if (!observer) for (const previous of streams.values()) if (previous.client === clientId) previous.current = false
-      const stream: EventStream = { id: randomUUID(), current: !observer, client: clientId, observer,
+      // Only a reader's own word makes it a window: one that says nothing (a script, the CLI, an older reader) is followed, never waited on.
+      const declaredWindow = request.headers[WINDOW_STREAM_HEADER] === "1"
+      if (declaredWindow) for (const previous of streams.values()) if (previous.client === clientId) previous.current = false
+      const stream: EventStream = { id: randomUUID(), current: declaredWindow, client: clientId, window: declaredWindow,
         history: request.headers["x-mako-history"] === "1", eventLimit,
         live: saidWindowForm(request.headers[LIVE_FORM_HEADER]?.toString()), openedAt: Date.now(), missedBytes: 0 }
       streams.set(response, stream)
@@ -315,7 +317,7 @@ export async function startWebHost(
       response.once("close", () => {
         streams.delete(response)
         // After the host's close it's the host leaving, which every client hears; any other end is a window re-attaching.
-        const said = { client: clientId, observer: stream.observer, livedMs: Date.now() - stream.openedAt,
+        const said = { client: clientId, window: stream.window, livedMs: Date.now() - stream.openedAt,
           why: stream.ending?.why ?? (closed ? "the host closed" : "the client left"),
           queuedBytes: stream.ending?.queuedBytes ?? response.writableLength, ...stream.missed && { missedConversations: stream.missed.size } }
         if (stream.ending) hostWarn("stream", "a client's event stream ended", said)
@@ -525,13 +527,14 @@ export async function startWebHost(
   }
   return {
     windowEvent: sendWindows,
-    clients: () => [...new Set([...streams.values()].filter((entry) => !entry.observer).map((entry) => entry.client))],
+    /** The clients with a window stream open (`WINDOW_STREAM_HEADER`): the ones a stopping host asks to save their drafts. */
+    windows: () => [...new Set([...streams.values()].filter((entry) => entry.window).map((entry) => entry.client))],
     /** The newest real window stream for this client, replaced even when a reload reuses its client ID. */
     windowStream: (client: string): string | undefined => {
       // Anonymous readers share "web"; they cannot own one another's persistent demand.
       if (client === "web") return undefined
       let id: string | undefined
-      for (const stream of streams.values()) if (stream.client === client && stream.current && !stream.observer) id = stream.id
+      for (const stream of streams.values()) if (stream.client === client && stream.current && stream.window) id = stream.id
       return id
     },
     /**
@@ -542,7 +545,7 @@ export async function startWebHost(
       // Anonymous readers share "web": one of them hidden says nothing of the others.
       if (client === "web") return false
       let found: EventStream | undefined
-      for (const stream of streams.values()) if (stream.client === client && stream.current && !stream.observer) found = stream
+      for (const stream of streams.values()) if (stream.client === client && stream.current && stream.window) found = stream
       if (!found) return false
       found.hidden = !shown
       return true

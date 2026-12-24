@@ -22,15 +22,15 @@ const host = await startWebHost(socket, async () => "null", async () => new Resp
 
 /** A reader of the host's stream, and the client the host knows it by. */
 async function reading(live: typeof WINDOW_LIVE_FORM | typeof COMPACT_LIVE_FORM, client: string = randomUUID()) {
-  const before = new Set(host.clients())
+  const before = new Set(host.windows())
   const heard: string[] = []
   let ready = false
   const stop = subscribeRuntime(socket, client, (packet) => {
     if (packet.channel === "ready") ready = true
     else if (packet.channel === "event" && packet.type !== undefined) heard.push(packet.type)
-  }, () => undefined, { history: true, live })
+  }, () => undefined, { history: true, live, window: true })
   while (!ready) await delay(5)
-  const known = host.clients().find((each) => !before.has(each)) ?? host.clients().find((each) => each.endsWith(client))
+  const known = host.windows().find((each) => !before.has(each)) ?? host.windows().find((each) => each.endsWith(client))
   assert.ok(known, "the host lists the window")
   return { heard, stop, client: known, ahead: () => heard.filter((type) => type === "live-ahead").length, batches: () => heard.filter((type) => type === "live-batch").length }
 }

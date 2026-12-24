@@ -178,7 +178,7 @@ try {
   }, 90_000)
   await assertOwnHarnessStores(call, dataRoot)
   // A window is open, as the person's Mako has one: the worktree summaries read pull requests only while one looks.
-  window = subscribeRuntime(location.socket, CLIENT, () => {}, () => {})
+  window = subscribeRuntime(location.socket, CLIENT, () => {}, () => {}, { window: true })
 
   // 1. Two Threads, each in its own worktree, and a pull request from each one's branch.
   const reviewed = await threadInWorktree("Reply with the single word ready. Do nothing else.", "Keep a notes file")

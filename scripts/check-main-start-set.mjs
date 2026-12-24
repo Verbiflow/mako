@@ -74,9 +74,10 @@ for (const file of kept)
  * (above) took that to 788,669 bytes. 728,000 and 121 files: the Appshot shortcut's holder, its checks and the system
  * shortcuts it reads (64 KB) load with import() when a window first asks for the shortcut, and `launch-steps.ts` times
  * each step of the launch. 729,000: a history page sent as what changed of it (`BASE_PATCH_LIVE_FORM`), the form a
- * window and a host over a direct route say they read, in the forms and the event lines main relays.
+ * window and a host over a direct route say they read, in the forms and the event lines main relays. 729,200: a desk
+ * window says it's one (`WINDOW_STREAM_HEADER`), so a host stopping waits for windows alone and never for a script.
  */
-const BUDGET = { files: 121, bytes: 729_000 }
+const BUDGET = { files: 121, bytes: 729_200 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

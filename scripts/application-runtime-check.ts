@@ -131,7 +131,7 @@ async function checkRuntime() {
     subscribed,
     admission,
     updates,
-    clients: host.clients,
+    windows: host.windows,
     emit: host.event,
     finish: (action) => {
       completed.push(action)
@@ -153,7 +153,8 @@ async function checkRuntime() {
           .safeParse(JSON.parse(packet.payload))
         if (parsed.success) notifications.set(client, parsed.data.requestId)
       },
-      () => {}
+      () => {},
+      { window: true }
     )
   )
   const wait = async (test: () => boolean) => {
@@ -165,7 +166,7 @@ async function checkRuntime() {
     }
   }
   try {
-    await wait(() => host.clients().length === 2)
+    await wait(() => host.windows().length === 2)
     const id = randomUUID()
     await live.start("fixture", root, { conversationId: id })
     live.submit(id, randomUUID(), "first")
@@ -206,10 +207,11 @@ async function checkRuntime() {
       socket,
       late,
       () => {},
-      () => {}
+      () => {},
+      { window: true }
     )
     unsubscribers.push(disconnectLate)
-    await wait(() => host.clients().length === 3)
+    await wait(() => host.windows().length === 3)
     await invokeRuntime(socket, one, "mako:shutdown-ack", [
       notifications.get(one),
     ])
@@ -221,7 +223,7 @@ async function checkRuntime() {
     assert.equal(refused.operation.kind, "error")
     assert.deepEqual(completed, [])
     disconnectLate()
-    await wait(() => host.clients().length === 2)
+    await wait(() => host.windows().length === 2)
     notifications.clear()
     const retry = invokeRuntime(socket, one, "mako:lifecycle-command", [
       { kind: "wait", action: "quit" },

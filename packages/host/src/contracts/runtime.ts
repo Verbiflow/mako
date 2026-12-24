@@ -164,6 +164,8 @@ export { CORRELATION_HEADER } from "@mako/protocol/gateway-http"
 export const SESSION_PROOF_HEADER = "x-mako-session-proof"
 /** The live form (`@mako/protocol/live-form`) an `/events` subscriber reads; one that sends none reads form 1. */
 export const LIVE_FORM_HEADER = "x-mako-live"
+/** "1" from a desk window, the one stream that saves drafts as the host stops (docs/updates-and-exit.md). */
+export const WINDOW_STREAM_HEADER = "x-mako-window-stream"
 export const CorrelationIdSchema = z.string().regex(/^[\w=-]{1,128}$/)
 
 /**

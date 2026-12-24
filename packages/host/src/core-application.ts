@@ -107,7 +107,7 @@ export function openApplication({ methods, owner, late, devicesLink, deviceTrust
     jobs: shell.jobs,
     subscribed: shell.subscribed,
     emit,
-    clients: () => web()?.clients() ?? [],
+    windows: () => web()?.windows() ?? [],
     finish: (action, install) => {
       install?.()
       void owner.lifecycle.stop({ kind: "request", action })
