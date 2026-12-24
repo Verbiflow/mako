@@ -504,6 +504,12 @@ export class CursorProvider implements SessionProvider {
     return file ?? null
   }
 
+  /** Only the desktop chats share a store; a session kept in its own file is told of each write to it. */
+  async statShared(paths: string[]): Promise<Map<string, NativeFile> | null> {
+    const desktop = paths.filter((path) => this.isDesktopPath(path))
+    return desktop.length > 0 ? this.desktop.statShared(desktop) : new Map()
+  }
+
   async recordBytes(path: string): Promise<number | null> {
     return this.isDesktopPath(path) ? this.desktop.recordBytes(path) : null
   }
