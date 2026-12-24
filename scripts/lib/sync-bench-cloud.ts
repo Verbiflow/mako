@@ -69,6 +69,34 @@ export interface FakeBenchCloud extends BenchCloud {
   signInCallback(page: string): string
   /** A device's link as the list says it (with `links`), undefined before it ever linked. */
   linkOf(device: string): { up: boolean } | undefined
+  /** What clients were sent of their subscriptions so far, and how much of it was a batch's history page (`base`). */
+  delivered(): Delivered
+}
+
+/** Event frames a client was sent: how many and their bytes, and of them the frames carrying a history page whole. */
+export interface Delivered {
+  frames: number
+  bytes: number
+  baseFrames: number
+  baseBytes: number
+}
+
+/** The characters of every history page (`base`) in `value`, a frame as it was sent, its JSON lines read as they nest. */
+function baseCharacters(value: unknown): number {
+  if (typeof value === "string") {
+    if (!value.startsWith("{") || !value.includes('"base"')) return 0
+    return value.split("\n").reduce((sum, line) => {
+      try {
+        return sum + baseCharacters(JSON.parse(line))
+      } catch {
+        return sum
+      }
+    }, 0)
+  }
+  if (Array.isArray(value)) return value.reduce((sum: number, each) => sum + baseCharacters(each), 0)
+  if (!value || typeof value !== "object") return 0
+  return Object.entries(value).reduce((sum, [key, each]) =>
+    sum + (key === "base" && each && typeof each === "object" ? JSON.stringify(each).length : baseCharacters(each)), 0)
 }
 
 /** Runtimes' Sessions reports as the account took them: frames, rows they listed and said gone, and their bytes. */
@@ -171,6 +199,7 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
   const sockets = new Set<ServerSocket>()
   const threadWatch = new Set<string>()
   const counted: AccountReports = { frames: 0, rows: 0, gone: 0, bytes: 0 }
+  const delivered: Delivered = { frames: 0, bytes: 0, baseFrames: 0, baseBytes: 0 }
   // Each device's runtime links open now, and when its last one opened or closed: its `link` on the list.
   const linked = new Map<string, { open: number; at: string }>()
   const wakeSaid = new Map<string, WakeFacts>()
@@ -376,7 +405,15 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
           for (;;) {
             const event = await subscription.next().catch(() => undefined)
             if (!event) return
-            if (ws.readyState === ws.OPEN) ws.send(encodeGatewayClientFrame({ type: "event", event }))
+            const text = encodeGatewayClientFrame({ type: "event", event })
+            const base = baseCharacters(text)
+            delivered.frames += 1
+            delivered.bytes += Buffer.byteLength(text)
+            if (base) {
+              delivered.baseFrames += 1
+              delivered.baseBytes += base
+            }
+            if (ws.readyState === ws.OPEN) ws.send(text)
           }
         })()
       } else if (frame.type === "unsubscribe") {
@@ -384,6 +421,16 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
         subscriptions.delete(frame.stream)
       }
     })
+  }
+
+  const signInCallback = (page: string) => {
+    const asked = new URL(page)
+    const code = `code-${randomUUID()}`
+    codes.set(code, { challenge: asked.searchParams.get("code_challenge") ?? "", name: asked.searchParams.get("device_name") ?? "Mac", platform: asked.searchParams.get("platform") ?? "macOS", appVersion: asked.searchParams.get("app_version") })
+    const callback = new URL(asked.searchParams.get("redirect_uri") ?? "")
+    callback.searchParams.set("code", code)
+    callback.searchParams.set("state", asked.searchParams.get("state") ?? "")
+    return callback.href
   }
 
   server.listen(0, "127.0.0.1")
@@ -395,6 +442,7 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
     name: "fake",
     local: true,
     reported: () => ({ ...counted }),
+    delivered: () => ({ ...delivered }),
     wakeSaid: (id) => wakeSaid.get(id),
     pinWake: (id, facts) => void wakePinned.set(id, facts),
     linkOf: (id) => {
@@ -404,18 +452,10 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
     presence: false,
     account: async () => ({ email: account.email }),
     async signIn(page) {
-      const answered = await fetch(this.signInCallback(page), { redirect: "manual" })
+      const answered = await fetch(signInCallback(page), { redirect: "manual" })
       if (answered.status >= 400) throw new Error(`the host's sign-in refused its code: ${answered.status}`)
     },
-    signInCallback(page) {
-      const asked = new URL(page)
-      const code = `code-${randomUUID()}`
-      codes.set(code, { challenge: asked.searchParams.get("code_challenge") ?? "", name: asked.searchParams.get("device_name") ?? "Mac", platform: asked.searchParams.get("platform") ?? "macOS", appVersion: asked.searchParams.get("app_version") })
-      const callback = new URL(asked.searchParams.get("redirect_uri") ?? "")
-      callback.searchParams.set("code", code)
-      callback.searchParams.set("state", asked.searchParams.get("state") ?? "")
-      return callback.href
-    },
+    signInCallback,
     async phone() {
       const browser = [...devices.values()].find((entry) => entry.kind === "browser") ?? device("browser", "Phone", "iOS", null)
       const { token: value, expiresAt } = token(browser.id)

@@ -17,7 +17,7 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
-import { fakeCloud } from "./lib/sync-bench-cloud.ts"
+import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -347,7 +347,8 @@ async function device(): Promise<void> {
       const shown = projection.projectAcp(held)
       const families = new Map<string, string[]>()
       const add = (key: string, value: unknown) => {
-        const text = JSON.stringify(value)
+        // A paged output's read token is each reader's own view of it, never what it shows.
+        const text = JSON.stringify(value, (name, each: unknown) => (name === "token" ? undefined : each))
         const keys = new Set([...text.matchAll(MARKER)].map((match) => `${match[1]}${match[2]}`))
         for (const family of keys) families.set(family, [...(families.get(family) ?? []), text])
         void key
@@ -356,6 +357,20 @@ async function device(): Promise<void> {
       for (const step of shown.plan) add("plan", step)
       for (const file of shown.files) add("file", file)
       return Object.fromEntries([...families].map(([key, parts]) => [key, parts.join("\n")]))
+    },
+    /** Opens each paged tool output of `conversation` whose call names `call`, as its row reads the rest when opened. */
+    expand: async (args) => {
+      const conversation = z.string().parse(args.conversation), call = z.string().parse(args.call)
+      const held = acp?.acpStore.get().conversations[conversation]
+      if (!held || held.kind !== "live" || !projection) return 0
+      const { loadLiveHistoryDetail } = await import("../src/state/live-history.ts")
+      const RestSchema = z.object({ id: z.string(), rest: z.object({ live: z.object({ token: z.string(), at: z.unknown() }) }).loose() }).loose()
+      const paged = projection.projectAcp(held).messages.flatMap((message) => message.blocks)
+        .flatMap((block) => { const read = RestSchema.safeParse(block); return read.success && read.data.id.includes(call) ? [read.data] : [] })
+      // SAFETY: `at` is the address the host wrote for this output, passed back as it came.
+      for (const block of paged) await loadLiveHistoryDetail(conversation, block.rest.live.token, block.rest.live.at as Parameters<typeof loadLiveHistoryDetail>[2])
+      scan()
+      return paged.length
     },
     /**
      * The bytes of the image `name` the desk draws in `conversation`, read as its preview reads them: carried inline,
@@ -724,7 +739,7 @@ async function driver(): Promise<void> {
   await sleep(2_000)
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; error?: string; writeMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -791,6 +806,13 @@ async function driver(): Promise<void> {
       const caused = kind === "approval" ? { from: answeredAt, marker: `mkask${n}w2` } : kind === "watcher-send" ? { from: sentAt, marker: `mksent${n}w1` } : undefined
       const landed = caused?.from !== undefined ? owner.seen.get(caused.marker) : undefined
       if (caused?.from !== undefined && landed !== undefined) sample.writeMs = Math.round(landed - caused.from)
+      // A long output's rest is read when its row opens: opened on both, its last line is shown once it's read.
+      if (kind === "large-output") {
+        const opened = now()
+        const [mineOpened, theirsOpened] = await Promise.all([owner.ask("expand", { conversation: id, call: `call_big${n}` }), watcher.ask("expand", { conversation: id, call: `call_big${n}` })])
+        sample.openMs = Math.round(now() - opened)
+        if (!mineOpened && !theirsOpened) sample.openMs = undefined
+      }
       sample.ownerAt = markers.map((marker) => owner.seen.get(marker))
       sample.watcherAt = markers.map((marker) => watcher.seen.get(marker))
       const family = `${FAMILY[kind]}${n}`
@@ -815,15 +837,21 @@ async function driver(): Promise<void> {
   }
 
   const bytesBefore = { owner: { ...ownerLink.bytes }, watcher: { ...watcherLink.bytes } }
+  const deliveredBefore = cloud.delivered()
   for (let round = 1; round <= Number(values.rounds); round++) for (const kind of kinds) await item(kind, round, "none")
-  const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down }
+  const deliveredAfter = cloud.delivered()
+  // What the watcher's subscriptions were sent while nothing was disturbed, and how much of it was a resent history page.
+  const delivered = Object.fromEntries(Object.entries(deliveredAfter).map(([key, value]) => [key, value - deliveredBefore[key as keyof Delivered]]))
+  const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, delivered }
   for (const disturbance of ["cut", "stall", "owner-stall"] as const) for (const kind of kinds) await item(kind, 0, disturbance)
 
   /* -- the scorecard */
   const pct = (xs: number[], p: number) => (xs.length ? Math.round(xs[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))]! * 10) / 10 : null)
   const card = kinds.map((kind) => {
     const steady = samples.filter((sample) => sample.kind === kind && sample.disturbance === "none")
+    // A long output's last line is read when its row opens on each desk (`openMs`), so only its first line is pushed.
     const lags = steady.flatMap((sample) => sample.markers.flatMap((_, index) => {
+      if (kind === "large-output" && index > 0) return []
       const mine = sample.ownerAt[index], theirs = sample.watcherAt[index]
       return mine === undefined || theirs === undefined ? [] : [theirs - mine]
     })).sort((a, b) => a - b)
@@ -844,6 +872,7 @@ async function driver(): Promise<void> {
       stall: survived("stall"),
       ownerStall: survived("owner-stall"),
       writeMs: steady.flatMap((sample) => (sample.writeMs === undefined ? [] : [sample.writeMs])),
+      openMs: steady.flatMap((sample) => (sample.openMs === undefined ? [] : [sample.openMs])),
       errors: steady.flatMap((sample) => (sample.error ? [sample.error] : [])),
     }
   })
@@ -855,7 +884,7 @@ async function driver(): Promise<void> {
   const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |", "|---|---|---|---|---|---|---|---|",
     ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`)].join("\n")
   report.table = table
-  process.stdout.write(`${table}\n`)
+  process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters)\n`)
   if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
   await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
   await sleep(2_000)
