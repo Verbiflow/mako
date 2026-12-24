@@ -361,6 +361,12 @@ function closeClient(how: "exit" | "menu-bar" | "relaunch" = "exit", beforeRelau
   })
 }
 
+/** A local close that didn't finish: the windows stay, each saying why. */
+function stayOpen(error: Error) {
+  closingLocally = false
+  for (const window of BrowserWindow.getAllWindows()) sendEvent(window.webContents, { type: "notice", level: "error", message: error instanceof Error ? error.message : "A draft could not be saved. Mako stayed open." })
+}
+
 /**
  * Quit, with Mako in the menu bar: the windows close, drafts saved, and the desktop stays there with the host and its
  * agents. The Dock icon goes too: a Dock icon with no window reads as an app still open, which is just what Quit
@@ -494,10 +500,7 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
       alive: (pid) => { try { process.kill(pid, 0); return true } catch { return false } },
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       log: (message, fields) => hostWarn("desktop", message, fields),
-    }).then((outcome) => hostLog("desktop", "restart found its host", { outcome }))).catch((error) => {
-      closingLocally = false
-      for (const window of BrowserWindow.getAllWindows()) sendEvent(window.webContents, { type: "notice", level: "error", message: error instanceof Error ? error.message : "A draft could not be saved. Mako stayed open." })
-    })
+    }).then((outcome) => hostLog("desktop", "restart found its host", { outcome }))).catch(stayOpen)
   },
   "mako:checkout-update": async (event, action) => {
     const parent = BrowserWindow.fromWebContents(event.sender)
@@ -524,10 +527,7 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
       BrowserWindow.fromWebContents(event.sender)?.close()
       finishClientShutdown()
     } else if (!closingLocally) {
-      void closeClient(menuBar ? "menu-bar" : "exit").catch((error) => {
-        closingLocally = false
-        for (const window of BrowserWindow.getAllWindows()) sendEvent(window.webContents, { type: "notice", level: "error", message: error instanceof Error ? error.message : "A draft could not be saved. Mako stayed open." })
-      })
+      void closeClient(menuBar ? "menu-bar" : "exit").catch(stayOpen)
     }
   },
 }
@@ -871,9 +871,7 @@ async function start() {
     })
   })
   // What only this process can do for the host: Mako.app's grants, window capture, agents' windows and its own update.
-  const pages = deskPageAnswers({ agentView: (previewId) => openWindow({ agentView: previewId }), frame: (frame) => desktopLink?.frame(frame) })
-  deskPages = pages.contents
-  const video = liveVideoAnswers({ directory, frame: (frame) => desktopLink?.frame(frame), page: pages.contents })
+  const pages = pageAnswers()
   // The agent's pointer over the app windows agents drive on this screen; the person watching it is the viewer.
   // Loaded at an agent's first native action, off the path to the first window.
   let agentPointer: Promise<AgentPointerOverlay> | undefined
@@ -906,7 +904,6 @@ async function start() {
       "agent-pointer": async (pointer) => (await pointerOverlay()).show(pointer),
       "agent-drive": async (drive) => ("leave" in drive && !agentDrive ? false : (await driveOverlay()).show(drive)),
       ...pages.handlers,
-      ...video.handlers,
       "update-check": () => updater.check(),
       "update-install": async () => { updater.install(); return null },
     },
@@ -917,7 +914,6 @@ async function start() {
     },
     detached: (complete) => {
       disconnect = complete ? "ended" : "lost"
-      video.forget()
       pages.forget()
       void agentPointer?.then((overlay) => overlay.dispose())
       void agentDrive?.then((overlay) => {
@@ -981,6 +977,14 @@ async function retireOldDeskCode(): Promise<void> {
 }
 
 /** The agent views app: windows for the host that started it, while it's there, and nothing for a person. */
+/** This process's own pages and their video, as either link answers the host for them. */
+function pageAnswers() {
+  const pages = deskPageAnswers({ agentView: (previewId) => openWindow({ agentView: previewId }), frame: (frame) => desktopLink?.frame(frame) })
+  deskPages = pages.contents
+  const video = liveVideoAnswers({ directory, frame: (frame) => desktopLink?.frame(frame), page: pages.contents })
+  return { handlers: { ...pages.handlers, ...video.handlers }, forget() { video.forget(); pages.forget() } }
+}
+
 async function startAgentViews() {
   app.dock?.hide()
   const location = runtimeLocation(dataRoot)
@@ -995,17 +999,12 @@ async function startAgentViews() {
   await app.whenReady()
   closeOnSignals()
   await serveWindows()
-  const pages = deskPageAnswers({ agentView: (previewId) => openWindow({ agentView: previewId }), frame: (frame) => desktopLink?.frame(frame) })
-  deskPages = pages.contents
-  const video = liveVideoAnswers({ directory, frame: (frame) => desktopLink?.frame(frame), page: pages.contents })
+  const pages = pageAnswers()
   desktopLink = new DesktopLink({
     socket: () => runtime.socket,
     role,
-    handlers: { ...pages.handlers, ...video.handlers },
-    detached: () => {
-      video.forget()
-      pages.forget()
-    },
+    handlers: pages.handlers,
+    detached: pages.forget,
     finished: () => leaveAgentViews("its host let it go"),
   })
   desktopLink.start()
