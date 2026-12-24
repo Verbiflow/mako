@@ -420,7 +420,7 @@ A tool that was only a mode of another is that tool's mode, so a listing pays fo
 | `app_probe` | `app_status` with `probe: true` |
 | `appearance_get` | `appearance_set` naming nothing to change |
 | `recipe_guide` | `recipe_save` with `guide` (`index`, a section or `all`) |
-| `thread_history` | `thread_search` for `action: "search"`; `thread_read` for the rest, picked by what the call names: nothing or `index: true` for `turns`, `turns` for `read`, `ref` for `payload`, `export: true`, `thread: "project"` for `list`, `sessions` for `batch`; `read` without `turns`, the newest turn, is that turn's number from the index |
+| `thread_history` | `thread_search` for `action: "search"`; `thread_read` for the rest, picked by what the call names: nothing or `index: true` for `turns`, `turns` for `read`, `ref` for `payload`, `export: true`, `thread: "project"` for `list`, `sessions` for `batch`; `read` without `turns`, the newest turn, is `turns: "last"` |
 
 No listing names the old tools (`hideMergedTools`), and each still answers a call as it did: a harness session
 listed before an update, or a model that read an old name in its transcript, may call one. They go once the link
