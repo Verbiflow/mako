@@ -22,6 +22,8 @@ import type { Waiting } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { z } from "zod"
+import { setFlagsFromString } from "node:v8"
+import { runInNewContext } from "node:vm"
 import { mkdirSync, mkdtempSync, realpathSync, statSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { journalOpened } from "@mako/host/conversations/journal-reclaim"
@@ -1455,6 +1457,27 @@ test("a watched conversation's batch too large for the gateway goes as the notic
   const notice = splitRuntimeEventLine(live[1]!)
   assert.deepEqual(JSON.parse(notice?.payload ?? "{}"), { type: "live-batch", batch: { id: "c-1", revision: 7, epoch: "e-1", updates: [], historyChanged: true } }, "its history changed, at its revision: the watcher reads it again")
   assert.ok(live[0]!.includes("a line"), "one that fits goes whole")
+})
+
+test("a watched conversation's kept update holds its lines alone, not a page patch only a direct watcher reads", async () => {
+  const collect: () => void = (setFlagsFromString("--expose-gc"), runInNewContext("gc"))
+  const publisher = new SessionPublisher({ rows: () => [row(1)], now: () => NOW, schedule: () => {} })
+  const link = { link: await newLink(), served: { version: 6, sessions: () => true, ephemeral: () => false, live: () => true } }
+  publisher.report(link)
+  publisher.watch(link.link, ["c-1"])
+  // Published, then let go of by its caller, as the host's conversations do: only what the publisher kept holds it.
+  const published = () => {
+    const patched = { id: "c-1", revision: 8, epoch: "e-1", updates: [], basePatch: { from: 40, entries: [{ type: "text", id: "answer-41", text: "x".repeat(64 * 1024) }] } }
+    // SAFETY: a batch as a live driver sends one, with the page patch a reader of form 4 is sent in its notice's place.
+    const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: "c-1", revision: 8, epoch: "e-1", updates: [], historyChanged: true }, patched } as never)
+    publisher.event("event", event)
+    assert.ok(Object.getOwnPropertyDescriptor(event, "patched")?.get, "its gateway line didn't write the patch, which no gateway watcher reads (`payloadFor`)")
+    return new WeakRef(patched)
+  }
+  const patch = published()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  collect()
+  assert.equal(patch.deref(), undefined, "kept to be sent again on a new link, it doesn't keep the patch")
 })
 
 test("a watched conversation's updates go out on a link as soon as it's served; what the gateway didn't relay goes again on the next, from what it says it got, once; past what's kept, its watchers read it again", async () => {
