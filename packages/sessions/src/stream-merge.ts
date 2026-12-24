@@ -190,9 +190,13 @@ export interface MergedEntry {
   place?: number
 }
 
-/** `mergeStream` as `Steps`: the same merge, stopping every `ITEMS_PER_STEP` items. */
+/**
+ * `mergeStream` as `Steps`: the same merge, stopping every `ITEMS_PER_STEP` items. With `suffix`, `record` is the end of
+ * what the stream holds, a page of it beginning after the stream does: the stream's items before the first the two
+ * agree on are of the record's earlier pages, and stand for none of these.
+ */
 export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Entry[], differences: readonly StreamDifference[] = [], cutOff?: ReadonlySet<string>,
-  onMerged?: (entry: Entry, merged: number, at: MergedEntry) => Entry): Steps<StreamMerge> {
+  onMerged?: (entry: Entry, merged: number, at: MergedEntry) => Entry, suffix = false): Steps<StreamMerge> {
   const cut = cutOffEntries(stream, cutOff)
   const left = yield* units(record)
   const right = yield* units(stream)
@@ -218,6 +222,9 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
       unaligned: true,
     }
   }
+  // A page of the record that begins after the stream does: the stream's items before the first they agree on are none
+  // of its items' other side.
+  const earlier = suffix ? steps.find((step) => step.kind === "same")?.stream ?? right.length : 0
   // An item both hold elsewhere in the same turn moved; what is left of a
   // run between two that agree pairs in order, kind by kind: one item said
   // twice, one way by the stream and another by the record. What the
@@ -236,7 +243,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     const held = turns.get(turn) ?? { records: [], streams: [] }
     turns.set(turn, held)
     if (step.kind === "record") held.records.push(step.record)
-    else held.streams.push(step.stream)
+    else if (step.stream >= earlier) held.streams.push(step.stream)
   }
   for (const { records, streams } of turns.values())
     for (const at of records)
@@ -258,7 +265,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     while (end < steps.length && steps[end]!.kind !== "same") end++
     const streams: number[] = []
     for (const step of steps.slice(start, end))
-      if (step.kind === "stream" && !taken.has(step.stream) && !declared(differences, "stream-only", stream[right[step.stream]!.from]!)) streams.push(step.stream)
+      if (step.kind === "stream" && step.stream >= earlier && !taken.has(step.stream) && !declared(differences, "stream-only", stream[right[step.stream]!.from]!)) streams.push(step.stream)
     for (const step of steps.slice(start, end)) {
       if (step.kind !== "record" || partner.has(step.record)) continue
       const unit = left[step.record]!
@@ -308,14 +315,27 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
       entries[index] = onMerged(entries[index]!, index, index === loose && place !== undefined ? { place } : {})
     loose = undefined
   }
+  // The places a wordless entry the record kept took (`appendPair`), which no words after it take again.
+  const wordlessPlaced = new Set<number>()
   const appendPair = (a: Unit, b: Unit) => {
-    // Words take the place of the wordless blocks just before them in their reply, the first of which opened it live.
+    // Words take the place of the wordless blocks just before them in their reply, the first of which opened it live,
+    // unless the record kept that one (below).
     let place = b.from
     if (words(b) && !opensReply(stream[b.from]!))
-      while (place > 1 && drawsNothing(stream[place - 1]!) && !endsReply(stream[place - 1]!)) place--
-    const opens = words(b) && loose !== undefined
+      while (place > 0 && drawsNothing(stream[place - 1]!) && !endsReply(stream[place - 1]!) && !wordlessPlaced.has(place - 1)) place--
+    // A run only the record holds opens the reply these words go on in when it begins with one of its entries; a marker
+    // or a prompt it holds alone is no reply, and the words keep the place.
+    const opens = words(b) && loose !== undefined && isReplyEntry(entries[loose]!)
     settle(opens ? place : undefined)
-    mergedPair(record, a, stream, b).forEach((entry, index) => merged(entry, { row: b.from, ...index === 0 && !opens && { place } }))
+    // The record's own wordless entry ending this pair (empty thinking it kept, which rides with the item before it)
+    // takes the place of the stream's that ends it, when the reply it opens goes on in the record's next entry: as the
+    // stream's opened that reply live.
+    const pair = mergedPair(record, a, stream, b)
+    const kept = pair.length > 1 && b.to - b.from > 1 && drawsNothing(pair.at(-1)!) && drawsNothing(stream[b.to - 1]!) &&
+      opensFor(pair.at(-1)!, record[a.to]) ? b.to - 1 : undefined
+    if (kept !== undefined) wordlessPlaced.add(kept)
+    pair.forEach((entry, index) => merged(entry, index === pair.length - 1 && kept !== undefined ? { row: kept, place: kept }
+      : { row: b.from, ...index === 0 && !opens && { place } }))
   }
   const fromRecord = (index: number) => {
     const a = left[index]!
@@ -333,7 +353,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
   const fromStream = (index: number) => {
     const b = right[index]!
     streamAt = b.to
-    if (taken.has(index)) return
+    if (taken.has(index) || index < earlier) return
     if (declared(differences, "stream-only", stream[b.from]!, cut.has(b.from))) {
       settle()
       let kept = 0
@@ -435,6 +455,11 @@ function* units(entries: readonly Entry[]): Steps<Unit[]> {
     found.push(unit)
   }
   return found
+}
+
+/** Whether `wordless` would open a reply that `next`, the record's entry after it, goes on in on the desk. */
+function opensFor(wordless: Entry, next: Entry | undefined): boolean {
+  return !endsReply(wordless) && next !== undefined && isReplyEntry(next) && !opensReply(next)
 }
 
 /** An entry that opens a reply of its own on the desk, naming its model. */

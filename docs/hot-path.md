@@ -197,9 +197,12 @@ Four rules hold this together, and each has a specific failure it prevents:
   turn alike. The merge gives each place to one entry (`MergedEntry`), so a
   name never depends on which page a desk holds: where the record splits a
   reply the stream said as one, only its first part takes the place; the words
-  of a reply take the place of the empty thinking that opened it live; and
-  something only the record holds at the start of a reply opens it under the
-  place of the words that follow. A call keeps its live id beside its place
+  of a reply take the place of the empty thinking that opened it live, unless
+  the record kept that thinking, which then takes it; and a reply entry only
+  the record holds at the start of a reply opens it under the place of the
+  words that follow (a marker or prompt only the record holds takes none). A
+  base page that begins after the live part is stamped as the whole base is,
+  so its items keep their names once the pages before it are read in. A call keeps its live id beside its place
   where the record names it otherwise (OpenCode's `ses_…:call_1`, kept as
   `call_1`: `liveId`), and a steer names its prompt by the request it streamed
   with. A merge over a base it stamped before keeps each entry stamped so as
