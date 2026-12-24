@@ -172,7 +172,10 @@ It holds a launch in two places (`scripts/lib/harness-launch-check.mjs`):
   then runs the next of that name on the PATH (`scripts/lib/harness-shim.mjs`), keeping the process on POSIX. There is
   one folder of shims per PATH, made once in the temporary folder for this checkout and Node; a shim never runs another,
   nor a link to one, and a folder by that name that isn't this user's alone (another user may make one first in a
-  shared temporary folder) is never used: a folder of its own is made under a name nobody could guess.
+  shared temporary folder) is never used: a folder of its own is made under a name nobody could guess. The folder is
+  named for everything in it, so a changed shim is a new folder, never an older checkout's reused. A child given an
+  environment with no PATH (`{ env: { HOME } }`) gets the shims before the folders its shell would search without one
+  (`/usr/local/bin`, `/usr/bin`, `/bin`), and not the working folder, which a shell's own default has too.
 - **Shell startup files.** A shell's startup files can put other folders before the shims: the person's `~/.zshrc`
   and `~/.zprofile` put the folders their harnesses install in first (`~/.local/bin`, `~/.opencode/bin`, `~/.grok/bin`,
   nvm's), a login shell's `path_helper` puts `/usr/local/bin` first, where npm and Homebrew on Intel put CLIs, and
@@ -183,26 +186,37 @@ It holds a launch in two places (`scripts/lib/harness-launch-check.mjs`):
 - **In process, for what a shim can't see.** A launch this process makes by a harness's path, Node running a harness's
   script (Claude Code's `cli.js`, the Cursor SDK's child, which takes no `NODE_OPTIONS`), or inline Node that runs a
   harness's executable (Mako's ConPTY bridge on Windows). Every child takes the guard in `NODE_OPTIONS` and
-  `MAKO_SEALED`, so Node anywhere below is held the same way, and a harness Node runs as a script is checked as it loads.
+  `MAKO_SEALED`, so Node anywhere below is held the same way, and a harness Node runs as a script, or loads in a
+  process of its own (`node -e 'require(…/cli.js)'`, a loader script that imports it), is checked as it loads.
 
 What none of these sees, and isn't held by the guard. Each is left because the guard is there to stop a send by
-accident, and each takes a deliberate step or a shell no script here uses. A host anywhere below is still sealed, and
-the test's static check refuses a script in the repository that starts a harness the first four ways:
+accident, and each takes a deliberate step or a shell no script here uses. A host anywhere below is still sealed.
 
-- A line that puts a folder before the shims (`PATH=dir:$PATH`) and then starts a harness through `exec`, `command`,
-  `env` or `xargs`: these look past the guard's function, and holding them would mean parsing every shell line.
-- Linux's `sh` (dash) as a login shell, whose `~/.profile` may put a harness folder first: a login dash reads only
-  `/etc/profile` and `~/.profile`, and no variable names another file for the guard to put first.
-- fish's and PowerShell's profiles: neither reads a startup file the guard can name in the environment, and a script
-  here starts PowerShell with `-NoProfile`.
+- A line that changes its PATH (`PATH=dir:$PATH`, zsh's `path=(…)`, `env -P dir`, `env -S 'PATH=…'`) and then starts
+  a harness through any program that runs its argument (`exec`, `exec -a`, `command`, `env`, `xargs`, `nohup`, `nice`,
+  `timeout`, `caffeinate`, Perl, Python): these look past the guard's function, and holding them would mean knowing
+  every program that runs another.
+- A shell that reads none of the guard's startup files, whose own or a line before puts a harness folder first:
+  Linux's `sh` (dash) and ksh, which name no startup file a variable can put first except an interactive one's `ENV`;
+  tcsh and csh (`.tcshrc`, `.cshrc`); fish; PowerShell's profile; and `zsh -f` or `zsh --emulate sh`, which read none
+  by choice. A script here starts PowerShell with `-NoProfile`.
 - An interactive bash's alias for a harness from `~/.bashrc`: an alias comes before a function, and `BASH_ENV`, the
   file the guard can name, isn't read by an interactive bash.
-- A child that resets its PATH (`env -i`): it drops the shims with everything else, and must then name a harness's
-  folder (`PATH=`), which the static check sees in a script here.
-- A program that isn't Node starting a harness by its full path: the shims only see a name, and holding a path means
-  holding the program, which only an OS sandbox could.
+- A shell under `env -i`: it searches its own default folders, `/usr/local/bin` and the working folder among them,
+  and nothing between it and the guard sees its environment. (Node's child given no PATH gets the shims, above.)
+- A program that isn't Node starting a harness by its full path, or a harness's script run on bun or deno: the shims
+  only see a name, and holding a path means holding the program, which only an OS sandbox could.
+- A hard link or a copy of a harness's file under another name, outside its install's folder: a file is known by its
+  real path and name, and knowing one by its contents would mean reading every program a script starts.
 - On Windows, a native program that starts a harness's `.exe` by name: Windows finds an `.exe` before a batch file,
   and as with a full path, only an OS sandbox could hold it.
+
+The test's static check keeps the first four out of the repository: it refuses a command in a script, a shell script
+or an npm script that changes its PATH (`env -i` among the ways) and then names a harness, held or not, or that runs a
+harness in one of those shells, and says the line and the form. It reads each string and each call's program and
+arguments on its own, so a PATH change in one command doesn't flag a harness in another; a harness or a shell named by
+a variable it doesn't see. A workflow's steps run in CI's own shell, which the guard never runs under; what they reach
+is the CI check's.
 
 `pointAt` points each harness at a scripted model; a run that sends no prompt (listing servers, reading hooks,
 generating a schema) points it nowhere with `pointNowhere`, a closed port on this computer, so a prompt it sent anyway
@@ -223,29 +237,31 @@ script's own. A packaged app doesn't take the guard through `NODE_OPTIONS` (Elec
 host is sealed through `MAKO_SEALED`, and it runs on the person's sign-ins only through `readPersonSignIns`, which
 refuses the person's home however it is named: through a link, or in another case on macOS.
 
-The guard costs a script's launches little: one that starts no harness costs a name lookup, and the file system is
-read only for a harness's name, Node or a path, whose real file is then read. A harness started by name through a shim
-costs one Node start for the check. A zsh or bash a guarded script starts reads one startup file of the guard's per
-stage, with no process of its own. A sealed host pays one settings read per harness launch, on a path that starts a
-process anyway.
+The guard costs a script's launches little: a guarded Node process reads the host's list of harnesses once, and checks
+each module it loads against the harnesses' script paths; one that starts no harness costs a name lookup, and the file
+system is read only for a harness's name, Node or a path, whose real file is then read. A harness started by name
+through a shim costs one Node start for the check. A zsh or bash a guarded script starts reads one startup file of the
+guard's per stage, with no process of its own. A sealed host pays one settings read per harness launch, on a path that
+starts a process anyway.
 
 `npm run test:real-model-guard` (in the pull request gate) holds all of this. No script reads a credential, API key,
-token or keychain item unless a guard call comes before the read in the same function (or a counted exemption says
-why it sends nothing). Every chain and CI list skips its real parts, including a script that reaches a chokepoint only
-through a helper it imports. Every script that can start a harness or a host loads the launch guard (or starts its host
-through a helper that seals it), every child given a home of its own starts from `withoutAccounts`, every OpenCode
-stand-in config comes from `openCodeStandIn`, and no script starts a harness in one of the shell forms above
-that the guard doesn't hold. Each harness is refused with nothing pointing it at a stand-in, by name
-or path from Node and by name from a shell, and starts once `pointAt` points it at one; each other way of starting
-one the guard knows of is refused (a probe of a program the computer lacks is counted as not run); each reader holds
-the cases a reader once got wrong; a harness is held after a shell's startup files put its folder first (a home whose
-every startup file does, and an alias), by its install's real file or a link of any name to it, and without a folder
-it must be told; a sealed host refuses each harness on a hosted model or in the user's own home, sends no credential
-to another computer,
-reads a session's, a native run's and a utility call's launch end to end, and reaches no account through a launch
-with no holder or a harness process it spawns; and the guard refuses and skips as it says. It runs on Windows too: `npx tsx scripts/test-real-model-guard.ts`. No file in the repository sets
-`MAKO_REAL_MODELS`, not a suite, a workflow or a script: only the person does, on the command line of a run of their
-own. No CI job runs a real model.
+token or keychain item unless a guard call comes before the read in the same function (or a counted exemption says why
+it sends nothing). Every chain and CI list skips its real parts, including a script that reaches a chokepoint only
+through a helper it imports. Every script that can start a harness or a host loads the launch guard (or starts its
+host through a helper that seals it), every child given a home of its own starts from `withoutAccounts`, every
+OpenCode stand-in config comes from `openCodeStandIn`, and no script starts a harness in one of the shell forms above
+that the guard doesn't hold, which a hit names by its line and form. Each harness is refused with nothing pointing it
+at a stand-in, by name or path from Node and by name from a shell, and starts once `pointAt` points it at one; each
+other way of starting one the guard knows of is refused (a probe of a program the computer lacks is counted as not
+run); each reader holds the cases a reader once got wrong; a harness is held after a shell's startup files put its
+folder first (a home whose every startup file does, and an alias), by its install's real file or a symbolic link of
+any name to it, by its script loaded in a process of its own, from a child given no PATH, and without a folder it must
+be told; a sealed host refuses each harness on a hosted model or in the user's own home, sends no credential to
+another computer, reads a session's, a native run's and a utility call's launch end to end, and reaches no account
+through a launch with no holder or a harness process it spawns; and the guard refuses and skips as it says. It runs on
+Windows too: `npx tsx scripts/test-real-model-guard.ts`. No file in the repository sets `MAKO_REAL_MODELS`, not a
+suite, a workflow or a script: only the person does, on the command line of a run of their own. No CI job runs a real
+model.
 
 ## Testing a host or desk change
 
