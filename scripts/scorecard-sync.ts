@@ -113,6 +113,7 @@ const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().option
 const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
 const MaybePermissionSchema = PermissionSchema.nullable()
 const ItemsSchema = z.record(z.string(), z.string())
+const ShownSchema = z.object({ role: z.string().optional(), blocks: z.json().optional() })
 const MediaSchema = z.object({ kind: z.string().optional(), sha256: z.string().optional(), size: z.number().optional(), error: z.string().optional() })
 /** Each kind's marker family: what the owner's desk and the watcher's both draw of it. */
 const FAMILY = {
@@ -666,6 +667,14 @@ function peer(name: string, channel: Channel): Promise<Peer> {
 }
 
 /** Where two desks' drawings of an item part: the first character they differ at, and a little of each from there. */
+/**
+ * What a family's items show, as `items` wrote them, one JSON line each: each item's role and blocks, ids left out.
+ * The same words read from the owner's record and from its live state carry other ids and the record's anchor.
+ */
+function shownWords(text: string): string {
+  return text.split("\n").map((line) => JSON.stringify(ShownSchema.parse(JSON.parse(line, (key: string, value: JsonValue) => (key === "id" ? undefined : value))))).join("\n")
+}
+
 function difference(key: string, mine: string | undefined, theirs: string | undefined): string {
   if (mine === undefined || theirs === undefined) return `${key}: ${mine === undefined ? "the owner" : "the watcher"} drew none of it`
   let at = 0
@@ -810,7 +819,7 @@ async function driver(): Promise<void> {
   await sleep(2_000)
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -898,6 +907,8 @@ async function driver(): Promise<void> {
       const differs = families.filter((key) => mine?.[key] !== theirs?.[key])
       sample.complete = families.every((key) => mine?.[key] !== undefined) ? differs.length === 0 : null
       if (differs.length) sample.diff = differs.map((key) => difference(key, mine?.[key], theirs?.[key])).join("\n")
+      // Whether what differs is only how the items are kept: the same words shown, under other ids on one of the two desks.
+      if (differs.length) sample.sameWords = differs.every((key) => mine?.[key] !== undefined && theirs?.[key] !== undefined && shownWords(mine[key]) === shownWords(theirs[key]))
       if (kind === "image") {
         // An image is complete where the watcher's desk loads the same bytes the owner's does, however it's carried.
         const [ownerImage, watcherImage] = await Promise.all([owner.ask("media", { conversation: id, name: `mkimg${n}w1.png` }), watcher.ask("media", { conversation: id, name: `mkimg${n}w1.png` })]).then((both) => both.map((each) => MediaSchema.parse(each)))
