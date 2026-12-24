@@ -1,6 +1,15 @@
 import { spawn, type ChildProcess } from "node:child_process"
 
 /**
+ * Options for each ssh session the scorecard opens. A link that drops without closing ends it within 30 s (no answer to
+ * six keepalives, 5 s apart), so a tunnel's device sees its channel close and stops, and a cleanup command can't hang on
+ * a computer that's gone. Each session its own connection, whatever the person's ssh config says: a shared master
+ * (ControlPersist) would hold a command's output open past its end, so it would end only at its deadline. Options given
+ * here win over the config, but ssh doesn't pass them to a ProxyJump hop, whose own connection follows the config.
+ */
+export const SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=6", "-o", "ControlMaster=no", "-o", "ControlPath=none"]
+
+/**
  * A command the scorecard (`scripts/scorecard-sync.ts`) runs on another computer through `program` (ssh), `what` it
  * does, given `input` on its stdin: what it says on stdout, decoded as one UTF-8 stream so a character split between two
  * chunks comes through whole. Its stderr only explains a failure. One that hasn't ended in `withinMs` is ended with its

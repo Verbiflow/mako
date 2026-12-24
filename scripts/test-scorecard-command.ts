@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { boundedCommand } from "./lib/scorecard-command.ts"
+import { boundedCommand, SSH_OPTIONS } from "./lib/scorecard-command.ts"
 
 // How the scorecard (scripts/scorecard-sync.ts) runs a command on another computer: its answer whole, and never longer
 // than its deadline, nor at the cost of the scorecard itself.
@@ -16,14 +16,20 @@ assert.equal(await boundedCommand(process.execPath, node("process.stdout.write('
 // The answer is all of what was said, even what's said after the command itself has exited (by what it started).
 assert.equal(await boundedCommand(process.execPath, node("require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => process.stdout.write(\\'late\\'), 300)'], { stdio: ['ignore', 'inherit', 'inherit'] }).unref(); process.stdout.write('early ')"), { what: "late", input: "", withinMs: 5_000 }), "early late", "all of its output")
 
-// A command that hangs is ended at its deadline, and said to have: it, and what it started, are gone.
+// A command that hangs is ended at its deadline, and said to have: it, and what it started (as a ProxyCommand would be),
+// are gone, its whole process group.
 const started = Date.now()
-// Known by a mark of this run's own in its command, so the check finds it and nothing else.
+// Known by a mark of this run's own in its command and its child's, so the check finds them and nothing else.
 const mark = `hanging-${randomUUID()}`
-await assert.rejects(boundedCommand(process.execPath, node(`/* ${mark} */ setTimeout(() => {}, 5_000)`), { what: "hanging", input: "", withinMs: 500 }), /^Error: hanging didn't answer in 0.5 s$/)
+const hanging = `/* ${mark} */ require("node:child_process").spawn(process.execPath, ["-e", "/* ${mark} */ setTimeout(() => {}, 5_000)"], { stdio: "ignore" }); setTimeout(() => {}, 5_000)`
+await assert.rejects(boundedCommand(process.execPath, node(hanging), { what: "hanging", input: "", withinMs: 500 }), /^Error: hanging didn't answer in 0.5 s$/)
 assert.ok(Date.now() - started < 2_000, "at its deadline")
 await new Promise((resolve) => setTimeout(resolve, 200))
-assert.equal(spawnSync("pgrep", ["-f", mark], { encoding: "utf8" }).stdout.trim(), "", "and its process is gone")
+assert.equal(spawnSync("pgrep", ["-f", mark], { encoding: "utf8" }).stdout.trim(), "", "and its processes are gone")
+
+// Each ssh session its own connection, never through a master shared with the person's own sessions, and never asking.
+for (const option of ["BatchMode=yes", "ControlMaster=no", "ControlPath=none", "ServerAliveInterval=5"])
+  assert.equal(SSH_OPTIONS[SSH_OPTIONS.indexOf(option) - 1], "-o", `ssh is given ${option}`)
 
 // A program that can't be started fails at once, and its deadline then signals nothing: with no process of its own, it
 // would signal group 0, this process's own. Run in a process group of its own, so a mistake ends only that.
