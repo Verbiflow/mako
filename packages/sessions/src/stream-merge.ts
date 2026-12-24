@@ -190,9 +190,13 @@ export interface MergedEntry {
   place?: number
 }
 
-/** `mergeStream` as `Steps`: the same merge, stopping every `ITEMS_PER_STEP` items. */
+/**
+ * `mergeStream` as `Steps`: the same merge, stopping every `ITEMS_PER_STEP` items. With `suffix`, `record` is the end of
+ * what the stream holds, a page of it beginning after the stream does: the stream's items before the first the two
+ * agree on are of the record's earlier pages, and stand for none of these.
+ */
 export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Entry[], differences: readonly StreamDifference[] = [], cutOff?: ReadonlySet<string>,
-  onMerged?: (entry: Entry, merged: number, at: MergedEntry) => Entry): Steps<StreamMerge> {
+  onMerged?: (entry: Entry, merged: number, at: MergedEntry) => Entry, suffix = false): Steps<StreamMerge> {
   const cut = cutOffEntries(stream, cutOff)
   const left = yield* units(record)
   const right = yield* units(stream)
@@ -218,6 +222,9 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
       unaligned: true,
     }
   }
+  // A page of the record that begins after the stream does: the stream's items before the first they agree on are none
+  // of its items' other side.
+  const earlier = suffix ? steps.find((step) => step.kind === "same")?.stream ?? right.length : 0
   // An item both hold elsewhere in the same turn moved; what is left of a
   // run between two that agree pairs in order, kind by kind: one item said
   // twice, one way by the stream and another by the record. What the
@@ -236,7 +243,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     const held = turns.get(turn) ?? { records: [], streams: [] }
     turns.set(turn, held)
     if (step.kind === "record") held.records.push(step.record)
-    else held.streams.push(step.stream)
+    else if (step.stream >= earlier) held.streams.push(step.stream)
   }
   for (const { records, streams } of turns.values())
     for (const at of records)
@@ -258,7 +265,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     while (end < steps.length && steps[end]!.kind !== "same") end++
     const streams: number[] = []
     for (const step of steps.slice(start, end))
-      if (step.kind === "stream" && !taken.has(step.stream) && !declared(differences, "stream-only", stream[right[step.stream]!.from]!)) streams.push(step.stream)
+      if (step.kind === "stream" && step.stream >= earlier && !taken.has(step.stream) && !declared(differences, "stream-only", stream[right[step.stream]!.from]!)) streams.push(step.stream)
     for (const step of steps.slice(start, end)) {
       if (step.kind !== "record" || partner.has(step.record)) continue
       const unit = left[step.record]!
@@ -346,7 +353,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
   const fromStream = (index: number) => {
     const b = right[index]!
     streamAt = b.to
-    if (taken.has(index)) return
+    if (taken.has(index) || index < earlier) return
     if (declared(differences, "stream-only", stream[b.from]!, cut.has(b.from))) {
       settle()
       let kept = 0

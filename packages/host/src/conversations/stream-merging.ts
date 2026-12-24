@@ -79,12 +79,15 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
     }
   }
   const at = { ...supplied !== undefined && { liveStart: start, supplied } }
-  if (covered <= 0 || start === undefined || start < base.start) {
+  if (covered <= 0 || start === undefined) {
     // No block is covered: a place an earlier merge gave names none.
     entries = yield* unplacedSteps(entries, entries.length)
     return { base: entries === base.entries ? base : { ...base, entries }, ...at }
   }
-  const from = Math.min(start - base.start, entries.length)
+  // A page beginning after the live part does is all of it, and the end of what the blocks hold: it is stamped as the
+  // whole would be, so its items keep their names when the pages before it are read in.
+  const suffix = start < base.start
+  const from = suffix ? 0 : Math.min(start - base.start, entries.length)
   const rows = new Map<number, number>()
   // Each entry the merge places is stamped with its live place (`Entry.block`, `MergedEntry`): every desk names the
   // record's copy of an item as it named the live item, whatever it holds of the blocks. One stamped so already, by
@@ -106,7 +109,7 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
         else next.liveId = liveId
       }
       return next
-    })
+    }, suffix)
   const earlier = from ? yield* unplacedSteps(entries, from) : entries
   const ref = rows.size ? { ...base.ref } : base.ref
   if (rows.size) attachmentRows.set(ref, rows)
