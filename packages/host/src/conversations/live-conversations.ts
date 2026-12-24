@@ -38,7 +38,7 @@ import {
   compactLiveBatch,
   rosteredLiveBatch,
   basePatchedLiveBatch,
-  type CarriedEntries,
+  type BatchPageLimit,
   sessionDelta,
   sharedFields,
   sharedSession,
@@ -132,7 +132,7 @@ const SETTLE_AFTER_START_MS = 60_000
 /** The most entries a batch carries of a changed base: a window's page (`carriesBase`). */
 const BATCH_BASE_ENTRIES = 512
 /** What of a page a batch can carry: at most a window's page of entries, none read back from the journal. */
-const CARRIED_ENTRIES: CarriedEntries = { most: BATCH_BASE_ENTRIES, carries: (entry) => !isPaged(entry) }
+const BATCH_PAGE_LIMIT: BatchPageLimit = { most: BATCH_BASE_ENTRIES, carries: (entry) => !isPaged(entry) }
 const SETTLE_EVERY_MS = 15 * 60_000
 /** How often Mako tries again to write a conversation it couldn't save (`saveAgain`): soon after space comes back. */
 const SAVE_AGAIN_MS = 5_000
@@ -3529,7 +3529,7 @@ export class LiveConversations {
     // too large to go whole too, where only its newest entries changed: a long conversation's page holds paged entries,
     // and its every reader read the conversation again each time a read of its record moved it.
     const patched = basePatchedLiveBatch(rostered ?? compact, previous.base,
-      batch.historyChanged && snapshot.base ? { page: snapshot.base, carried: CARRIED_ENTRIES } : undefined)
+      batch.historyChanged && snapshot.base ? { page: snapshot.base, carried: BATCH_PAGE_LIMIT } : undefined)
     emittedBatches.publish(batch)
     this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }), ...(patched && { patched }) })
     this.relocations.changed(resident)
@@ -3661,7 +3661,7 @@ function activityMoved(before: number | undefined, after: number | undefined): b
  * took that notice instead anyway (`historyChangedNotice`, past 512KB).
  */
 function carriesBase(base: LiveSnapshot["base"]): boolean {
-  return !base || (base.entries.length <= CARRIED_ENTRIES.most && base.entries.every(CARRIED_ENTRIES.carries))
+  return !base || (base.entries.length <= BATCH_PAGE_LIMIT.most && base.entries.every(BATCH_PAGE_LIMIT.carries))
 }
 
 /** `snapshot` with its waiting `transfer` replaced, flushed by the caller: `LiveTransfers.save` tells nobody of one unsettled. */
