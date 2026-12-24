@@ -149,6 +149,12 @@ export type FakeGatewayOptions = {
   versions?: VersionRange
   /** The account this gateway is: mail naming another is `forbidden`. Any, unless given. */
   account?: string
+  /**
+   * How long a client's operation for a runtime whose link dropped waits for its next link, as the gateway keeps one
+   * for a device until its account calls it quiet. None unless given: the operation is refused the moment the link is
+   * gone. A link let go on purpose (`going-quiet`) keeps nothing.
+   */
+  relinkHoldMs?: number
 }
 
 /**
@@ -229,12 +235,17 @@ type Connection = {
   takesMail?: boolean
   correlationId: string
   closed: boolean
+  /** It said it's going (`going-quiet`): nothing waits for it to link again. */
+  going?: true
   inbox: Inbox<GatewayFrame>
   deliver(frame: GatewayFrame): void
   /** A binary message to the runtime: an SSH client's bytes. */
   deliverMedia(message: Uint8Array): void
   close(): void
 }
+
+/** A client's operation kept for a runtime's next link (`relinkHoldMs`). */
+type Held = { operation: Operation; reply: Promise<Reply>; settle(reply: Reply): void }
 
 type Running = {
   runtimeId: string
@@ -339,6 +350,8 @@ export function createFakeGateway(
   const connections = new Set<Connection>()
   const answers = new Map<string, Reply>()
   const running = new Map<string, Running>()
+  /** By runtime, while its link is down and within `relinkHoldMs` of dropping: the operations kept for its next one. */
+  const relinking = new Map<string, { timer: ReturnType<typeof setTimeout>; held: Map<string, Held> }>()
   const admissions = new Map<string, number>()
   const activity = new Map<string, { busy: boolean; work: string[]; at: Date }>()
   const reports = new Map<string, SessionsReport[]>()
@@ -545,6 +558,13 @@ export function createFakeGateway(
       return
     runtimes.delete(connection.runtimeId)
     log({ event: "disconnected", runtimeId: connection.runtimeId })
+    if (options.relinkHoldMs !== undefined && !connection.going) {
+      const runtimeId = connection.runtimeId
+      endHold(runtimeId)
+      const timer = setTimeout(() => endHold(runtimeId), options.relinkHoldMs)
+      timer.unref?.()
+      relinking.set(runtimeId, { timer, held: new Map() })
+    }
     const left = problem("unavailable", "The Thread's runtime left", connection.correlationId, "not-applied", { status: 503 })
     endWatchesOf(connection, left)
     endSshesOf(connection, left)
@@ -563,6 +583,16 @@ export function createFakeGateway(
           ),
           false
         )
+  }
+
+  /** The link stayed down past `relinkHoldMs`, or the gateway closes: what waited for it is refused, unapplied. */
+  const endHold = (runtimeId: string) => {
+    const relink = relinking.get(runtimeId)
+    if (!relink) return
+    relinking.delete(runtimeId)
+    clearTimeout(relink.timer)
+    for (const { operation, settle } of relink.held.values())
+      settle(failure(operation.id, problem("owner-unavailable", "That runtime isn't connected", operation.correlationId, "not-applied", { status: 503 })))
   }
 
   const refuse = (connection: Connection, reason: Problem) => {
@@ -770,6 +800,13 @@ export function createFakeGateway(
       correlationId: connection.correlationId,
     })
     connection.deliver({ type: "enrolled", version, heartbeatMs })
+    // What waited for this link goes on it, once: a repeat of one joins it there (`running`).
+    const relink = relinking.get(frame.runtimeId)
+    if (relink) {
+      relinking.delete(frame.runtimeId)
+      clearTimeout(relink.timer)
+      for (const { operation, settle } of relink.held.values()) void forward(connection, frame.runtimeId, operation, undefined, undefined).then(settle)
+    }
     // Whatever is watched of this runtime's conversations, said again on its new link: a new link starts with none.
     watchFrame(frame.runtimeId, true)
     // And the form each of its Threads' readers read, where that's above 1.
@@ -976,6 +1013,7 @@ export function createFakeGateway(
     // Going away on purpose: its link is let go now, as the gateway does, not when its heartbeats stop.
     if (frame.type === "going-quiet") {
       log({ event: "going-quiet", runtimeId: connection.runtimeId, correlationId: connection.correlationId })
+      connection.going = true
       connection.close()
     }
   }
@@ -1031,7 +1069,17 @@ export function createFakeGateway(
       )
     if (operation.target.kind === "runtime") {
       const owner = runtimes.get(operation.target.runtimeId)
-      if (!owner?.runtimeId) return nobody("That runtime isn't connected")
+      if (!owner?.runtimeId) {
+        // Its link just dropped: kept for the next one, and a repeat of its id joins it.
+        const relink = relinking.get(operation.target.runtimeId)
+        if (!relink) return nobody("That runtime isn't connected")
+        const kept = relink.held.get(operation.id)
+        if (kept) return kept.reply
+        let settle: (reply: Reply) => void = () => {}
+        const reply = new Promise<Reply>((resolve) => (settle = resolve))
+        relink.held.set(operation.id, { operation, reply, settle })
+        return reply
+      }
       return forward(owner, owner.runtimeId, operation, undefined, undefined)
     }
     const target = thread(operation.target.threadId)
@@ -1363,6 +1411,7 @@ export function createFakeGateway(
 
     async close() {
       for (const connection of connections) connection.close()
+      for (const runtimeId of [...relinking.keys()]) endHold(runtimeId)
     },
 
     activity: (threadId) => activity.get(threadId),
