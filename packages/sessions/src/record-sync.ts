@@ -176,6 +176,11 @@ const UPLOADS = 4
  * Session's 202,198 others from the account for a day and a half.
  */
 const REFUSED_SPLIT = 16
+/**
+ * Sessions whose layout and marks the remote took that are remembered (`#headsTaken`), the least recently pushed going
+ * first: a busy Session pushes every few captures, and one forgotten only sends its head once more.
+ */
+const HEADS_KEPT = 256
 
 export class RecordSync {
   readonly #store: RecordStore
@@ -195,6 +200,12 @@ export class RecordSync {
    * than carrying them all again at every try. Each key goes once a push of its session ends.
    */
   readonly #unanswered = new Set<string>()
+  /**
+   * The layout and marks the remote took of each Session, as a digest (`headDigest`), by Session: a push of one whose
+   * head is unchanged leaves them out (`#lean`). Every receiver keeps the layout a session first came with and the marks
+   * it holds, so sent again they bought nothing: 1.8 KB of each 10 KB push of a busy Session's turn.
+   */
+  readonly #headsTaken = new Map<string, string>()
 
   /**
    * `describesStore`: whether a unit of a harness's records describes its store rather than any session (a database's
@@ -290,10 +301,13 @@ export class RecordSync {
       for (const whole of splitBundle(page.bundle)) {
         const part = withoutUnits(whole, heldBack)
         if (!part) continue
-        const { answer, sent } = await this.#pushPart(part, report, heldBack, asking)
+        const lean = this.#lean(part)
+        const { answer, sent } = await this.#pushPart(lean.bundle, report, heldBack, asking)
         if (!answer || !sent) continue
         if (!answer.ok) {
           if (answer.conflict === "gap" && retry) {
+            // The remote holds less than was believed (it was reset): its own holdings say what, and the head goes whole.
+            this.#headsTaken.delete(lean.session)
             await this.#store.remoteHolds(this.#remote.id, harness, nativeId, { holdings: await this.#holdings(harness, nativeId, report) })
             const again = await this.#push(harness, nativeId, false, asking)
             return sumReports(report, again, started)
@@ -310,6 +324,7 @@ export class RecordSync {
           throw new RecordSyncConflictError(harness, nativeId, answer.key, answer.seq, `${answer.message} (${sides})`)
         }
         moved = true
+        this.#tookHead(lean)
         report.versions += answer.versions
         report.held += answer.held
         await this.#store.remoteHolds(this.#remote.id, harness, nativeId, sent)
@@ -360,6 +375,28 @@ export class RecordSync {
     await this.#store.rebased(this.#remote.id, harness, nativeId, key, taking.local, remoteHead + 1)
     report.versions += answer.versions
     this.#log?.("info", "a unit that went on in two places goes on from this store's content", { harness, nativeId, key, remoteHead, local: taking.local, sides })
+  }
+
+  /**
+   * The part as it goes: without the layout and marks the remote took of its session already, unchanged since, which
+   * it would keep as they are. Whole where the head changed, where this process hasn't pushed the session, and where a
+   * unit begins: a remote that lost the session takes a part of new units without a gap, and would keep its head.
+   */
+  #lean(part: RecordBundle): { bundle: RecordBundle; session: string; head: string } {
+    const session = `${part.harness}\n${part.nativeId}`
+    const head = headDigest(part)
+    const whole = this.#headsTaken.get(session) !== head || part.units.some((unit) => unit.versions[0]?.seq === 0)
+    return { bundle: whole ? part : { ...part, layout: { home: part.layout.home, roots: {}, paths: {} }, marks: {} }, session, head }
+  }
+
+  /** The remote took a part: its session's head is held there as the part said it. */
+  #tookHead({ session, head }: { session: string; head: string }): void {
+    this.#headsTaken.delete(session)
+    this.#headsTaken.set(session, head)
+    if (this.#headsTaken.size > HEADS_KEPT) for (const oldest of this.#headsTaken.keys()) {
+      this.#headsTaken.delete(oldest)
+      break
+    }
   }
 
   /**
@@ -697,6 +734,11 @@ export class RecordSync {
 
 function packed(hash: string, stored: StoredChunk): PackedChunk {
   return { hash, codec: stored.codec, size: stored.size, body: new Uint8Array(stored.body.buffer, stored.body.byteOffset, stored.body.byteLength) }
+}
+
+/** A digest of what a bundle carries besides its units: its session's layout and marks. */
+function headDigest(bundle: RecordBundle): string {
+  return createHash("sha256").update(JSON.stringify([bundle.layout, bundle.marks])).digest("base64url")
 }
 
 function withoutHeld(hashes: readonly string[], held: ReadonlySet<string>): readonly string[] {
