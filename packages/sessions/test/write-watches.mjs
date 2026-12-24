@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import fs, { appendFileSync, existsSync, readdirSync, renameSync, writeFileSync } from "node:fs"
+import fs, { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { appendFile, mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
@@ -104,6 +104,15 @@ try {
   await until(() => appended.told.length > 0, "a write made as the file's watch was made")
   measured.push(`a write made as its file's watch was made: told in ${appended.told[0] - appendedAt} ms`)
   appended.stop()
+
+  // And one rewritten in place at the same size then: the same file, as long, written later.
+  const rewritten = watchRun(replaced)
+  const text = readFileSync(rollout(replaced), "utf8")
+  const rewrittenAt = Date.now()
+  writeFileSync(rollout(replaced), text.replace("Rewritten whole", "REWRITTEN WHOLE"))
+  await until(() => rewritten.told.length > 0, "a same-size rewrite made as the file's watch was made")
+  measured.push(`a same-size rewrite made as its file's watch was made: told in ${rewritten.told[0] - rewrittenAt} ms`)
+  rewritten.stop()
 
   // The state database every Codex session shares holds their names, none of their entries: a write there tells no run.
   const named = watchRun(shared)

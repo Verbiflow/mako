@@ -1935,7 +1935,7 @@ export class SessionCatalog {
         if (this.writeFiles.get(file) !== held || held.watcher !== watcher) return
         const now = fileIdentity(file)
         if (now?.id !== watched.id) this.rewatchFile(file)
-        if (now?.id !== watched.id || now.bytes !== watched.bytes) this.fileWritten(file)
+        if (now?.id !== watched.id || now.bytes !== watched.bytes || now.written !== watched.written) this.fileWritten(file)
       }
       setImmediate(() => setImmediate(check))
     } catch {
