@@ -12,6 +12,7 @@ import { admitted } from "./fixtures/admitted-start.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { testScratch } from "./lib/test-scratch.mjs"
 import { withoutAccounts } from "./lib/account-variables.mjs"
+import { pointHomeNowhere } from "./lib/stand-in-configs.mjs"
 
 const nativeStores = new NativeStores(false)
 
@@ -33,7 +34,9 @@ if (!process.versions.electron) {
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-native-failures", main: fileURLToPath(import.meta.url) }))
   // A home of its own and none of this shell's keys: the drivers read their account's sign-in from the home they run in.
   await mkdir(join(root, "home"))
-  const env = { ...withoutAccounts(process.env), HOME: join(root, "home"), MAKO_FAILURES_ROOT: root, MAKO_REPO: resolve(".") }
+  // Its host is sealed (the launch guard seals every child), so each harness is pointed at a closed port on this
+  // computer: the stand-ins send nothing either way.
+  const env = { ...withoutAccounts(process.env), ...pointHomeNowhere(join(root, "home")), HOME: join(root, "home"), MAKO_FAILURES_ROOT: root, MAKO_REPO: resolve(".") }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.MAKO_HARNESS_BUILDS
   const child = spawn(resolve("node_modules/.bin/electron"), [root], { stdio: "inherit", env })

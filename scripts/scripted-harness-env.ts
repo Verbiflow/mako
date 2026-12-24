@@ -3,6 +3,9 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Sandbox } from "./harness-sandbox.ts"
 import type { ScriptedReply } from "./scripted-model.ts"
+import { openCodeStandIn } from "./lib/stand-in-configs.mjs"
+
+export { NOWHERE, openCodeStandIn, pointNowhere, type OpenCodeStandIn, type Pointed } from "./lib/stand-in-configs.mjs"
 
 /**
  * Pointing a harness that Mako's own host launches at a local stand-in for
@@ -18,58 +21,6 @@ export const SCRIPTED_GETS: ReadonlyMap<string, string> = new Map([
   ["/v1/models", JSON.stringify({ object: "list", data: [{ id: "grok-4.6", object: "model", name: "Grok", context_window: 256_000 }] })],
 ])
 
-/** The small model OpenCode names titles and summaries with, on each provider a stand-in answers as. */
-const OPENCODE_SMALL_MODELS = new Map([["anthropic", "claude-haiku-4-5"], ["openai", "gpt-5-mini"]])
-
-export interface OpenCodeStandIn {
-  $schema: string
-  enabled_providers: string[]
-  provider: Record<string, { options: { baseURL: string; apiKey: string } }>
-  small_model?: string
-}
-
-/**
- * An OpenCode config that sends every model request to the stand-in at `baseURL`, `provider`'s wire. Every stand-in
- * config goes through here: OpenCode's own hosted models (Zen) answer whenever another provider is enabled, and the
- * small model it titles a session with can sit on any enabled provider, so the provider list and small model are set
- * every time. test:real-model-guard faults a config that names a baseURL without it.
- */
-export function openCodeStandIn(baseURL: string, apiKey: string, provider = "anthropic"): OpenCodeStandIn {
-  const small = OPENCODE_SMALL_MODELS.get(provider)
-  return {
-    $schema: "https://opencode.ai/config.json",
-    enabled_providers: [provider],
-    provider: { [provider]: { options: { baseURL, apiKey } } },
-    ...small && { small_model: `${provider}/${small}` },
-  }
-}
-
-/** What points a harness's model somewhere: variables for its environment, and arguments that go before its own. */
-export interface Pointed {
-  env: Record<string, string>
-  args: string[]
-}
-
-/** A model endpoint nothing answers: port 9 on this computer, which refuses the connection. */
-export const NOWHERE = "http://127.0.0.1:9"
-
-/**
- * For a run that sends no prompt (listing servers, reading hooks, starting and stopping): the environment and leading
- * arguments that point `harness` at `NOWHERE`, so a prompt it sent anyway would go nowhere, and the launch guard lets
- * it start. Codex takes its endpoint only from its config, so it gets an override on its command line.
- */
-export function pointNowhere(harness: string): Pointed {
-  switch (harness) {
-    case "claude": return { env: { ANTHROPIC_BASE_URL: NOWHERE }, args: [] }
-    case "codex": return { env: {}, args: ["-c", `openai_base_url="${NOWHERE}/v1"`] }
-    case "grok": return { env: { GROK_XAI_API_BASE_URL: `${NOWHERE}/v1`, GROK_CLI_CHAT_PROXY_BASE_URL: `${NOWHERE}/v1` }, args: [] }
-    case "opencode": return { env: { OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeStandIn(`${NOWHERE}/v1`, "nowhere")) }, args: [] }
-    case "devin": return { env: { WINDSURF_API_SERVER_URL: NOWHERE, DEVIN_API_URL: NOWHERE }, args: [] }
-    case "antigravity": return { env: { GOOGLE_GEMINI_BASE_URL: NOWHERE }, args: [] }
-    case "cursor": return { env: { CURSOR_BACKEND_URL: NOWHERE }, args: [] }
-    default: throw new Error(`There is no endpoint setting for ${harness}'s model`)
-  }
-}
 
 /** Points the harness Mako launches at the stand-in model, through what the person's own setup would hold. */
 export async function pointAt(harness: string, sandbox: Sandbox, url: string, env: NodeJS.ProcessEnv, key: string): Promise<void> {

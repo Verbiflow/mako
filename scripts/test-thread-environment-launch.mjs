@@ -3,6 +3,7 @@
 // was started with and exits, under a private HOME, so no provider store or
 // account is touched.
 import { withoutAccounts } from "./lib/account-variables.mjs"
+import { pointHomeNowhere } from "./lib/stand-in-configs.mjs"
 import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
@@ -40,8 +41,11 @@ setTimeout(() => process.exit(1), 500)
       await writeFile(path, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec "${process.execPath}" "${join(root, "recorder.mjs")}" ${name} "$@"\n`)
       await chmod(path, 0o755)
     }
+    // The host that starts them is sealed (the launch guard seals every child), so each harness's model is pointed at a
+    // closed port on this computer: the recorders send nothing either way.
     const env = {
       ...withoutAccounts(process.env),
+      ...pointHomeNowhere(join(root, "home")),
       HOME: join(root, "home"),
       PATH: `${bin}:/usr/bin:/bin`,
       CLAUDE_CODE_EXECUTABLE: join(bin, "claude"),

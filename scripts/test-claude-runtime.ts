@@ -94,10 +94,12 @@ try {
         register: (value: ProviderUpdateSource) => {
           if (key === "updateSources") sources.push(value)
         },
+        readsModelAt: () => undefined,
       }),
     }
   )
-  // SAFETY: installClaude only calls `register` on host registries, which this proxy answers for every key.
+  // SAFETY: installClaude only calls `register` on host registries and `readsModelAt` on its accounts, which this proxy
+  // answers for every key.
   installClaude(collect as ProviderHost, detachedHarnessContext(nativeStores))
   const [source] = sources
   assert.ok(source)

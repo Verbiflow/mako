@@ -253,7 +253,7 @@ for (const [name, text] of texts) faults.push(...adHocHomesIn(name, text))
 // Zen's hosted models on beside the stand-in, and the session's title or a model it picks goes to them. Each such
 // config is an object with a provider and a baseURL, or enabled_providers, or JSON text with a "baseURL".
 // The helper's own, and this test's: a sample of JSON text, and a provider list with no stand-in that must be refused.
-const STAND_IN_CONFIGS = { "scripted-harness-env.ts": 1, "test-real-model-guard.ts": 2 } satisfies Record<string, number>
+const STAND_IN_CONFIGS = { "lib/stand-in-configs.mjs": 1, "test-real-model-guard.ts": 2 } satisfies Record<string, number>
 function openCodeConfigsIn(name: string, text: string): number {
   const source = parsed(name, text)
   let count = 0
