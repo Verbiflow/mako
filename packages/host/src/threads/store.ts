@@ -281,6 +281,7 @@ export interface SessionPublication {
 const PENDING_FIN = "pending-fin"
 /** The account a journal was written for: none, an account, or a Fin's still being vouched for (`PENDING_FIN`). */
 const JournalOwnerRowSchema = z.lazy(() => z.object({ owner: z.string().nullable() }))
+const HandoffRowSchema = z.lazy(() => z.object({ handoff: z.string() }))
 /**
  * A placement's mark: the device whose Apex placed it, the account this device was signed in to as it admitted it, and
  * the account whose it is, when its Apex's device said its Apex is that same account's.
@@ -4398,6 +4399,7 @@ export class ThreadStore {
         return this.handoffSession(session, generation)
       })
       const moved = this.handoffThread(thread)
+      const account = this.journalsAccount(sessions.flatMap((session) => session.journals))
       const handoff = HandoffSchema.parse({
         move: move.id,
         source: this.self,
@@ -4405,6 +4407,7 @@ export class ThreadStore {
         releasedAt: this.now(),
         thread: moved,
         sessions,
+        ...(account && { account }),
       })
       this.setMovePhase(move.id, "released", { handoff: JSON.stringify(handoff) })
       return handoff
@@ -4416,13 +4419,13 @@ export class ThreadStore {
    * claimed at most once: claiming it again returns the first receipt, and a
    * move this store refused is never claimed.
    */
-  claim(input: { following?: { parent: string; op: string; from: string; groupMove: string }; operationId: string; handoff: Handoff; actor: Actor; adopt?: () => void }): ClaimReceipt {
+  claim(input: { following?: { parent: string; op: string; from: string; groupMove: string }; operationId: string; handoff: Handoff; actor: Actor; adopt?: () => void; owner?: string | undefined }): ClaimReceipt {
     const handoff = HandoffSchema.parse(input.handoff)
     if (!sameOwner(handoff.target, this.self)) throw new Error("This handoff is addressed to another environment")
     return this.takeHandoff(input.operationId, handoff, input.actor, () => {
       if (input.following) this.acceptFin(handoff.thread.id, input.following)
       input.adopt?.()
-    })
+    }, input.owner)
   }
 
   /**
@@ -4456,7 +4459,8 @@ export class ThreadStore {
     this.edgesMoved = true
   }
 
-  private takeHandoff(operationId: string, handoff: Handoff, actor: Actor, adopt?: () => void): ClaimReceipt {
+  /** `owner`: the account this device is signed in to as it claims, which owns what the handoff says was its (`claim`). */
+  private takeHandoff(operationId: string, handoff: Handoff, actor: Actor, adopt?: () => void, owner?: string): ClaimReceipt {
     return this.write(() => {
       const known = this.moveRow(handoff.move)
       if (known?.phase === "arrived" && known.outcome) return ClaimReceiptSchema.parse(JSON.parse(known.outcome))
@@ -4480,6 +4484,13 @@ export class ThreadStore {
           sessions: handoff.sessions.map((session) => ({ id: session.id, generation: session.generation + 1 })),
         })
         for (const session of receipt.sessions) this.setExecution(session.id, this.self, session.generation, null, actor)
+        if (owner && this.carriedAccount(handoff) === owner) {
+          // The account it was the source's for, this device's too: each journal it names that this store holds for no
+          // account is that one's, as it was there. One this store holds for another stays that one's.
+          for (const session of handoff.sessions)
+            for (const journal of session.journals)
+              this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(journal, session.id, handoff.thread.id, owner)
+        }
         adopt?.()
         this.recordArrival(handoff, "arrived", JSON.stringify(receipt), actor)
         return receipt
@@ -5194,6 +5205,33 @@ export class ThreadStore {
     if (!move || !sameOwner(ownerFrom(move.source_kind, move.source_id), this.self)) throw new Error("This store never started that move")
     if (move.phase !== "leaving") throw new Error(`This move was already ${move.phase}`)
     return move
+  }
+
+  /** The one account every journal of `journals` was launched for here, none still being vouched for; else none. */
+  private journalsAccount(journals: readonly string[]): string | undefined {
+    const owners = new Set<string>()
+    for (const journal of journals) {
+      const row = this.sql("SELECT owner FROM journal_accounts WHERE conversation = ?").get(journal)
+      const owner = row ? JournalOwnerRowSchema.parse(row).owner : null
+      if (!owner || owner === PENDING_FIN) return undefined
+      owners.add(owner)
+    }
+    const [account] = owners
+    return owners.size === 1 ? account : undefined
+  }
+
+  /**
+   * The account a handoff carries for its journals. From a cloud machine, which no account signs in to and whose
+   * handoff this device writes itself (`CloudReturns`), it's this store's own word: the account its release of the
+   * Thread to that machine carried. From another device, that device's.
+   */
+  private carriedAccount(handoff: Handoff): string | undefined {
+    if (handoff.source.kind !== "cloud") return handoff.account
+    const [kind, id] = ownerColumns(handoff.source)
+    const [selfKind, selfId] = ownerColumns(this.self)
+    const row = this.sql(`SELECT handoff FROM moves WHERE thread_id = ? AND source_kind = ? AND source_id = ? AND target_kind = ? AND target_id = ?
+      AND handoff IS NOT NULL ORDER BY created_at DESC LIMIT 1`).get(handoff.thread.id, selfKind, selfId, kind, id)
+    return row ? HandoffSchema.parse(JSON.parse(HandoffRowSchema.parse(row).handoff)).account : undefined
   }
 
   private releasedMove(id: MoveId): ReleasedMove {
