@@ -453,7 +453,8 @@ async function main() {
     assert.match(one, /\[1\.0\] prompt\nSet up the parser like/)
     assert.match(one, /context \[1\] conversation ref="thread:test-alpha:native-d"/)
     assert.match(one, /\[1\.1\] thinking\n {2}text: Look for the inherited marker/)
-    const latest = (await legacy({ action: "read" })).content[0]!.text
+    const latest = await text({ action: "read", turns: "last" })
+    assert.equal((await legacy({ action: "read" })).content[0]!.text, latest, "turns last reads what thread_history's read without turns did")
     assert.match(latest, /^## Turn 4 · session 1 · test-beta[^\n]*\n\[4\.0\] prompt\nCheck what we did before$/, "this session's newest turn by default, while it runs")
     const forked = await text({ action: "read", turns: "2:2" })
     assert.match(forked, /^## Turn 2 · session 2 · test-alpha[^\n]*\n\[2:2\.0\] prompt\nTry a hand-written parser instead\n\[2:2\.1\] reply\nWrote a recursive-descent parser\.$/)
@@ -646,6 +647,7 @@ async function main() {
     indexHits = undefined
     // Its refs read: a Thread of the project by its ID; another project's is refused.
     assert.match(await text({ action: "read", thread: threadOf(idC), turns: "1" }), /\[1\.1\] reply\nZEPHYR: we ship on Friday\./)
+    assert.match(await text({ action: "read", thread: threadOf(idC), turns: "last" }), /ZEPHYR: we ship on Friday\./, "last reads another Thread's newest turn too")
     const elsewhere = await call({ action: "read", thread: threadOf(idQ) })
     assert.ok(elsewhere.isError && /isn't in this Thread's tree, its project/.test(elsewhere.content[0]!.text), "another project's Thread isn't readable")
     const archived = await call({ action: "read", thread: threadOf(idZ) })

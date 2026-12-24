@@ -1697,11 +1697,14 @@ const SEARCH_DESCRIPTION = [
 ].join(" ")
 /** What an agent reads before calling `thread_read`, in every session: kept short. */
 const READ_DESCRIPTION = [
-  "Read history; thread as thread_search takes it. Alone or with index: one line per turn, newest first. turns: those turns, with field refs.",
+  "Read history; thread as thread_search takes it. Alone or with index: one line per turn, newest first. turns: those turns, with field refs; last reads the newest.",
   "ref: one field's text, copied from a read or search. export: a transcript file per Session.",
   "thread project: this project's Sessions by last activity; sessions reads 1–4 of them. Follow next as cursor, even past an empty page. Partial means incomplete coverage.",
 ].join(" ")
-const TURNS_FIELD = "A turn or range: 12, 40-60, 12.7-14 (turn 12 entry 7 to turn 14), 12.7-9 (entries 7–9 of turn 12), 2:5-9 (session 2)."
+const TURNS_FIELD = "last (the newest turn), a turn or a range: 12, 40-60, 12.7-14 (turn 12 entry 7 to turn 14), 12.7-9 (entries 7–9 of turn 12), 2:5-9 (session 2)."
+
+/** `thread_read`'s `turns` for the newest turn of the Session it reads, while it runs too. */
+const LAST_TURN = "last"
 
 /** `thread_search`'s call. */
 const ThreadSearchSchema = z.object({
@@ -1747,7 +1750,10 @@ function readAction(call: ThreadReadCall): ThreadHistoryInput {
   if (input.query !== undefined) throw new Error("query filters sessions; to find words in history, call thread_search.")
   if (project) return { ...input, action: "list", thread: WHOLE_PROJECT }
   if (input.offset !== undefined && !input.ref) throw new Error("offset pages a ref; leave it out, or name the ref.")
-  return { ...input, action: exported ? "export" : input.ref ? "payload" : input.turns && !index ? "read" : "turns" }
+  // `last` is the newest turn, as a read naming no turn reads it, and the newest turns as an index lists them.
+  const last = input.turns?.trim() === LAST_TURN
+  const turns = last ? undefined : input.turns
+  return { ...input, turns, action: exported ? "export" : input.ref ? "payload" : index ? "turns" : turns || last ? "read" : "turns" }
 }
 
 /**
