@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { openTunnel } from "./lib/scorecard-command.ts"
+import { openTunnel, PortTaken } from "./lib/scorecard-command.ts"
 
 // The scorecard's tunnels to another computer (scripts/scorecard-sync.ts) end with the driver that opened them, even
 // one SIGKILLed, which runs no cleanup: a tunnel left behind holds its session and its listeners there, and a later
@@ -25,8 +25,10 @@ const goneWithin = async (pid: number, withinMs: number) => {
   return gone(pid)
 }
 try {
-  // ssh as the remote computer's shell runs it: a forward to a port that's taken there ends it as ExitOnForwardFailure
-  // does; `-N` runs no command and never ends by itself; a command that reads its input (`more`) ends once that closes.
+  // ssh, with cmd.exe running its command there: a forward to a port that's taken there ends it as ExitOnForwardFailure
+  // does; `-N` runs no command and never ends by itself; a host that never answers never says anything. Otherwise its
+  // command runs as cmd.exe runs one, each of its `&`-joined commands in turn: `echo` says its words, `more` reads its
+  // input to its end, `type nul` and `rem` read nothing, and cmd goes on past one it doesn't know.
   const ssh = join(folder, "ssh.mjs")
   writeFileSync(ssh, `const args = process.argv.slice(2)
 const remote = args[args.indexOf("-R") + 1] ?? ""
@@ -34,10 +36,15 @@ if (args.includes("-R") && remote.startsWith("48123:")) {
   process.stderr.write("Error: remote port forwarding failed for listen port 48123\\n")
   process.exit(255)
 }
-if (args.includes("-N")) setInterval(() => undefined, 60_000)
-else if (args.at(-1).includes("more > nul")) {
-  process.stdout.write("up\\r\\n")
-  process.stdin.on("data", () => undefined).on("end", () => process.exit(0))
+if (args.includes("-N") || args.includes("silent.example.com")) setInterval(() => undefined, 60_000)
+else {
+  for (const command of args.at(-1).split("&").map((each) => each.trim())) {
+    const [verb = "", ...words] = command.split(/\\s+/)
+    if (/^echo$/i.test(verb)) process.stdout.write(words.join(" ") + "\\r\\n")
+    else if (/^more$/i.test(verb)) await new Promise((resolve) => process.stdin.on("data", () => undefined).once("end", resolve))
+    else if (!/^(type|rem)$/i.test(verb)) process.stderr.write("'" + verb + "' is not recognized as an internal or external command\\r\\n")
+  }
+  process.exit(0)
 }
 `)
   // A pipe (a FIFO) held open here for as long as the test runs, whatever becomes of the processes reading it.
@@ -76,6 +83,7 @@ else if (args.at(-1).includes("more > nul")) {
   const tunnelPid = await opened.pid
   started.push(tunnelPid)
   assert.ok(!gone(tunnelPid), "its ssh is running while its driver is")
+  assert.equal(spawnSync("ps", ["-o", "pgid=", "-p", String(tunnelPid)], { encoding: "utf8" }).stdout.trim(), String(tunnelPid), "in a group of its own, which a Ctrl-C at the terminal doesn't reach")
   opened.child.kill("SIGKILL")
   assert.ok(await goneWithin(tunnelPid, 5_000), "its ssh ends with its driver, SIGKILLed")
 
@@ -89,8 +97,14 @@ else if (args.at(-1).includes("more > nul")) {
 
   // A forward whose port is taken there fails before it's up, and says which port, not what it later breaks.
   const taken = openTunnel(process.execPath, [ssh, "-o", "ExitOnForwardFailure=yes", "-R", "48123:127.0.0.1:48001", "example.com"], { run: "0a1b2c3d", what: "the tunnel -R 48123" })
-  await assert.rejects(taken.up, /^Error: the tunnel -R 48123 ended \(255\): port 48123 on the remote computer is taken, before it was up$/)
+  await assert.rejects(taken.up, (error) => error instanceof PortTaken && error.message === "the tunnel -R 48123 ended (255): port 48123 on the remote computer is taken, before it was up")
   assert.equal(await taken.ended, "the tunnel -R 48123 ended (255): port 48123 on the remote computer is taken")
+
+  // One never up in its time is ended, not left to hold whatever it did set up.
+  const silent = openTunnel(process.execPath, [ssh, "silent.example.com"], { run: "0a1b2c3d", what: "the tunnel", upWithinMs: 300 })
+  if (silent.child.pid) started.push(silent.child.pid)
+  await assert.rejects(silent.up, /^Error: the tunnel wasn't up in 0.3 s$/)
+  assert.ok(silent.child.pid && (await goneWithin(silent.child.pid, 2_000)), "and its ssh is ended")
 
   // Its command names its run, for a sweep there to see the run is alive, and reads its input, which is what ends it.
   const named = openTunnel(process.execPath, [ssh, "example.com"], { run: "0a1b2c3d", what: "the tunnel" })
