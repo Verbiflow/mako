@@ -42,6 +42,7 @@ import { localStageRead, openStaged } from "@mako/host/base/staged-attachments"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
 import { bindAttachments } from "@mako/host/conversations/prompt-chips"
 import { CopyHistory, copySnapshot } from "@mako/host/contracts/copy-history"
+import { DIRECT_TAIL_MS } from "@mako/host/contracts/direct-routes"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { CLOUD_REPEAT_MS, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
@@ -1106,6 +1107,7 @@ for (const [said, answer] of [
   ["resumes from what the device's direct route sent since, read again by no window", "tail"],
   ["reads it again once where the device's direct route kept nothing so far back", "gone"],
   ["reads it again once where the device is a build from before the call", "older"],
+  ["reads it again once where the device doesn't answer in time", "silent"],
 ] as const) test(`a follower that drops from a device's direct route to the gateway, which numbers the stream its own way, ${said}`, async () => {
   const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
   const studio = "3b7e1d9a-6c2f-4a8e-9d1b-5f0e4c3a2b18"
@@ -1124,6 +1126,7 @@ for (const [said, answer] of [
       if (channel !== "mako:direct-tail") return JSON.stringify({ channel })
       asked.push(args)
       if (answer === "older") throw new Error("Unknown Mako host method")
+      if (answer === "silent") return new Promise<string>(() => {})
       return JSON.stringify(answer === "gone" ? null : { head: place + 2, lines: [line(3), line(4)] })
     },
   })
@@ -1157,7 +1160,7 @@ for (const [said, answer] of [
   // On the gateway now, which watches the conversation before it says it can't resume from a number of the direct route.
   await until("the Studio told it's watched through the gateway", () => watched.at(-1)?.includes(conversation) === true)
   studioRuntime.live(conversation, Payload.encoded(line(5)), { n: 1 })
-  await until("the gateway's next batch relayed", () => revisions().includes(5))
+  await until("the gateway's next batch relayed", () => revisions().includes(5), DIRECT_TAIL_MS + 3_000)
   if (answer === "tail") {
     assert.deepEqual(revisions(), [2, 3, 4, 5], "what went by while it moved, then the gateway's, each once and in order")
     assert.equal(rereads(), 0, "no window reads it again")
