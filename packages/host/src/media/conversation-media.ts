@@ -70,9 +70,16 @@ export class ConversationMedia {
     const history = await this.#history(conversation)
     const named = new Map<string, MediaCheck>()
     if (!history) return named
+    // A newer answer says when an embed landed, but only once it has: the same answer is in a harness's records with its
+    // time and, while its turn is held, again as it streamed without one. A copy kept for an untimed answer isn't saved
+    // as the conversation's, so its read would be refused.
+    const embedded = (path: string, check: MediaCheck) => {
+      const key = `${EMBED_CALL}\0${embedKey(path)}`
+      if (check.endedAt !== undefined || named.get(key)?.endedAt === undefined) named.set(key, check)
+    }
     // An earlier page's answers first, so the history in memory, newer, says when an answer both name embedded it.
     for (const answer of this.#served(conversation))
-      for (const path of answer.paths) named.set(`${EMBED_CALL}\0${embedKey(path)}`, embeddedBy(answer.id, path, answer.at))
+      for (const path of answer.paths) embedded(path, embeddedBy(answer.id, path, answer.at))
     for (const candidate of turnMedia(history.entries, history.harness)) {
       const check = recordCheck(candidate)
       if (check) named.set(`${check.callId}\0${check.path}`, check)
@@ -81,7 +88,7 @@ export class ConversationMedia {
     // the newest answer that embeds it saying when (as `runArtifacts` keeps it), never as a window names it.
     for (const entry of history.entries) {
       if (entry.type !== "text") continue
-      for (const path of answerMedia(entry.text)) named.set(`${EMBED_CALL}\0${embedKey(path)}`, embeddedBy(entry.id, path, entry.at))
+      for (const path of answerMedia(entry.text)) embedded(path, embeddedBy(entry.id, path, entry.at))
     }
     return named
   }
