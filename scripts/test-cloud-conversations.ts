@@ -3544,6 +3544,8 @@ for (const changed of ["account", "unlisted", "generation"]) test(`a delayed ref
 test("a peer route cannot duplicate a queued prompt or redirect a send whose outcome is unknown", async () => {
   for (const unknown of [false, true]) {
     const peer = await peerRoutes("lan")
+    // Counted where `assert.deepEqual(peer.direct, [])` below can't narrow it to nothing.
+    const sentDirect = () => peer.direct.filter((operation) => operation.op === "host.live-prompt").length
     const queued: string[] = []
     peer.account.waitMessage = async (_session, id) => { queued.push(id); return [] }
     peer.account.unwaitMessage = peer.account.editWaiting = async () => []
@@ -3563,7 +3565,7 @@ test("a peer route cannot duplicate a queued prompt or redirect a send whose out
     assert.deepEqual(queued, [])
     assert.deepEqual(peer.gatewayCalls, ["host.live-prompt"])
     assert.deepEqual(peer.ownerCalls, unknown ? [] : ["mako:live-state", "mako:live-prompt"])
-    assert.deepEqual(peer.direct.filter((operation) => operation.op === "host.live-prompt").length, unknown ? 0 : 1)
+    assert.equal(sentDirect(), unknown ? 0 : 1)
     assert.equal((await peer.read())?.epoch, "owner")
   }
 })
