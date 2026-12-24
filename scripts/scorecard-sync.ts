@@ -385,6 +385,8 @@ async function device(): Promise<void> {
       const command = hostCommand({ executable: electron, args: [process.cwd()], env })
       // Its own process group, so a Ctrl-C at the terminal reaches this device, which stops the host through its own stop.
       child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore", detached: process.platform !== "win32" })
+      // So a driver on this computer can stop it should this device be killed outright (on Windows its tree goes with it).
+      if (process.platform !== "win32") process.stderr.write(`its host is ${child.pid}\n`)
       let failed = ""
       for (const deadline = Date.now() + 120_000; !(await runtimeInfo((socket = runtimeLocation(dataRoot).socket)).catch((error: Error) => void (failed = error.message))); await sleep(250))
         if (Date.now() > deadline) throw new Error(`host ${name} didn't start on ${socket} (${failed}); its log is ${join(dataRoot, "logs", "host.log")}`)
@@ -679,6 +681,35 @@ function accepted(port: number, run: string): Promise<{ input: Socket; output: S
   })
 }
 
+/**
+ * Ends a host whose device was killed outright, through the host's own stop by signal (SIGTERM to the group it leads),
+ * and past 30 s kills that group. Whether it's gone.
+ */
+async function endHost(pid: number): Promise<boolean> {
+  const alive = () => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const signal = (name: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, name)
+    } catch {
+      // Ended already.
+    }
+  }
+  if (!alive()) return true
+  signal("SIGTERM")
+  for (const deadline = Date.now() + 30_000; alive() && Date.now() < deadline; await sleep(250));
+  if (!alive()) return true
+  signal("SIGKILL")
+  await sleep(1_000)
+  return !alive()
+}
+
 /** A loopback port free on this computer now. */
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -929,8 +960,19 @@ async function driver(): Promise<void> {
     if (!it) return
     const stopped = await Promise.race([it.ask("stop").catch(() => null), sleep(60_000)])
     for (const what of StoppedSchema.safeParse(stopped).data?.left ?? []) leftBehind(`the ${name} device: ${what}`)
-    if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) leftBehind(`the ${name} device didn't end when stopped`)
-    else if (!values.keep) for (const folder of it.folders) if (existsSync(folder)) leftBehind(`the ${name} device ended and left its folder ${folder}`)
+    if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
+    if (values.keep || ![...it.folders].some((folder) => existsSync(folder))) return
+    // A device here killed outright stopped nothing: its host goes through its own stop, by signal, as the device's
+    // would have, and then its folders, once nothing it started is left to write into them.
+    for (const pid of it.hosts) if (!(await endHost(pid))) leftBehind(`the ${name} device's host ${pid} didn't end`)
+    for (const folder of it.folders) {
+      try {
+        rmSync(folder, { recursive: true, force: true, maxRetries: 5 })
+        progress(`removed the ${name} device's folder ${folder}, which it left`)
+      } catch (error) {
+        leftBehind(`the ${name} device's folder ${folder} stays: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
   }
   /**
    * A device on this computer, or on the remote one. There a Windows host's pipe admits only its owner's logon, which

@@ -32,6 +32,8 @@ export type Peer = {
   gone: Promise<string>
   /** The folders a device on this computer said it keeps (`its folder is …`), to look for once it has ended. */
   folders: Set<string>
+  /** The hosts a device on this computer started (`its host is …`), for a device killed outright. */
+  hosts: Set<number>
 }
 
 /** A device whose channel is a process's stdio, or a loopback connection to it through a tunnel. */
@@ -65,7 +67,7 @@ export function peer(name: string, channel: Channel): Promise<Peer> {
   const seen = new Map<string, number>()
   /** Why the channel closed, once it has: nothing sent after that is ever answered. */
   let closed: string | undefined
-  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "", gone: channel.exited, folders: new Set(),
+  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "", gone: channel.exited, folders: new Set(), hosts: new Set(),
     ask: (op, askArgs = {}) => new Promise((resolve, reject) => {
       if (closed) return reject(new Error(`${name} ${closed} before ${op} was asked`))
       const id = next++
@@ -77,6 +79,8 @@ export function peer(name: string, channel: Channel): Promise<Peer> {
     createInterface({ input: channel.log }).on("line", (line) => {
       const folder = /^its folder is (.+)$/.exec(line)?.[1]
       if (folder) it.folders.add(folder)
+      const host = /^its host is (\d+)$/.exec(line)?.[1]
+      if (host) it.hosts.add(Number(host))
       progress(`[${name}] ${line}`)
     })
   return new Promise((resolve, reject) => {
