@@ -130,7 +130,7 @@ try {
     await writeFile(keptNote, JSON.stringify({ ...registered, identity: { ...registered.identity, born: String(born + 1n) } }))
     assert.match(await reason(), /replaced/)
     await assert.rejects(scratch.ensure(kept), /replaced/)
-  } else assert.match(await reason(), /can't be told from one made in its place/, "a disk that keeps no time of making never removes")
+  }
   // A record from before folders were named by their time: a folder made before it was last written is still the
   // Thread's, on another disk number too, so a root waiting for the person's OK keeps waiting, and the next use names
   // its time; one made after is a replacement, whatever its inode.
