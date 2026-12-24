@@ -22,8 +22,12 @@ const session = { status: "ready" as const, harness }
 const names = (messages: ChatMessage[]) => messages.map((message) => message.id)
 const requestId = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`
 
-/** A short turn, then one long reply: thinking, calls and words, none naming its model, ended by the next prompt. */
-function longTurn(steps: number): Entry[] {
+/**
+ * A short turn, then one long reply: thinking, calls and words, none naming its model, ended by the next prompt. With
+ * `retries`, a provider's retries that ended now and then, which draw nothing and leave the reply open; with `endsAt`,
+ * the words of that step carry the turn's usage, which ends the reply there, and the next step opens another.
+ */
+function longTurn(steps: number, options: { retries?: boolean; endsAt?: number } = {}): Entry[] {
   const blocks: Entry[] = [
     { type: "user", id: "u-0", text: "Ask 0", requestId: requestId(0) },
     { type: "text", id: "t-0", text: "Short answer." },
@@ -31,10 +35,11 @@ function longTurn(steps: number): Entry[] {
   ]
   for (let step = 0; step < steps; step++) {
     blocks.push({ type: "thinking", id: `th-${step}`, text: `Thinking ${step}` })
+    if (options.retries && step % 11 === 7) blocks.push({ type: "event", id: `retry-${step}`, label: "Retrying", retries: { count: 1, outcome: "recovered" } })
     blocks.push({ type: "tool", id: `call-${step}`, name: "Bash", status: "completed", input: JSON.stringify({ command: `ls ${step}` }), output: "ok" })
     // An unread record line draws nothing and leaves the reply open: a page may begin at one.
     if (step % 37 === 5) blocks.push({ type: "unread", id: `unread-${step}`, kind: "fixture", reason: "unknown" })
-    blocks.push({ type: "text", id: `t-${step}`, text: `Step ${step} done.` })
+    blocks.push({ type: "text", id: `t-${step}`, text: `Step ${step} done.`, ...step === options.endsAt && { usage: { input: 1, output: 1 } } })
   }
   return blocks
 }
@@ -47,80 +52,100 @@ function snapshotOf(id: string, blocks: Entry[], base: LiveSnapshot["base"] = nu
   }
 }
 
-const blocks = longTurn(400)
-const conversation = "00000000-0000-4000-9000-0000000000a1"
-const snapshot = snapshotOf(conversation, blocks)
 const versions = new HistoryVersions()
-// The owner's desk holds all of it, read from the first page; the reply is one message, named by its first block.
-const owner = projectLive({ ...historyCapture("view", snapshot, versions, { blocks: 0, base: 0 }), session })
-const reply = owner.messages.filter((message) => message.role === "assistant").at(-1)!
-assert.equal(reply.id, "acp-assistant-3", "the long reply is named by the block that opened it")
-const ownerNames = new Set(names(owner.messages))
 
-// A watcher holds the newest page, which begins inside the reply.
-let watcher = historyCapture("view", snapshot, versions)
-assert.ok(watcher.history!.blockStart > 3, "the newest page begins inside the long reply")
-assert.equal(watcher.history!.replyOpened, 3, "the host says where that reply opened")
-assert.deepEqual(names(projectLive({ ...watcher, session }).messages), [reply.id], "the watcher names the reply as the owner does")
+/**
+ * `blocks` read by an owner's desk, which holds them from the first page, and by a watcher's, which holds the newest page
+ * and pages back, or begins at any block: every desk names each reply alike. Then the same pages read cold, where the
+ * journal lies. `opened` is where the newest page's reply opened.
+ */
+function pagesAgree(label: string, blocks: Entry[], opened: number) {
+  const conversation = "00000000-0000-4000-9000-0000000000a1"
+  const snapshot = snapshotOf(conversation, blocks)
+  // The owner's desk holds all of it, read from the first page; the reply is one message, named by its first block.
+  const owner = projectLive({ ...historyCapture("view", snapshot, versions, { blocks: 0, base: 0 }), session })
+  const reply = owner.messages.filter((message) => message.role === "assistant").at(-1)!
+  assert.equal(reply.id, `acp-assistant-${opened}`, `${label}: the long reply is named by the block that opened it`)
+  const ownerNames = new Set(names(owner.messages))
 
-// Paging back, the window begins on each page in turn, inside the reply or at its start: always the same name.
-let pages = 0
-while (watcher.history!.before) {
-  const page = historyPage("view", snapshot, watcher.history!.before, versions)
-  watcher = prependLiveHistory(watcher, page)
-  const drawn = names(projectLive({ ...watcher, session }).messages)
-  assert.ok(drawn.every((id) => ownerNames.has(id)), `page ${pages}: every message is named as the owner names it`)
-  assert.ok(drawn.includes(reply.id), `page ${pages}: the reply keeps its name`)
-  pages++
-}
-assert.ok(pages >= 4, "the reply spans several pages")
-assert.deepEqual(names(projectLive({ ...watcher, session }).messages), names(owner.messages), "paged back to the start, the watcher holds what the owner does")
+  // A watcher holds the newest page, which begins inside the reply.
+  let watcher = historyCapture("view", snapshot, versions)
+  assert.ok(watcher.history!.blockStart > opened, `${label}: the newest page begins inside the long reply`)
+  assert.equal(watcher.history!.replyOpened, opened, `${label}: the host says where that reply opened`)
+  assert.deepEqual(names(projectLive({ ...watcher, session }).messages), [reply.id], `${label}: the watcher names the reply as the owner does`)
 
-// A page that begins at a block drawing nothing, inside the reply, names the reply the same.
-const unread = blocks.findIndex((block) => block.type === "unread")
-const fromUnread = historyRange("view", snapshot, { blocks: unread, base: 0 }, { blocks: blocks.length, base: 0 }, versions)
-assert.equal(fromUnread.history.blockStart, unread)
-assert.equal(fromUnread.history.replyOpened, 3, "read from the first block that draws")
-assert.equal(projectLive({ ...snapshot, blocks: fromUnread.blocks, history: fromUnread.history, session }).messages[0]!.id, reply.id)
+  // Paging back, the window begins on each page in turn, inside the reply or at its start: always the same name.
+  let pages = 0
+  while (watcher.history!.before) {
+    const page = historyPage("view", snapshot, watcher.history!.before, versions)
+    watcher = prependLiveHistory(watcher, page)
+    const drawn = names(projectLive({ ...watcher, session }).messages)
+    assert.ok(drawn.every((id) => ownerNames.has(id)), `${label}, page ${pages}: every message is named as the owner names it`)
+    assert.ok(drawn.includes(reply.id), `${label}, page ${pages}: the reply keeps its name`)
+    pages++
+  }
+  assert.ok(pages >= 4, `${label}: the reply spans several pages`)
+  assert.deepEqual(names(projectLive({ ...watcher, session }).messages), names(owner.messages), `${label}: paged back to the start, the watcher holds what the owner does`)
 
-// The same pages read cold, where the journal lies: the same reply openers, read from its rows.
-const root = mkdtempSync(join(tmpdir(), "mako-long-reply-"))
-try {
-  const journal = new LiveJournal(root, conversation)
-  journal.commit(snapshot)
-  journal.close()
-  const cold = ColdJournal.open(root, conversation)
-  assert.ok(cold, "the journal opens cold")
+  // A window read from a block inside the reply (a window that let earlier pages go, read again from where it begins).
+  for (const from of [opened + 1, Math.floor((opened + blocks.length) / 2), blocks.length - 3]) {
+    const read = historyCapture("view", snapshot, versions, { blocks: from, base: 0 })
+    const drawn = names(projectLive({ ...read, session }).messages)
+    assert.ok(drawn.every((id) => ownerNames.has(id)), `${label}: a window read from block ${from} names each message as the owner does: ${drawn.slice(0, 3)}`)
+  }
+
+  // A page that begins at a block drawing nothing, inside the reply, names the reply the same.
+  const unread = blocks.findLastIndex((block) => block.type === "unread")
+  const fromUnread = historyRange("view", snapshot, { blocks: unread, base: 0 }, { blocks: blocks.length, base: 0 }, versions)
+  assert.equal(fromUnread.history.blockStart, unread)
+  assert.equal(projectLive({ ...snapshot, blocks: fromUnread.blocks, history: fromUnread.history, session }).messages[0]!.id, reply.id, `${label}: read from the first block that draws`)
+
+  // The same pages read cold, where the journal lies: the same reply openers, read from its rows.
+  const root = mkdtempSync(join(tmpdir(), "mako-long-reply-"))
   try {
-    let before: LiveHistoryCursor | null = { blocks: blocks.length, base: 0 }
-    while (before) {
-      const warm = historyPage("view", snapshot, before, versions)
-      const read = historyPage("view", { ...cold.snapshot, blocks: [] }, before, versions, cold)
-      assert.equal(read.history.replyOpened, warm.history.replyOpened, `cold page at ${before.blocks} says where its reply opened`)
-      before = read.history.before
+    const journal = new LiveJournal(root, conversation)
+    journal.commit(snapshot)
+    journal.close()
+    const cold = ColdJournal.open(root, conversation)
+    assert.ok(cold, "the journal opens cold")
+    try {
+      let before: LiveHistoryCursor | null = { blocks: blocks.length, base: 0 }
+      while (before) {
+        const warm = historyPage("view", snapshot, before, versions)
+        const read = historyPage("view", { ...cold.snapshot, blocks: [] }, before, versions, cold)
+        assert.equal(read.history.replyOpened, warm.history.replyOpened, `${label}: cold page at ${before.blocks} says where its reply opened`)
+        before = read.history.before
+      }
+      // A page read again, from the rows the first read kept.
+      assert.equal(cold.replyOpened(blocks.length - 1, 0), opened)
+      assert.equal(cold.replyOpened(unread, 0), undefined, "a block drawing nothing draws in no reply")
+      assert.equal(cold.replyOpened(1, 0), 1, "a reply opened by its own block")
+    } finally {
+      cold.close()
     }
-    // A page read again, from the rows the first read kept.
-    assert.equal(cold.replyOpened(blocks.length - 1, 0), 3)
-    assert.equal(cold.replyOpened(unread, 0), undefined, "a block drawing nothing draws in no reply")
-    assert.equal(cold.replyOpened(1, 0), 1, "a reply opened by its own block")
+    // Read as a window's first read reads it: the long reply's rows in steps, stopping between them, then the page at once.
+    const stepped = ColdJournal.open(root, conversation)!
+    try {
+      const steps = stepped.repliesOpenedSteps(blocks.length - PAGE_ITEMS, blocks.length, 0)
+      let stops = 0
+      while (!steps.next().done) stops++
+      assert.ok(stops > 0, "a reply longer than a step is read in steps")
+      const page = historyPage("view", { ...stepped.snapshot, blocks: [] }, { blocks: blocks.length, base: 0 }, versions, stepped)
+      assert.equal(page.history.replyOpened, opened, `${label}: and the page reads where it opened from what the steps read`)
+    } finally {
+      stepped.close()
+    }
   } finally {
-    cold.close()
+    rmSync(root, { recursive: true, force: true })
   }
-  // Read as a window's first read reads it: the long reply's rows in steps, stopping between them, then the page at once.
-  const stepped = ColdJournal.open(root, conversation)!
-  try {
-    const steps = stepped.repliesOpenedSteps(blocks.length - PAGE_ITEMS, blocks.length, 0)
-    let stops = 0
-    while (!steps.next().done) stops++
-    assert.ok(stops > 0, "a reply longer than a step is read in steps")
-    const page = historyPage("view", { ...stepped.snapshot, blocks: [] }, { blocks: blocks.length, base: 0 }, versions, stepped)
-    assert.equal(page.history.replyOpened, 3, "and the page reads where it opened from what the steps read")
-  } finally {
-    stepped.close()
-  }
-} finally {
-  rmSync(root, { recursive: true, force: true })
 }
+
+pagesAgree("a long reply", longTurn(400), 3)
+// A provider's retries inside the reply leave it open, on every desk and in the journal's rows.
+pagesAgree("retries inside it", longTurn(400, { retries: true }), 3)
+// The turn's usage ends a reply: the one after it opens on the next block, and no page reads back past it.
+const ended = longTurn(400, { endsAt: 60 })
+pagesAgree("a reply ended inside the turn", ended, ended.findIndex((block) => block.id === "th-61"))
 
 // A base page beginning inside a reply of the record: named by the record's entry that opened it.
 const recordEntries: Entry[] = [

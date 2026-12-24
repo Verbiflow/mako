@@ -136,6 +136,11 @@ for (const [id, liveStart] of [[recorded, undefined], [merging, 0]] as const) {
 }
 const long = "00000000-0000-4000-9000-000000000003"
 writeJournal(long, blocksOf(3000))
+// One long reply: thousands of calls and words naming no model, after one prompt. Its newest page begins inside it.
+const longReply = "00000000-0000-4000-9000-00000000000a"
+writeJournal(longReply, [{ type: "user", id: "u-reply", text: "Ask", requestId: requestId(0) }, ...Array.from({ length: 6_000 }, (_, n): Entry => n % 2
+  ? { type: "text", id: `t-${n}`, text: `Step ${n} done.` }
+  : { type: "tool", id: `call-${n}`, name: "Bash", status: "completed", input: JSON.stringify({ command: `ls ${n}` }), output: "ok" })])
 // One binding whose session holds the whole history: a read may refresh it from the harness's record, so it's read in.
 // One that covers none of it: nothing to refresh, read cold.
 const bound = (id: string, covered: number): LiveSnapshot["control"] => ({ merges: [], transfers: [], activeBindingId: id,
@@ -299,6 +304,23 @@ try {
   assert.ok(read0.data.length > 0)
   assert.equal(reader.holds(join(realpathSync(host), `${raced}.sqlite`)), false, "no view pins a journal a host now writes")
 
+  // A window's first read of a page inside a long reply reads where the reply opened in steps first (`repliesRead`),
+  // never at once from inside the page's read, which held the loop 287-495 ms for a 50,000-block reply.
+  const scans: [number, number][] = []
+  const scan = ColdJournal.prototype.repliesOpenedSteps
+  ColdJournal.prototype.repliesOpenedSteps = function (lo, hi, from) {
+    scans.push([lo, hi])
+    return scan.call(this, lo, hi, from)
+  }
+  try {
+    const inReply = await read<LiveSnapshot>(reader, live, longReply, { kind: "snapshot", passive: "project" })
+    assert.equal(inReply.history?.replyOpened, 1, "the page names the reply by where it opened")
+    assert.equal(live.held(longReply), undefined, "read where the journal lies")
+    assert.ok(scans.length > 0 && scans.every(([lo, hi]) => hi - lo > 1), `the reply's rows are read once for the page, in steps: ${JSON.stringify(scans)}`)
+  } finally {
+    ColdJournal.prototype.repliesOpenedSteps = scan
+  }
+
   // A long one's first read goes on a turn at a time: its requests are parsed a slice at a time, its page on a turn of
   // its own. Read whole, a 122 MB Fin's held the loop 73 ms opening and 41 ms paging.
   let longest = 0
@@ -313,7 +335,7 @@ try {
   console.log(`cold history: ${pages + 1} pages and a call's whole output read where the journal lies, the same as memory gives, nothing read in; reading it in lets the view go`)
 } finally {
   // The reader owns cold transactions even for conversations that never became resident.
-  for (const id of [quiet, running, shrunk, recorded, raced, long]) reader.released(id)
+  for (const id of [quiet, running, shrunk, recorded, raced, long, longReply]) reader.released(id)
   await reclaims.stop()
   await live.stop()
   rmSync(root, { recursive: true, force: true })
