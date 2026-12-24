@@ -249,6 +249,28 @@ async function through(what: string, id: string, act: () => void | Promise<void>
     assert.equal(answerSending("held"), false, "the card asks again")
   }
 
+  // A Take back that races the start of a try: the try lands, and the person is told their answer had already gone
+  // (#3094's F4b: the card went from sending to answered with nothing said). Once, whether it was this window's answer
+  // or another's.
+  for (const own of [true, false]) {
+    const given = own ? answerLiveApproval(id, "held", allow) : undefined
+    await settle()
+    heldAnswersChanged([{ ...held, waiting: true }])
+    hostHeld = [held]
+    await takeBackAnswer("held")
+    assert.equal(answerSending("held"), true, "its try is on its way: still sending")
+    assert.equal(shown(), false, "and can't be taken back")
+    const before = toast.getHistory().length
+    heldAnswersChanged([], { ...held, outcome: "taken" })
+    if (own) {
+      calls.at(-1)!.resolve()
+      assert.equal(await given, true)
+    }
+    await settle()
+    const said = toast.getHistory().slice(before)
+    assert.deepEqual(said.map((each) => "title" in each ? each.title : undefined), ["Your answer was already sent"], own ? "said once, in the window that gave it" : "said in the window that took it back")
+    hostHeld = []
+  }
   legacy.liveSnapshot = reading
   legacy.livePermission = permission
   recovery.unlistLive([id])

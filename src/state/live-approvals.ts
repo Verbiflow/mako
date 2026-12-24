@@ -30,6 +30,12 @@ const calls = new Map<string, Call>()
  */
 const waited = new Map<string, string>()
 
+/**
+ * Answers the person took back in this window, by id to their conversation, while the host still has them. One whose
+ * try was already on its way may land anyway, and the card would go from sending to answered with nothing said.
+ */
+const takingBack = new Map<string, string>()
+
 /** Whether an answer to `requestId` is on its way, from this window or another. */
 export function answerSending(requestId: string): boolean {
   const { calling, host } = sendingStore.get()
@@ -63,13 +69,17 @@ function hostHolds(held: readonly HeldAnswer[]): void {
   const of = new Map(held.map((answer) => [answer.requestId, answer]))
   sendingStore.set({ host: of })
   for (const [requestId, call] of calls) if (of.get(requestId)?.conversationId === call.conversationId) call.held = true
+  // A take-back the host no longer has ended: the end of one whose try was on its way comes with the list it leaves.
+  for (const [requestId, conversationId] of takingBack) if (of.get(requestId)?.conversationId !== conversationId) takingBack.delete(requestId)
 }
 
 /**
- * The host's answers on their way changed (`held-answers`). One this window's call is out for ends with that call; one
- * this window stopped waiting for is said as it ended.
+ * The host's answers on their way changed (`held-answers`). One taken back here that landed anyway is said; one this
+ * window's call is out for ends with that call; one this window stopped waiting for is said as it ended.
  */
 export function heldAnswersChanged(held: readonly HeldAnswer[], ended?: HeldAnswerEnd): void {
+  if (ended && ended.outcome === "taken" && takingBack.get(ended.requestId) === ended.conversationId)
+    toast("Your answer was already sent", { description: "It reached the device that asked before you took it back." })
   hostHolds(held)
   if (!ended) return
   const call = calls.get(ended.requestId)
@@ -117,9 +127,11 @@ export async function readHeldAnswers(): Promise<void> {
 export async function takeBackAnswer(requestId: string): Promise<void> {
   const held = sendingStore.get().host.get(requestId)
   if (!held) return
-  // A host that's away says what it holds again as it's back (`readHeldAnswers`).
+  takingBack.set(requestId, held.conversationId)
+  // A host that's away says what it holds again as it's back (`readHeldAnswers`), and hasn't taken it back.
   const left = await getMako().heldAnswers({ conversationId: held.conversationId, requestId }).catch(() => undefined)
   if (left) hostHolds(left)
+  else takingBack.delete(requestId)
 }
 
 /** Whether conversation `id` still asks `requestId`, as its approval or its question waiting for an answer. */
