@@ -284,6 +284,17 @@ function localFinLaunch(edge: ThreadParent): boolean {
     edge.op.startsWith(`start:${edge.parentSession}:`)
 }
 
+/**
+ * Whether `edge` is a start this device made for an Apex on another device of its account (`mako:agents-place`): its
+ * Apex's Session is that device's, so no publication here can vouch for it as one vouches for a local Fin's. The call
+ * that asked for it is the account's word instead: only the account's own devices, checked against its key list, or
+ * the account itself, reach a placement here.
+ */
+function placedFinLaunch(edge: ThreadParent): boolean {
+  return edge.origin === "started" && !!edge.remote && !edge.remote.source && !edge.placed && !edge.run &&
+    edge.op.startsWith(`start:${edge.parentSession}:`)
+}
+
 // Only the original account can ignore a draft when publishing siblings or use it for a first send.
 // Read the small reservation table once per inventory, so imported Sessions need no individual lookups.
 const EMPTY_RESERVATIONS = `SELECT r.session
@@ -745,6 +756,10 @@ export class ThreadStore {
         this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, pending ? PENDING_FIN : creator)
         if (pending) this.sql("INSERT INTO fin_launches VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
           .run(facts.conversationId, placed.session, placed.thread, creator, this.deviceId, edge.parent, edge.parentSession, edge.op, edge.createdAt, facts.createdAt)
+      } else if (creator && this.self.kind === "device" && !facts.session && !facts.ancestry && freshBindings(facts) && placedFinLaunch(edge)) {
+        // A Fin placed here is this account's from its start, as a Thread the person starts here is: without an owner
+        // its row never reached the account's list, so no other device could open it, its Apex's least of all.
+        this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, creator)
       }
       commit()
       return edge
