@@ -316,6 +316,11 @@ export class CodexProvider implements SessionProvider {
     return [path, this.metadataPath, `${this.metadataPath}-wal`]
   }
 
+  /** The rollout alone: the state database holds every thread's name and none of their entries. */
+  entryPaths(path: string): string[] {
+    return [path]
+  }
+
   /**
    * A rollout's stat facts, sized in plain bytes whatever its encoding; the
    * revision carries its thread's name, which a rename changes without

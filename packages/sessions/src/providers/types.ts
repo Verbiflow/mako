@@ -107,6 +107,14 @@ export interface SessionProvider {
    * or transcript reads are needed when these files are unchanged. */
   observationPaths?(path: string): string[]
 
+  /**
+   * The files a session's entries are written to, where that's fewer than `observationPaths`: what an agent run that
+   * reads its own tail watches (`watchWrites`). A file every session shares that holds none of this one's entries
+   * (a database of their names) is left out, as each session's write to it would tell every watched run. Defaults to
+   * `observationPaths`.
+   */
+  entryPaths?(path: string): string[]
+
   /** When a standalone file has shared auxiliary files, identify all their
    * evidence for this record alone. Undefined keeps the full file stamps.
    * Called before asynchronous reads and again with the observed file at

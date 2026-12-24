@@ -485,9 +485,11 @@ is taken within a few milliseconds (`test:background-agents`). One a
 Thread's shell ran is followed through its own Session in the catalog and
 its process (`agent-runs.ts`, at most `TAIL_READS_PER_SECOND` tail reads
 across the host), its end written once. While the run goes on, the catalog
-watches that Session's files for it (`watchWrites`: a watch of each file,
-which hears a write to one held open on every platform, nothing decoded and
-nothing looked at between writes), so each write reaches its tail read within
+watches the files that Session's entries are written to (`watchWrites` and
+the provider's `entryPaths`: a watch of each file, which hears a write to one
+held open on every platform, nothing decoded and nothing looked at between
+writes; not a database every Session shares that holds none of its entries,
+like Codex's names), so each write reaches its tail read within
 `READ_EVERY_MS`. Its row, capture and push keep the pace of a Session nobody
 reads (`WRITE_PACE_MS`); before the watch, on macOS a file its harness holds
 open (Codex's rollout) was seen only then, and a Codex run's steps showed up
