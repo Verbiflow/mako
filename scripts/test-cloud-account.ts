@@ -54,6 +54,10 @@ import {
   PROBE_ANSWER_MS,
   SILENT_WHILE_WORKING_MS,
   TREE_NOTICES_LINK_VERSION,
+  LIVE_FORM,
+  LIVE_FORM_PARAM,
+  declaredNumbered,
+  saidLiveForm,
 } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { DIRECT_LIVE_FORM, DirectRoutesSchema } from "@mako/protocol/direct-routes"
@@ -68,7 +72,7 @@ import { HandoffSchema, type Handoff } from "@mako/host/contracts/thread-executi
 import { accountEventClock, FileAccountEventCursors, memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
 import { memorySecrets, secretGrantId } from "@mako/host/base/secrets"
-import { CloudAccounts, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
+import { CloudAccounts, sessionUrls, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
 import { declareCloudAccountMethods } from "@mako/host/usage/cloud-account-methods"
 import { RequestTraces } from "@mako/host/usage/request-trace"
 import { HostMethods } from "@mako/host/transport/methods"
@@ -2427,6 +2431,15 @@ test("a device removed while its session is open signs out, and its session's co
   while (cloud.clients().length) await sleep(10)
   const later = await callThrough(session, studio.accounts, runtimeId)
   assert.equal(later.ok, false, "a signed-out device's session calls nothing")
+})
+
+test("a Mac's sessions ask both routes to another device for the owner's numbers, in the live form its followers read", () => {
+  const endpoint = { kind: "runtime", runtimeId: "d-studio" } as const
+  const routes = [["gateway", sessionUrls.gateway(endpoint, "https://cloud.example.com"), LIVE_FORM], ["direct", sessionUrls.direct(endpoint, { url: "https://192.0.2.10:4100" }), DIRECT_LIVE_FORM]] as const
+  for (const [route, url, form] of routes) {
+    assert.equal(declaredNumbered(url), true, `${route}: it reads the owner's numbers`)
+    assert.equal(saidLiveForm(url.searchParams.get(LIVE_FORM_PARAM)), form, `${route}: in the form its followers read`)
+  }
 })
 
 test("another device removed from the account is never reached directly again by this Mac's sessions", async () => {

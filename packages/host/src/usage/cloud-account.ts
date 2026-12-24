@@ -60,6 +60,7 @@ import type { BorrowSnapshot } from "../contracts/setup.js"
 import {
   LIVE_FORM,
   clientEndpointPath,
+  type ClientEndpoint,
   type ClientSessionOverSockets,
   type ConnectionCredential,
   type EventFrame,
@@ -2768,8 +2769,7 @@ export class CloudAccounts {
     const cloud = this.#require()
     const counts = this.#options.routeCounts?.session()
     const sockets = clientSessionOverSockets(
-      // Saying the live form its followers read (`CloudConversations`, which relays it to windows that read it too).
-      async (endpoint) => new WebSocket(new URL(clientEndpointPath(endpoint, LIVE_FORM, { numbered: true }), cloud), subprotocols(await this.#connectionToken())),
+      async (endpoint) => new WebSocket(sessionUrls.gateway(endpoint, cloud), subprotocols(await this.#connectionToken())),
       {
         credential: this.#credential(),
         heartbeatMs: PING_MS,
@@ -2791,8 +2791,7 @@ export class CloudAccounts {
       },
       // A host trusts a device's own certificate on its local-network route, having learned it from the device.
       usable: (route) => route.kind === "tailnet" || route.cert !== undefined,
-      // Another host reads its rosters as what changed, relayed to this host's windows as they came (`DIRECT_LIVE_FORM`).
-      open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, DIRECT_LIVE_FORM, { numbered: true }), route.url), await this.#connectionToken(), signal),
+      open: async (route, endpoint, signal) => directSocket(route, sessionUrls.direct(endpoint, route), await this.#connectionToken(), signal),
       session: { credential: this.#credential(), heartbeatMs: PING_MS },
       changed: (runtimeId, state) => {
         this.#options.log?.("another device is reached another way", { stage: "route", route: state.via, ...routeFields(state) })
@@ -3291,6 +3290,17 @@ const PreviewGrantSchema = z.lazy(() => z.object({ url: z.string().url(), expire
  * A direct connection's socket: on a local-network route the device's own certificate, learned from the device through
  * the account, is the only one taken, whatever address answers; on a tailnet route, Tailscale's public one for its name.
  */
+/**
+ * Where a session's connection to `endpoint` opens on each route, saying the live form its followers read and that they
+ * read the owner's numbers (`NUMBERED_PARAM`), by which `CloudConversations` places a follower on either route.
+ */
+export const sessionUrls = {
+  /** Through the gateway: in the newest form, relayed to windows that read it too. */
+  gateway: (endpoint: ClientEndpoint, cloud: string | URL): URL => new URL(clientEndpointPath(endpoint, LIVE_FORM, { numbered: true }), cloud),
+  /** Directly to another device: its rosters as what changed, relayed to this host's windows as they came (`DIRECT_LIVE_FORM`). */
+  direct: (endpoint: ClientEndpoint, route: Pick<DirectRoute, "url">): URL => new URL(clientEndpointPath(endpoint, DIRECT_LIVE_FORM, { numbered: true }), route.url),
+}
+
 async function directSocket(route: DirectRoute, url: URL, token: string, signal: AbortSignal): Promise<WebSocketClient> {
   signal.throwIfAborted()
   const { WebSocket: WebSocketClient } = await heavy.ws.load("a direct route to another device")
