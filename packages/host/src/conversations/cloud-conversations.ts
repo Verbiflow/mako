@@ -649,7 +649,8 @@ export class CloudConversations {
   readonly #passWaiters = new Set<{ generation: number; ended: () => void }>()
   /**
    * Conversations a read of was refused because the listing couldn't be repaired yet (`UNREPAIRED`): once a repair
-   * completes, their windows are told to read again (`#resumeReaders`), once, and the set is emptied.
+   * completes, their windows are told to read again (`#resumeReaders`), once, and the set is emptied. A conversation
+   * leaves it when its window closes it, and all leave when the account or this device changes.
    */
   readonly #unrepaired = new Set<string>()
   #repairThrough = 0
@@ -1247,6 +1248,7 @@ export class CloudConversations {
     // Closing a window can race a refusal or a copy still being read. A relist must not reopen that conversation.
     if (peer && channel === "mako:live-close") {
       entry.readerClosed = true
+      this.#unrepaired.delete(entry.conversationId)
       peer.off?.readers.delete(entry)
       peer.answeredQuiet?.readers.delete(entry)
     } else if (entry.readerClosed && snapshotRead(channel, args)) delete entry.readerClosed
@@ -4080,6 +4082,7 @@ export class CloudConversations {
         this.#suspendProjects()
         this.#waitingChanges.clear()
         this.#reading?.account(current?.account, current?.device)
+        this.#unrepaired.clear()
         this.#askedNames.clear()
         this.#deviceNames.clear()
         this.#deviceKinds.clear()
@@ -4187,6 +4190,7 @@ export class CloudConversations {
           if (!account?.sessionListings || !accountId) {
             this.#suspendProjects()
             if (account && !accountId) this.#reading?.account(undefined)
+            this.#unrepaired.clear()
             return this.#ownerCheck.none()
           }
           account.checkAccountWaiting?.()
@@ -4196,7 +4200,10 @@ export class CloudConversations {
             // A sign-in can change while the old account's response is in flight. Never restore its routes.
             if (this.#ownerCheck.behind(generation)) continue
             if (this.#closed) return
-            if (this.#device !== deviceId || this.#accountId !== accountId) this.#resetDeferred()
+            if (this.#device !== deviceId || this.#accountId !== accountId) {
+              this.#resetDeferred()
+              this.#unrepaired.clear()
+            }
             // A stale full snapshot cannot account for missing per-key events. Keep the affected
             // views paused until a later link supplies the missing range.
             if (listings.seq < this.#repairThrough) return
