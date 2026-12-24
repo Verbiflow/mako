@@ -349,6 +349,16 @@ naming a machine (the person's rule of 2026-10-28): "Changes in its last 40 s we
 **Built:** the words, and the notice goes by itself once the Thread's next turn has run and ended (its agent went on
 from the save), so it never waits on a "Got it". `test:machine-notice-ui`.
 
+**A save that can't be restored.** A new machine restores its Thread's save before it connects, and tries
+`MACHINE_RESTORE_TRIES` (5) times, 1, 2, 5 and 10 s apart. If every try fails, it never connects, since a machine that
+spoke without the save would work on a checkout that isn't the Thread's. It says so once (`PUT machineRestorePath`,
+`MachineRestoreFailure`), with the last error, which names the step that failed: reading the save, laying down the
+checkout, opening the sessions or continuing a cut turn. Another machine would restore the same save the same way, so
+the move fails there: the person gets the `failed` notice, and no machine is made until their next message. Before
+this, a machine kept trying and never spoke, and one Thread's machines were replaced every two minutes for four days
+(2026-12-13 to 12-17). `scripts/test-machine-runtime.ts`, and `scripts/test-machine-saves.ts` for a save in an older
+format.
+
 ## 8. Private repositories, and the wake
 
 **Private repositories without the App.** Every "can't read it" ends in an action: **Give access** with the App's
