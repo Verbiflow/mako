@@ -898,14 +898,20 @@ later. Round trips are read on a monotonic clock, which on macOS and Linux stops
 trip counts for at most 10 seconds (`ROUND_TRIP_MOST_MS`), so a probe still finds a dead link well before the minute a
 silent one is given, and an answer that took that long measured a pause (a stalled process, or a sleep on a platform
 whose clock counts it), not the path, and counts for nothing. A wake or network change measures the round trip afresh
-from the next answer: one slow answer before it would otherwise keep a fast path's deadlines long for minutes, since
-answers come once a heartbeat. A viewer connection still opening isn't checked: its opening is its answer, and checked
-before it opened, a new connection on a slow path was dropped before its answer could arrive. One still opening after
-three round trips (TCP, TLS and the upgrade) past its slack, at the round trip the other connections to the same gateway
-have shown, is dropped and its socket closed: a path that died before the upgrade was answered leaves a socket opening
-for minutes. Before any of a session's connections has shown one, the desktop times the dial at what its account links
-to the same cloud have shown, or at what its request for the connection's token took, which reached the same address
-just before the dial; with nothing measured (the web client, whose token can come from elsewhere), at 10 seconds each.
+from the answer to the next ping it sends (an answer to one already out measured the old path, or the pause): one slow
+answer before it would otherwise keep a fast path's deadlines long for minutes, since answers come once a heartbeat. A viewer connection still opening isn't pinged: its opening is its answer, and pinged
+before it opened, a new connection on a slow path was dropped before its answer could arrive. A path that died before
+the upgrade was answered leaves a socket opening for minutes, though, so one still opening is given a dial's time: its
+slack, 3 seconds for what no pong pays (a lost SYN or TLS record waits TCP's first one-second retransmission, a name
+looked up afresh after a network change waits on the resolver, and the gateway does its own work for the upgrade), and
+three round trips (TCP, TLS and the upgrade). Measured through a proxy delaying each way, a dial took 223 ms at a 50 ms
+round trip, 4.5 s at 1.5 s and 9.0 s at 3 s. The round trip is the longest standing for the path now: what the session's
+other connections to the same gateway show, unless a wake restarted one and its answer hasn't come, or it was measured
+two heartbeats ago; and on the desktop, what its request for the connection's token took, which reached the same cloud
+just before the dial, or what the account's links to it show. With nothing measured (the web client, whose token can
+come from elsewhere), it's 10 seconds each. Past that, it's dropped and its socket closed. It's looked at with each
+probe and wake, and with the quiet check every 5 seconds from its dial, so an idle conversation's reads don't wait on a
+socket that will never open.
 A frame counts only if it arrived after the probe began, even when the timestamps match. The idle heartbeat leaves
 an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
 probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.
