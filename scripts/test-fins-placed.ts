@@ -1897,6 +1897,10 @@ async function heldBy(methods: HostMethods, channel: string, args: Json[], clien
   }
 }
 
+/** What the Apex's device sent to place a Fin, as much of it as a replay changes. */
+const SentPlaceSchema = z.lazy(() => z.looseObject({ op: z.string(), version: z.number(), parent: z.looseObject({ device: z.string() }) }))
+/** A read's text. */
+const ReadTextSchema = z.lazy(() => z.looseObject({ text: z.string() }))
 const HOLD_WORDS = /only from that device|doesn't list the device|couldn't read its account's devices/
 
 /**
@@ -1920,7 +1924,7 @@ async function cloudMachineHoldsApexCalls(): Promise<void> {
     assert.ok(apex.caller.kind === "agent")
     const placing = cloud.sent.find((sent) => sent.channel === "mako:agents-place")
     assert.ok(placing, "the Apex's device placed it on the machine")
-    const place = z.looseObject({ op: z.string(), version: z.number(), parent: z.looseObject({ device: z.string() }) }).parse(placing.args[0])
+    const place = SentPlaceSchema.parse(placing.args[0])
     const thread = mac.world.store.journalPlacement(apex.conversation)!.thread
     const calls = (device: string): [string, Json[]][] => {
       const caller = { kind: "apex", device, thread, session: apex.caller.kind === "agent" ? apex.caller.session : "", access: "full" }
@@ -1964,7 +1968,7 @@ async function cloudMachineHoldsApexCalls(): Promise<void> {
       const why = await heldBy(machine.methods, channel, args, desktop)
       assert.ok(why === undefined || !HOLD_WORDS.test(why), `the account's desktop: ${channel} isn't held back (${why})`)
     }
-    const read = z.looseObject({ text: z.string() }).parse(decodeRuntimeValue(await machine.methods.invoke("mako:agents-read", calls(mac.id)[2]![1], desktop)))
+    const read = ReadTextSchema.parse(decodeRuntimeValue(await machine.methods.invoke("mako:agents-read", calls(mac.id)[2]![1], desktop)))
     assert.match(read.text, /its result|Done\./, "and reads its Fin there")
     await until("the Fin the account's desktop stopped", () => machine.world.store.edges().of(fin)?.closedAt !== undefined)
     console.log("cloud machine: the account's desktop places, lists, reads, messages, answers, stops, moves and cancels its Fin; another account's desktop, another device's Apex, a browser, a phone, the machine's socket, a machine that can't read its devices and a host with no grants do none of it")

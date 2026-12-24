@@ -113,6 +113,8 @@ const REPOSITORY = "https://github.com/octocat/Hello-World"
  */
 const OWNER = JSON.stringify(["https://example.com", "account"])
 const OTHER = JSON.stringify(["https://example.com", "other"])
+/** A journal's owner row, or none. */
+const OwnerRowSchema = z.lazy(() => z.object({ owner: z.string() }).optional())
 
 /**
  * `owner`: the account the Thread's conversation was launched for on this Mac before it left (`journal_accounts`);
@@ -995,7 +997,7 @@ try {
     const forked = s.fork("codex", "n-3", false)
     assert.deepEqual(await s.returns.bringBack(s.conversation, move()), { kind: "back" })
     const owners = new DatabaseSync(s.threads.path, { readOnly: true })
-    const ownerOf = (conversation: string | undefined) => z.object({ owner: z.string() }).optional().parse(owners.prepare("SELECT owner FROM journal_accounts WHERE conversation = ?").get(conversation ?? ""))?.owner
+    const ownerOf = (conversation: string | undefined) => OwnerRowSchema.parse(owners.prepare("SELECT owner FROM journal_accounts WHERE conversation = ?").get(conversation ?? ""))?.owner
     const carried = owner === signedIn ? owner : undefined
     assert.equal(ownerOf(tab.conversationId), carried, `a tab begun in the cloud: ${carried ? "its account's" : "no one's"} here`)
     assert.equal(ownerOf(forked.conversationId), carried, `a fork begun there: ${carried ? "its account's" : "no one's"} here`)

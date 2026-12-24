@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
+import { z } from "zod"
 import { SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { MoveIdSchema } from "@mako/host/contracts/thread-execution"
 import { ENROLLMENT_MARGIN_MS } from "@mako/host/threads/journal-owners"
@@ -22,6 +23,8 @@ let clock = Date.parse("2026-12-01T09:00:00.000Z")
 const now = () => clock++
 
 interface Placed { thread: ThreadId; session: SessionId; conversation: string }
+/** A journal's owner row, or none. */
+const OwnerRowSchema = z.lazy(() => z.object({ owner: z.string() }).optional())
 
 /** `oneConversation`: a Thread is one conversation; off, a Thread's `+` tab is a Session of the same Thread. */
 function world(name: string, oneConversation = true) {
@@ -177,10 +180,7 @@ test("a move carries the account its Thread's journals were all launched for, an
   // Claimed where the same account is signed in, its journals are that account's; where another is, no one's.
   const ownersAt = (at: ReturnType<typeof world>, placed: Placed[]) => {
     const db = new DatabaseSync(at.path, { readOnly: true })
-    const owners = placed.map((each) => {
-      const row = db.prepare("SELECT owner FROM journal_accounts WHERE conversation = ?").get(each.conversation)
-      return typeof row?.owner === "string" ? row.owner : undefined
-    })
+    const owners = placed.map((each) => OwnerRowSchema.parse(db.prepare("SELECT owner FROM journal_accounts WHERE conversation = ?").get(each.conversation))?.owner)
     db.close()
     return owners
   }
