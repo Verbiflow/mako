@@ -8,7 +8,7 @@ import { CHUNK_HEADER_BYTES, RECORD_ASK_HASHES, currentVersions, type PackedChun
 import { z } from "zod"
 import type { CapturedBytes, CaptureHeads, RecordStore } from "./record-store.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
-import { RecordSync, RecordSyncConflictError, describeSync, refusedBy } from "./record-sync.js"
+import { PushMemory, RecordSync, RecordSyncConflictError, describeSync, refusedBy } from "./record-sync.js"
 import { inSlices } from "./slices.js"
 import type { UploadBudget } from "./upload-budget.js"
 
@@ -457,7 +457,8 @@ export class ScopedUploads {
     this.#budget = budget
     // A device's own records: only this store writes them, so a unit that went on in two places there goes on from
     // this store's content, never waiting on the person (`RecordSync`'s `soleWriter`).
-    const own = { soleWriter: true, log }
+    // One memory of the account's answers for every lane: a Session at work, caught up, or in the whole history.
+    const own = { soleWriter: true, log, memory: new PushMemory() }
     this.#urgent = new RecordSync(store, pacedRemote(remote, 0), { ...own, ...budget && { budget } })
     // Paced, one pack in flight: more would only be held in memory waiting for the pace.
     this.#paced = options.bytesPerSecond ? new RecordSync(store, pacedRemote(remote, options.bytesPerSecond), { ...own, uploads: 1, ...budget && { budget } }) : this.#urgent
