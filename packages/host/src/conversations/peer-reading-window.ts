@@ -8,7 +8,7 @@ import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryCh
 import { maskReadingEntries, peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow, type PeerView } from "./peer-reading-page.js"
 import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn, type TurnDecision } from "./peer-reading-diagnostics.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
-import { PeerReadingStore, ReadingBusy, copyListed, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
+import { PeerReadingStore, ReadingBusy, copyListed, StoreRefusal, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
 
 export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
 
@@ -191,8 +191,10 @@ export class PeerReadingWindow {
   account(account: string | undefined): void {
     if (this.#closed || (account && account === this.#account)) return
     this.#clear()
+    // Set once the store withdrew the other accounts' copies, so a withdrawal it couldn't make is asked again.
+    this.#stored("account", () => this.#store.account(account), undefined)
+    if (this.#closed) return
     this.#account = account
-    this.#store.account(account)
     this.#prune = 0
     this.#schedule()
   }
@@ -212,7 +214,8 @@ export class PeerReadingWindow {
       // Keep only the disk hashes. An uncertain membership cannot preserve a job or a reader.
       for (const key of suspended) if (key.account === account) yield readingId(key)
     }
-    this.#store.retain(retained())
+    this.#stored("retain", () => this.#store.retain(retained()), undefined)
+    if (this.#closed) return
     this.#suspended.clear()
     for (const job of missing.values()) this.#forget(job, "removed")
     this.#prune = 0
@@ -239,7 +242,8 @@ export class PeerReadingWindow {
     // An old reader or a delayed foreground answer must not cross a change of scope.
     if (changedScope) {
       this.#forget(existing, "scope")
-      this.#store.retire(id)
+      this.#stored("retire", () => this.#store.retire(id), undefined)
+      if (this.#closed) return
       this.#prune = 0
     }
     const job: Job = existing && !changedScope ? existing :
@@ -392,25 +396,27 @@ export class PeerReadingWindow {
 
   /** An authorized head can restore access even when the quiet listing pauses cache work. */
   confirmAccess(row: PeerReadingRow): void {
-    if (this.#store.confirmed(readingId(row))) {
+    if (!this.#closed && this.#stored("confirm", () => this.#store.confirmed(readingId(row)), false)) {
       this.diagnostics.transition("restored", this.#jobs.get(readingId(row)))
       this.#options.accessChanged?.(row, null)
     }
   }
 
   refusals(ids: readonly string[]): Map<string, PeerRefusal> {
-    return this.#store.refusals(ids)
+    return this.#closed ? new Map() : this.#stored("refusals", () => this.#store.refusals(ids), new Map())
   }
 
   refusal(key: PeerReadingKey) {
-    return this.#store.refusal(key)
+    return this.#closed ? undefined : this.#stored("refusal", () => this.#store.refusal(key), undefined)
   }
 
   /** The owner refused this identity. Retire its bytes and pre-refusal reads, but let a new
    * grant for the same listing repopulate it on a later read or reconnect. */
   refused(key: PeerReadingKey, reason: PeerRefusal): void {
     if (this.#closed || key.account !== this.#account || !this.#options.authorized(key)) return
-    if (this.#store.refuse(key, reason)) this.#options.accessChanged?.(key, reason)
+    const refused = this.#stored("refuse", () => this.#store.refuse(key, reason), false)
+    if (this.#closed) return
+    if (refused) this.#options.accessChanged?.(key, reason)
     const job = this.#jobs.get(readingId(key))
     this.diagnostics.transition("refusal", job)
     if (!job) return
@@ -450,7 +456,7 @@ export class PeerReadingWindow {
     const id = readingId(key)
     this.#suspended.delete(id)
     this.#withdraw(id, "removed")
-    this.#store.remove(id)
+    this.#stored("remove", () => this.#store.remove(id), undefined)
   }
 
   #withdraw(id: string, reason: "removed" | "suspended"): void {
@@ -465,7 +471,8 @@ export class PeerReadingWindow {
     for (const job of this.#jobs.values()) if (job.row.device === device) this.#forget(job, "revoked")
     this.#paused.delete(device)
     for (const [id, saved] of this.#suspended) if (saved.device === device) this.#suspended.delete(id)
-    this.#store.revoke(device)
+    this.#stored("revoke", () => this.#store.revoke(device), undefined)
+    if (this.#closed) return
     this.#prune = 0
     this.#schedule()
   }
@@ -546,6 +553,27 @@ export class PeerReadingWindow {
     this.#rankHeads = true
     this.#expiry = this.#prune = 0
     this.#schedule()
+  }
+
+  /**
+   * Runs `use` on the store, or answers `fallback` if it couldn't. A store that refuses even the withdrawals kept beside it (a damaged
+   * page, or neither file writable) closes the cache, as a maintenance failure does: what asked (the account's listing,
+   * a refusal) goes on as if there were none, and nothing is read from it again this launch. Anything but the store's
+   * refusal is a fault here and thrown.
+   */
+  #stored<Result>(stage: string, use: () => Result, fallback: Result): Result {
+    try { return use() }
+    catch (error) {
+      const parsed = StoreRefusal.safeParse(error)
+      if (!parsed.success) throw error
+      const failure = parsed.data
+      // Never log a database error that might include conversation text.
+      hostWarn("peer-reading", `Disabled the local reading cache: its store is ${failure.why}.`, {
+        correlationId: null, op: "peer-reading", stage, outcome: "failed", code: failure.code, why: failure.why,
+      })
+      this.close()
+      return fallback
+    }
   }
 
   close(): void {
