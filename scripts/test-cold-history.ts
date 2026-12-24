@@ -142,7 +142,7 @@ writeJournal(long, blocksOf(3000))
 const bound = (id: string, covered: number): LiveSnapshot["control"] => ({ merges: [], transfers: [], activeBindingId: id,
   bindings: [{ id, provider: harness, nativeId: `native-${id}`, path: join(root, `native-${id}`), coveredBlocks: covered, includesBase: true }] })
 // One whose record covers every block and merges with them, with one binding: a passive look merges it where it lies.
-const stamped = "00000000-0000-4000-9000-00000000000a"
+const stamped = "00000000-0000-4000-9000-0000000000c1"
 const stampedBlocks = blocksOf(6)
 const stampedPath = join(root, "native-stamped.jsonl")
 // The record says each block in its own words: its own ids but a call's, no request, as a harness's record does.
