@@ -1673,6 +1673,9 @@ async function placedFinIsFound(): Promise<void> {
   }
 }
 
+const EdgeRowSchema = z.lazy(() => z.object({ record: z.string() }))
+const EdgeRecordSchema = z.lazy(() => z.record(z.string(), z.json()))
+
 /**
  * The same Fin, as the Apex's device's Thread index finds it through its own reader: its new edge is read as it commits,
  * not at the index's next full reading ten minutes on; the hit opens by the device it runs on and its conversation
@@ -1718,8 +1721,8 @@ async function placedFinIsIndexed(): Promise<void> {
     await until("the rail's turn on Studio", () => studio.world.prompts.filter((prompt) => isBrief(prompt.text)).length === 2)
     await settled("the second Fin opens on Studio", back, { kind: "remote", device: studio.id, conversation: conversationOf(studio, back) })
     const arrived = new DatabaseSync(store.path)
-    const record = z.string().parse(arrived.prepare("SELECT record FROM thread_parents WHERE child_thread = ?").get(back)?.record)
-    const local = Object.fromEntries(Object.entries(z.record(z.string(), z.json()).parse(JSON.parse(record))).filter(([key]) => key !== "placed"))
+    const { record } = EdgeRowSchema.parse(arrived.prepare("SELECT record FROM thread_parents WHERE child_thread = ?").get(back))
+    const local = Object.fromEntries(Object.entries(EdgeRecordSchema.parse(JSON.parse(record))).filter(([key]) => key !== "placed"))
     arrived.prepare("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(local), back)
     arrived.close()
     started(await mac.world.agents.start(apex.caller, { brief: { objective: "Note it." }, harness: "codex", name: "note", clientKey: "note", cwd: mac.world.root }))
