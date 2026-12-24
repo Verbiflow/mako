@@ -77,10 +77,8 @@ for (const file of kept)
  * window and a host over a direct route say they read, in the forms and the event lines main relays. 730,000: a
  * follower's place on each route (`StreamCursor.places`, `resumeOn`) and `mako:direct-tail` in the channel list, the
  * gateway's and the replay policy, so a move between routes resumes rather than reading again (320 bytes past 729,000).
- * 731,000: the owner's number on each update and notice (`n`, `NUMBERED_PARAM`), read by the same cursor on both routes,
- * so a follower resumes either route from its last update (30 bytes past 730,000).
  */
-const BUDGET = { files: 121, bytes: 731_000 }
+const BUDGET = { files: 121, bytes: 730_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

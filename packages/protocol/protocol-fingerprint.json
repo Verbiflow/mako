@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 45
     },
-    "sha256": "cc7094bd07320252bcb06ba69ce764b7edac4166ab5254a147a8baa1acbf872f",
+    "sha256": "668b64062c5e61211eb85883f001cb0b5bfabb3c8454154dff275300684c865d",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -616,7 +616,6 @@
       "live-form:EPHEMERAL_PARAM": "ba17e1ac67cbb260",
       "live-form:LIVE_FORM": "4b227777d4dd1fc6",
       "live-form:LIVE_FORM_PARAM": "844546be553b9dcb",
-      "live-form:NUMBERED_PARAM": "b576ce1679d278d3",
       "live-form:ROSTER_LIVE_FORM": "4e07408562bedb8b",
       "live-form:WHOLE_LIVE_FORM": "6b86b273ff34fce1",
       "live-form:WINDOW_LIVE_FORM": "4b227777d4dd1fc6",
@@ -901,6 +900,7 @@
       "shares:ShareTokenSchema": "05775c92907f5a8e",
       "shares:SharedReadSchema": "26dbb80eaf111a53",
       "shares:SharedThreadSchema": "da60ad9bb862fd36",
+      "socket:NUMBERED_PARAM": "b576ce1679d278d3",
       "source-project:SOURCE_PROJECT_INTERNAL_PATH": "5482ea260f2e8c26",
       "source-project:SOURCE_PROJECT_PATH": "5f7f4e61434f4ec2",
       "source-project:SourceProjectCommandSchema": "c8cb141a65a1cd5a",
@@ -1077,6 +1077,10 @@
       {
         "sha256": "cc7094bd07320252bcb06ba69ce764b7edac4166ab5254a147a8baa1acbf872f",
         "reason": "An event frame and a stream notice may carry the owner's update number n, sent only on a connection whose URL says numbered=1: an older client never asks and is never sent it, an older gateway or device never sends it and a newer client reads frames without it, falling back to each route's own numbers and the direct-tail ask. Proved by test:protocol's 'a gateway says the owner's number of each update only on a connection that said it reads them' and 'a follower of a gateway or device that says no owner's numbers places itself by each route's own', and test-direct-routes' 'a direct route numbers a conversation by its owner's numbers, and says them to a watcher that reads them'."
+      },
+      {
+        "sha256": "668b64062c5e61211eb85883f001cb0b5bfabb3c8454154dff275300684c865d",
+        "reason": "NUMBERED_PARAM moved from live-form.ts to socket.ts with the same value, numbered, so Electron's main process doesn't load it at start; nothing on the wire changed. test:protocol's 'a gateway says the owner's number of each update only on a connection that said it reads them' proves the parameter still reads the same both ways"
       }
     ]
   },

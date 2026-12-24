@@ -58,19 +58,6 @@ export function declaredEphemeral(url: URL): boolean {
   return url.searchParams.get(EPHEMERAL_PARAM) === "1"
 }
 
-/**
- * A client says it reads the owner's number of each update of a watched conversation (`n` on an event frame and on a
- * stream's notices, `live-tail.ts`) with this on its connection's URL, set to 1. Nothing sends `n` to any other
- * connection: an older client refuses a frame with a field it doesn't know, and one that ignores the parameter sends
- * none.
- */
-export const NUMBERED_PARAM = "numbered"
-
-/** Whether a client connection's URL says it reads the owner's numbers (`NUMBERED_PARAM`). */
-export function declaredNumbered(url: URL): boolean {
-  return url.searchParams.get(NUMBERED_PARAM) === "1"
-}
-
 /** The form a reader says it reads, as text (a URL's parameter, a header): form 1 when it says none, the newest this build knows for a newer one. */
 export function saidLiveForm(said: string | null | undefined): LiveForm {
   const form = Number(said)

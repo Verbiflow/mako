@@ -18,7 +18,7 @@ import {
   type Subscription,
 } from "./gateway.js"
 import { PING, PONG } from "./heartbeat.js"
-import { EPHEMERAL_PARAM, NUMBERED_PARAM, type LiveForm, WHOLE_LIVE_FORM, readingLiveForm } from "./live-form.js"
+import { EPHEMERAL_PARAM, type LiveForm, WHOLE_LIVE_FORM, readingLiveForm } from "./live-form.js"
 import {
   BinaryMessageSchema,
   type MediaDelivery,
@@ -82,6 +82,19 @@ export function endpointOfTarget(target: Operation["target"]): ClientEndpoint {
   return target.kind === "thread"
     ? { kind: "thread", threadId: target.threadId }
     : { kind: "runtime", runtimeId: target.runtimeId }
+}
+
+/**
+ * A client says it reads the owner's number of each update of a watched conversation (`n` on an event frame and on a
+ * stream's notices, `live-tail.ts`) with this on its connection's URL, set to 1. Nothing sends `n` to any other
+ * connection: an older client refuses a frame with a field it doesn't know, and one that ignores the parameter sends
+ * none. Here, not in `live-form.ts`, which Electron's main process loads at start and never reads it.
+ */
+export const NUMBERED_PARAM = "numbered"
+
+/** Whether a client connection's URL says it reads the owner's numbers (`NUMBERED_PARAM`). */
+export function declaredNumbered(url: URL): boolean {
+  return url.searchParams.get(NUMBERED_PARAM) === "1"
 }
 
 /**
