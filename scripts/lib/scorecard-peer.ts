@@ -17,6 +17,15 @@ const AddressSchema = z.object({ port: z.number() })
  * closing (a computer asleep, a network gone) never says the driver is gone, and the device would hold its host forever.
  */
 export const DRIVER_SILENCE_MS = 120_000
+/** How long a device's host has to stop: 30 s from when it's asked, then a SIGTERM (not on Windows), then a kill, 10 s each. */
+export const HOST_STOP_MS = { asked: 30_000, signalled: 10_000, killed: 10_000 }
+/** How long a device's stop gives its folders once its host has stopped: for what that started to end, and each look. */
+export const FOLDERS_MS = 20_000
+/**
+ * The longest a device's stop takes before it answers: its host's stop, its folders, and a second look for one that
+ * came back. It keeps to this however its parts go, and its driver waits for this, so what it says stayed is heard.
+ */
+export const DEVICE_STOP_MS = HOST_STOP_MS.asked + HOST_STOP_MS.signalled + HOST_STOP_MS.killed + FOLDERS_MS + 5_000
 /**
  * How a device ends once its driver went without stopping it (its channel closed or fell silent, or no driver came):
  * its runner on a remote computer then removes its log too, which nobody is left to read.
@@ -189,7 +198,7 @@ export function peer(name: string, channel: Channel, { readyWithinMs = 120_000, 
   }
   if (channel.log)
     createInterface({ input: channel.log }).on("line", (line) => {
-      const folder = /^its folder is (.+?)(?: \(kept\))?$/.exec(line)?.[1]
+      const folder = /^its folder is (.+)$/.exec(line)?.[1]
       if (folder) it.folders.add(folder)
       const host = /^its host is (\d+)$/.exec(line)?.[1]
       if (host) it.hosts.add(Number(host))

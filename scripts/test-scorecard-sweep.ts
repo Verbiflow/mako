@@ -1,16 +1,20 @@
 import assert from "node:assert/strict"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { PortTaken } from "./lib/scorecard-command.ts"
-import { cleanUpDevice, commandLine, deviceCommand, deviceRoots, drawPort, END_PROCESSES, endDevice, endProcessesInput, forwardPort, LIST_RUNS, lingering, listProcessesHere, outlasting, portShared, runnerScript, shellProblem, START_SKEW_US, strayListeners, sweep, type PortOwners, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
+import { DEVICE_STOP_MS, FOLDERS_MS, HOST_STOP_MS } from "./lib/scorecard-peer.ts"
+import { cleanUpDevice, commandLine, deviceFolders, FOLDER_MARK, folderMark, makeDeviceRoot, PORTS, readRemoteRuns, remotePorts, removeUnnamed, deviceCommand, deviceRoots, drawPort, END_PROCESSES, endDevice, endProcessesInput, forwardPort, LIST_RUNS, lingering, listProcessesHere, outlasting, portShared, runnerScript, shellProblem, START_SKEW_US, strayListeners, sweep, type PortOwners, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
 
 // What the scorecard's sweep takes on a remote Windows computer (scripts/scorecard-sync.ts): only what a scorecard
 // run provably made and ended without its cleanup, never another tool's task or file, nor a live run's.
 const folder = "C:\\work"
 const temp = "C:\\Users\\someone\\AppData\\Local\\Temp"
 const runner = (name: string, run: string, home = `${temp}\\${name}`) =>
-  runnerScript({ dir: "C:\\work\\mako", args: ["--tsconfig", "tsconfig.scripts.json", "scripts/scorecard-sync.ts", "--role", "device", "--listen", "47001", "--run", run, "--root", home], log: `${folder}\\${name}.log`, home })
+  runnerScript({ dir: "C:\\work\\mako", args: ["--tsconfig", "tsconfig.scripts.json", "scripts/scorecard-sync.ts", "--role", "device", "--listen", "47001", "--run", run, "--root", home], log: `${folder}\\${name}.log` })
 const task = (name: string, { state = "Ready", lastResult = 0, execute = "conhost.exe", runnerAt = `${folder}\\${name}.cmd`, path = "\\" } = {}) =>
   ({ name, path, state, execute, arguments: `--headless "${runnerAt}"`, lastResult })
-const runs = (more: Partial<RemoteRuns>): RemoteRuns => ({ folder, temp, liveKnown: true, live: [], tasks: [], files: [], listenersKnown: true, ports: [], listeners: [], shell: "", ...more })
+const runs = (more: Partial<RemoteRuns>): RemoteRuns => ({ folder, temp, liveKnown: true, live: [], tasks: [], files: [], listenersKnown: true, ports: [], listeners: [], shell: "", homes: [], ...more })
 const nothing = { tasks: [], paths: [] }
 
 // Another tool's task and file that happen to share the prefix are never touched.
@@ -29,39 +33,70 @@ assert.deepEqual(sweep(runs({ tasks: [task(`${dead}-old`)] })), nothing, "a name
 assert.deepEqual(sweep(runs({ tasks: [task(dead, { path: "\\Other\\" })] })), nothing, "a task of that name in another task folder")
 assert.deepEqual(sweep(runs({ tasks: [task(dead)], files: [{ name: `${dead}.cmd`, text: "@echo off\r\ncall something-else.cmd\r\n" }] })), nothing, "a runner it didn't write")
 
-// A run that ended: its task and log go; a runner still there (its device was killed with it) goes with its folder.
+// A run that ended: its task and log go, and a runner still there (its device was killed with it).
 assert.deepEqual(sweep(runs({ tasks: [task(dead)] })), { tasks: [dead], paths: [`${folder}\\${dead}.log`] }, "an ended task whose runner went")
 assert.deepEqual(sweep(runs({ tasks: [task(dead, { lastResult: 1 })], files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d") }] })),
-  { tasks: [dead], paths: [`${folder}\\${dead}.cmd`, `${folder}\\${dead}.log`, `${temp}\\${dead}`] }, "an ended task whose runner was killed")
+  { tasks: [dead], paths: [`${folder}\\${dead}.cmd`, `${folder}\\${dead}.log`] }, "an ended task whose runner was killed")
 
-// Its folder goes only where a run's folder goes, the temp folder or the root asked for, named exactly after its task.
+// A run's folder goes by the mark its device left in it, whatever else of the run is gone (a folder something outlasted
+// stays when its task, runner and log go): only where a run's folder goes, the temp folder or the root asked for, named
+// exactly after its task, marked for that run and not kept, never a link, and never while its run is alive.
+const marked = (path: string, mark = folderMark({ run: "0a1b2c3d", kept: false }), link = false) => ({ path, link, mark })
+const homeOf = (home: ReturnType<typeof marked>, roots?: string[], more: Partial<RemoteRuns> = {}) => sweep(runs({ homes: [home], ...more }), { homes: roots }).paths
 const spaced = `C:\\Users\\someone\\My Runs\\${dead}`
-const ended = (home: string, homes?: string[]) => sweep(runs({ tasks: [task(dead, { lastResult: 1 })], files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d", home) }] }), { homes }).paths.at(-1)
-assert.equal(ended(spaced, [temp, "C:\\Users\\someone\\My Runs"]), spaced, "a folder under the root asked for, a space and all")
-assert.equal(ended(spaced), `${folder}\\${dead}.log`, "but not one under a root this run didn't ask for")
-assert.equal(ended(`C:\\x\\${dead}`), `${folder}\\${dead}.log`, "nor one of its name anywhere else")
-assert.equal(ended(`${temp}\\${dead}-old`), `${folder}\\${dead}.log`, "nor one whose name only starts with it")
-assert.equal(ended(`${temp}\\${dead.toUpperCase()}`), `${temp}\\${dead.toUpperCase()}`, "however its name is cased")
+assert.deepEqual(homeOf(marked(`${temp}\\${dead}`)), [`${temp}\\${dead}`], "a marked folder, all that's left of its run")
+assert.deepEqual(homeOf(marked(spaced), [temp, "C:\\Users\\someone\\My Runs"]), [spaced], "under the root asked for, a space and all")
+assert.deepEqual(homeOf(marked(spaced)), [], "but not under a root this run didn't ask for")
+assert.deepEqual(homeOf(marked(`${temp}\\${dead}-old`)), [], "nor one whose name only starts as a task's")
+assert.deepEqual(homeOf(marked(`${temp}\\${dead.toUpperCase()}`)), [`${temp}\\${dead.toUpperCase()}`], "however its name is cased")
+assert.deepEqual(homeOf(marked(`${temp}\\${dead}`, folderMark({ run: "0a1b2c3d", kept: true }))), [], "nor one kept")
+assert.deepEqual(homeOf(marked(`${temp}\\${dead}`, folderMark({ run: "ffffffff", kept: false }))), [], "nor one marked for another run")
+assert.deepEqual(homeOf(marked(`${temp}\\${dead}`, "")), [], "nor one with no mark")
+assert.deepEqual(homeOf(marked(`${temp}\\${dead}`, "{ not its mark")), [], "nor one whose mark isn't the scorecard's")
+assert.deepEqual(homeOf(marked(`${temp}\\${dead}`, undefined, true)), [], "nor a link")
+assert.deepEqual(homeOf(marked(`${temp}\\${dead}`), undefined, { live: ["0a1b2c3d"] }), [], "nor while anything names it")
+assert.deepEqual(homeOf(marked(`${temp}\\${dead}`), undefined, { liveKnown: false }), [], "nor when that can't be told")
+assert.deepEqual(sweep(runs({ tasks: [task(dead, { lastResult: 1 })], files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d") }], homes: [marked(`${temp}\\${dead}`)] })),
+  { tasks: [dead], paths: [`${folder}\\${dead}.cmd`, `${folder}\\${dead}.log`, `${temp}\\${dead}`] }, "and with its task and runner")
+// A remote device's folder is the one named for it, never another, marked for its run and whether it's kept; a device
+// here makes its own, unmarked.
+{
+  const at = mkdtempSync(join(tmpdir(), "scorecard-root-"))
+  try {
+    const remote = join(at, "MakoScorecard-0a1b2c3d-owner")
+    const markOf = () => readFileSync(join(remote, FOLDER_MARK), "utf8")
+    assert.equal(makeDeviceRoot({ root: remote, run: "0a1b2c3d", kept: true, temp: at }), remote, "the folder named for it")
+    assert.deepEqual(homeOf(marked(`${temp}\\${dead}`, markOf())), [], "marked as kept, which the sweep leaves")
+    makeDeviceRoot({ root: remote, run: "0a1b2c3d", kept: false, temp: at })
+    assert.deepEqual(homeOf(marked(`${temp}\\${dead}`, markOf())), [`${temp}\\${dead}`], "or not, which it takes")
+    assert.throws(() => makeDeviceRoot({ root: join(at, "Documents"), run: "0a1b2c3d", kept: false, temp: at }), /^Error: a remote device's folder is named as its run's device task/, "never another")
+    assert.ok(!existsSync(join(at, "Documents")), "nor made")
+    const here = makeDeviceRoot({ root: join(at, "runs"), run: undefined, kept: false, temp: at })
+    assert.ok(here.startsWith(join(at, "runs", "run-")) && !existsSync(join(here, FOLDER_MARK)), `a device here makes its own inside the one asked for (${here})`)
+  } finally {
+    rmSync(at, { recursive: true, force: true })
+  }
+}
 
 // The runner holds a path with a space, or a `%`, as written.
 // Read line by line in UTF-8; it deletes its log only when its device says its driver went (3), never on a failure. It
-// never removes its device's folder, which only goes once nothing names it: it only names it, for a later sweep.
+// never removes its device's folder, nor names it: what names it is the mark in it.
 const odd = "C:\\My Dir\\100% done"
-const written = runnerScript({ dir: "C:\\My Dir\\mako", args: ["--run", "0a1b2c3d", "--root", odd], log: "C:\\My Dir\\x.log", home: odd })
+const written = runnerScript({ dir: "C:\\My Dir\\mako", args: ["--run", "0a1b2c3d", "--root", odd], log: "C:\\My Dir\\x.log" })
 assert.deepEqual(written.split("\r\n"), [
   "@echo off",
   "chcp 65001 >nul",
   'cd /d "C:\\My Dir\\mako" && call node_modules\\.bin\\tsx.cmd --run 0a1b2c3d --root "C:\\My Dir\\100%% done" > "C:\\My Dir\\x.log" 2>&1',
   'if errorlevel 3 if not errorlevel 4 del "C:\\My Dir\\x.log"',
-  'rem its folder is "C:\\My Dir\\100%% done"',
   '(goto) 2>nul & del "%~f0"',
   "",
 ], "the runner, its paths quoted and its % doubled")
-assert.doesNotMatch(written, /rmdir|rd |del .*100/i, "the runner removes no folder")
-assert.doesNotMatch(runnerScript({ dir: "C:\\work\\mako", args: [], log: "C:\\work\\x.log", home: undefined }), /its folder/, "nor names one that's kept")
-// A runner an older scorecard wrote names its folder in the line that removed it, which the sweep still reads.
-assert.equal(sweep(runs({ files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d").replace(/^rem its folder is (.*)$/m, "rmdir /s /q $1 2>nul") }] })).paths.at(-1), `${temp}\\${dead}`, "an older runner's folder")
-assert.equal(sweep(runs({ files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d", `${odd}\\${dead}`) }] }), { homes: [odd] }).paths.at(-1), `${odd}\\${dead}`, "and the sweep reads its folder back as it is")
+assert.doesNotMatch(written, /rmdir|rd |its folder/i, "the runner neither removes nor names a folder")
+// An older runner named its folder in the line that removed it, which the sweep still takes, as it is, where one goes.
+const older = (home: string) => `${runner(dead, "0a1b2c3d")}rmdir /s /q "${home.replaceAll("%", "%%")}" 2>nul\r\n`
+assert.equal(sweep(runs({ files: [{ name: `${dead}.cmd`, text: older(`${temp}\\${dead}`) }] })).paths.at(-1), `${temp}\\${dead}`, "an older runner's folder")
+assert.equal(sweep(runs({ files: [{ name: `${dead}.cmd`, text: older(`${odd}\\${dead}`) }] }), { homes: [odd] }).paths.at(-1), `${odd}\\${dead}`, "read back as it is")
+assert.equal(sweep(runs({ files: [{ name: `${dead}.cmd`, text: older("C:\\Users\\someone\\Documents") }] })).paths.at(-1), `${folder}\\${dead}.log`, "only where a run's folder goes")
 
 // A run still going keeps everything: a process of it there, its task running, or its task not yet run. So does every
 // run when the processes couldn't be listed.
@@ -73,17 +108,9 @@ assert.deepEqual(sweep(runs({ tasks: [task(dead, { lastResult: 267011 })], files
 
 // A runner left without a task goes with its log and folder, and a log left alone goes, each only if it's the scorecard's.
 assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d") }] })),
-  { tasks: [], paths: [`${folder}\\${dead}.cmd`, `${folder}\\${dead}.log`, `${temp}\\${dead}`] }, "a runner without a task")
+  { tasks: [], paths: [`${folder}\\${dead}.cmd`, `${folder}\\${dead}.log`] }, "a runner without a task")
 assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.cmd`, text: runner(dead, "ffffffff") }] })), nothing, "a runner naming another run")
-assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d", "C:\\Users\\someone\\Documents") }] })),
-  { tasks: [], paths: [`${folder}\\${dead}.cmd`, `${folder}\\${dead}.log`] }, "a folder that isn't the run's own stays")
-assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.log`, text: `its folder is ${temp}\\${dead}\\run-abc\r\n` }] })), { tasks: [], paths: [`${folder}\\${dead}.log`] }, "a log left alone")
-// A device killed outright, its driver gone too: its log, which its runner kept, names its folder, which goes once the
-// run is over (nothing naming it is left: `live`), only where a run's folder goes, and never one that was kept.
-assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.log`, text: `its folder is ${temp}\\${dead}\r\nstarting\r\n` }] })), { tasks: [], paths: [`${folder}\\${dead}.log`, `${temp}\\${dead}`] }, "the folder a lone log names")
-assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.log`, text: `its folder is ${temp}\\${dead} (kept)\r\n` }] })).paths, [`${folder}\\${dead}.log`], "but not one kept")
-assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.log`, text: `its folder is C:\\Users\\someone\\Documents\r\n` }] })).paths, [`${folder}\\${dead}.log`], "nor one that isn't the run's own")
-assert.deepEqual(sweep(runs({ live: ["0a1b2c3d"], files: [{ name: `${dead}.log`, text: `its folder is ${temp}\\${dead}\r\n` }] })), nothing, "nor while anything names it")
+assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.log`, text: `its folder is ${temp}\\${dead}\r\n` }] })), { tasks: [], paths: [`${folder}\\${dead}.log`] }, "a log left alone")
 assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.log`, text: "someone else's notes" }] })), nothing, "a log it didn't write")
 assert.deepEqual(sweep(runs({ files: [{ name: `${dead}.cmd`, text: "@echo off\r\n" }, { name: `${dead}.log`, text: "its folder is x" }] })), nothing, "a log beside a runner that isn't the scorecard's")
 assert.deepEqual(sweep(runs({ files: [{ name: "MakoScorecard-0a1b2c3d-nightly.log", text: "its folder is x" }] })), nothing, "a log of a name the scorecard never gives")
@@ -174,12 +201,12 @@ const others = [at(500, 5000, "explorer.exe", "C:\\WINDOWS\\explorer.exe", "C:\\
 const files = { task: dead, runner: deviceRunner, log: `${folder}\\${dead}.log`, home: deviceHome }
 const removedAll = `remove ${dead} ${deviceRunner} ${files.log} ${deviceHome}`
 const removedButHome = `remove ${dead} ${deviceRunner} ${files.log}`
-const cleanUp = async ({ runnerGoesAt = 0, lists = [listing(others)], keep = false, made = true, lookingFails = false }: { runnerGoesAt?: number; lists?: (RemoteProcesses | Error)[]; keep?: boolean; made?: boolean; lookingFails?: boolean }) => {
+const cleanUp = async ({ runnerGoesAt = 0, lists = [listing(others)], keep = false, made = true, lookingFails = false, home = deviceHome }: { runnerGoesAt?: number; lists?: (RemoteProcesses | Error)[]; keep?: boolean; made?: boolean; lookingFails?: boolean; home?: string }) => {
   let clock = 0
   const steps: string[] = []
   const said: string[] = []
   await cleanUpDevice({
-    ...files, keep, deviceArgs,
+    ...files, home, keep, deviceArgs,
     stop: made ? async () => void steps.push("stop") : undefined,
     afterStop: async (ended) => void steps.push(`after stop, ${ended ? "ended" : "running"}`),
     has: async (path) => {
@@ -298,7 +325,9 @@ assert.deepEqual((await cleanUp({ lookingFails: true, lists: [listing(processes)
   const shared = await run(["up", "up"], { owners: (port) => ({ known: true, owners: port === 48_009 ? [700, 912] : [700] }) })
   assert.deepEqual([shared.result, shared.killed], [48_000, [48_009]], "a port another process listens on too is given up")
   const always = await run([takenThere(1), takenThere(2), takenThere(3), "up"])
-  assert.ok(always.result instanceof PortTaken && always.opened.length === 3 && always.killed.length === 3, `three tries at most (${String(always.result)})`)
+  assert.ok(always.opened.length === 3 && always.killed.length === 3, "three tries at most")
+  // ssh says the same of a port taken there and one its server refuses to listen on, which three in a row suggests.
+  assert.equal(String(always.result), "Error: the tunnel ended (255): port 3 on the remote computer is taken, before it was up; 3 ports tried, each taken or refused: its ssh server may not allow remote forwarding (AllowTcpForwarding, PermitListen)")
   const refused = await run([new Error("the tunnel ended (255): Permission denied (publickey)")])
   assert.deepEqual([String(refused.result), refused.opened.length, refused.killed, refused.said], ["Error: the tunnel ended (255): Permission denied (publickey)", 1, [48_009], []], "anything else fails at once, as what it is")
   const unknown = await run(["up"], { owners: () => ({ known: false, owners: [] }) })
@@ -320,5 +349,76 @@ assert.deepEqual(endProcessesInput([{ pid: 1, created: 2 }]), { targets: [{ pid:
 assert.match(END_PROCESSES, /if \(\[Math\]::Abs\(\[int64\]\$\(.*\) - \[int64\]\$target\.created\) -le \[int64\]\$v\.skew\) \{ \$process\.Kill\(\)/, "ended only within its skew")
 assert.match(LIST_RUNS, /-notlike 'sshd\*' -or @\('127\.0\.0\.1', '::1'\) -notcontains \[string\]\$socket\.LocalAddress\) \{ continue \}/, "listeners on loopback, of ssh")
 assert.match(LIST_RUNS, /ParentProcessId\]\.Name -eq 'services\.exe'\) \{ continue \}/, "not the ssh service's own")
+
+
+// A device's folders: its own and its host's. A remote device's own only when named as its run's, looked for by that
+// name, which Windows may spell another way in a path (an 8.3 temp folder against its long form).
+const shortHome = `C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\MakoScorecard-0a1b2c3d-owner`
+assert.deepEqual(deviceFolders({ root: shortHome, hostFolder: undefined, remote: true, run: "0a1b2c3d" }), { folders: [{ path: shortHome, mark: "MakoScorecard-0a1b2c3d-owner" }], refused: [] }, "by its name")
+assert.deepEqual(deviceFolders({ root: "C:\\Users\\someone\\Documents", hostFolder: undefined, remote: true, run: "0a1b2c3d" }), { folders: [], refused: ["its folder C:\\Users\\someone\\Documents stays: it isn't named as run 0a1b2c3d's"] }, "never another")
+assert.deepEqual(deviceFolders({ root: `${temp}\\MakoScorecard-ffffffff-owner`, hostFolder: undefined, remote: true, run: "0a1b2c3d" }).folders, [], "nor another run's")
+assert.deepEqual(deviceFolders({ root: "/tmp/mako-scorecard-x", hostFolder: "/tmp/mako-runtime-y", remote: false, run: undefined }).folders, [{ path: "/tmp/mako-scorecard-x", mark: "/tmp/mako-scorecard-x" }, { path: "/tmp/mako-runtime-y", mark: "/tmp/mako-runtime-y" }], "a device here's own, and its host's")
+{
+  let clock = 0
+  const run = async (lists: (RemoteProcesses | Error)[], { folders = deviceFolders({ root: shortHome, hostFolder: undefined, remote: true, run: "0a1b2c3d" }).folders, deadline = 30_000, removeFails = false } = {}) => {
+    clock = 0
+    const removed: string[] = []
+    const said: string[] = []
+    await removeUnnamed({
+      folders, besides: [10, 11], deadline, sleep: async (ms) => void (clock += ms), now: () => clock,
+      list: async () => {
+        const next = lists.length > 1 ? lists.shift() : lists[0]
+        if (!next || next instanceof Error) throw next ?? new Error("never listed")
+        return next
+      },
+      remove: (path) => {
+        if (removeFails) throw new Error("EBUSY: resource busy or locked")
+        removed.push(path)
+      },
+      stays: (what) => void said.push(what),
+    })
+    return { removed, said }
+  }
+  const long = at(500, 5000, "codex.exe", "codex.exe mcp-server", "C:\\Users\\someone\\AppData\\Local\\Temp\\MakoScorecard-0a1b2c3d-owner\\data\\codex.exe")
+  const itself = at(10, 1000, "node.exe", `node.exe scripts/scorecard-sync.ts --role device --root ${shortHome}`)
+  assert.deepEqual(await run([listing([itself, at(11, 1001, "node.exe", `node.exe cli.mjs --root ${shortHome}`)])]), { removed: [shortHome], said: [] }, "removed once nothing but the device names it")
+  assert.deepEqual(await run([listing([long])]), { removed: [], said: [`its folder ${shortHome} stays: codex.exe 500 outlived its host and still name it`] }, "kept while something names it, however its path is spelled")
+  assert.deepEqual(await run([listing([long]), listing([])]), { removed: [shortHome], said: [] }, "and removed once that ends, within its time")
+  assert.deepEqual(await run([new Error("listing this computer's processes didn't answer in 10 s")]), { removed: [], said: [`its folder ${shortHome} stays: what its host started couldn't be listed`] }, "kept when that can't be told")
+  assert.deepEqual(await run([listing([])], { deadline: 0 }), { removed: [], said: [`its folder ${shortHome} stays: no time was left to look for what still names it`] }, "kept when no time is left to look")
+  assert.deepEqual(await run([listing([])], { removeFails: true }), { removed: [], said: [`its folder ${shortHome} stays: EBUSY: resource busy or locked`] }, "and said when it can't be removed")
+  await run([listing([long])], { deadline: 4_000 })
+  assert.equal(clock, 4_000, "every look within its deadline")
+}
+// Its stop keeps to the bound its driver waits for: its host's stop, then its folders.
+assert.ok(DEVICE_STOP_MS >= HOST_STOP_MS.asked + HOST_STOP_MS.signalled + HOST_STOP_MS.killed + FOLDERS_MS + 1_000, "a device's stop bound holds its parts")
+// A cleanup removes a folder only if it's named as its task is.
+assert.deepEqual((await cleanUp({ runnerGoesAt: 0, home: "C:\\Users\\someone\\Documents" })).said, [`C:\\Users\\someone\\Documents isn't named as ${dead}'s folder, so it stays`], "never another folder")
+
+// The shell its ssh server runs, however its path is written; refused unless it's cmd.exe.
+for (const shell of ["CMD.EXE", "cmd", "\"C:\\Windows\\System32\\cmd.exe\"", "C:/Windows/System32/cmd.exe", "C:\\Windows\\System32\\cmd.exe  "]) assert.equal(shellProblem(shell), undefined, `cmd.exe as ${JSON.stringify(shell)}`)
+assert.ok(shellProblem("C:\\tools\\notcmd.exe"), "not one whose name only ends as cmd.exe's")
+assert.throws(() => readRemoteRuns(JSON.stringify(runs({ shell: "C:\\Program Files\\PowerShell\\7\\pwsh.exe" }))), /^Error: the remote computer's ssh server runs commands in .*pwsh\.exe .*: set it back \(Remove-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell\) or use another computer$/, "a run refuses such a computer")
+assert.deepEqual(readRemoteRuns(JSON.stringify(runs({}))), runs({}), "and reads any other")
+
+// The ports a run uses there: each away from what listens there and from one another, a forwarded one checked.
+{
+  const taken = new Set([47_000, 46_000])
+  const ports = remotePorts(taken, { say: () => undefined, owners: async () => ({ known: true, owners: [1, 2] }) })
+  const device = ports.device()
+  const direct = ports.direct()
+  assert.ok(device >= PORTS.device.from && device < PORTS.device.from + PORTS.device.span && device !== 47_000 && taken.has(device), `a device's port (${device})`)
+  assert.ok(direct >= PORTS.direct.from && direct < PORTS.direct.from + PORTS.direct.span && direct !== 46_000 && taken.has(direct), `the direct route's (${direct})`)
+  const killed: number[] = []
+  await assert.rejects(ports.forwardDirect((port) => ({ up: Promise.resolve(), child: { kill: () => (killed.push(port), true) } })), /all listen on it; 3 ports tried/, "the direct route's forward is checked as a link's is")
+  assert.equal(killed.length, 3, "each shared one given up")
+}
+
+// What only Windows runs: a run is alive while a process names it in its command line or its program's path; the shell
+// is OpenSSH's DefaultShell; a run's folders are listed where they go, with the mark in each, links said.
+assert.match(LIST_RUNS, /\[regex\]::Matches\(\[string\]\$process\.CommandLine \+ ' ' \+ \[string\]\$process\.ExecutablePath, 'MakoScorecard-\(\[0-9a-f\]\{8\}\)'\)/, "liveness by command line and program path")
+assert.match(LIST_RUNS, /Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\OpenSSH' -ErrorAction SilentlyContinue\)\.DefaultShell/, "OpenSSH's DefaultShell")
+assert.match(LIST_RUNS, /@\(\[string\]\$env:TEMP\) \+ @\(\$v\.roots\)/, "folders under the temp folder and the roots asked for")
+assert.ok(LIST_RUNS.includes(`Join-Path $item.FullName '${FOLDER_MARK}'`) && LIST_RUNS.includes("-Directory -Force -Filter \"MakoScorecard-*\"") && LIST_RUNS.includes("link = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)"), "with their marks, and links said")
 
 console.log("scorecard sweep: only an ended run's own task, runner, log and folder go; another tool's, or a live run's, stay; a device is ended by its own node processes only, and nothing of it removed unless that's certain")

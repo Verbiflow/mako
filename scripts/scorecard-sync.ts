@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { connect, createServer, type Server, type Socket } from "node:net"
 import { constants, tmpdir } from "node:os"
@@ -19,10 +19,10 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
-import { boundedCommand, openTunnel, SSH_OPTIONS } from "./lib/scorecard-command.ts"
+import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { accepted, connected, DRIVER_GONE, DRIVER_SILENCE_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
-import { cleanUpDevice, COPY_LOG, deviceCommand, drawPort, END_PROCESSES, endProcessesInput, forwardPort, LIST_PROCESSES, LIST_RUNS, listProcessesHere, MAKE_TASK, outlasting, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, shellProblem, strayListeners, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
+import { accepted, connected, DEVICE_STOP_MS, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
+import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readRemoteRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, sweep, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -272,14 +272,14 @@ async function quitHost(child: ChildProcess | undefined, socket: string, client:
     // A host that hasn't come up, is still closing as the call gives up, or quit as it answered: whether it exits is
     // what counts.
   }
-  if (await within(Math.max(0, began + 30_000 - Date.now()))) return stopped()
+  if (await within(Math.max(0, began + HOST_STOP_MS.asked - Date.now()))) return stopped()
   if (process.platform !== "win32") {
     child.kill("SIGTERM")
-    if (await within(10_000)) return stopped()
+    if (await within(HOST_STOP_MS.signalled)) return stopped()
   }
   stays(`host ${child.pid} didn't stop${refused}; killing it, which can leave what it started`)
   killHost(child)
-  await within(10_000)
+  await within(HOST_STOP_MS.killed)
 }
 
 /**
@@ -295,7 +295,7 @@ async function device(): Promise<void> {
   }
   const say = (message: DeviceLine) => channel.output.write(`${JSON.stringify(message)}\n`)
   // A remote device's folder is the one its driver named for it, which is its alone; one here makes its own inside it.
-  const root = values.listen && values.root ? (mkdirSync(values.root, { recursive: true }), values.root) : values.root ? (mkdirSync(values.root, { recursive: true }), mkdtempSync(join(values.root, "run-"))) : mkdtempSync(join(tmpdir(), "mako-scorecard-"))
+  const root = makeDeviceRoot({ root: values.root, run: values.listen ? values.run : undefined, kept: Boolean(values.keep), temp: tmpdir() })
   let child: ChildProcess | undefined
   let socket = ""
   let call: (channel: string, args: JsonValue[]) => ReturnType<typeof invokeRuntime> = async () => {
@@ -589,37 +589,32 @@ async function device(): Promise<void> {
     process.stderr.write(`${what}\n`)
   }
   /**
-   * Removes its folders, each once nothing names it (`outlasting`): what its host started may outlive it (on Windows,
-   * Node's job lets a child's own children break away), and its folder stays while any of that does, named.
+   * Removes its folders by `deadline`, each once nothing names it (`removeUnnamed`): what its host started may outlive
+   * it (on Windows, Node's job lets a child's own children break away), and a folder stays while any of that does, named.
+   * Not this device itself, nor the tsx CLI that started it, whose command lines name its folder.
    */
-  const removeFolders = async () => {
-    if (values.keep) return
-    for (const folder of [root, hostFolder]) {
-      if (!folder) continue
-      const still = await outlasting({ list: listProcessesHere, mark: folder, besides: [process.pid, process.ppid], sleep, now: Date.now })
-      if (!still) stays(`its folder ${folder} stays: what its host started couldn't be listed`)
-      else if (still.length) stays(`its folder ${folder} stays: ${still.map((each) => `${each.name} ${each.pid}`).join(", ")} outlived its host and still name it`)
-      else
-        try {
-          rmSync(folder, { recursive: true, force: true, maxRetries: 5 })
-        } catch (error) {
-          stays(`its folder ${folder} stays: ${error instanceof Error ? error.message : String(error)}`)
-        }
-    }
+  const removeFolders = async (deadline: number, folders: OwnFolder[]) => {
+    await removeUnnamed({ folders, list: listProcessesHere, besides: [process.pid, process.ppid], remove: (path) => rmSync(path, { recursive: true, force: true, maxRetries: 5 }), stays, sleep, now: Date.now, deadline })
   }
   let finished: Promise<void> | undefined
-  /** Stops the host, then removes this device's folders once nothing it started is left to write into them. Once. */
+  /**
+   * Stops the host, then removes this device's folders once nothing it started is left to write into them. Once, and
+   * within `DEVICE_STOP_MS`, which its driver waits for.
+   */
   const finish = () => (finished ??= (async () => {
+    const stopBy = Date.now() + DEVICE_STOP_MS
     await quitHost(child, socket, client, stays)
     await release?.()
-    await removeFolders()
     if (values.keep) return
+    const { folders, refused } = deviceFolders({ root, hostFolder, remote: Boolean(values.listen), run: values.run })
+    for (const why of refused) stays(why)
+    await removeFolders(stopBy - 3_000, folders)
     // Said rather than hidden: a process the host's stop didn't end, or a call still under way (a lease taken as the
     // host started), that wrote into either folder after its removal.
     await sleep(1_000)
-    const back = [root, hostFolder].flatMap((folder) => (folder && existsSync(folder) ? [folder] : []))
-    for (const folder of back) stays(`its folder ${folder} came back after its removal: ${readdirSync(folder, { recursive: true }).slice(0, 20).join(", ")}`)
-    if (back.length) await removeFolders()
+    const back = folders.filter((folder) => existsSync(folder.path))
+    for (const { path } of back) stays(`its folder ${path} came back after its removal: ${readdirSync(path, { recursive: true }).slice(0, 20).join(", ")}`)
+    if (back.length) await removeFolders(stopBy, back)
   })())
   // The last resort, for an exit that came some other way: no time to wait for the host's own stop there, nor to look
   // for what it started, so its folders are left to its driver's cleanup or a later run's sweep.
@@ -634,7 +629,7 @@ async function device(): Promise<void> {
     process.stderr.write(`${error.stack ?? error.message}\n`)
     void finish().finally(() => process.exit(1))
   })
-  process.stderr.write(`its folder is ${root}${values.keep ? " (kept)" : ""}\n`)
+  process.stderr.write(`its folder is ${root}\n`)
   // A driver that has sent nothing for this long is gone though its channel never closed (a dropped link): it pings.
   const silence = watchSilence(DRIVER_SILENCE_MS, () => {
     process.stderr.write(`its driver has sent nothing for ${DRIVER_SILENCE_MS / 1000} s; stopping\n`)
@@ -883,7 +878,7 @@ async function driver(): Promise<void> {
   /** Port forwards to the remote computer that end with this process, however it ends (`openTunnel`). */
   const tunnel = (...forwards: string[]) => {
     if (ending) throw new Error("the run is ending")
-    const opened = openTunnel("ssh", [...SSH_OPTIONS, "-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote)], { run: runId, what: `the tunnel ${forwards.join(" ")}` })
+    const opened = openTunnel("ssh", tunnelArgs(forwards, TextSchema.parse(values.remote)), { run: runId, what: `the tunnel ${forwards.join(" ")}` })
     tunnels.push(opened.child)
     return opened
   }
@@ -918,9 +913,7 @@ async function driver(): Promise<void> {
   // What the remote computer has of scorecard runs: where runners go, its temp folder, and what earlier runs left when
   // they were killed before their cleanup, which `sweep` picks out and this removes. A removal that fails is said, not a
   // failed run: it's what earlier runs left, not this one's.
-  const remoteRuns = values.remote ? RemoteRunsSchema.parse(JSON.parse(await powershell("listing what earlier runs left", LIST_RUNS, { dir }))) : undefined
-  const unfit = remoteRuns && shellProblem(remoteRuns.shell)
-  if (unfit) throw new Error(`${unfit}: set it back (Remove-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell) or use another computer`)
+  const remoteRuns = values.remote ? readRemoteRuns(await powershell("listing what earlier runs left", LIST_RUNS, { dir, roots: values["remote-root"] ? [values["remote-root"]] : [] })) : undefined
   if (remoteRuns && !remoteRuns.liveKnown) progress("couldn't list the remote computer's processes, so no earlier run can be told to be over: nothing of theirs is removed")
   if (remoteRuns) {
     const swept = sweep(remoteRuns, { homes: [remoteRuns.temp, ...(values["remote-root"] ? [values["remote-root"]] : [])] })
@@ -932,8 +925,8 @@ async function driver(): Promise<void> {
   }
   /** Ports something on the remote computer listens on, which this run's own aren't drawn from. */
   const remotePortsTaken = new Set(remoteRuns?.ports)
-  /** The processes listening on a port of the remote computer. */
-  const remotePortOwners = async (port: number) => PortOwnersSchema.parse(JSON.parse(await powershell(`looking at port ${port}`, PORT_OWNERS, { port })))
+  /** The ports this run uses there, drawn away from those and checked once forwarded (`remotePorts`). */
+  const ports = remotePorts(remotePortsTaken, { say: progress, owners: async (port) => PortOwnersSchema.parse(JSON.parse(await powershell(`looking at port ${port}`, PORT_OWNERS, { port }))) })
   /** Where remote runners and their logs go: beside the checkout. */
   const runnerFolder = remoteRuns?.folder ?? ""
   /** Where a remote device keeps its folder: one of this run's own, which goes once nothing names it (`outlasting`). */
@@ -948,8 +941,8 @@ async function driver(): Promise<void> {
     // Reaching it has its own deadline; this one is past it, so nothing here waits on a device that never answers.
     const it = await Promise.race([reaching.catch(() => undefined), sleep(Math.max(0, reachBy + 5_000 - Date.now())).then(() => undefined)])
     if (!it) return
-    // Its host has 30 s to stop, and a SIGTERM and a kill past that, 10 s each: this waits out all of them.
-    const stopped = StoppedSchema.safeParse(await Promise.race([it.ask("stop").catch(() => null), sleep(60_000)]))
+    // Its stop answers within its own bound, its host's stop and its folders' (DEVICE_STOP_MS): this waits that and more.
+    const stopped = StoppedSchema.safeParse(await Promise.race([it.ask("stop").catch(() => null), sleep(DEVICE_STOP_MS + 10_000)]))
     for (const what of stopped.data?.left ?? []) leftBehind(`the ${name} device: ${what}`)
     if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
     if (values.keep || ![...it.folders].some((folder) => existsSync(folder))) return
@@ -957,20 +950,15 @@ async function driver(): Promise<void> {
     // would have, and then its folders, once nothing it started is left to write into them (`outlasting`), as with any
     // folder of a device. One that answered its stop has stopped its host itself, whose process id may since be another's.
     if (!stopped.success) for (const pid of it.hosts) if (!(await endHost(pid))) leftBehind(`the ${name} device's host ${pid} didn't end`)
-    for (const folder of it.folders) {
-      if (!existsSync(folder)) continue
-      const still = await outlasting({ list: listProcessesHere, mark: folder, sleep, now: Date.now })
-      if (!still || still.length) {
-        leftBehind(`the ${name} device's folder ${folder} stays: ${still ? `${still.map((each) => `${each.name} ${each.pid}`).join(", ")} still name it` : "what it started couldn't be listed"}`)
-        continue
-      }
-      try {
+    await removeUnnamed({
+      folders: [...it.folders].filter((folder) => existsSync(folder)).map((folder) => ({ path: folder, mark: folder })),
+      list: listProcessesHere, sleep, now: Date.now, deadline: Date.now() + FOLDERS_MS,
+      stays: (what) => leftBehind(`the ${name} device: ${what}`),
+      remove: (folder) => {
         rmSync(folder, { recursive: true, force: true, maxRetries: 5 })
         progress(`removed the ${name} device's folder ${folder}, which it left`)
-      } catch (error) {
-        leftBehind(`the ${name} device's folder ${folder} stays: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
+      },
+    })
   }
   /** A device reached as the run starts. One that ends before the run does has lost it: the run ends then, not at its next ask. */
   const reached = (name: string, it: Peer) => {
@@ -1007,7 +995,7 @@ async function driver(): Promise<void> {
     const log = `${runnerFolder}\\${task}.log`
     const home = `${remoteHome}\\${task}`
     // The port the device listens on there, and its command, which is also how its processes are told from any other.
-    const devicePort = drawPort(remotePortsTaken, { from: 47_000, span: 900 })
+    const devicePort = ports.device()
     const deviceArgs = deviceCommand({ port: devicePort, run: runId, home, codex: values["remote-codex"], keep: Boolean(values.keep) })
     /** Writing its runner and making its task, then reaching the device: what the cleanup waits for, and stops. */
     let made: Promise<unknown> | undefined
@@ -1052,10 +1040,7 @@ async function driver(): Promise<void> {
     // before the runner is written, so the run is alive to a sweep for as long as its runner and task are.
     // One another process listens on too (a stale tunnel's) is given up for another: Windows lets a second listener
     // share a port, and the device might reach that one, never its own link (`forwardPort`).
-    const linked = await forwardPort({
-      taken: remotePortsTaken, range: { from: 48_000, span: 900 }, say: progress, owners: remotePortOwners,
-      open: (linkPort) => tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`),
-    }).catch((error: Error) => {
+    const linked = await ports.forwardLink((linkPort) => tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)).catch((error: Error) => {
       throw new Error(`the ${name} device's link couldn't be set up: ${error.message}`)
     })
     linkPorts.set(name, linked.port)
@@ -1063,7 +1048,7 @@ async function driver(): Promise<void> {
     if (ending) throw new Error("the run is ending")
     let tunnelGone: string | undefined
     void tunnelEnded.then((how) => void (tunnelGone = how))
-    const runnerText = runnerScript({ dir, args: ["--tsconfig", "tsconfig.scripts.json", ...deviceArgs], log, home: values.keep ? undefined : home })
+    const runnerText = runnerScript({ dir, args: ["--tsconfig", "tsconfig.scripts.json", ...deviceArgs], log })
     // The runner written, and its task made and run, in one command, so a driver ended partway can't leave a task that
     // never runs. The task ends itself (MAKE_TASK), so it goes even if no run comes back to remove it; nothing relies on
     // it once it has started: a run is told to be alive, and its device ended, by its own processes. Then reached even once
@@ -1097,7 +1082,7 @@ async function driver(): Promise<void> {
   if (values.direct && values.remote) {
     const carried = await freePort()
     if (ownerRemote) {
-      directPort = drawPort(remotePortsTaken, { from: 46_000, span: 900 })
+      directPort = ports.direct()
       await carrying("direct route's", tunnel("-L", `${carried}:127.0.0.1:${directPort}`))
       directLink = link("direct", carried)
       cleanups.push(async () => {
@@ -1105,7 +1090,7 @@ async function driver(): Promise<void> {
       })
       await directLink.listen(directPort)
     } else {
-      const forwarded = await forwardPort({ taken: remotePortsTaken, range: { from: 46_000, span: 900 }, say: progress, owners: remotePortOwners, open: (at) => tunnel("-R", `${at}:127.0.0.1:${carried}`) })
+      const forwarded = await ports.forwardDirect((at) => tunnel("-R", `${at}:127.0.0.1:${carried}`))
       directPort = forwarded.port
       directLink = link("direct", directPort)
       cleanups.push(async () => {
