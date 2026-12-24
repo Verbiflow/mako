@@ -21,13 +21,14 @@ export interface PlanStep {
  *   live conversation's native base, whose entries its history view reads.
  *   With the session's `path`, each message names the entries it drew
  *   (`origin`), which "Show original" opens. An entry the record merged with
- *   a live block the view still holds is named as that block is (`live`), so
- *   an item keeps its identity when the record comes to cover it.
+ *   one of the live blocks it covers (`covered`, the host's stamp
+ *   `Entry.block`) is named as that block is, so an item keeps its identity
+ *   when the record comes to cover it, on every desk whatever it holds.
  * - `live`, a live conversation's blocks: messages are named by where their
  *   entry stands, and the last one streams while the turn runs.
  */
 type EntrySource =
-  | { kind: "saved"; start?: number; provider?: string; token?: string; path?: string; live?: LivePlaces }
+  | { kind: "saved"; start?: number; provider?: string; token?: string; path?: string; covered?: number }
   | {
       kind: "live"
       running: boolean
@@ -35,19 +36,6 @@ type EntrySource =
       /** The first entry this conversion reads, the plan before it, the history window's offset and token. */
       cursor?: { start: number; plan: PlanStep[]; offset?: number; token?: string }
     }
-
-/** The absolute place of the live block a record's entry was merged with, where the view holds that block. */
-export type LivePlaces = (entry: Entry) => number | undefined
-
-/**
- * What names a block or entry by its stream: its type and its first frame, which a record's entry merged with it
- * names too (`mergeStream`); a prompt Mako sent, by its request.
- */
-export function streamPlace(entry: Entry): string | undefined {
-  if (entry.type === "user" && entry.requestId !== undefined) return `request\u0000${entry.requestId}`
-  const ref = entry.stream
-  return ref?.file && ref.ranges?.length ? `${entry.type}\u0000${ref.file}\u0000${ref.ranges[0]![0]}` : undefined
-}
 
 interface EntryMessages {
   messages: ChatMessage[]
@@ -143,7 +131,7 @@ class EntryDrawing {
             role: "user",
             blocks: [{ type: "text", text: entry.text }, ...(entry.attachments ?? [])],
           }
-          if (!live && entry.id) this.prompts.set(entry.id, message.id)
+          if (place !== undefined && !live && entry.id) this.prompts.set(entry.id, message.id)
           if (entry.requestId) message.requestId = entry.requestId
           if (entry.steeringFor) message.steeringFor = live ? `acp-request-${entry.steeringFor}` : this.prompts.get(entry.steeringFor) ?? `native-user-${entry.steeringFor}`
           if (entry.at !== undefined) message.timestamp = entry.at
@@ -211,10 +199,11 @@ class EntryDrawing {
     else message.origin = path ? { path, entries: [origin] } : { entries: [origin] }
   }
 
-  /** Where a live block stands: `at` for one of this view's own, the block a record's entry was merged with, or none. */
+  /** Where a live block stands: `at` for one of this view's own, the covered block a record's entry was merged with, or none. */
   private place(entry: Entry, at: number): number | undefined {
     if (this.live) return at
-    return this.source.kind === "saved" ? this.source.live?.(entry) : undefined
+    const covered = this.source.kind === "saved" ? this.source.covered : undefined
+    return covered !== undefined && entry.block !== undefined && entry.block < covered ? entry.block : undefined
   }
 
   /** A message's id: by its live place, each once, else by its entry's id in the record (as `saved`, where it differs). */
@@ -295,7 +284,8 @@ export function callEntryId(callId: string): string {
 
 /**
  * A call and, once it returned or is shown cut short, its result. Named by the place of its live block (`place`), which
- * no later block moves and the record's copy of it keeps, or else by the saved message that holds it.
+ * no later block moves (only a harness taking back what it streamed, a `retract`) and the record's copy of it keeps
+ * (`Entry.block`), or else by the saved message that holds it.
  */
 function toolBlocks(entry: EntryOf<"tool">, place: number | undefined, provider: string | undefined, source: EntrySource, message: string): Block[] {
   const live = source.kind === "live"

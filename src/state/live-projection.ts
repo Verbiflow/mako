@@ -1,7 +1,7 @@
 import { promptDelivery, type PendingPrompt } from "@/state/prompt-delivery"
 import type { AcpConversation } from "@/state/acp-state"
 import type { LiveSnapshot, ChatMessage } from "@/lib/types"
-import { entriesToMessages, streamPlace, type LivePlaces, type PlanStep } from "@/lib/entry-messages"
+import { entriesToMessages, type PlanStep } from "@/lib/entry-messages"
 import { reconcileMessages } from "@/lib/reconcile"
 import { foldTools } from "@/lib/tools"
 import { toExchanges, type Exchange } from "@/lib/exchanges"
@@ -124,7 +124,7 @@ export function projectLive(
         provider: snapshot.base.ref.harness,
         token: snapshot.history?.token,
         path: snapshot.base.ref.path,
-        live: coveredPlaces(snapshot),
+        covered: snapshot.baseCoveredBlocks,
       }).messages
     : []
   if (snapshot.base && snapshot.requests) {
@@ -312,25 +312,4 @@ export function projectAcp(conversation: AcpConversation): LiveProjection {
 
 function localCovered(input: ProjectionInput): number {
   return Math.max(0, (input.baseCoveredBlocks ?? 0) - (input.history?.blockStart ?? 0))
-}
-
-/**
- * Where each live block the base now covers stands, for the base's entries merged with them (`streamPlace`): the record's
- * copy of an item is drawn under the live item's name, so a turn the record comes to cover, after a read or as its
- * session settles, keeps its rows rather than drawing each again under another, and every desk that holds the block
- * names it alike, however soon its base changed.
- */
-function coveredPlaces(input: ProjectionInput): LivePlaces | undefined {
-  const covered = Math.min(localCovered(input), input.blocks.length)
-  if (!covered) return undefined
-  const offset = input.history?.blockStart ?? 0
-  const places = new Map<string, number>()
-  for (let index = 0; index < covered; index++) {
-    const key = streamPlace(input.blocks[index]!)
-    if (key !== undefined && !places.has(key)) places.set(key, offset + index)
-  }
-  return places.size ? (entry) => {
-    const key = streamPlace(entry)
-    return key === undefined ? undefined : places.get(key)
-  } : undefined
 }
