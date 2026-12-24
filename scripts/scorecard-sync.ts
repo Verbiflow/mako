@@ -20,7 +20,7 @@ import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { connected, peer, spawned, type Peer } from "./lib/scorecard-peer.ts"
+import { connected, DRIVER_SILENCE_MS, peer, spawned, type Peer } from "./lib/scorecard-peer.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -595,8 +595,14 @@ async function device(): Promise<void> {
     void finish().finally(() => process.exit(1))
   })
   process.stderr.write(`its folder is ${root}\n`)
+  // A driver that has sent nothing for this long is gone though its channel never closed (a dropped link): it pings.
+  const silence = setTimeout(() => {
+    process.stderr.write(`its driver has sent nothing for ${DRIVER_SILENCE_MS / 1000} s; stopping\n`)
+    void finish().finally(() => process.exit(0))
+  }, DRIVER_SILENCE_MS)
   say({ ev: "ready", at: now(), platform: process.platform })
   for await (const line of createInterface({ input: channel.input })) {
+    silence.refresh()
     const command = CommandSchema.safeParse(JSON.parse(line))
     if (!command.success) continue
     const { id, op, args } = command.data
@@ -613,6 +619,7 @@ async function device(): Promise<void> {
     }
     run(args).then((value) => say({ id, value: value ?? null }), (error: Error) => say({ id, error: error.stack ?? error.message }))
   }
+  clearTimeout(silence)
   await finish()
   process.exit(0)
 }
@@ -819,14 +826,17 @@ async function driver(): Promise<void> {
    * Port forwards to the remote computer that end with this process, however it ends: the session's command there
    * reads its input until it closes, which it does when this process goes, even killed.
    */
+  // A link that drops without closing ends each SSH session within 30 s (no answer to six keepalives, 5 s apart), so a
+  // tunnel's device sees its channel close and stops, and a cleanup command can't hang on a computer that's gone.
+  const sshOptions = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=6"]
   const tunnel = (...forwards: string[]) => {
     // A group of their own, so a Ctrl-C at the terminal doesn't cut a remote device off while it's being stopped.
-    const child = spawn("ssh", ["-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote), "more > nul"], { stdio: ["pipe", "ignore", "ignore"], detached: true })
+    const child = spawn("ssh", [...sshOptions, "-o", "ExitOnForwardFailure=yes", ...forwards, TextSchema.parse(values.remote), "more > nul"], { stdio: ["pipe", "ignore", "ignore"], detached: true })
     child.once("error", (error) => progress(`tunnel ${forwards.join(" ")}: ${error.message}`))
     tunnels.push(child)
   }
   const ssh = (...args: string[]) => new Promise<string>((resolve, reject) => {
-    const child = spawn("ssh", [TextSchema.parse(values.remote), ...args], { stdio: ["ignore", "pipe", "pipe"] })
+    const child = spawn("ssh", [...sshOptions, TextSchema.parse(values.remote), ...args], { stdio: ["ignore", "pipe", "pipe"] })
     let text = ""
     child.stdout.on("data", (chunk: Buffer) => void (text += chunk))
     child.stderr.on("data", (chunk: Buffer) => void (text += chunk))

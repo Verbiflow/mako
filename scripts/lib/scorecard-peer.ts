@@ -11,6 +11,14 @@ import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 const progress = (line: string) => process.stderr.write(`${line}\n`)
 const JsonSchema = z.json()
 
+/**
+ * A device ends through its own stop once its driver has sent nothing for this long: a link that dropped without
+ * closing (a computer asleep, a network gone) never says the driver is gone, and the device would hold its host forever.
+ */
+export const DRIVER_SILENCE_MS = 120_000
+/** How often the driver says it's there, well inside the silence a device takes for a driver gone. */
+const PING_MS = 30_000
+
 export type Peer = {
   name: string
   ask: (op: string, args?: JsonObject) => Promise<JsonValue>
@@ -74,6 +82,9 @@ export function peer(name: string, channel: Channel): Promise<Peer> {
       }
       if (message.ev === "ready") {
         it.platform = message.platform
+        const ping = setInterval(() => void it.ask("clock").catch(() => undefined), PING_MS)
+        ping.unref()
+        void channel.exited.then(() => clearInterval(ping))
         return resolve(it)
       }
       if (message.ev === "seen") return void (seen.has(message.marker) || seen.set(message.marker, message.at - it.offset))
