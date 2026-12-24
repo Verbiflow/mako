@@ -2,7 +2,7 @@ import { useCopy } from "@/components/ui/use-copy"
 import type { ToolIdentity } from "@mako/sessions/tool-identity"
 import { memo, useContext, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react"
 import { readPersonTokenProblem } from "@mako/host/contracts/github-person"
-import { unrepairedRead } from "@mako/host/contracts/host-connection"
+import { unrepairedRead } from "@mako/host/contracts/live-conversations"
 import { useToolView, type ToolCall } from "@/extend/slots"
 import {
   failedExitCode,

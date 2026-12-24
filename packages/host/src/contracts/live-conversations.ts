@@ -1569,3 +1569,15 @@ export interface PromptVersions {
 
 /** A conversation's edited prompts' versions, by the request each is in it (`mako:live-prompt-versions`). */
 export type PromptVersionsByRequest = Record<string, PromptVersions>
+
+/**
+ * A read of another device's conversation refused because this computer couldn't read the account's list again after
+ * it missed an update (a repair). The host names the conversation to its windows once a read of the list completes
+ * (`live-listed` with `ownerBack`), and a window asks again then what it was refused this way, and nothing else.
+ */
+export const UNREPAIRED_READ = "This computer couldn't read the account's Threads again after it missed an update, so it can't confirm this Session yet. Open it again once it's connected."
+
+/** Whether `message` is the refusal `UNREPAIRED_READ`, as it reaches a window (after Electron's own words, if any). */
+export function unrepairedRead(message: string): boolean {
+  return message.endsWith(UNREPAIRED_READ)
+}

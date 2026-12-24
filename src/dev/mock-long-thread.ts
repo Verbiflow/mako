@@ -1,6 +1,6 @@
 import type { Entry } from "@mako/sessions/entries"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
-import { UNREPAIRED_READ } from "@mako/host/contracts/host-connection"
+import { UNREPAIRED_READ } from "@mako/host/contracts/live-conversations"
 import type { LiveRequest, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 import { arrayBlocks, historyCapture, historyPage, historyRange, HistoryVersions, type HistoryValue } from "@mako/host/contracts/history-pages"
 import { promptWords, snapshotPromptIndex } from "@mako/host/contracts/prompt-index"

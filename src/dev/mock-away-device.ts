@@ -1,7 +1,7 @@
 import type { ThreadPage } from "@mako/sessions"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import type { LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
-import { UNREPAIRED_READ } from "@mako/host/contracts/host-connection"
+import { UNREPAIRED_READ } from "@mako/host/contracts/live-conversations"
 import type { ThreadRef } from "@/lib/types"
 import { MOCK_MACHINES } from "./mock-cloud-account"
 
