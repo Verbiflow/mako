@@ -2246,9 +2246,9 @@ test("a desktop that answers a status in tens of milliseconds is read again with
   assert.equal(changedFloor(1_500), 10_000, "an owner that rescans every repository for each read")
 })
 
-test("a cloud Thread whose machine was lost shows what its agent does on the next one, whatever the lost machine's clock said", async () => {
+test("a cloud Thread whose machine was replaced shows what its agent does on the next one, whatever the last machine's clock said", async () => {
   const machine = await cloudMachine()
-  const { router, events } = conversations(machine.account, join(scratch, "machine-lost-activity", "conversations.json"))
+  const { router, events } = conversations(machine.account, join(scratch, "machine-replaced-activity", "conversations.json"))
   const conversationId = randomUUID()
   const options = { conversationId, cloud: { repository: REPOSITORY }, initialRequest: { id: "r-1", text: "hi", attachments: [] } }
   assert.ok((await router.route("mako:live-start", ["claude", "/Users/me/project", options])).handled)
@@ -2258,13 +2258,14 @@ test("a cloud Thread whose machine was lost shows what its agent does on the nex
     .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "control-activity" }>>(event.payload).activity.updatedAt)
   acted(5_000)
   await until("the first machine's activity shown", () => activities().length === 1)
-  // Older by the same machine's clock: what it did before, never shown after what it did since.
-  acted(4_000)
-  machine.notice(threadId!, "changes-lost")
-  await until("the lost machine heard of", () => events.some((event) => event.type === "cloud-machine-notice"))
+  // Replaced as a matter of course, which the cloud doesn't announce: the next machine's clock is behind the last one's.
   acted(1_000)
   await until("the next machine's activity shown", () => activities().includes(1_000))
-  assert.deepEqual(activities(), [5_000, 1_000])
+  // And where the last one was lost, which it does announce.
+  machine.notice(threadId!, "changes-lost")
+  acted(500)
+  await until("the third machine's activity shown", () => activities().includes(500))
+  assert.deepEqual(activities(), [5_000, 1_000, 500])
 })
 
 test("a cloud Thread is followed as its own work: what it logs hours on names no call, not even the one that started it", async () => {
