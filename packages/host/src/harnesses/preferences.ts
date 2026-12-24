@@ -196,9 +196,18 @@ export class PreferenceStore {
 
   /** Repair a failed request on reconnect, without duplicating a successful startup read. */
   linked(): void {
+    this.resumed()
+    if (this.#retry) void this.sync()
+  }
+
+  /**
+   * The link went on after a pause with nothing about it new (a machine's wake that renewed no credential): a request
+   * the pause lost holds no later one up (`#behind`), as after a relink. Nothing is asked again here; one that failed
+   * is retried at its next sync.
+   */
+  resumed(): void {
     this.#links++
     this.#relinked()
-    if (this.#retry) void this.sync()
   }
 
   #relinked(): void {
