@@ -30,6 +30,11 @@ function certifiable(row: PeerReadingRow): boolean {
   return !row.finPath && !row.rosterOnly && (!!row.parent || row.displayRevision !== undefined)
 }
 
+// A repair of this desktop's listing counts as a change for what is read now, as the owner's own revision does.
+function sameRevision(left: PeerReadingRow, right: PeerReadingRow): boolean {
+  return left.revision === right.revision && left.repair === right.repair
+}
+
 // These exceptions last only as long as the owner index reports them. Neither moves the disk clock.
 function due(row: PeerReadingRow): number {
   return row.busy || row.rosterOnly ? Infinity : expiresAt(row.activity)
@@ -249,7 +254,7 @@ export class PeerReadingWindow {
     // One queued or running page can still extend its own immutable view during
     // the head cooldown. Only a dispatched frame can outlast a progress report.
     const streaming = row.online && row.live && (!live || live.epoch === row.live.epoch) &&
-      job.row.revision === row.revision && job.row.activity === row.activity && job.row.busy === row.busy
+      sameRevision(job.row, row) && job.row.activity === row.activity && job.row.busy === row.busy
     if (!streaming || job.earlier && job.earlier.epoch !== row.live?.epoch) {
       if (job.earlier && this.#canFinish(job, row)) job.earlier.finishing = true
       else {
@@ -265,7 +270,7 @@ export class PeerReadingWindow {
     // the owner decides on the next head whether it still holds.
     const epochChanged = live ? live.epoch !== row.live?.epoch : row.live && row.live.epoch !== job.prefix?.epoch
     if (!row.online || row.conversation !== job.row.conversation || epochChanged || !certifiable(row) ||
-        job.row.revision !== row.revision && row.displayRevision !== undefined &&
+        !sameRevision(job.row, row) && row.displayRevision !== undefined &&
         row.displayRevision < (job.row.displayRevision ?? Infinity)) job.prefix = undefined
     const previous = job.row
     job.row = row
