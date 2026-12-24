@@ -9,6 +9,7 @@ import { createInterface } from "node:readline"
 import { parseArgs } from "node:util"
 import { deflateSync } from "node:zlib"
 import { z } from "zod"
+import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import { holdHostLease } from "@mako/host/base/host-idle"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -34,16 +35,29 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * carries unique markers (`mk<kind><n>w<i>`). Its latency is from the owner's desk showing a marker to the watcher's.
  * An item is complete when the watcher draws exactly what the owner draws for it.
  *
- * Kinds: streamed text, thinking, a command and its output, a large output, a file edit and its diff, a plan, an image
- * a tool viewed, an approval (asked on the owner, answered from the watcher), and a message sent from the watcher.
- * Then each kind again while the watcher's link is cut, and while it is stalled as a sleeping computer's is. The
+ * Kinds: streamed text, thinking, a command and its output, a large output (its rest read as its row opens), a file edit
+ * and its diff, a plan, an image a tool viewed (complete when both desks load the same bytes), a question, an approval
+ * (asked on the owner, answered from the watcher), and a message sent from the watcher.
+ * Then each kind again while the watcher's link is cut, while it is stalled as a sleeping computer's is, and while the
+ * owner's is. The
  * report says which is shown, complete, its p50 and p90, and whether it survived.
  *
  * Every device reaches the fake gateway through a TCP link in the driver that the driver can cut or stall. A device
  * over SSH reaches it through a reverse tunnel to that link, so nothing listens beyond loopback on either computer.
  * The two clocks are aligned by the round trip with the smallest delay (its half is the error bound, in the report).
+ * A Windows device runs as a scheduled task of the signed-in person, headless, since its host's pipe admits only that
+ * logon; the driver removes the task when it ends.
+ *
+ * With `--direct` the watcher reaches the owner over a direct route, carried by a link of its own the driver cuts and
+ * stalls with the cloud's; `--cloud-delay <ms>` puts the cloud that far off each way, as a real gateway is, since a
+ * direct route is taken only where it beats the cloud. The report also says what the watcher was sent through the
+ * cloud, how much of it was a batch's whole history page, its host's calls through the cloud, and its desk's rereads.
+ *
+ * Before it measures anything the owner's first turn must reach the stand-in model, or the run stops: a harness that
+ * found a real sign-in would answer it instead.
  *
  *   npm run scorecard:sync -- --remote <ssh host> --remote-dir <checkout there> [--owner local|remote] [--out <file>]
+ *     [--direct --cloud-delay 30] [--rounds 3] [--only text,image] [--codex <folder with codex>]
  *   npm run scorecard:sync -- --owner local   both devices on this computer, to check the scorecard itself
  */
 const { values } = parseArgs({
@@ -80,9 +94,9 @@ const MARKER = /\bmk([a-z]+)(\d+)w(\d+)\b/g
 const KINDS = ["text", "thinking", "command", "large-output", "edit", "plan", "image", "question", "approval", "watcher-send"] as const
 type Kind = (typeof KINDS)[number]
 /** Each kind's marker family: what the owner's desk and the watcher's both draw of it. */
-const FAMILY: Record<Kind, string> = {
+const FAMILY = {
   text: "text", thinking: "thk", command: "out", "large-output": "big", edit: "edit", plan: "plan", image: "img", question: "quest", approval: "ask", "watcher-send": "sent",
-}
+} as const satisfies Record<Kind, string>
 const words = (family: string, n: number, count: number) => Array.from({ length: count }, (_, index) => `mk${family}${n}w${index + 1}`)
 
 /**
@@ -92,14 +106,14 @@ const words = (family: string, n: number, count: number) => Array.from({ length:
 function cardReply(heard: string, count: number): ScriptedReply {
   const last = [...heard.matchAll(/CARD-([a-z-]+)-(\d+)/g)].at(-1)
   if (!last) return { text: "Ready." }
-  const kind = last[1] as Kind
+  const read = z.enum(KINDS).safeParse(last[1])
+  if (!read.success) return { text: "Ready." }
+  const kind = read.data
   const n = Number(last[2])
   const after = heard.slice(last.index)
-  const call = (id: string, name: string, args: Record<string, unknown> | string, namespace?: string): ScriptedReply => {
-    if (after.includes(id)) return { text: `Done ${kind} ${n}.` }
-    const named = { id, name, ...(namespace && { namespace }) }
-    return typeof args === "string" ? { text: "On it.", call: { ...named, input: args } } : { text: "On it.", call: { ...named, arguments: args as Record<string, never> } }
-  }
+  // A function tool's call takes its arguments; a freeform one's (`apply_patch`, a code cell) its text.
+  const call = (id: string, name: string, args: { arguments: JsonObject } | { input: string }, namespace?: string): ScriptedReply =>
+    after.includes(id) ? { text: `Done ${kind} ${n}.` } : { text: "On it.", call: { id, name, ...(namespace && { namespace }), ...args } }
   switch (kind) {
     case "text":
     case "watcher-send":
@@ -108,23 +122,23 @@ function cardReply(heard: string, count: number): ScriptedReply {
       return { reasoning: words("thk", n, 40).join(" "), sealed: "scripted", text: `Thought ${n}.` }
     case "command":
       // The command names its output's marker in pieces, so the marker first shows in its output.
-      return call(`call_cmd${n}`, "exec_command", { cmd: `node -e "console.log('mk'+'out${n}w1 mk'+'out${n}w2')"` })
+      return call(`call_cmd${n}`, "exec_command", { arguments: { cmd: `node -e "console.log('mk'+'out${n}w1 mk'+'out${n}w2')"` } })
     case "large-output":
-      return call(`call_big${n}`, "exec_command", { cmd: `node -e "for(let i=1;i<=1500;i++)console.log('line '+i+' of a long output mk'+'big${n}w'+i)"` })
+      return call(`call_big${n}`, "exec_command", { arguments: { cmd: `node -e "for(let i=1;i<=1500;i++)console.log('line '+i+' of a long output mk'+'big${n}w'+i)"` } })
     case "edit": {
       const lines = words("edit", n, 20).map((word) => `+${word} a line the agent wrote`).join("\n")
-      return call(`call_edit${n}`, "apply_patch", `*** Begin Patch\n*** Add File: card/edit-${n}.txt\n${lines}\n*** End Patch\n`)
+      return call(`call_edit${n}`, "apply_patch", { input: `*** Begin Patch\n*** Add File: card/edit-${n}.txt\n${lines}\n*** End Patch\n` })
     }
     case "plan":
-      return call(`call_plan${n}`, "update_plan", { explanation: `mkplan${n}w1 the plan`, plan: [{ step: `mkplan${n}w2 read the code`, status: "completed" }, { step: `mkplan${n}w3 write the change`, status: "in_progress" }, { step: `mkplan${n}w4 test it`, status: "pending" }] })
+      return call(`call_plan${n}`, "update_plan", { arguments: { explanation: `mkplan${n}w1 the plan`, plan: [{ step: `mkplan${n}w2 read the code`, status: "completed" }, { step: `mkplan${n}w3 write the change`, status: "in_progress" }, { step: `mkplan${n}w4 test it`, status: "pending" }] } })
     case "image":
-      return call(`call_img${n}`, "view_image", { path: `card/mkimg${n}w1.png` })
+      return call(`call_img${n}`, "view_image", { arguments: { path: `card/mkimg${n}w1.png` } })
     case "question":
-      return call(`call_quest${n}`, "request_user_input_async", { questions: [{ title: `mkquest${n}w1 Which way should the change go?`, options: [`mkquest${n}w2 the small one`, `mkquest${n}w3 the whole one`] }] })
+      return call(`call_quest${n}`, "request_user_input_async", { arguments: { questions: [{ title: `mkquest${n}w1 Which way should the change go?`, options: [`mkquest${n}w2 the small one`, `mkquest${n}w3 the whole one`] }] } })
     case "approval":
       // Through the harness's own code mode, as its model calls a command, and asked for outside the sandbox, so the
       // harness asks the person first even where its sandbox would let the command run.
-      return call(`call_ask${n}`, "exec", `const result = await tools.exec_command({ cmd: ${JSON.stringify(`node -e "console.log('mk'+'ask${n}w2')" mkask${n}w1`)}, sandbox_permissions: "require_escalated", justification: "It needs to run outside the sandbox" })\ntext(JSON.stringify(result))\n`, "functions")
+      return call(`call_ask${n}`, "exec", { input: `const result = await tools.exec_command({ cmd: ${JSON.stringify(`node -e "console.log('mk'+'ask${n}w2')" mkask${n}w1`)}, sandbox_permissions: "require_escalated", justification: "It needs to run outside the sandbox" })\ntext(JSON.stringify(result))\n` }, "functions")
   }
 }
 
@@ -158,7 +172,13 @@ function png(size: number, seed: number): Buffer {
 
 /* ---------------------------------------------------------- a device */
 
-const CommandSchema = z.object({ id: z.number(), op: z.string(), args: z.record(z.string(), z.unknown()).default({}) })
+const CommandSchema = z.object({ id: z.number(), op: z.string(), args: z.record(z.string(), z.json()).default({}) })
+
+/** What a device's command answers: anything JSON can carry, written as its line. */
+type Answer = JsonValue | object | undefined | void
+/** A device's line to the driver: an answer, its being ready, or a marker its desk drew. */
+type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "events-ended"; at: number }
+type Op = (args: JsonObject) => Promise<Answer>
 const AccountSchema = z.object({
   state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose(),
 }).loose()
@@ -170,11 +190,11 @@ const AccountSchema = z.object({
 async function device(): Promise<void> {
   // Over stdio, or, where the driver can't hold this process's stdio (a scheduled task), one loopback connection.
   const channel = values.listen ? await accepted(Number(values.listen)) : { input: process.stdin, output: process.stdout }
-  const say = (message: object) => channel.output.write(`${JSON.stringify(message)}\n`)
+  const say = (message: DeviceLine) => channel.output.write(`${JSON.stringify(message)}\n`)
   const root = values.root ? (mkdirSync(values.root, { recursive: true }), mkdtempSync(join(values.root, "run-"))) : mkdtempSync(join(tmpdir(), "mako-scorecard-"))
   let child: ChildProcess | undefined
   let socket = ""
-  let call: (channel: string, args: unknown[]) => Promise<unknown> = async () => {
+  let call: (channel: string, args: JsonValue[]) => ReturnType<typeof invokeRuntime> = async () => {
     throw new Error("no host yet")
   }
   const client = randomUUID()
@@ -209,13 +229,13 @@ async function device(): Promise<void> {
     }
   }
 
-  const ops: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {
+  const ops = {
     clock: async () => now(),
     start: async (args) => {
       const name = z.string().parse(args.name)
       const cloud = z.string().parse(args.cloud)
       const owner = args.owner === true
-      if (typeof args.words === "number") count = args.words
+      count = z.number().optional().parse(args.words) ?? count
       const home = join(root, name)
       const dataRoot = join(home, "data")
       mkdirSync(join(home, ".mako"), { recursive: true })
@@ -223,14 +243,15 @@ async function device(): Promise<void> {
       mkdirSync(join(dataRoot, "cloud"), { recursive: true, mode: 0o700 })
       writeFileSync(join(dataRoot, "cloud", "sign-ins.json"), JSON.stringify({ version: 2, sharing: false, accessOnly: true, inStep: {} }), { mode: 0o600 })
       // A direct listener takes the port it kept last, so the driver knows it before the host starts and can carry it.
-      if (typeof args.directPort === "number") {
+      const directPort = z.number().optional().parse(args.directPort)
+      if (directPort !== undefined) {
         mkdirSync(join(dataRoot, "direct"), { recursive: true, mode: 0o700 })
-        writeFileSync(join(dataRoot, "direct", "ports.json"), JSON.stringify({ lan: args.directPort }))
+        writeFileSync(join(dataRoot, "direct", "ports.json"), JSON.stringify({ lan: directPort }))
       }
       const api = join(home, "projects", "api")
       mkdirSync(join(api, ".git"), { recursive: true })
       mkdirSync(join(api, "card"), { recursive: true })
-      for (let n = 1; n <= 40; n++) writeFileSync(join(api, "card", `mkimg${n}w1.png`), png(64, n))
+      for (let n = 1; n <= 200; n++) writeFileSync(join(api, "card", `mkimg${n}w1.png`), png(64, n))
       mkdirSync(join(home, ".codex"), { recursive: true })
       let modelUrl = "http://127.0.0.1:9"
       if (owner) {
@@ -269,7 +290,7 @@ async function device(): Promise<void> {
       const command = hostCommand({ executable: electron, args: [process.cwd()], env })
       child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore" })
       let failed = ""
-      for (const deadline = Date.now() + 120_000; !(await runtimeInfo((socket = runtimeLocation(dataRoot).socket)).catch((error: unknown) => void (failed = String(error)))); await sleep(250))
+      for (const deadline = Date.now() + 120_000; !(await runtimeInfo((socket = runtimeLocation(dataRoot).socket)).catch((error: Error) => void (failed = error.message))); await sleep(250))
         if (Date.now() > deadline) throw new Error(`host ${name} didn't start on ${socket} (${failed}); its log is ${join(dataRoot, "logs", "host.log")}`)
       release = await holdHostLease(runtimeLocation(dataRoot).directory)
       call = (channel, callArgs) => invokeRuntime(socket, client, channel, callArgs)
@@ -285,7 +306,7 @@ async function device(): Promise<void> {
         if (Date.now() > deadline) throw new Error(`not signed in: ${account.state.status}`)
       }
     },
-    call: async (args) => call(z.string().parse(args.channel), z.array(z.unknown()).parse(args.args)),
+    call: async (args) => call(z.string().parse(args.channel), z.array(z.json()).parse(args.args)),
     /** Starts a desk's state on this host, following its events as a window does. */
     desk: async () => {
       if (state) return true
@@ -356,16 +377,13 @@ async function device(): Promise<void> {
       if (!held || held.kind !== "live" || !projection) return {}
       const shown = projection.projectAcp(held)
       const families = new Map<string, string[]>()
-      const add = (key: string, value: unknown) => {
-        // A paged output's read token is each reader's own view of it, never what it shows.
-        const text = JSON.stringify(value, (name, each: unknown) => (name === "token" ? undefined : each))
+      // A paged output's read token is each reader's own view of it, never what it shows.
+      const withoutTokens = (name: string, each: JsonValue) => (name === "token" ? undefined : each)
+      const add = (text: string) => {
         const keys = new Set([...text.matchAll(MARKER)].map((match) => `${match[1]}${match[2]}`))
         for (const family of keys) families.set(family, [...(families.get(family) ?? []), text])
-        void key
       }
-      for (const message of shown.messages) add("message", message)
-      for (const step of shown.plan) add("plan", step)
-      for (const file of shown.files) add("file", file)
+      for (const each of [...shown.messages, ...shown.plan, ...shown.files]) add(JSON.stringify(each, withoutTokens))
       return Object.fromEntries([...families].map(([key, parts]) => [key, parts.join("\n")]))
     },
     /** Opens each paged tool output of `conversation` whose call names `call`, as its row reads the rest when opened. */
@@ -374,11 +392,9 @@ async function device(): Promise<void> {
       const held = acp?.acpStore.get().conversations[conversation]
       if (!held || held.kind !== "live" || !projection) return 0
       const { loadLiveHistoryDetail } = await import("../src/state/live-history.ts")
-      const RestSchema = z.object({ id: z.string(), rest: z.object({ live: z.object({ token: z.string(), at: z.unknown() }) }).loose() }).loose()
       const paged = projection.projectAcp(held).messages.flatMap((message) => message.blocks)
-        .flatMap((block) => { const read = RestSchema.safeParse(block); return read.success && read.data.id.includes(call) ? [read.data] : [] })
-      // SAFETY: `at` is the address the host wrote for this output, passed back as it came.
-      for (const block of paged) await loadLiveHistoryDetail(conversation, block.rest.live.token, block.rest.live.at as Parameters<typeof loadLiveHistoryDetail>[2])
+        .flatMap((block) => block.type === "toolResult" && block.id?.includes(call) && block.rest && "live" in block.rest ? [block.rest.live] : [])
+      for (const live of paged) await loadLiveHistoryDetail(conversation, live.token, live.at)
       scan()
       return paged.length
     },
@@ -393,13 +409,11 @@ async function device(): Promise<void> {
       if (!held || held.kind !== "live" || !projection) return { error: "not held" }
       const SourceSchema = z.object({ name: z.literal(name), source: z.union([z.object({ kind: z.literal("inline"), data: z.string() }).loose(), z.object({ kind: z.literal("file"), path: z.string() }).loose()]) }).loose()
       let found: z.infer<typeof SourceSchema> | undefined
-      const walk = (value: unknown): void => {
-        if (found || value === null || typeof value !== "object") return
-        const match = SourceSchema.safeParse(value)
-        if (match.success) found = match.data
-        else for (const inner of Object.values(value)) walk(inner)
-      }
-      walk(projection.projectAcp(held).messages)
+      // Each value of what the desk draws, read back as JSON, the first that is this attachment kept.
+      JSON.parse(JSON.stringify(projection.projectAcp(held).messages), (_key: string, value: JsonValue) => {
+        found ??= SourceSchema.safeParse(value).data
+        return value
+      })
       if (!found) return { error: "no such image drawn" }
       const digest = (bytes: Buffer) => ({ kind: found!.source.kind, sha256: createHash("sha256").update(bytes).digest("hex"), size: bytes.length })
       if (found.source.kind === "inline") return digest(Buffer.from(found.source.data, "base64"))
@@ -449,19 +463,20 @@ async function device(): Promise<void> {
       }, 1_500)
       return true
     },
-  }
+  } satisfies Record<string, Op>
   process.once("exit", () => child?.kill("SIGKILL"))
   say({ ev: "ready", at: now(), platform: process.platform })
   for await (const line of createInterface({ input: channel.input })) {
     const command = CommandSchema.safeParse(JSON.parse(line))
     if (!command.success) continue
     const { id, op, args } = command.data
-    const run = ops[op]
+    // SAFETY: `op` is checked as one of the commands' own names first.
+    const run: Op | undefined = Object.hasOwn(ops, op) ? ops[op as keyof typeof ops] : undefined
     if (!run) {
       say({ id, error: `no op ${op}` })
       continue
     }
-    run(args).then((value) => say({ id, value: value ?? null }), (error: unknown) => say({ id, error: error instanceof Error ? error.stack ?? error.message : String(error) }))
+    run(args).then((value) => say({ id, value: value ?? null }), (error: Error) => say({ id, error: error.stack ?? error.message }))
   }
   child?.kill("SIGKILL")
   process.exit(0)
@@ -558,9 +573,14 @@ function link(name: string, upstreamPort: number, delayMs = 0) {
 
 /* ---------------------------------------------------------- the driver */
 
+/** Counts by kind, each less what it was at `before`. */
+function since(before: Delivered["replies"], after: Delivered["replies"]): Delivered["replies"] {
+  return Object.fromEntries(Object.entries(after).map(([kind, now]) => [kind, { n: now.n - (before[kind]?.n ?? 0), bytes: now.bytes - (before[kind]?.bytes ?? 0) }]))
+}
+
 type Peer = {
   name: string
-  ask: (op: string, args?: Record<string, unknown>) => Promise<unknown>
+  ask: (op: string, args?: JsonObject) => Promise<JsonValue>
   /** This device's clock less the driver's, and the error bound of that. */
   offset: number
   bound: number
@@ -587,7 +607,7 @@ function connected(port: number): Promise<Channel> {
 }
 
 function peer(name: string, channel: Channel): Promise<Peer> {
-  const waiting = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; op: string }>()
+  const waiting = new Map<number, { resolve: (value: JsonValue) => void; reject: (error: Error) => void; op: string }>()
   let next = 1
   const seen = new Map<string, number>()
   const it: Peer = { name, offset: 0, bound: 0, seen, platform: "",
@@ -620,7 +640,7 @@ function peer(name: string, channel: Channel): Promise<Peer> {
       if (!held) return
       waiting.delete(message.id)
       if (message.error) held.reject(new Error(`${name} ${held.op}: ${message.error}`))
-      else held.resolve(message.value)
+      else held.resolve(z.json().parse(message.value ?? null))
     })
   })
 }
@@ -729,8 +749,8 @@ async function driver(): Promise<void> {
 
   const conversation = randomUUID()
   const approvals = randomUUID()
-  const kinds = (values.only?.split(",") ?? KINDS) as Kind[]
-  const report: Record<string, unknown> = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route: values.direct ? "direct" : "cloud", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
+  const kinds = z.array(z.enum(KINDS)).parse(values.only?.split(",") ?? KINDS)
+  const head = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route: values.direct ? "direct" : "cloud", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
 
   const idle = async (it: Peer, id: string, ms = 120_000) => {
     for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(100)) {
@@ -854,7 +874,8 @@ async function driver(): Promise<void> {
       sample.ownerAt = markers.map((marker) => owner.seen.get(marker))
       sample.watcherAt = markers.map((marker) => watcher.seen.get(marker))
       const family = `${FAMILY[kind]}${n}`
-      const [mine, theirs] = await Promise.all([owner.ask("items", { conversation: id }), watcher.ask("items", { conversation: id })]) as Array<Record<string, string>>
+      const Items = z.record(z.string(), z.string())
+      const [mine, theirs] = await Promise.all([owner.ask("items", { conversation: id }), watcher.ask("items", { conversation: id })]).then((both) => both.map((each) => Items.parse(each)))
       const families = kind === "watcher-send" ? [`sent${n}`, `reply${n}`] : [family]
       const differs = families.filter((key) => mine?.[key] !== theirs?.[key])
       sample.complete = families.every((key) => mine?.[key] !== undefined) ? differs.length === 0 : null
@@ -878,12 +899,13 @@ async function driver(): Promise<void> {
   const deliveredBefore = cloud.delivered()
   for (let round = 1; round <= Number(values.rounds); round++) for (const kind of kinds) await item(kind, round, "none")
   const deliveredAfter = cloud.delivered()
+  const watcherSteady = await watcher.ask("counts")
   // What the watcher's subscriptions were sent while nothing was disturbed, and how much of it was a resent history page.
   const delivered = {
     frames: deliveredAfter.frames - deliveredBefore.frames, bytes: deliveredAfter.bytes - deliveredBefore.bytes,
     baseFrames: deliveredAfter.baseFrames - deliveredBefore.baseFrames, baseBytes: deliveredAfter.baseBytes - deliveredBefore.baseBytes,
-    replies: Object.fromEntries(Object.entries(deliveredAfter.replies).map(([method, after]) =>
-      [method, { n: after.n - (deliveredBefore.replies[method]?.n ?? 0), bytes: after.bytes - (deliveredBefore.replies[method]?.bytes ?? 0) }])),
+    replies: since(deliveredBefore.replies, deliveredAfter.replies),
+    uploaded: since(deliveredBefore.uploaded, deliveredAfter.uploaded),
   } satisfies Delivered
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
   for (const disturbance of ["cut", "stall", "owner-stall"] as const) for (const kind of kinds) await item(kind, 0, disturbance)
@@ -919,17 +941,21 @@ async function driver(): Promise<void> {
       errors: steady.flatMap((sample) => (sample.error ? [sample.error] : [])),
     }
   })
-  report.card = card
-  report.steadyBytes = steadyBytes
-  // What the owner's direct listener carried: none of the watcher's calls or updates means it went through the cloud.
-  if (values.direct) report.direct = { port: directPort, carried: directLink?.bytes, reading: await owner.ask("call", { channel: "mako:direct-routes-reading", args: [] }) }
-  report.watcherCounts = await watcher.ask("counts")
-  report.ownerCounts = await owner.ask("counts")
-  report.samples = samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image)
   const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |", "|---|---|---|---|---|---|---|---|",
     ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`)].join("\n")
-  report.table = table
-  process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}\n`)
+  const report = {
+    ...head,
+    card,
+    steadyBytes,
+    // What the owner's direct listener carried: none of the watcher's calls or updates means it went through the cloud.
+    ...(values.direct && { direct: { port: directPort, carried: directLink?.bytes, reading: await owner.ask("call", { channel: "mako:direct-routes-reading", args: [] }) } }),
+    watcherSteady,
+    watcherCounts: await watcher.ask("counts"),
+    ownerCounts: await owner.ask("counts"),
+    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image),
+    table,
+  }
+  process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}\n`)
   if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
   await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
   await sleep(2_000)
