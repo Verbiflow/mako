@@ -85,6 +85,15 @@ function failureFields(error: Error) {
 /** A move's preferences check that didn't pass, with a code its log can say (`failureFields`). */
 const moveCheckFailed = (message: string, code: string) => Object.assign(new Error(message), { code })
 
+/** A promise the next relink settles (`PreferenceStore.#behind`). */
+function relinkSignal(): { promise: Promise<void>; resolve: () => void } {
+  let resolve = () => {}
+  const promise = new Promise<void>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
+
 const named = (preferences: Preferences) => ({ keys: Object.keys(preferences).join(","), ops: Object.values(preferences).map((entry) => entry.op).join(",") })
 
 /**
@@ -109,7 +118,7 @@ export class PreferenceStore {
   #readAt = -1
   #syncing: Promise<void> = Promise.resolve()
   /** Settles each time the link comes back (`linked`, `bind`): see `#behind`. */
-  #relink = Promise.withResolvers<void>()
+  #relink = relinkSignal()
   #queued = false
   #last: string | undefined
   #refused: PreferenceRefusal[] = []
@@ -192,7 +201,7 @@ export class PreferenceStore {
 
   #relinked(): void {
     this.#relink.resolve()
-    this.#relink = Promise.withResolvers<void>()
+    this.#relink = relinkSignal()
   }
 
   /**
