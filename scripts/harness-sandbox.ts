@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import type { JsonObject } from "@mako/host/contracts/json"
+import { ACCOUNT_VARIABLE } from "./lib/account-variables.mjs"
 import { removeScratch } from "./lib/scratch-processes.mjs"
 import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/sealed-profile.ts"
 
@@ -19,8 +20,8 @@ import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/se
 
 export const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi
 
-/** Credentials, endpoints and homes a harness would otherwise take from this shell. */
-const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|GEMINI_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_)/
+/** Credentials, endpoints and homes a harness would otherwise take from this shell (`ACCOUNT_VARIABLE`), and Mako's own. */
+const fromThisShell = (name: string) => ACCOUNT_VARIABLE.test(name) || name.startsWith("MAKO_")
 /** Every folder a sealed run must name inside its sandbox. */
 const SEALED = [...PROFILE_VARIABLES, "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const
 
@@ -57,7 +58,7 @@ export async function sandboxed<T>(prefix: string, harness: string, work: (sandb
   await mkdir(join(project, ".git"), { recursive: true })
   // Codex sets up nothing in a home that sits inside TMPDIR, so temporary files get a sibling folder.
   await mkdir(join(root, "tmp"))
-  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !INHERITED.test(name)))
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !fromThisShell(name)))
   Object.assign(env, await sealedHomeEnv(home), { TMPDIR: join(root, "tmp") })
   assertSealed(env, root, `${prefix} ${harness}`)
   const unprivate = root.replace(/^\/private/, "")
@@ -84,7 +85,7 @@ export async function sandboxed<T>(prefix: string, harness: string, work: (sandb
 export function assertSealed(env: NodeJS.ProcessEnv, root: string, what: string): void {
   const required: ReadonlySet<string> = new Set(SEALED)
   const folders: ReadonlySet<string> = new Set([...SEALED, ...HARNESS_FOLDERS])
-  const inherited = Object.keys(env).filter((name) => INHERITED.test(name) && !folders.has(name))
+  const inherited = Object.keys(env).filter((name) => fromThisShell(name) && !folders.has(name))
   if (inherited.length) throw new Error(`${what}: refused, its environment still holds ${inherited.sort().join(", ")} from this shell`)
   for (const name of folders) {
     const value = env[name]
