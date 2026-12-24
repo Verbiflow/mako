@@ -140,7 +140,7 @@ interface WriteWatch {
 interface WatchedFile {
   watcher: FSWatcher | null
   file: FileIdentity | null
-  /** The file as last looked at while no watch of it could be made: a look tells only when it moved (`checkWatched`). */
+  /** While no watch of it could be made, the file as its runs were last told of it: a look tells when it moved. */
   seen: FileIdentity | null
   sessions: Set<string>
 }
@@ -1883,10 +1883,14 @@ export class SessionCatalog {
       watch = { listeners: new Set(), files, told: -Infinity, later: null }
       this.writeWatches.set(path, watch)
       for (const file of files) {
-        const held = this.writeFiles.get(file) ?? { watcher: null, file: null, seen: null, sessions: new Set<string>() }
+        const had = this.writeFiles.get(file)
+        const held = had ?? { watcher: null, file: null, seen: null, sessions: new Set<string>() }
         held.sessions.add(path)
         this.writeFiles.set(file, held)
-        if (!held.watcher) this.rewatchFile(file)
+        // A file other runs watch already but whose watch couldn't be made is looked at as at the active look: they're
+        // told once the watch is made, or when it moved since they were last told.
+        if (!had) this.rewatchFile(file)
+        else if (!held.watcher) this.checkWatched(file)
       }
     }
     const watched = watch
@@ -1918,10 +1922,8 @@ export class SessionCatalog {
   private rewatchFile(file: string): void {
     const held = this.writeFiles.get(file)
     if (!held) return
-    const refused = held.seen !== null
     held.watcher?.close()
     held.watcher = null
-    held.seen = null
     held.file = fileIdentity(file)
     if (this.stopped || !held.file) return
     try {
@@ -1930,10 +1932,14 @@ export class SessionCatalog {
         if (event === "rename") this.rewatchFile(file)
         this.fileWritten(file)
       })
+      // A watch that failed may have missed a write before it did, and the new one is looked at from now: told once.
       watcher.on("error", () => {
-        if (held.watcher === watcher) this.rewatchFile(file)
+        if (held.watcher !== watcher) return
+        this.rewatchFile(file)
+        this.fileWritten(file)
       })
       held.watcher = watcher
+      held.seen = null
       const watched = held.file
       const check = () => {
         if (this.writeFiles.get(file) !== held || held.watcher !== watcher) return
@@ -1946,28 +1952,32 @@ export class SessionCatalog {
       // Not watched: gone between the look and the watch, or no watch to be had (out of file handles, inotify's watches
       // used up, no permission). A watch of no file, so the root's next rename for it or the active look tries again.
       const why = error instanceof Error && "code" in error ? String(error.code) : String(error)
-      held.seen = why === "ENOENT" ? null : held.file
-      held.file = null
-      // Once a refusal, not at each look that tries again: its run is told only at those looks until a watch is made.
-      if (held.seen && !refused) {
+      // The first refusal starts from the file as it is now: every caller but a run's first watch tells its runs next.
+      // One that goes on keeps the file as its runs were last told of it, which only the look that tells moves on
+      // (`checkWatched`), and is logged once, not at each look that tries again.
+      if (why !== "ENOENT" && !held.seen) {
+        held.seen = held.file
         console.warn("A session's file could not be watched; its run is told at the 15 s look until it can be", file, why)
       }
+      held.file = null
     }
   }
 
   /**
    * A watched file that isn't the file its watch is of (it appeared, went or was replaced) is watched again, and told.
-   * One whose watch couldn't be made is tried again, and told when the watch is made or when it moved since it was last
-   * looked at: a file nobody writes isn't read for its run at every look.
+   * One whose watch couldn't be made is tried again, and told when the watch is made or when it moved since its runs
+   * were last told: a file nobody writes isn't read for its run at every look. What it's then known as is the file as
+   * this look compared it, not as the watch found it after: a write between the two is told at the next look.
    */
   private checkWatched(file: string): void {
     const held = this.writeFiles.get(file)
-    if (!held) return
+    if (!held || this.stopped) return
     const now = fileIdentity(file)
     if (held.file?.id === now?.id) return
     const seen = held.seen
     this.rewatchFile(file)
     if (held.watcher || !seen || !now || !sameContents(seen, now)) this.fileWritten(file)
+    if (held.seen && now) held.seen = now
   }
 
   /** One of a watched session's files changed: each session kept there is told (`tellWritten`). */
