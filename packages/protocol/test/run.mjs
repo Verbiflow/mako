@@ -415,6 +415,68 @@ describe("a window's passive look", () => {
   })
 })
 
+describe("a device's runtime whose link just dropped", () => {
+  const device = { kind: "runtime", runtimeId: "d-mac" }
+  const serve = async (gateway, seen) =>
+    serveRuntime(await gateway.connectRuntime(), { runtimeId: "d-mac", build: "test", handle: async (operation) => (seen.push(operation.id), answer(operation, "taken")) })
+
+  test("keeps a client's operation for its next link, sends it there once, and a repeat of its id joins it", async () => {
+    const gateway = createFakeGateway({ relinkHoldMs: 60_000 })
+    const session = await gateway.connectClient(client)
+    const seen = []
+    const first = await serve(gateway, seen)
+    first.close()
+    await first.done
+    const operation = call(device, { name: "approve" }, { op: "host.live-permission" })
+    const held = session.call(operation)
+    const repeat = session.call({ ...operation, attempt: 2 })
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(seen, [], "nothing goes while the link is down")
+    const second = await serve(gateway, seen)
+    const [reply, repeated] = await Promise.all([held, repeat])
+    assert.equal(reply.ok, true)
+    assert.equal(reply.value.decode(), "taken")
+    assert.equal(repeated.ok, true)
+    assert.deepEqual(seen, [operation.id], "sent once, on the new link")
+    second.close()
+    await second.done
+    await gateway.close()
+  })
+
+  test("answers it unapplied once the link has been down that long, and keeps nothing past it", async () => {
+    const gateway = createFakeGateway({ relinkHoldMs: 30 })
+    const session = await gateway.connectClient(client)
+    const seen = []
+    const first = await serve(gateway, seen)
+    first.close()
+    await first.done
+    const reply = await session.call(call(device, { name: "approve" }, { op: "host.live-permission" }))
+    assert.equal(reply.ok, false)
+    assert.equal(reply.problem.outcome, "not-applied")
+    const later = await session.call(call(device, { name: "approve" }, { op: "host.live-permission" }))
+    assert.equal(later.problem.outcome, "not-applied", "past the hold, refused at once")
+    const second = await serve(gateway, seen)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(seen, [], "and its next link is sent nothing")
+    second.close()
+    await second.done
+    await gateway.close()
+  })
+
+  test("keeps nothing for a runtime that said it's going, nor for one that never linked", async () => {
+    const gateway = createFakeGateway({ relinkHoldMs: 60_000 })
+    const session = await gateway.connectClient(client)
+    const runtime = await serve(gateway, [])
+    assert.equal(runtime.goingQuiet("sleep"), true)
+    await runtime.done
+    const going = await session.call(call(device, { name: "approve" }, { op: "host.live-permission" }))
+    assert.equal(going.problem.outcome, "not-applied")
+    const never = await session.call(call({ kind: "runtime", runtimeId: "d-never" }, { name: "approve" }, { op: "host.live-permission" }))
+    assert.equal(never.problem.outcome, "not-applied")
+    await gateway.close()
+  })
+})
+
 describe("a runtime served through serveRuntime", () => {
   test("answers operations as they finish, not in the order they came", async () => {
     const gateway = createFakeGateway()
