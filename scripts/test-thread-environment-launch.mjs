@@ -3,7 +3,7 @@
 // was started with and exits, under a private HOME, so no provider store or
 // account is touched.
 import { withoutAccounts } from "./lib/account-variables.mjs"
-import { pointHomeNowhere } from "./lib/stand-in-configs.mjs"
+import { pointHomeNowhere, pointNowhere } from "./lib/stand-in-configs.mjs"
 import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
@@ -31,7 +31,8 @@ if (!process.versions.electron) {
     await writeFile(join(root, "recorder.mjs"), `
 import { appendFileSync } from "node:fs"
 const [name, ...args] = process.argv.slice(2)
-const values = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith("MAKO_THREAD_") || ["MAKO_APP_DATA_DIR", "PORT", "API_URL", "STALE_NAME", "GEMINI_API_KEY"].includes(key)))
+// The project's key, not the stand-in's that every harness of a sealed host is started with (pointHomeNowhere).
+const values = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => key.startsWith("MAKO_THREAD_") || ["MAKO_APP_DATA_DIR", "PORT", "API_URL", "STALE_NAME"].includes(key) || (key === "GEMINI_API_KEY" && value !== ${JSON.stringify(pointNowhere("antigravity").env.GEMINI_API_KEY)})))
 appendFileSync(${JSON.stringify(join(root, "launches.jsonl"))}, JSON.stringify({ name, args, values }) + "\\n")
 if (args.includes("--version")) { console.log("2.0.0"); process.exit(0) }
 setTimeout(() => process.exit(1), 500)

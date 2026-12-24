@@ -192,6 +192,7 @@ export async function installStandIn({ load, providerHost, context, store }) {
     cloud: { kind: "unavailable", lacks: "harness", reason: "No machine image carries the stand-in; it runs on this Mac only." },
     // It runs no model: its replies are the fixture's own.
     modelEndpoint: { via: "The stand-in runs no model.", read: () => ({ at: "the stand-in harness's own replies", here: true }) },
+    runsAs: { executables: ["mako-stand-in-harness"], folders: [], accountVariables: /^MAKO_STAND_IN_HARNESS_/ },
   })
 
   /**
