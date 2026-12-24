@@ -520,7 +520,7 @@ export const HARNESS_CONTRACT = {
   sealedLaunch: {
     area: "install", label: "Sealed launches",
     asks: "Where its model is, read from a launch's environment, command line and the files it reads, and what tells its launch apart (its command's names, its folders, its account variables), so a sealed host (a test's, a bench's or a development world's, `MAKO_SEALED=1`) and a script's launch guard start it only on a stand-in on this computer and outside the user's own home.",
-    declared: "`modelEndpoint`, `runsAs`",
+    declared: "`modelEndpoint`, `runsAs`, each also listed in `harnesses/model-endpoints.ts` and `harnesses/runs-as.ts`",
     proof: "`test:real-model-guard`",
     read: ({ definition }) => implemented(`${definition.modelEndpoint.via} Runs as ${definition.runsAs.executables.map((name) => `\`${name}\``).join(" or ")}${definition.runsAs.folders.length ? `, its folders ${definition.runsAs.folders.map(({ variable }) => `\`${variable}\``).join(", ")}` : ""}.`),
   },

@@ -3439,15 +3439,22 @@ rules.
 ## Where a harness's model is, and a sealed host
 
 Each harness's definition says where its model's requests go (`modelEndpoint`, the harness contract's "Sealed
-launches"): it reads the launch's environment, folder and home as the harness itself reads them, and names a hosted
-service in words or a URL. Only a sealed host reads it: one started with `MAKO_SEALED=1`, as every test, bench,
-throwaway host and packaged-app proof starts one. `HarnessAccounts.launch` then refuses a launch for a session, a run
-or a utility call whose model isn't on this computer, or whose home is the user's own, before it hands the launch
-over; a launch that only reads a harness's settings or sign-in has no holder and isn't checked. The host is where this
-holds, rather than the command that started it, because only the host knows which harness it starts and where that
-harness's model points, and the variable reaches it through any wrapper, shell, Electron or packaged app. The
-person's host isn't sealed, reads no endpoint and pays one field test per launch. `docs/development.md` ("Real models
-and the person's accounts") has the rest, and `npm run test:real-model-guard` holds it for every harness.
+launches"): it reads the launch's environment, command line, folder and home as the harness itself reads them, and
+names a hosted service in words or a URL. Beside it, `runsAs` says what the harness runs as: its commands' names, the
+script it is when Node runs it, the variables that name its folders and those that sign it in. Both are in small
+registries (`harnesses/runs-as.ts`, `harnesses/model-endpoints.ts`) that `installHarness` holds each definition to, so
+a script's launch guard reads each harness the one way the host does without loading the host.
+
+Only a sealed host reads them: one started with `MAKO_SEALED=1`, as every test, bench, throwaway host and
+packaged-app proof starts one. `HarnessAccounts.launch` refuses any launch (a session's, a run's, a utility call's, a
+sign-in's, a model list's, a profile's) whose model isn't on this computer or whose home is the user's own, and
+`spawnProviderProcess` checks every harness process the host starts by what it runs as (`harnesses/sealed-spawn.ts`),
+so a usage reading or a prefetch on an account's environment is held too. The host is where this holds, rather than
+the command that started it, because only the host knows which harness it starts and where that harness's model
+points, and the variable reaches it through any wrapper, shell, Electron or packaged app. The person's host isn't
+sealed, reads no endpoint, and pays one field test per launch and one variable read per harness process.
+`docs/development.md` ("Real models and the person's accounts") has the rest, and `npm run test:real-model-guard`
+holds it for every harness.
 
 ## What a harness started ends with it
 

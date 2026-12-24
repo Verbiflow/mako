@@ -105,48 +105,74 @@ A sealed home keeps a harness off the person's accounts, but not off a hosted mo
 nothing set answers from OpenCode Zen's free models, and a harness given a fixture key and no endpoint sends its prompt
 to its provider. So the check is on where the harness's model is, at the moment it starts, in two places.
 
-**A sealed host.** A host started with `MAKO_SEALED=1` starts a harness for a session, a run or a utility call only
-when that harness's model is on this computer and its home isn't the user's own
-(`packages/host/src/harnesses/sealed-launch.ts`). Each harness says where its model is through the harness contract
-(`modelEndpoint` in its definition, read from its environment and settings files as the harness reads them: Claude's
-managed, project and user settings over its environment, Codex's `config.toml` and sign-in, OpenCode's config layers
-and `enabled_providers`, the Cursor SDK's `CURSOR_BACKEND_URL`), and `HarnessAccounts.launch` checks it before it
-hands the launch over. A refused launch fails with why: `A sealed host (MAKO_SEALED=1) starts opencode only on a model
-on this computer; this launch sends its prompts to OpenCode Zen's hosted free models. Point it at a stand-in.` This is
-the check that holds for a host however the host itself was started (behind `nice`, a shell, Electron, a packaged
-app, `npx`): only the host knows which harness it starts and where that harness's model is, and the variable passes
-through whatever is between. Every test, bench and development world seals its hosts:
+**A sealed host.** A host started with `MAKO_SEALED=1` starts a harness only when that harness's model is on this
+computer and its home isn't the user's own (`packages/host/src/harnesses/sealed-launch.ts`), whatever it starts it
+for: a session, a run, a utility call, a sign-in, a model list, a profile, a usage reading or a prefetch. It reaches
+no account otherwise. Each harness declares two things in its definition, through the harness contract:
+
+- `modelEndpoint`, where its model is, read from its environment, command line and settings files as the harness
+  reads them: Claude's managed settings, `--settings`, and project and user settings over its environment; Codex's
+  `-c` overrides, profile, `config.toml` and ChatGPT sign-in; OpenCode's every config from the user's and
+  `~/.opencode` to the project's from its repository's root down, and `enabled_providers`; every URL Grok may use;
+  Antigravity's key endpoint or its Google sign-in; the Cursor SDK's child, by its real path;
+- `runsAs`, what it runs as: its commands' names, the script it is when Node runs it, the variables that name its
+  folders, and the variables that sign it in.
+
+Both live in small registries (`harnesses/runs-as.ts`, `harnesses/model-endpoints.ts`) that a script loads without the
+host, so a sealed host and a script's launch guard read each harness one way. `HarnessAccounts.launch` checks every
+launch, held or not, and `spawnProviderProcess`, which starts every harness process, checks each again by what it runs
+as (`harnesses/sealed-spawn.ts`), as do a one-shot, Antigravity's usage reading and Grok's inspection. A launch that
+took an account's environment without `launch`, such as Codex's rate-limit reading, is held there. The home check reads
+`HOME`, `USERPROFILE` and every harness folder variable: on Windows a launch with a `HOME` of its own still finds the
+profile through `USERPROFILE`. A refused launch fails with why: `A sealed host (MAKO_SEALED=1) starts opencode only on
+a model on this computer; this launch sends its prompts to OpenCode Zen's hosted free models. Point it at a
+stand-in.` The variable passes through whatever starts the host (`nice`, a shell, Electron, a packaged app, `npx`),
+and only the host knows which harness it starts and where that harness's model is. Every test, bench and development
+world seals its hosts:
 
 - a script that loads the launch guard (below) seals itself and every child it starts, Node or not;
-- `npm run dev:host` and `dev:desk` (`startDevHost`) and `PackagedApp` seal theirs themselves, whatever their caller
-  passes, so an agent trying a change in a throwaway host sends nothing to a hosted model, Zen's included;
+- `npm run dev:host` and `dev:desk` (`startDevHost`), `desk-iterate` (`previewEnvironment`) and `PackagedApp` seal
+  theirs themselves, whatever their caller passes, so an agent trying a change in a throwaway host sends nothing to a
+  hosted model, Zen's included;
 - only the person's `MAKO_REAL_MODELS=1` leaves them unsealed.
 
-The person's own host has no `MAKO_SEALED`, reads no model's endpoint, and pays one test of a field per launch.
+The person's own host has no `MAKO_SEALED` and reads no model's endpoint. It pays one test of a field per launch, and
+one read of a variable per harness process it spawns.
 
 **The launch guard**, for a harness CLI a script starts itself, with no host between. Every script that can start a
 harness or a host loads `scripts/lib/harness-launch-guard.mjs`, itself or through the sealed-run helpers
 (`harness-sandbox.ts`, `sealed-drivers.ts`, `scripted-model.ts`, `scripted-harness-env.ts`, `harness-binaries.ts`,
-`scratch-harness-home.ts`, `lib/proof-host.ts`). From then on, starting a harness CLI by `spawn`, `exec` or the Agent
-SDK reads where its model is the way the harness reads it (`scripts/lib/stand-in-endpoints.mjs`, which
-`test:real-model-guard` holds to agree with the host's readers), and refuses unless that is on this computer and
-outside the person's own home (their `HOME`, or a harness's folder in it such as `CODEX_HOME=~/.codex`), where a URL
-on this computer may still be a proxy to their account or a local model they keep: `<script>: refused starting
-opencode (opencode run hi) with no stand-in for its model (pointNowhere or pointAt in scripts/scripted-harness-env.ts
-sets one): it sends prompts to OpenCode Zen's hosted free models, which isn't on this computer. …`, on stderr as well
-as thrown, so code that reads a failed start as an answer can't hide it. It reads a launch through what runs another
-command (`env`, `nice`, `timeout`, `exec`, `nohup`, `arch`, `caffeinate`, `npx` and its packages), every shell form
-(`sh -c`, `bash -ec`, `zsh -lc`, `fish -c`, `pwsh -Command` or `-EncodedCommand`, `cmd /c`), a path looked up
-(`$(which claude)`), a temporary shell or batch script that runs the real harness, and the Cursor SDK's child (which
-takes no `NODE_OPTIONS`). Every child takes the guard in `NODE_OPTIONS`, so Node behind a shell or a wrapper is held
-the same way. No list of forms can be complete, which is why a host is held by its own seal rather than by this.
+`scratch-harness-home.ts`, `lib/proof-host.ts`). It needs the host built (`npm run -s build -w @mako/host`): it reads
+each harness's `runsAs` and `modelEndpoint` from it, and says so if it isn't. A launch is refused unless its model is
+on this computer and it runs outside the person's own home (their `HOME` or `USERPROFILE`, or a harness's folder in
+it such as `CODEX_HOME=~/.codex`), where a URL on this computer may still be a proxy to their account or a local model
+they keep: `<script>: refused starting opencode (opencode run hi) with no stand-in for its model (pointNowhere or
+pointAt in scripts/scripted-harness-env.ts sets one): it sends prompts to OpenCode Zen's hosted free models, which
+isn't on this computer. …`, on stderr as well as thrown, so code that reads a failed start as an answer can't hide it.
+It holds a launch in two places (`scripts/lib/harness-launch-check.mjs`):
+
+- **Shims, for a harness started by name from anything.** Every child of a guarded process finds a folder of shims
+  first on its PATH, one per harness's command (a shell script, or a batch file on Windows). A shell's line, `env`,
+  `nice`, `timeout`, `nohup`, `xargs`, `find -exec`, `script`, Python's `os.system`, Perl's `exec`, `eval`, a command in
+  a variable, `$(which claude)`, PowerShell or a `.ps1` all find the shim, which checks the launch as it was given and
+  then runs the next of that name on the PATH (`scripts/lib/harness-shim.mjs`), keeping the process on POSIX. There is
+  one folder of shims per PATH, made once in the temporary folder for this checkout and Node; a shim never runs another.
+- **In process, for what a shim can't see.** A launch this process makes by a harness's path, Node running a harness's
+  script (Claude Code's `cli.js`, the Cursor SDK's child, which takes no `NODE_OPTIONS`), or inline Node that runs a
+  harness's executable (Mako's ConPTY bridge on Windows). Every child takes the guard in `NODE_OPTIONS` and
+  `MAKO_SEALED`, so Node anywhere below is held the same way, and a harness Node runs as a script is checked as it loads.
+
+What neither sees, and isn't held by the guard: a program that isn't Node starting a harness by its full path; a
+child that resets its PATH (`env -i`); a macOS login shell, whose `path_helper` puts `/etc/paths` folders before the
+shims (no harness installs there); and on Windows a native program that starts a harness's `.exe` by name, which
+finds it before a batch file. A host anywhere below is still sealed.
 
 `pointAt` points each harness at a scripted model; a run that sends no prompt (listing servers, reading hooks,
 generating a schema) points it nowhere with `pointNowhere`, a closed port on this computer, so a prompt it sent anyway
 would go nowhere. A test's stand-in for a harness must also win over Mako's own copies: a shell Mako opened sets
 `MAKO_HARNESS_BUILDS`, whose copies come before `PATH`, so a test that puts its stand-in on `PATH` unsets it.
 `--version` and `--help` start anyway, and so does a script a test wrote into the temporary folder in a harness's name,
-its own stand-in, except for what it runs: a shell stand-in that ends by running the real harness is that harness. An
+its own stand-in, except for what it runs: a stand-in that runs a harness's own binary by its path is that harness. An
 OpenCode stand-in's config comes from `openCodeStandIn` (`scripts/scripted-harness-env.ts`), which enables the
 stand-in's provider alone and names its small model there: with another provider left on, Zen's among them, the
 session's title or a model OpenCode picks goes there instead. The guard and a sealed host refuse a config that enables
@@ -161,18 +187,20 @@ host is sealed through `MAKO_SEALED`, and it runs on the person's sign-ins only 
 refuses the person's home however it is named: through a link, or in another case on macOS.
 
 The guard costs a script's launches little: one that starts no harness costs a name lookup, and the file system is
-read only for a harness's name, Node or a path. A sealed host pays one settings read per harness launch, on a path
-that starts a process anyway.
+read only for a harness's name, Node or a path. A harness started by name through a shim costs one Node start for the
+check. A sealed host pays one settings read per harness launch, on a path that starts a process anyway.
 
 `npm run test:real-model-guard` (in the pull request gate) holds all of this. No script reads a credential, API key,
 token or keychain item unless a guard call comes before the read in the same function (or a counted exemption says
 why it sends nothing). Every chain and CI list skips its real parts, including a script that reaches a chokepoint only
 through a helper it imports. Every script that can start a harness or a host loads the launch guard (or starts its host
 through a helper that seals it), every child given a home of its own starts from `withoutAccounts`, and every OpenCode
-stand-in config comes from `openCodeStandIn`. Each harness is refused with nothing pointing it at a stand-in, however
-it is started, and starts once `pointAt` points it at one; a sealed host refuses each harness on a hosted model or in
-the user's own home and starts it on a stand-in; the host's and the guard's readers agree; and the guard refuses and
-skips as it says. It runs on Windows too: `npx tsx scripts/test-real-model-guard.ts`. No file in the repository sets
+stand-in config comes from `openCodeStandIn`. Each harness is refused with nothing pointing it at a stand-in, by name
+or path from Node and by name from a shell, and starts once `pointAt` points it at one; each other way of starting
+one the guard knows of is refused (a probe of a program the computer lacks is counted as not run); each reader holds
+the cases a reader once got wrong; a sealed host refuses each harness on a hosted model or in the user's own home,
+reads a session's, a native run's and a utility call's launch end to end, and reaches no account through a launch
+with no holder or a harness process it spawns; and the guard refuses and skips as it says. It runs on Windows too: `npx tsx scripts/test-real-model-guard.ts`. No file in the repository sets
 `MAKO_REAL_MODELS`, not a suite, a workflow or a script: only the person does, on the command line of a run of their
 own. No CI job runs a real model.
 
