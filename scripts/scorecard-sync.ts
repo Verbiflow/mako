@@ -20,7 +20,7 @@ import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { connected, DRIVER_SILENCE_MS, peer, spawned, type Peer } from "./lib/scorecard-peer.ts"
+import { accepted, connected, DRIVER_SILENCE_MS, peer, spawned, type Peer } from "./lib/scorecard-peer.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -651,50 +651,6 @@ async function device(): Promise<void> {
 }
 
 /**
- * The first connection to `port` on loopback that says it is this run's driver (`run`), as a device's channel to it.
- * One that doesn't is another run's driver that drew the same port, turned away so it can never stop this device. A
- * driver that hasn't come in five minutes is gone (killed between starting this task and connecting), so this device
- * ends rather than wait out its task.
- */
-function accepted(port: number, run: string): Promise<{ input: Socket; output: Socket }> {
-  const hello = JSON.stringify({ run })
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      server.close()
-      reject(new Error(`no driver connected to port ${port} in five minutes`))
-    }, 5 * 60_000)
-    const server = createServer((connection) => {
-      connection.setNoDelay(true)
-      connection.on("error", () => connection.destroy())
-      let head = Buffer.alloc(0)
-      const take = (chunk: Buffer) => {
-        head = Buffer.concat([head, chunk])
-        const end = head.indexOf(10)
-        if (end < 0) return void (head.length > 1024 && connection.destroy())
-        connection.off("data", take)
-        connection.pause()
-        if (head.subarray(0, end).toString() !== hello) {
-          process.stderr.write(`turned away a connection to port ${port} that isn't this run's driver\n`)
-          return void connection.destroy()
-        }
-        // What came after the first line is the driver's first command.
-        connection.unshift(head.subarray(end + 1))
-        clearTimeout(timer)
-        server.close()
-        resolve({ input: connection, output: connection })
-      }
-      connection.on("data", take)
-    })
-    // A port another run's device holds: said in this device's log, which the driver names when it never answers.
-    server.once("error", (error) => {
-      clearTimeout(timer)
-      reject(new Error(`couldn't listen on port ${port}: ${error.message}`))
-    })
-    server.listen(port, "127.0.0.1")
-  })
-}
-
-/**
  * Ends a host whose device was killed outright, through the host's own stop by signal (SIGTERM to the group it leads),
  * and past 30 s kills that group. Whether it's gone.
  */
@@ -968,8 +924,9 @@ async function driver(): Promise<void> {
    * that takes; one that doesn't answer or end in time is ended with its task. What it says stayed is counted, and so is
    * a folder of a device here that's still there once it has ended (one killed outright removes nothing).
    */
-  const stop = async (name: string, reaching: Promise<Peer>) => {
-    const it = await reaching.catch(() => undefined)
+  const stop = async (name: string, reaching: Promise<Peer>, reachBy: number) => {
+    // Reaching it has its own deadline; this one is past it, so nothing here waits on a device that never answers.
+    const it = await Promise.race([reaching.catch(() => undefined), sleep(Math.max(0, reachBy + 5_000 - Date.now())).then(() => undefined)])
     if (!it) return
     // Its host has 30 s to stop, and a SIGTERM and a kill past that, 10 s each: this waits out all of them.
     const stopped = await Promise.race([it.ask("stop").catch(() => null), sleep(60_000)])
@@ -1013,9 +970,10 @@ async function driver(): Promise<void> {
     // has to get Ctrl-C and stop its host before it ends.
     if (!remote) {
       const channel = spawned(process.execPath, ["--import", "tsx", ...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : [])], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" })
-      const reaching = peer(name, channel)
+      const reachBy = Date.now() + 120_000
+      const reaching = peer(name, channel, { readyWithinMs: reachBy - Date.now() })
       cleanups.push(async () => {
-        await stop(name, reaching)
+        await stop(name, reaching, reachBy)
         // Ended by its input closing, should it never have been reached.
         channel.output.end()
         if (!(await Promise.race([channel.exited.then(() => true), sleep(70_000).then(() => false)]))) leftBehind(`the ${name} device didn't end`)
@@ -1028,9 +986,10 @@ async function driver(): Promise<void> {
     const home = `${remoteHome}\\${task}`
     /** Reaching the device, from the moment its task is being made: what the cleanup stops. */
     let reaching: Promise<Peer> | undefined
+    let reachBy = 0
     cleanups.push(async () => {
       if (reaching) {
-        await stop(name, reaching)
+        await stop(name, reaching, reachBy)
         // Its runner goes once its device has stopped its host and removed its folder; ending the task before that cuts
         // it short.
         let ended = false
@@ -1074,11 +1033,13 @@ async function driver(): Promise<void> {
     // Made and run in one command, so a driver ended between them can't leave a task that never runs (and whose runner,
     // never run, never deletes itself for the sweep). Then reached even once the run is ending, so a device still
     // starting then is stopped through its own stop.
+    // Made, and reached within 3 minutes of being asked for: each try at its port waits only so long for it to speak.
+    reachBy = Date.now() + 200_000
     reaching = ssh(`schtasks /Create /F /TN ${task} /SC ONCE /ST 00:00 /TR "conhost.exe --headless ${runner}"`, "&&", `schtasks /Run /TN ${task}`).then(async () => {
-      for (const deadline = Date.now() + 180_000; ; await sleep(1_000)) {
+      for (const deadline = reachBy; ; await sleep(1_000)) {
         if (tunnelCode !== undefined) throw new Error(`the ${name} device's tunnel ended (${tunnelCode}); its log is ${log}`)
         try {
-          return await peer(name, await connected(localPort, runId))
+          return await peer(name, await connected(localPort, runId), { readyWithinMs: Math.max(1_000, deadline - Date.now()) })
         } catch (error) {
           if (Date.now() > deadline) throw new Error(`the ${name} device never answered: ${String(error)}; its log is ${log}`)
         }

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process"
-import { connect } from "node:net"
+import { connect, createServer, type Socket } from "node:net"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
@@ -18,6 +18,8 @@ const JsonSchema = z.json()
 export const DRIVER_SILENCE_MS = 120_000
 /** How often the driver says it's there, well inside the silence a device takes for a driver gone. */
 const PING_MS = 30_000
+/** How long either end of a device's port waits for the other to say its run, once connected: it's said at once. */
+const HANDSHAKE_MS = 10_000
 
 export type Peer = {
   name: string
@@ -36,32 +38,116 @@ export type Peer = {
   hosts: Set<number>
 }
 
-/** A device whose channel is a process's stdio, or a loopback connection to it through a tunnel. */
-export type Channel = { input: NodeJS.ReadableStream; output: NodeJS.WritableStream; log?: NodeJS.ReadableStream; exited: Promise<string>; process?: ChildProcess }
+/**
+ * A device whose channel is a process's stdio, or a loopback connection to it through a tunnel; `close` lets go of it
+ * (a device's input ending is its cue to stop).
+ */
+export type Channel = { input: NodeJS.ReadableStream; output: NodeJS.WritableStream; log?: NodeJS.ReadableStream; exited: Promise<string>; close: () => void; process?: ChildProcess }
 
 export function spawned(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): Channel {
   const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env })
   // A device gone takes its input with it (EPIPE); its exit says so, through `exited`.
   child.stdin?.on("error", (error) => progress(`a device's input: ${error.message}`))
-  return { input: child.stdout!, output: child.stdin!, log: child.stderr!, exited: new Promise((resolve) => child.once("exit", (code) => resolve(`exited ${code}`))), process: child }
+  return { input: child.stdout!, output: child.stdin!, log: child.stderr!, exited: new Promise((resolve) => child.once("exit", (code) => resolve(`exited ${code}`))), close: () => child.stdin?.end(), process: child }
 }
 
-/**
- * A loopback connection to `port`, saying first that it is run `run`'s driver, so only that run's device takes it; one a
- * tunnel accepted for a device not listening yet closes at once.
- */
-export function connected(port: number, run: string): Promise<Channel> {
+/** The first line `socket` says within `ms` (at most 1 KiB), leaving whatever follows it to be read. */
+function firstLine(socket: Socket, ms: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    const socket = connect({ port, host: "127.0.0.1", noDelay: true })
-    socket.once("connect", () => {
-      socket.write(`${JSON.stringify({ run })}\n`)
-      resolve({ input: socket, output: socket, exited: new Promise((done) => socket.once("close", () => done("closed its connection"))) })
-    })
-    socket.once("error", reject)
+    let head = Buffer.alloc(0)
+    const done = (outcome: { line: string } | { error: string }) => {
+      clearTimeout(timer)
+      socket.off("data", take)
+      socket.off("close", closed)
+      if ("line" in outcome) resolve(outcome.line)
+      else reject(new Error(outcome.error))
+    }
+    const take = (chunk: Buffer) => {
+      head = Buffer.concat([head, chunk])
+      const end = head.indexOf(10)
+      if (end < 0) return void (head.length > 1024 && done({ error: "said more than a line" }))
+      // Paused before its listener goes, so nothing after the line is lost: it's put back for the next reader.
+      socket.pause()
+      socket.unshift(head.subarray(end + 1))
+      done({ line: head.subarray(0, end).toString() })
+    }
+    const closed = () => done({ error: "closed its connection" })
+    const timer = setTimeout(() => done({ error: `said nothing in ${ms / 1000} s` }), ms)
+    socket.on("data", take)
+    socket.once("close", closed)
   })
 }
 
-export function peer(name: string, channel: Channel): Promise<Peer> {
+/**
+ * A loopback connection to run `run`'s device on `port`. The device says its run first: until it has, this says
+ * nothing, so whatever else holds the port (a tunnel's end with no device behind it yet, another run's device,
+ * something else listening there) never hears from this driver, and one that says nothing is given up on within
+ * `withinMs`. Then it says the same run back, which is what the device waits for before it takes this driver.
+ */
+export function connected(port: number, run: string, { withinMs = HANDSHAKE_MS } = {}): Promise<Channel> {
+  const hello = JSON.stringify({ run })
+  return new Promise((resolve, reject) => {
+    const socket = connect({ port, host: "127.0.0.1", noDelay: true })
+    socket.on("error", (error) => reject(error))
+    const exited = new Promise<string>((done) => socket.once("close", () => done("closed its connection")))
+    socket.once("connect", () => {
+      firstLine(socket, withinMs).then((said) => {
+        if (said !== hello) throw new Error(`it isn't run ${run}'s device`)
+        socket.write(`${hello}\n`)
+        resolve({ input: socket, output: socket, exited, close: () => socket.destroy() })
+      }).catch((error: Error) => {
+        socket.destroy()
+        reject(new Error(`port ${port}: ${error.message}`))
+      })
+    })
+  })
+}
+
+/**
+ * The device's side of its port: the first connection on loopback that, told this run first, says it is this run's
+ * driver. Another run's driver (the two drew the same port) turns away by itself, and a connection that doesn't say
+ * its run within `confirmWithinMs` is closed, so neither can ever stop this device. A driver that hasn't come in five
+ * minutes is gone (killed between starting this device and connecting), so this device ends rather than wait.
+ */
+export function accepted(port: number, run: string, { confirmWithinMs = HANDSHAKE_MS } = {}): Promise<{ input: Socket; output: Socket }> {
+  const hello = JSON.stringify({ run })
+  return new Promise((resolve, reject) => {
+    let taken = false
+    const timer = setTimeout(() => {
+      server.close()
+      reject(new Error(`no driver connected to port ${port} in five minutes`))
+    }, 5 * 60_000)
+    const server = createServer((connection) => {
+      if (taken) return void connection.destroy()
+      connection.setNoDelay(true)
+      connection.on("error", () => connection.destroy())
+      connection.write(`${hello}\n`)
+      firstLine(connection, confirmWithinMs).then((said) => {
+        if (said !== hello) throw new Error("it isn't this run's driver")
+        if (taken) return void connection.destroy()
+        taken = true
+        clearTimeout(timer)
+        server.close()
+        resolve({ input: connection, output: connection })
+      }).catch((error: Error) => {
+        progress(`turned away a connection to port ${port}: ${error.message}`)
+        connection.destroy()
+      })
+    })
+    // A port something else holds: said in this device's log, which the driver names when the device never answers.
+    server.once("error", (error) => {
+      clearTimeout(timer)
+      reject(new Error(`couldn't listen on port ${port}: ${error.message}`))
+    })
+    server.listen(port, "127.0.0.1")
+  })
+}
+
+/**
+ * The device on `channel`, once it says it's ready: within `readyWithinMs`, or it's given up on and let go of. It's
+ * pinged every `pingMs` from then on, so it never takes a driver that's only busy elsewhere for one that's gone.
+ */
+export function peer(name: string, channel: Channel, { readyWithinMs = 120_000, pingMs = PING_MS } = {}): Promise<Peer> {
   const waiting = new Map<number, { resolve: (value: JsonValue) => void; reject: (error: Error) => void; op: string }>()
   let next = 1
   const seen = new Map<string, number>()
@@ -84,7 +170,12 @@ export function peer(name: string, channel: Channel): Promise<Peer> {
       progress(`[${name}] ${line}`)
     })
   return new Promise((resolve, reject) => {
+    const unready = setTimeout(() => {
+      reject(new Error(`${name} wasn't ready in ${readyWithinMs / 1000} s`))
+      channel.close()
+    }, readyWithinMs)
     void channel.exited.then((why) => {
+      clearTimeout(unready)
       closed = why
       reject(new Error(`${name} ${why}`))
       for (const held of waiting.values()) held.reject(new Error(`${name} ${why} before answering ${held.op}`))
@@ -98,8 +189,9 @@ export function peer(name: string, channel: Channel): Promise<Peer> {
         return progress(`[${name}] ${line}`)
       }
       if (message.ev === "ready") {
+        clearTimeout(unready)
         it.platform = message.platform
-        const ping = setInterval(() => void it.ask("clock").catch(() => undefined), PING_MS)
+        const ping = setInterval(() => void it.ask("clock").catch(() => undefined), pingMs)
         ping.unref()
         void channel.exited.then(() => clearInterval(ping))
         return resolve(it)
