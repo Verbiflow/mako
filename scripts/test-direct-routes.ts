@@ -36,7 +36,8 @@ import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } fro
 import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { LINGER_MS, StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
-import { DirectWatchers } from "@mako/host/transport/direct-server"
+import { DIRECT_TAIL_CHARS, DirectWatchers } from "@mako/host/transport/direct-server"
+import { directTailAnswer } from "@mako/host/usage/cloud-account-methods"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
 import { gatewayHostCalls } from "@mako/host/transport/gateway-client"
 import { OperationLog } from "@mako/host/transport/operation-log"
@@ -436,6 +437,35 @@ test("a device logs each direct watcher joining, with its place and what it was 
   assert.deepEqual(said, ["opened", "joined new 0 0 1", "left 0", "joined resumed " + (head.event.seq + 1) + " 1 1", "left 0", "closed", "opened", "joined reread " + (head.event.seq + 2) + " 0 1"])
 })
 
+test("a direct tail too large for one gateway message is read again instead", () => {
+  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const [head] = watchers.watch("c", "mac", 0)
+  assert.ok(head?.type === "event")
+  // A kept update may be 768 KiB, and its quotes are escaped twice on the way: 300,000 of them weigh 1.2 MB there.
+  watchers.live("c", `{"quoted":"${"\"".repeat(300_000)}"}`, { n: 1 })
+  assert.equal(watchers.tail("c", head.event.seq, DIRECT_LIVE_FORM), undefined, "over the bound: read again")
+  watchers.live("c", "small", { n: 2 })
+  assert.deepEqual(watchers.tail("c", head.event.seq + 1, DIRECT_LIVE_FORM), { head: head.event.seq + 2, lines: ["small"] }, "under it: told")
+  assert.ok(JSON.stringify(JSON.stringify({ head: 0, lines: ["x".repeat(DIRECT_TAIL_CHARS)] })).length > DIRECT_TAIL_CHARS)
+  watchers.close()
+})
+
+test("a device tells what its direct route sent only of a conversation it still publishes", () => {
+  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const [head] = watchers.watch("c", "mac", 0)
+  assert.ok(head?.type === "event")
+  watchers.live("c", "one", { n: 1 })
+  const published = new Set(["c"])
+  const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined, publication: () => ({ conversations: published, sessions: new Set(), threads: new Set(), natives: new Map(), review: false }) })
+  const direct = { tail: (conversation: string, after: number, reads: LiveForm) => watchers.tail(conversation, after, reads) }
+  assert.deepEqual(directTailAnswer(direct, publisher, "c", head.event.seq, DIRECT_LIVE_FORM), { head: head.event.seq + 1, lines: ["one"] })
+  // Archived, or no longer shared, while its tail lingers.
+  published.delete("c")
+  assert.equal(directTailAnswer(direct, publisher, "c", head.event.seq, DIRECT_LIVE_FORM), null)
+  publisher.close()
+  watchers.close()
+})
+
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
   const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
@@ -515,23 +545,36 @@ for (const gatewayAnswers of [false, true]) test(`a direct connection that ends 
   routed.close()
 })
 
-test("a lookup of a device's routes that couldn't be made, as through a stall, is tried again on the backoff, not after the minutes of a device that has none", bounded, async () => {
+for (const gatewayAnswers of [false, true]) test(`a lookup of a device's routes that couldn't be made is tried again at its step, not after the minutes of a device that has none, ${gatewayAnswers ? "and counts against the route where the gateway answers" : "and a stall of the network that lasts doesn't push the step up"}`, bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   let lookups = 0
-  const routed = directRoutedSession(gateway.session, {
-    // The first lookup goes unanswered: the gateway or the device didn't answer it.
+  const asked: number[] = []
+  const routed = directRoutedSession({ ...gateway.session, heard: async (answerMs) => {
+    asked.push(answerMs)
+    return gatewayAnswers
+  } }, {
+    // The first three lookups go unanswered: the gateway or the device didn't answer them, as through a stall.
     learn: async () => {
-      if (lookups++ === 0) throw new Error("the lookup went unanswered")
+      if (lookups++ < 3) throw new Error("the lookup went unanswered")
       return host.routes()
     },
     usable: (route) => route.cert !== undefined,
     open: (route) => connect(route, clientsPath, token(phone)),
     session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
-    retryMs: [100],
+    retryMs: [100, 20_000],
   })
   await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
-  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the routes asked for again and the direct one taken")
-  assert.equal(lookups, 2)
+  if (gatewayAnswers) {
+    await until(() => routed.routeOf(runtimeId)?.via === "gateway" && routed.routeOf(runtimeId)?.failures === 2, "two lookups counted")
+    const route = routed.routeOf(runtimeId)
+    assert.ok(route?.via === "gateway" && route.why === "unreachable")
+    assert.ok(route.retryAt! - Date.now() > 10_000, "and the route backs off")
+    assert.equal(lookups, 2)
+  } else {
+    await until(() => routed.routeOf(runtimeId)?.via === "direct", "the routes asked for again at the first step and the direct one taken")
+    assert.equal(lookups, 4)
+    assert.equal(asked.length, 3, "the gateway asked whether it's alive after each lookup that couldn't be made")
+  }
   routed.close()
 })
 

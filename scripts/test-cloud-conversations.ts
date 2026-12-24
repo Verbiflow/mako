@@ -42,7 +42,7 @@ import { localStageRead, openStaged } from "@mako/host/base/staged-attachments"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
 import { bindAttachments } from "@mako/host/conversations/prompt-chips"
 import { CopyHistory, copySnapshot } from "@mako/host/contracts/copy-history"
-import { DIRECT_TAIL_MS } from "@mako/host/contracts/direct-routes"
+import { DIRECT_TAIL_MS, askDirectRoutes } from "@mako/host/contracts/direct-routes"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { CLOUD_REPEAT_MS, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
@@ -1138,9 +1138,12 @@ for (const [said, answer] of [
   // Its first subscription is the Studio's direct route: opened at its head, one batch, and then the route's lost.
   const gatewaySession = machine.account.session
   let direct = true
+  // Where it says it stands on each route, each time it subscribes.
+  const placed: Array<Parameters<ClientSession["subscribe"]>[1]> = []
   machine.account.session = (...args) => {
     const inner = gatewaySession(...args)
     const subscribe = (request: Parameters<ClientSession["subscribe"]>[0], places?: Parameters<ClientSession["subscribe"]>[1]): Subscription => {
+      if (request.stream === stream) placed.push(places)
       if (!direct || request.stream !== stream) return inner.subscribe(request, places)
       direct = false
       const frames = [{ seq: opened, text: streamNoticeText({ streamNotice: "head", head: opened }) }, { seq: place, text: line(2) }]
@@ -1159,16 +1162,39 @@ for (const [said, answer] of [
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-stream-gap" }>>(event.payload).id === conversation).length
   // On the gateway now, which watches the conversation before it says it can't resume from a number of the direct route.
   await until("the Studio told it's watched through the gateway", () => watched.at(-1)?.includes(conversation) === true)
-  studioRuntime.live(conversation, Payload.encoded(line(5)), { n: 1 })
+  // The gateway relays the last batch the direct route sent too, as a batch both routes carried while it moved.
+  studioRuntime.live(conversation, Payload.encoded(line(4)), { n: 1 })
+  studioRuntime.live(conversation, Payload.encoded(line(5)), { n: 2 })
   await until("the gateway's next batch relayed", () => revisions().includes(5), DIRECT_TAIL_MS + 3_000)
   if (answer === "tail") {
     assert.deepEqual(revisions(), [2, 3, 4, 5], "what went by while it moved, then the gateway's, each once and in order")
     assert.equal(rereads(), 0, "no window reads it again")
   } else {
-    assert.deepEqual(revisions(), [2, 5], "nothing invented in between")
+    assert.deepEqual(revisions(), [2, 4, 5], "nothing invented in between")
     assert.equal(rereads(), 1, "its windows read it again, once")
   }
   assert.deepEqual(asked, [[conversation, place, DIRECT_LIVE_FORM]], "the Studio asked once, after the last heard there, in the form a host reads")
+  // Followed again: its place on the direct route is where what it was told of that route left it, to go back to.
+  const subscribed = placed.length
+  machine.network!.cut()
+  await until("followed again", () => placed.length > subscribed)
+  assert.equal(placed.at(-1)?.direct, answer === "tail" ? place + 2 : place, "its direct place")
+})
+
+test("a device's routes asked for through the gateway are none only where its build refuses the call", async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const older = "6f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+  const olderRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${older}`, build: "test", watch: () => {},
+    invoke: async () => { throw new Error("Unknown Mako host method") },
+  })
+  after(() => olderRuntime.close())
+  const session = machine.account.session()
+  after(() => session.close())
+  const actor = { kind: "client", client: "desktop", deviceId: (await machine.account.deviceId())! } as const
+  assert.equal(await askDirectRoutes(session, `d-${older}`, actor), undefined, "a build from before direct routes has none to say")
+  // A device whose runtime is off (asleep, or its link stalled) says nothing of its routes: asked again on the backoff.
+  await assert.rejects(askDirectRoutes(session, "d-7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d", actor), (error: Error) => error instanceof RuntimeDisconnectedError)
 })
 
 test("a followed conversation whose stream lost what it can't replay takes where it stands from the account's row until its next batch", async () => {

@@ -338,7 +338,10 @@ session. The person never sees which way a call went.
    - A device that says it has no route is asked again after 10 min
      (`DIRECT_RELEARN_MS`). A lookup that went unanswered (the gateway or the
      device didn't answer, as through a stall, or the device is off) says
-     nothing of its routes, and is tried again on the backoff above.
+     nothing of its routes. It's tried again at its step, and counts against
+     the route only where the gateway is heard right after it, as a connection
+     that ended young does: a stall that lasts doesn't push the step up. Only
+     a build from before direct routes, which refuses the lookup, has none.
    - A returning route competes under the same conditions as on first contact.
 
 When the gateway confirms a device call never reached its owner, a desktop
@@ -403,9 +406,15 @@ on both routes reaches its windows once, by its revision.
   before the gateway's own updates. The gateway watches the conversation before
   it says it can't resume, and the ask follows on its link to the device, so
   the two miss nothing between them.
-- Where neither route keeps what it missed (the tail's linger ran out, or the
-  device is a build from before the call), it reads the conversation again,
-  once.
+  The device answers only for a conversation it still publishes, and only
+  with a tail that fits one gateway message (`DIRECT_TAIL_CHARS`, 512K
+  encoded characters).
+- Where neither route keeps what it missed (the tail's linger ran out, the
+  tail is too large, or the device is a build from before the call), it reads
+  the conversation again, once. So a move onto the direct route resumes only
+  within the 30 s linger: a follower that first subscribed through the
+  gateway, or one away longer, reads it again there. One numbering by the
+  owner's update number removes that at the cause.
 
 One numbering across both routes is the end state: the gateway would resume a
 direct place itself, and `mako:direct-tail` would go. On the device, the
