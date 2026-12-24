@@ -21,7 +21,7 @@ import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, connected, DRIVER_GONE, DRIVER_SILENCE_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
-import { LIST_RUNS, MAKE_TASK, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
+import { COPY_LOG, LIST_RUNS, MAKE_TASK, REMOTE_BOOT, remoteInput, REMOVE, RemoteRunsSchema, runnerScript, sweep, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -933,8 +933,9 @@ async function driver(): Promise<void> {
     // What it says on stdout is its answer; stderr (a shell's progress notes among it) only explains a failure.
     let text = ""
     let said = ""
-    child.stdout.on("data", (chunk: Buffer) => void (text += chunk))
-    child.stderr.on("data", (chunk: Buffer) => void (said += chunk))
+    // Decoded as a stream, so a character split between two chunks comes through whole.
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => void (text += chunk))
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => void (said += chunk))
     const late = setTimeout(() => {
       reject(new Error(`${what} on the remote computer didn't answer in ${withinMs / 1000} s`))
       try {
@@ -1065,7 +1066,7 @@ async function driver(): Promise<void> {
           const here = values.out ? `${values.out}.${task}.log` : join(tmpdir(), `${task}.log`)
           if (!(await remoteHas(log).catch(() => true))) progress(`${task}'s log is gone: its device ended as one whose driver had gone, which removes it`)
           else
-            await powershell(`copying ${task}'s log`, "[Console]::Out.Write([IO.File]::ReadAllText($v.path))", { path: log }).then((text) => {
+            await powershell(`copying ${task}'s log`, COPY_LOG, { path: log }).then((text) => {
               writeFileSync(here, text)
               progress(`${task}'s log: ${here}`)
             }, (error: Error) => leftBehind(`${task}'s log couldn't be copied, so it stays at ${log}: ${error.message}`))

@@ -83,6 +83,11 @@ function Remove-Tree([string]$path) {
 foreach ($path in @($v.paths)) { Remove-Tree $path; if (Test-Path -LiteralPath $path) { $left += $path } }
 $left -join [Environment]::NewLine`
 
+/** PowerShell that writes out `$v.path`, a device's log, though its device may still be writing it. */
+export const COPY_LOG = `$stream = [IO.FileStream]::new($v.path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+[Console]::Out.Write([IO.StreamReader]::new($stream).ReadToEnd())
+$stream.Close()`
+
 /**
  * PowerShell that writes a device's runner (`$v.text` to `$v.runner`, UTF-8) and makes its task (`$v.task`, in the root
  * task folder) and runs it. The task can start only within a minute of being made, and Windows deletes it once that
