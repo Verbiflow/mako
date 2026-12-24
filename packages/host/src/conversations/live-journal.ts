@@ -2806,14 +2806,22 @@ function indexedThrough(db: DatabaseSync, row: number): boolean {
   return through !== undefined && through === rows.find((found) => found.id === 1)?.revision
 }
 
-/** Whether the journal holds both indexes whole: then its cold open reads them and walks no row. */
-function indexesWhole(db: DatabaseSync): boolean {
-  const tables = db.prepare("SELECT count(*) AS found FROM sqlite_master WHERE type='table' AND name IN ('turn_index', 'reply_index')").get()
-  return TablesFoundSchema.parse(tables).found === 2 && turnIndexed(db) && repliesIndexed(db)
+/** Whether the journal has table `name`. */
+function hasTable(db: DatabaseSync, name: string): boolean {
+  return TablesFoundSchema.parse(db.prepare("SELECT count(*) AS found FROM sqlite_master WHERE type='table' AND name=?").get(name)).found === 1
 }
 
-/** Whether the journal at `path` has its turn and reply indexes whole: its cold open then needs no reader's walk. */
-export function turnIndexWhole(path: string): boolean {
+/** Which of the journal's indexes hold every block: a cold open reads a whole one and walks no row for it. */
+function indexesWhole(db: DatabaseSync): { turns: boolean; replies: boolean } {
+  return { turns: hasTable(db, "turn_index") && turnIndexed(db), replies: hasTable(db, "reply_index") && repliesIndexed(db) }
+}
+
+/**
+ * Which of the indexes of the journal at `path` are whole. With its turn index whole, its cold open needs no reader's
+ * walk; with its reply index not (a journal a build from before it wrote), a reader builds that one after
+ * (`buildReplyIndex`), and the open reads where a reply opened back through its rows in steps meanwhile.
+ */
+export function journalIndexes(path: string): { turns: boolean; replies: boolean } {
   try {
     const db = new DatabaseSync(path, { readOnly: true })
     try {
@@ -2822,13 +2830,17 @@ export function turnIndexWhole(path: string): boolean {
       db.close()
     }
   } catch {
-    return false
+    return { turns: false, replies: false }
   }
 }
 
-/** `coldScan`, from the turn and reply indexes and no walk of `blocks`; undefined for a journal whose indexes don't hold every block. */
+/**
+ * `coldScan`, from the turn index and no walk of `blocks`, with the reply index's lines where that one is whole too;
+ * undefined for a journal whose turn index doesn't hold every block.
+ */
 export function readTurnIndex(db: DatabaseSync): ColdScan | undefined {
-  if (!indexesWhole(db)) return undefined
+  const whole = indexesWhole(db)
+  if (!whole.turns) return undefined
   const revision = ProgressSchema.safeParse(db.prepare("SELECT revision FROM progress WHERE id=1").get()).data?.revision ?? 0
   const last = LastBlockSchema.parse(db.prepare("SELECT max(id) AS last FROM blocks").get()).last
   const appended = db.prepare("SELECT block_id, count(*) AS count FROM block_appends GROUP BY block_id").all().map((value): [number, number] => {
@@ -2836,16 +2848,16 @@ export function readTurnIndex(db: DatabaseSync): ColdScan | undefined {
     return [row.block_id, row.count]
   })
   const turns = db.prepare("SELECT id, type, steering, request, message FROM turn_index ORDER BY id").all().map((row) => TurnRowSchema.parse(row))
-  const replies = db.prepare("SELECT id, type, model, usage, retries FROM reply_index ORDER BY id").all().map((row) => ReplyRowSchema.parse(row))
+  const replies = whole.replies ? db.prepare("SELECT id, type, model, usage, retries FROM reply_index ORDER BY id").all().map((row) => ReplyRowSchema.parse(row)) : undefined
   // Blocks are written by index from the first, so the newest one's id is how many there are: what the walk counted.
-  return { revision, count: last === null ? 0 : last + 1, last, appended, turns, replies }
+  return { revision, count: last === null ? 0 : last + 1, last, appended, turns, ...replies && { replies } }
 }
 
 /**
  * Writes the turn index from a walk (`scan`) and marks it whole, when the journal is still as the walk found it and
  * its blocks are numbered from the first with none missing. Returns whether it did.
  */
-export function buildTurnIndex(db: DatabaseSync, scan: ColdScan): boolean {
+export function buildTurnIndex(db: DatabaseSync, scan: WalkedScan): boolean {
   if (scan.last !== (scan.count === 0 ? null : scan.count - 1)) return false
   db.exec("BEGIN IMMEDIATE")
   try {
@@ -2870,6 +2882,38 @@ export function buildTurnIndex(db: DatabaseSync, scan: ColdScan): boolean {
 }
 
 /**
+ * The reply index's lines from a walk of `blocks` that reads only what the reply index keeps of each row, for a journal
+ * whose turn index is whole and whose reply index isn't (`buildReplyIndex`).
+ */
+export function replyLines(db: DatabaseSync): ReplyRow[] {
+  return db.prepare(REPLY_LINES).all().map((row) => ReplyRowSchema.parse(row))
+}
+
+/**
+ * Writes the reply index from `lines` (`replyLines`, read at `revision`) and marks it whole, when the journal still
+ * stands at that revision. Returns whether it did. The walk ran in a read transaction before; this one only writes the
+ * few lines, so a host taking the journal up waits on no walk.
+ */
+export function buildReplyIndex(db: DatabaseSync, revision: number, lines: readonly ReplyRow[]): boolean {
+  db.exec("BEGIN IMMEDIATE")
+  try {
+    if (ProgressSchema.safeParse(db.prepare("SELECT revision FROM progress WHERE id=1").get()).data?.revision !== revision) {
+      db.exec("ROLLBACK")
+      return false
+    }
+    db.exec(`${REPLY_INDEX_TABLE}; DELETE FROM reply_index`)
+    const reply = db.prepare(REPLY_INDEX_PUT)
+    for (const row of lines) reply.run(row.id, row.type, row.model, row.usage, row.retries)
+    db.prepare(REPLY_INDEX_THROUGH).run(revision)
+    db.exec("COMMIT")
+    return true
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK")
+    throw error
+  }
+}
+
+/**
  * What a cold journal's opening reads of every block: how many there are, which have appends, and the ones that begin
  * a turn or name a request, with the revision they were read at. Each is a walk of the whole `blocks` table, most of a
  * 158 MB journal's file: read where the file had left the disk's cache, the count alone held the host's thread 8.6 s.
@@ -2882,12 +2926,16 @@ export const ColdScanSchema = z.lazy(() => z.object({
   last: z.number().int().nullable(),
   appended: z.array(z.tuple([z.number().int(), z.number().int()])),
   turns: z.array(z.object({ id: z.number().int().nonnegative(), type: z.string().nullable(), steering: z.number().int(), request: z.string().nullable(), message: z.string().nullable() })),
-  replies: z.array(ReplyRowSchema),
+  // Absent while the journal's reply index isn't whole: a cold read then reads where a reply opened in steps.
+  replies: z.array(ReplyRowSchema).optional(),
 }))
 export type ColdScan = z.infer<typeof ColdScanSchema>
+type ReplyRow = z.infer<typeof ReplyRowSchema>
+/** A scan from a walk of every block (`coldScan`), which reads both indexes' lines. */
+export type WalkedScan = ColdScan & { replies: ReplyRow[] }
 
 /** `ColdScan` of an open journal, in one read transaction the caller holds. */
-export function coldScan(db: DatabaseSync): ColdScan {
+export function coldScan(db: DatabaseSync): WalkedScan {
   const revision = ProgressSchema.safeParse(db.prepare("SELECT revision FROM progress WHERE id=1").get()).data?.revision ?? 0
   const counted = BlockCountSchema.parse(db.prepare("SELECT count(*) AS count, max(id) AS last FROM blocks").get())
   const appended = db.prepare("SELECT block_id, count(*) AS count FROM block_appends GROUP BY block_id").all().map((value): [number, number] => {
@@ -2913,6 +2961,11 @@ const INDEX_ROWS = `SELECT * FROM (SELECT id, json_extract(value,'$.type') AS ty
   json_extract(value,'$.model') IS NOT NULL AS model, json_extract(value,'$.usage') IS NOT NULL AS usage,
   json_extract(value,'$.retries') IS NOT NULL AS retries FROM blocks)
   WHERE type IN ('user', 'provider-turn', 'event', 'unread') OR model OR usage ORDER BY id`
+/** What a walk reads of each block for the reply index alone (`replyLines`), only of the rows it keeps. */
+const REPLY_LINES = `SELECT * FROM (SELECT id, json_extract(value,'$.type') AS type,
+  json_extract(value,'$.model') IS NOT NULL AS model, json_extract(value,'$.usage') IS NOT NULL AS usage,
+  json_extract(value,'$.retries') IS NOT NULL AS retries FROM blocks)
+  WHERE type IN ('event', 'unread') OR (type NOT IN ('user', 'provider-turn') AND (model OR usage)) ORDER BY id`
 const IndexRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), type: z.string().nullable(), steering: z.number().int(),
   request: z.string().nullable(), message: z.string().nullable(), model: z.number().int(), usage: z.number().int(), retries: z.number().int() }))
 
@@ -2954,7 +3007,7 @@ export class ColdJournal {
     this.#stamp = stamp
     this.#db = db
     this.#turns = scan?.turns
-    if (scan) {
+    if (scan?.replies) {
       const facts = new Map<number, ReplyFacts>()
       for (const turn of scan.turns) if (turn.type !== null) facts.set(turn.id, { type: turn.type })
       for (const reply of scan.replies) facts.set(reply.id, replyFactsOf(reply.type, reply.model, reply.usage, reply.retries))

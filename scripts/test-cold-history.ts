@@ -5,7 +5,9 @@ import { join } from "node:path"
 import type { Entry } from "@mako/sessions/entries"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
-import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
+import { ColdJournal, LiveJournal, buildTurnIndex, coldScan, journalIndexes } from "@mako/host/conversations/live-journal"
+import { JournalReaders } from "@mako/host/conversations/journal-readers"
+import { DatabaseSync } from "node:sqlite"
 import { JournalReclaims } from "@mako/host/conversations/journal-reclaim"
 import { NativeAgentSchema } from "@mako/host/contracts/native-agents"
 import { HistoryVersions, arrayBlocks, historyPage } from "@mako/host/contracts/history-pages"
@@ -141,6 +143,20 @@ const longReply = "00000000-0000-4000-9000-00000000000a"
 writeJournal(longReply, [{ type: "user", id: "u-reply", text: "Ask", requestId: requestId(0) }, ...Array.from({ length: 6_000 }, (_, n): Entry => n % 2
   ? { type: "text", id: `t-${n}`, text: `Step ${n} done.` }
   : { type: "tool", id: `call-${n}`, name: "Bash", status: "completed", input: JSON.stringify({ command: `ls ${n}` }), output: "ok" })])
+// The same reply in a journal a build from before the reply index wrote: its turn index whole, no reply index.
+const upgraded = "00000000-0000-4000-9000-00000000000b"
+writeJournal(upgraded, [{ type: "user", id: "u-old", text: "Ask", requestId: requestId(0) }, ...Array.from({ length: 6_000 }, (_, n): Entry => n % 2
+  ? { type: "text", id: `t-${n}`, text: `Step ${n} done.` }
+  : { type: "tool", id: `call-${n}`, name: "Bash", status: "completed", input: JSON.stringify({ command: `ls ${n}` }), output: "ok" })])
+{
+  const db = new DatabaseSync(join(host, `${upgraded}.sqlite`))
+  db.exec("BEGIN")
+  const walked = coldScan(db)
+  db.exec("COMMIT")
+  assert.ok(buildTurnIndex(db, walked))
+  db.exec("DROP TABLE reply_index; DELETE FROM progress WHERE id=3")
+  db.close()
+}
 // One binding whose session holds the whole history: a read may refresh it from the harness's record, so it's read in.
 // One that covers none of it: nothing to refresh, read cold.
 const bound = (id: string, covered: number): LiveSnapshot["control"] => ({ merges: [], transfers: [], activeBindingId: id,
@@ -321,6 +337,46 @@ try {
     ColdJournal.prototype.repliesOpenedSteps = scan
   }
 
+  // That journal as a build from before the reply index left it opens from its turn index at once, its reply read in
+  // steps, waiting on no walk of its rows: a 150 MB journal's took 2.3 s, 8 to 10 s out of the disk's cache. A reader
+  // builds the reply index meanwhile, once, and the next open reads it.
+  const upgradedPath = join(host, `${upgraded}.sqlite`)
+  assert.deepEqual(journalIndexes(upgradedPath), { turns: true, replies: false })
+  const asked: string[] = []
+  const realScan = JournalReaders.prototype.scan
+  let answer: (() => void) | undefined
+  // The reader answers only when the test lets it: the open must not wait for it.
+  JournalReaders.prototype.scan = function (path) {
+    asked.push(path)
+    return new Promise((resolve, reject) => { answer = () => void realScan.call(this, path).then(resolve, reject) })
+  }
+  try {
+    const view = await Promise.race([live.coldView(upgraded), new Promise<"waited">((resolve) => setTimeout(() => resolve("waited"), 3_000))])
+    assert.ok(view && view !== "waited", "the open waits on no reader's walk")
+    assert.equal(view.journal.replyOpened(view.journal.length - 1, 0), 1, "and reads where the reply opened in steps")
+    view.journal.close()
+    reader.released(upgraded)
+    const second = await live.coldView(upgraded)
+    assert.ok(second)
+    second.journal.close()
+    reader.released(upgraded)
+    assert.deepEqual(asked, [upgradedPath], "a reader is asked once to build the reply index, while it hasn't answered")
+  } finally {
+    JournalReaders.prototype.scan = realScan
+  }
+  answer?.()
+  for (const deadline = Date.now() + 10_000; !journalIndexes(upgradedPath).replies; await new Promise((resolve) => setTimeout(resolve, 10)))
+    assert.ok(Date.now() < deadline, "the reader built the reply index")
+  const indexed = await live.coldView(upgraded)
+  assert.ok(indexed)
+  try {
+    assert.equal(indexed.journal.replyOpened(indexed.journal.length - 1, 0), 1, "the next open reads where it opened from the index")
+    assert.ok(indexed.journal.repliesOpenedSteps(0, indexed.journal.length, 0).next().done, "and reads no rows for it")
+  } finally {
+    indexed.journal.close()
+    reader.released(upgraded)
+  }
+
   // A long one's first read goes on a turn at a time: its requests are parsed a slice at a time, its page on a turn of
   // its own. Read whole, a 122 MB Fin's held the loop 73 ms opening and 41 ms paging.
   let longest = 0
@@ -335,7 +391,7 @@ try {
   console.log(`cold history: ${pages + 1} pages and a call's whole output read where the journal lies, the same as memory gives, nothing read in; reading it in lets the view go`)
 } finally {
   // The reader owns cold transactions even for conversations that never became resident.
-  for (const id of [quiet, running, shrunk, recorded, raced, long, longReply]) reader.released(id)
+  for (const id of [quiet, running, shrunk, recorded, raced, long, longReply, upgraded]) reader.released(id)
   await reclaims.stop()
   await live.stop()
   rmSync(root, { recursive: true, force: true })

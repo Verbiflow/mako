@@ -398,15 +398,18 @@ try {
     const again = await readers.scan(join(folder, `${first.id}.sqlite`))
     assert.equal(again.turns.at(-1)?.request, "request-older")
     same("after it was built again")
-    // A build that keeps the turn index but knows no reply index commits: both are built again, from a walk.
+    // A build that keeps the turn index but knows no reply index commits: the turn index is still read, and only the
+    // reply index is built again, from a walk of what it keeps.
     const turnsOnly = new DatabaseSync(join(folder, `${first.id}.sqlite`))
     turnsOnly.prepare("INSERT OR REPLACE INTO blocks VALUES (?, ?)").run(snapshot.blocks.length + 1, JSON.stringify({ type: "event", id: "older-note", label: "From an older build" }))
     turnsOnly.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(snapshot.revision + 2)
     turnsOnly.prepare("INSERT OR REPLACE INTO progress VALUES (2, ?)").run(snapshot.revision + 2)
     turnsOnly.close()
-    assert.equal(scans(folder, first.id).indexed, undefined, "a commit that kept no reply index leaves both unread")
-    assert.equal((await readers.scan(join(folder, `${first.id}.sqlite`))).replies.at(-1)?.id, snapshot.blocks.length + 1)
-    same("after both were built again")
+    const turnsKept = scans(folder, first.id)
+    const { replies: _walkedReplies, ...walkedTurns } = turnsKept.walked
+    assert.deepEqual(turnsKept.indexed, walkedTurns, "a commit that kept no reply index leaves the turn index read, and that one unread")
+    assert.equal((await readers.scan(join(folder, `${first.id}.sqlite`))).replies?.at(-1)?.id, snapshot.blocks.length + 1)
+    same("after the reply index was built again")
     await readers.stop()
     await writer.stop()
   }

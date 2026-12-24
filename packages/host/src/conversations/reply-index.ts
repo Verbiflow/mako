@@ -10,7 +10,8 @@ import type { ReplyFacts } from "@mako/sessions/entries"
  *
  * Written with its block, in the same transaction, as the turn index is, by the host and by its writer's thread. It
  * holds every block through the revision in `progress` row 3, which only a build that writes it writes: a commit by an
- * older build moves row 1 alone, and the index is built again from a walk (`buildTurnIndex`).
+ * older build moves row 1 alone, and the index is built again: with the turn index from a walk where that isn't whole
+ * either (`buildTurnIndex`), else alone by a reader thread after the cold open that found it so (`buildReplyIndex`).
  */
 export const REPLY_INDEX_TABLE = "CREATE TABLE IF NOT EXISTS reply_index (id INTEGER PRIMARY KEY, type TEXT NOT NULL, model INTEGER NOT NULL, usage INTEGER NOT NULL, retries INTEGER NOT NULL)"
 export const REPLY_INDEX_PUT = "INSERT OR REPLACE INTO reply_index VALUES (?, ?, ?, ?, ?)"

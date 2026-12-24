@@ -4,7 +4,7 @@ import { z } from "zod"
 import { atOnce } from "@mako/sessions/slices"
 import { errorMessage } from "../base/error-message.js"
 import { exitWhenStopped } from "../base/worker-stop.js"
-import { buildTurnIndex, coldScan, journalRowSteps, readTurnIndex } from "./live-journal.js"
+import { buildReplyIndex, buildTurnIndex, coldScan, journalRowSteps, readTurnIndex, replyLines, type ColdScan } from "./live-journal.js"
 
 /**
  * A reader of journals (`JournalReaders`): each asked file is opened to query only, its rows read and parsed in one read
@@ -27,15 +27,27 @@ parentPort?.on("message", (message) => {
     db.exec("BEGIN")
     // A cold journal's opening asks only what it reads of every block (`ColdScan`): none of its content comes back.
     if (ask.scan) {
-      // From the journal's turn index where that holds every block; walked otherwise, and the index built from the
-      // walk, so the journal's next cold open reads it.
-      const indexed = readTurnIndex(db)
-      const scan = indexed ?? coldScan(db)
-      db.exec("COMMIT")
+      // From the journal's turn index where that holds every block; walked otherwise, and both indexes built from the
+      // walk, so the journal's next cold open reads them. One whose turn index is whole and whose reply index isn't (a
+      // build from before it wrote the journal) has only what the reply index keeps walked, and that index built.
+      const reading = db
+      const indexed = readTurnIndex(reading)
+      let scan: ColdScan
+      let build: (() => boolean) | undefined
       if (!indexed) {
+        const walked = coldScan(reading)
+        scan = walked
+        build = () => buildTurnIndex(reading, walked)
+      } else if (!indexed.replies) {
+        const lines = replyLines(reading)
+        scan = { ...indexed, replies: lines }
+        build = () => buildReplyIndex(reading, indexed.revision, lines)
+      } else scan = indexed
+      db.exec("COMMIT")
+      if (build) {
         try {
           db.exec("PRAGMA query_only=OFF")
-          buildTurnIndex(db, scan)
+          build()
         } catch { /* walked again at its next cold open */ }
       }
       // Closed before the answer goes: the opening that waits on it reads the file at once, and a connection still
