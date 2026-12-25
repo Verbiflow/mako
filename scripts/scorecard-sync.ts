@@ -123,8 +123,10 @@ if (values["fail-stop"] && (values.role === "device" ? values.listen !== undefin
   throw new Error("--fail-stop is a test's, for a device on this computer or a driver with --owner local and no --remote")
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
-// A silence that isn't a number of milliseconds would end the device at its first tick, or never (Infinity is one).
-if (values["driver-silence"] !== undefined && !(Number.isFinite(Number(values["driver-silence"])) && Number(values["driver-silence"]) > 0)) throw new Error(`--driver-silence is milliseconds, not ${JSON.stringify(values["driver-silence"])}`)
+// A silence that isn't a number of milliseconds would end the device at its first tick, or never (Infinity is one, and
+// 1e300 as good as one). A test's silence only shortens the one a device has anyway.
+if (values["driver-silence"] !== undefined && !(Number(values["driver-silence"]) > 0 && Number(values["driver-silence"]) <= DRIVER_SILENCE_MS))
+  throw new Error(`--driver-silence is milliseconds, not ${JSON.stringify(values["driver-silence"])}: more than 0 and at most ${DRIVER_SILENCE_MS}, the silence it shortens`)
 /** The checkout its hosts start from: a test's stand-in, or this one, as an absolute path, which is how a host's command line names it. */
 const hostCheckout = resolve(values["host-folder"] ?? process.cwd())
 
