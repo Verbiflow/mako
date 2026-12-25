@@ -821,7 +821,8 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
     })
     .then((result) => {
       if (!hydration.superseded) return result
-      if (read.unlisted || !acpStore.get().conversations[id]) return false
+      // Closed while it was out: the Session held now, if it was opened again, is read by what opened it.
+      if (read.unlisted || read.closed || !acpStore.get().conversations[id]) return false
       return hydrateLive(id, quiet && !hydration.reopened, false, false, "superseded")
     })
   const hydration: Hydration = { answer, ...waited && { waited } }
