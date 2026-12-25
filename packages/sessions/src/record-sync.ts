@@ -264,7 +264,7 @@ export class RecordSync {
       // Held whole at an earlier count: only the units changed since can have anything to send, and only they are read.
       const units = state?.wholeAt === undefined ? undefined : this.#store.changedUnits(harness, nativeId, state.wholeAt)
       const key = sessionKey(harness, nativeId)
-      const pin = this.#store.pushPin()
+      const pin = await this.#store.pushPin()
       let report: SyncReport
       try {
         report = await this.#push(harness, nativeId, pin, true, units)

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -441,7 +441,7 @@ test("a push's end judges what it carried in the store's turn, as the store stan
     const db = new DatabaseSync(join(folder, "store", "records.sqlite"), { readOnly: true })
     const unit = db.prepare("SELECT id FROM units").get().id
     db.close()
-    const other = store.pushPin()
+    const other = await store.pushPin()
     other.carried.set(unit, 0)
     store.pushing.add(other)
     paused = null
@@ -616,10 +616,51 @@ test("a capture judges the four versions before it, the newest first, however ma
   }
 })
 
+/** `records supersede` from a terminal, as `tsx` runs it, against the store in `store`. */
+const recordsSupersede = (store) => {
+  const root = fileURLToPath(new URL("../../../", import.meta.url))
+  return new Promise((done) => execFile(join(root, "node_modules", ".bin", "tsx"), ["scripts/records.ts", "--store", store, "supersede"], { cwd: root }, (error, stdout, stderr) => done({ code: error ? error.code : 0, stdout, stderr })))
+}
+
+test("a host whose captures stored no chunk holds its lock while its push carries a version, and records supersede refuses", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-unlocked-"))
+  try {
+    const root = join(folder, "files")
+    const file = join(root, HARNESS, "a.copy")
+    const line = (n) => `${JSON.stringify({ n, text: words(n + 1)(40) })}\n`
+    const content = (lines, stamp) => `${JSON.stringify({ copy: 1, harness: HARNESS, nativeId: NATIVE, total: lines, stamp })}\n${Array.from({ length: lines }, (_, n) => line(n)).join("")}`
+    const capture = async (store, text) => {
+      await mkdir(join(root, HARNESS), { recursive: true })
+      await writeFile(file, text)
+      return store.capture({ harness: HARNESS, nativeId: NATIVE, home: root, records: { roots: [{ name: COPY, path: root }], files: [file], databases: [] } })
+    }
+    const before = content(40, "a")
+    const remote = new Gated("account/devices/d1/copies")
+    // The host's last run: the first version pushed, the second captured and not pushed yet.
+    let store = openStore(folder, "store", COPIES)
+    await capture(store, before)
+    await new RecordSync(store, remote, { soleWriter: true }).push(HARNESS, NATIVE)
+    await capture(store, content(43, "b"))
+    await store.close()
+    // This run: its push carries the second and waits; the copy goes back to bytes the store holds every chunk of.
+    store = openStore(folder, "store", COPIES)
+    const { push, door } = await heldPush(new RecordSync(store, remote, { soleWriter: true }), remote)
+    assert.equal((await capture(store, before)).newChunks, 0, "a capture that stores no chunk")
+    assert.deepEqual(versionsHeld(store), [0, 1, 2], "the account's version, the one the push carries, and the newest")
+    const refused = await recordsSupersede(join(folder, "store"))
+    assert.equal(refused.code, 1, `refused: ${refused.stdout}${refused.stderr}`)
+    assert.deepEqual(versionsHeld(store), [0, 1, 2], "nothing dropped")
+    door.go()
+    assert.ok((await push).report)
+    await store.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
 test("records supersede refuses a store a running host holds, and drops nothing a push of its carries", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-refused-"))
-  const root = fileURLToPath(new URL("../../../", import.meta.url))
-  const supersede = () => new Promise((done) => execFile(join(root, "node_modules", ".bin", "tsx"), ["scripts/records.ts", "--store", join(folder, "store"), "supersede"], { cwd: root }, (error, stdout, stderr) => done({ code: error ? error.code : 0, stdout, stderr })))
+  const supersede = () => recordsSupersede(join(folder, "store"))
   try {
     const remote = new Gated("account/devices/d1/copies")
     const store = openStore(folder, "store", COPIES)

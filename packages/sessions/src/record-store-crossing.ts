@@ -547,8 +547,15 @@ export class RecordStoreCrossing extends RecordStoreCore {
     return { bytes, through: rows.at(-1)?.id ?? null }
   }
 
-  /** A pin for one push (`pushing`): what its batches carry is kept until it ends (`pushEnded`). */
-  pushPin(): PushPin {
+  /**
+   * A pin for one push (`pushing`): what its batches carry is kept until it ends (`pushEnded`). That's known only in
+   * this process's memory, so a newest-only store holds its owner's lock (`IntentOwner.locked`) before it pins
+   * anything, until it closes: a sweep from another process (`records supersede`) finds the lock and leaves the store
+   * alone (`heldByAnother`). A capture takes the same lock only once it stores a chunk, and one whose chunks are all
+   * held stores none, so the push takes it itself.
+   */
+  async pushPin(): Promise<PushPin> {
+    if (this.newestOnly && !this.closed && this.access === "write") await this.owner.locked()
     return { carried: new Map() }
   }
 
