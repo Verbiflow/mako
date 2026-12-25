@@ -694,25 +694,76 @@ const readCall = () => ({
   correlationId: crypto.randomUUID(), attempt: 1,
 })
 
-test("a call its connection refuses to write, as its socket closes or after the session closed, is answered as never sent", async (t) => {
+test("a call its connection refuses to write, as its socket closes or after the session closed, is answered as never sent, unless a frame of it went", async (t) => {
   const tick = clock(t)
   for (const end of ["socket closing", "session closed"]) {
     const socket = new Ending()
+    // Its socket stays open after the session closes it, so only the connection's own state can refuse the call.
+    socket.stays = end === "session closed"
     const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
-    const first = session.call(readCall())
+    const operation = readCall()
+    const first = session.call(operation)
     await tick(0)
     assert.equal(socket.frames.length, 1, `the first is written (${end})`)
     if (end === "socket closing") socket.readyState = 2
     else session.close()
+    // A repeat of the written call waits for the same answer, and a new call: both refused.
+    const repeat = session.call({ ...operation, attempt: 2 })
     const second = session.call(readCall())
     await tick(0)
-    assert.equal(socket.frames.length, 1, `the second isn't (${end})`)
+    assert.equal(socket.frames.length, 1, `neither is written (${end})`)
     socket.end()
-    const [written, refused] = await Promise.all([first, second])
+    const [written, repeated, refused] = await Promise.all([first, repeat, second])
     assert.equal(!written.ok && written.problem.outcome, "unknown", `the written one may have run (${end})`)
+    assert.equal(!repeated.ok && repeated.problem.outcome, "unknown", `so may its repeat, refused though it was (${end})`)
     assert.equal(!refused.ok && refused.problem.outcome, "not-applied", `the refused one never left (${end})`)
     session.close()
   }
+})
+
+test("a repeat a check holds, of a call already written, is answered unknown when the check ends the connection; a new call it held, never sent", async (t) => {
+  const tick = clock(t)
+  const socket = new Ending()
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+  const operation = readCall()
+  const first = session.call(operation)
+  await tick(0)
+  assert.equal(socket.frames.length, 1, "the call is written")
+  // A wake asks the connection whether it's alive; it never answers.
+  session.wake()
+  const repeat = session.call({ ...operation, attempt: 2 })
+  const fresh = session.call(readCall())
+  await tick(0)
+  assert.equal(socket.frames.length, 1, "the repeat and the new call wait on the check")
+  for (let at = 0; at < 10_000; at += 1_000) await tick(1_000)
+  assert.deepEqual(socket.closes, [4000], "the check ended it")
+  const [written, repeated, held] = await Promise.all([first, repeat, fresh])
+  assert.equal(!written.ok && written.problem.outcome, "unknown", "the written one may have run")
+  assert.equal(!repeated.ok && repeated.problem.outcome, "unknown", "so may its repeat, held though it was")
+  assert.equal(!held.ok && held.problem.outcome, "not-applied", "the new call never left")
+  session.close()
+})
+
+test("a repeat refused after its caller gave up on the written call is still answered unknown: a frame of it went", async (t) => {
+  const tick = clock(t)
+  const socket = new Ending()
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+  const operation = readCall()
+  const givenUp = new AbortController()
+  const first = session.call(operation, givenUp.signal)
+  first.catch(() => undefined)
+  await tick(0)
+  assert.equal(socket.frames.length, 1, "the call is written")
+  givenUp.abort()
+  await assert.rejects(first)
+  socket.readyState = 2
+  const repeat = session.call({ ...operation, attempt: 2 })
+  await tick(0)
+  assert.equal(socket.frames.length, 1, "its repeat is refused")
+  socket.end()
+  const repeated = await repeat
+  assert.equal(!repeated.ok && repeated.problem.outcome, "unknown", "the first may have run though no one waits on it")
+  session.close()
 })
 
 test("an SSH stream's bytes go only while its connection can write: none as the socket closes, or once the session closed", async (t) => {

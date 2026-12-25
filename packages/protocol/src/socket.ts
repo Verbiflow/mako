@@ -239,10 +239,11 @@ type Connection = {
    */
   check?: { deadline: number; timer: ReturnType<typeof setTimeout>; sent?: number; onPong?: (ms: number) => void; held?: Array<() => void> }
   /**
-   * The calls not written: held by a check, or refused by `write` as the connection ends. A drop answers them
-   * `not-applied`, for their caller to repeat.
+   * The calls with a frame written, by id: a drop answers any other `not-applied`, for its caller to repeat. One id can
+   * have several waiters, a call and its repeats, so a call is never sent only if none of its frames was written: held by
+   * a check, refused by `write` as the connection ends, or on a socket that never opened.
    */
-  unsent: Set<string>
+  written: Set<string>
   discoveryRtt?: number
   stopping: boolean
   renewal: Renewal | undefined
@@ -465,7 +466,7 @@ export function clientSessionOverSockets(
       calls: new Map(),
       correlations: new Map(),
       asked: new Map(),
-      unsent: new Set(),
+      written: new Set(),
       streams: new Map(),
       media: new Map(),
       sshes: new Map(),
@@ -488,8 +489,8 @@ export function clientSessionOverSockets(
       connections.delete(key)
       stopChecks(connection)
       for (const [id, waiting] of connection.calls) {
-        // Never written: its socket never opened, or a check held it. Its caller can repeat it.
-        const unsent = !connection.ready || connection.unsent.has(id)
+        // No frame of it was written (`written`): its caller can repeat it.
+        const unsent = !connection.written.has(id)
         const reply: Reply = {
           v: PROTOCOL_VERSION,
           id,
@@ -566,6 +567,7 @@ export function clientSessionOverSockets(
             const waiting = connection.calls.get(frame.reply.id) ?? []
             connection.calls.delete(frame.reply.id)
             connection.correlations.delete(frame.reply.id)
+            connection.written.delete(frame.reply.id)
             for (const resolve of waiting) resolve(frame.reply)
           } else if (frame.type === "event")
             connection.streams.get(frame.event.stream)?.push(frame.event)
@@ -631,6 +633,7 @@ export function clientSessionOverSockets(
           if (!waiting.length && connection.calls.get(id) === waiting) {
             connection.calls.delete(id)
             connection.correlations.delete(id)
+            // Kept in `written` till its reply: a repeat refused after a caller gave up still went once.
           }
           reject(error)
         }
@@ -644,12 +647,12 @@ export function clientSessionOverSockets(
           if (signal?.aborted) return
           const frame = encodeClientFrame({ type: "call", operation })
           const send = () => {
-            connection.unsent.delete(id)
             if (signal?.aborted) return
             // Exclude opening and shared credential refresh even on the first lookup.
             if (operation.passive && operation.op === "host.direct-routes") sent = Date.now()
-            // Refused, the connection is ending (`write`): its end answers the call as never sent, for its caller to repeat.
-            if (!write(connection, frame)) return void connection.unsent.add(id)
+            // Refused, the connection is ending (`write`): its end answers the call as never sent, unless a frame of it went.
+            if (!write(connection, frame)) return
+            connection.written.add(id)
             if (!options.carried) return
             const asked = { kind: operation.op, passive: operation.passive === true }
             connection.asked.set(id, asked)
@@ -657,7 +660,6 @@ export function clientSessionOverSockets(
             options.carried(endpoint, { way: "sent", ...asked, data: frame })
           }
           if (!connection.check) return send()
-          connection.unsent.add(id)
           ;(connection.check.held ??= []).push(send)
         }).catch(stop)
       })
