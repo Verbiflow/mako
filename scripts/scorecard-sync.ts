@@ -66,6 +66,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  *
  *   npm run scorecard:sync -- --remote <ssh host> --remote-dir <checkout there> [--owner local|remote] [--out <file>]
  *     [--direct --cloud-delay 30] [--rounds 3] [--only text,image] [--codex <folder with codex>] [--records-absent]
+ *   npm run scorecard:sync -- --owner local --direct --disturb-direct --cloud-delay 30
+ *     both on this computer, the direct route cut and stalled with the cloud's, as between two
  *   npm run scorecard:sync -- --owner local   both devices on this computer, to check the scorecard itself
  */
 const { values } = parseArgs({
@@ -88,6 +90,11 @@ const { values } = parseArgs({
     run: { type: "string" },
     keep: { type: "boolean", default: false },
     direct: { type: "boolean", default: false },
+    /**
+     * With `--direct` on one computer: the direct route goes through a link of its own, cut and stalled with the
+     * cloud's, as it is between two computers (the owner says its route is on the link's port).
+     */
+    "disturb-direct": { type: "boolean", default: false },
     /** Milliseconds each way the cloud is from both devices: a real gateway is tens off, which a direct route beats. */
     "cloud-delay": { type: "string", default: "0" },
     "records-absent": { type: "boolean", default: false },
@@ -368,6 +375,7 @@ async function device(): Promise<void> {
       writeFileSync(join(dataRoot, "cloud", "sign-ins.json"), JSON.stringify({ version: 2, sharing: false, accessOnly: true, inStep: {} }), { mode: 0o600 })
       // A direct listener takes the port it kept last, so the driver knows it before the host starts and can carry it.
       const directPort = MaybeCountSchema.parse(args.directPort)
+      const saidPort = MaybeCountSchema.parse(args.saidPort)
       if (directPort !== undefined) {
         mkdirSync(join(dataRoot, "direct"), { recursive: true, mode: 0o700 })
         writeFileSync(join(dataRoot, "direct", "ports.json"), JSON.stringify({ lan: directPort }))
@@ -409,6 +417,9 @@ async function device(): Promise<void> {
         ...process.env, HOME: home, USERPROFILE: home, MAKO_DATA_ROOT: dataRoot, MAKO_CLOUD_URL: cloud, MAKO_SCREENLESS: "1",
         // Direct routes only where asked, and then on loopback alone, as on a local network the driver carries between them.
         ...(args.direct === true ? { MAKO_DIRECT_ROUTES: "1", MAKO_DIRECT_ADDRESSES: "127.0.0.1" } : { MAKO_DIRECT_ROUTES: "0" }),
+        ...(saidPort !== undefined && { MAKO_DIRECT_SAID_PORT: String(saidPort) }),
+        // Logs kept to be read afterwards say each call and each direct watcher joining and leaving, none folded.
+        ...(values.keep && { MAKO_GATEWAY_TRACE: "1" }),
         // A Unix socket is named here; a Windows host draws its pipe's name as it listens and publishes it.
         ...(process.platform !== "win32" && { MAKO_WEB_SOCKET: socket }),
         // Codex on Windows finds its home from the system's profile folder, never USERPROFILE: named, it keeps to this
@@ -1104,9 +1115,10 @@ async function driver(): Promise<void> {
   progress(`owner ${owner.platform} offset ${owner.offset.toFixed(1)} ±${owner.bound.toFixed(1)} ms; watcher ${watcher.platform} offset ${watcher.offset.toFixed(1)} ±${watcher.bound.toFixed(1)} ms`)
 
   // Direct: the owner listens on a port chosen here, which reaches it through `directLink`, so a cut or a stall takes
-  // the direct route down with the cloud's. Both on this computer, the watcher reaches it as it is, undisturbed.
-  // Its port is one nothing listens on there either, and one the remote computer listens on for it (with the watcher there)
-  // is checked to be the tunnel's alone, as a device's link's is (`forwardPort`).
+  // the direct route down with the cloud's. Both on this computer, the watcher reaches it as it is, undisturbed, unless
+  // `--disturb-direct`: then the owner listens on another port and says its route is on the link's. Its port is one
+  // nothing listens on there either, and one the remote computer listens on for it (with the watcher there) is checked
+  // to be the tunnel's alone, as a device's link's is (`forwardPort`).
   let directPort: number
   let directLink: ReturnType<typeof link> | undefined
   if (values.direct && values.remote) {
@@ -1130,8 +1142,17 @@ async function driver(): Promise<void> {
       await carrying("direct route's", forwarded.tunnel)
     }
   } else directPort = await freePort()
+  let saidPort: number | undefined
+  if (values.direct && !values.remote && values["disturb-direct"]) {
+    saidPort = await freePort()
+    directLink = link("direct", directPort)
+    cleanups.push(async () => {
+      directLink?.close()
+    })
+    await directLink.listen(saidPort)
+  }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
-    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${linkPorts.get(it.name) ?? port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort }) }))
+    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${linkPorts.get(it.name) ?? port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }) }))
     if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(started.signIn) })
     const deviceId = TextSchema.parse(await it.ask("signedIn"))
     await it.ask("desk")

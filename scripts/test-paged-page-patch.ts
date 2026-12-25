@@ -24,7 +24,7 @@ import { isPaged } from "@mako/host/conversations/paged-entries"
 import { expandLiveBatch, type CompactLiveBatch } from "@mako/host/contracts/live-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { encodeRuntimeEvent, payloadFor } from "@mako/host/contracts/runtime-value"
-import { directPatchedLine, directRosteredLine, gatewayCompactLine, gatewayEventLine } from "@mako/host/transport/gateway"
+import { gatewayEventLine, liveLines } from "@mako/host/transport/gateway"
 import { DirectWatchers } from "@mako/host/transport/direct-server"
 import { MAX_EVENT_BYTES } from "@mako/protocol"
 
@@ -104,16 +104,16 @@ try {
   const sentLong = encodeRuntimeEvent({ ...grown[0]!, rostered: { ...grownCompact, rosterPatch: { gone, seal: 1 } } })
   assert.ok(Buffer.byteLength(sentLong.patched!) > MAX_EVENT_BYTES, "and is over the size every other line keeps to")
   assert.ok(Buffer.byteLength(sentLong.rostered!) > MAX_EVENT_BYTES, "as is the roster's form")
-  assert.equal(directPatchedLine(sentLong), undefined, "a direct watcher isn't sent a patch over that size")
-  assert.equal(directRosteredLine(sentLong), undefined, "nor a roster's form over it")
+  const forms = liveLines(sentLong)
+  assert.equal(forms.patched, undefined, "a watcher on either route isn't sent a patch over that size")
+  assert.equal(forms.rostered, undefined, "nor a roster's form over it")
   // As the host's publisher hands it to its direct watchers (`SessionPublisher.event`), to one that reads page patches.
   const delivered: string[] = []
-  const direct = new DirectWatchers<string>("direct-test", (_watcher, frame) => void (frame.type === "event" && delivered.push(frame.event.event.text)), () => BASE_PATCH_LIVE_FORM, () => 1_000)
+  const direct = new DirectWatchers<string>("direct-test", (_watcher, frame) => void (frame.type === "event" && delivered.push(frame.event.event.text)), () => ({ form: BASE_PATCH_LIVE_FORM, numbered: false }), () => 1_000)
   direct.watch(id, "watcher", 0)
-  const forms = { compact: gatewayCompactLine(sentLong), rostered: directRosteredLine(sentLong), patched: directPatchedLine(sentLong) }
   const whole = gatewayEventLine("event", sentLong)
   assert.ok(whole.fit !== "too-large", "its whole line, the notice that the history changed, goes")
-  direct.live(id, whole.text, { n: 1, ...Object.fromEntries(Object.entries(forms).filter(([, text]) => text !== undefined)) })
+  direct.live(id, whole.text, { n: 1, ...forms })
   direct.close()
   assert.equal(delivered.length, 1)
   // SAFETY: a live batch event's line in any form is written as `{ batch }`.

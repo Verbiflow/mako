@@ -36,10 +36,14 @@ import type { MachineCapability } from "./base/machine.js"
 import type { ThreadCatalog, Threads } from "./threads/index.js"
 import type { Tools } from "./tools/index.js"
 
-/** This device's direct routes as its environment sets them: off, or on the addresses a proof names, or its own. */
+/**
+ * This device's direct routes as its environment sets them: off, or on the addresses a proof names, or its own; and
+ * the port a proof says its local route is on, where the proof carries the route through a link it can cut.
+ */
 function directRoutesOf(env: NodeJS.ProcessEnv) {
   const named = env.MAKO_DIRECT_ADDRESSES?.split(",").map((address) => address.trim()).filter(Boolean)
-  return { off: env.MAKO_DIRECT_ROUTES === "0", ...(named?.length && { addresses: () => named }) }
+  const saidPort = Number(env.MAKO_DIRECT_SAID_PORT)
+  return { off: env.MAKO_DIRECT_ROUTES === "0", ...(named?.length && { addresses: () => named }), ...(Number.isInteger(saidPort) && saidPort > 0 && { saidPort }) }
 }
 /** Whether this process's home is the one its user's account has, not one a test or a proof made for it. */
 function inPersonsHome(): boolean {
