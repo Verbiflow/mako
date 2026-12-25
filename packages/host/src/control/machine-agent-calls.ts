@@ -25,8 +25,12 @@ import type { MachineRunner } from "./machine-runner.js"
  * any stamp that isn't a host's first.
  */
 
-/** One of the account's devices as the machine reads them (`MachineDeviceSchema`): its ID and kind are what's checked. */
-export type MachineAccountDevice = { readonly id: string; readonly kind?: string | undefined }
+/**
+ * One of the account's devices that run Mako's host, as the machine reads them: its read keeps only a Mac with its app
+ * and a machine with no window, and leaves out a device of a kind a newer account adds (`machineDeviceReach`). Its ID
+ * is what's checked.
+ */
+export type MachineAccountDevice = { readonly id: string }
 
 /** The hold on another device's agents calls (`AgentCallTrust`): a refusal to answer with, or undefined to go on. */
 export type AgentCallHold = (via: string, channel: string, args: Json[]) => Promise<AgentRefused | undefined>
@@ -35,13 +39,6 @@ export type AgentCallHold = (via: string, channel: string, args: Json[]) => Prom
 const ApexDeviceSchema = z.lazy(() => z.looseObject({ kind: z.literal("apex"), device: z.string() }))
 /** A placement or its cancel: the parent names it. */
 const ParentDeviceSchema = z.lazy(() => z.looseObject({ parent: z.looseObject({ device: z.string() }) }))
-
-/**
- * The kinds of the account's devices that run Mako's host, as the account lists them: a Mac with its app and a machine
- * with no window. The machine's read leaves out a device of a kind a newer account adds and keeps the rest
- * (`machineDeviceReach`); this holds the same for any list the hold is given, so such a device holds nothing.
- */
-const HOST_KINDS: ReadonlySet<string> = new Set(["desktop", "runtime"])
 
 /** The account's devices are read again after this long, or at once when a call comes from one not on the last read. */
 const DEVICES_FRESH_MS = 30_000
@@ -86,7 +83,7 @@ export function machineAgentCallTrust(devices: () => Promise<readonly MachineAcc
   let reading: Promise<ReadonlySet<string>> | undefined
   const read = (): Promise<ReadonlySet<string>> => {
     reading ??= devices().then((listed) => {
-      const hosts = new Set(listed.filter((device) => device.kind !== undefined && HOST_KINDS.has(device.kind)).map((device) => device.id))
+      const hosts = new Set(listed.map((device) => device.id))
       held = { at: now(), hosts }
       return hosts
     }).finally(() => (reading = undefined))

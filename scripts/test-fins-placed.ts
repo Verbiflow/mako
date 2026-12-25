@@ -1912,9 +1912,10 @@ const HOLD_WORDS = /only from that device|doesn't list the device|couldn't read 
  * the list from the account on the machine's credential). The account's Mac places, lists, reads, messages, answers,
  * stops, moves and cancels its Fin there, and so does an Apex on the account's machine with no window; another
  * account's desktop, a desktop speaking for an Apex on another device, a browser or the cloud machine calling itself a
- * desktop, a phone and the machine's own socket do none of it; nor does anyone when the machine can't read the
- * account's devices, or on a host with neither grants nor that list. A device taken off the list is refused once the
- * read it was allowed by is old.
+ * desktop, a device of a kind this build doesn't know (the read leaves it out, the rest of the list standing), a phone
+ * and the machine's own socket do none of it; nor does anyone when the machine can't read the account's devices, or on
+ * a host with neither grants nor that list. A device taken off the list is refused once the read it was allowed by is
+ * old, on the hold's own monotonic clock.
  */
 async function cloudMachineHoldsApexCalls(): Promise<void> {
   const cloud = account()
@@ -1992,10 +1993,6 @@ async function cloudMachineHoldsApexCalls(): Promise<void> {
     assert.equal(none, undefined, "a host with neither has no hold")
     declareAgentMethods(ungranted, () => machine.world.agents, none)
     await refusedAll(ungranted, mac.id, desktop, /only from that device/, "a host with no grants and no account's devices")
-    // Only the kinds that run Mako's host count: one this build doesn't know holds nothing.
-    const unknownKind = fresh()
-    declareAgentMethods(unknownKind, () => machine.world.agents, machineAgentCallTrust(async () => [{ id: mac.id, kind: "cli" }]))
-    await refusedAll(unknownKind, mac.id, desktop, /doesn't list the device/, "a device listed as a kind that runs no host")
     assert.equal(machine.world.store.edges().of(fin)?.closedAt, undefined, "none of them stopped or cancelled the Fin")
 
     // An Apex on the account's machine with no window: the hold lets each of its calls on to the engine.
