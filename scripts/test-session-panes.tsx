@@ -110,7 +110,7 @@ assert.deepEqual(layout()[1], { id: secondary, shows: "active", focused: true },
 
 // With two panes, dropping on one shows the tab there. Dropping the Session
 // the other pane shows swaps them.
-viewer.bindPanes({ primary: { thread, tab: third } }, secondary)
+viewer.bindPanes(personNow(), { primary: { thread, tab: third } }, secondary)
 openInPane(personNow(), tab(second), thread, "left")
 assert.deepEqual(layout(), [
   { id: "primary", shows: "active", focused: true },
@@ -153,7 +153,7 @@ assert.deepEqual(JSON.parse(windowStorage.getItem("mako:chat-panes") ?? "null"),
 stop()
 const [resting] = viewerStore.get().panes
 assert.ok(resting)
-viewer.closePane(resting.id)
+viewer.closePane(personNow(), resting.id)
 assert.equal(viewerStore.get().panes.length, 1)
 const restarted = watchSessionPanes()
 assert.deepEqual(layout().map(({ shows, focused }) => ({ shows, focused })), [
@@ -164,7 +164,7 @@ assert.deepEqual(layout().map(({ shows, focused }) => ({ shows, focused })), [
 // Switching project closes files, not chats: moving focus between Threads
 // from two projects switches the project each time.
 const before = layout()
-viewer.close()
+viewer.close(personNow())
 assert.deepEqual(layout(), before, "both chats and their Sessions outlive a project switch")
 
 // Back to one pane, only the Thread on screen is kept.
@@ -207,12 +207,12 @@ for (const { what, pane } of blank) {
 }
 
 // A chat pane beside the focused one whose Session is gone from its listed Thread (closed, archived or moved) closes.
-assert.notEqual(viewer.openAgentPane("down", { thread, tab: randomUUID() }), null)
+assert.notEqual(viewer.openAgentPane(personNow(), "down", { thread, tab: randomUUID() }), null)
 assert.equal(viewerStore.get().panes.length, 1, "a chat pane whose Session left its Thread closes")
 
 // One whose Thread this window doesn't list (a Fin's, or one not read yet) proves nothing: it stays, says so with
 // Close, and Close closes it.
-const unlisted = viewer.openAgentPane("down", { thread: "unlisted-thread", tab: "unlisted-tab" })
+const unlisted = viewer.openAgentPane(personNow(), "down", { thread: "unlisted-thread", tab: "unlisted-tab" })
 assert.ok(unlisted)
 assert.equal(viewerStore.get().panes.length, 2, "a pane whose Thread isn't listed stays")
 const notice = renderToStaticMarkup(<TranscriptPaneContext value={unlisted}><PaneNotice scope={{ kind: "missing" }} /></TranscriptPaneContext>)

@@ -616,7 +616,7 @@ async function checkWindow() {
   console.log("PASS: Make this an automation from a Thread's menu")
 
   // 14. Nothing yet: what should run on its own, in the person's words, which starts a Thread asking for it; templates under it.
-  await evaluate(`Promise.all([import('/src/state/automations.ts'), import('/src/state/automations-view.ts')]).then(([{ automationsStore }, { openAutomations }]) => { openAutomations(); setTimeout(() => automationsStore.set({ projects: [], elsewhere: [] }), 300) })`)
+  await evaluate(`Promise.all([import('/src/state/automations.ts'), import('/src/state/automations-view.ts'), import('/src/state/screen-origin.ts')]).then(([{ automationsStore }, { openAutomations }, { personNow }]) => { openAutomations(personNow()); setTimeout(() => automationsStore.set({ projects: [], elsewhere: [] }), 300) })`)
   await until(`document.querySelector('[data-automations-empty] [data-template="ci-triage"]') !== null && document.querySelector('[data-automations-empty] [data-template="describe"]') !== null`, "the empty state")
   assert.equal(await evaluate(`document.querySelector('[data-list-toolbar]')`), null, "no toolbar with nothing to filter")
   await until(`document.activeElement?.matches('[data-automations-describe]')`, "the field takes the keyboard")

@@ -56,7 +56,7 @@ function bindAndOpen(sessions: Record<string, PaneSession | undefined>, focus: s
   const settled = !target || same(from, target)
   const tab = target && !settled ? tabFor(target) : undefined
   pendingFrom = tab ? from : undefined
-  viewer.bindPanes({ ...sessions, [focus]: tab ? target : undefined }, focus)
+  viewer.bindPanes(by, { ...sessions, [focus]: tab ? target : undefined }, focus)
   if (tab) openSessionTab(by, tab)
 }
 
@@ -69,7 +69,7 @@ export function openTabInPane(by: Origin, paneId: string, thread: string | undef
     inboxView.close()
     const state = viewerStore.get()
     if (state.panes.length === 1 || !thread) {
-      viewer.activate(paneId, AGENT_TAB_ID)
+      viewer.activate(by, paneId, AGENT_TAB_ID)
       openSessionTab(by, tab)
       return
     }
@@ -94,7 +94,7 @@ export function openInPane(by: Origin, tab: SessionTab, thread: string, side: Pa
     if (state.panes.length === 1) {
       const [only] = state.panes
       if (!same(focusedShows, session)) {
-        const added = viewer.openAgentPane(side, session)
+        const added = viewer.openAgentPane(by, side, session)
         if (!added) return false
         // A dragged sidebar row is already the active conversation; focus follows it.
         bindAndOpen({ [only.id]: focusedShows, [added]: session }, shown ? added : only.id, by)
@@ -108,7 +108,7 @@ export function openInPane(by: Origin, tab: SessionTab, thread: string, side: Pa
         toast("This thread has one session", { description: "Drag another thread here from the sidebar to see both." })
         return false
       }
-      const added = viewer.openAgentPane(side, session)
+      const added = viewer.openAgentPane(by, side, session)
       if (!added) return false
       bindAndOpen({ [only.id]: { thread, tab: neighbour.id }, [added]: session }, added, by)
       return true
@@ -162,7 +162,7 @@ export function focusWorkbenchPane(by: Origin, paneId: string): void {
   if (!pane) return
   by.apply(() => {
     if (!pane.session || pane.activeId !== AGENT_TAB_ID) {
-      viewer.focusPane(paneId)
+      viewer.focusPane(by, paneId)
       return
     }
     const focused = state.panes.find((candidate) => candidate.id === state.focusedPaneId)
@@ -179,7 +179,7 @@ export function closeWorkbenchPane(by: Origin, paneId: string): void {
   const state = viewerStore.get()
   const remaining = state.panes.find((candidate) => candidate.id !== paneId)
   by.apply(() => {
-    viewer.closePane(paneId)
+    viewer.closePane(by, paneId)
     if (remaining?.session) bindAndOpen({ [remaining.id]: remaining.session }, remaining.id, by)
   })
 }
@@ -206,7 +206,7 @@ export function watchSessionPanes(restoreWaitMs = RESTORE_WAIT_MS): () => void {
     // Arrived, gone, or you went somewhere else meanwhile (a rail click).
     if (same(now, focused.session) || !tabFor(focused.session) || (now && !same(now, pendingFrom))) {
       pendingFrom = undefined
-      viewer.bindPanes({ [focused.id]: undefined }, focused.id)
+      viewer.bindPanes(WINDOW, { [focused.id]: undefined }, focused.id)
     }
   })
   const stops = [viewerStore, threadsStore, acpStore, threadGroupsStore].map((store) => store.subscribe(settle))
@@ -307,7 +307,7 @@ function keepPaneLayout(waitMs: number): () => void {
       resting = undefined
       if (same(onScreenSession(), session)) return
       const [only] = viewerStore.get().panes
-      const added = viewer.openAgentPane(split === "right" ? (first ? "left" : "right") : first ? "up" : "down", session)
+      const added = viewer.openAgentPane(WINDOW, split === "right" ? (first ? "left" : "right") : first ? "up" : "down", session)
       if (added && only) bindAndOpen({ [only.id]: undefined, [added]: session }, only.id, WINDOW)
     }
   })

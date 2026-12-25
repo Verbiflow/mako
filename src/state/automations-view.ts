@@ -3,7 +3,7 @@ import { automations, automationsStore, automationView } from "@/state/automatio
 import { automationsPane, inboxViewStore } from "@/state/inbox-view"
 import { setPref } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
-import { landsLater } from "@/state/screen-origin"
+import { personNow, type Origin } from "@/state/screen-origin"
 import { stage } from "@/state/stage"
 import { viewer } from "@/state/viewer"
 
@@ -45,12 +45,17 @@ export function rowKey(project: string, id: string): string {
   return `${project}#${id}`
 }
 
-/** Automations over the conversation, on `route` (the list by default), read fresh. */
-export function openAutomations(route: AutomationsRoute = { kind: "list" }): void {
-  viewer.showAgent()
-  stage.showChat()
-  automationsViewStore.set({ route })
-  automationsPane.open()
+/**
+ * Automations over the conversation, on `route` (the list by default), read fresh. As `by`'s: opened late, once the
+ * person opened something since, it's the window's, so what they opened (an ask held for its listing) still stands.
+ */
+export function openAutomations(by: Origin, route: AutomationsRoute = { kind: "list" }): void {
+  by.apply(() => {
+    viewer.showAgent(by)
+    stage.showChat()
+    automationsViewStore.set({ route })
+    automationsPane.open()
+  })
   void automations.load(true)
   // What failed until now is read: the Inbox stops counting it.
   setPref("automationsSeenAt", Date.now())
@@ -62,7 +67,7 @@ export function closeAutomations(): void {
 
 export function toggleAutomations(): void {
   if (inboxViewStore.get().automations) closeAutomations()
-  else openAutomations()
+  else openAutomations(personNow())
 }
 
 export function goAutomations(route: AutomationsRoute): void {
@@ -72,7 +77,7 @@ export function goAutomations(route: AutomationsRoute): void {
 /** One automation's page. */
 export function showAutomation(project: string, id: string): void {
   automationsViewStore.set({ focused: rowKey(project, id) })
-  openAutomations({ kind: "detail", project, id })
+  openAutomations(personNow(), { kind: "detail", project, id })
 }
 
 /** The editor on an automation as it stands. */
@@ -81,7 +86,7 @@ export function editAutomation(project: string, id: string): void {
   if (!view) return
   const route: AutomationsRoute = { kind: "edit", project, id, seed: view.definition, source: "existing" }
   if (inboxViewStore.get().automations) goAutomations(route)
-  else openAutomations(route)
+  else openAutomations(personNow(), route)
 }
 
 /** The editor on a copy, named and keyed as a copy, off. */
@@ -95,10 +100,10 @@ export function duplicateAutomation(project: string, id: string): void {
 export async function automationFromThread(conversationId: string, title?: string): Promise<void> {
   // The draft is read from the Thread's host, seconds away on a slow link: its editor opens as the window's once
   // something was asked since, such as an ask held for its listing, which still opens.
-  const land = landsLater()
+  const by = personNow()
   const draft = await automations.draft(conversationId)
   if (!draft) return
-  land(() => openAutomations({ kind: "edit", project: draft.project, seed: draft.definition, source: "thread", ...(title && { from: title }) }))
+  openAutomations(by, { kind: "edit", project: draft.project, seed: draft.definition, source: "thread", ...(title && { from: title }) })
 }
 
 /** Back a page: the editor to where it was opened from, a page to the list, the list to the conversation. */

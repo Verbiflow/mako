@@ -19,6 +19,7 @@ import { openProjectPalette } from "@/state/open-project"
 import { openProjectSettings } from "@/state/project-settings"
 import { useWorkspaceFiles } from "@/state/files"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { search } from "@/state/search"
 import { usePullRequestSearch } from "@/state/pull-request-search"
 import { memoryBoost, rememberPick } from "@/state/palette-memory"
@@ -610,7 +611,7 @@ function useFileItems(active: boolean, term: string): FileRows {
         icon: { kind: "file", path },
         suggested: order,
         alternate: { label: "Mention in the composer", run: () => window.dispatchEvent(new CustomEvent("mako:insert", { detail: `@${path} ` })) },
-        run: () => void viewer.open(path),
+        run: () => void viewer.open(personNow(), path),
       }
     })
   }, [active, term, found, finder, index.files])

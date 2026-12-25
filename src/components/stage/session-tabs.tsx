@@ -104,7 +104,7 @@ function SessionTabMenu({ tab, thread, title, alone, children }: {
     <ContextMenu modal={false}>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-52">
-        <MenuItem data-session-action="open-transcript" onSelect={() => { void viewer.openTranscript({ live: tab.presence?.key, path: tab.ref?.path ?? tab.presence?.threadPath }, title) }}>
+        <MenuItem data-session-action="open-transcript" onSelect={() => { void viewer.openTranscript(personNow(), { live: tab.presence?.key, path: tab.ref?.path ?? tab.presence?.threadPath }, title) }}>
           <ScrollTextIcon className="size-3.5" />Open transcript
         </MenuItem>
         <MenuSeparator />

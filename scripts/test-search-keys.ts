@@ -83,6 +83,7 @@ Object.assign(globalThis, { window: {
   },
 } })
 const { viewer, viewerStore } = await import("../src/state/viewer")
+const { personNow } = await import("../src/state/screen-origin")
 const { search, searchStore } = await import("../src/state/search")
 const files = () => {
   const state = viewerStore.get()
@@ -92,9 +93,9 @@ const files = () => {
     return document?.kind === "file" ? [{ path: document.path, pinned: document.pinned }] : []
   })
 }
-await viewer.open("src/state/session.ts", 29)
+await viewer.open(personNow(), "src/state/session.ts", 29)
 assert.deepEqual(files(), [{ path: "src/state/session.ts", pinned: false }], "Enter opens a preview, as a click does")
-await viewer.openInNewTab("src/state/acp.ts", 15)
+await viewer.openInNewTab(personNow(), "src/state/acp.ts", 15)
 assert.deepEqual(files(), [{ path: "src/state/session.ts", pinned: true }, { path: "src/state/acp.ts", pinned: true }], "both files keep a tab of their own")
 search.open()
 const asked = searchStore.get().asked

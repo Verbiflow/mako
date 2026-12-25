@@ -91,7 +91,7 @@ function shown(id: string): boolean {
  */
 const failed: string[] = []
 async function test(name: string, check: () => Promise<void>): Promise<void> {
-  for (const pane of viewerStore.get().panes.slice(1)) viewer.closePane(pane.id)
+  for (const pane of viewerStore.get().panes.slice(1)) viewer.closePane(personNow(), pane.id)
   threadsStore.set({ viewing: null, opening: null })
   acpStore.set({ activeKey: null })
   inboxViewStore.set({ open: false, automations: false, pulls: false })
@@ -508,7 +508,7 @@ await test("the window's own changes nest: an inner one ending leaves the outer 
   openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   acpStore.batch(() => {
     acpStore.set({ activeKey: null })
-    asWindow(() => viewer.closePane("none"))
+    viewer.closePane(WINDOW, "none")
   })
   assert.equal(heldOpen(), undefined, "the person's change before the window's lets it go")
 })
@@ -604,7 +604,7 @@ await test("the window closing a gone pane beside, while the focused pane still 
   // The focused pane is bound to a Session the person picked and still waits for it: nothing is active yet.
   acpStore.set({ activeKey: null })
   const focused = viewerStore.get().focusedPaneId
-  viewer.bindPanes({ [focused]: { thread: pending.threadId!, tab: pending.sessionId! } }, focused)
+  viewer.bindPanes(personNow(), { [focused]: { thread: pending.threadId!, tab: pending.sessionId! } }, focused)
   await settled()
   const asked = elsewhere(912)
   openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))

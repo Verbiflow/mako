@@ -67,7 +67,7 @@ async function watchMove(nativeId: string, order: "added-first" | "removed-first
   assert.equal(threadsStore.get().viewing?.ref.path, from.path)
   setPref("titleOverrides", { ...prefsStore.get().titleOverrides, [from.path]: `Renamed ${nativeId}` })
   setPref("pinnedThreads", [from.path, ...prefsStore.get().pinnedThreads])
-  await viewer.openTranscript({ path: from.path }, "Transcript")
+  await viewer.openTranscript(personNow(), { path: from.path }, "Transcript")
 
   const to = claude(nativeId, `${worktreeSlug(nativeId)}/${nativeId}.jsonl`, 20, { currentCwd: `${shop}/.claude/worktrees/${nativeId}` })
   records.delete(from.path)

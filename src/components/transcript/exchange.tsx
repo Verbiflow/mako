@@ -589,7 +589,7 @@ function CarriedLine({ carried, time }: { carried: CarriedHistory; time?: number
         <button
           type="button"
           data-open-transcript=""
-          onClick={() => void viewer.open(carried.file)}
+          onClick={() => void viewer.open(personNow(), carried.file)}
           title="The transcript the agent was given"
           className="pressable flex h-5 items-center gap-1 px-1 hover:text-foreground focus-visible:text-foreground"
         >

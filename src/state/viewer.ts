@@ -8,6 +8,7 @@ import { PEER_FILES_DENIED, PEER_WORKSPACE_CHANGED } from "@mako/host/contracts/
 import { peerFile, transcriptOwner } from "./transcript-owner"
 import { acpStore } from "@/state/acp-state"
 import type { ProposedPlan } from "@mako/sessions/content"
+import type { Origin } from "@/state/screen-origin"
 import type { FileContents, GitDiff } from "@/lib/types"
 import type { TranscriptDepth, TranscriptSource } from "@mako/host/contracts/transcript-document"
 
@@ -242,7 +243,16 @@ function removeUnreferenced(
   return next
 }
 
+/** Shows a document in a tab, its own or the one that has it already, as `by` says the open came from. */
 function placeDocument(
+  by: Origin,
+  create: (id: string, previous?: ViewerDocument) => ViewerDocument,
+  match: (document: ViewerDocument) => boolean
+): ViewerDocument {
+  return by.apply(() => placeNow(create, match))
+}
+
+function placeNow(
   create: (id: string, previous?: ViewerDocument) => ViewerDocument,
   match: (document: ViewerDocument) => boolean
 ): ViewerDocument {
@@ -326,6 +336,7 @@ function unread(showing: boolean, what: string, cause: unknown): Partial<ViewerD
 
 export const viewer = {
   async open(
+    by: Origin,
     path: string,
     line?: number,
     threadPath?: string,
@@ -336,6 +347,7 @@ export const viewer = {
     if (!hasBridge()) return
     const fileOwner = liveId ? transcriptOwner(liveId).generation : undefined
     const document = placeDocument(
+      by,
       (id, previous) => ({
         id,
         kind: "file",
@@ -401,16 +413,16 @@ export const viewer = {
   },
 
   /** Read a tab that couldn't be read once more, the way it was first asked for. */
-  retry(id: string) {
+  retry(by: Origin, id: string) {
     const document = viewerStore.get().documents[id]
     if (!document) return
-    if (document.kind === "file") return void viewer.open(document.path, document.line, document.threadPath, document.liveId, undefined, document.query)
+    if (document.kind === "file") return void viewer.open(by, document.path, document.line, document.threadPath, document.liveId, undefined, document.query)
     if (document.kind === "transcript") {
       updateDocument(id, { loading: true, error: undefined })
       return void viewer.readTranscript(id)
     }
     const load = diffLoads.get(document.path)
-    if (document.kind === "diff" && load) void viewer.openDiff(document.title, load)
+    if (document.kind === "diff" && load) void viewer.openDiff(by, document.title, load)
   },
 
   /** Re-read an open file in place, without flashing its existing contents. */
@@ -453,11 +465,13 @@ export const viewer = {
    * the conversation and can be pinned or split without a second viewer path.
    */
   async openDiff(
+    by: Origin,
     title: string,
     load: () => Promise<Omit<ViewerDiff, "title">>
   ) {
     if (!hasBridge()) return
     const document = placeDocument(
+      by,
       (id, previous) => ({
         id,
         kind: "diff",
@@ -491,10 +505,11 @@ export const viewer = {
    * A Session's transcript as a document tab, read again as the Session
    * goes on; see `readTranscript`.
    */
-  async openTranscript(of: Omit<TranscriptOf, "depth">, title: string) {
+  async openTranscript(by: Origin, of: Omit<TranscriptOf, "depth">, title: string) {
     if (!hasBridge() || (!of.live && !of.path)) return
     const key = `transcript:${of.path ?? of.live}`
     const document = placeDocument(
+      by,
       (id, previous) => ({
         id,
         kind: "transcript",
@@ -548,8 +563,9 @@ export const viewer = {
    * click away. Opening it again shows the tab it already has, pinned so a
    * file preview doesn't replace it.
    */
-  openPlan(plan: ProposedPlan, source: PlanOf["source"], title: string) {
+  openPlan(by: Origin, plan: ProposedPlan, source: PlanOf["source"], title: string) {
     placeDocument(
+      by,
       (id, previous) => ({
         id,
         kind: "plan",
@@ -580,76 +596,84 @@ export const viewer = {
     void viewer.readTranscript(id)
   },
 
-  showAgent() {
-    const state = viewerStore.get()
-    const holds = (candidate: ViewerPane) => candidate.tabIds.includes(AGENT_TAB_ID)
-    const pane =
-      state.panes.find((candidate) => candidate.id === state.focusedPaneId && holds(candidate)) ??
-      state.panes.find(holds)
-    if (!pane) return
-    commit(
-      state.documents,
-      state.panes.map((candidate) =>
-        candidate.id === pane.id
-          ? { ...candidate, activeId: AGENT_TAB_ID }
-          : candidate
-      ),
-      pane.id
-    )
-    if (hasBridge()) void getMako().unwatchFile()
+  showAgent(by: Origin) {
+    return by.apply(() => {
+      const state = viewerStore.get()
+      const holds = (candidate: ViewerPane) => candidate.tabIds.includes(AGENT_TAB_ID)
+      const pane =
+        state.panes.find((candidate) => candidate.id === state.focusedPaneId && holds(candidate)) ??
+        state.panes.find(holds)
+      if (!pane) return
+      commit(
+        state.documents,
+        state.panes.map((candidate) =>
+          candidate.id === pane.id
+            ? { ...candidate, activeId: AGENT_TAB_ID }
+            : candidate
+        ),
+        pane.id
+      )
+      if (hasBridge()) void getMako().unwatchFile()
+    })
   },
 
-  activate(paneId: string, id: string) {
-    if (id === AGENT_TAB_ID) {
-      viewer.showAgent()
-      return
-    }
-    const state = viewerStore.get()
-    const pane = state.panes.find((candidate) => candidate.id === paneId)
-    if (!pane?.tabIds.includes(id)) return
-    commit(
-      state.documents,
-      state.panes.map((candidate) =>
-        candidate.id === paneId ? { ...candidate, activeId: id } : candidate
-      ),
-      paneId
-    )
-    void watchActiveFile()
-    const document = state.documents[id]
-    if (document?.kind === "file") void viewer.refresh(document.path)
-    if (document?.kind === "transcript") void viewer.readTranscript(document.id)
+  activate(by: Origin, paneId: string, id: string) {
+    return by.apply(() => {
+      if (id === AGENT_TAB_ID) {
+        viewer.showAgent(by)
+        return
+      }
+      const state = viewerStore.get()
+      const pane = state.panes.find((candidate) => candidate.id === paneId)
+      if (!pane?.tabIds.includes(id)) return
+      commit(
+        state.documents,
+        state.panes.map((candidate) =>
+          candidate.id === paneId ? { ...candidate, activeId: id } : candidate
+        ),
+        paneId
+      )
+      void watchActiveFile()
+      const document = state.documents[id]
+      if (document?.kind === "file") void viewer.refresh(document.path)
+      if (document?.kind === "transcript") void viewer.readTranscript(document.id)
+    })
   },
 
-  focusPane(paneId: string) {
-    const state = viewerStore.get()
-    if (
-      state.focusedPaneId === paneId ||
-      !state.panes.some((pane) => pane.id === paneId)
-    )
-      return
-    commit(state.documents, state.panes, paneId)
-    void watchActiveFile()
-    const pane = state.panes.find((candidate) => candidate.id === paneId)
-    const document = pane?.activeId ? state.documents[pane.activeId] : undefined
-    if (document?.kind === "file") void viewer.refresh(document.path)
-    if (document?.kind === "transcript") void viewer.readTranscript(document.id)
+  focusPane(by: Origin, paneId: string) {
+    return by.apply(() => {
+      const state = viewerStore.get()
+      if (
+        state.focusedPaneId === paneId ||
+        !state.panes.some((pane) => pane.id === paneId)
+      )
+        return
+      commit(state.documents, state.panes, paneId)
+      void watchActiveFile()
+      const pane = state.panes.find((candidate) => candidate.id === paneId)
+      const document = pane?.activeId ? state.documents[pane.activeId] : undefined
+      if (document?.kind === "file") void viewer.refresh(document.path)
+      if (document?.kind === "transcript") void viewer.readTranscript(document.id)
+    })
   },
 
   /**
    * Open `path` in a tab of its own, as ⌘Enter does: what the focused pane previews now stays as a kept tab, and the
    * file opened is kept too, so the next file opened doesn't replace it.
    */
-  openInNewTab(path: string, line?: number) {
-    const state = viewerStore.get()
-    const focused = state.panes.find((pane) => pane.id === state.focusedPaneId) ?? state.panes[0]
-    const preview = focused?.tabIds.find((id) => state.documents[id] && !state.documents[id].pinned)
-    if (preview) viewer.pin(preview)
-    const opening = viewer.open(path, line)
-    const placed = Object.values(viewerStore.get().documents).find(
-      (document) => document.kind === "file" && document.path === path && !document.threadPath && !document.liveId
-    )
-    if (placed) viewer.pin(placed.id)
-    return opening
+  openInNewTab(by: Origin, path: string, line?: number) {
+    return by.apply(() => {
+      const state = viewerStore.get()
+      const focused = state.panes.find((pane) => pane.id === state.focusedPaneId) ?? state.panes[0]
+      const preview = focused?.tabIds.find((id) => state.documents[id] && !state.documents[id].pinned)
+      if (preview) viewer.pin(preview)
+      const opening = viewer.open(by, path, line)
+      const placed = Object.values(viewerStore.get().documents).find(
+        (document) => document.kind === "file" && document.path === path && !document.threadPath && !document.liveId
+      )
+      if (placed) viewer.pin(placed.id)
+      return opening
+    })
   },
 
   pin(id: string) {
@@ -667,23 +691,25 @@ export const viewer = {
     updateDocument(id, { renderMode })
   },
 
-  splitPane(split: ViewerSplit) {
-    const state = viewerStore.get()
-    if (state.panes.length === 2) {
-      commit(state.documents, state.panes, state.focusedPaneId, split)
-      return
-    }
-    const source =
-      state.panes.find((pane) => pane.id === state.focusedPaneId) ??
-      state.panes[0]
-    if (!source.activeId || source.activeId === AGENT_TAB_ID) return
-    const secondary: ViewerPane = {
-      id: newPaneId(),
-      tabIds: [source.activeId],
-      activeId: source.activeId,
-    }
-    commit(state.documents, [...state.panes, secondary], secondary.id, split)
-    void watchActiveFile()
+  splitPane(by: Origin, split: ViewerSplit) {
+    return by.apply(() => {
+      const state = viewerStore.get()
+      if (state.panes.length === 2) {
+        commit(state.documents, state.panes, state.focusedPaneId, split)
+        return
+      }
+      const source =
+        state.panes.find((pane) => pane.id === state.focusedPaneId) ??
+        state.panes[0]
+      if (!source.activeId || source.activeId === AGENT_TAB_ID) return
+      const secondary: ViewerPane = {
+        id: newPaneId(),
+        tabIds: [source.activeId],
+        activeId: source.activeId,
+      }
+      commit(state.documents, [...state.panes, secondary], secondary.id, split)
+      void watchActiveFile()
+    })
   },
 
   /**
@@ -691,88 +717,98 @@ export const viewer = {
    * doesn't move; `bindPanes` decides it. Returns the new pane's ID, or null
    * when there are two panes already.
    */
-  openAgentPane(side: PaneSide, session: PaneSession): string | null {
-    const state = viewerStore.get()
-    if (state.panes.length !== 1) return null
-    const pane: ViewerPane = { id: newPaneId(), tabIds: [AGENT_TAB_ID], activeId: AGENT_TAB_ID, session }
-    const before = side === "left" || side === "up"
-    commit(
-      state.documents,
-      before ? [pane, ...state.panes] : [...state.panes, pane],
-      state.focusedPaneId,
-      side === "left" || side === "right" ? "right" : "down"
-    )
-    return pane.id
+  openAgentPane(by: Origin, side: PaneSide, session: PaneSession): string | null {
+    return by.apply(() => {
+      const state = viewerStore.get()
+      if (state.panes.length !== 1) return null
+      const pane: ViewerPane = { id: newPaneId(), tabIds: [AGENT_TAB_ID], activeId: AGENT_TAB_ID, session }
+      const before = side === "left" || side === "up"
+      commit(
+        state.documents,
+        before ? [pane, ...state.panes] : [...state.panes, pane],
+        state.focusedPaneId,
+        side === "left" || side === "right" ? "right" : "down"
+      )
+      return pane.id
+    })
   },
 
   /** Set what panes show without focus, show their chats, and focus one, in one change. */
-  bindPanes(sessions: Readonly<Record<string, PaneSession | undefined>>, focusedPaneId: string) {
-    const state = viewerStore.get()
-    if (!state.panes.some((pane) => pane.id === focusedPaneId)) return
-    const panes = state.panes.map((pane) => {
-      if (!(pane.id in sessions)) return pane
-      const tabIds = pane.tabIds.includes(AGENT_TAB_ID) ? pane.tabIds : [AGENT_TAB_ID, ...pane.tabIds]
-      return { ...pane, tabIds, activeId: pane.id === focusedPaneId ? AGENT_TAB_ID : pane.activeId ?? AGENT_TAB_ID, session: sessions[pane.id] }
+  bindPanes(by: Origin, sessions: Readonly<Record<string, PaneSession | undefined>>, focusedPaneId: string) {
+    return by.apply(() => {
+      const state = viewerStore.get()
+      if (!state.panes.some((pane) => pane.id === focusedPaneId)) return
+      const panes = state.panes.map((pane) => {
+        if (!(pane.id in sessions)) return pane
+        const tabIds = pane.tabIds.includes(AGENT_TAB_ID) ? pane.tabIds : [AGENT_TAB_ID, ...pane.tabIds]
+        return { ...pane, tabIds, activeId: pane.id === focusedPaneId ? AGENT_TAB_ID : pane.activeId ?? AGENT_TAB_ID, session: sessions[pane.id] }
+      })
+      commit(state.documents, panes, focusedPaneId)
+      void watchActiveFile()
     })
-    commit(state.documents, panes, focusedPaneId)
-    void watchActiveFile()
   },
 
-  closeTab(paneId: string, id: string) {
-    if (id === AGENT_TAB_ID) return
-    const state = viewerStore.get()
-    const pane = state.panes.find((candidate) => candidate.id === paneId)
-    const index = pane?.tabIds.indexOf(id) ?? -1
-    if (!pane || index < 0) return
-    const tabIds = pane.tabIds.filter((tabId) => tabId !== id)
-    let panes = state.panes.map((candidate) =>
-      candidate.id === paneId
-        ? {
-            ...candidate,
-            tabIds,
-            activeId:
-              candidate.activeId === id
-                ? tabIds[Math.min(index, tabIds.length - 1)]
-                : candidate.activeId,
-          }
-        : candidate
-    )
-    let focusedPaneId = state.focusedPaneId
-    if (tabIds.length === 0 && panes.length === 2) {
-      panes = panes.filter((candidate) => candidate.id !== paneId)
-      focusedPaneId = panes[0].id
-    } else if (focusedPaneId === paneId && tabIds.length === 0) {
-      focusedPaneId = paneId
-    }
-    const documents = removeUnreferenced(state.documents, panes)
-    commit(documents, panes, focusedPaneId)
-    void watchActiveFile()
+  closeTab(by: Origin, paneId: string, id: string) {
+    return by.apply(() => {
+      if (id === AGENT_TAB_ID) return
+      const state = viewerStore.get()
+      const pane = state.panes.find((candidate) => candidate.id === paneId)
+      const index = pane?.tabIds.indexOf(id) ?? -1
+      if (!pane || index < 0) return
+      const tabIds = pane.tabIds.filter((tabId) => tabId !== id)
+      let panes = state.panes.map((candidate) =>
+        candidate.id === paneId
+          ? {
+              ...candidate,
+              tabIds,
+              activeId:
+                candidate.activeId === id
+                  ? tabIds[Math.min(index, tabIds.length - 1)]
+                  : candidate.activeId,
+            }
+          : candidate
+      )
+      let focusedPaneId = state.focusedPaneId
+      if (tabIds.length === 0 && panes.length === 2) {
+        panes = panes.filter((candidate) => candidate.id !== paneId)
+        focusedPaneId = panes[0].id
+      } else if (focusedPaneId === paneId && tabIds.length === 0) {
+        focusedPaneId = paneId
+      }
+      const documents = removeUnreferenced(state.documents, panes)
+      commit(documents, panes, focusedPaneId)
+      void watchActiveFile()
+    })
   },
 
-  closePane(paneId: string) {
-    const state = viewerStore.get()
-    if (state.panes.length === 1) return
-    const panes = state.panes.filter((pane) => pane.id !== paneId)
-    if (panes.length === state.panes.length) return
-    const documents = removeUnreferenced(state.documents, panes)
-    commit(documents, panes, panes[0].id)
-    void watchActiveFile()
+  closePane(by: Origin, paneId: string) {
+    return by.apply(() => {
+      const state = viewerStore.get()
+      if (state.panes.length === 1) return
+      const panes = state.panes.filter((pane) => pane.id !== paneId)
+      if (panes.length === state.panes.length) return
+      const documents = removeUnreferenced(state.documents, panes)
+      commit(documents, panes, panes[0].id)
+      void watchActiveFile()
+    })
   },
 
-  close() {
-    if (hasBridge()) void getMako().unwatchFile()
-    watchGeneration += 1
-    generation += 1
-    requests.clear()
-    // Files belong to the project; chats don't. Two Threads side by side
-    // outlive a project switch, which moving focus between them can cause.
-    const state = viewerStore.get()
-    const chats = state.panes
-      .filter((pane) => pane.tabIds.includes(AGENT_TAB_ID))
-      .map((pane) => ({ ...pane, tabIds: [AGENT_TAB_ID], activeId: AGENT_TAB_ID }))
-    const panes = chats.length ? chats : [{ id: PRIMARY_PANE, tabIds: [AGENT_TAB_ID], activeId: AGENT_TAB_ID }]
-    const focused = panes.some((pane) => pane.id === state.focusedPaneId) ? state.focusedPaneId : panes[0].id
-    commit({}, panes, focused, panes.length > 1 ? state.split : "right")
+  close(by: Origin) {
+    return by.apply(() => {
+      if (hasBridge()) void getMako().unwatchFile()
+      watchGeneration += 1
+      generation += 1
+      requests.clear()
+      // Files belong to the project; chats don't. Two Threads side by side
+      // outlive a project switch, which moving focus between them can cause.
+      const state = viewerStore.get()
+      const chats = state.panes
+        .filter((pane) => pane.tabIds.includes(AGENT_TAB_ID))
+        .map((pane) => ({ ...pane, tabIds: [AGENT_TAB_ID], activeId: AGENT_TAB_ID }))
+      const panes = chats.length ? chats : [{ id: PRIMARY_PANE, tabIds: [AGENT_TAB_ID], activeId: AGENT_TAB_ID }]
+      const focused = panes.some((pane) => pane.id === state.focusedPaneId) ? state.focusedPaneId : panes[0].id
+      commit({}, panes, focused, panes.length > 1 ? state.split : "right")
+    })
   },
 }
 

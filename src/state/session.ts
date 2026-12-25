@@ -119,7 +119,7 @@ import {
 } from "@/state/threads"
 import { acp, acpStore, activeAcp, activeLiveAcp } from "@/state/acp"
 import { openWhenListed } from "@/state/open-when-listed"
-import { personNow } from "@/state/screen-origin"
+import { personNow, WINDOW, type Origin } from "@/state/screen-origin"
 import { cloudStepped, worktreeMade, worktreeStepped } from "@/state/acp-start"
 import { awayHeld, checkoutStayed, followStopped, threadMoveStepped, threadReturnStepped } from "@/state/cloud-moves"
 import { threadContinueStepped } from "@/state/cloud-continues"
@@ -1044,7 +1044,8 @@ export function draftStillOpen(folder: string) {
 
 /** A new Thread's tab in `folder`, opened once the host has opened it. */
 async function openNewThread(folder: string, project?: ProjectTab): Promise<boolean> {
-  const opened = await actions.openTab({ cwd: folder }, project)
+  const by = inboxView.beginOpen()
+  const opened = await actions.openTab({ cwd: folder }, project, by)
   if (!opened) return false
   const cwd = store.get().meta?.cwd
   if (cwd !== folder) {
@@ -1055,9 +1056,8 @@ async function openNewThread(folder: string, project?: ProjectTab): Promise<bool
   }
   if (!project || project.local) revealWorkedProject(folder)
   revealFolder(project?.folder ?? folder, tabsStore.get().activeId || null)
-  viewer.close()
+  viewer.close(by)
   stage.close()
-  const by = inboxView.pendingOpen()
   requestAnimationFrame(() => {
     if (by.mine()) window.dispatchEvent(new CustomEvent("mako:focus-composer"))
   })
@@ -1210,9 +1210,11 @@ export const actions = {
     await guard(() => getMako().activateTab(id))
   },
 
-  /** Open another conversation beside this one. */
-  async openTab(options: { cwd?: string; sessionPath?: string } = {}, project?: ProjectTab) {
-    const by = inboxView.beginOpen()
+  /**
+   * Open another conversation beside this one. `by`: the open of an action that claimed it at its own start; by default
+   * this claims it now.
+   */
+  async openTab(options: { cwd?: string; sessionPath?: string } = {}, project?: ProjectTab, by: Origin = inboxView.beginOpen()): Promise<boolean> {
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
     cacheActiveTab()
@@ -1487,7 +1489,8 @@ export const actions = {
     const bind = async () => {
       const current = () => mine === workspaceGeneration && (!elsewhere || transcriptOwner(elsewhere).generation === owner)
       const remote = elsewhere || store.get().elsewhere
-      if (remote) viewer.close()
+      // A file tab belongs to the folder it was read from: the window closes it as the folder changes, whoever changed it.
+      if (remote) viewer.close(WINDOW)
       workspaceTransitionStore.set({ kind: "loading", cwd: folder })
       store.set({ git: undefined, gitFailure: undefined })
       let next: TabSnapshot
@@ -1498,7 +1501,7 @@ export const actions = {
         return
       }
       if (!current()) return
-      if (!remote) viewer.close()
+      if (!remote) viewer.close(WINDOW)
       adoptSnapshot(next, elsewhere, owner)
       workspaceTransitionStore.set({ kind: "ready" })
       void actions.refreshGit()
@@ -1585,7 +1588,7 @@ export const actions = {
     const git = await getMako().selectGitRepository(snapshot.cwd, root)
     if (current()) {
       store.set({ git, gitFailure: undefined })
-      viewer.close()
+      viewer.close(WINDOW)
     }
   },
 

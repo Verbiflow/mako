@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ImageOffIcon, RotateCwIcon } from "lucide-react"
 import { heldTranscriptMedia, readTranscriptMedia, type TranscriptMedia } from "@/state/transcript-media"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { useTranscriptSource } from "./source-context"
 import type { AttachmentContent } from "@mako/sessions"
 import { previewableMediaUrl } from "@/lib/transcript-media"
@@ -100,7 +101,7 @@ export function MediaPreview({
       }
     : undefined
   const open = path
-    ? () => void viewer.open(path, undefined, threadPath, liveId)
+    ? () => void viewer.open(personNow(), path, undefined, threadPath, liveId)
     : undefined
   return (
     <span ref={container} className="transcript-media">

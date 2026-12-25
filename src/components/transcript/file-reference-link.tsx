@@ -12,6 +12,7 @@ import { requestOf, useAcpConversation } from "@/state/acp-state"
 import { chooseFileReference, useFileReference } from "@/state/file-references"
 import { formatAgo } from "@/state/thread-app"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { AnswerRequestContext, useReferenceSource } from "./source-context"
 
 const linkClass = "font-medium text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground"
@@ -106,7 +107,7 @@ export function FileReferenceLink({ href, target, bare, children }: { href: stri
   const here = useChangedHere(source.liveId, answer?.kind === "file" ? answer.file.path : undefined)
   // "3 min ago" as of when the answer was drawn; the chooser takes its own time when it opens.
   const [drawn] = useState(() => Date.now())
-  const open = (path: string, line = target.line) => void viewer.open(path, line, source.threadPath, source.liveId, target.anchor, target.query)
+  const open = (path: string, line = target.line) => void viewer.open(personNow(), path, line, source.threadPath, source.liveId, target.anchor, target.query)
   if (answer?.kind === "none" || (!answer && bare)) return <span data-file-reference={answer === undefined ? "asking" : "none"}>{children}</span>
   if (!answer)
     return (

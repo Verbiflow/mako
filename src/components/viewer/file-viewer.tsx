@@ -103,7 +103,7 @@ export function FileViewer({
       if (event.defaultPrevented) return
       if (event.key === "Escape") {
         event.preventDefault()
-        viewer.showAgent()
+        viewer.showAgent(personNow())
       }
     }
     window.addEventListener("keydown", onKey)
@@ -397,7 +397,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
             <IconAction
               label="Re-read from disk"
               size="xs"
-              onClick={() => peerFile(document.liveId) ? viewer.retry(document.id) : viewer.refresh(document.path)}
+              onClick={() => peerFile(document.liveId) ? viewer.retry(personNow(), document.id) : viewer.refresh(document.path)}
             >
               <RefreshCwIcon />
             </IconAction>
@@ -600,12 +600,12 @@ function Unread({ document }: { document: ViewerDocument }) {
     <Blank
       title={`${document.title} isn't on disk anymore`}
       body="It was moved or deleted since it opened."
-      action={<Action size="sm" className="mt-1" onClick={() => viewer.closeTab(paneId, document.id)}>Close tab</Action>}
+      action={<Action size="sm" className="mt-1" onClick={() => viewer.closeTab(personNow(), paneId, document.id)}>Close tab</Action>}
     />
   ) : (
     <Blank
       title={`${document.title} couldn't be read`}
-      action={<Action size="sm" className="mt-1" onClick={() => viewer.retry(document.id)}>Read again</Action>}
+      action={<Action size="sm" className="mt-1" onClick={() => viewer.retry(personNow(), document.id)}>Read again</Action>}
     />
   )
 }

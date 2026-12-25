@@ -5,6 +5,7 @@ import { useTranscriptSource } from "@/components/transcript/source-context"
 import { desktop, useCanOpenHere } from "@/state/desktop"
 import { useSession } from "@/state/session"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { copyImage, saveFile } from "@/lib/media-clipboard"
 import { cn } from "@/lib/utils"
 import type { FileContents } from "@/lib/types"
@@ -36,7 +37,7 @@ export function MediaActions({ file, name, path, className }: { file: FileConten
       </MenuTrigger>
       <MenuContent align="end" className="min-w-44" onClick={(event) => event.stopPropagation()}>
         {path ? (
-          <MenuItem onSelect={() => void viewer.open(path, undefined, source.threadPath, source.liveId)}>
+          <MenuItem onSelect={() => void viewer.open(personNow(), path, undefined, source.threadPath, source.liveId)}>
             <FileSymlinkIcon className="size-3.5" />Open
           </MenuItem>
         ) : null}
