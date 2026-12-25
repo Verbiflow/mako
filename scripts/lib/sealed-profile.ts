@@ -7,6 +7,8 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path"
  * the system's profile folder on Windows, whatever `USERPROFILE` says, unless `CODEX_HOME` and `GROK_HOME` name it.
  */
 export const PROFILE_VARIABLES = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "CODEX_HOME", "GROK_HOME"] as const
+/** The system's own of them, which every program reads; the rest name a harness's folder. */
+export const SYSTEM_PROFILE = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] as const satisfies readonly (typeof PROFILE_VARIABLES)[number][]
 
 /**
  * Folders a harness definition reads from the environment when they're set (`packages/host/src/harnesses/*`), which

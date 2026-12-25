@@ -11,7 +11,7 @@ import { CURSOR_CLI_KEYCHAIN_ACCOUNT, CURSOR_CLI_KEYCHAIN_SERVICE } from "@mako/
 import { withoutAccounts } from "./lib/account-variables.mjs"
 import { assertRealModels } from "./lib/real-models.mjs"
 import { removeScratchSync } from "./lib/scratch-processes.mjs"
-import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/sealed-profile.ts"
+import { HARNESS_FOLDERS, PROFILE_VARIABLES, SYSTEM_PROFILE, inside, profileEnv } from "./lib/sealed-profile.ts"
 
 /**
  * A home of its own for the real harness CLIs, signed in as this machine's
@@ -443,12 +443,13 @@ export function enterScratchHome(root: string, options: ScratchHomeOptions = {})
 const WRITES_UNDER = [...PROFILE_VARIABLES, ...HARNESS_FOLDERS, "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "npm_config_prefix", "NPM_CONFIG_PREFIX"] as const
 
 /**
- * `env` without the folders under a home that a harness or an installer writes in (a harness's own, XDG's, npm's): the
- * shell's are the person's, so an environment given a home of its own takes none of them. Its profile's variables are
- * the caller's to give, and refused when they're the person's.
+ * `env` without the folders under a home that a harness or an installer writes in (a harness's own, as `CODEX_HOME`,
+ * XDG's, npm's): the shell's are the person's, so an environment given a home of its own takes none of them, and each
+ * harness finds its folder in that home. The system's profile variables are the caller's to give, and refused when
+ * they're the person's.
  */
 export function withoutHomeFolders(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const profile = new Set<string>(PROFILE_VARIABLES)
+  const profile = new Set<string>(SYSTEM_PROFILE)
   const dropped = new Set<string>(WRITES_UNDER)
   return Object.fromEntries(Object.entries(env).filter(([name]) => profile.has(name) || !dropped.has(name)))
 }
