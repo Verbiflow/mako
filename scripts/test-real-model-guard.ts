@@ -902,6 +902,7 @@ const WORKER_REPORT = z.object({
   raced: z.array(z.number()),
   afterRace: z.string(),
   unsetAfter: z.string().nullable(),
+  unsetChild: z.string(),
 })
 /** A launch through `command` refused: what it printed (its own output or a terminal's) says so, whatever it exited with. */
 function refusedThrough(how: string, refusal: RegExp, command: string, args: string[], options: Launch, input?: string): void {
@@ -1009,7 +1010,10 @@ try {
       "    delete process.env.NODE_OPTIONS",
       "    return ask({})",
       "  })",
-      "  .then((unset) => console.log(JSON.stringify({ ...report, unsetAfter: unset.guarded ? process.env.NODE_OPTIONS ?? null : 'unguarded' })))",
+      "  .then((unset) => {",
+      "    const unsetChild = require('node:child_process').execFileSync(process.execPath, ['-p', 'process.env.NODE_OPTIONS'], { encoding: 'utf8' }).trim()",
+      "    console.log(JSON.stringify({ ...report, unsetAfter: unset.guarded ? process.env.NODE_OPTIONS ?? null : 'unguarded', unsetChild }))",
+      "  })",
     ].join("\n")
     const flags = ["--max-old-space-size=256", "--stack-size=900", "--expose-gc", "--title=mako-guard-probe", ...HOST_NODE_OPTIONS]
     const flaggedRun = WORKER_REPORT.parse(JSON.parse(execFileSync(process.execPath, [...flags, "-e", flagged], { ...options, env: { ...options.env, NODE_OPTIONS: "--v8-pool-size=4 --use-openssl-ca" }, encoding: "utf8" })))
@@ -1028,6 +1032,7 @@ try {
     assert.deepEqual(flaggedRun.raced, [30, 30], "every worker two threads sharing the environment make at once loads the guard")
     assert.equal(flaggedRun.afterRace, flaggedRun.after, "and the guard stays in them once, whoever wrote it")
     assert.equal(flaggedRun.unsetAfter, asNodeOption, "a process with no NODE_OPTIONS gets the guard alone, never the word undefined")
+    assert.ok(/^--import=/.test(flaggedRun.unsetChild) && !flaggedRun.unsetChild.includes("--require=") && flaggedRun.child.endsWith(` ${flaggedRun.unsetChild}`), `and a child of it, whose NODE_OPTIONS start with the worker's guard, gets the guard a process loads alone: ${flaggedRun.unsetChild}`)
     assert.ok(flaggedRun.child.includes("--import=") && !flaggedRun.child.includes("--require="), `a child takes the guard as a process does, not a worker's: ${flaggedRun.child}`)
     assert.equal(flaggedRun.badEnv, "ERR_INVALID_ARG_TYPE", "an environment that isn't one is Node's to refuse")
     refusedThrough("a worker thread in a Node child run with V8 and process-wide flags", zen, process.execPath, [...flags, "-e", inWorker(byPath)], { ...options, env: { ...options.env, NODE_OPTIONS: "--v8-pool-size=4" } })
