@@ -41,6 +41,8 @@ interface Late {
   first?: Pick<Late, "updates" | "recorded">
   /** What the record holds of the turn's answer, when it words it otherwise than the stream did. */
   answer?: string
+  /** The stream says the turn's answer in two pieces, which the record holds as one. */
+  split?: true
   /** Said by Mako during the read after `updates` (a note no record holds), and flushed before that read ends. */
   next?: LiveUpdate[]
 }
@@ -114,6 +116,8 @@ const isResetNote = (entry: Entry) => entry.type === "event" && entry.label === 
 const callThenNote: Late = { ...lateCall, updates: [...lateCall.updates, resetNote] }
 /** A late call the record holds, then a note said while a window reads the record afterwards. */
 const callThenNoteDuringRead: Late = { ...lateCall, next: [resetNote] }
+/** A late message the record holds, after an answer the stream said in two pieces, which the record holds as one. */
+const wordsAfterPieces: Late = { ...lateWords, split: true }
 /** A late call the record holds, after a turn whose answer the record words otherwise. */
 const callAfterReworded: Late = { ...lateCall, answer: "Answer 0, as recorded" }
 /** Only a notice the session gave as it opened, past what the merge covers: no block a record could hold. */
@@ -176,7 +180,10 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
         }
         emit?.({ type: "live-session", session: session(bindingId, "running", "run-0") })
         emit?.({ type: "live-update", id: bindingId, update: { kind: "tool", id: "watch", title: "Watch", name: "Watch", status: "in_progress", output: "first line" } })
-        emit?.({ type: "live-update", id: bindingId, update: { kind: "text", id: "a0", text: "Answer 0" } })
+        if (late.split) {
+          emit?.({ type: "live-update", id: bindingId, update: { kind: "text", id: "a0", text: "Answer" } })
+          emit?.({ type: "live-update", id: bindingId, update: { kind: "text", id: "a0b", text: " 0" } })
+        } else emit?.({ type: "live-update", id: bindingId, update: { kind: "text", id: "a0", text: "Answer 0" } })
         record([...entries, { type: "user", id: "u0", text }, { type: "tool", id: "watch", name: "Watch", status: "in_progress", input: "", output: "first line" },
           { type: "text", id: "a0", text: late.answer ?? "Answer 0" }])
         emit?.({ type: "live-session", session: session(bindingId) })
@@ -296,6 +303,8 @@ for (const [label, late] of [["in the same batch", callThenNote], ["while a wind
   assert.ok(note.shown === 1 && note.settled.shown === 1, `and the note ${label} stays in the conversation, once (${JSON.stringify(note)})`)
 }
 {
+  const pieces = await sent(wordsAfterPieces, "after")
+  assert.equal(pieces.settled.shown, 1, `a late message the record held, after an answer said in pieces it holds as one, is in the conversation once (${JSON.stringify(pieces)})`)
   const reworded = await sent(callAfterReworded, "after")
   assert.equal(reworded.settled.shown, 1, `a late call the record held, after an answer it words otherwise, is in the conversation once (${JSON.stringify(reworded)})`)
   const opening = await sent(openingOnly, "before")
