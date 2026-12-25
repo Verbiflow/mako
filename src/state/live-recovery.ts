@@ -76,14 +76,12 @@ function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "re
   if (!read.moved && !snapshot.copy && acpStore.get().conversations[id]?.copy) return take
   const order = olderLiveVersion(snapshot, read)
   if (order === true) return "older"
-  // At the read's own record, nothing past it, of another start than the stream's newest batch while it was out, and
-  // one it can't place against that start (another data root's, or one without a generation): the stream has left
-  // it, unless it said that start since. Taken, it would say its own start is current again, and a second answer of
-  // it would then drop every batch of the stream's start that waits as past, their asks never shown. The current host
-  // is read afresh instead. An answer past the record is its host's word still, after a stray batch of a start the
-  // stream never says again too, and a read with no record (a start's, a capture's) has nothing to stand at: both go
-  // to their caller's take.
-  if (order === false && olderLiveVersion(read, snapshot) === false && leftByStream(id, snapshot, heard)) {
+  // At the read's own record, nothing past it, of a start the stream left while it was out (`leftByStream`): taken, it
+  // would say its own start is current again, and a second answer of it would then drop every batch of the stream's
+  // start that waits as past, their asks never shown. The current host is read afresh instead. An answer past the
+  // record is its host's word still, even after a stray batch of a start the stream never says again, and a read with
+  // no record (a start's, a capture's) has nothing to stand at: both go to their caller's take.
+  if (olderLiveVersion(read, snapshot) === false && leftByStream(id, snapshot, heard)) {
     if (acpStore.get().conversations[id]) readAfresh(id)
     return "past"
   }
@@ -94,12 +92,14 @@ function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "re
 }
 
 /**
- * Whether the stream left the start `snapshot` is of while a read was out: it heard a batch of another start (`heard`,
- * the last that came), which `snapshot` can't be placed against, and hasn't said `snapshot`'s start since.
+ * Whether the stream left the start `snapshot` is of while a read was out: the last batch it heard (`heard`) is of a
+ * start `snapshot` can't be placed against (another data root's, or one without a generation; one of the same start
+ * always can), and nothing has said `snapshot`'s start since. The last batch by arrival is the stream's word: one host
+ * connection sends a conversation's batches in the order its host made them, and a batch of another start is one its
+ * host sent after it restarted.
  */
 function leftByStream(id: string, snapshot: Pick<LiveSnapshot, "revision" | "epoch">, heard: ReadOut["heard"]): boolean {
-  return heard !== undefined && snapshot.epoch !== heard.epoch && snapshot.epoch !== currentStarts.get(id) &&
-    olderLiveVersion(snapshot, heard) === undefined
+  return heard !== undefined && snapshot.epoch !== currentStarts.get(id) && olderLiveVersion(snapshot, heard) === undefined
 }
 
 /**
