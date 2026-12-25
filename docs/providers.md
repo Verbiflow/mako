@@ -496,8 +496,15 @@ Cursor SDK agent streams its runs into) changes whichever Session writes,
 so a write to one of those files (the provider's `sharedPaths`) is checked
 first: the watched Sessions' stamps are read in one query by key (its
 `statShared`, over the columns its `stat` reads, and for an SDK agent each
-run's newest streamed event), at most once each `WRITE_TELL_MS` and only
-when a write is heard, and only the runs whose stamp moved are told. A Session with
+run's whole row and newest streamed event), only when a write is heard,
+and only the runs whose stamp moved are told. A look is a query on the
+daemon's thread: the next starts `WRITE_TELL_MS` after one ends, or
+`SLOW_LOOK_PACE_MS` after one slower than `SLOW_LOOK_MS`. OpenCode's stamp
+reads every message of a session for its newest time, which no index holds,
+so where the store keeps each session's event sequence (every message write
+is a projector's, in the transaction that moves it) that row, the session's
+own row and its newest message number are read first, and only sessions
+whose gate moved are stamped again. A Session with
 nothing to compare (just watched, unstamped, its store unreadable or replaced
 on disk) is told, and so is one whose stamp is as late as the look, which a
 later write in the same millisecond could share
