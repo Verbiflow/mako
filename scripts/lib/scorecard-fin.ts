@@ -56,6 +56,21 @@ export function earlyStops(): EarlyStops {
   }
 }
 
+/**
+ * A device's first host, as `--stop-owner-early` waits for it while its start goes on: or why there's none, once its
+ * start has failed or finished without one, or `ms` have passed.
+ */
+export async function firstHost(device: { name: string; hosts: ReadonlySet<number> }, starting: Promise<unknown>, ms: number, sleep: (ms: number) => Promise<void>): Promise<number> {
+  let over: string | undefined
+  void starting.then(() => void (over = "its start finished without one"), (error: unknown) => void (over = error instanceof Error ? error.message : String(error)))
+  for (const deadline = Date.now() + ms; ; await sleep(100)) {
+    const [host] = device.hosts
+    if (host !== undefined) return host
+    if (over !== undefined) throw new Error(`the ${device.name}'s device started no host: ${over}`)
+    if (Date.now() >= deadline) throw new Error(`the ${device.name}'s device started no host within ${ms / 1_000} s`)
+  }
+}
+
 // Each schema is made once here: one made in a function is made and compiled again on every call.
 const IndexRowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.null()]))
 const ActedSchema = z.object({ error: z.string().optional() }).loose()

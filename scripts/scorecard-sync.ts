@@ -25,7 +25,7 @@ import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/score
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
 import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { deskOfFin, earlyStops, finRefusal, indexRow, linkThere, placedFinProof, servedProject, signInCloud, type Wiring } from "./lib/scorecard-fin.ts"
+import { deskOfFin, earlyStops, finRefusal, firstHost, indexRow, linkThere, placedFinProof, servedProject, signInCloud, type Wiring } from "./lib/scorecard-fin.ts"
 import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
@@ -1364,8 +1364,7 @@ async function driver(): Promise<void> {
   if (values["stop-owner-early"]) {
     // Its start waits on a stand-in host that never signs in: once that host has started, the owner goes as it does in
     // `--fin`'s proof, and the run, still waiting on its sign-in, goes on until it's ended.
-    void signIn(owner, ownerPort, true).catch(() => undefined)
-    while (!owner.hosts.size) await sleep(100)
+    await firstHost(owner, signIn(owner, ownerPort, true), 120_000, sleep)
     await stopOwner()
     progress("stopped the owner's device early")
     await new Promise<never>(() => undefined)
