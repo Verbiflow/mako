@@ -12,7 +12,7 @@ import type { LiveSnapshot, LiveStartOptions } from "@mako/host/contracts/live-c
 Object.defineProperty(globalThis, "window", { value: {}, configurable: true })
 const { installMockBridge } = await import("../src/dev/mock-bridge")
 const { getMako } = await import("../src/lib/bridge")
-const { acpStore } = await import("../src/state/acp-state")
+const { acpStore, updateAcpConversation } = await import("../src/state/acp-state")
 // What the window's own code writes of a conversation goes through the door (`receiveLive`), or the suite fails.
 const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
@@ -666,10 +666,11 @@ try {
   }
   /**
    * With a permanent failure on record, a read of conversation `id` whose own take declines its answer, out while
-   * `batches` come: they start no read. Resolves with what the window holds once the answer is in.
+   * `batches` come: they start no read. `hold` puts what the window holds of it in place first. Resolves with what the
+   * window holds once the answer is in.
    */
-  const declinedRead = async (id: string, held: LiveSnapshot, answer: LiveSnapshot, batches: Parameters<typeof applyLiveBatch>[0][]) => {
-    applyLiveSnapshot(held)
+  const declinedRead = async (id: string, hold: () => void, answer: LiveSnapshot, batches: Parameters<typeof applyLiveBatch>[0][]) => {
+    hold()
     const failing = mock.method(getMako(), "liveSnapshot", async () => { throw new Error("The conversation's record is unreadable") })
     await hydrateLive(id).catch(() => undefined)
     failing.mock.restore()
@@ -688,19 +689,36 @@ try {
     return acpStore.get().conversations[id]
   }
   // The same, its answer and the batches after it from a newer start of its host than the window holds (one that
-  // restarted, as a transfer that failed with it does): the door takes the newer start, and the batches with it.
-  {
-    const watched = { ...auditSnapshot(1, providers[0]!), epoch: "start-1", revision: 10 }
-    const id = auditId(705)
+  // restarted on the same data root, as a transfer that failed with it does: its epoch names its generation there),
+  // or from a start the window can't place against the one it holds: the door takes it, and the batches with it.
+  for (const [n, from, to] of [[705, "g1.rootAAAA.x", "g2.rootAAAA.y"], [709, "start-1", "start-2"]] as const) {
+    const watched = { ...auditSnapshot(1, providers[0]!), epoch: from, revision: 10 }
+    const id = auditId(n)
     watched.session.id = id
-    const held = await declinedRead(id, watched, { ...watched, epoch: "start-2", revision: 1 }, [
-      { id, epoch: "start-2", revision: 1, updates: [], historyChanged: true },
-      { id, epoch: "start-2", revision: 2, updates: [{ kind: "text", text: "said by the new start" }] },
-      { id, epoch: "start-2", revision: 3, updates: [{ kind: "text", text: " and more" }] },
+    const held = await declinedRead(id, () => applyLiveSnapshot(watched), { ...watched, epoch: to, revision: 1 }, [
+      { id, epoch: to, revision: 1, updates: [], historyChanged: true },
+      { id, epoch: to, revision: 2, updates: [{ kind: "text", text: "said by the new start" }] },
+      { id, epoch: to, revision: 3, updates: [{ kind: "text", text: " and more" }] },
     ])
-    assert.equal(held?.epoch, "start-2", "a declined answer of a newer start still brings the window to it")
+    assert.equal(held?.epoch, to, `${from} to ${to}: a declined answer of a newer start still brings the window to it`)
     assert.equal(held?.revision, 3, "and the batches that waited on it are taken after it")
     assert.match(JSON.stringify(held?.blocks), /said by the new start/)
+  }
+  // A window that holds the conversation at no revision (it was listed before listings said one): the door takes the
+  // answer over it, and the batches after it.
+  {
+    const watched = { ...auditSnapshot(1, providers[0]!), epoch: "start-1", revision: 10 }
+    const id = auditId(710)
+    watched.session.id = id
+    const held = await declinedRead(id, () => {
+      applyLiveSnapshot(watched)
+      updateAcpConversation(id, (current) => ({ ...current, revision: undefined }))
+    }, { ...watched, revision: 11 }, [
+      { id, epoch: "start-1", revision: 11, updates: [], historyChanged: true },
+      { id, epoch: "start-1", revision: 12, updates: [{ kind: "text", text: "said past a window of no revision" }] },
+    ])
+    assert.equal(held?.revision, 12, "a declined answer over a window of no revision still brings it to where the stream is")
+    assert.match(JSON.stringify(held?.blocks), /said past a window of no revision/)
   }
   // The window holds the account's copy of the conversation, its device off; the device comes back. Its own answer
   // replaces the copy whatever its revision, and the batches that waited on it are taken after it.
@@ -709,7 +727,7 @@ try {
     const id = auditId(706)
     watched.session.id = id
     // A copy counts its own revisions, under an epoch that names no start: this one's is past the device's answer.
-    const held = await declinedRead(id, { ...watched, epoch: "copy-50", revision: 50, copy: { at: 50 } }, { ...watched, revision: 11 }, [
+    const held = await declinedRead(id, () => applyLiveSnapshot({ ...watched, epoch: "copy-50", revision: 50, copy: { at: 50 } }), { ...watched, revision: 11 }, [
       { id, epoch: "start-1", revision: 11, updates: [], historyChanged: true },
       { id, epoch: "start-1", revision: 12, updates: [{ kind: "text", text: "said once the device came back" }] },
     ])
