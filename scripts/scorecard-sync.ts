@@ -23,7 +23,7 @@ import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { accepted, askStop, connected, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
+import { accepted, askStop, connected, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -101,8 +101,8 @@ const { values } = parseArgs({
     "records-absent": { type: "boolean", default: false },
     /**
      * A test's: the checkout whose host a device on this computer starts, this one unless a test gives one whose
-     * `dist-electron/entry.js` stands in; a driver whose devices are all here hands it on. A device killed outright leaves
-     * such a host to itself, since a driver's `endHost` knows a host only as this checkout's.
+     * `dist-electron/entry.js` stands in; a driver whose devices are all here hands it on, and ends a host of a device
+     * killed outright as one started from there (`endHost`).
      */
     "host-folder": { type: "string" },
     /** A test's: a device's owner start waits, once its stand-in model is up, until the device's stop begins. */
@@ -143,8 +143,6 @@ const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().option
 const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
 const MaybePermissionSchema = PermissionSchema.nullable()
 const ItemsSchema = z.record(z.string(), z.string())
-/** A device's answer to `stop`: what it couldn't remove or end. */
-const StoppedSchema = z.object({ left: z.array(z.string()) })
 const MediaSchema = z.object({ kind: z.string().optional(), sha256: z.string().optional(), size: z.number().optional(), error: z.string().optional() })
 /** Each kind's marker family: what the owner's desk and the watcher's both draw of it. */
 const FAMILY = {
@@ -230,7 +228,7 @@ const CommandSchema = z.object({ id: z.number(), op: z.string(), args: z.record(
 /** What a device's command answers: anything JSON can carry, written as its line. */
 type Answer = JsonValue | object | undefined | void
 /** A device's line to the driver: an answer, its being ready, or a marker its desk drew. */
-type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "events-ended"; at: number } | { ev: "stopped"; left: string[] }
+type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "events-ended"; at: number } | ({ ev: "stopped" } & Stopped)
 type Op = (args: JsonObject) => Promise<Answer>
 const AccountSchema = z.object({
   state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose(),
@@ -655,9 +653,9 @@ async function device(): Promise<void> {
       stopAsked = true
       // Its folders are gone before it answers, so a driver that ends this device's task next takes nothing with it;
       // what couldn't go is in the answer, for the driver to count.
-      await finish()
+      const result = await stopped()
       setTimeout(() => process.exit(0), 500)
-      return { left: stayed }
+      return result
     },
   } satisfies Record<string, Op>
   /** What this device's stop couldn't remove or end, as it says it, so the run that stopped it can count it. */
@@ -696,6 +694,18 @@ async function device(): Promise<void> {
   }))
   }
   /**
+   * What this device's stop left, once it's over, and whether it was `done`: one that failed partway may have left its
+   * host, which its driver then ends itself.
+   */
+  const stopped = (): Promise<Stopped> =>
+    finish().then(
+      () => ({ left: stayed, done: true }),
+      (error: Error) => {
+        stays(`its stop failed: ${error.message}`)
+        return { left: stayed, done: false }
+      },
+    )
+  /**
    * Ends this device through its stop, not asked for by its driver, once it has told its driver what that stop left:
    * a signal ends a device before its driver's `stop` comes (Ctrl-C reaches the driver too, whose cleanup asks each
    * device in turn), and what it couldn't undo is still the run's to count. A driver that's gone hears nothing, and
@@ -705,10 +715,11 @@ async function device(): Promise<void> {
   const end = (code: number) => {
     if (ended) return
     ended = true
-    void finish().finally(() => {
+    void stopped().then((result) => {
       const exit = () => process.exit(code)
+      process.stderr.write("its stop is over: telling its driver what it left\n")
       setTimeout(exit, 1_000).unref()
-      channel.output.write(`${JSON.stringify({ ev: "stopped", left: stayed } satisfies DeviceLine)}\n`, exit)
+      channel.output.write(`${JSON.stringify({ ev: "stopped", ...result } satisfies DeviceLine)}\n`, exit)
     })
   }
   // The last resort, for an exit that came some other way: no time to wait for the host's own stop there, nor to look
@@ -760,7 +771,8 @@ async function device(): Promise<void> {
  * another's that took the id since: it's left alone, and the host counts as gone.
  */
 async function endHost(pid: number): Promise<boolean> {
-  const entry = join(process.cwd(), "dist-electron", "entry.js")
+  // The entry its devices start their hosts from (`--host-folder`, a test's stand-in), so the check is the same one.
+  const entry = join(values["host-folder"] ?? process.cwd(), "dist-electron", "entry.js")
   const alive = () => spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes(entry)
   const signal = (name: NodeJS.Signals) => {
     try {
@@ -1044,14 +1056,18 @@ async function driver(): Promise<void> {
     // One that ended before it was asked (Ctrl-C reaches the devices here as well as this driver) said, as it ended,
     // what its own stop left.
     const answered = StoppedSchema.safeParse(await askStop(() => it.ask("stop"), sleep))
-    const left = answered.success ? answered.data.left : await Promise.race([it.ownStop, sleep(5_000).then(() => undefined)])
-    for (const what of left ?? []) leftBehind(`the ${name} device: ${what}`)
+    const stopped = answered.success ? answered.data : await Promise.race([it.ownStop, sleep(5_000).then(() => undefined)])
+    for (const what of stopped?.left ?? []) leftBehind(`the ${name} device: ${what}`)
     if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
     if (values.keep || ![...it.folders].some((folder) => existsSync(folder))) return
     // A device here killed outright stopped nothing: its host goes through its own stop, by signal, as the device's
     // would have, and then its folders, once nothing it started is left to write into them (`outlasting`), as with any
-    // folder of a device. One that stopped has stopped its host itself, whose process id may since be another's.
-    if (!left) for (const pid of it.hosts) if (!(await endHost(pid))) leftBehind(`the ${name} device's host ${pid} didn't end`)
+    // folder of a device. One whose stop was done has stopped its host itself, whose process id may since be another's.
+    if (!stopped?.done)
+      for (const pid of it.hosts) {
+        progress(`the ${name} device ended without stopping its host ${pid}: stopping it here`)
+        if (!(await endHost(pid))) leftBehind(`the ${name} device's host ${pid} didn't end`)
+      }
     await removeUnnamed({
       folders: [...it.folders].filter((folder) => existsSync(folder)).map((folder) => ({ path: folder, mark: folder })),
       list: listProcessesHere, sleep, now: Date.now, deadline: Date.now() + FOLDERS_MS,

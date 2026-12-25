@@ -74,7 +74,7 @@ try {
   }
   {
     const { it, folder } = await start()
-    assert.deepEqual(await askStop(() => it.ask("stop"), sleep), { left: [] }, "a device asked to stop answers that nothing stayed")
+    assert.deepEqual(await askStop(() => it.ask("stop"), sleep), { left: [], done: true }, "a device asked to stop answers that nothing stayed")
     assert.equal(existsSync(folder), false, "having removed its folder")
     assert.ok(await ended(it), "and it ends")
   }
@@ -86,7 +86,7 @@ try {
     children.push(child)
     const startedAt = Date.now()
     const answer = await askStop(() => it.ask("stop"), sleep)
-    assert.deepEqual(answer, { left: [`its folder ${folder} stays: node ${child.pid} outlived its host and still name it`] }, "one whose folder something still names says so, once")
+    assert.deepEqual(answer, { left: [`its folder ${folder} stays: node ${child.pid} outlived its host and still name it`], done: true }, "one whose folder something still names says so, once")
     assert.ok(existsSync(join(folder, "data")), "and keeps it")
     assert.ok(Date.now() - startedAt < 20_000, `having given it its time, and no second look: ${Date.now() - startedAt} ms`)
     assert.ok(await ended(it), "and it ends")
@@ -94,7 +94,7 @@ try {
   {
     const { it, folder } = await startRemote()
     assert.ok(existsSync(folder), "a remote device's folder is the one it was named")
-    assert.deepEqual(await askStop(() => it.ask("stop"), sleep), { left: [] }, "a remote device, whose own command line names its folder, answers that nothing stayed")
+    assert.deepEqual(await askStop(() => it.ask("stop"), sleep), { left: [], done: true }, "a remote device, whose own command line names its folder, answers that nothing stayed")
     assert.equal(existsSync(folder), false, "having removed it")
     assert.ok(await ended(it), "and it ends")
   }
@@ -110,7 +110,7 @@ try {
     const starting = it.ask("start", { name: "owner", cloud: "http://127.0.0.1:9", owner: true }).then(() => "started", (error: Error) => error.message)
     for (const deadline = Date.now() + 30_000; !said().includes("its start is held until its stop begins"); await pause(50)) assert.ok(Date.now() < deadline, `its start is held (${how})`)
     if (how === "asked") {
-      assert.deepEqual(await askStop(() => it.ask("stop"), sleep), { left: [] }, "a device stopped as its owner's start waits answers that nothing stayed")
+      assert.deepEqual(await askStop(() => it.ask("stop"), sleep), { left: [], done: true }, "a device stopped as its owner's start waits answers that nothing stayed")
       assert.match(await starting, /this device is stopping, so its host isn't started/, "and its start goes no further")
     } else if (how === "SIGTERM") channel.process?.kill("SIGTERM")
     else channel.close()
