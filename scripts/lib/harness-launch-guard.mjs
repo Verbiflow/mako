@@ -67,13 +67,15 @@ if (!globalThis[INSTALLED] && !realModelsAllowed()) {
     constructor(filename, options = {}) {
       const { env } = options
       const shared = env === workers.SHARE_ENV
+      // An environment that isn't one goes to Node as it is, which refuses it.
+      const refused = env !== undefined && env !== null && !shared && (Object(env) !== env || env instanceof Function)
       // One sharing this environment and given no execArgv takes this thread's options as they are, and so the guard
       // only from a thread that started with it.
       if (shared && !Array.isArray(options.execArgv) && !startedGuarded) throw new Error("The launch guard can't load into a worker thread that shares this process's environment (SHARE_ENV) and its options: give the worker execArgv, or an environment of its own")
-      const given = shared || env === undefined || env === null ? process.env : env
+      const given = refused || shared || env === undefined || env === null ? process.env : env
       const guarded = withWorkerGuard(given.NODE_OPTIONS)
-      if (given.NODE_OPTIONS === process.env.NODE_OPTIONS && guarded !== process.env.NODE_OPTIONS) process.env.NODE_OPTIONS = guarded
-      super(filename, shared ? options : { ...options, env: { ...given, NODE_OPTIONS: guarded } })
+      if (!refused && given.NODE_OPTIONS === process.env.NODE_OPTIONS && guarded !== process.env.NODE_OPTIONS) process.env.NODE_OPTIONS = guarded
+      super(filename, refused || shared ? options : { ...options, env: { ...given, NODE_OPTIONS: guarded } })
     }
   }
   const original = cp.ChildProcess.prototype.spawn
