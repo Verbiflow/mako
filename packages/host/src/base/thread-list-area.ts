@@ -1,5 +1,4 @@
-import type { SyncRecorder } from "../contracts/sync-readings.js"
-import type { SyncAreaFix } from "../contracts/sync-areas.js"
+import type { ListRead, SyncRecorder } from "../contracts/sync-readings.js"
 import { syncArea } from "./sync-areas.js"
 
 /** What a failing read of the list means, by how it fails (`CloudFailure`), while a sign may still cure it, for Diagnostics. */
@@ -24,13 +23,13 @@ const STILL_FAILING_SAID = new Map(Object.entries({
 }))
 
 /** How a failing read is said, and its one fix where it doesn't fix itself. */
-function failing(read: { failed: string; signsLeft: boolean; retryMs?: number }): { said?: string; fix?: SyncAreaFix } {
+function failing(read: Extract<ListRead, { failed: string }>) {
   // An answer this build can't read is fixed by another build, whatever reads the list again.
-  if (read.failed === "unreadable") return { ...FAILING_SAID.has(read.failed) && { said: FAILING_SAID.get(read.failed) }, fix: "update" }
+  if (read.failed === "unreadable") return { ...FAILING_SAID.has(read.failed) && { said: FAILING_SAID.get(read.failed) }, fix: "update" as const }
   if (read.retryMs !== undefined)
     return { said: `The Mako cloud is busy, so your other devices' Threads aren't listed yet. It asked to be asked again in ${Math.max(1, Math.round(read.retryMs / 1000))} s, and Mako reads the list then.` }
   const said = (read.signsLeft ? FAILING_SAID : STILL_FAILING_SAID).get(read.failed)
-  return { ...said !== undefined && { said }, ...!read.signsLeft && { fix: "read-again" } }
+  return { ...said !== undefined && { said }, ...!read.signsLeft && { fix: "read-again" as const } }
 }
 
 /**

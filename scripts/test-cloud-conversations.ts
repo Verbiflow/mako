@@ -5475,7 +5475,7 @@ test("a list read that failed is read once the cloud answers again, for every ki
       for (let round = 0; round < 200; round++) {
         answered?.()
         if (round % 10 === 0) tell?.({ seq: seq++, event: { type: "device-quiet", deviceId: studio, since: "2026-12-24T09:00:00.000Z" } })
-        if (answering && round % 20 === 0) requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+        if (answering && round % 20 === 0) requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
         await flush()
       }
       await new Promise((resolve) => setTimeout(resolve, 30))
@@ -5497,27 +5497,27 @@ test("a list read that failed is read once the cloud answers again, for every ki
       // Another route failing and answering again, as one polled every 45 s may, says nothing of a list that failed while
       // the rest answered: however often it flaps, nothing reads the list.
       for (let flap = 0; flap < 20; flap++) {
-        requested?.({ route: "recipes.read", outcome: "failed", status: 500, ms: 0 })
-        requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+        requested?.({ route: "rules.read", outcome: "failed", status: 500, ms: 0 })
+        requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
       }
       await quietSpell(false)
       assert.equal(reads, signs, `${name}: an unrelated route's flaps read nothing`)
       if (down) {
         // The cloud fails another call the way it fails the list, and the list's next read fails while it does: the
         // cloud answering again is the list's cure too, once.
-        requested?.({ route: "recipes.read", ...down })
+        requested?.({ route: "rules.read", ...down })
         tell?.("linked")
         await until(`${name}: the new link's read`, () => reads === signs + 1)
         await quietSpell(false)
         assert.equal(reads, signs + 1, `${name}: the cloud still down is no cure`)
         failing = false
-        requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+        requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
         await until(`${name}: the list read once the cloud answers again`, () => shown() && area()?.state === "ok")
         assert.equal(reads, signs + 2, `${name}: read once, as the cloud answered`)
       } else {
         // A refusal or an answer this build can't read: another call failing and answering again re-arms nothing.
-        requested?.({ route: "recipes.read", outcome: "unreachable", ms: 15_000 })
-        requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+        requested?.({ route: "rules.read", outcome: "unreachable", ms: 15_000 })
+        requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
         await quietSpell(false)
         assert.equal(reads, signs, `${name}: the cloud's recovery is no cure for the list's own failure`)
         failing = false
@@ -5563,20 +5563,20 @@ test("only a call that fails the way the list did counts as the cloud down: anot
     await until(`${name}: the first read`, () => reads === 1)
     await new Promise((resolve) => setTimeout(resolve, 5))
     // Spend the answer and the word: two reads.
-    requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+    requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
     await until(`${name}: the answer's read`, () => reads === 2)
     tell?.({ seq: 2, event: { type: "device-quiet", deviceId: "3b7d9f1a-2c4e-4a6b-8d0f-1e3a5c7e9b2d", since: "2026-12-24T09:00:00.000Z" } })
     await until(`${name}: the word's read`, () => reads === 3)
     // Another call fails, and the list's next read fails while it does.
-    requested?.({ route: "recipes.read", ...fail })
+    requested?.({ route: "rules.read", ...fail })
     tell?.("linked")
     await until(`${name}: the new link's read`, () => reads === 4)
     await new Promise((resolve) => setTimeout(resolve, 5))
-    requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+    requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
     await new Promise((resolve) => setTimeout(resolve, 50))
     assert.equal(reads, again ? 5 : 4, `${name}: ${again ? "read again as the cloud answered" : "nothing read"}`)
     // Once re-armed, the cloud answering again without failing in between doesn't re-arm it again (M12).
-    requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+    requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
     await new Promise((resolve) => setTimeout(resolve, 50))
     assert.equal(reads, again ? 5 : 4, `${name}: no read on an answer that follows an answer`)
     await router.dispose()
@@ -5610,7 +5610,7 @@ test("the read's own devices call answering as the list fails spends no sign", a
   await new Promise((resolve) => setTimeout(resolve, 30))
   assert.equal(reads, 2, "one pong, one read: the read's devices call answering didn't read it back to back")
   // A call of another route begun after the read failed is the cloud answering: its sign wasn't spent.
-  requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+  requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
   await until("the answer's read", () => reads === 3)
   await router.dispose()
 })
@@ -5620,6 +5620,8 @@ test("a call heard while a read is out counts only if it began after that read d
   const myDevice = await machine.account.deviceId()
   let reads = 0
   let release: (() => void) | undefined
+  // Called through this, so the read's own setting of it, in its callback, is seen here.
+  const releaseRead = () => release?.()
   machine.account.sessionListings = async () => {
     reads += 1
     // The new link's read hangs until the test lets it fail.
@@ -5640,7 +5642,7 @@ test("a call heard while a read is out counts only if it began after that read d
   await until("the new link's read under way", () => release !== undefined)
   await new Promise((resolve) => setTimeout(resolve, 20))
   // Begun a minute ago, before this read: it answers as the read is out, and says nothing the read won't.
-  requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 60_000 })
+  requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 60_000 })
   release?.()
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.equal(reads, 2, "a call begun before the read is no sign of it")
@@ -5650,8 +5652,8 @@ test("a call heard while a read is out counts only if it began after that read d
   tell?.("linked")
   await until("another read under way", () => release !== undefined)
   await new Promise((resolve) => setTimeout(resolve, 20))
-  requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
-  release?.()
+  requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
+  releaseRead()
   await until("the answer's read after it", () => reads === 3)
   await router.dispose()
 })
@@ -5697,7 +5699,7 @@ test("a busy cloud's Retry-After reads the list again then, and a list no sign i
     answered?.()
     await until("the pong's read failed", () => failed(3))
     assert.equal(area()?.failing?.fix, undefined, "a sign still to come: nothing to press")
-    requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+    requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
     await until("the answer's read failed", () => failed(4))
     tell?.({ seq: 2, event: { type: "device-quiet", deviceId: "3b7d9f1a-2c4e-4a6b-8d0f-1e3a5c7e9b2d", since: "2026-12-24T09:00:00.000Z" } })
     await until("the word's read failed", () => failed(5))
@@ -5737,7 +5739,7 @@ test("another account's list starts afresh: the old account's spent signs and fa
   await new Promise((resolve) => setTimeout(resolve, 5))
   answered?.()
   await until("the pong's read", () => reads === 2)
-  requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+  requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
   await until("the answer's read", () => reads === 3)
   tell?.({ seq: 2, event: { type: "device-quiet", deviceId: "3b7d9f1a-2c4e-4a6b-8d0f-1e3a5c7e9b2d", since: "2026-12-24T09:00:00.000Z" } })
   await until("the word's read", () => reads === 4)
@@ -5749,7 +5751,7 @@ test("another account's list starts afresh: the old account's spent signs and fa
   await new Promise((resolve) => setTimeout(resolve, 5))
   answered?.()
   await until("the new account's pong read", () => reads === 6)
-  requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+  requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
   await until("the new account's answer read", () => reads === 7)
   await router.dispose()
 })
@@ -5921,7 +5923,7 @@ test("a list failing one way, then another, then the first again gets the first'
     clock += 60_000
     answered?.()
     await until("the pong's read, in the new run of no answer", () => heard.length === 5)
-    assert.deepEqual(heard.map((read) => "failed" in read ? [read.failed, read.reads, read.failingMs] : ["ok", read.failedReads, read.failingMs]), [
+    assert.deepEqual(heard.map((read) => "failed" in read ? [read.failed, read.reads, read.failingMs] : "ok" in read ? ["ok", read.failedReads, read.failingMs] : ["signed out"]), [
       ["unreachable", 1, 0], ["unreachable", 2, 60_000], ["failed", 3, 120_000], ["unreachable", 4, 180_000], ["ok", 4, 240_000],
     ], "each read says how long the list has failed, since its first failure whatever the kind")
     await router.dispose()

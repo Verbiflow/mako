@@ -3009,10 +3009,13 @@ export class CloudAccounts {
    */
   async #answer<T>(route: CloudRoute, response: CloudResponse, schema: z.ZodType<T>): Promise<T> {
     // The body is read under the request's own time. One that runs out of it was answered, too slowly to arrive whole.
-    const text = await response.text().catch((error: unknown) => {
+    let text: string
+    try {
+      text = await response.text()
+    } catch (error) {
       if (!(error instanceof Error && error.name === "TimeoutError")) throw error
       throw new CloudAccountError(`The Mako cloud answered, but its answer didn't arrive whole within ${Math.round((this.#options.requestMs ?? REQUEST_MS) / 1000)} seconds.`, "unreachable")
-    })
+    }
     let document: unknown
     try {
       document = JSON.parse(text)

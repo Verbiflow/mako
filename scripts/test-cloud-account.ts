@@ -885,13 +885,14 @@ test("a list read that fails says how: no answer in time, busy, refused, the clo
     // A busy cloud's own time to ask again is kept, in seconds or as a date; none for any other kind.
     const retry = async () => {
       const error = await failed()
-      return error instanceof CloudAccountError ? error.retryAfterMs : "no cloud error"
+      assert.ok(error instanceof CloudAccountError, "a cloud failure")
+      return error.retryAfterMs
     }
     cloud.answerListings({ status: 429, body: "", headers: { "retry-after": "7" } })
     assert.equal(await retry(), 7_000)
     cloud.answerListings({ status: 503, body: "", headers: { "retry-after": new Date(Date.now() + 60_000).toUTCString() } })
-    const dated = await retry()
-    assert.ok(typeof dated === "number" && dated > 55_000 && dated <= 60_000, `a date is the time until it (${dated})`)
+    const dated = await retry() ?? 0
+    assert.ok(dated > 55_000 && dated <= 60_000, `a date is the time until it (${dated})`)
     cloud.answerListings({ status: 500, body: "", headers: { "retry-after": "7" } })
     assert.equal(await retry(), undefined, "a server's failure isn't busy")
     cloud.answerListings({ status: 200, body: JSON.stringify({ sessions: "not a list", seq: 1 }) })
