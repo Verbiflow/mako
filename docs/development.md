@@ -608,9 +608,28 @@ doesn't hold is refused, and host.log says why under `history`. The window then
 takes a current view and reads once more (`withLiveView` in
 `live-recovery.ts`); a snapshot its stream overtook still gives its view when
 every batch since merged in order (`takeView`), and rereads that bring nothing
-newer back off, then stop after five retries. This also covers reopening a
-listed Thread whose owner keeps answering behind the listing, even when
-there is no buffered batch. Leaving it cancels that listing’s next retry.
+newer back off, then stop after five retries. A snapshot the stream overtook
+while the window was waiting on it, every batch since held for it and none
+taken, is taken and those batches replayed on it (`waitsOn`): reading again
+would only bring the same batches back inside a second whole window. It goes
+to the read's own taker, as a current answer does: a start answered behind
+its own first batches is adopted as the start's (`adoptStart`: the binding it
+replies on, the follow-ups typed while it started), where it used to be taken
+without being adopted, and a prompt it held that the window then holds, as a
+request, a transfer or a steer the host took, isn't staged again beside it
+(`holdsPrompt`). A capture or a conditional take that declines it, or takes
+less of it, still has it applied through the door wherever the door would take
+it (`behind`): over a window still starting the conversation or holding it at
+no revision, an older revision of the same start, an older start, the
+account's copy, or a start the window can't place (one of another data root,
+or naming no generation). It goes through only once, never over a window already at it, and never for a
+conversation the window doesn't hold (a capture's). The held batches start no
+read of their own while a permanent failure is on record, so nothing else would
+bring the window forward, but for a start: its retry reads it again 2 s on,
+which shows it then, or never if every retry's answer (three, then it stops)
+also lacks the start's request. This also covers reopening a listed Thread
+whose owner keeps answering behind the listing, even when there is no
+buffered batch. Leaving it cancels that listing’s next retry.
 A client making the same call about the same thing 40 times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
 window's console warnings and errors land in desktop.log under `renderer`.
 `test-live-view-recovery.ts`, `test-live-history-paging.ts` and

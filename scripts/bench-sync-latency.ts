@@ -249,7 +249,7 @@ type Part = "route" | "stream" | "text" | "updates" | "requests" | "control" | "
 const BATCH_PARTS = new Map<string, Part>([
   ["requests", "requests"], ["requestChanges", "requests"], ["requestPatches", "requests"],
   ["control", "control"], ["session", "session"], ["sessionChanges", "session"], ["sessionCleared", "session"], ["configCurrents", "session"],
-  ["base", "history"],
+  ["base", "history"], ["basePatch", "history"],
 ])
 const UpdateSchema = z.object({ text: z.string().optional().catch(undefined), stream: z.json().optional() }).loose()
 const PartsSchema = z.object({ batch: z.object({ updates: z.array(UpdateSchema).optional() }).catchall(z.json()).optional() }).loose()
@@ -296,10 +296,11 @@ function envelopeFieldsOf(payload: string): Map<string, number> {
   return fields
 }
 
-/** Whether a batch carries the harness's record of the conversation (`base`), which a hop is sent at most once a turn. */
-function carriesHistoryPage(payload: string): boolean {
-  const base = PartsSchema.safeParse(JSON.parse(payload)).data?.batch?.base
-  return base !== undefined && base !== null
+/** The history page a live line carries: whole (`base`), as what changed of it (`basePatch`), or none. */
+function historyPageOf(payload: string): "whole" | "patch" | undefined {
+  const batch = PartsSchema.safeParse(JSON.parse(payload)).data?.batch
+  if (batch?.base !== undefined && batch.base !== null) return "whole"
+  return batch?.basePatch !== undefined && batch.basePatch !== null ? "patch" : undefined
 }
 
 const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
@@ -1106,7 +1107,20 @@ try {
     // token. It is counted apart (`historyPages`), and what each batch carries besides it and its words is at the plan's
     // message every two tokens.
     const history = (summed.history ?? 0) / watchers
-    const historyPages = held.filter(({ payload }) => carriesHistoryPage(payload)).length / watchers
+    // Each line that carried a page, whole or as what changed of it, and its bytes: a reader of page patches (`LIVE_FORM`)
+    // is sent a page whole only where there's none to patch.
+    const pages = { whole: 0, wholeBytes: 0, patched: 0, patchedBytes: 0 }
+    for (const { line, payload } of held) {
+      const page = historyPageOf(payload)
+      if (page === "whole") {
+        pages.whole += 1
+        pages.wholeBytes += line.length
+      } else if (page === "patch") {
+        pages.patched += 1
+        pages.patchedBytes += line.length
+      }
+    }
+    const historyPages = pages.whole / watchers
     const bytesPerTokenAtPlan = round(text / tokens + ((bytes / watchers - text - history) / messages) * BUDGETS.cost.messagesPerToken)
     // What the envelope is, by field, and how many messages came in the whole form (a route ahead of each, every value
     // whole), so a run over its cost names what it carried more of.
@@ -1114,7 +1128,7 @@ try {
     for (const { payload } of held) for (const [field, fieldBytes] of envelopeFieldsOf(payload)) fields[field] = (fields[field] ?? 0) + fieldBytes
     const envelope = Object.fromEntries(Object.entries(fields).sort(([, a], [, b]) => b - a).map(([field, fieldBytes]) => [field, round(fieldBytes / watchers / tokens)]))
     const wholeMessages = held.filter(({ line, payload }) => line.length !== payload.length).length / watchers
-    return [[hop, { messages: held.length, bytes, messagesPerToken: round((messages / tokens) * 100) / 100, bytesPerToken: round(bytes / watchers / tokens), frames, beyondFrames: Math.round(messages - frames), bytesPerTokenAtPlan, historyPages, parts, envelope, wholeMessages }]]
+    return [[hop, { messages: held.length, bytes, messagesPerToken: round((messages / tokens) * 100) / 100, bytesPerToken: round(bytes / watchers / tokens), frames, beyondFrames: Math.round(messages - frames), bytesPerTokenAtPlan, historyPages, pages, parts, envelope, wholeMessages }]]
   }))
 
   // A message sent from the phone or B, from the send: answered, shown on the owner (A) and the other device, heard by

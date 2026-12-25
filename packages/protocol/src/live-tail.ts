@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { type EventFrame, nextStep } from "./events.js"
-import { type LiveForm, type WindowLiveForm, WHOLE_LIVE_FORM, readsLiveForm } from "./live-form.js"
+import { type LiveForm, WHOLE_LIVE_FORM, readsLiveForm } from "./live-form.js"
+import { routeOf, type StreamPlaces } from "./direct-routes.js"
 
 /**
  * A watched conversation's live stream (`session:<runtime>:<conversation>`), numbered and briefly kept by the gateway, so
@@ -56,13 +57,13 @@ export const LINGER_MS = 30_000
  * One update as the gateway kept it: its number, when it relayed it, its line, its trace if it carried one, and the live
  * form it's written in when above 1.
  */
-export type TailFrame = { seq: number; at: string; text: string; correlationId?: string; form?: WindowLiveForm }
+export type TailFrame = { seq: number; at: string; text: string; correlationId?: string; form?: LiveForm }
 
 /**
  * What a reader of live form `reads` is sent for `frame`: the frame, or in its place, under its number, the notice to read
  * the conversation again when it's written in a form the reader doesn't read.
  */
-export function frameFor(frame: TailFrame, reads: WindowLiveForm): TailFrame {
+export function frameFor(frame: TailFrame, reads: LiveForm): TailFrame {
   if (readsLiveForm(reads, frame.form)) return frame
   return { seq: frame.seq, at: frame.at, text: streamNoticeText({ streamNotice: "reread", head: frame.seq }) }
 }
@@ -119,7 +120,7 @@ export class LiveTail {
    * A runtime's update: numbered, kept, and returned to be sent to the stream's watchers; undefined when its number says
    * it was relayed already (a runtime sending again what its old link may have carried).
    */
-  take(text: string, at: Date, from: { n?: number; correlationId?: string; form?: WindowLiveForm } = {}): TailFrame | undefined {
+  take(text: string, at: Date, from: { n?: number; correlationId?: string; form?: LiveForm } = {}): TailFrame | undefined {
     if (from.n !== undefined) {
       if (this.#runtime !== undefined && from.n <= this.#runtime) {
         this.#stats.duplicates += 1
@@ -157,7 +158,7 @@ export class LiveTail {
    * after `after` (0 for a new watcher: live ones only), or the `reread` notice alone when the tail can't serve it, or
    * one of them is in a form the watcher doesn't read.
    */
-  opening(after: number, reads: WindowLiveForm = WHOLE_LIVE_FORM): Array<{ seq: number; text: string; at?: string; correlationId?: string }> {
+  opening(after: number, reads: LiveForm = WHOLE_LIVE_FORM): Array<{ seq: number; text: string; at?: string; correlationId?: string }> {
     const head = Math.max(1, this.#head)
     if (after === 0) return [{ seq: head, text: streamNoticeText({ streamNotice: "head", head: this.#head }) }]
     const frames = this.since(after)
@@ -218,6 +219,8 @@ export type CursorVerdict =
 export class StreamCursor {
   #numbered: boolean
   #last: number | undefined
+  /** The last number applied from each route, `#last` among them. */
+  #places: StreamPlaces = {}
   /**
    * A gap was found and the stream asked for again: updates of the old subscription still on their way are dropped
    * until what was asked for begins (the notice of a live stream, the next number of a log), since it brings them.
@@ -226,7 +229,7 @@ export class StreamCursor {
 
   constructor(kind: "log" | "live", last?: number) {
     this.#numbered = kind === "log"
-    this.#last = last
+    if (last !== undefined) this.#at(last)
   }
 
   /** The last number applied, if any. */
@@ -244,30 +247,47 @@ export class StreamCursor {
     return this.#numbered && this.#last !== undefined ? this.#last : 0
   }
 
+  /** Its place on each route, to resume the other route from (`resumeOn`). */
+  places(): StreamPlaces {
+    return { ...this.#places }
+  }
+
+  /**
+   * What another route sent was had through this one, up to `seq` there (a device's direct tail, asked for through the
+   * gateway): its place on that route, to resume from when it goes back. The route it's on keeps its own.
+   */
+  caughtUp(seq: number): void {
+    const route = routeOf(seq)
+    if (this.#last !== undefined && route !== routeOf(this.#last)) this.#places[route] = Math.max(seq, this.#places[route] ?? 0)
+  }
+
   heard(frame: Pick<EventFrame, "seq" | "ephemeral"> & { text: string }): CursorVerdict {
     if (frame.ephemeral) return { kind: "ephemeral" }
     const notice = readStreamNotice(frame.text)
     if (notice) {
       const resuming = this.#numbered && this.#last !== undefined
+      // Opened on the other route: resumed from its place there, which the route answered `head` to.
+      const moved = resuming && routeOf(notice.head) !== routeOf(this.#last!)
+      const place = moved ? this.#places[routeOf(notice.head)] : this.#last
       this.#numbered = true
       this.#awaiting = false
-      if (notice.streamNotice === "reread" || (resuming && notice.head < this.#last!)) {
-        this.#last = notice.head
+      if (notice.streamNotice === "reread" || (resuming && (place === undefined || notice.head < place))) {
+        this.#at(notice.head)
         return { kind: "reread" }
       }
       // A new watcher starts at the head; one resuming keeps its place, and what it missed follows.
-      if (!resuming) this.#last = notice.head
+      this.#at(resuming ? place! : notice.head)
       return { kind: "notice" }
     }
     if (!this.#numbered) return { kind: "apply" }
     if (this.#last === undefined) {
-      this.#last = frame.seq
+      this.#at(frame.seq)
       return { kind: "apply" }
     }
     const step = nextStep(this.#last, frame)
     if (step.kind === "apply") {
       this.#awaiting = false
-      this.#last = frame.seq
+      this.#at(frame.seq)
       return step
     }
     if (step.kind === "duplicate" || this.#awaiting) return { kind: "duplicate" }
@@ -277,8 +297,15 @@ export class StreamCursor {
 
   /** After a snapshot read the stream again from scratch: whatever it numbered before no longer counts. */
   restart(head?: number): void {
-    this.#last = head
+    this.#last = undefined
+    this.#places = {}
+    if (head !== undefined) this.#at(head)
     this.#awaiting = false
+  }
+
+  #at(seq: number): void {
+    this.#last = seq
+    this.#places[routeOf(seq)] = seq
   }
 }
 

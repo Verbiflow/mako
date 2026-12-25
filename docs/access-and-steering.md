@@ -1433,14 +1433,19 @@ it subscribes after the last number it holds, what it missed from the tail,
 or `reread` past it, the one case that reads a snapshot. Followers
 (`CloudConversations.#follow`, the web client's `#run`) keep their place with
 `StreamCursor`: a skipped number is asked for again at once from the tail, a
-stream that ends is followed again at once with jitter (`followAgainInMs`),
-and a conversation at work that goes silent `SILENT_WHILE_WORKING_MS` (3 s)
-has its connection pinged (`probe`) and replaced unless it answers in
+stream that ends is followed again at once with jitter (`followAgainInMs`)
+and backs off while it keeps ending, until a frame applies or its link is
+heard with it open (`heardOn`, a heartbeat's answer among it): opening alone
+says only that the route is up. A stream that moved route (`RouteMovedError`,
+the device's direct route came up, went down or changed) counts no failure.
+A conversation at work that goes silent `SILENT_WHILE_WORKING_MS` (3 s) has
+its connection pinged (`probe`) and replaced unless it answers in
 `PROBE_ANSWER_MS`. A gateway that sends no notice is read as before. A
 device's direct listener keeps the same tail for its own watchers
 (`DirectWatchers`), numbered from `DIRECT_SEQ_BASE` (2^52), so a follower
-that moves between it and the gateway always rereads once, never applying one
-side's number to the other's stream. The
+never applies one side's number to the other's stream: it keeps its place on
+each and resumes the one it moves to from there, and rereads once only where
+neither keeps what it missed (`docs/direct-routes.md`). The
 owner numbers what it sends (`live`'s `n`) and keeps each watched
 conversation's updates (`KEPT_BYTES`): its publisher learns its link when the
 link is served (`linked`), not at the next tick, and a new link's `watch`
@@ -1494,7 +1499,7 @@ They're versioned apart from the live form, so a batch's fields can change witho
 `@mako/protocol/digest-line`), its first paragraph; its Apex's digest carries it whole. `test:run-events` walks every harness's kept captures through decode, the live form and the
 projection against golden fixtures, with a lead of two Fins.
 
-A host's own windows hear rosters as what changed, form 3 (`ROSTER_LIVE_FORM`): the entries new or changed, those gone and a seal over the resulting roster, every field in order. The writer falls back to a whole roster when a patch costs more or cannot preserve order. A window applies it only against the preceding revision in the same host start; a failed seal or missing base follows the existing guarded snapshot recovery (`receiveLive`, `hydrateLive`, `readLive`), including for listed Sessions. There is no separate roster revision or read history. Another host of the account hears them so over a direct route (`DIRECT_LIVE_FORM`), when every direct watcher of the conversation says that form, and relays them to its windows as they came; an Apex whose Codex polled its background terminals sent its 72 KB roster for each poll, and sends 3.5 KB. The gateway's link keeps its own forms (`LiveForm` stays 2), an owner from before reads a host's said 3 as 2, and a reader from before says 2, so every other reader keeps hearing rosters whole. `test:roster-delta` checks the contract, real renderer recovery and generated lifecycles.
+A host's own windows hear rosters as what changed, form 3 (`ROSTER_LIVE_FORM`): the entries new or changed, those gone and a seal over the resulting roster, every field in order. The writer falls back to a whole roster when a patch costs more or cannot preserve order. A window applies it only against the preceding revision in the same host start; a failed seal or missing base follows the existing guarded snapshot recovery (`receiveLive`, `hydrateLive`, `readLive`), including for listed Sessions. There is no separate roster revision or read history. Another host of the account hears them so over a direct route (`DIRECT_LIVE_FORM`), when every direct watcher of the conversation says that form, and relays them to its windows as they came; an Apex whose Codex polled its background terminals sent its 72 KB roster for each poll, and sends 3.5 KB. The gateway's link carries the same forms from link version 45 (`BASE_PATCH_LIVE_VERSION`): a gateway from before reads a client's said 3 or 4 as 2, an owner on an older link is told 2 at most (`linkLiveForm`), and a reader from before says 2, so every reader of an older build keeps hearing rosters whole. `test:roster-delta` checks the contract, real renderer recovery and generated lifecycles.
 
 One update can be followed from its owner to every device. One batch in
 `TRACE_EVERY` (25) of a conversation, and each that starts or ends a turn or

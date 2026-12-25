@@ -2823,7 +2823,7 @@ export class CloudAccounts {
       operationLog,
       historyBases: this.#historyBases,
       call: async (operation, signal) => active().call(operation, signal),
-      subscribe: (request) => active().subscribe(request),
+      subscribe: (request, places) => active().subscribe(request, places),
       watch: (request) => active().watch(request),
       ssh: (request) => active().ssh(request),
       close: () => {
