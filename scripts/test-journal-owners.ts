@@ -218,7 +218,7 @@ test("a Session that comes back in another Thread than it left in is listed ther
    * Thread B's one Session leaves this device (its journal held as `held` says, or for none), and comes back inside
    * Thread A, which began on the source as `owner`'s: moved there while it was away. Claimed as `signedIn`.
    */
-  const rehome = (name: string, held: string | undefined, signedIn: string | undefined) => {
+  const rehome = (name: string, held: string | undefined, signedIn: string | undefined, before?: (store: ThreadStore) => void) => {
     const here = world(name)
     const away = here.launch()
     if (held) rowAt(here.path, away, held)
@@ -232,6 +232,7 @@ test("a Session that comes back in another Thread than it left in is listed ther
     const back = source.store.release({ operationId: randomUUID(), move, actor: source.store.person() })
     assert.equal(back.account, owner)
     const handoff = { ...back, sessions: [...back.sessions, { ...left, position: back.sessions.length, generation: left.generation + 2 }] }
+    before?.(here.store)
     here.store.claim({ operationId: randomUUID(), handoff, actor: here.store.person(), ...(signedIn && { owner: signedIn }) })
     assert.equal(here.store.journalPlacement(away.conversation)?.thread, joined.thread, "the Session is laid into the Thread it came back in")
     const listed = () => here.store.publication(owner).sessions
@@ -255,15 +256,59 @@ test("a Session that comes back in another Thread than it left in is listed ther
 
   // A row a claim from before left naming the Thread it was in (claimed with no account read): healed at the next pass,
   // from this store's own record of the move it took, and the Thread is listed.
-  const stale = rehome("rehomed-stale", owner, undefined)
   // The Thread's own journal the account's here, as the person's review would make it: only the stale row is in the way.
-  rowAt(stale.here.path, stale.joined, owner)
+  const staleAt = (name: string, before?: (store: ThreadStore) => void) => {
+    const made = rehome(name, owner, undefined, before)
+    rowAt(made.here.path, made.joined, owner)
+    return made
+  }
+  // A pass before it arrived reads what this store sent, which it doesn't follow, and the arrival after is still read.
+  const stale = staleAt("rehomed-stale", (store) => assert.equal(store.followArrivedOwners(owner), 0, "nothing has arrived yet"))
   assert.equal(rowOf(stale.here.path, stale.away.conversation)?.thread, stale.away.thread, "the row still names the Thread it left in")
   assert.ok(!stale.listed().has(stale.away.session) && !stale.listed().has(stale.joined.session), "so the Thread it came back in isn't listed")
   assert.equal(stale.here.store.followArrivedOwners(owner), 1, "the pass points the account's row at where the journal is")
-  assert.equal(stale.here.store.followArrivedOwners(owner), 0, "and does nothing the second time")
   assert.ok(stale.listed().has(stale.away.session) && stale.listed().has(stale.joined.session), "the Thread is listed whole")
+  // Each arrival is read once for the account: put back as it was, the row isn't looked at by the next pass, which has
+  // nothing new to read. Every start runs one, so a store with many arrivals pays for each of them once.
+  const unhealed = new DatabaseSync(stale.here.path)
+  unhealed.prepare("UPDATE journal_accounts SET thread = ? WHERE conversation = ?").run(stale.away.thread, stale.away.conversation)
+  unhealed.close()
+  assert.equal(stale.here.store.followArrivedOwners(owner), 0, "the next pass reads no arrival again")
+  assert.equal(rowOf(stale.here.path, stale.away.conversation)?.thread, stale.away.thread, "so the row put back stays put")
   assert.equal(stale.here.store.followArrivedOwners("other"), 0, "another account's pass moves nothing of this one's")
+  assert.equal(stale.here.store.followArrivedOwners(owner), 1, "and after it, this account's reads every arrival again")
+  // A copy of the store that numbered its rows again isn't the one the pass read: it reads every arrival again.
+  const renumbered = new DatabaseSync(stale.here.path)
+  renumbered.prepare("UPDATE journal_accounts SET thread = ? WHERE conversation = ?").run(stale.away.thread, stale.away.conversation)
+  renumbered.prepare("UPDATE moves SET id = ? WHERE rowid = (SELECT max(rowid) FROM moves)").run(randomUUID())
+  renumbered.close()
+  assert.equal(stale.here.store.followArrivedOwners(owner), 1, "rows numbered again are read again")
+
+  // One arrival whose recorded handoff can't be read is left as it is; the rest are followed, and the pass ends.
+  const corrupt = staleAt("rehomed-corrupt")
+  const moves = new DatabaseSync(corrupt.here.path)
+  moves.prepare(`INSERT INTO moves (id, thread_id, source_kind, source_id, target_kind, target_id, phase, handoff, outcome, created_at, created_by, updated_at)
+    SELECT ?, thread_id, source_kind, source_id, target_kind, target_id, phase, '{"move":', outcome, created_at, created_by, updated_at
+    FROM moves WHERE phase = 'arrived' AND thread_id = ?`).run(randomUUID(), corrupt.joined.thread)
+  moves.close()
+  assert.equal(corrupt.here.store.followArrivedOwners(owner), 1, "the readable arrival is followed past the one that can't be read")
+  assert.ok(corrupt.listed().has(corrupt.away.session), "and its Thread listed")
+  assert.equal(corrupt.here.store.followArrivedOwners(owner), 0, "the unreadable one isn't read again")
+
+  // Only what this store took and laid in: an arrival recorded as refused, one this store sent elsewhere, and one laid
+  // in another Thread than the journal is in now aren't followed.
+  const changed = (name: string, change: string) => {
+    const made = staleAt(name)
+    const db = new DatabaseSync(made.here.path)
+    db.prepare(`UPDATE moves SET ${change} WHERE phase = 'arrived' AND thread_id = ?`).run(made.joined.thread)
+    db.close()
+    const wrote = made.here.store.followArrivedOwners(owner)
+    made.here.store.close()
+    return wrote
+  }
+  assert.equal(changed("rehomed-refused", "phase = 'refused'"), 0, "a refused arrival laid nothing in")
+  assert.equal(changed("rehomed-sent", "target_id = 'elsewhere'"), 0, "a move to another device is that device's to follow")
+  assert.equal(changed("rehomed-elsewhere", `handoff = json_set(handoff, '$.thread.id', '${randomUUID()}')`), 0, "a journal in another Thread than the move laid it in")
   // The pass owns nothing new: claimed while signed out, a journal held for no one stays so.
   const signedOut = rehome("rehomed-signed-out", undefined, undefined)
   assert.equal(signedOut.here.store.followArrivedOwners(owner), 0, "nothing to follow")
@@ -285,5 +330,5 @@ test("a Session that comes back in another Thread than it left in is listed ther
   split.store.claim({ operationId: randomUUID(), handoff: folded, actor: split.store.person(), owner })
   assert.equal(rowOf(split.path, first.conversation)?.owner, owner, "the journal under the Session it's named under is the account's")
   assert.equal(rowOf(split.path, second.conversation), undefined, "the one filed under a Session the handoff doesn't name stays as it was")
-  for (const each of [source, unowned.here, owned.here, others.here, stale.here, signedOut.here, split]) each.store.close()
+  for (const each of [source, unowned.here, owned.here, others.here, stale.here, corrupt.here, signedOut.here, split]) each.store.close()
 })

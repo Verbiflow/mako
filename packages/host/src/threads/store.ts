@@ -282,6 +282,26 @@ const PENDING_FIN = "pending-fin"
 /** The account a journal was written for: none, an account, or a Fin's still being vouched for (`PENDING_FIN`). */
 const JournalOwnerRowSchema = z.lazy(() => z.object({ owner: z.string().nullable() }))
 const HandoffRowSchema = z.lazy(() => z.object({ handoff: z.string() }))
+/** An arrival this store recorded (`recordArrival`): where it sits in `moves`, and the handoff it took. */
+const ArrivalRowSchema = z.lazy(() => z.object({ at: z.number().int(), handoff: z.string().nullable() }))
+/** The newest row of `moves`, by where it sits. */
+const LastMoveRowSchema = z.lazy(() => z.object({ at: z.number().int(), id: z.string() }).optional())
+/**
+ * How far `followArrivedOwners` has read this store's moves for an account: the account, and the row it read last, by
+ * where it sits and its ID (which says a copy of the store that numbered its rows again isn't the one read).
+ */
+const ARRIVED_OWNERS_KEY = "arrived-owners"
+/** Text a row keeps as JSON; text that isn't JSON is taken by nothing it's piped to. */
+const JsonText = z.string().transform((text, context) => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    context.addIssue({ code: "custom", message: "not JSON" })
+    return z.NEVER
+  }
+})
+const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.string(), z.number().int(), z.string()])))
+const ArrivedHandoffSchema = z.lazy(() => JsonText.pipe(HandoffSchema))
 /**
  * A placement's mark: the device whose Apex placed it, the account this device was signed in to as it admitted it, and
  * the account whose it is, when its Apex's device said its Apex is that same account's.
@@ -4519,20 +4539,38 @@ export class ThreadStore {
 
   /**
    * Rows of `owner`'s that a claim from before left naming where its journals were (`ownArrived`), pointed at where the
-   * claim laid them: every move this store took records its handoff, so each is read again. Idempotent; answers how
+   * claim laid them: every move this store took records its handoff, so each is read again, once per account. Where
+   * the last pass for `owner` stopped is kept (`ARRIVED_OWNERS_KEY`), so a pass with nothing new since reads two rows and
+   * writes nothing. A handoff that can't be read is left as it is, said once, and the rest still followed. Answers how
    * many rows it wrote. Nothing new is owned here: only a row the account already had follows its journal.
    */
   followArrivedOwners(owner: string): number {
     if (!this.writable || this.self.kind !== "device" || !owner) return 0
+    // Rows sit in `moves` in the order they were written: none is ever deleted, and an arrival is written arrived.
+    const last = () => LastMoveRowSchema.parse(this.sql("SELECT rowid AS at, id FROM moves ORDER BY rowid DESC LIMIT 1").get())
+    const readTo = () => {
+      const mark = ArrivedOwnersSchema.safeParse(this.meta(ARRIVED_OWNERS_KEY)).data
+      if (mark?.[0] !== owner) return 0
+      return LastMoveRowSchema.parse(this.sql("SELECT rowid AS at, id FROM moves WHERE rowid = ?").get(mark[1]))?.id === mark[2] ? mark[1] : 0
+    }
+    const newest = last()
+    if (!newest || readTo() === newest.at) return 0
     return this.write(() => {
+      const from = readTo()
+      const to = last()
+      if (!to || from === to.at) return 0
       let wrote = 0
-      for (const row of this.sql("SELECT handoff FROM moves WHERE phase = 'arrived' AND target_kind = ? AND target_id = ? AND handoff IS NOT NULL")
-        .all(...ownerColumns(this.self))) {
+      let unread = 0
+      for (const row of this.sql(`SELECT rowid AS at, handoff FROM moves
+        WHERE rowid > ? AND rowid <= ? AND phase = 'arrived' AND target_kind = ? AND target_id = ? ORDER BY rowid`)
+        .all(from, to.at, ...ownerColumns(this.self))) {
         // The store's own record of the handoff it took (`recordArrival`).
-        const text = HandoffRowSchema.safeParse(row).data?.handoff
-        const handoff = text === undefined ? undefined : HandoffSchema.safeParse(JSON.parse(text)).data
+        const handoff = ArrivedHandoffSchema.safeParse(ArrivalRowSchema.parse(row).handoff).data
         if (handoff) wrote += this.ownArrived(handoff, owner, false)
+        else unread++
       }
+      this.sql("INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)").run(ARRIVED_OWNERS_KEY, JSON.stringify([owner, to.at, to.id]))
+      if (unread) hostWarn("threads", "arrivals whose recorded handoff couldn't be read keep their owner rows as they are", { unread })
       return wrote
     })
   }

@@ -499,7 +499,11 @@ was. A journal that already has a row of the signed-in account's follows its Ses
 now, since publication reads a row only where it names the journal's Session and Thread, and a stale one would withhold
 the whole Thread. A row of another account's, or of a Fin still being vouched for, stays as it is. Rows a claim from
 before left stale are pointed the same way by the owner pass at sign-in (`followArrivedOwners`), from the handoffs this
-store recorded as it took each move; that pass owns nothing new. From a cloud machine, which no account signs in to,
+store recorded as it took each move; that pass owns nothing new. It reads each arrival once per account: where it
+stopped is kept in `store_meta` (`arrived-owners`), so a start with nothing new since reads two rows, and only another
+account, or a copy of the store that numbered its rows again, reads every arrival again. A recorded handoff that can't
+be read is left as it is and said once in the log; the rest are followed, and launches are owned (`ownLaunches`) in the same
+pass even if following fails, which is tried again at the next start. From a cloud machine, which no account signs in to,
 it's the device's own record of the Thread's departure there, never the machine's word. A Thread that left held for no
 one account, or arrives where another account is signed in, is owned by none there, as before. Here the
 Fin is the account's from its start, as a Thread the person starts here is (`startFin`), when the account the call
