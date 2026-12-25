@@ -100,7 +100,9 @@ if (!globalThis[INSTALLED]) {
       const given = refused || shared || env === undefined || env === null ? process.env : env
       const guarded = withWorkerGuard(given.NODE_OPTIONS)
       if (!refused && given.NODE_OPTIONS === process.env.NODE_OPTIONS && guarded !== process.env.NODE_OPTIONS) process.env.NODE_OPTIONS = guarded
-      super(filename, refused || shared ? options : { ...options, env: { ...given, NODE_OPTIONS: guarded } })
+      // An environment of its own is sealed as a child's is, its marker included: without it the thread's guard took
+      // it for the top of a new tree, and on Windows, given no TEMP, had no temporary folder to make one in.
+      super(filename, refused || shared ? options : { ...options, env: { ...sealed(given), NODE_OPTIONS: guarded } })
     }
   }
   const original = cp.ChildProcess.prototype.spawn

@@ -321,7 +321,9 @@ It holds a launch in two places (`scripts/lib/harness-launch-check.mjs`):
   flags and the module type it would have had. Node takes a process-wide option in a worker's `NODE_OPTIONS`
   (`--use-openssl-ca`) only when they read as its parent's, so a worker given the process's own puts the guard in the
   process's too, for good: a write that only ever adds it and is never undone, so threads sharing the environment
-  can't undo one another's. A child still gets them without it, and takes the guard as a process does. A worker that
+  can't undo one another's. A worker given an environment of its own gets it sealed as a child's is, the marker
+  included, so its guard joins its thread's seal rather than making one (on Windows, given no `TEMP`, it had no
+  temporary folder to make one in). A child still gets them without it, and takes the guard as a process does. A worker that
   shares the process's environment (`SHARE_ENV`) and its options, given no `execArgv`, can't be given the guard unless
   the process started with it (npm's `--require`), and is refused elsewhere: ESLint's `--concurrency` started by npm
   runs, and in a process that got the guard any other way it is refused; an environment that isn't one is Node's to

@@ -24,6 +24,8 @@ import { z } from "zod"
 
 /** What the npm probe prints: its seal marker, home and NODE_OPTIONS, and what the Node it starts said. */
 const Probe = z.object({ marker: z.string().nullable(), home: z.string(), options: z.string(), child: z.string(), sealed: z.string().nullable(), codexHome: z.string().nullable(), key: z.string().nullable() })
+/** What a worker thread and its own thread say of their seal: its marker, and their home. */
+const SealAndHome = z.tuple([z.string().nullable(), z.string().nullable()])
 /** What the B1 driver prints for each line: the stand-in it reached (its name, home, what it found and the key it saw), if any. */
 const Reached = z.object({ line: z.string(), status: z.number().nullable(), reached: z.object({ who: z.string(), home: z.string(), found: z.string(), key: z.string() }).nullable(), stderr: z.string() })
 const { HARNESSES } = hostList
@@ -262,7 +264,13 @@ if (process.platform !== "win32") {
     writeFileSync(join(work, "workers.mjs"), `
       import { SHARE_ENV, Worker } from "node:worker_threads"
       const worker = new Worker("require('node:worker_threads').parentPort.postMessage(String(globalThis[Symbol.for('mako.harnessLaunchGuard')]))", { eval: true, env: SHARE_ENV })
-      worker.once("message", (guard) => { console.log(guard); void worker.terminate() })
+      worker.once("message", (guard) => {
+        console.log(guard)
+        void worker.terminate()
+        // And one given an environment of its own with no seal in it, as a control session's worker is.
+        const own = new Worker("const { parentPort } = require('node:worker_threads'); parentPort.postMessage(JSON.stringify([process.env.${MARKER_VARIABLE} ?? null, process.env.HOME ?? null]))", { eval: true, env: { PATH: process.env.PATH } })
+        own.once("message", (said) => { console.log(JSON.stringify([process.env.${MARKER_VARIABLE}, process.env.HOME]) + " " + said); void own.terminate() })
+      })
     `)
     writeFileSync(join(work, "package.json"), JSON.stringify({ name: "mako", private: true, type: "module", scripts: { dev: "npm run web", web: "node electron/start.mjs --web", "test:probe": "node probe.mjs", "test:self": "node self.mjs", "test:workers": "node workers.mjs" } }))
     // Started as from a person's shell, outside this sealed tree: `env -u` drops the marker, the guard this process's
@@ -299,7 +307,11 @@ if (process.platform !== "win32") {
     assert.equal(self.child, "started 1", "and its children's")
     const workers = spawnSync("env", [...outside, "npm", "run", "-s", "test:workers"], { cwd: work, encoding: "utf8" })
     assert.equal(workers.status, 0, `a worker sharing the environment starts under npm: ${workers.stderr}`)
-    assert.equal(workers.stdout.trim(), "sealed", "and loads the guard, from the .npmrc's --require")
+    const [shared, ownLine] = workers.stdout.trim().split("\n")
+    assert.equal(shared, "sealed", "and loads the guard, from the .npmrc's --require")
+    const [parent, given] = (ownLine ?? "").split(" ").map((said) => SealAndHome.parse(JSON.parse(said)))
+    assert.ok(parent?.[0], "the npm script is sealed")
+    assert.deepEqual(given, parent, "a worker given an environment of its own stays in its thread's seal and home, not the top of another")
     const execed = npm("exec", "--", "node", "probe.mjs")
     assert.ok(execed.marker, "npm exec (npx) is sealed")
     const dev = npm("run", "-s", "dev")
