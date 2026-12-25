@@ -4,6 +4,7 @@ import { z } from "zod"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
+import { propertyWire, wireTag } from "./lib/wire-tags.mjs"
 
 /**
  * Handlers and the client call list live in electron/ and in @mako/host's
@@ -64,29 +65,13 @@ function wireOf(node) {
   }
   return undefined
 }
-function wireTag(declaration, name) {
-  for (const tag of ts.getJSDocTags(declaration))
-    if (tag.tagName.text === "wire") {
-      const value = ts.getTextOfJSDocComment(tag.comment)?.trim()
-      if (!value) throw new Error(`${name}'s @wire tag is empty`)
-      return value
-    }
-  return undefined
-}
 /**
  * A property of a type zod infers has no declared type, only the schema's own property: its `@wire` tag, when it has
- * one, says what TypeScript can't of it, as a type alias's does. The tag must be the schema the property is (less an
- * `.optional()` the generated input adds itself), so the door never says a bound the schema doesn't hold.
+ * one, says what TypeScript can't of it, as a type alias's does, and must be that property's schema (`propertyWire`).
  */
 function inferredWire(symbol) {
   const declaration = symbol.valueDeclaration ? undefined : symbol.declarations?.[0]
-  if (!declaration || !ts.isPropertyAssignment(declaration)) return undefined
-  const value = wireTag(declaration, symbol.name)
-  if (!value) return undefined
-  const bare = (text) => text.replace(/\s+/g, "").replace(/\.optional\(\)$/, "")
-  if (bare(declaration.initializer.getText()) !== bare(value))
-    throw new Error(`${symbol.name}'s @wire tag (${value}) isn't its schema (${declaration.initializer.getText()})`)
-  return value
+  return declaration && ts.isPropertyAssignment(declaration) ? propertyWire(declaration, symbol.name) : undefined
 }
 function declaredSchema(symbol) {
   const declaration = symbol.valueDeclaration
