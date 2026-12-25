@@ -504,6 +504,23 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
     projectLive({ blocks: stream, base: null, session: claude }).messages.map((message) => message.id), "the record's empty thinking opens the reply under the first one's live name")
 }
 {
+  // The record's own marker worded as a setup notice, and its own retry notice worded as Mako's retry marker: neither is
+  // the other side of what only the stream ever says, so a page beginning after them names what it holds as the whole.
+  const stream: Entry[] = [{ type: "user", requestId: "q", text: "Q" }, { type: "event", label: "MCP server failed", detail: "docs", setup: true },
+    { type: "tool", id: "x", name: "shell", status: "completed", input: "ls", output: "ok" }, { type: "event", label: "Retrying", retries: { count: 1, outcome: "recovered" } },
+    { type: "event", label: "MCP server failed", detail: "docs", setup: true }, { type: "event", label: "Warning" }].map((entry, n): Entry => ({ ...entry, stream: turnFrames(n) }))
+  const kept: Entry[] = [{ type: "user", id: "@0", text: "Q" }, { type: "event", id: "@1", label: "MCP server failed", detail: "docs" },
+    { type: "tool", id: "x", name: "shell", status: "completed", input: "ls", output: "ok" }, { type: "event", id: "@3", label: "Retrying" },
+    { type: "thinking", id: "@4", text: "thought" }].map((entry, n): Entry => ({ ...entry, record: recordAt(n) }))
+  const at = (start: number) => mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: start > 0 }, stream, stream.length, 0).base.entries
+  const whole = at(0)
+  const blocks = new Map(whole.flatMap((entry) => entry.id === undefined ? [] : [[entry.id, entry.block] as const]))
+  assert.equal(whole.find((entry) => entry.id === "@1")?.block, undefined, "the record's marker stands for no setup notice")
+  assert.equal(whole.filter((entry) => entry.type === "event" && entry.setup).length, 2, "and both notices are the stream's")
+  for (let start = 1; start < kept.length; start++)
+    for (const entry of at(start)) if (entry.id !== undefined && entry.block !== undefined) assert.equal(entry.block, blocks.get(entry.id), `a page from ${start} names ${entry.id} as the whole`)
+}
+{
   // Pages read in every order, under each harness's declared differences, against the whole record: random turns whose
   // record keeps fewer copies of what streamed, changes its words, adds thinking and markers, and lacks what the
   // harness declares only its stream holds or a turn cut off under it, prompts saying the same again. However a page

@@ -203,20 +203,41 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
   const from = suffix ? reachedFrom(stream, left.length + MAX_STREAM_DIFFERENCES + 2) : 0
   const cut = cutOffEntries(stream, cutOff, from)
   const right = yield* units(stream, from)
-  // A prompt of a request Mako's log cut off, which its harness declares its record never keeps, is no record prompt's
-  // other side, however its words read: a retry saying the same is the request the record holds (Devin 3000.12.17's
-  // failed turn, then the same message sent again).
-  const unkept = (b: number) => {
-    const unit = right[b]!
-    return unit.type === "user" && cut.has(unit.from) && declared(differences, "stream-only", stream[unit.from]!, true)
+  // What its harness declares its record never keeps, whatever the turn (a setup notice, Mako's retry marker): no record
+  // entry of its own is its other side, however alike their words read, or a page could pair it with a record entry
+  // the whole pairs with another stream unit, or none. Only what a merge supplied before is, which says what it is as
+  // the stream's does (`setup`, `retries`), so a merge of what a merge gave is the same merge.
+  const alwaysStreamOnly = new Uint8Array(right.length)
+  for (let b = 0; b < right.length; b++) {
+    if (b % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
+    if (declared(differences, "stream-only", stream[right[b]!.from]!)) alwaysStreamOnly[b] = 1
   }
-  const same = (a: number, b: number) => !unkept(b) && sameUnit(record, left[a]!, stream, right[b]!)
+  const suppliedBefore = new Uint8Array(left.length)
+  for (let a = 0; a < left.length; a++) {
+    if (a % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
+    if (declared(differences, "stream-only", record[left[a]!.from]!)) suppliedBefore[a] = 1
+  }
+  // A prompt of a request Mako's log cut off before its model said anything, which its harness declares its record
+  // never keeps, is no record prompt's other side, however its words read: a retry saying the same is the request the
+  // record holds (Devin 3000.12.17's failed turn, then the same message sent again). A turn cut off once its model had
+  // answered (a call it made, cut off under it) had its prompt kept, as the record keeps the turn's other prompts.
+  const unkeptPrompts = new Uint8Array(right.length)
+  for (let b = 0; b < right.length; b++) {
+    if (b % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
+    const entry = stream[right[b]!.from]!
+    if (entry.type !== "user" || entry.requestId === undefined || cutOff?.has(entry.requestId) !== true || !declared(differences, "stream-only", entry, true)) continue
+    let answered = false
+    for (let after = b + 1; after < right.length && !opensTurn(stream[right[after]!.from]!) && !answered; after++) answered = !alwaysStreamOnly[after]
+    if (!answered) unkeptPrompts[b] = 1
+  }
+  const unkept = (b: number) => unkeptPrompts[b] === 1
+  const same = (a: number, b: number) => alwaysStreamOnly[b] === suppliedBefore[a] && !unkept(b) && sameUnit(record, left[a]!, stream, right[b]!)
   // What the record never holds: what its harness declares it never keeps, and a call a turn was cut off under, which
   // never returned; not the rest of what a cut-off turn streamed, which its record may hold. A page walks over it, and
   // no turn of the record's begins with it (`turnAligned`).
   const never = (b: number) => {
     const entry = stream[right[b]!.from]!
-    return declared(differences, "stream-only", entry) || (entry.type === "tool" && entry.unfinished === true && declared(differences, "stream-only", entry, cut.has(right[b]!.from)))
+    return alwaysStreamOnly[b] === 1 || (entry.type === "tool" && entry.unfinished === true && declared(differences, "stream-only", entry, cut.has(right[b]!.from)))
   }
   const aligned = yield* turnAligned(record, left, stream, right, same, unkept, suffix, never)
   const steps = aligned?.steps ?? null
@@ -274,7 +295,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     while (end < steps.length && steps[end]!.kind !== "same") end++
     const streams: number[] = []
     for (const step of steps.slice(start, end))
-      if (step.kind === "stream" && !taken.has(step.stream) && !unkept(step.stream) && !declared(differences, "stream-only", stream[right[step.stream]!.from]!)) streams.push(step.stream)
+      if (step.kind === "stream" && !taken.has(step.stream) && !unkept(step.stream) && !alwaysStreamOnly[step.stream]) streams.push(step.stream)
     for (const step of steps.slice(start, end)) {
       if (step.kind !== "record" || partner.has(step.record)) continue
       const unit = left[step.record]!
