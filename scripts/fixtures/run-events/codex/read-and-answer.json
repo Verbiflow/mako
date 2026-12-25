@@ -3,8 +3,8 @@
  "events": [
   {
    "v": 1,
-   "seq": 4,
-   "at": "2026-12-07T12:00:03.000Z",
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.started",
@@ -12,8 +12,8 @@
   },
   {
    "v": 1,
-   "seq": 4,
-   "at": "2026-12-07T12:00:03.000Z",
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",
@@ -261,17 +261,7 @@
    "turn": "request-1",
    "type": "message.delta",
    "message": "46.3",
-   "text": "signs "
-  },
-  {
-   "v": 1,
-   "seq": 60,
-   "at": "2026-12-07T12:00:59.000Z",
-   "run": "thread-run",
-   "turn": "request-1",
-   "type": "message.delta",
-   "message": "46.3",
-   "text": "off on Thursday."
+   "text": "signs off on Thursday."
   },
   {
    "v": 1,

@@ -26,7 +26,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.opened",
-   "ask": "approval-05147dfb-8662-40d3-9ba4-df631ecbadf1",
+   "ask": "approval-6c1facb9-66fb-40d8-b281-319f8c0fda35",
    "kind": "approval",
    "title": "Run ask_question",
    "options": [
@@ -54,7 +54,7 @@
    "waiting": {
     "on": "answer",
     "detail": "Run ask_question",
-    "ask": "approval-05147dfb-8662-40d3-9ba4-df631ecbadf1"
+    "ask": "approval-6c1facb9-66fb-40d8-b281-319f8c0fda35"
    }
   },
   {
@@ -64,7 +64,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "05147dfb-8662-40d3-9ba4-df631ecbadf1",
+   "tool": "6c1facb9-66fb-40d8-b281-319f8c0fda35",
    "name": "ask_question",
    "kind": "question",
    "title": "Run ask_question",
@@ -77,7 +77,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.closed",
-   "ask": "approval-05147dfb-8662-40d3-9ba4-df631ecbadf1",
+   "ask": "approval-6c1facb9-66fb-40d8-b281-319f8c0fda35",
    "outcome": "answered"
   },
   {
@@ -96,7 +96,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "05147dfb-8662-40d3-9ba4-df631ecbadf1",
+   "tool": "6c1facb9-66fb-40d8-b281-319f8c0fda35",
    "name": "ask_question",
    "kind": "question",
    "title": "Run ask_question",

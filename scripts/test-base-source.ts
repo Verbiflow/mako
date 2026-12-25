@@ -376,6 +376,40 @@ async function readsGrowth() {
   }
 }
 
+/** A block said as a changed record's copy is prepared waits for its batch, not in the blocks: the copy waits for it too. */
+async function waitsForASaidBlock() {
+  const f = fixture()
+  const id = randomUUID()
+  try {
+    const first = f.host()
+    await first.capture(id, f.path)
+    await waitFor(() => Boolean(first.snapshot(id)?.baseSource), "held")
+    await first.stop()
+    f.native.page = pageOf(f.path, ["first ask", "first answer", "second ask", "second answer", "asked in the CLI", "answered there"])
+    const second = f.host()
+    second.snapshot(id)
+    await waitFor(() => second.snapshot(id)?.base?.entries.length === 6, "the session's newer turns are read")
+    const original = second.snapshot(id)!.base!
+    f.native.page = pageOf(f.path, ["one more ask", "one more answer"])
+    const writeAhead = LiveJournal.prototype.writeAhead
+    const stage = mock.method(LiveJournal.prototype, "writeAhead", async function (this: LiveJournal, page: ThreadPage) {
+      await writeAhead.call(this, page)
+      second["records"].get(id)!.updates.push({ kind: "text", id: "said", text: "Said while the copy was prepared" })
+    })
+    try {
+      const newer = await second.refreshedSnapshot(id)
+      assert.equal(stage.mock.callCount(), 1, "a changed native record prepares its copy in slices")
+      assert.deepEqual(newer?.base, original, "a refresh can't replace the history a block said meanwhile would land after")
+    } finally {
+      stage.mock.restore()
+    }
+    await second.stop()
+    console.log("PASS: a block said as the copy is prepared holds the copy back")
+  } finally {
+    await f.cleanup()
+  }
+}
+
 /** Codex compresses an idle rollout in place: the session is found by its identity, its history read with no new copy or hold. */
 async function followsMovedSession() {
   const f = fixture()
@@ -839,6 +873,7 @@ await materializesWhenPartial()
 await keepsRows()
 await staleViewThenRefresh()
 await readsGrowth()
+await waitsForASaidBlock()
 await followsMovedSession()
 await settlesMovedCopy()
 await sweepsAgain()
