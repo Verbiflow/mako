@@ -85,8 +85,9 @@ merged it again and moved the page for every reader once more. Everything else
 that moves (the session, usage, the requests' own fields) is kept: the merge is
 checked again after the write ahead of it and lands on the conversation as it
 is then, never as it was when the read began. A completion of a turn a crash
-cut off holds to the whole snapshot, since it is of the very requests it read
-(`scripts/test-record-merge-fence.ts`, `scripts/test-base-source.ts`). A paged window, which read everything it
+cut off, or a compaction's recovery, holds to the whole snapshot, since each is
+of the very requests it read (`scripts/test-record-merge-fence.ts`,
+`scripts/test-base-source.ts`). A paged window, which read everything it
 held again for every page change (9 of a watcher's 12 reads in six turns), now
 takes the new page into what it holds (`splicedBase`, `splicePage`): its earlier
 entries stay, the page's replace the rest from where it began, and its view and
