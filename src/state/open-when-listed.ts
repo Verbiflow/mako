@@ -74,12 +74,19 @@ function watchScreen(changed: () => void): () => void {
   return () => stops.forEach((stop) => stop())
 }
 
+/** A watch on the person, taken before an action waits (`personMoves`). */
+export interface PersonMoves {
+  /** True once the person moved the screen since, and from then on. */
+  moved: () => boolean
+  /** Ends the watch, once the wait is over. */
+  stop: () => void
+}
+
 /**
  * Whether the person moves the screen from here before an action that waits lands: an explicit open, or any change to
- * what's on screen the window didn't make, by the same rule that lets a held ask go. `moved` stays true once they did;
- * `stop` ends the watch once the wait is over.
+ * what's on screen the window didn't make, by the same rule that lets a held ask go.
  */
-export function personMoves(): { moved: () => boolean; stop: () => void } {
+export function personMoves(): PersonMoves {
   const mine = unmoved()
   let changed = false
   const stop = watchScreen(() => (changed = true))

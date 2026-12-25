@@ -1343,7 +1343,7 @@ async function planBuild(n: number) {
       assert.ok(draftText(key).includes(proposedPlanReply(plan, "implement")), "carrying the plan's implementation request")
       return draft
     },
-    focused: () => focus.mock.calls.some((call) => (call.arguments[0] as Event).type === "mako:focus-composer"),
+    focused: () => focus.mock.calls.some((call) => call.arguments[0]?.type === "mako:focus-composer"),
     done() {
       stops.mock.restore()
       focus.mock.restore()
