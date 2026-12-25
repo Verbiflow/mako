@@ -2,21 +2,24 @@ import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { connect } from "node:net"
 import { join } from "node:path"
 import { z } from "zod"
 
-// A scorecard run (scripts/scorecard-sync.ts, both devices on this computer) ended by Ctrl-C partway: once its devices'
-// hosts have started, SIGINT to its process group, as a terminal sends it. What the run started is undone, newest
-// first: its devices stop their hosts and remove their folders, then its links and its cloud close, and it exits 130.
-// What a device couldn't undo is counted by the run (`cleaning up: …`), though Ctrl-C ended that device before the run
-// asked it to stop. Its hosts are stand-ins, never a real host: on the host's socket they answer the two calls a
-// device's stop makes (`quitHost`), and either quit as a real host does (one of them heard only once it's up, as a host
-// still starting is) or, to reach the stop's last stages, stay: one until it's signalled, the other until it's killed. Its model is the scripted stand-in. Its folders are under the temp
-// folder's `scorecard-driver-*`, and its hosts' runtime folders are the temp folder's `mako-host-*` (a socket in a
-// deeper folder would pass macOS's 104-byte limit); a test that fails removes each that the run said was its own, and
-// one killed outright leaves them.
+// A scorecard run (scripts/scorecard-sync.ts, both devices on this computer) ended partway, once its devices' hosts
+// have started: by Ctrl-C, SIGINT to its process group as a terminal sends it, or by a device killed outright. What the
+// run started is undone, newest first: its devices stop their hosts and remove their folders, then its links and its
+// cloud close. What a device couldn't undo is counted by the run (`cleaning up: …`), even when Ctrl-C ended that device
+// before the run asked it to stop, and a host whose device was killed is stopped by the run itself (`endHost`).
+//
+// Its hosts are stand-ins, never a real host: on the host's socket they answer the two calls a device's stop makes
+// (`quitHost`), and quit as a real host does or stay, to reach the stop's later stages. Each step that must come after
+// another waits for it, in files under `hosts/` the stand-ins and the test write. Its model is the scripted stand-in.
+// Its folders are under the temp folder's `scorecard-driver-*`, and its hosts' runtime folders are the temp folder's
+// `mako-host-*` (a socket in a deeper folder would pass macOS's 104-byte limit); a test that fails removes each that the
+// run said was its own, and one killed outright leaves them.
 /** A bound raced against what holds the process anyway (a child, a connection): it doesn't hold it itself. */
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref())
 /** A wait between looks, which holds the process: once a run's driver has gone nothing else may, and the test must still fail, and clean up. */
@@ -29,47 +32,46 @@ const alive = (pid: number) => {
     return false
   }
 }
+// Electron installs itself on its first `require` in a fresh node_modules, which two runs' devices at once would race.
+createRequire(import.meta.url)("electron")
 
-type Hosts = "quit" | "stay"
-/** What a stand-in host was given of a direct route: the port its owner says (`MAKO_DIRECT_SAID_PORT`), and its own. */
-const DirectSchema = z.object({ routes: z.string().nullable(), said: z.string().nullable(), lan: z.number().nullable() })
+/**
+ * How a run ends, and what its hosts do:
+ * - "quit": Ctrl-C, and both hosts quit when asked. The owner's says it started, but listens only once the test has
+ *   sent its SIGINT (`go`), as a host still coming up when a run is ended: its quit has to wait until it can be heard.
+ * - "stay": Ctrl-C. The owner's host quits when asked, leaving a process that names its device's folder until the test
+ *   lets it go (`release`), as what a host started can outlive it. The watcher's stays through its SIGTERM, so it's killed.
+ * - "killed": the owner's device is killed outright. Both hosts stay until a SIGTERM.
+ */
+type End = "quit" | "stay" | "killed"
+/** What a stand-in host was given (a direct route: the port its owner says, `MAKO_DIRECT_SAID_PORT`, and its own) and its device. */
+const GivenSchema = z.object({ routes: z.string().nullable(), said: z.string().nullable(), lan: z.number().nullable(), device: z.number() })
 
 /**
  * A host that answers on its socket as a host does to a device's stop (`mako:lifecycle-state`, then
- * `mako:lifecycle-command` to quit) and, with "quit", exits as a real host does then: the first of a run's two to start
- * (`first` holds its id) says it started 3 s before it listens, as a host still coming up when the run is ended, the
- * other once it listens. With "stay" it stays: the owner's (the one with a direct port) through a SIGTERM as well, so
- * it's killed, and the watcher's until that SIGTERM, when it leaves a process naming its device's folder for 15 s (`left`
- * holds its id), as what a host started can outlive it. It answers nothing else, so its device's start waits on it as on
- * a host still starting. It writes down what it was given of a direct route, and listens on its own direct port, should
- * it have one, as a host does.
+ * `mako:lifecycle-command` to quit, which it notes in `quit-<pid>`), as `end` has it. It answers nothing else, so its
+ * device's start waits on it as on a host still starting. The owner's is the one given a direct port (every run's
+ * route is direct), on which it listens as a host does. It writes down what it was given, and says it started (its id
+ * in `hosts/`) once it listens, or, the "quit" owner's, before.
  */
-const standIn = (hosts: string, mode: Hosts) => `const { mkdirSync, readFileSync, writeFileSync } = require("node:fs")
+const standIn = (hosts: string, end: End) => `const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs")
 const { dirname, join } = require("node:path")
+const hosts = ${JSON.stringify(hosts)}
+const end = ${JSON.stringify(end)}
 const socket = process.env.MAKO_WEB_SOCKET
 mkdirSync(dirname(socket), { recursive: true })
 const state = (operation) => ({ work: [], revision: "1", operation })
-let first = false
-try {
-  writeFileSync(join(${JSON.stringify(hosts)}, "first"), String(process.pid), { flag: "wx" })
-  first = true
-} catch {}
 let lan = null
 try {
   lan = JSON.parse(readFileSync(join(process.env.MAKO_DATA_ROOT, "direct", "ports.json"), "utf8")).lan
 } catch {}
-writeFileSync(join(${JSON.stringify(hosts)}, process.pid + ".json"), JSON.stringify({ routes: process.env.MAKO_DIRECT_ROUTES ?? null, said: process.env.MAKO_DIRECT_SAID_PORT ?? null, lan }))
+const owner = lan !== null
+writeFileSync(join(hosts, process.pid + ".json"), JSON.stringify({ routes: process.env.MAKO_DIRECT_ROUTES ?? null, said: process.env.MAKO_DIRECT_SAID_PORT ?? null, lan, device: process.ppid }))
 // A port already taken is the test's to see in what this wrote down, not a host that never starts.
-const direct = new Promise((resolve) => (lan ? require("node:net").createServer((peer) => peer.end("direct\\n")).on("error", resolve).listen(lan, "127.0.0.1", resolve) : resolve()))
-const started = () => void direct.then(() => writeFileSync(join(${JSON.stringify(hosts)}, String(process.pid)), ""))
-if (${JSON.stringify(mode)} === "stay")
-  process.on("SIGTERM", () => {
-    if (lan) return
-    // Not this host's child once it has gone (the shell's own), so its device's kill of what its host started misses it.
-    const left = require("node:child_process").spawn("/bin/sh", ["-c", "sleep 15; :", process.env.MAKO_DATA_ROOT], { detached: true, stdio: "ignore" })
-    writeFileSync(join(${JSON.stringify(hosts)}, "left"), String(left.pid))
-    process.exit(0)
-  })
+const direct = new Promise((resolve) => (owner ? require("node:net").createServer((peer) => peer.end("direct\\n")).on("error", resolve).listen(lan, "127.0.0.1", resolve) : resolve()))
+const started = () => void direct.then(() => writeFileSync(join(hosts, String(process.pid)), ""))
+const after = (file, then) => (existsSync(join(hosts, file)) ? then() : setTimeout(() => after(file, then), 50))
+if (end === "stay" && !owner) process.on("SIGTERM", () => undefined)
 const server = require("node:http").createServer((request, response) => {
   let body = ""
   request.on("data", (chunk) => (body += chunk)).on("end", () => {
@@ -77,29 +79,37 @@ const server = require("node:http").createServer((request, response) => {
     const { channel } = JSON.parse(body)
     const quit = channel === "mako:lifecycle-command"
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, value: state(quit ? { kind: "waiting", action: "quit" } : { kind: "idle" }) }))
-    if (quit && ${JSON.stringify(mode)} === "quit") setTimeout(() => process.exit(0), 50)
+    if (!quit) return
+    writeFileSync(join(hosts, "quit-" + process.pid), "")
+    if (end === "stay" && owner) {
+      // Not this host's child once it has gone (the shell's own), so nothing that ends what its host started ends it.
+      const left = require("node:child_process").spawn("/bin/sh", ["-c", 'while [ ! -e "$1" ]; do sleep 0.1; done', process.env.MAKO_DATA_ROOT, join(hosts, "release")], { detached: true, stdio: "ignore" })
+      writeFileSync(join(hosts, "left"), String(left.pid))
+    }
+    if (end === "quit" || owner) setTimeout(() => process.exit(0), 50)
   })
 })
-if (${JSON.stringify(mode)} === "quit" && first) {
+if (end === "quit" && owner) {
   started()
-  setTimeout(() => server.listen(socket), 3_000)
+  after("go", () => server.listen(socket))
 } else server.listen(socket, started)
 `
 
-async function ctrlC(mode: Hosts): Promise<{ took: number; stops: string[] }> {
+async function run(end: End): Promise<{ took: number; stops: string[] }> {
   const base = mkdtempSync(join(tmpdir(), "scorecard-driver-"))
   const host = join(base, "host")
   const hosts = join(base, "hosts")
   mkdirSync(join(host, "dist-electron"), { recursive: true })
   mkdirSync(hosts)
-  writeFileSync(join(host, "dist-electron", "entry.js"), standIn(hosts, mode))
+  writeFileSync(join(host, "dist-electron", "entry.js"), standIn(hosts, end))
   const started = () => readdirSync(hosts).filter((name) => /^\d+$/.test(name)).map(Number)
+  const signal = (file: string) => writeFileSync(join(hosts, file), "")
   /** What on this computer names the test's folder: the run's processes, while any is left. */
   const naming = () => spawnSync("ps", ["-axww", "-o", "pid=,args="], { encoding: "utf8" }).stdout.split("\n").filter((row) => row.includes(base) && !row.includes("ps -axww"))
-  const what = mode === "quit" ? "hosts that quit when asked" : "hosts that stay"
-  // Both runs' routes are direct, which gives the owner's host a direct port: in the quitting run with the owner saying
+  const what = { quit: "hosts that quit when asked", stay: "hosts that stay", killed: "a device killed outright" }[end]
+  // Every run's route is direct, which gives the owner's host a direct port: in the "quit" run with the owner saying
   // another port than its own (`--disturb-direct`).
-  const route = mode === "quit" ? ["--direct", "--disturb-direct"] : ["--direct"]
+  const route = end === "quit" ? ["--direct", "--disturb-direct"] : ["--direct"]
   const driver = spawn(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--owner", "local", "--root", join(base, "data"), "--host-folder", host, ...route], {
     stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" },
   })
@@ -112,15 +122,17 @@ async function ctrlC(mode: Hosts): Promise<{ took: number; stops: string[] }> {
     for (const deadline = Date.now() + 180_000; started().length < 2; await pause(200)) assert.ok(Date.now() < deadline && driver.exitCode === null, `both hosts start (${what}): ${said.slice(-2_000)}`)
     const kept = folders()
     assert.ok(kept.length >= 4, `the devices said their folders, theirs and their hosts' (${what}): ${kept.join(", ")}`)
-    // Both hosts' runtime folders hold their sockets by now, so each of its folders is there to be removed.
+    // Both hosts' runtime folders are there by now, each to be removed.
     for (const deadline = Date.now() + 10_000; kept.some((folder) => !existsSync(folder)); await pause(100)) assert.ok(Date.now() < deadline, `its folders are there (${what}): ${kept.filter((folder) => !existsSync(folder)).join(", ")}`)
-    const given = new Map(started().map((pid) => [pid, DirectSchema.parse(JSON.parse(readFileSync(join(hosts, `${pid}.json`), "utf8")))]))
-    if (mode === "quit") {
+    const given = new Map(started().map((pid) => [pid, GivenSchema.parse(JSON.parse(readFileSync(join(hosts, `${pid}.json`), "utf8")))]))
+    const [ownerHost, owner] = [...given].find(([, each]) => each.lan !== null) ?? []
+    const [watcherHost] = [...given].find(([, each]) => each.lan === null) ?? []
+    assert.ok(owner && ownerHost && watcherHost, `one host is the owner's, given a direct port, and one the watcher's: ${JSON.stringify([...given])}`)
+    assert.deepEqual([...given.values()].map((each) => each.routes), ["1", "1"], "both hosts take direct routes")
+    if (end === "quit") {
       // The owner's host alone has a direct port and says another, the one the run's link listens on and carries to it.
-      const owner = [...given.values()].find((each) => each.lan !== null)
-      assert.deepEqual([...given.values()].map((each) => each.routes), ["1", "1"], "both hosts take direct routes")
-      assert.ok(owner && owner.said !== null && Number(owner.said) !== owner.lan, `the owner's host says another port than its own: ${JSON.stringify([...given.values()])}`)
-      assert.deepEqual([...given.values()].filter((each) => each !== owner), [{ routes: "1", said: null, lan: null }], "the watcher's has neither")
+      assert.ok(owner.said !== null && Number(owner.said) !== owner.lan, `the owner's host says another port than its own: ${JSON.stringify([...given.values()])}`)
+      assert.deepEqual(given.get(watcherHost), { routes: "1", said: null, lan: null, device: given.get(watcherHost)?.device }, "the watcher's has neither")
       const through = await Promise.race([
         new Promise<string>((resolve, reject) => {
           let got = ""
@@ -131,39 +143,66 @@ async function ctrlC(mode: Hosts): Promise<{ took: number; stops: string[] }> {
       assert.equal(through, "direct\n", "the port it says leads to its own")
     }
     const sent = Date.now()
-    process.kill(-(driver.pid ?? 0), "SIGINT")
+    if (end === "killed") {
+      // Its own device, which started it, and names the test's folder in its command line.
+      assert.ok(naming().some((row) => Number(row.trim().split(/\s+/)[0]) === owner.device), `the owner's device is the run's (${what})`)
+      process.kill(owner.device, "SIGKILL")
+    } else process.kill(-(driver.pid ?? 0), "SIGINT")
+    // The owner's host listens only now, once the run is ending.
+    if (end === "quit") signal("go")
+    // What the owner's host left goes once the run has counted it: the run, by then, has asked the watcher to stop
+    // and the owner, which had ended.
+    const counted = `cleaning up: the owner device: its folder `
+    const releasing = (async () => {
+      while (end === "stay" && driver.exitCode === null && !said.includes(counted)) await pause(100)
+      signal("release")
+    })()
     const [code] = await Promise.race([exited, sleep(170_000).then(() => [undefined])])
+    await releasing
     const took = Date.now() - sent
     const stops = [...said.matchAll(/^.*host \d+ (stopped in|didn't stop).*$/gm)].map((match) => match[0])
-    assert.equal(code, 130, `the run ends as Ctrl-C ends it (${what}): ${said.slice(-3_000)}`)
+    assert.equal(code, end === "killed" ? 1 : 130, `the run ends as ${end === "killed" ? "a lost device" : "Ctrl-C"} ends it (${what}): ${said.slice(-3_000)}`)
     const couldnt = [...said.matchAll(/^cleaning up: (.+)$/gm)].map((match) => match[1] ?? "")
     /** The folders the run removed itself, because their devices left them. */
-    const removed = [...said.matchAll(/^removed the (\w+) device's folder (.+), which it left$/gm)].map((match) => `${match[1]} ${match[2]}`)
-    if (mode === "quit") {
+    const removed = [...said.matchAll(/^removed the (\w+) device's folder (.+), which it left$/gm)].map((match) => `${match[1]} ${match[2]}`).sort()
+    /** The hosts the run stopped itself, because their devices ended without stopping them. */
+    const ended = [...said.matchAll(/^the (\w+) device ended without stopping its host (\d+): stopping it here$/gm)].map((match) => `${match[1]} ${match[2]}`)
+    const ownerFolders = [...said.matchAll(/^\[owner\] its folder is (.+)$/gm)].map((match) => `owner ${match[1]}`).sort()
+    const fast = (line: string) => /stopped in [0-9.]+ s$/.test(line) && Number(/in ([0-9.]+) s/.exec(line)?.[1]) < 15
+    const signalled = (line: string) => /stopped in (3\d|4\d)\.\d s$/.test(line)
+    if (end === "quit") {
       assert.deepEqual(couldnt, [], `with nothing it couldn't undo (${what})`)
-      assert.equal(stops.filter((line) => /host \d+ stopped in [0-9.]+ s$/.test(line)).length, 2, `each host stops as asked (${what}): ${stops.join("; ")}`)
-      // By its devices themselves: the run removes a device's folder itself only when that device left it.
+      assert.equal(stops.filter(fast).length, 2, `each host stops as asked, within seconds (${what}): ${stops.join("; ")}`)
+      assert.ok(existsSync(join(hosts, `quit-${ownerHost}`)), `the owner's host was asked to quit once it listened (${what})`)
       assert.deepEqual(removed, [], `each folder removed by its own device (${what})`)
+    } else if (end === "stay") {
+      // The watcher's device killed its host, which wouldn't stop, and said so as the run asked it to stop. The
+      // owner's said its folder stays as it ended, before the run asked: the run counts both, and removes that folder
+      // once what named it has gone.
+      const left = existsSync(join(hosts, "left")) ? readFileSync(join(hosts, "left"), "utf8") : "(none)"
+      const ownerFolder = /^\[owner\] its folder is (.+)$/m.exec(said)?.[1]
+      assert.deepEqual(couldnt, [`the watcher device: host ${watcherHost} didn't stop; killing it, which can leave what it started`, `the owner device: its folder ${ownerFolder} stays: sh ${left} outlived its host and still name it`], `with what it couldn't undo counted (${what}): ${said.slice(-3_000)}`)
+      assert.equal(stops.filter(fast).length, 1, `the owner's host stops as asked (${what}): ${stops.join("; ")}`)
+      assert.deepEqual(removed, [`owner ${ownerFolder}`], `and the run removed the folder the owner left (${what})`)
     } else {
-      // The watcher's host stops once signalled, and what it left names the watcher's folder: the watcher says its
-      // folder stays, and the run removes it once that has gone. The owner's device killed its host, which wouldn't stop,
-      // and said so; the run counts that too, though Ctrl-C ended that device before the run, done with the watcher,
-      // asked it to stop.
-      const stubborn = [...given].find(([, each]) => each.lan !== null)?.[0]
-      const left = existsSync(join(hosts, "left")) ? readFileSync(join(hosts, "left"), "utf8") : "(none: its host had no SIGTERM)"
-      const watcherFolder = /^\[watcher\] its folder is (.+)$/m.exec(said)?.[1]
-      assert.deepEqual(couldnt, [`the watcher device: its folder ${watcherFolder} stays: sh ${left} outlived its host and still name it`, `the owner device: host ${stubborn} didn't stop; killing it, which can leave what it started`], `with what it couldn't undo counted (${what}): ${said.slice(-3_000)}`)
-      assert.equal(stops.filter((line) => /host \d+ stopped in (3\d|4\d)\.\d s$/.test(line)).length, 1, `the watcher's host stops once signalled (${what}): ${stops.join("; ")}`)
-      assert.deepEqual(removed, [`watcher ${watcherFolder}`], `and the run removed the folder the watcher left (${what})`)
+      // The watcher's host stops once signalled. The owner's device stopped nothing: the run stops its host, through
+      // the host's own stop by signal, and removes its folders.
+      assert.deepEqual(couldnt, [], `with nothing it couldn't undo (${what}): ${said.slice(-3_000)}`)
+      assert.equal(stops.filter(signalled).length, 1, `the watcher's host stops once signalled (${what}): ${stops.join("; ")}`)
+      assert.deepEqual(ended, [`owner ${ownerHost}`], `the run stopped the owner's host itself (${what})`)
+      assert.deepEqual(removed, ownerFolders, `and removed the owner's folders (${what})`)
     }
+    if (end !== "killed") assert.deepEqual(ended, [], `a device that stopped stopped its own host (${what})`)
     assert.deepEqual(started().filter(alive), [], `its hosts ended (${what})`)
     assert.deepEqual(kept.filter((folder) => existsSync(folder)), [], `its folders removed, its hosts' too (${what})`)
     assert.deepEqual(readdirSync(join(base, "data")), [], `nothing left where its devices' data went (${what})`)
     assert.deepEqual(naming(), [], `and nothing of it still running (${what})`)
     return { took, stops }
   } finally {
-    // Only what is this run's: its driver's group, while it leads one, and its own stand-ins, whose command lines name
-    // its folder (a process id may since be another's).
+    signal("go")
+    signal("release")
+    // Only what is this run's: its driver's group, while it leads one, and its own stand-ins and what they left, whose
+    // command lines name its folder (a process id may since be another's).
     try {
       if (driver.exitCode === null && driver.signalCode === null) process.kill(-(driver.pid ?? 0), "SIGKILL")
     } catch {
@@ -177,13 +216,15 @@ async function ctrlC(mode: Hosts): Promise<{ took: number; stops: string[] }> {
   }
 }
 
-// Both at once, each its own run: one whose hosts quit as asked, the stop a real host takes, and one whose hosts stay,
-// which the device's stop signals once they've had their time (`HOST_STOP_MS`), and then kills. Each run's own cleanup
-// is done before a failure ends the test.
-const [quitting, staying] = await Promise.allSettled([ctrlC("quit"), ctrlC("stay")])
-if (quitting.status === "rejected" || staying.status === "rejected") {
-  const failed = [quitting, staying].flatMap((run) => (run.status === "rejected" ? [run.reason] : []))
-  throw failed.length === 1 ? failed[0] : new AggregateError(failed, "both runs failed")
-}
-assert.ok(quitting.value.took < 15_000, `a run whose hosts quit undoes itself in seconds: ${quitting.value.took} ms (${quitting.value.stops.join("; ")})`)
-process.stdout.write(`scorecard driver: a run ended by Ctrl-C partway undoes what it started, and counts what its devices couldn't (${(quitting.value.took / 1000).toFixed(1)} s with hosts that quit, ${(staying.value.took / 1000).toFixed(1)} s with hosts that stay)\n`)
+// The run whose hosts stay alongside the two others, one after the other: the first whose hosts quit as asked, the
+// stop a real host takes, then the one with a device killed outright. Each run's own cleanup is done before a failure
+// ends the test.
+const quitting = run("quit")
+const killing = quitting.then(() => run("killed"), () => run("killed"))
+const results = await Promise.allSettled([quitting, run("stay"), killing])
+const failed = results.flatMap((each) => (each.status === "rejected" ? [each.reason] : []))
+if (failed.length) throw failed.length === 1 ? failed[0] : new AggregateError(failed, `${failed.length} runs failed`)
+const [quit, stay, killed] = results.map((each) => (each.status === "fulfilled" ? each.value : { took: 0, stops: [] }))
+assert.ok(quit && stay && killed)
+assert.ok(quit.took < 15_000, `a run whose hosts quit undoes itself in seconds: ${quit.took} ms (${quit.stops.join("; ")})`)
+process.stdout.write(`scorecard driver: a run ended partway undoes what it started, and counts what its devices couldn't (${(quit.took / 1000).toFixed(1)} s with hosts that quit, ${(stay.took / 1000).toFixed(1)} s with hosts that stay, ${(killed.took / 1000).toFixed(1)} s with a device killed)\n`)
