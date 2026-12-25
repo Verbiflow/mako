@@ -28,7 +28,7 @@ import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mak
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
 import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
-import { closeLive, currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
+import { closeLive, currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, goneSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
 type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean }
 /**
@@ -134,14 +134,14 @@ function openRead(id: string | undefined): LiveRead {
   return id === undefined ? { since: unplacedReadGoesOut() } : { id, since: readsSince(), out: readGoesOut(id) }
 }
 
-/** The read's answer is `snapshot`: its verdict (`readVerdict`, or past when its conversation was unlisted since). */
+/** The read's answer is `snapshot`: its verdict (`readVerdict`, or past when its conversation was unlisted or closed since). */
 function answerVerdict(read: LiveRead, snapshot: LiveSnapshot): "take" | "waited" | "older" | "past" {
   if (read.out && read.id === snapshot.session.id) {
     const verdict = readVerdict(read.id, read.out, snapshot)
     read.out = undefined
     return verdict
   }
-  return unlistedSince(snapshot.session.id, read.since) ? "past" : "take"
+  return goneSince(snapshot.session.id, read.since) ? "past" : "take"
 }
 
 /**
@@ -651,10 +651,10 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       if (hydration.superseded || read.unlisted || read.closed) return false
       restored = true
       // Its canonical answer may name another conversation. Weigh that conversation's retirement before settling
-      // the requested read: settling the last read clears the record of what was unlisted while it was out.
-      const unlisted = snapshot && !("kind" in snapshot) && unlistedSince(snapshot.session.id, since)
+      // the requested read: settling the last read clears the record of what went (unlisted or closed) while it was out.
+      const gone = snapshot && !("kind" in snapshot) && goneSince(snapshot.session.id, since)
       // Taken newer meanwhile, held still or not (let go of, or no longer listed): that's newer than what it says.
-      if (readAnswered(id, read, snapshot && !("kind" in snapshot) ? snapshot : null, fresh) || unlisted) {
+      if (readAnswered(id, read, snapshot && !("kind" in snapshot) ? snapshot : null, fresh) || gone) {
         if (!acpStore.get().conversations[id]) pending.delete(id)
         restoredLive(id)
         const state = acpStore.get()

@@ -40,14 +40,14 @@ export type Received = { from: "said"; epoch?: string; revision?: number; unlist
 const taking = new Map<string, number>()
 
 /**
- * Every conversation unlisted or closed while any read is out, by when (`unlistedSince`), so a read's answer about one
+ * Every conversation unlisted or closed while any read is out, by when (`goneSince`), so a read's answer about one
  * it didn't name (a path's owner, a capture of a session another conversation holds, a start another host took, a move
  * that kept the conversation, the rewinds a host recovers) is weighed as one about the conversation it was keyed by is.
  * And how many reads out name no conversation at all.
  */
-const unplaced = { out: 0, said: 0, unlisted: new Map<string, number>() }
+const unplaced = { out: 0, said: 0, gone: new Map<string, number>() }
 
-/** When a read goes out, by what has been unlisted since: what `unlistedSince` weighs its answer against. */
+/** When a read goes out, by what has gone (unlisted or closed) since: what `goneSince` weighs its answer against. */
 export function readsSince(): number {
   return unplaced.said
 }
@@ -58,23 +58,23 @@ export function unplacedReadGoesOut(): number {
   return unplaced.said
 }
 
-/** That read is answered. With no read left out, what was unlisted meanwhile is nobody's to weigh. */
+/** That read is answered. With no read left out, what went meanwhile is nobody's to weigh. */
 export function unplacedReadAnswered(): void {
   unplaced.out = Math.max(0, unplaced.out - 1)
   readsSettled()
 }
 
-/** With no read of any conversation out, what was unlisted meanwhile is nobody's to weigh. */
+/** With no read of any conversation out, what went meanwhile is nobody's to weigh. */
 export function readsSettled(): void {
-  if (!unplaced.out && !readsOut.size) unplaced.unlisted.clear()
+  if (!unplaced.out && !readsOut.size) unplaced.gone.clear()
 }
 
 /**
  * Whether conversation `id` was unlisted or closed after a read that went out at `since`: its answer of it speaks for
  * nothing held.
  */
-export function unlistedSince(id: string, since: number): boolean {
-  return (unplaced.unlisted.get(id) ?? -1) > since
+export function goneSince(id: string, since: number): boolean {
+  return (unplaced.gone.get(id) ?? -1) > since
 }
 
 /**
@@ -153,10 +153,10 @@ export function closeLive<T>(id: string, take: () => T): T {
 
 /**
  * Conversation `id` is gone from this window (its host unlisted it, or the person closed it): while any read is out, a
- * read that names no conversation, or another, weighs an answer that turns out to be of `id` by it (`unlistedSince`).
+ * read that names no conversation, or another, weighs an answer that turns out to be of `id` by it (`goneSince`).
  */
 function goneWhileReading(id: string): void {
-  if (unplaced.out || readsOut.size) unplaced.unlisted.set(id, (unplaced.said += 1))
+  if (unplaced.out || readsOut.size) unplaced.gone.set(id, (unplaced.said += 1))
 }
 
 /**

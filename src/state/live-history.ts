@@ -3,7 +3,7 @@ import { cloudHold, holdCloud } from "./cloud-recovery"
 import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { getMako } from "@/lib/bridge"
 import { acpStore, replaceAcpConversation } from "@/state/acp-state"
-import { receiveLive, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut } from "@/state/live-door"
+import { receiveLive, goneSince, unplacedReadAnswered, unplacedReadGoesOut } from "@/state/live-door"
 import { projectAcp, projectLive } from "@/state/live-projection"
 import { responseText, type Exchange } from "@/lib/exchanges"
 import type { LiveSnapshot } from "@/lib/types"
@@ -201,7 +201,7 @@ export function loadReleasedLiveTurn(id: string, turnId: string): Promise<void> 
     const release = transcriptReaders.protect(liveReadingSource(id), turnId)
     const isCurrent = () => {
       const current = acpStore.get().conversations[id]
-      return !unlistedSince(id, since) && current?.kind === "live" && current.epoch === owner.epoch && current.sessionId === owner.sessionId
+      return !goneSince(id, since) && current?.kind === "live" && current.epoch === owner.epoch && current.sessionId === owner.sessionId
     }
     try {
       const { recaptureLive, withLiveView } = await import("@/state/live-recovery")
