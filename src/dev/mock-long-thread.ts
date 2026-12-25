@@ -1,5 +1,7 @@
 import type { Entry } from "@mako/sessions/entries"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
+import { UNREPAIRED_READ } from "@mako/host/contracts/live-conversations"
+import { electronRefusal } from "./mock-electron-error"
 import type { LiveRequest, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 import { arrayBlocks, historyCapture, historyPage, historyRange, HistoryVersions, type HistoryValue } from "@mako/host/contracts/history-pages"
 import { promptWords, snapshotPromptIndex } from "@mako/host/contracts/prompt-index"
@@ -11,6 +13,15 @@ import type { ThreadRef } from "@/lib/types"
  * Mako's journal, read a page at a time as a host serves it: the snapshot holds the newest page, earlier pages and
  * ranges come from the same contract functions the host's reader calls, and the prompt index from the same build.
  * What the turn navigator is checked against: a tick for every question, loaded or not.
+ * `&repairing`: this desk's host began reading the account's list again, after it missed an update, just as the window
+ * read the Thread's newest page. Every read after it (an earlier page, a turn this window let go of, its view read
+ * again, the prompt index, the rest of the newest turn's long command output) is refused as the host refuses a read it
+ * can't confirm yet, until `window.longScene.repaired()` says the repair completed, as the host says it (`live-listed`
+ * with `ownerBack`). `window.longScene.repair()` begins one later, and `window.longScene.restarted()` ends one as this
+ * desk's host restarting does: the new host refused nothing, so it names nothing. `window.longScene.batch()` sends a
+ * batch of the Thread's, which a window holding no view of it can't merge.
+ * `&release`: the window lets go of this Thread's turns past a small budget (64 KB, where a desk allows 24 MB), as it
+ * does of a long one's, so a turn scrolled back to is read again.
  */
 
 export const LONG_THREAD = "10a90000-0000-4000-8000-0000000010a9"
@@ -73,7 +84,11 @@ function turnEntries(turn: number): Entry[] {
     input: "{\"path\":\"src/components/transcript/conversation-timeline.tsx\"}", output: "export function ConversationTimeline", status: "completed" }
   if (turn < RECORDED) return [{ ...said, id: `long-user-${turn}` }, { ...read, id: `long-read-${turn}` }, { ...answer, id: `long-text-${turn}` }]
   const steer: Entry[] = turn % 31 === 10 ? [{ type: "user", text: "Also keep the old reader working.", steeringFor: requestId(turn), at: at(turn) + 30_000 }] : []
-  return [{ ...said, requestId: requestId(turn) }, read, ...steer, answer]
+  // The newest turn ran the transcript tests too, whose output is longer than a page carries: its rest is read when its
+  // row opens.
+  const ran: Entry[] = turn === TURNS - 1 ? [{ type: "tool", id: "long-run", toolKind: "execute", title: "npm run test:transcript",
+    input: "{\"command\":\"npm run test:transcript\"}", output: `${"ok: keeps its rows by path\n".repeat(120)}all passed`, status: "completed" }] : []
+  return [{ ...said, requestId: requestId(turn) }, read, ...ran, ...steer, answer]
 }
 
 function requests(): LiveRequest[] {
@@ -119,13 +134,17 @@ export function longSummary(snapshot: LiveSnapshot): LiveSummary {
 export const LONG_TITLE = TITLE
 
 /** A paged reader of the scene's one conversation, answering each read as the host's reader would. */
-export function longReader(snapshot: LiveSnapshot): (input: LiveHistoryRead) => HistoryValue {
+export function longReader(snapshot: LiveSnapshot, repairing: () => boolean = () => false): (input: LiveHistoryRead) => HistoryValue {
   const token = "10a90000-0000-4000-8000-00000000703e"
   const versions = new HistoryVersions()
   const live = arrayBlocks(snapshot.blocks)
   const expired = () => new Error("This history view expired. Open the conversation again to refresh it.")
+  // A repair refuses every read the window makes once it holds the view it opened with.
+  let viewed = false
   return (input) => {
+    if (viewed && repairing()) throw electronRefusal("mako:live-read", UNREPAIRED_READ)
     if (input.kind === "snapshot") {
+      viewed = true
       if (input.ifCurrent?.token === token && input.epoch === EPOCH && input.ifCurrent.revision === snapshot.revision)
         return { kind: "unchanged", token, revision: snapshot.revision, epoch: EPOCH }
       return historyCapture(token, snapshot, versions, input.epoch === EPOCH ? input.from : undefined, live)
