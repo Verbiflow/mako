@@ -966,6 +966,22 @@ test("a Retry-After is read as HTTP says it, seconds or a date; anything else, o
   assert.equal(retryAfterMs("99999999", now), undefined)
 })
 
+test("a sign-out before a lost read goes once more is a sign-out to its caller, never the cloud unanswered", async () => {
+  const { network, mac, logged } = await behindDroppingProxy()
+  try {
+    // The kept connection closes 150 ms after the list's read arrives; the Mac signs out before then, so the read
+    // that would go again on a new connection is for an account that's gone.
+    network.dropKept(1, 150)
+    const read = mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+    await delay(50)
+    await mac.accounts.signOut()
+    const error = await read
+    assert.ok(error instanceof SignedOut, `the account went before it went again: ${String(error)}`)
+    const said = logged.filter((fields) => fields.route === "sessions.list" && fields.outcome !== "retry")
+    assert.deepEqual(said, [], "nothing says the cloud left it unanswered")
+  } finally { await mac.accounts.close() }
+})
+
 test("a read goes out twice at most, however many kept connections the cloud closed", async () => {
   const { cloud, network, mac, outcomes } = await behindDroppingProxy(2)
   try {
