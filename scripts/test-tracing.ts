@@ -245,12 +245,24 @@ try {
     // A busy cloud that said when: that's when it's read, and nothing is offered while another sign may come.
     recorder.listRead({ failed: "busy", error: "busy", reads: 2, failingMs: 0, signsLeft: true, retryMs: 30_000 })
     assert.deepEqual({ fix: threadList()?.failing?.fix, said: threadList()?.failing?.said },
-      { fix: undefined, said: "The Mako cloud is busy, so your other devices' Threads aren't listed yet. It asked to be asked again in 30 s, and Mako reads the list then." })
+      { fix: undefined, said: "The Mako cloud is busy, so your other devices' Threads aren't listed yet. It asked to be asked again later, and Mako reads the list then." })
     // Its time is all that's left: the person needn't wait for it.
     recorder.listRead({ failed: "busy", error: "busy", reads: 3, failingMs: 0, signsLeft: false, retryMs: 3_600_000 })
     assert.deepEqual({ fix: threadList()?.failing?.fix, said: threadList()?.failing?.said }, {
       fix: "read-again",
-      said: "The Mako cloud is still too busy to list your other devices' Threads, though it answers other calls. It asked to be asked again in 3600 s, and Mako reads the list then.",
+      said: "The Mako cloud is still too busy to list your other devices' Threads, though it answers other calls. It asked to be asked again later, and Mako reads the list then.",
+    })
+    // A wait under a second is said no differently: there's no time in the words to round.
+    recorder.listRead({ failed: "busy", error: "busy", reads: 4, failingMs: 0, signsLeft: true, retryMs: 300 })
+    assert.match(threadList()?.failing?.said ?? "", /asked to be asked again later, and Mako reads the list then\.$/)
+    // A refusal says what reads it again, and offers nothing: the cloud would refuse a read the person asked for too.
+    recorder.listRead({ failed: "refused", error: "Not this account's.", reads: 1, failingMs: 0, signsLeft: true })
+    assert.deepEqual({ fix: threadList()?.failing?.fix, said: threadList()?.failing?.said }, {
+      fix: undefined, said: "The Mako cloud refused to list your other devices' Threads. Mako reads the list again once the cloud answers another call or the list changes.",
+    })
+    recorder.listRead({ failed: "refused", error: "Not this account's.", reads: 2, failingMs: 0, signsLeft: false })
+    assert.deepEqual({ fix: threadList()?.failing?.fix, said: threadList()?.failing?.said }, {
+      fix: undefined, said: "The Mako cloud refused to list your other devices' Threads. Mako reads the list again when it changes, or when this Mac links to the cloud again.",
     })
     recorder.listRead({ failed: "unreadable", error: "This version of Mako can't read the Mako cloud's answer.", reads: 2, failingMs: 0, signsLeft: true })
     assert.equal(threadList()?.failing?.fix, "update", "an answer this build can't read is fixed by another build")

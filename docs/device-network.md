@@ -441,7 +441,9 @@ Meanwhile the `thread-list` sync area stands as failing, in words for each kind.
 write no line: Diagnostics counts them. There's a line when it starts failing, each time how it fails changes, and when
 it's read whole again, saying how many reads failed (`docs/tracing.md`). While a sign may still come, the words say what
 reads it; once every sign has had its read, they say the cloud answers the rest but not the list, and Diagnostics offers
-Read the list again, its one fix, rather than promise a read that won't come. An answer this build can't read is fixed
+Read the list again, its one fix, rather than promise a read that won't come; a refusal offers nothing, since the cloud
+would refuse that read too. A busy cloud's time to ask again isn't said as a number, which would be wrong a second
+later. An answer this build can't read is fixed
 only by another build: Diagnostics offers Restart to update when one is ready, a check where none is known yet and what
 it found, and nothing on a build that's already the newest or doesn't update. Signed out, the list waits on a sign-in.
 A snapshot older than a gap's repair isn't the list read whole, so

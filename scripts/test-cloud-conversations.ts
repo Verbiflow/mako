@@ -5491,8 +5491,8 @@ test("a list read that failed is read once the cloud answers again, for every ki
       assert.equal(reads, signs, `${name}: read once for each sign while it fails (${reads})`)
       await quietSpell()
       assert.equal(reads, signs, `${name}: not read again on the same signs: no loop`)
-      assert.deepEqual({ state: area()?.state, fix: area()?.failing?.fix }, { state: "failing", fix: kind === "unreadable" ? "update" : "read-again" },
-        `${name}: with no sign left, the area offers the one fix`)
+      assert.deepEqual({ state: area()?.state, fix: area()?.failing?.fix }, { state: "failing", fix: kind === "unreadable" ? "update" : kind === "refused" ? undefined : "read-again" },
+        `${name}: with no sign left, the area offers the one fix, and none the cloud would refuse again`)
       assert.equal(shown(), false)
       // Another route failing and answering again, as one polled every 45 s may, says nothing of a list that failed while
       // the rest answered: however often it flaps, nothing reads the list.
