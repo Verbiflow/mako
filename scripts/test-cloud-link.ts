@@ -1,14 +1,7 @@
 import assert from "node:assert/strict"
-import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs"
-import { open, type FileHandle } from "node:fs/promises"
-import { createRequire, syncBuiltinESMExports } from "node:module"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { mock } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
-import zlib from "node:zlib"
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
 import { PING, PONG, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS } from "@mako/protocol"
@@ -25,30 +18,11 @@ function mockMonotonic(): void {
   mock.method(performance, "now", () => Date.now())
 }
 
-/**
- * A deadline decides after a trip through the threadpool (cloud-link's `#answerWithin`), which the mock timers don't
- * move: the trips under way are counted, so `advance` can wait for each to be back.
- */
-let trips = 0
-const deflateRaw = zlib.deflateRaw
-Reflect.set(zlib, "deflateRaw", (buffer: Buffer, back: (...answer: unknown[]) => void) => {
-  trips += 1
-  deflateRaw(buffer, (...answer) => { trips -= 1; back(...answer) })
-})
-syncBuiltinESMExports()
-
-const turn = () => new Promise<void>((resolve) => setImmediate(resolve))
-
-/**
- * Timers run first after a stall. Deliver queued socket events before the check phase, then let a deadline that fell
- * due decide: after its trip through the threadpool, and the I/O turn after it.
- */
+/** Timers run first after a stall. Deliver queued socket events before the check phase. */
 async function advance(ms: number, queued?: () => void): Promise<void> {
   mock.timers.tick(ms)
   queued?.()
-  await turn()
-  while (trips > 0) await turn()
-  await turn()
+  await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
 /** Idle accounts keep their old cadence; only current ownership waits get immediate probes. */
@@ -130,9 +104,7 @@ async function heartbeatDeadline(): Promise<void> {
       delayed.checkWaiting()
       await advance(3_100, reply)
       assert.equal(socket.readyState, Socket.OPEN, "a queued ownership reply wins over a late timer")
-      // Decided a step late, the deadline takes one more step before it settles.
-      await advance(100)
-      await advance(1_800)
+      await advance(1_900)
       assert.equal(socket.pings, 2, "the original five-second cadence continues")
       await advance(3_000, () => {
         waiting = false
@@ -647,106 +619,6 @@ async function wakeProbe(): Promise<void> {
 }
 
 await wakeProbe()
-
-/**
- * A peer in a process of its own, so it answers while this one's loop or threadpool is held, as the cloud does. Like
- * the cloud it compresses what it sends, so its pong is inflated on the threadpool before it's delivered.
- */
-const COMPRESSING_PEER = `
-const { WebSocketServer } = require(process.env.PEER_WS)
-const server = new WebSocketServer({ host: "127.0.0.1", port: 0, perMessageDeflate: { threshold: 0 } })
-let answers = true, connections = 0, pings = 0
-process.on("message", (message) => { answers = message.answers; process.send({ connections, pings }) })
-server.on("listening", () => process.send({ port: server.address().port }))
-server.on("connection", (socket) => {
-  connections += 1
-  socket.on("message", (data) => {
-    if (String(data) !== process.env.PEER_PING) return
-    pings += 1
-    if (answers) socket.send(process.env.PEER_PONG)
-  })
-})
-`
-
-/** What the peer says: the port it listens on, then how many connections and pings it has had. */
-const PeerListeningSchema = z.object({ port: z.number() })
-const PeerCountsSchema = z.object({ connections: z.number(), pings: z.number() })
-
-/**
- * The desk's loop held past the answer window while the pong is already in: the hold is the desk's own, not the
- * link's, and a healthy link is kept. One that really is silent is replaced in the window it always was.
- */
-async function heldLoop(): Promise<void> {
-  const peer = spawn(process.execPath, ["-e", COMPRESSING_PEER], {
-    stdio: ["ignore", "inherit", "inherit", "ipc"],
-    env: { ...process.env, PEER_WS: createRequire(import.meta.url).resolve("ws"), PEER_PING: PING, PEER_PONG: PONG },
-  })
-  const counts = async (answers: boolean) => {
-    const answered = once(peer, "message")
-    peer.send({ answers })
-    const [message] = await answered
-    return PeerCountsSchema.parse(message)
-  }
-  const [listening] = await once(peer, "message")
-  const { port } = PeerListeningSchema.parse(listening)
-  /** Holds this process's loop, as a busy turn of the desk's does: nothing here runs, the peer goes on. */
-  const hold = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-  /**
-   * Each case on a link of its own, so its connection's round trip is one no other case's hold measured, and asked
-   * once its connection opened: `connections` is how many the link opened, `pings` how many it was sent.
-   */
-  const probed = async (asked: () => Promise<void> | void, held = () => {}) => {
-    let attached = 0
-    const link = new CloudLink({
-      name: "held", url: new URL(`http://127.0.0.1:${port}/`), token: async () => "token", refused() {}, removed() {}, onState() {},
-      signedIn: () => true, attach: () => { attached += 1; return { close() {} } },
-    })
-    const before = await counts(true)
-    try {
-      link.start()
-      const deadline = Date.now() + OPENS_MS
-      while (attached === 0 && Date.now() < deadline) await sleep(5)
-      assert.equal(attached, 1, "the link opened")
-      await asked()
-      link.probeIfSilent(0, ANSWER_MS)
-      held()
-      const askedAt = Date.now()
-      while (attached === 1 && Date.now() - askedAt < 2 * ANSWER_MS + 1_000) await sleep(5)
-      const after = await counts(true)
-      return { replacedMs: attached > 1 ? Date.now() - askedAt : undefined, pings: after.pings - before.pings }
-    } finally { link.stop() }
-  }
-  try {
-    // Silent: replaced once its window is up, as before.
-    const silent = await probed(async () => { await counts(false) })
-    assert.ok(silent.replacedMs !== undefined && silent.replacedMs >= ANSWER_MS - 20 && silent.replacedMs <= ANSWER_MS + 500, `a silent link is replaced once its window is up (${silent.replacedMs} ms)`)
-
-    // Answering, and held past its window just after the ping: the pong is in before the hold ends, and kept.
-    const held = await probed(() => {}, () => hold(ANSWER_MS + 2_000))
-    assert.deepEqual(held, { replacedMs: undefined, pings: 1 }, "the link the desk's own hold kept from reading its pong is kept")
-
-    // Answering while the desk's threadpool is taken up by its own file work (here, opens of a pipe nothing writes to
-    // yet) past the window: the pong's inflating waits behind that work, and the link is kept.
-    if (process.platform !== "win32") {
-      const folder = mkdtempSync(join(tmpdir(), "cloud-link-"))
-      const pipe = join(folder, "pool")
-      execFileSync("mkfifo", [pipe])
-      let opening: Array<Promise<FileHandle>> = []
-      const busy = await probed(() => {
-        opening = Array.from({ length: Number(process.env.UV_THREADPOOL_SIZE ?? 4) }, () => open(pipe, "r"))
-        setTimeout(() => closeSync(openSync(pipe, "w")), ANSWER_MS + 1_000)
-      })
-      for (const reader of await Promise.all(opening)) await reader.close()
-      rmSync(folder, { recursive: true })
-      assert.deepEqual(busy, { replacedMs: undefined, pings: 1 }, "the link whose pong waited on the desk's own threadpool is kept")
-    }
-    console.log(`Cloud link: a silent link is replaced in ${silent.replacedMs} ms; one whose pong came in while the desk's loop was held, or its threadpool busy, is kept`)
-  } finally {
-    peer.kill()
-  }
-}
-
-await heldLoop()
 
 const server = new WebSocketServer({ host: "127.0.0.1", port: 0 })
 await once(server, "listening")

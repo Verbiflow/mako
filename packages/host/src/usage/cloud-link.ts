@@ -1,4 +1,3 @@
-import { deflateRaw } from "node:zlib"
 import { answerTime, CLOSE_CODES, sendPing, subprotocols, type AnswerTime } from "@mako/protocol"
 
 /**
@@ -75,12 +74,6 @@ const BACKOFF_MS = [250, 1_000, 2_000, 5_000, 10_000, 30_000] as const
 /** A link closed for a sleep (`quiet`) opens again after this should the Mac not go after all; a wake opens it at once. */
 export const QUIET_HOLD_MS = 30_000
 const OFFLINE_AFTER_MS = 15_000
-/**
- * An answer's deadline that decides this long or more past its time was held up by this process (its loop, or its
- * threadpool), not by the connection: it takes one more step this long before it decides (`#answerWithin`).
- */
-const ANSWER_STEP_MS = 100
-const NOTHING = Buffer.alloc(0)
 
 type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; received: number; answer: AnswerTime; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
 
@@ -157,11 +150,11 @@ export class CloudLink {
       // Only a frame after this ping counts, even if both arrived in the same millisecond.
       const received = open.received
       const answerMs = open.answer.within(WAITING_ANSWER_MS)
-      const deadline = this.#answerWithin(answerMs, (heldMs) => {
+      const deadline = this.#afterIO(answerMs, () => {
         if (open !== this.#open || open.waiting !== deadline) return
         open.waiting = undefined
         if (open.received !== received || !this.#options.waiting?.()) return
-        this.#options.log?.(`cloud ${this.#options.name}: unanswered while ownership waits; reconnecting`, { answerMs, heldMs })
+        this.#options.log?.(`cloud ${this.#options.name}: unanswered while ownership waits; reconnecting`, { answerMs })
         this.#closed(open, 1006, "unanswered")
       })
       open.waiting = deadline
@@ -236,10 +229,10 @@ export class CloudLink {
       open.answer.restart()
       this.#ping(open)
       this.#openSpare(waking)
-      this.#answerWithin(probeMs, (heldMs) => {
+      this.#afterIO(probeMs, () => {
         if (this.#waking !== waking) return
         this.#waking = undefined
-        this.#options.log?.(`cloud ${this.#options.name}: its connection didn't survive the pause; replacing it`, { probeMs, heldMs })
+        this.#options.log?.(`cloud ${this.#options.name}: its connection didn't survive the pause; replacing it`, { probeMs })
         this.#replaceWoken(waking)
       })
     })
@@ -337,10 +330,10 @@ export class CloudLink {
     if (open.probe || this.#waking) return
     const asked = Date.now()
     const answerMs = open.answer.within(slackMs)
-    const deadline = this.#answerWithin(answerMs, (heldMs) => {
+    const deadline = this.#afterIO(answerMs, () => {
       if (open !== this.#open || open.probe !== deadline) return
       const reason = silentMs === undefined ? "unanswered after a wake" : "silent while sending what's watched, and unanswered"
-      this.#options.log?.(`cloud ${this.#options.name}: ${reason}; replacing it`, { answerMs, elapsedMs: Date.now() - asked, heldMs, ...silentMs !== undefined && { silentMs } })
+      this.#options.log?.(`cloud ${this.#options.name}: ${reason}; replacing it`, { answerMs, elapsedMs: Date.now() - asked, ...silentMs !== undefined && { silentMs } })
       this.#attempt = 0
       this.#reconnect(0)
     })
@@ -575,34 +568,9 @@ export class CloudLink {
     if (open && (open.socket.readyState === WebSocket.OPEN || open.socket.readyState === WebSocket.CONNECTING)) open.socket.close(code)
   }
 
-  /** After a busy turn, a timer can run ahead of queued socket events: the heartbeat looks after I/O. */
+  /** After a busy turn, a timer can run ahead of queued socket events. Recheck the same probe after I/O. */
   #afterIO(ms: number, run: () => void): NodeJS.Timeout {
     return this.#after(ms, () => setImmediate(run))
-  }
-
-  /**
-   * `run` once a connection has had `ms` to answer and what came in on it by then has been delivered, however busy
-   * this process was meanwhile: a busy turn of the loop, or a threadpool backed up with the desk's own work, isn't the
-   * connection's silence. `run` hears how late past `ms` it decided (`heldMs`). A connection that really is silent is
-   * still replaced `ms` after it was asked whenever this process is free.
-   *
-   * What came in takes more than the one I/O turn after the deadline to deliver: the cloud's frames come compressed
-   * (permessage-deflate), and each is inflated on the threadpool, a write and then a flush, before its message is
-   * delivered. So the deadline
-   * decides only after an I/O turn (what came in is read and queued to inflate), a trip through the pool behind it, and
-   * another I/O turn (what was inflated is delivered). One that decides a step or more late (its timer was held, or
-   * the pool was backed up) takes one more step the same way, so an answer read only once the hold ended counts.
-   * (2026-12-24: a desk whose loop was held 1.6 to 8.8 s at a time replaced its healthy runtime link six times in an
-   * hour, one probe deciding 6.5 s after its ping.)
-   */
-  #answerWithin(ms: number, run: (heldMs: number) => void): NodeJS.Timeout {
-    const due = performance.now() + ms
-    const delivered = (then: () => void) => setImmediate(() => deflateRaw(NOTHING, () => setImmediate(then)))
-    return this.#after(ms, () => delivered(() => {
-      const heldMs = Math.round(performance.now() - due)
-      if (heldMs < ANSWER_STEP_MS) return run(heldMs)
-      this.#after(ANSWER_STEP_MS, () => delivered(() => run(heldMs)))
-    }))
   }
 
   #after(ms: number, run: () => void): NodeJS.Timeout {
