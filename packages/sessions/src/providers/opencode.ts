@@ -227,6 +227,11 @@ export class OpenCodeProvider implements SessionProvider {
     return pendingCommit(files)
   }
 
+  /** Nothing watches the store any more: its sessions' stamps aren't kept for a look that won't come. */
+  releaseShared(files: string[]): void {
+    for (const file of files) this.shared.delete(file)
+  }
+
   /**
    * `stat` for several sessions at once, one query a database: the same session query, its sessions picked by key, so
    * a write to one session is told only to the run watching it. That query reads every message of each session (its

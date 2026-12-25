@@ -113,11 +113,15 @@ export interface SessionProvider {
 
   /**
    * A write to a shared store's files (`sharedPaths`) its readers can't see yet, as a key naming it, or null: a commit
-   * the store has on disk but not yet where a reader looks. Checked before `statShared`'s query, and while one is
-   * pending the store is looked at again, since the write that will make it seen may raise no file event. A SQLite
-   * store answers with `pendingCommit`. Unset: a write is taken as seen once its file event comes.
+   * the store has on disk but not yet where a reader looks. Checked before `statShared`'s query, and then again, cheaply
+   * and less often each time, until its answer changes, when the store is looked at: the write that makes it seen may
+   * raise no file event. A key names one commit, so another in its place is a change. A SQLite store answers with
+   * `pendingCommit`. Unset: a write is taken as seen once its file event comes.
    */
   pendingShared?(files: string[]): string | null
+
+  /** Nothing watches the shared store kept in `files` any more: let go of what `statShared` keeps for it. */
+  releaseShared?(files: string[]): void
 
   /**
    * A write under the root may not be the session file itself — Grok keeps

@@ -159,9 +159,13 @@ interface SharedStore {
   looking: boolean
   /** A write heard while a look ran, which may have come after its query read the store. */
   again: boolean
-  /** The commit the last look found its store hadn't made seen yet (`pendingShared`), and how many looks found it. */
+  /**
+   * A commit on disk its readers can't see yet (`pendingShared`), checked again on `following`'s timer, the check after
+   * waiting `followWait`, until it's seen or gone.
+   */
   pending: string | null
-  pendingLooks: number
+  following: NodeJS.Timeout | null
+  followWait: number
 }
 
 /** A watched file's watch, which file it's of (`fileIdentity`), and the watched sessions kept there. */
@@ -218,10 +222,14 @@ const WRITE_TELL_MS = 100
 const SLOW_LOOK_MS = 10
 const SLOW_LOOK_PACE_MS = 500
 /**
- * How many looks one commit a store hasn't made seen yet gets. It's seen as soon as its writer's sync ends, so one
- * still pending after that many is a writer that stopped part way, which recovers it, and writes, when it next opens.
+ * A commit its store holds but its readers can't see yet is checked (`pendingShared`, a few small reads, no query)
+ * `WRITE_TELL_MS` after the look that found it, then after twice as long each time, up to `PENDING_CHECK_MAX_MS`, until
+ * the check's answer changes: it's seen, the store moved on past it, or it's gone. Then the store is looked at. Most
+ * are seen once their writer's sync ends. One may never be: a writer stopped between writing a commit and making it
+ * seen leaves it while another connection (Mako's own) keeps the store's index, so its next writer writes over it
+ * rather than recovering it; it's followed until then, or until the store's watches end.
  */
-const PENDING_LOOKS = 10
+const PENDING_CHECK_MAX_MS = 2000
 const MISSING = "-"
 /** A file as a look sees it: which file, its size and time; one gone, or never there, is `MISSING`. */
 function stampOf(info: Stats): string {
@@ -1950,7 +1958,9 @@ export class SessionCatalog {
         store.stamps.delete(path)
         if (store.sessions.size === 0) {
           if (store.later) clearTimeout(store.later)
+          if (store.following) clearTimeout(store.following)
           this.sharedStores.delete(store.key)
+          store.provider.releaseShared?.(store.files)
         }
       }
       for (const file of watched.files) {
@@ -2043,7 +2053,7 @@ export class SessionCatalog {
     let store = this.sharedStores.get(key)
     if (store && store.provider !== provider) return null
     if (!store) {
-      store = { provider, key, files: shared, sessions: new Set(), stamps: new Map(), identity: "", lookedAt: -Infinity, tookMs: 0, later: null, looking: false, again: false, pending: null, pendingLooks: 0 }
+      store = { provider, key, files: shared, sessions: new Set(), stamps: new Map(), identity: "", lookedAt: -Infinity, tookMs: 0, later: null, looking: false, again: false, pending: null, following: null, followWait: 0 }
       this.sharedStores.set(key, store)
     }
     store.sessions.add(path)
@@ -2098,16 +2108,8 @@ export class SessionCatalog {
     const paths = [...store.sessions]
     const identity = store.files.map((file) => fileIdentity(file)?.id ?? MISSING).join("\n")
     // Before the query: a commit on disk its readers can't see yet would be missed by it, and the write that makes it
-    // seen raises no event, so the store is looked at again.
-    let pending: string | null = null
-    try {
-      pending = store.provider.pendingShared?.(store.files) ?? null
-    } catch {
-      pending = null
-    }
-    store.pendingLooks = pending === null ? 0 : pending === store.pending ? store.pendingLooks + 1 : 1
-    store.pending = pending
-    if (pending !== null && store.pendingLooks <= PENDING_LOOKS) store.again = true
+    // seen raises no event, so it's followed until it is (`followPending`).
+    const pending = this.pendingOf(store)
     const startedAt = Date.now()
     let found: Map<string, NativeFile> | null = null
     try {
@@ -2130,7 +2132,43 @@ export class SessionCatalog {
       else store.stamps.set(path, stamp)
     }
     store.identity = identity
+    this.followPending(store, pending)
     if (store.again) this.lookShared(store)
+  }
+
+  private pendingOf(store: SharedStore): string | null {
+    try {
+      return store.provider.pendingShared?.(store.files) ?? null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Follows a commit a look found its store hadn't made seen (`PENDING_CHECK_MAX_MS`): a check that finds the same one
+   * waits twice as long for the next; one that doesn't looks at the store, which follows whatever it finds pending then.
+   */
+  private followPending(store: SharedStore, pending: string | null): void {
+    if (pending === store.pending && (pending === null || store.following)) return
+    if (store.following) clearTimeout(store.following)
+    store.following = null
+    store.pending = pending
+    if (pending === null) return
+    store.followWait = WRITE_TELL_MS
+    const check = () => {
+      store.following = null
+      if (this.stopped || this.sharedStores.get(store.key) !== store) return
+      if (this.pendingOf(store) !== store.pending) {
+        store.pending = null
+        this.lookShared(store)
+        return
+      }
+      store.followWait = Math.min(store.followWait * 2, PENDING_CHECK_MAX_MS)
+      store.following = setTimeout(check, store.followWait)
+      store.following.unref?.()
+    }
+    store.following = setTimeout(check, store.followWait)
+    store.following.unref?.()
   }
 
   /**
@@ -2997,7 +3035,10 @@ export class SessionCatalog {
     this.writeWatches.clear()
     for (const held of this.writeFiles.values()) held.watcher?.close()
     this.writeFiles.clear()
-    for (const store of this.sharedStores.values()) if (store.later) clearTimeout(store.later)
+    for (const store of this.sharedStores.values()) {
+      if (store.later) clearTimeout(store.later)
+      if (store.following) clearTimeout(store.following)
+    }
     this.sharedStores.clear()
     for (const watcher of this.watchers.values()) watcher.close()
     this.watchers.clear()
