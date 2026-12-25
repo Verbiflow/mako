@@ -8,6 +8,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSyn
 import { tmpdir, userInfo } from "node:os"
 import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
+import { Worker } from "node:worker_threads"
 import ts from "typescript"
 import { conptyCommand } from "@mako/host/base/conpty-command"
 import { accountFetch, hostFetch } from "@mako/host/base/host-fetch"
@@ -41,7 +42,7 @@ import { sandboxed } from "./harness-sandbox.ts"
 import { PackagedApp } from "./lib/packaged-app.mjs"
 import { proofDataRoot } from "./lib/proof-host.ts"
 import { IF_REAL_MODELS_FLAG, REAL_MODELS_VARIABLE, shellApiKey } from "./lib/real-models.mjs"
-import { shimsFiles, shimsFolder, shimsId } from "./lib/harness-launch-check.mjs"
+import { sealed, shimsFiles, shimsFolder, shimsId } from "./lib/harness-launch-check.mjs"
 import { openCodeFreeModels } from "./opencode-free-models.ts"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 import { openCodeStandIn, pointAt, pointNowhere, type OpenCodeStandIn } from "./scripted-harness-env.ts"
@@ -211,7 +212,7 @@ for (const [name, text] of texts) {
 const LAUNCH_GUARD = "lib/harness-launch-guard.mjs"
 const SPAWNS = /\b(?:spawn|execFile|exec|spawnSync|execFileSync|execSync|execa|fork)\(/
 /** Each harness's command, by the names it declares (`runsAs.executables`), as a pattern. */
-const EXECUTABLES = [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables).map((name) => name.replace(/[-.]/g, "\\$&")).join("|")
+const EXECUTABLES = [...new Set([...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables))].map((name) => name.replace(/[-.]/g, "\\$&")).join("|")
 const HARNESS_NAME = `["'\`](?:${EXECUTABLES})["'\`]`
 const STARTS_A_HARNESS: ((text: string) => boolean)[] = [
   (text) => /\bfrom\s+["']@anthropic-ai\/claude-agent-sdk["']/.test(text) && /\bquery\(/.test(text),
@@ -462,26 +463,30 @@ for (const [name, text] of texts) if (bareImportsIn(text)) faults.push(`scripts/
 // - a command that changes its PATH (`PATH=`, zsh's `path=(…)`, `env -i`, `env -P`, `env -S`, fish's `set PATH`,
 //   PowerShell's `$env:PATH =`) and then names a harness: whatever runs it there (exec, env, nohup, timeout, a shell, an
 //   interpreter) can find it in the folder put first, past the shims and the guard's function;
-// - a harness in a shell that reads none of the guard's startup files: fish, dash, ksh, tcsh, csh, PowerShell with its
-//   profile, `zsh -f`, `sh` as a login shell (dash on Linux) and an interactive bash, whose alias comes before a function.
+// - a harness in a shell that reads none of the guard's startup files: fish, dash, ksh, tcsh, csh, yash, nu, busybox's,
+//   PowerShell with its profile, `zsh -f` or `--norcs`, `sh` as a login shell (dash on Linux), and an interactive bash
+//   or one given its own startup file, whose alias comes before a function.
 // A harness or a shell named by a variable isn't seen. This file runs each form on purpose, on stand-ins.
 const A_HARNESS = new RegExp(String.raw`(?<![\w.-])(?:[\w./~$-]*/)?(?:${EXECUTABLES})(?![\w/-])`, "g")
 const PATH_CHANGES: [RegExp, string][] = [
   [/(?<![.\w$])PATH\+?=/, "PATH="],
   [/(?<![.\w$])path\+?=\(/, "zsh's path=(…)"],
   [/\benv\s+(?:(?:-u\s+\S+|\w+=\S*)\s+)*(?:-[a-zA-Z]*[iPS]|--ignore-environment|--split-string|-(?=\s))/, "env -i, -P or -S"],
+  // A shell with no PATH searches its own default folders, as under env -i.
+  [/\benv\s+(?:\S+\s+)*?(?:-u\s*PATH\b|--unset=PATH\b)|\bunset\s+(?:-v\s+)?PATH\b/, "PATH unset"],
+  [/\bos\.environ\[\s*["']PATH["']\s*\]\s*=|\bos\.putenv\(\s*["']PATH["']/, "Python's os.environ['PATH'] ="],
   [/\bset\s+(?:-\w+\s+)*PATH\b|\bfish_add_path\b/, "fish's set PATH"],
   [/\$env:PATH\s*\+?=/i, "PowerShell's $env:PATH ="],
 ]
-const A_SHELL = /(?:^|[\s;&|(`"'])(?:[^\s"'`;&|()]*\/)?(fish|dash|ksh|mksh|tcsh|csh|pwsh|powershell|sh|bash|zsh)(?:\.exe)?((?:\s+-[-\w]+)*)(?=\s|$|["'`])/g
+const A_SHELL = /(?:^|[\s;&|(`"'])(?:[^\s"'`;&|()]*\/)?(fish|dash|ksh|mksh|tcsh|csh|yash|nu|busybox|pwsh|powershell|sh|bash|zsh)(?:\.exe)?((?:\s+[-+][-\w]+(?:\s+(?:norcs|rcs))?)*)(?=\s|$|["'`])/g
 /** Whether `shell`, started with `flags`, reads none of the guard's startup files, or reads the person's after them. */
 function readsNoGuardFile(shell: string | undefined, flags: string): boolean {
   if (shell === undefined) return false
-  if (["fish", "dash", "ksh", "mksh", "tcsh", "csh"].includes(shell)) return true
+  if (["fish", "dash", "ksh", "mksh", "tcsh", "csh", "yash", "nu", "busybox"].includes(shell)) return true
   if (shell === "pwsh" || shell === "powershell") return !/(?:^|\s)-no(?:p|profile)\b/i.test(flags)
   if (shell === "sh") return /(?:^|\s)(?:-[a-zA-Z]*l|--login)/.test(flags)
-  if (shell === "zsh") return /(?:^|\s)(?:-[a-zA-Z]*f|--no-rcs|--emulate)/.test(flags)
-  return shell === "bash" && /(?:^|\s)-[a-zA-Z]*i/.test(flags)
+  if (shell === "zsh") return /(?:^|\s)(?:-[a-zA-Z]*f|--no-?rcs|--emulate|-o\s+norcs|\+o\s+rcs)/.test(flags)
+  return shell === "bash" && /(?:^|\s)(?:-[a-zA-Z]*i|--rcfile|--init-file)/.test(flags)
 }
 /** Where a harness is named in `command` after `from`, or undefined. */
 function harnessAfter(command: string, from: number): RegExpExecArray | undefined {
@@ -555,6 +560,8 @@ assert.equal(unheld(sample("env -S 'PATH=/opt/bin:/usr/bin claude -p hi'")), 1, 
 assert.equal(unheld(`spawnSync("env", ["-i", "PATH=/opt/bin:/usr/bin", "sh", "-c", "claude -p hi"])`), 1, "env -i with a PATH, and a shell that runs the harness")
 assert.equal(unheld(sample("env -i sh -c 'opencode run hi'")), 1, "env -i, whose shell searches its own default folders")
 assert.equal(unheld(`execSync("set -gx PATH /opt/bin $PATH; and claude -p hi")`), 1, "fish's set PATH")
+for (const unset of ["env -u PATH sh -c 'exec claude -p hi'", "env --unset=PATH sh -c 'exec claude -p hi'", "unset PATH; exec claude -p hi"]) assert.equal(unheld(sample(unset)), 1, `${unset}: a shell with no PATH searches its own default folders`)
+assert.equal(unheld(`execFileSync("python3", ["-c", "import os; os.environ['PATH'] = '/opt/bin'; os.execvp('claude', ['claude'])"])`), 1, "Python's os.environ PATH")
 assert.equal(unheld(`execFileSync("pwsh", ["-NoProfile", "-Command", "$env:Path = 'C:/tools;' + $env:Path; claude -p hi"])`), 1, "PowerShell's $env:PATH")
 assert.equal(unheld(`export PATH=/opt/tools/bin:$PATH\n# a comment\ncommand -p opencode run hi\nnohup claude -p hi\n`, "probe.sh"), 2, "a shell script, each harness from the line that changes its PATH on")
 assert.deepEqual(unheldShellsIn("probe.sh", `export PATH=/opt/tools/bin:$PATH\n\ncommand -p opencode run hi\n`).map((hit) => hit.split(":")[0]), ["3"], "the hit names the harness's line")
@@ -565,7 +572,7 @@ assert.equal(unheld(`spawn("fish", ["-c", "claude -p hi"])`), 1, "fish")
 assert.equal(unheld(`spawn(\n  "pwsh",\n  ["-Command", "opencode run hi"],\n)`), 1, "PowerShell with its profile")
 assert.equal(unheld(`spawn("powershell.exe", ["-NoProfile", "-Command", "opencode run hi"])`), 0, "PowerShell without it")
 assert.equal(unheld(`execSync("dash -c 'devin -p hi'")`), 1, "dash")
-for (const shell of ["ksh -c", "tcsh -c", "csh -c", "zsh -f -c", "zsh -fc", "zsh --emulate sh -c"]) assert.equal(unheld(`execSync("${shell} 'grok -p hi'")`), 1, `${shell}, which reads none of the guard's startup files`)
+for (const shell of ["ksh -c", "tcsh -c", "csh -c", "yash -c", "nu -c", "busybox sh -c", "zsh -f -c", "zsh -fc", "zsh --emulate sh -c", "zsh --norcs -c", "zsh -o norcs -c", "zsh +o rcs -c", "bash --rcfile x -i -c"]) assert.equal(unheld(`execSync("${shell} 'grok -p hi'")`), 1, `${shell}, which reads none of the guard's startup files`)
 assert.equal(unheld(`execSync("sh -lc 'opencode run hi'")`), 1, "sh as a login shell, dash on Linux")
 assert.equal(unheld(`spawnSync("/bin/bash", ["-ic", "grok -p hi"])`), 1, "an interactive bash, whose alias comes first")
 assert.equal(unheld(`spawnSync("/usr/bin/env", ["bash", "-ic", "grok -p hi"])`), 1, "and through env")
@@ -714,7 +721,7 @@ const trueBinary = existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true"
 const exits = join(shelf, "exits.js")
 writeFileSync(exits, "")
 const lead: string[] = onWindows ? [exits] : []
-for (const name of [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables)) {
+for (const name of new Set([...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables))) {
   if (!onWindows) symlinkSync(trueBinary, join(shelf, name))
   else try { linkSync(process.execPath, join(shelf, `${name}.exe`)) } catch { copyFileSync(process.execPath, join(shelf, `${name}.exe`)) }
 }
@@ -804,6 +811,29 @@ try {
     assert.throws(() => execFileSync(pty.executable, pty.args, { ...options, env: pty.env, stdio: "pipe" }), zen, "the ConPTY bridge")
     const nodeChild = `require('node:child_process').execFileSync('opencode', ${JSON.stringify([...lead, "run", "hi"]).replace(/"/g, "'")})`
     refusedThrough("a Node child", zen, process.execPath, ["-e", nodeChild], options)
+    // A worker thread loads the guard as a process does: from NODE_OPTIONS in a child, and in this process, which
+    // imported it, through Worker itself. Each runs the harness by its path, which no shim sees.
+    const byPath = `require('node:child_process').execFileSync(${JSON.stringify(join(shelf, onWindows ? "opencode.exe" : "opencode"))}, ${JSON.stringify([...lead, "run", "hi"])})`
+    refusedThrough("a worker thread in a Node child", zen, process.execPath, ["-e", `new (require('node:worker_threads').Worker)(${JSON.stringify(byPath)}, { eval: true })`], options)
+    const inWorker = await new Promise<string>((done) => {
+      const worker = new Worker(byPath, { eval: true, env: options.env, stderr: true })
+      let said = ""
+      worker.stderr.on("data", (chunk: Buffer) => { said += chunk.toString() })
+      worker.on("error", (error) => done(`${said}${error.message}`))
+      worker.on("exit", () => done(said))
+    })
+    assert.match(inWorker, zen, "a worker thread of this process")
+    // The binding a synchronous spawn goes through, reached directly.
+    const binding = [
+      "const found = process.binding('spawn_sync')",
+      `const file = ${JSON.stringify(join(shelf, onWindows ? "opencode.exe" : "opencode"))}`,
+      `found.spawn({ file, args: [file, ...${JSON.stringify([...lead, "run", "hi"])}], envPairs: Object.entries(process.env).map(([name, value]) => name + '=' + value), stdio: [{ type: 'pipe', readable: true, writable: false }, { type: 'pipe', readable: false, writable: true }, { type: 'pipe', readable: false, writable: true }] })`,
+    ].join("\n")
+    refusedThrough("process.binding's spawn_sync", zen, process.execPath, ["-e", binding], options)
+    // `agent`, which Cursor's installer and Grok's both put on the PATH, is a harness's name: Cursor's, unless the file
+    // it links to is Grok's (below).
+    assert.throws(() => execFileSync("agent", [...lead, "-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal("cursor"), "agent by name, from Node")
+    assert.throws(() => execSync("agent -p hi", { ...options, stdio: "pipe" }), launchRefusal("cursor"), "and in a shell's line")
     refusedThrough("Node behind a shell", zen, onWindows ? process.env["ComSpec"] ?? "cmd.exe" : "/bin/sh", onWindows ? ["/d", "/s", "/c", `"${process.execPath}" -e "${nodeChild}"`] : ["-c", `"${process.execPath}" -e "${nodeChild}"`], options)
     const optedIn = spawnSync(process.execPath, ["--import", pathToFileURL(join(scripts, LAUNCH_GUARD)).href, "-e", nodeChild], { ...options, env: { ...options.env, [REAL_MODELS_VARIABLE]: "1" }, encoding: "utf8" })
     assert.equal(optedIn.status, 0, `with the opt-in it starts: ${optedIn.stderr}`)
@@ -896,7 +926,14 @@ try {
         symlinkSync(file, renamed)
         assert.throws(() => execFileSync(renamed, ["-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal(harness), `${harness} through a link of another name`)
       }
+      // Grok's installer names a link `agent` too, which is Cursor's name: the file it names says it's Grok.
+      const grokAgent = join(installs, "grok-bin", "agent")
+      mkdirSync(dirname(grokAgent), { recursive: true })
+      symlinkSync(join(installs, ".grok", "bin", "grok-1.0.88"), grokAgent)
+      assert.throws(() => execFileSync(grokAgent, ["-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal("grok"), "Grok's agent, by the file it links to")
+      // Codex's package is ES modules, as its script is.
       const codexScript = join(installs, "lib", "node_modules", "@openai", "codex", "bin", "codex.js")
+      write(join(installs, "lib", "node_modules", "@openai", "codex", "package.json"), JSON.stringify({ type: "module" }))
       write(codexScript, "")
       assert.throws(() => execFileSync(process.execPath, [codexScript, "exec", "hi"], { ...options, stdio: "pipe" }), launchRefusal("codex"), "Codex's npm script on Node")
       assert.throws(() => inShell(`"${process.execPath}" "${codexScript}" exec hi`, options), launchRefusal("codex"), "and on Node a shell starts")
@@ -909,8 +946,13 @@ try {
       const requires = ["-e", `require(${JSON.stringify(claudeScript)})`]
       assert.throws(() => execFileSync(process.execPath, requires, { ...options, stdio: "pipe" }), launchRefusal("claude"), "Claude Code's script required by inline Node")
       const loader = join(installs, "loader.mjs")
-      write(loader, `await import(${JSON.stringify(pathToFileURL(claudeScript).href)})\n`)
-      assert.throws(() => execFileSync(process.execPath, [loader], { ...options, stdio: "pipe" }), launchRefusal("claude"), "and imported by a loader script")
+      write(loader, `await import(${JSON.stringify(pathToFileURL(codexScript).href)})\n`)
+      assert.throws(() => execFileSync(process.execPath, [loader], { ...options, stdio: "pipe" }), launchRefusal("codex"), "Codex's ES module script imported by a loader script")
+      assert.throws(() => execFileSync(process.execPath, ["-e", `new (require('node:worker_threads').Worker)(${JSON.stringify(`require(${JSON.stringify(claudeScript)})`)}, { eval: true })`], { ...options, stdio: "pipe" }), launchRefusal("claude"), "required by a worker thread")
+      // tsx compiles CommonJS itself, past Node's loader.
+      const tsxLoader = join(installs, "tsx-loader.mjs")
+      write(tsxLoader, `import { createRequire } from "node:module"\ncreateRequire(import.meta.url)(${JSON.stringify(claudeScript)})\n`)
+      assert.throws(() => execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), tsxLoader], { ...options, stdio: "pipe" }), launchRefusal("claude"), "required under tsx")
       execFileSync(process.execPath, requires, { ...options, env: { ...options.env, ANTHROPIC_BASE_URL: local }, stdio: "pipe" })
 
       // A link to a shim in a folder after the shims on the PATH (`which claude`'s answer, linked into a bin folder)
@@ -949,12 +991,24 @@ try {
 
     // A child given an environment with no PATH (`{ env: { HOME } }`): its shell would search its own default folders,
     // `/usr/local/bin` among them, and the working folder. It finds the shims first instead.
-    const noPath = { env: onWindows ? { USERPROFILE: sandbox.env["USERPROFILE"], SystemRoot: process.env["SystemRoot"] } : { HOME: sandbox.env["HOME"] }, cwd: shelf }
-    assert.equal(inShell(onWindows ? "echo %PATH%" : 'echo "$PATH"', noPath).toString().trim().split(delimiter)[0], shimsFolder(), "a child given no PATH finds the shims first")
+    const working = join(sandbox.root, "no-path")
+    const ran = join(working, "ran")
+    mkdirSync(working)
+    standInScript(working, "claude", [`echo ran > "${ran}"`])
+    const noPath = { env: onWindows ? { USERPROFILE: sandbox.env["USERPROFILE"], SystemRoot: process.env["SystemRoot"] } : { HOME: sandbox.env["HOME"] }, cwd: working }
+    const systemRoot = process.env["SystemRoot"] ?? "C:\\Windows"
+    assert.deepEqual(inShell(onWindows ? "echo %PATH%" : 'echo "$PATH"', noPath).toString().trim().split(delimiter), [shimsFolder(), ...onWindows ? [join(systemRoot, "System32"), systemRoot] : ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]], "a child given no PATH finds the shims first, then the system's own folders")
     if (!onWindows) {
-      const unpathed = spawnSync("/bin/sh", ["-c", "claude -p hi"], { ...noPath, encoding: "utf8", timeout: 60_000 })
-      assert.ok(unpathed.status === 127 || launchRefusal("claude").test(unpathed.stderr), `and a harness by name isn't run unheld from the working folder or a default one: ${unpathed.status} ${unpathed.stderr}`)
+      spawnSync("/bin/sh", ["-c", "exec claude -p hi"], { ...noPath, encoding: "utf8", timeout: 60_000 })
+      assert.equal(existsSync(ran), false, "and not a harness in its working folder, which its shell would search with no PATH")
     }
+    // On Windows an environment holds its PATH under more than one case of the name (`Path` from process.env, `PATH`
+    // of a script's own), and Node keeps one of them: each is sealed. Elsewhere only `PATH` is the PATH.
+    const twoPaths = sealed(onWindows ? { Path: "C:\\one", PATH: "C:\\two" } : { path: "/one", PATH: "/two" })
+    if (onWindows) for (const key of ["Path", "PATH"]) assert.equal(twoPaths[key]?.split(delimiter)[0], shimsFolder(), `${key} starts with the shims`)
+    else assert.deepEqual([twoPaths["PATH"], twoPaths["path"]], [`${shimsFolder()}${delimiter}/two`, "/one"], "PATH starts with the shims, whatever else is named path")
+    // and a shim reads that PATH, not a variable of another case listed first.
+    if (!onWindows) refusedThrough("a launch whose environment names a path too", zen, "/bin/sh", ["-c", "exec opencode run hi"], { ...options, env: { path: "/nowhere", ...options.env } })
 
     // The folder of shims is named for everything in it, so a changed shim or startup file is a new folder, never one an
     // older checkout made reused.
@@ -1015,7 +1069,7 @@ try {
     // it's written.
     for (const [harness, variable] of [["codex", "CODEX_HOME"], ["grok", "GROK_HOME"]] as const) {
       const named = pointed(harness, {})
-      const unnamed = new RegExp(`refused starting ${harness} \\(.*\\) without naming its ${variable}`)
+      const unnamed = new RegExp(`refused starting ${harness} \\(.*\\) without naming its ${variable}, .*; give it a home of its own that names its folders \\(sandboxed in scripts/harness-sandbox\\.ts makes one\\): it sends`)
       assert.throws(() => execFileSync(executableOf(harness), named.args, { ...named.launch, env: without(named.launch.env, variable), stdio: "pipe" }), unnamed, `${harness} without its ${variable}`)
       if (!onWindows) assert.throws(() => byNameInShell(executableOf(harness), named.args, { ...named.launch, env: without(named.launch.env, variable) }), unnamed, "and through its shim")
       execFileSync(executableOf(harness), named.args, named.launch)
@@ -1417,8 +1471,21 @@ try {
   }
 
   // A packaged app's desktop hands its environment to the host it starts, which is sealed whatever its caller says.
-  const packaged = new PackagedApp({ executable: process.execPath, root: join(hostRoot, "app"), workspace: hostRoot, env: { HOME: join(hostRoot, "app-home"), npm_config_prefix: undefined, NPM_CONFIG_PREFIX: undefined, [SEALED_VARIABLE]: "0" } })
-  assert.equal(packaged.environment()[SEALED_VARIABLE], "1", "a packaged app's host is sealed")
+  // A desktop shell names folders under the person's home (XDG's), which a home of its own doesn't take.
+  const shellFolders = { XDG_CONFIG_HOME: process.env["XDG_CONFIG_HOME"], npm_config_prefix: process.env["npm_config_prefix"] }
+  process.env["XDG_CONFIG_HOME"] = join(userInfo().homedir, ".config")
+  process.env["npm_config_prefix"] = join(userInfo().homedir, ".npm-global")
+  try {
+    const packaged = new PackagedApp({ executable: process.execPath, root: join(hostRoot, "app"), workspace: hostRoot, env: { HOME: join(hostRoot, "app-home"), [SEALED_VARIABLE]: "0" } })
+    const environment = packaged.environment()
+    assert.equal(environment[SEALED_VARIABLE], "1", "a packaged app's host is sealed")
+    assert.deepEqual([environment["XDG_CONFIG_HOME"], environment["npm_config_prefix"]], [undefined, undefined], "and takes none of the shell's folders under the person's home")
+  } finally {
+    for (const [name, value] of Object.entries(shellFolders)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
 } finally {
   rmSync(hostRoot, { recursive: true, force: true })
 }
