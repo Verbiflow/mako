@@ -726,7 +726,7 @@ test("an SSH stream's bytes go only while its connection can write: none as the 
     await tick(0)
     socket.hear(encodeGatewayClientFrame({ type: "ssh-opened", stream: "stream-s1" }))
     await ssh.opened
-    const bytes = () => socket.frames.filter((frame) => typeof frame !== "string").length
+    const bytes = () => socket.frames.filter((frame) => frame instanceof Uint8Array).length
     ssh.send(new Uint8Array([1, 2, 3]))
     await tick(0)
     assert.equal(bytes(), 1, `written while it can (${end})`)
@@ -746,7 +746,7 @@ test("a token's renewal goes only while its connection can write: none as the so
   const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000, credential: { token: async () => "t", renewInMs: () => 5_000 } })
   session.subscribe({ stream, after: 0 })
   await tick(0)
-  const renewals = () => socket.frames.filter((frame) => typeof frame === "string" && frame.includes('"renew"')).length
+  const renewals = () => socket.frames.filter((frame) => !(frame instanceof Uint8Array) && frame.includes('"renew"')).length
   await tick(5_000)
   assert.equal(renewals(), 1, "renewed while it can")
   socket.hear(encodeGatewayClientFrame({ type: "renewed", expiresAt: Math.floor(Date.now() / 1000) + 300 }))
