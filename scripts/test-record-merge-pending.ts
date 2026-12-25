@@ -129,6 +129,7 @@ const answerReplaced: Late = {
 const isReplacement = (entry: Entry) => entry.type === "text" && entry.text === "Answer 1 instead"
 /** Said once the stale base is merged, to count the reads of the refresh after it. */
 const laterNote: LiveUpdate = { kind: "event", label: "Usage resets at 6 pm" }
+const isLaterNote = (entry: Entry) => entry.type === "event" && entry.label === "Usage resets at 6 pm"
 /** The person's message to a Fin, which Mako writes into its Apex's conversation and no record holds. */
 const direct: LiveUpdate = {
   kind: "event", label: "To a Fin", body: "Go on", direct: { to: "fin:worker", fin: "00000000-0000-4000-8000-0000000000f1", request: "request-1", received: "message-1", delivery: "turn", at: 0 },
@@ -413,9 +414,11 @@ for (const when of ["before", "during"] as const) {
   assert.ok(again.settled.shown === 1 && again.settled.covered < again.settled.blocks,
     `an answer said again during the read of the stale base's record, which holds the one before, stays past the count, shown once (${JSON.stringify(again)})`)
 }
-// A withdrawal past the count leaves the base as it was: a block said later past the count reads no record.
+// A withdrawal past the count leaves the base as it was: a block said later past the count reads no record. The
+// record stays as it was throughout, so no merge lands meanwhile.
 {
-  const past = await sent({ ...saidThenWithdrawn, afterwards: lateWords.updates, is: lateWords.is }, "before")
+  const past = await sent({ first: { updates: lateWords.updates, recorded: (entries) => entries }, updates: saidThenWithdrawn.updates,
+    recorded: (entries) => entries, is: isLaterNote, afterwards: [laterNote] }, "before")
   assert.ok(past.afterwards?.shown === 1 && past.afterwards.reads === 0,
     `a block said after a withdrawal past the count reads no record (${JSON.stringify(past)})`)
 }
