@@ -58,7 +58,7 @@ import { PairCoverage } from "./pair-coverage.ts"
 import { FIXTURE_ROOT, readRecording, type Frame, type Opening, type Prompt, type PromptFile, type Recording } from "./native-decoding.ts"
 import { scriptedModel, type ScriptedRequest } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
-import { planFile, SCENARIOS, script, stagedFolder, STOP_AFTER_MS, type Call, type Control, type Need, type Scenario, type Script, type ToolVocabulary, type Turn } from "./decode-scenarios.ts"
+import { planFile, SCENARIOS, script, stagedFolder, STOP_AFTER_MS, type Call, type Control, type Need, type Scenario, type Script, type Step, type ToolVocabulary, type Turn } from "./decode-scenarios.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
 const nativeStores = new NativeStores(false)
@@ -1007,6 +1007,16 @@ const DEVIN_TOOLS: ToolVocabulary = {
 }
 
 /**
+ * The turns Devin runs on its own after a scenario's last step. From 3000.18.13 a steer that comes while a command runs
+ * moves the command to the background ("Command interrupted. Command running in background with ID: ...") and the
+ * turn goes on; when it exits, Devin tells its model so ("Background shell ... exited with code 0. Read its output if
+ * you have not yet.") in a turn of its own.
+ */
+const DEVIN_WAKES = new Map<string, Step>([
+  ["steered-shell", { text: "The background sleep exited cleanly." }],
+])
+
+/**
  * Devin over ACP, as Mako's ACP source launches it, in Mako's default mode,
  * its model the scripted one behind a stand-in for Windsurf's API server
  * (`scripted-windsurf.ts`). Its data home holds no `credentials.toml`, so
@@ -1034,7 +1044,7 @@ const devin: Recorder = {
   async record(sandbox, scenario) {
     const config = sandbox.env.XDG_CONFIG_HOME
     if (!config) throw new Error("The sandbox has no config home")
-    const steps = script(scenario, DEVIN_TOOLS, sandbox.project)
+    const steps = script({ ...scenario, woken: scenario.woken ?? DEVIN_WAKES.get(scenario.name) }, DEVIN_TOOLS, sandbox.project)
     const model = await scriptedWindsurf({ reply: steps.reply, waits: steps.waits })
     // Devin checks its update manifest at startup unless told not to, as Mako's host image tells it.
     await mkdir(join(config, "devin"), { recursive: true })
@@ -1263,8 +1273,11 @@ const DevinTerminalPreview = z.object({
 const DevinAppUpdate = z.object({ method: z.literal("session/update"), params: z.object({ sessionId: z.string(), update: z.record(z.string(), z.json()) }) })
 const DevinAppJournalRun = z.object({ problems: z.array(z.string()) })
 
-/** Cursor's own agent model, which follows the scenarios' prompts and costs little. */
-const CURSOR_MODEL = "composer-2.5"
+/**
+ * The cheapest model Cursor offers by Mako's list prices (`model-prices.ts`), which follows the scenarios' prompts:
+ * 1.7.0's pairs were recorded on it, 1.6.0's on Cursor's own composer-2.5.
+ */
+const CURSOR_MODEL = "claude-haiku-5-5"
 const CURSOR_CHILD = join(process.cwd(), "node_modules", ".tmp", "decode-pairs", "cursor-child.js")
 
 /** The SDK child as Mako ships it, bundled privately: the app's own build belongs to whoever runs the app. */

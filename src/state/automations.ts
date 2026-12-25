@@ -1,4 +1,5 @@
 import { toast } from "sonner"
+import { inboxView } from "@/state/inbox-view"
 import { z } from "zod"
 import type {
   AutomationDefinition,
@@ -194,8 +195,9 @@ function announceRun(run: AutomationRun): void {
 export async function openRunThread(run: Pick<AutomationRun, "thread">): Promise<void> {
   const conversation = run.thread?.conversation
   if (!conversation) return
+  const current = inboxView.pendingOpen()
   const { acp } = await import("@/state/acp")
-  acp.open(conversation)
+  if (current()) acp.open(conversation)
 }
 
 function failure(error: Error | string): string {

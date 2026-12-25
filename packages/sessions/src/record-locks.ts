@@ -20,7 +20,7 @@ import { onLinux, onMac, onWindows } from "./platform.js"
  *   purpose still has SQLite's lock on every write, keeps another
  *   namespace's capture intents unjudged (`record-intents.ts`), and a
  *   repack's switch moves a chunk only from where it copied it.
- * - Windows: a named pipe named for `path`.
+ * - Windows: the file at `path`, opened with no sharing (`exclusiveFileLock`).
  *
  * Where none can be had (no `AF_UNIX` under a sandbox's policy, a lock file
  * that can't be made), `takeLock` throws `LockUnavailableError` and the work
@@ -128,10 +128,9 @@ function connects(name: string): Promise<"held" | "free" | "unknown"> {
   })
 }
 
-/** The kernel's name for `path`'s lock where there's no file lock. */
+/** The abstract socket name of `path`'s lock on Linux, the one platform whose lock isn't a file. */
 export function lockName(path: string): string {
-  const id = createHash("sha256").update(path).digest("hex").slice(0, 32)
-  return onWindows() ? `\\\\.\\pipe\\mako-lock-${id}` : `\0mako-lock-${id}`
+  return `\0mako-lock-${createHash("sha256").update(path).digest("hex").slice(0, 32)}`
 }
 
 /** A server listening on `name`, unreferenced so it never keeps the process alive; null when the name is taken. */
