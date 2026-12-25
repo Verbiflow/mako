@@ -21,6 +21,7 @@ import type { LinkForm, ReceivedRecords, ReceivingSession, RecordsLink, SentReco
 import type { CopyPage } from "@mako/sessions/reading-copies"
 import { HELD_QUERY_MOST, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncScope } from "@mako/sessions/scoped-uploads"
 import { isReplyEntry } from "@mako/sessions/entries"
+import { WriteWatches } from "./write-watches.js"
 import { nativeSessionPath, type NativeSourceIdentity } from "./native-source.js"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
@@ -392,6 +393,12 @@ export interface ThreadCatalog {
    */
   follow(path: string, fromByte: number): void
   unfollow(): void
+  /**
+   * Calls `onWrite` when a Session's files change, at most every 100 ms, until the returned stop: for an agent
+   * run, which reads its own tail. Nothing is read or sent for it, and the Session's row keeps the pace of one nobody
+   * reads (`SessionCatalog.watchWrites`).
+   */
+  watchWrites(path: string, onWrite: () => void): () => void
   /**
    * A thread, or the part of it up to one answer, written down as a
    * transcript (`buildTranscript`) under `~/.mako/transcripts/<digest>/`,
@@ -902,6 +909,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       })
     } else if (event.event === "reload" && announce) {
       emit({ type: "thread-reader-reset", path: event.path })
+    } else if (event.event === "written") {
+      writeWatches.written(event.path)
     }
   }
 
@@ -1006,6 +1015,12 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       if (daemon === client && !stopping) readers.note("lost", kind, { reason: closingFor.get(client) ?? reason, pid })
     })
     refreshFollowForReader(client)
+    writeWatches.adopt({
+      watch: (path) => {
+        void client.watchWrites(path).catch(() => {})
+        return () => void client.unwatchWrites(path).catch(() => {})
+      },
+    })
     if (syncScope) void client.scopeSync(syncScope).catch((error: Error) => hostWarn("threads", "the sync scope not given to the catalog", { error: error.message }))
     if (copiesLink) void client.syncCopies(copiesLink).catch((error: Error) => hostWarn("threads", "copies' link not given to the catalog", { error: error.message }))
     if (originalsLink) void client.syncOriginals(originalsLink).catch((error: Error) => hostWarn("threads", "originals' link not given to the catalog", { error: error.message }))
@@ -1015,8 +1030,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     const stopEvents = client.onEvent((event) => {
       if (signal.aborted || daemon !== client) return
       if (event.event === "link-due") return linkDue(event.form)
-      // A known-path follow may already be live while the catalog list loads.
-      if (event.event === "entries" || event.event === "reload") {
+      // A known-path follow, or a run's watch, may already be live while the catalog list loads.
+      if (event.event === "entries" || event.event === "reload" || event.event === "written") {
         applyDaemonEvent(event, true)
         return
       }
@@ -1334,6 +1349,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       preview = []
       catalog = source
       refreshFollowForReader(source)
+      writeWatches.adopt({ watch: (path) => source.watchWrites(path, () => writeWatches.written(path)) })
       if (recordsLink) source.syncRecords(recordsLink)
       if (syncScope) source.scopeSync(syncScope)
       if (copiesLink) source.syncCopies(copiesLink)
@@ -1414,6 +1430,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     discoveredSource = null
     catalogWorkerRestarts = 0
     unfollowThread()
+    // The runs' watches end with the reader, and go on from the next one (`WriteWatches.adopt`).
+    writeWatches.stop()
     stopDaemonMonitor()
     stopProcessMonitor()
     catalog?.stop()
@@ -1825,6 +1843,9 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     followedReader = null
   }
 
+  /** The Sessions agent runs watch for writes on the reader serving (`watchWrites`). */
+  const writeWatches = new WriteWatches()
+
   // The content can stay the same while the Session moves. Rebuild its note on every read.
   type CachedTranscript = { version: string; artifact: Omit<TranscriptArtifact, "note"> }
   const transcriptArtifacts = new Map<string, CachedTranscript>()
@@ -1987,6 +2008,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     open: openThread,
     follow: followThread,
     unfollow: unfollowThread,
+    watchWrites: (path, onWrite) => writeWatches.watch(path, onWrite),
     transcriptArtifact: transcriptArtifactFor,
     rememberMode: rememberThreadMode,
     announce(path) {

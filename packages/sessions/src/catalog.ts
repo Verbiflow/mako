@@ -8,7 +8,8 @@
  *     reads. The peek cache persists across runs, so a cold start with a
  *     warm cache does no reading at all.
  *   * **Watch** puts one recursive watcher on each harness root and re-peeks
- *     the native session file that changed, debounced per path. A sidecar
+ *     the native session file that changed, debounced per path, and a file
+ *     written in place at most once a pace (`WRITE_PACE_MS`). A sidecar
  *     write (Grok's `summary.json`) maps back to that file so one session
  *     cannot occupy two rows. Opening a Codex session in a terminal, another
  *     app, anywhere — shows up here within a debounce interval, because the
@@ -22,7 +23,7 @@ import { checkReading, ColdRetries, recoverCold, verifyCold } from "./cold-recov
 import type { ForeignWrites, InstalledReading } from "./record-writers.js"
 import { UNREAD_INDEX_FILE, UnreadIndex } from "./unread-index.js"
 import { observedInstall } from "./record-observed.js"
-import { existsSync, mkdirSync, realpathSync, statSync, watch, watchFile, unwatchFile, type Stats } from "node:fs"
+import { existsSync, mkdirSync, realpathSync, statSync, watch, watchFile, unwatchFile, type FSWatcher, type Stats } from "node:fs"
 import { mkdir, readFile, rm, stat } from "node:fs/promises"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { homedir } from "node:os"
@@ -90,7 +91,8 @@ import type { RecordRemote } from "@mako/protocol/records"
 import { readOriginal, type EntryOriginal } from "./record-original.js"
 import { carriedFolders, carriedRoot, isCarriedRoot } from "./record-carried.js"
 import { STREAMS_ROOT, streamOwner, streamsOf, streamsRoot } from "./record-streams.js"
-import { FolderWatches, type RootWatch } from "./root-watch.js"
+import { fileIdentity, sameContents, type FileIdentity } from "./file-identity.js"
+import { FolderWatches, type HeardChange, type RootWatch, type RootWatches } from "./root-watch.js"
 
 /** How often the originals look for what was captured since, in any process: a Session at work goes this soon after. */
 const ORIGINALS_LOOK_MS = 5_000
@@ -122,6 +124,25 @@ interface FollowState {
   fromByte: number
   baselineCount: number | null
   unobserve?: () => void
+}
+
+/** Who is told a session's files changed (`watchWrites`), with nothing read for them. */
+interface WriteWatch {
+  listeners: Set<() => void>
+  /** The files the session's entries are written to (`entryPaths`). */
+  files: string[]
+  /** When its listeners were last told, and the telling waiting for the changes heard since (`tellWritten`). */
+  told: number
+  later: NodeJS.Timeout | null
+}
+
+/** A watched file's watch, which file it's of (`fileIdentity`), and the watched sessions kept there. */
+interface WatchedFile {
+  watcher: FSWatcher | null
+  file: FileIdentity | null
+  /** While no watch of it could be made, the file as its runs were last told of it: a look tells when it moved. */
+  seen: FileIdentity | null
+  sessions: Set<string>
 }
 
 interface RefreshState {
@@ -156,6 +177,11 @@ const FOREIGN_SLACK_MS = 30_000
 const POLL_FILES_MS = 1000
 /** How often a followed session's files are looked at, besides directory events (`observeFollow`). */
 const OBSERVE_MS = 500
+/**
+ * The least time between two tellings that a watched session changed (`tellWritten`): one at once, then one at the end
+ * for whatever changed meanwhile. A run reads its tail at most every 500 ms, so it waits for none of them.
+ */
+const WRITE_TELL_MS = 100
 const MISSING = "-"
 /** A file as a look sees it: which file, its size and time; one gone, or never there, is `MISSING`. */
 function stampOf(info: Stats): string {
@@ -200,6 +226,19 @@ const DISCOVERY_RECONCILE_MAX_MS = 5 * 60_000
  */
 const ACTIVE_RECONCILE_MS = 15_000
 const ACTIVE_WINDOW_MS = 2 * 3600_000
+/**
+ * How often a write heard in place to a listed session's file, one nothing follows, is looked at: at once when the file
+ * wasn't looked at for this long, else once at the end of it for every write heard meanwhile. A harness that holds its
+ * file open while it writes (Codex's rollout, Mako's own driver stream) is heard at every write on Windows and Linux,
+ * and on macOS only when it closes the file, so a Mac moves such a row and captures its session when its look at active
+ * sessions comes round (`ACTIVE_RECONCILE_MS`). A Windows owner did both at each write instead: about seven times as
+ * many row moves and captures for the same turns, and as many pushes to the account. A harness that opens and closes
+ * its file at each write (Claude Code's transcript) is heard at every write everywhere, as a `rename` on macOS, and is
+ * paced too (`heardWrite`). Paced alike, every platform does the same for the same work. A session someone follows is
+ * read at every write, as its reader shows each item; an agent run that watches its session (`watchWrites`) is told of
+ * each write and reads it itself; a file that appears, goes or is replaced is heard at once.
+ */
+const WRITE_PACE_MS = ACTIVE_RECONCILE_MS
 
 /** The repository each folder is in, found once per catalog; a folder outside one is its own. */
 class WorkspaceRoots {
@@ -395,7 +434,7 @@ export class SessionCatalog {
   /** Changes to `byPath` since start, and how many the saved cache holds: a save with none new writes nothing. */
   private cacheChanges = 0
   private cacheSaved = 0
-  private folders = new FolderWatches()
+  private readonly folders: RootWatches
   private watchers = new Map<string, RootWatch>()
   /**
    * Roots that don't exist yet, by the folder they'll appear in. Codex makes
@@ -415,8 +454,18 @@ export class SessionCatalog {
   private observeTimer: NodeJS.Timeout | null = null
   private observing = false
   private pending = new Map<string, { since: number; timer: NodeJS.Timeout }>()
+  private readonly writePaceMs: number
+  /**
+   * Each file written in place lately, with when it was last looked at and the look waiting for the writes heard since
+   * (`paceWrite`), and which file the path held when one was heard by name (`fileIdentity`). Kept a pace after its last
+   * look: the sessions at work, and their streams.
+   */
+  private paced = new Map<string, { lookedAt: number; later: NodeJS.Timeout | null; file?: FileIdentity }>()
   private listeners = new Set<(event: CatalogEvent) => void>()
   private follows = new Map<string, FollowState>()
+  private writeWatches = new Map<string, WriteWatch>()
+  /** Each file a watched session is kept in, its watch (null while it isn't there), and the sessions kept in it. */
+  private writeFiles = new Map<string, WatchedFile>()
   private refreshes = new Map<string, RefreshState>()
   /** By provider, not harness: a harness can have several (Devin's CLI and its app), and each store is read on its own. */
   private rescans = new Map<SessionProvider, RefreshState>()
@@ -576,9 +625,15 @@ export class SessionCatalog {
       attachmentReaders?: () => Promise<AttachmentReaders>
       /** Names what this catalog does while it does it, for a watch on its process's loop (`watchLoop`). */
       work?: WorkUnderWay
+      /** What hears the harnesses' roots: the file system's own watches, or what a test feeds in their place. */
+      watches?: RootWatches
+      /** How often a write heard in place is looked at (`WRITE_PACE_MS`), shorter only in a test. */
+      writePaceMs?: number
     } = {}
   ) {
     this.providers = providers
+    this.folders = options.watches ?? new FolderWatches()
+    this.writePaceMs = options.writePaceMs ?? WRITE_PACE_MS
     this.cachePath = options.cachePath
     this.cacheSaveMs = options.cacheSaveMs ?? CACHE_SAVE_MS
     this.readOnly = options.readOnly ?? false
@@ -1634,9 +1689,12 @@ export class SessionCatalog {
       }
       if (this.watchers.has(root)) continue
       try {
-        const watcher = this.folders.watchRoot(root, (path) => {
+        const watcher = this.folders.watchRoot(root, (path, heard) => {
           if (this.watchers.get(root) !== watcher) return
-          if (root === this.streams) this.streamed(path)
+          // A watched session's file that appeared, or was put in another's place.
+          if (heard === "rename" && this.writeFiles.has(path)) this.checkWatched(path)
+          if (root === this.streams) this.heardWrite(path, heard, () => this.streamed(path))
+          else if (this.pacesSession(path)) this.heardWrite(path, heard, () => this.noticed(path))
           else this.noticed(path)
         }, () => {
           if (this.watchers.get(root) !== watcher) return
@@ -1731,6 +1789,8 @@ export class SessionCatalog {
   }
 
   private async reconcileActiveOnce(now: number): Promise<void> {
+    for (const [path, pace] of this.paced) if (!pace.later && now - pace.lookedAt >= this.writePaceMs) this.paced.delete(path)
+    for (const file of this.writeFiles.keys()) this.checkWatched(file)
     const since = new Date(now - ACTIVE_WINDOW_MS).toISOString()
     const candidates: string[] = []
     for (const [path, entry] of this.byPath) {
@@ -1804,6 +1864,147 @@ export class SessionCatalog {
         this.follows.delete(path)
       }
     }
+  }
+
+  /**
+   * Tells `onWrite` that a session's files changed, until the returned stop: for an agent run, which reads its own tail
+   * when told. Each file is watched on its own (`fs.watch` of the file: kqueue on macOS, inotify on Linux, the folder's
+   * change notices on Windows), which hears a write to a file its writer holds open where macOS's watch of a folder
+   * doesn't, and nothing looks at a file nobody writes. Nothing is decoded or sent for it, and the session's row, capture
+   * and push keep the pace of one nobody reads (`WRITE_PACE_MS`). A follow made each write a decode whose entries went
+   * nowhere, and a row move, a capture and a push.
+   */
+  watchWrites(asked: string, onWrite: () => void): () => void {
+    const path = this.listedPath(asked)
+    let watch = this.writeWatches.get(path)
+    if (!watch) {
+      const provider = this.ownerOf(path)
+      const files = [...new Set(provider?.entryPaths?.(path) ?? provider?.observationPaths?.(path) ?? [path])]
+      watch = { listeners: new Set(), files, told: -Infinity, later: null }
+      this.writeWatches.set(path, watch)
+      for (const file of files) {
+        const had = this.writeFiles.get(file)
+        const held = had ?? { watcher: null, file: null, seen: null, sessions: new Set<string>() }
+        held.sessions.add(path)
+        this.writeFiles.set(file, held)
+        // A file other runs watch already but whose watch couldn't be made is looked at as at the active look: they're
+        // told once the watch is made, or when it moved since they were last told.
+        if (!had) this.rewatchFile(file)
+        else if (!held.watcher) this.checkWatched(file)
+      }
+    }
+    const watched = watch
+    // Its own function, so the same callback watched twice is stopped once a time.
+    const listener = () => onWrite()
+    watched.listeners.add(listener)
+    return () => {
+      watched.listeners.delete(listener)
+      if (watched.listeners.size > 0 || this.writeWatches.get(path) !== watched) return
+      this.writeWatches.delete(path)
+      if (watched.later) clearTimeout(watched.later)
+      for (const file of watched.files) {
+        const held = this.writeFiles.get(file)
+        held?.sessions.delete(path)
+        if (!held || held.sessions.size > 0) continue
+        held.watcher?.close()
+        this.writeFiles.delete(file)
+      }
+    }
+  }
+
+  /**
+   * Watches `file` (again): when first watched, after it was replaced or went, and when it appears. The watch is of the
+   * file there when the event loop next waits (macOS's kqueue registers it then), so the file is looked at once more
+   * after that wait: one put in its place before it would leave the watch on a file nobody writes, silent for the run,
+   * and a write to it before then went unheard. Two turns of the loop, as a turn begun after this one's wait would come
+   * before the next.
+   */
+  private rewatchFile(file: string): void {
+    const held = this.writeFiles.get(file)
+    if (!held) return
+    held.watcher?.close()
+    held.watcher = null
+    held.file = fileIdentity(file)
+    if (this.stopped || !held.file) return
+    try {
+      const watcher = watch(file, { persistent: false }, (event) => {
+        // A file renamed over, or gone: the watch was of the file that was there, so it's made again of what is now.
+        if (event === "rename") this.rewatchFile(file)
+        this.fileWritten(file)
+      })
+      // A watch that failed may have missed a write before it did, and the new one is looked at from now: told once.
+      watcher.on("error", () => {
+        if (held.watcher !== watcher) return
+        this.rewatchFile(file)
+        this.fileWritten(file)
+      })
+      held.watcher = watcher
+      held.seen = null
+      const watched = held.file
+      const check = () => {
+        if (this.writeFiles.get(file) !== held || held.watcher !== watcher) return
+        const now = fileIdentity(file)
+        if (now?.id !== watched.id) this.rewatchFile(file)
+        if (!now || !sameContents(now, watched)) this.fileWritten(file)
+      }
+      setImmediate(() => setImmediate(check))
+    } catch (error) {
+      // Not watched: gone between the look and the watch, or no watch to be had (out of file handles, inotify's watches
+      // used up, no permission). A watch of no file, so the root's next rename for it or the active look tries again.
+      const why = error instanceof Error && "code" in error ? String(error.code) : String(error)
+      // A refusal starts a streak from the file as it is now, which every caller but a run's first watch tells its runs
+      // of next, and is logged. Within a streak only the look (`checkWatched`) tries again, and it alone moves the
+      // streak's file on, to the one it compared and told on: here a refusal only starts one.
+      if (why !== "ENOENT" && !held.seen) {
+        held.seen = held.file
+        console.warn("A session's file could not be watched; its run is told at the 15 s look until it can be", file, why)
+      }
+      held.file = null
+    }
+  }
+
+  /**
+   * A watched file that isn't the file its watch is of (it appeared, went or was replaced) is watched again, and told.
+   * One whose watch couldn't be made is tried again, and told when the watch is made or when it moved since its runs
+   * were last told: a file nobody writes isn't read for its run at every look. What it's then known as is the file as
+   * this look compared it, not as the watch found it after: a write between the two is told at the next look.
+   */
+  private checkWatched(file: string): void {
+    const held = this.writeFiles.get(file)
+    if (!held || this.stopped) return
+    const now = fileIdentity(file)
+    if (held.file?.id === now?.id) return
+    const seen = held.seen
+    this.rewatchFile(file)
+    if (held.watcher || !seen || !now || !sameContents(seen, now)) this.fileWritten(file)
+    if (held.seen && now) held.seen = now
+  }
+
+  /** One of a watched session's files changed: each session kept there is told (`tellWritten`). */
+  private fileWritten(file: string): void {
+    for (const path of this.writeFiles.get(file)?.sessions ?? []) this.tellWritten(path)
+  }
+
+  /**
+   * Tells a watched session's listeners at once, unless they were told in the last `WRITE_TELL_MS`: then once at its end,
+   * for every change heard meanwhile. Windows reports each write once or twice, and each telling crosses to the host.
+   * Timed on the monotonic clock, so a clock set back doesn't hold the next telling.
+   */
+  private tellWritten(path: string): void {
+    const watch = this.writeWatches.get(path)
+    if (!watch || this.stopped) return
+    const tell = () => {
+      watch.told = performance.now()
+      for (const listener of watch.listeners) listener()
+    }
+    const now = performance.now()
+    if (now - watch.told >= WRITE_TELL_MS) return tell()
+    if (watch.later) return
+    watch.later = setTimeout(() => {
+      watch.later = null
+      if (this.writeWatches.get(path) === watch && !this.stopped) tell()
+    }, watch.told + WRITE_TELL_MS - now)
+    watch.later.unref?.()
   }
 
   /**
@@ -2641,6 +2842,13 @@ export class SessionCatalog {
       follow.listeners.clear()
     }
     this.follows.clear()
+    for (const watch of this.writeWatches.values()) {
+      if (watch.later) clearTimeout(watch.later)
+      watch.listeners.clear()
+    }
+    this.writeWatches.clear()
+    for (const held of this.writeFiles.values()) held.watcher?.close()
+    this.writeFiles.clear()
     for (const watcher of this.watchers.values()) watcher.close()
     this.watchers.clear()
     for (const waiting of this.awaited.values()) waiting.close()
@@ -2662,6 +2870,8 @@ export class SessionCatalog {
     this.observations.clear()
     for (const held of this.pending.values()) clearTimeout(held.timer)
     this.pending.clear()
+    for (const pace of this.paced.values()) if (pace.later) clearTimeout(pace.later)
+    this.paced.clear()
     await Promise.allSettled([
       this.backfill?.stop(),
       this.preparation,
@@ -2740,6 +2950,69 @@ export class SessionCatalog {
       }
     }
     return null
+  }
+
+  /**
+   * Whether a write heard in place at `path` waits for its pace (`WRITE_PACE_MS`): the file of a session listed here that
+   * nothing follows. A sidecar, a shared store's file and a session not listed yet are looked at as they're heard.
+   */
+  private pacesSession(path: string): boolean {
+    if (!this.byPath.get(path)?.ref || this.follows.get(path)?.listeners.size) return false
+    const provider = this.ownerOf(path)
+    return provider !== null && !rescansFor(provider, path) && writtenSession(provider, path) === path
+  }
+
+  /**
+   * A change heard at `path`, a file its pace may hold (`paceWrite`), told by what happened to the file rather than by
+   * the event's name. macOS names a write to a file its writer opens and closes each time (Claude Code's transcript) a
+   * `rename`, where Windows and Linux name it a `change`: a `rename` whose path holds the same file as when one was last
+   * heard there, no smaller, is a write, and paced alike on every platform. A file that went, appeared, was replaced by
+   * another or shrank is looked at now.
+   */
+  private heardWrite(path: string, heard: HeardChange, look: () => void): void {
+    const file = heard === "rename" ? fileIdentity(path) : undefined
+    if (file === null) {
+      this.paced.delete(path)
+      look()
+    } else if (!this.paceWrite(path, look, file)) look()
+  }
+
+  /**
+   * A write heard in place at `path`: whether its look waits, folded with every write heard until the pace since the
+   * file's last look is up, when `look` runs once. A file not looked at for a pace, or one `file` says isn't the file
+   * last heard there, is looked at now, and false says so.
+   */
+  private paceWrite(path: string, look: () => void, file?: FileIdentity): boolean {
+    const now = Date.now()
+    const pace = this.paced.get(path)
+    const other = file !== undefined && (file.id !== pace?.file?.id || file.bytes < pace.file.bytes)
+    if (!pace || other || now - pace.lookedAt >= this.writePaceMs) {
+      if (pace?.later) clearTimeout(pace.later)
+      const known = file ?? pace?.file
+      this.paced.set(path, known === undefined ? { lookedAt: now, later: null } : { lookedAt: now, later: null, file: known })
+      return false
+    }
+    // Heard, so a sweep that finds it changed before its look doesn't count it as missed.
+    this.heardAt.set(path, now)
+    if (file) pace.file = file
+    if (pace.later) return true
+    pace.later = setTimeout(() => {
+      pace.later = null
+      if (this.stopped || this.paced.get(path) !== pace) return
+      pace.lookedAt = Date.now()
+      look()
+    }, pace.lookedAt + this.writePaceMs - now)
+    pace.later.unref?.()
+    return true
+  }
+
+  /** A look at `path` began, which takes in every write heard before it: the one its pace held for them isn't needed. */
+  private looked(path: string): void {
+    const pace = this.paced.get(path)
+    if (!pace) return
+    pace.lookedAt = Date.now()
+    if (pace.later) clearTimeout(pace.later)
+    pace.later = null
   }
 
   /**
@@ -2942,6 +3215,7 @@ export class SessionCatalog {
     path: string,
     forceMetadata = false
   ): Promise<void> {
+    this.looked(path)
     const active = this.refreshes.get(path)
     if (active) {
       active.requested = true

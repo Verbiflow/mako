@@ -15,11 +15,12 @@
  *
  * The protocol is deliberately small — NDJSON frames on a local socket:
  *
- *   → { id, op: "ping" | "list" | "open" | "follow" | "unfollow", ... }
+ *   → { id, op: "ping" | "list" | "open" | "follow" | "unfollow" | "watch-writes", ... }
  *   ← { id, ok, result | error }            responses
  *   ← { event: "added"|"updated"|"removed", ... }   catalog changes
  *   ← { event: "entries", path, entries, replace }  followed-thread tails
  *   ← { event: "reload", path }                     a follow that ended for a fresh page
+ *   ← { event: "written", path }                    a watched session's files changed
  *
  * Single instance by construction: a starting daemon first tries to *be* a
  * client; if something answers the ping, it exits quietly.
@@ -90,7 +91,7 @@ export function daemonSocketPath(): string {
  * without it forever. Clients that see an older daemon retire it and let a
  * fresh one take the socket.
  */
-export const PROTOCOL_VERSION = 37
+export const PROTOCOL_VERSION = 38
 /**
  * The resident memory past which a host retires its sync daemon: a daemon whose own guard (`MemoryGuard`, which sheds
  * its uploads first and retires itself at a lower mark only once they've drained) couldn't bring it down.
@@ -330,6 +331,8 @@ function catalogService(
   }) : () => {}
   const clients = new Set<DaemonLink>()
   const follows = new Map<DaemonLink, Map<string, () => void>>()
+  /** Each link's watches of sessions' writes (`watch-writes`), one a path. */
+  const watches = new Map<DaemonLink, Map<string, () => void>>()
   const retireListeners = new Set<() => void>()
   let idleTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -399,6 +402,7 @@ function catalogService(
     options.log?.("info", "client connected", { clients: clients.size })
     watchIdle()
     follows.set(link, new Map())
+    watches.set(link, new Map())
 
     const reply = (frame: DaemonResponseFrame) => {
       link.send(serializeDaemonFrame(frame))
@@ -499,6 +503,23 @@ function catalogService(
             reply({ id: frame.id, ok: true, result: null })
             return
           }
+          case "watch-writes": {
+            const mine = watches.get(link)
+            mine?.get(frame.path)?.()
+            mine?.set(frame.path, catalog.watchWrites(frame.path, () => link.send(serializeDaemonFrame({ event: "written", path: frame.path }))))
+            reply({ id: frame.id, ok: true, result: null })
+            return
+          }
+          case "unwatch-writes": {
+            const mine = watches.get(link)
+            for (const [path, stop] of mine ?? []) {
+              if (frame.path && path !== frame.path) continue
+              stop()
+              mine?.delete(path)
+            }
+            reply({ id: frame.id, ok: true, result: null })
+            return
+          }
           case "records":
             catalog.syncRecords(frame.link)
             reply({ id: frame.id, ok: true, result: null })
@@ -582,8 +603,9 @@ function catalogService(
       // A socket that errors closes too; the client left once.
       if (!clients.delete(link)) return
       options.log?.("info", "client left", { clients: clients.size, ...error && { error: error.message } })
-      for (const stop of follows.get(link)?.values() ?? []) stop()
+      for (const stop of [...(follows.get(link)?.values() ?? []), ...(watches.get(link)?.values() ?? [])]) stop()
       follows.delete(link)
+      watches.delete(link)
       watchIdle()
     })
     return true
@@ -729,6 +751,10 @@ export interface DaemonClient {
   foreignWrites(path: string): Promise<ForeignWrites | null>
   follow(path: string, fromByte: number): Promise<void>
   unfollow(path?: string): Promise<void>
+  /** Says `written` of a session when its files change, with nothing read for it (`SessionCatalog.watchWrites`). */
+  watchWrites(path: string): Promise<void>
+  /** Stops watching `path`'s writes, or every session's. */
+  unwatchWrites(path?: string): Promise<void>
   /** Ask the daemon to exit — used to replace an older vintage. */
   retire(): Promise<void>
   /** Keeps a remote store in step with the catalog's (`SessionCatalog.syncRecords`); null stops. */
@@ -1199,6 +1225,8 @@ async function connectDaemonLink(
       follow: (path, fromByte) =>
         requestAck((id) => ({ id, op: "follow", path, fromByte, reloads: true })),
       unfollow: (path) => requestAck((id) => ({ id, op: "unfollow", path })),
+      watchWrites: (path) => requestAck((id) => ({ id, op: "watch-writes", path })),
+      unwatchWrites: (path) => requestAck((id) => ({ id, op: "unwatch-writes", path })),
       retire: () => requestAck((id) => ({ id, op: "retire" })),
       syncRecords: (link) => requestAck((id) => ({ id, op: "records", link })),
       syncCopies: (link) => requestAck((id) => ({ id, op: "copies", link })),
