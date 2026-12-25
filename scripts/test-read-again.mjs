@@ -545,7 +545,25 @@ async function check() {
     await evaluate("window.longScene.repaired(), true")
     await wait(1_500)
     assert.equal(await views(), asked, "the naming reads nothing that isn't on screen")
-    console.log("A Thread waiting off screen with nothing held reads nothing when the repair is named")
+    // Named, it no longer waits: opened again, its view is read with no catching-up line meanwhile.
+    await evaluate(`(() => {
+      const read = window.mako.liveRead
+      Object.assign(window, { __released: [], __holding: true })
+      window.mako.liveRead = (id, input) => {
+        const answer = read(id, input)
+        if (!window.__holding || input?.kind !== "snapshot") return answer
+        answer.catch(() => {})
+        return new Promise((resolve, reject) => window.__released.push(() => answer.then(resolve, reject)))
+      }
+      return true
+    })()`)
+    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
+    await until("window.__released.length > 0", "its view read out, held")
+    await wait(500)
+    assert.equal(await evaluate(`Boolean(${viewWaiting})`), false, "opened once named, it doesn't say it's catching up")
+    await evaluate(release)
+    await until(`${held}.then((count) => count > 0)`, "its view read once opened")
+    console.log("A Thread waiting off screen with nothing held reads nothing when the repair is named, and no longer waits")
   }
 
   // Waiting for its view while drawn, the long Thread is left for another before the repair is named: nothing reads it
@@ -564,8 +582,7 @@ async function check() {
     console.log("A drawn Thread waiting off screen when the repair is named reads nothing then, and its next batch it can't merge asks for its view once")
   }
 
-  // Its view's read is out when the repair is named, and refused after: asked again all the same, since the read began
-  // before the naming, though the naming came before the refusal.
+  // Its view's read is out when the repair is named, and refused after: read again all the same.
   {
     await showLong("&repairing&cloud=signed-in")
     await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
