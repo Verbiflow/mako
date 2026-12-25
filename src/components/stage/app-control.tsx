@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { everyWhileShown } from "@/lib/window-shown"
 import { Fragment, useEffect, useState, type ReactNode } from "react"
@@ -571,7 +572,7 @@ function SetupChoice({ action, agent, onSelect, children }: { action: string; ag
 
 /** A new Thread in the project with the request written; the person picks the agent and sends it. */
 async function newThreadWith(root: string, text: string): Promise<void> {
-  if (!(await actions.newConversationIn(root))) return
+  if (!(await actions.newConversationIn(claimOpen(), root))) return
   requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("mako:compose", { detail: { text } })))
 }
 

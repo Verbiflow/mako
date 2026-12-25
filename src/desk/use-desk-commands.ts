@@ -1,4 +1,5 @@
-import { personNow } from "@/state/screen-origin"
+import { claimOpen, personNow } from "@/state/screen-origin"
+import { inboxView } from "@/state/inbox-view"
 import { useEffect } from "react"
 import { openPullsPage } from "@/components/pulls/open-pulls-page"
 import { openNewApex } from "@/state/apexes"
@@ -158,7 +159,7 @@ const DESK_COMMANDS: DeskCommand[] = [
     title: "New thread",
     section: "Session",
     keys: "mod+n",
-    run: () => void actions.newSession(),
+    run: () => void actions.newSession(claimOpen()),
   },
   {
     id: "apex.new",
@@ -183,7 +184,7 @@ const DESK_COMMANDS: DeskCommand[] = [
     hint: "A new session in the Thread on screen, any agent; outside a Thread, another attached session",
     keys: "mod+t",
     run: () => {
-      if (!newSessionInThread(personNow())) void actions.openTab()
+      if (!newSessionInThread(personNow())) void actions.openTab(inboxView.beginOpen())
     },
   },
   {

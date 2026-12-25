@@ -1,4 +1,4 @@
-import { personNow } from "@/state/screen-origin"
+import { claimOpen, personNow } from "@/state/screen-origin"
 import { toast } from "sonner"
 import { ENVIRONMENT_SETUP_PROMPT } from "@mako/host/contracts/thread-environments"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
@@ -103,9 +103,10 @@ export async function setUpInThisThread(cwd: string, project: string): Promise<b
 export async function startProjectSetup(root: string, project: string): Promise<void> {
   const agent = currentSetupAgent()
   if (!agent) return
-  if (!(await actions.newConversationIn(root))) return
-  // The new Thread's own open has just landed as the person's, with nothing awaited since: what starts in it is theirs.
-  await acp.startSetup(personNow(), agent.harness, root, ENVIRONMENT_SETUP_PROMPT, setupTitle(project), true)
+  // The press's open: the new Thread lands as it, and so does the setup started in it.
+  const by = claimOpen()
+  if (!(await actions.newConversationIn(by, root))) return
+  await acp.startSetup(by, agent.harness, root, ENVIRONMENT_SETUP_PROMPT, setupTitle(project), true)
 }
 
 function setupTitle(project: string): string {

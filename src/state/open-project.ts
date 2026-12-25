@@ -1,4 +1,4 @@
-import { personNow } from "@/state/screen-origin"
+import { claimOpen, personNow, type Origin } from "@/state/screen-origin"
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
@@ -31,9 +31,13 @@ import { draftText, rememberDraft } from "@/state/drafts"
 /** What the palette is asking for: any project, a repository to clone, or a new project's name. */
 export type OpenProjectMode = "open" | "clone" | "create"
 
-/** A clone the window started, as its host reports it. `background`: the palette closed on it; a toast follows it. */
+/**
+ * A clone the window started, as its host reports it. `background`: the palette closed on it; a toast follows it. `by`:
+ * the open the person's press claimed (Clone, or Open when ready), which the project opens as once the clone is done.
+ */
 export interface CloneView extends CloneProgress {
   background: boolean
+  by: Origin
   openWhenReady: boolean
   into: string
 }
@@ -190,23 +194,23 @@ export function openPrivacySettings(): void {
 }
 
 /** A new Thread in `path`, the project in the rail and the composer focused. */
-export function openProject(path: string): Promise<boolean> {
+export function openProject(by: Origin, path: string): Promise<boolean> {
   closeProjectPalette()
-  return actions.newConversationIn(path)
+  return actions.newConversationIn(by, path)
 }
 
 /** The project's newest Thread, or a new one when it has none. */
 export function openLatestThread(project: RecentProject): void {
   closeProjectPalette()
   if (project.latest) void threads.view(personNow(), project.latest)
-  else void actions.newConversationIn(project.path)
+  else void actions.newConversationIn(claimOpen(), project.path)
 }
 
 /** The system's folder chooser, opened at `defaultPath` or beside the most recent project. */
 export function chooseInFinder(defaultPath?: string): void {
   closeProjectPalette()
   const parent = defaultPath ?? recentProjects()[0]?.path.split("/").slice(0, -1).join("/")
-  void actions.pickWorkspace(parent || undefined)
+  void actions.pickWorkspace(claimOpen(), parent || undefined)
 }
 
 /** The chooser, for a folder to clone into; undefined when the person cancels. */
@@ -221,12 +225,12 @@ function setClone(id: string, patch: Partial<CloneView>): void {
 }
 
 /** Clones `repository` (`owner/name` or an address) into `into`, and opens it when done if the palette still shows it. */
-export async function startClone(repository: string, into: string): Promise<string> {
+export async function startClone(by: Origin, repository: string, into: string): Promise<string> {
   listen()
   const id = crypto.randomUUID()
   const label = repository
   openProjectStore.set({
-    clones: { ...openProjectStore.get().clones, [id]: { id, repository: label, path: `${into}/${label.split("/").at(-1) ?? ""}`, into, state: { kind: "cloning", phase: "Connecting" }, background: false, openWhenReady: false } },
+    clones: { ...openProjectStore.get().clones, [id]: { id, repository: label, path: `${into}/${label.split("/").at(-1) ?? ""}`, into, state: { kind: "cloning", phase: "Connecting" }, background: false, by, openWhenReady: false } },
   })
   try {
     const accepted = await getMako().cloneProject({ id, repository, into })
@@ -261,11 +265,11 @@ function cloneChanged(progress: CloneProgress): void {
   if (state.kind === "done") {
     if (!held.background && openProjectStore.get().open) {
       dropClone(progress.id)
-      void openProject(state.path)
+      void openProject(held.by, state.path)
     } else if (held.openWhenReady) {
       dropClone(progress.id)
       toast.dismiss(toastId(progress.id))
-      void actions.newConversationIn(state.path)
+      void actions.newConversationIn(held.by, state.path)
     } else cloneToast(next)
     return
   }
@@ -283,15 +287,16 @@ function cloneToast(clone: CloneView): void {
     const at = state.percent === undefined ? "" : ` · ${state.percent}%`
     if (clone.openWhenReady) toast(`Cloning ${clone.repository}${at}`, { id, description: "Opens when it's ready" })
     else toast(`Cloning ${clone.repository}${at}`, { id, duration: ACTION_TOAST_MS, action: { label: "Open when ready", onClick: () => {
-      setClone(clone.id, { openWhenReady: true })
-      cloneToast({ ...clone, openWhenReady: true })
+      const by = claimOpen()
+      setClone(clone.id, { openWhenReady: true, by })
+      cloneToast({ ...clone, openWhenReady: true, by })
     } } })
     return
   }
   if (state.kind === "done") {
     toast(`Cloned ${clone.repository} into ${tildePath(state.path, home)}`, { id, duration: ACTION_TOAST_MS, action: { label: "Open", onClick: () => {
       dropClone(clone.id)
-      void actions.newConversationIn(state.path)
+      void actions.newConversationIn(claimOpen(), state.path)
     } } })
     return
   }
@@ -307,12 +312,12 @@ function cloneToast(clone: CloneView): void {
 }
 
 /** Makes a new project folder (a Git repository when `git`), and opens it; or, turning a chat into one, moves it there. */
-export async function createProject(path: string, git: boolean): Promise<string | undefined> {
+export async function createProject(by: Origin, path: string, git: boolean): Promise<string | undefined> {
   const { adopt } = openProjectStore.get()
   if (adopt) return makeChatProject(adopt.folder, path)
   try {
     const made = await getMako().createProject({ path, git })
-    await openProject(made.path)
+    await openProject(by, made.path)
     return undefined
   } catch (error) {
     return error instanceof Error ? error.message : String(error)
@@ -383,7 +388,7 @@ export function takeDrop(items: ReadonlyArray<{ file: File; folder: boolean }>):
   const folder = items.find((item) => item.folder)
   const path = folder ? getMako().pathForFile(folder.file) : null
   if (path) {
-    void actions.newConversationIn(path)
+    void actions.newConversationIn(claimOpen(), path)
     return true
   }
   const files = items.filter((item) => !item.folder).map((item) => item.file)

@@ -16,10 +16,20 @@ function pendingOpen(): Origin {
   return claimOpen()
 }
 
+/**
+ * An open of `by`'s leaves what covers the conversation, while it's still theirs: false, and the covers kept, once they
+ * opened something since `by` was taken.
+ */
+function leaveFor(by: Origin): boolean {
+  if (!by.mine()) return false
+  inboxViewStore.set({ open: false, automations: false, pulls: false })
+  return true
+}
+
 /** Leave at input time; a delayed completion lands as this origin, and drops its open once it isn't theirs. */
 function beginOpen(): Origin {
   const by = pendingOpen()
-  inboxViewStore.set({ open: false, automations: false, pulls: false })
+  leaveFor(by)
   return by
 }
 
@@ -32,6 +42,7 @@ export const inboxView = {
     beginOpen()
   },
   beginOpen,
+  leaveFor,
   pendingOpen,
   toggle: () => {
     moveIntent()

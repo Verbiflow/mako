@@ -1426,6 +1426,69 @@ await test("an automation made from a Thread, its draft answered after an ask, l
   }
 })
 
+await test("a Thread started from an issue, its read answered after the person opened another, leaves them there", async () => {
+  const { startThreadFromIssue } = await import("../src/components/pulls/start-from-issue")
+  const before = elsewhere(1211)
+  list(before)
+  acp.open(personNow(), before.session.id)
+  await settled()
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const read = getMako().boardIssue.bind(getMako())
+  let asked = false
+  const slow = mock.method(getMako(), "boardIssue", async (...args: Parameters<typeof read>) => (asked = true, await gate, read(...args)))
+  try {
+    const issue = { key: "7", repository: "acme/reef", number: 7, title: "Tide tables", state: "open" as const, url: "https://example.com/acme/reef/issues/7", labels: [], createdAt: 1, updatedAt: 1, assigned: false, comments: 0 }
+    const going = startThreadFromIssue(issue, "/Users/someone/reef")
+    for (let n = 0; !asked && n < 200; n++) await tick()
+    assert.ok(asked, "the issue's read began")
+    const other = elsewhere(1212)
+    list(other)
+    acp.open(personNow(), other.session.id)
+    await settled()
+    const ask = elsewhere(1213)
+    openWhenListed(ask.session.id, "menu-bar", (key, by) => acp.open(by, key))
+    const tabs = tabsStore.get().tabs.length
+    release()
+    await going
+    await settled()
+    assert.equal(acpStore.get().activeKey, other.session.id, "the person stays on what they opened while GitHub answered")
+    assert.equal(tabsStore.get().tabs.length, tabs, "no new Thread opens over it")
+    assert.deepEqual(heldOpen(), { id: ask.session.id, cause: "menu-bar" }, "and the ask made meanwhile still stands")
+  } finally {
+    slow.mock.restore()
+  }
+})
+
+await test("a project made on a slow host, after the person opened another, leaves them there", async () => {
+  const { createProject } = await import("../src/state/open-project")
+  const { claimOpen } = await import("../src/state/screen-origin")
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  let asked = false
+  const slow = mock.method(getMako(), "createProject", async ({ path }: { path: string }) => (asked = true, await gate, { path }))
+  try {
+    const going = createProject(claimOpen(), "/Users/someone/tide", true)
+    for (let n = 0; !asked && n < 200; n++) await tick()
+    assert.ok(asked, "the host was asked to make it")
+    const other = elsewhere(1221)
+    list(other)
+    acp.open(personNow(), other.session.id)
+    await settled()
+    const ask = elsewhere(1222)
+    openWhenListed(ask.session.id, "menu-bar", (key, by) => acp.open(by, key))
+    const tabs = tabsStore.get().tabs.length
+    release()
+    assert.equal(await going, undefined, "the project is made")
+    await settled()
+    assert.equal(acpStore.get().activeKey, other.session.id, "the person stays on what they opened while the host made it")
+    assert.equal(tabsStore.get().tabs.length, tabs, "no new Thread opens over it")
+    assert.deepEqual(heldOpen(), { id: ask.session.id, cause: "menu-bar" }, "and the ask made meanwhile still stands")
+  } finally {
+    slow.mock.restore()
+  }
+})
+
 await test("a message sent to an Apex, taken after an ask, opens the Apex as the window's and leaves the ask standing", async () => {
   const { sendToApex } = await import("../src/state/apex-fins")
   const apex = elsewhere(2031)

@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import type { ApexSuggestions } from "@mako/host/contracts/apexes"
 import { routedAt, type ClusterProposal, type RouteMove, type RoutedSend, type RoutingRecord } from "@mako/host/contracts/routing"
 import { useEffect } from "react"
@@ -95,7 +96,7 @@ export async function draftForCluster(key: string): Promise<string | undefined> 
 export function openAsThread(text: string, folder: string | undefined): void {
   if (!folder) return
   rememberDraft(projectDraftKey(folder), text)
-  void actions.newConversationIn(folder)
+  void actions.newConversationIn(claimOpen(), folder)
 }
 
 /** The routing record of the message at `request` in `conversation`, read once its transcript shows. */

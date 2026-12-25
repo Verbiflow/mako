@@ -129,7 +129,7 @@ async function checkWindow() {
     await navigate(window, `${base}?mock&cloud=signed-in&invited${scene}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
-    await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/Users/you/mako')).then(() => true)`)
+    await evaluate(`Promise.all([import('/src/state/session.ts'), import('/src/state/screen-origin.ts')]).then(([{ actions }, { claimOpen }]) => actions.newConversationIn(claimOpen(), '/Users/you/mako')).then(() => true)`)
     await until(`Boolean(document.querySelector('[data-run-place]'))`, "the place picker's chip")
     if (!inCloud) return
     await choose("cloud")
@@ -244,7 +244,7 @@ async function checkWindow() {
   await until(`[...document.querySelectorAll('[data-thread-row], [data-tab-title], h1, h2, span')].some((node) => node.textContent?.trim() === 'Set up mako')`, "the setup Thread, opened")
   await capture("cloud-start-08-setup-thread")
   // Back on the new cloud Thread, the line says the project is being set up, with nothing more to press.
-  await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/Users/you/mako')).then(() => true)`)
+  await evaluate(`Promise.all([import('/src/state/session.ts'), import('/src/state/screen-origin.ts')]).then(([{ actions }, { claimOpen }]) => actions.newConversationIn(claimOpen(), '/Users/you/mako')).then(() => true)`)
   await until(`Boolean(document.querySelector('[data-cloud-setup="started"]'))`, "setting up, said on the line")
   assert.equal(await text("[data-cloud-start]"), "From origin/main · Setting up")
   await both("cloud-start-09-setting-up")
@@ -521,7 +521,7 @@ async function checkWindow() {
   await open("&app=synced-project", false)
   const welcome = "[data-empty-transcript]"
   await until(`document.querySelector('[data-empty-transcript]')?.innerText.includes('Claude Opus 5')`, "an ordinary local session retains its own model")
-  await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/unlisted/example', 'remote'))`)
+  await evaluate(`Promise.all([import('/src/state/session.ts'), import('/src/state/screen-origin.ts')]).then(([{ actions }, { claimOpen }]) => actions.newConversationIn(claimOpen(), '/unlisted/example', 'remote'))`)
   await until(`document.querySelector('[data-project-chip]')?.textContent === "example"`, "a draft with no owner selected")
   assert.doesNotMatch(await text(welcome), /Claude Opus 5/)
   const newStore = async () => {

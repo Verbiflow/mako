@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import { peerReadRefusal } from "@mako/host/contracts/host-connection"
 import { hostWords } from "@/lib/mend"
 import { PROJECT_GITHUB_VERIFICATION_REQUIRED, PROJECT_PATH_TOO_LONG, PROJECT_SIGNER_UNLISTED, PROJECT_SPACE_NEEDED, type ProjectPreview } from "@mako/host/contracts/synced-project"
@@ -17,10 +18,12 @@ export function ProjectCheckout({ choice }: { choice?: ProjectDevice | undefined
   const account = useCloudAccount(state => state.account?.state)
   const here = async () => {
     if (!choice || busy) return
+    // Placing the project here waits on the host: the Thread it opens is the person's while they opened nothing since.
+    const by = claimOpen()
     setBusy(true)
     explain("")
     try {
-      const next = await actions.projectHere(choice, preview)
+      const next = await actions.projectHere(by, choice, preview)
       if (next) review(next)
     } catch (error) {
       review(undefined)
@@ -40,7 +43,7 @@ export function ProjectCheckout({ choice }: { choice?: ProjectDevice | undefined
   return (
     <div className="border-t p-2 text-ui">
       {choice && !preview && <Action disabled={busy} onClick={() => void here()}>Start here…</Action>}
-      {!preview && <Action disabled={busy} onClick={() => void actions.startHere()}><FolderOpenIcon />Choose a local folder…</Action>}
+      {!preview && <Action disabled={busy} onClick={() => void actions.startHere(claimOpen())}><FolderOpenIcon />Choose a local folder…</Action>}
       {problem === PROJECT_SIGNER_UNLISTED || problem === PROJECT_GITHUB_VERIFICATION_REQUIRED ? (
         <div className="mt-3 space-y-2">
           <p role="alert">{problem === PROJECT_GITHUB_VERIFICATION_REQUIRED

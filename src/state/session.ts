@@ -758,7 +758,8 @@ function applyToActive(event: HostEvent) {
       runCommand(event.command)
       break
     case "app-open-project":
-      void actions.newConversationIn(event.path)
+      // Asked from outside the window (the Dock, Finder or a link): an explicit open of the person's.
+      void actions.newConversationIn(inboxView.pendingOpen(), event.path)
       break
     case "app-open-conversation":
       openConversationFromMenuBar(event.id)
@@ -1023,13 +1024,13 @@ async function loadWorktrees() {
   await quietly("worktrees", refreshWorktrees).catch((error) => unread("worktrees", { error }))
 }
 
-async function chooseWorkspace(defaultPath?: string) {
+/** The system's folder chooser, for the open `by` claimed: a folder chosen once the person opened another is dropped. */
+async function chooseWorkspace(by: Origin, defaultPath?: string) {
   const { machine, platform } = store.get()
   if (!machine.chooseFolder) {
     toast(machine.missing ?? "No folder chooser is available here.", { id: "machine-missing" })
     return
   }
-  const by = inboxView.pendingOpen()
   const folder = await guard(() => getMako().pickFolder(defaultPath))
   if (folder && by.mine() && (platform === "unknown" || localProjectPath(folder, platform === "win32"))) return folder
 }
@@ -1043,9 +1044,13 @@ export function draftStillOpen(folder: string) {
 }
 
 /** A new Thread's tab in `folder`, opened once the host has opened it. */
-async function openNewThread(folder: string, project?: ProjectTab): Promise<boolean> {
-  const by = inboxView.beginOpen()
-  const opened = await actions.openTab({ cwd: folder }, project, by)
+/**
+ * A new Thread in `folder`, as `by`, the origin the person's press took before anything was awaited: a folder chosen,
+ * the chats' folder read, an issue read. Once they opened something since, it opens nothing.
+ */
+async function openNewThread(by: Origin, folder: string, project?: ProjectTab): Promise<boolean> {
+  if (!inboxView.leaveFor(by)) return false
+  const opened = await actions.openTab(by, { cwd: folder }, project)
   if (!opened) return false
   const cwd = store.get().meta?.cwd
   if (cwd !== folder) {
@@ -1210,11 +1215,8 @@ export const actions = {
     await guard(() => getMako().activateTab(id))
   },
 
-  /**
-   * Open another conversation beside this one. `by`: the open of an action that claimed it at its own start; by default
-   * this claims it now.
-   */
-  async openTab(options: { cwd?: string; sessionPath?: string } = {}, project?: ProjectTab, by: Origin = inboxView.beginOpen()): Promise<boolean> {
+  /** Open another conversation beside this one, as `by`, the open its action claimed as it began. */
+  async openTab(by: Origin, options: { cwd?: string; sessionPath?: string } = {}, project?: ProjectTab): Promise<boolean> {
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
     cacheActiveTab()
@@ -1343,7 +1345,7 @@ export const actions = {
   },
 
   /** Reopen the saved composer. Refresh alternatives, but never substitute a newer owner for the saved one. */
-  async resumeProjectDraft(resume: ProjectDraft) {
+  async resumeProjectDraft(by: Origin, resume: ProjectDraft) {
     if (!projectVisible(resume, accountId(cloudAccountStore.get())) || windowRoutesStore.get().routes) return false
     const { folder, local, owner } = resume
     if (local && store.get().platform !== "unknown" && !localProjectPath(local, store.get().platform === "win32")) return false
@@ -1352,16 +1354,16 @@ export const actions = {
     if (!local && !chatFoldersStore.get().root) await guard(() => refreshChatFolders())
     const workspace = local ?? chatFoldersStore.get().root
     if (!workspace || !projectVisible(resume, accountId(cloudAccountStore.get()))) return false
-    return openNewThread(workspace, { resume, local, folder, devices: choices })
+    return openNewThread(by, workspace, { resume, local, folder, devices: choices })
   },
 
   /**
    * Start a fresh thread in `folder`. The current view stays put until the
    * host has actually opened a tab there: tearing it down first would leave
    * the previous tab's empty launcher on screen after a failed open, which
-   * looks exactly like a new thread — in the wrong project.
+   * looks exactly like a new thread — in the wrong project. `by`: the open the person's press claimed.
    */
-  async newConversationIn(folder: string, from?: "rail" | "remote"): Promise<boolean> {
+  async newConversationIn(by: Origin, folder: string, from?: "rail" | "remote"): Promise<boolean> {
     // A routed window owns its composer and cannot confirm a local destination for scoped callers.
     const { routes } = windowRoutesStore.get()
     if (routes) {
@@ -1374,33 +1376,32 @@ export const actions = {
     const foreign = platform !== "unknown" && !localProjectPath(folder, platform === "win32")
     if (project && (listed || from)) {
       const local = foreign || from === "remote" ? undefined : listed ? listed.local : folder
-      if (local && !from) return openNewThread(local)
+      if (local && !from) return openNewThread(by, local)
       // A device's path must never become this host's workspace. Keep the blank tab in the
       // projectless space until a local folder is explicitly opened. The composer owns its route.
       if (!local && !chatFoldersStore.get().root) {
-        const by = inboxView.pendingOpen()
         await guard(() => refreshChatFolders())
         if (!by.mine()) return false
       }
       const workspace = local ?? chatFoldersStore.get().root
       if (!workspace) return false
-      const opened = await openNewThread(workspace, { folder, local, devices: listed ? listed.devices : [] })
+      const opened = await openNewThread(by, workspace, { folder, local, devices: listed ? listed.devices : [] })
       // Only a confirmed local project may receive a recipe, issue or setup from a scoped caller.
       return opened && (!!local || !!from)
     }
     if (project && foreign) {
-      const chosen = await chooseWorkspace()
+      const chosen = await chooseWorkspace(by)
       // A different folder gets a blank Thread, never the requested project's recipe, issue or setup.
-      return chosen ? await openNewThread(chosen) && chosen === folder : false
+      return chosen ? await openNewThread(by, chosen) && chosen === folder : false
     }
-    return openNewThread(folder)
+    return openNewThread(by, folder)
   },
 
-  async startHere(folder?: string) {
-    const chosen = folder ?? await chooseWorkspace()
+  async startHere(by: Origin, folder?: string) {
+    const chosen = folder ?? await chooseWorkspace(by)
     if (!chosen || !localProjectPath(chosen, store.get().platform === "win32")) return false
     // A separate project draft keeps both the source message and any older draft for this folder intact.
-    return openNewThread(chosen, { folder: chosen, local: chosen, devices: [] })
+    return openNewThread(by, chosen, { folder: chosen, local: chosen, devices: [] })
   },
 
   async projectSync(folder: string, remote: boolean, enabled?: boolean) {
@@ -1414,7 +1415,7 @@ export const actions = {
   },
 
   /** Start here never retargets a draft that already has a destination. */
-  async projectHere(choice: ProjectDevice, approved?: ProjectPreview) {
+  async projectHere(by: Origin, choice: ProjectDevice, approved?: ProjectPreview) {
     const { source, folder } = choice
     const place = runPlaceStore.get()
     const before = cloudAccountStore.get().account?.state
@@ -1427,14 +1428,14 @@ export const actions = {
     if (place !== runPlaceStore.get() || !availableProject(choice, acpStore.get(), state) || state?.status !== "signed-in" || device !== state.device.id)
       throw new Error("Reopen the project and check the device.")
     if ("preview" in result) return result.preview
-    if (!result.folder || !await actions.startHere(result.folder)) throw new Error("Choose the local folder to open this project.")
+    if (!result.folder || !await actions.startHere(by, result.folder)) throw new Error("Choose the local folder to open this project.")
   },
 
-  async newSession() {
+  async newSession(by: Origin) {
     const cwd = store.get().meta?.cwd
     // A chat's folder is its own; a new Thread from a chat is a new chat.
     const folder = cwd && (chatGroupOf(cwd) ?? cwd)
-    return folder ? actions.newConversationIn(folder) : actions.openTab()
+    return folder ? actions.newConversationIn(by, folder) : inboxView.leaveFor(by) && actions.openTab(by)
   },
 
   /** A new Thread outside any project; its first send gives it a folder of its own under Chats. */
@@ -1443,7 +1444,7 @@ export const actions = {
     if (!chatFoldersStore.get().root) await guard(() => refreshChatFolders())
     if (!by.mine()) return false
     const root = chatFoldersStore.get().root
-    return root ? actions.newConversationIn(root) : false
+    return root ? actions.newConversationIn(by, root) : false
   },
 
   /**
@@ -1458,7 +1459,7 @@ export const actions = {
       .get()
       .tabs.find((tab) => sessionFileOf(tab.id) === path)
     if (existing) return actions.switchTab(existing.id)
-    if (inNewTab) return actions.openTab({ sessionPath: path })
+    if (inNewTab) return actions.openTab(inboxView.beginOpen(), { sessionPath: path })
     const by = inboxView.beginOpen()
     acp.deactivate(by)
     threads.closeViewer(by)
@@ -1471,9 +1472,9 @@ export const actions = {
   },
 
   /** The system's folder chooser, opened at `defaultPath` when given; the folder picked gets a new Thread. */
-  async pickWorkspace(defaultPath?: string): Promise<boolean> {
-    const folder = await chooseWorkspace(defaultPath)
-    return folder ? openNewThread(folder) : false
+  async pickWorkspace(by: Origin, defaultPath?: string): Promise<boolean> {
+    const folder = await chooseWorkspace(by, defaultPath)
+    return folder ? openNewThread(by, folder) : false
   },
 
   /**

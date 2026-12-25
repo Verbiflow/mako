@@ -1,4 +1,4 @@
-import { personNow } from "@/state/screen-origin"
+import { claimOpen, personNow } from "@/state/screen-origin"
 import { useEffect, useMemo, useState } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { formatChord, keysFor, useCommands, type DeskCommand } from "@/extend/commands"
@@ -346,7 +346,7 @@ export function useProjectItems(open: boolean): PaletteItem[] {
             suggested: index,
             verb: "New Thread",
             alternate: { label: "Project settings", run: () => openProjectSettings(project.path) },
-            run: () => void actions.newConversationIn(project.path),
+            run: () => void actions.newConversationIn(claimOpen(), project.path),
           }))
         : [],
     [open, refs, kept, chatRoot]
