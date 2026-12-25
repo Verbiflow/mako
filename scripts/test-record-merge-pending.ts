@@ -32,28 +32,48 @@ const waitFor = async (check: () => boolean, message: string) => {
 
 /** What the harness sends after the turn, as its record gains it, and the entries of it a reader looks for. */
 interface Late {
-  update: LiveUpdate
+  updates: LiveUpdate[]
   recorded(entries: Entry[]): Entry[]
   is(entry: Entry): boolean
+  /** A notice the session gave as it opened stands past what the merge covers, as a merge allows. */
+  opening?: true
 }
 
 /** A call the turn didn't make: a block past what the merge covers. */
 const lateCall: Late = {
-  update: { kind: "tool", id: "call-late", title: "Note", name: "Note", status: "completed", output: "noted" },
+  updates: [{ kind: "tool", id: "call-late", title: "Note", name: "Note", status: "completed", output: "noted" }],
   recorded: (entries) => [...entries, { type: "tool", id: "call-late", name: "Note", status: "completed", input: "" }],
   is: (entry) => entry.type === "tool" && entry.id === "call-late",
 }
 /** A message the turn didn't say: a block past what the merge covers. */
 const lateWords: Late = {
-  update: { kind: "text", id: "late", text: "One more thing." },
+  updates: [{ kind: "text", id: "late", text: "One more thing." }],
   recorded: (entries) => [...entries, { type: "text", id: "late", text: "One more thing." }],
   is: (entry) => entry.type === "text" && entry.text === "One more thing.",
 }
 /** More output of the turn's call, still running: a block the merge covers. */
 const moreOutput: Late = {
-  update: { kind: "tool-update", id: "watch", output: "first line\nsecond line" },
+  updates: [{ kind: "tool-update", id: "watch", output: "first line\nsecond line" }],
   recorded: (entries) => entries.map((entry) => entry.type === "tool" && entry.id === "watch" ? { ...entry, output: "first line\nsecond line" } : entry),
   is: (entry) => entry.type === "tool" && entry.id === "watch",
+}
+
+/**
+ * The turn's answer withdrawn and another said in one batch, past an opening notice: the count of blocks stays, and
+ * the new one lands past what the merge covers.
+ */
+const saidInstead: Late = {
+  updates: [{ kind: "retract", ids: ["a0"] }, { kind: "text", id: "late", text: "One more thing." }],
+  recorded: (entries) => [...entries, { type: "text", id: "late", text: "One more thing." }],
+  is: (entry) => entry.type === "text" && entry.text === "One more thing.",
+  opening: true,
+}
+
+/** The turn's answer withdrawn, as its record drops it: blocks only go, so nothing can land after the base twice. */
+const withdrawn: Late = {
+  updates: [{ kind: "retract", ids: ["a0"] }],
+  recorded: (entries) => entries.filter((entry) => !(entry.type === "text" && entry.id === "a0")),
+  is: (entry) => entry.type === "text" && entry.text === "Answer 0",
 }
 
 /**
@@ -95,7 +115,7 @@ async function sent(late: Late, during: boolean): Promise<{ shown: number; base:
         binding = bindingId
         emit?.({ type: "live-session", session: session(bindingId, "running", "run-0") })
         emit?.({ type: "live-update", id: bindingId, update: { kind: "tool", id: "watch", title: "Watch", name: "Watch", status: "in_progress", output: "first line" } })
-        emit?.({ type: "live-update", id: bindingId, update: { kind: "text", text: "Answer 0" } })
+        emit?.({ type: "live-update", id: bindingId, update: { kind: "text", id: "a0", text: "Answer 0" } })
         record([...entries, { type: "user", id: "u0", text }, { type: "tool", id: "watch", name: "Watch", status: "in_progress", input: "", output: "first line" },
           { type: "text", id: "a0", text: "Answer 0" }])
         emit?.({ type: "live-session", session: session(bindingId) })
@@ -125,10 +145,15 @@ async function sent(late: Late, during: boolean): Promise<{ shown: number; base:
       await waitFor(() => host.snapshot(id)?.requests[0]?.status === "completed", "the turn did not complete")
       await host.windowSnapshot(id)
       assert.equal(host.snapshot(id)!.baseCoveredBlocks, host.snapshot(id)!.blocks.length, "the turn's merge covers its blocks")
+      if (late.opening) {
+        const covered = host.snapshot(id)!.blocks.length
+        emit?.({ type: "live-update", id: binding!, update: { kind: "event", label: "A server failed to start", setup: true } })
+        await waitFor(() => host.snapshot(id)!.blocks.length === covered + 1, "the opening notice was not flushed")
+      }
       const flushed = host.snapshot(id)!
       const send = () => {
         record(late.recorded(entries))
-        emit?.({ type: "live-update", id: binding!, update: late.update })
+        emit?.({ type: "live-updates", id: binding!, updates: late.updates })
       }
       if (during) underRead = send
       else {
@@ -154,12 +179,18 @@ async function sent(late: Late, during: boolean): Promise<{ shown: number; base:
   }
 }
 
-for (const [label, late] of [["call", lateCall], ["message", lateWords]] as const) {
+for (const [label, late] of [["call", lateCall], ["message", lateWords], ["message said in place of the answer", saidInstead]] as const) {
   const before = await sent(late, false)
   assert.equal(before.shown, 1, `a late ${label} sent before the read is in the conversation once (${JSON.stringify(before)})`)
   const during = await sent(late, true)
   assert.equal(during.shown, 1, `a late ${label} sent while the record is read is in the conversation once, as one sent before it (${JSON.stringify(during)})`)
   assert.deepEqual(during, before, `a late ${label} sent while the record is read leaves the conversation as one sent before it`)
+}
+{
+  const before = await sent(withdrawn, false)
+  const during = await sent(withdrawn, true)
+  assert.ok(during.landed && during.shown === 0, `an answer withdrawn while the record is read doesn't hold the merge back (${JSON.stringify(during)})`)
+  assert.deepEqual(during, before, "and leaves the conversation as one withdrawn before the read")
 }
 const before = await sent(moreOutput, false)
 assert.ok(before.landed && before.base === 1, `more output of a covered call, sent before the read, is merged (${JSON.stringify(before)})`)
