@@ -138,7 +138,11 @@ stand-in.` The variable passes through whatever starts the host (`nice`, a shell
 and only the host knows which harness it starts and where that harness's model is. Every test, bench and development
 world seals its hosts:
 
-- a script that loads the launch guard (below) seals itself and every child it starts, Node or not;
+- a script that imports the launch guard itself (below) seals its host and every child it starts, Node or not. The
+  guard that `.npmrc` and CI's entries load (`harness-launch-guard.mjs?seal-only`, below) seals homes and sign-ins
+  but sets no `MAKO_SEALED`: a suite started only that way runs its hosts unchecked, its harnesses in sealed homes
+  with no sign-in, so a hosted model that needs no account (Zen's free ones, a proxy holding a key) is still
+  reachable from it. A parent that set it passes it down;
 - `npm run dev:host` and `dev:desk` (`startDevHost`), `desk-iterate` (`previewEnvironment`) and `PackagedApp` seal
   theirs themselves, whatever their caller passes, so an agent trying a change in a throwaway host sends nothing to a
   hosted model, Zen's included;
@@ -165,7 +169,9 @@ can't send to one, however it was started. So the launch guard (below) also seal
   and `SSH_AUTH_SOCK`. Then it sets `HOME` (and `USERPROFILE`, `HOMEDRIVE`/`HOMEPATH` on Windows) to the sealed home,
   and what a default can't cover: a folder a launch must name (`CODEX_HOME`, `GROK_HOME`), Claude's sign-in scope
   (`CLAUDE_SECURESTORAGE_CONFIG_DIR`), Windows' `APPDATA` and `LOCALAPPDATA`, and each `noAccount` `value` (below). It
-  keeps the npm cache and Playwright's browsers where they were: they hold no sign-in. The sealed home stands for no
+  keeps the npm cache, Playwright's browsers and, when they exist, `~/.cargo` and `~/.rustup` (as `CARGO_HOME` and
+  `RUSTUP_HOME`) where they were: a build needs its toolchain, and none of them signs a harness in. Cargo's
+  `credentials.toml` can hold a crates.io token, which only `cargo publish` sends. The sealed home stands for no
   one: `readPersonSignIns()` under it reads the person's own home, and so refuses without the opt-in, rather than
   handing a proof no sign-ins; a test's stand-in person, named in `HOME`, is read as before.
 - **What a test may name.** `seal.json`, beside the sealed home, records the roots (the sealed home, the temporary
@@ -194,7 +200,10 @@ can't send to one, however it was started. So the launch guard (below) also seal
   `GCE_METADATA_HOST=127.0.0.1:9`, `CURSOR_API_KEY_FILE=/dev/null`. `npm run generate:host-inputs` writes them,
   each package's inert scripts and every command a harness goes by to `scripts/lib/harness-seal.json`, which CI's gate
   checks is current: the seal needs no host build, and a guarded process in a job that hasn't built it still starts
-  `git` or `npm`. A harness's name there is refused for want of the host's list, never let through.
+  `git` or `npm`. A harness's name there is refused for want of the host's list, never let through. So, without the
+  build, is a program named by path or Node with a script, except a system program (`/usr/bin`, `/bin`, `/usr/sbin`,
+  `/sbin`, Windows' `System32`) whose name no harness goes by, and Node running a script in this checkout's
+  `scripts/`.
 - **Passes.** A script that pushes or fetches on purpose keeps `GH_TOKEN`, `GITHUB_TOKEN` and `SSH_AUTH_SOCK` for its
   whole tree, by its file's name (`scripts/lib/seal-passes.mjs`); never a harness's or model provider's variable.
 - **A summary.** CI's gate and suite shards print what the seal did, by name: the sealed home, what the top took out,
@@ -296,7 +305,7 @@ It holds a launch in two places (`scripts/lib/harness-launch-check.mjs`):
   or the bindings it uses reached directly: `process.binding("spawn_sync")` and `process.binding("process_wrap")`'s
   `Process`), Node running a harness's script (Claude Code's `cli.js`, the Cursor SDK's child, which takes no
   `NODE_OPTIONS`), or inline Node that runs a harness's executable (Mako's ConPTY bridge on Windows). Every child, a
-  binding's too, takes the guard in `NODE_OPTIONS` and `MAKO_SEALED`, so Node anywhere below is held the same way. A
+  binding's too, takes the guard in `NODE_OPTIONS`, and `MAKO_SEALED` when this process has it, so Node anywhere below is held the same way. A
   harness Node runs as a script, or loads in a process of its own (`node -e 'require(…/cli.js)'`, a loader script that
   imports it, CommonJS that tsx compiles), is checked as it loads.
 - **Worker threads.** Each worker a guarded process starts loads the guard before its own code, however the process
