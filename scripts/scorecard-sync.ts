@@ -284,24 +284,31 @@ async function quitHost(child: ChildProcess | undefined, socket: string, client:
   const began = Date.now()
   const exited = new Promise<true>((resolve) => child.once("exit", () => resolve(true)))
   const within = (ms: number) => Promise.race([exited, sleep(ms).then(() => false)])
-  const stopped = () => void process.stderr.write(`host ${child.pid} stopped in ${((Date.now() - began) / 1000).toFixed(1)} s\n`)
+  const stopped = (why = "") => void process.stderr.write(`host ${child.pid} stopped in ${((Date.now() - began) / 1000).toFixed(1)} s${why}\n`)
   // A host that takes a call and never answers mustn't hold this past the stages below.
   const call = (channel: string, args: JsonValue[]) => invokeRuntime(socket, client, channel, args, 1, { timeoutMs: 10_000 })
   let refused = ""
-  try {
-    const state = LifecycleStateSchema.parse(await call("mako:lifecycle-state", []))
-    const after = LifecycleStateSchema.parse(await call("mako:lifecycle-command", [state.work.length ? { kind: "stop", action: "quit", revision: state.revision } : { kind: "wait", action: "quit" }]))
-    if (after.operation.kind === "error") refused = ` (its quit failed: ${after.operation.message})`
-  } catch {
-    // A host that hasn't come up, is still closing as the call gives up, or quit as it answered: whether it exits is
-    // what counts.
-  }
+  let unheard = ""
+  // A host still coming up (its socket not listening yet) is asked again until it's gone or its time is up, so its quit
+  // lands as soon as it can hear it. One that quit as it answered is gone by then.
+  for (;;)
+    try {
+      const state = LifecycleStateSchema.parse(await call("mako:lifecycle-state", []))
+      const after = LifecycleStateSchema.parse(await call("mako:lifecycle-command", [state.work.length ? { kind: "stop", action: "quit", revision: state.revision } : { kind: "wait", action: "quit" }]))
+      if (after.operation.kind === "error") refused = ` (its quit failed: ${after.operation.message})`
+      break
+    } catch (error) {
+      // Whether it exits is what counts, and why the call failed is said if it doesn't.
+      unheard = ` (its quit call failed: ${error instanceof Error ? error.message : String(error)})`
+      if (Date.now() + 250 >= began + HOST_STOP_MS.asked || (await within(250))) break
+    }
   if (await within(Math.max(0, began + HOST_STOP_MS.asked - Date.now()))) return stopped()
+  const why = refused || unheard
   if (process.platform !== "win32") {
     child.kill("SIGTERM")
-    if (await within(HOST_STOP_MS.signalled)) return stopped()
+    if (await within(HOST_STOP_MS.signalled)) return stopped(why)
   }
-  stays(`host ${child.pid} didn't stop${refused}; killing it, which can leave what it started`)
+  stays(`host ${child.pid} didn't stop${why}; killing it, which can leave what it started`)
   killHost(child)
   await within(HOST_STOP_MS.killed)
 }
