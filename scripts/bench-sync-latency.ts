@@ -517,7 +517,7 @@ const electron = z.string().parse(createRequire(import.meta.url)("electron"))
 const AccountSchema = z.object({
   state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose(),
 }).loose()
-type Host = { name: string; socket: string; client: string; deviceId: string; process: ChildProcess; alive: boolean; release: () => Promise<void>; call: (channel: string, args: unknown[]) => ReturnType<typeof invokeRuntime>; link: Link | undefined; api: string }
+type Host = { name: string; socket: string; client: string; deviceId: string; process: ChildProcess; alive: boolean; release: () => Promise<void>; call: (channel: string, args: unknown[]) => ReturnType<typeof invokeRuntime>; link: Link | undefined; api: string; log: string }
 
 async function startHost(name: string): Promise<Host> {
   const home = join(root, name, "home")
@@ -534,8 +534,9 @@ async function startHost(name: string): Promise<Host> {
   const own = proxied ? link(name, new URL(cloud.url)) : undefined
   const reach = own ? await own.listen() : cloud.url
   const { socket } = runtimeLocation(dataRoot)
-  const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach, MAKO_SCREENLESS: "1", MAKO_DIRECT_ROUTES: values.direct ? "1" : "0", ...(values.direct && { MAKO_DIRECT_ADDRESSES: "127.0.0.1" }) }
-  for (const variable of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
+  const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach, MAKO_SCREENLESS: "1", CODEX_HOME: join(home, ".codex"), MAKO_DIRECT_ROUTES: values.direct ? "1" : "0", ...(values.direct && { MAKO_DIRECT_ADDRESSES: "127.0.0.1" }) }
+  // Codex's home is named, not left to HOME: the launch guard holds a Codex that may take another (Windows' profile).
+  for (const variable of ["CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
   const command = hostCommand({ executable: electron, args: [process.cwd()], env })
   const child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore" })
   process.once("exit", () => child.kill("SIGKILL"))
@@ -551,7 +552,7 @@ async function startHost(name: string): Promise<Host> {
     if (Date.now() > deadline) throw new Error(`host ${name} isn't signed in with the cloud: ${account.state.status}`)
     account = AccountSchema.parse(await call("mako:cloud-account", []))
   }
-  const host: Host = { name, socket, client, deviceId: z.string().parse(account.state.device?.id), process: child, alive: true, release, call, link: own, api }
+  const host: Host = { name, socket, client, deviceId: z.string().parse(account.state.device?.id), process: child, alive: true, release, call, link: own, api, log: join(dataRoot, "logs", "host.log") }
   child.once("exit", () => (host.alive = false))
   return host
 }
@@ -1196,6 +1197,11 @@ try {
   const said = error instanceof Error ? (error.stack ?? error.message) : String(error)
   report = JSON.stringify({ ...head, error: said, skipped }, null, 2)
   progress(said)
+  // What the hosts said last: a launch their harness refused or failed is in their logs, not this process's output.
+  for (const host of hosts) {
+    const lines = (() => { try { return readFileSync(host.log, "utf8").trimEnd().split("\n") } catch { return [] } })()
+    progress(`-- the last of host ${host.name}'s log --\n${lines.slice(-40).join("\n")}`)
+  }
   exitCode = 2
 } finally {
   following = false
