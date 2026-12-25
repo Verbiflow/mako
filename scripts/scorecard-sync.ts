@@ -998,7 +998,10 @@ async function driver(): Promise<void> {
    * an SSH session isn't, so the device runs as a scheduled task of the person's (headless: nothing shows on their
    * screen) and is reached on a loopback port through a tunnel that also carries its link back here. What a device
    * makes is undone however the run ends, by a cleanup registered before anything of it exists, so it is undone before
-   * the tunnels: the device stopped, then its task, runner, log and folder.
+   * the tunnels: the device stopped, then its task, runner, log and folder. A task ended from outside (`schtasks /End`,
+   * Task Scheduler) ends its device with no signal, so the device undoes nothing itself: its runner, log and folder, and
+   * whatever its host started that broke away, are this cleanup's, or, should this run end without one, the next run's
+   * sweep's, once nothing names the run.
    */
   const start = async (name: string, remote: boolean, port: number): Promise<Peer> => {
     if (ending) throw new Error("the run is ending")
@@ -1006,7 +1009,7 @@ async function driver(): Promise<void> {
     // Node itself rather than the tsx CLI, which relays only some signals and kills a child slow to take one: a device
     // has to get Ctrl-C and stop its host before it ends.
     if (!remote) {
-      const channel = spawned(process.execPath, ["--import", "tsx", ...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : [])], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" })
+      const channel = spawned(process.execPath, ["--import", "tsx", ...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : []), ...(values["host-folder"] ? ["--host-folder", values["host-folder"]] : [])], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" })
       const reachBy = Date.now() + 120_000
       const reaching = peer(name, channel, { readyWithinMs: reachBy - Date.now() })
       cleanups.push(async () => {
