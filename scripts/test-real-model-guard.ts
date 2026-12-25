@@ -251,6 +251,9 @@ function loadsLaunchGuard(name: string, seen = new Set<string>()): boolean {
   seen.add(name)
   return imported(name).some((next) => loadsLaunchGuard(next, seen))
 }
+for (const launch of ['execFileSync("cursor", ["agent", "-p", "hi"])', 'execSync("cursor agent -p hi")'])
+  assert.ok(STARTS_A_HARNESS.some((starts) => starts(launch)), `${launch} can start a harness`)
+assert.ok(!STARTS_A_HARNESS.some((starts) => starts('execFileSync("cursor", ["--list-extensions"])')), "the editor's cursor starts none")
 const starters = [...sources].filter(([, text]) => STARTS_A_HARNESS.some((starts) => starts(text))).map(([name]) => name)
 for (const name of starters) if (!loadsLaunchGuard(name)) faults.push(`scripts/${name}: can start a harness, so it loads the launch guard: import "${relative(dirname(join(scripts, name)), join(scripts, LAUNCH_GUARD)).replace(/^(?!\.)/, "./")}" first`)
 
@@ -896,12 +899,14 @@ try {
       "const { Worker, SHARE_ENV } = require('node:worker_threads')",
       `const ask = (options) => new Promise((done, fail) => { const worker = new Worker(${JSON.stringify(probe)}, { eval: true, ...options }); worker.once('message', done); worker.once('error', fail) })`,
       "const shared = () => { try { new Worker('', { eval: true, env: SHARE_ENV }).terminate(); return 'started' } catch (error) { return error.message } }",
-      "Promise.all([ask({}), ask({ execArgv: ['--no-warnings'] }), ask({ env: { PATH: process.env.PATH ?? '' } }), ask({ env: SHARE_ENV, execArgv: [] })])",
+      // A worker started with the guard starts one sharing its environment and options with it.
+      `const nested = ${JSON.stringify(`const { Worker, SHARE_ENV, parentPort } = require('node:worker_threads'); const inner = new Worker(${JSON.stringify(probe)}, { eval: true, env: SHARE_ENV }); inner.once('message', (said) => parentPort.postMessage(said))`)}`,
+      "Promise.all([ask({}), ask({ execArgv: ['--no-warnings'] }), ask({ env: { PATH: process.env.PATH ?? '' } }), ask({ env: SHARE_ENV, execArgv: [] }), new Promise((done, fail) => { const worker = new Worker(nested, { eval: true }); worker.once('message', done); worker.once('error', fail) })])",
       "  .then((workers) => console.log(JSON.stringify({ workers, shared: shared(), execArgv: process.execArgv })))",
     ].join("\n")
     const flags = ["--max-old-space-size=256", "--stack-size=900", "--expose-gc", "--title=mako-guard-probe", ...HOST_NODE_OPTIONS]
     const flaggedRun = WORKER_REPORT.parse(JSON.parse(execFileSync(process.execPath, [...flags, "-e", flagged], { ...options, env: { ...options.env, NODE_OPTIONS: "--v8-pool-size=4 --use-openssl-ca" }, encoding: "utf8" })))
-    assert.deepEqual(flaggedRun.workers.map(({ guarded }) => guarded), [true, true, true, true], "each worker of a process run with V8 and process-wide flags loads the guard: inheriting its options, given an execArgv, an environment, or sharing it with an execArgv")
+    assert.deepEqual(flaggedRun.workers.map(({ guarded }) => guarded), [true, true, true, true, true], "each worker of a process run with V8 and process-wide flags loads the guard: inheriting its options, given an execArgv, an environment, sharing it with an execArgv, or sharing it and its options with a worker that started with the guard")
     assert.deepEqual(flaggedRun.workers[0]!.execArgv, flaggedRun.execArgv, "one inheriting its options has them all, as Node gives them")
     assert.equal(flaggedRun.workers[0]!.gc, "function", "with the V8 flags in force")
     assert.deepEqual(flaggedRun.workers[1]!.execArgv, ["--no-warnings"], "and one given an execArgv has its own alone")
@@ -1529,6 +1534,8 @@ try {
       assert.throws(() => assertSealedSpawn(join(hostRoot, "installs", "agent"), ["-p", "hi"], scratchEnv, hostRoot), outside, "Grok through a link of another name")
     }
     assert.throws(() => assertSealedSpawn(process.execPath, [join(hostRoot, "node_modules", "@openai", "codex", "bin", "codex.js"), "exec", "hi"], scratchEnv, hostRoot), outside, "Codex's npm script on Node")
+    assert.throws(() => assertSealedSpawn("cursor", ["agent", "-p", "hi"], scratchEnv, hostRoot), outside, "Cursor's agent by its launcher, cursor agent")
+    assertSealedSpawn("cursor", ["--list-extensions"], scratchEnv, hostRoot)
     const asked = spawnProviderProcess(process.execPath, ["--version"], { env: scratchEnv, cwd: hostRoot })
     await new Promise((resolve) => asked.once("exit", resolve))
   } finally {
