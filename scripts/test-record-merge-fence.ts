@@ -5,11 +5,13 @@
  * merged it again and moved the page for every reader.
  *
  * What it is fenced on still throws it away when it moves: the page, where the page came from, the bindings, the turns
- * cut off, a block, what the page covers and its live start, or a turn starting or dispatching (the record may go on
- * past the blocks then), whether during the read or the write ahead of the merge. Any other move is kept: the merge
- * lands on the conversation as it is after the write, never as it was before it. A completion of a turn cut off by a
- * crash is of the very requests it read, so anything moving throws it away (`test-base-source.ts` has the block added
- * meanwhile).
+ * cut off, a block, what the page covers, its live start, what a fork's parent supplied, the ancestry, or a turn
+ * starting or dispatching (the record may go on past the blocks then), whether during the read or the write ahead of
+ * the merge; so does a change of who holds the conversation (loaded again, opening, transferring, Mako closing). A
+ * block paged in place is the same block, and a turn running when a read would begin keeps it from going out. Any
+ * other move is kept: the merge lands on the conversation as it is after the write, never as it was before it, control
+ * the fence doesn't read included. A completion of a turn cut off by a crash is of the very requests it read, so
+ * anything moving throws it away.
  */
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -47,6 +49,10 @@ interface World {
   submit(text: string): Promise<void>
   /** Moves the conversation as host code would, by replacing its snapshot. */
   move(change: (snapshot: LiveSnapshot) => LiveSnapshot): void
+  /** What holds the conversation on the host. */
+  resident(): NonNullable<ReturnType<LiveConversations["records"]["get"]>>
+  /** Puts back what a case replaced, before the conversation closes. */
+  restore?: () => void
   /** The batches since `from` that moved the page: each one every reader of the conversation takes. */
   pageMoves(from: number): HostEvent[]
 }
@@ -117,9 +123,13 @@ async function world(root: string, held: boolean, turns: number, body: (world: W
       await waitFor(() => host.snapshot(id)?.requests[turn]?.status === "completed", `turn ${turn} did not complete`)
     },
     move: (change) => {
+      const resident = state.resident()
+      resident.snapshot = change(resident.snapshot)
+    },
+    resident: () => {
       const resident = host["records"].get(id)
       assert.ok(resident, "the conversation is resident")
-      resident.snapshot = change(resident.snapshot)
+      return resident
     },
     pageMoves: (from) => events.slice(from).filter((event) => event.type === "live-batch" && event.batch.id === id &&
       (event.batch.base !== undefined || event.batch.historyChanged === true)),
@@ -195,6 +205,8 @@ try {
       w.emit({ type: "live-session", session: w.session("ready", "run-1") })
       w.move((snapshot) => ({
         ...snapshot,
+        // Control the fence doesn't read moves too, as `noteHeard` is set once the model answers a prompt that carried it.
+        control: snapshot.control && { ...snapshot.control, rosterForgotten: true },
         requests: snapshot.requests.map((request, index) => index === 1
           ? {
             ...request,
@@ -209,6 +221,23 @@ try {
     assert.equal(merged.session.nativeRunId, "run-1", "the run named during the write is kept")
     assert.deepEqual(merged.requests[1]?.snapshots?.after, { kind: "unavailable", reason: "Moved during the write" },
       "the turn's after-snapshot, saved during the write, is kept")
+    assert.equal(merged.control?.rosterForgotten, true, "control the fence doesn't read, moved during the write, is kept")
+    kept++
+  })
+
+  // A sweep pages the turn's blocks while the record is read: each paged block is the one it was, so the merge is kept.
+  await world(join(root, "paged"), true, 2, async (w) => {
+    let paged = 0
+    w.whileRead = () => {
+      const { journal, snapshot } = w.resident()
+      const blocks = [...snapshot.blocks]
+      journal.pageBlocks(blocks, 0, blocks.length, Infinity, 0)
+      paged = blocks.filter((block, index) => block !== snapshot.blocks[index]).length
+      w.move((now) => ({ ...now, blocks }))
+    }
+    await w.host.windowSnapshot(w.id)
+    assert.ok(paged > 0, "the sweep paged the turn's blocks")
+    assert.deepEqual(ids(w.host.snapshot(w.id)), ["u0", "a0", "u1", "a1"], "the merge lands over the paged blocks")
     kept++
   })
 
@@ -241,39 +270,72 @@ try {
   }
 
   // What the merge read moves while the record is read: the merge is thrown away, and the page stays as it was.
-  const fenced: [string, (w: World) => void][] = [
-    ["a turn starts in the harness, no block drawn yet", (w) => {
+  // `before` sets the conversation up first; `after` puts back what would stop it closing.
+  interface Fenced { name: string; during(w: World): void; before?(w: World): void; after?(w: World): void }
+  const statusOf = (w: World, statuses: Record<number, LiveSnapshot["requests"][number]["status"]>) => w.move((snapshot) => ({
+    ...snapshot, requests: snapshot.requests.map((request, index) => statuses[index] ? { ...request, status: statuses[index] } : request),
+  }))
+  const fenced: Fenced[] = [
+    { name: "a turn starts in the harness, no block drawn yet", during: (w) => {
       w.emit({ type: "live-session", session: w.session("running") })
       w.record = [...w.record, { type: "user", id: "u2", text: "Typed in the harness" }]
-    }],
-    ["a request goes out", (w) => w.move((snapshot) => ({
-      ...snapshot, requests: snapshot.requests.map((request, index) => index === 1 ? { ...request, status: "dispatching" } : request),
-    }))],
-    ["the page is read again", (w) => w.move((snapshot) => ({ ...snapshot, base: snapshot.base && { ...snapshot.base } }))],
-    ["the page's source is held again", (w) => w.move((snapshot) => ({ ...snapshot, baseSource: snapshot.baseSource && { ...snapshot.baseSource } }))],
-    ["the bindings change", (w) => w.move((snapshot) => ({
+    } },
+    { name: "a request goes out", during: (w) => statusOf(w, { 1: "dispatching" }) },
+    { name: "the page is read again", during: (w) => w.move((snapshot) => ({ ...snapshot, base: snapshot.base && { ...snapshot.base } })) },
+    { name: "the page's source is held again", during: (w) => w.move((snapshot) => ({ ...snapshot, baseSource: snapshot.baseSource && { ...snapshot.baseSource } })) },
+    { name: "the bindings change", during: (w) => w.move((snapshot) => ({
       ...snapshot, control: snapshot.control && { ...snapshot.control, bindings: [...snapshot.control.bindings] },
-    }))],
-    ["a turn is cut off", (w) => w.move((snapshot) => ({
-      ...snapshot, requests: snapshot.requests.map((request, index) => index === 0 ? { ...request, status: "interrupted" } : request),
-    }))],
-    ["the turn's block is replaced", (w) => w.move((snapshot) => ({ ...snapshot, blocks: [...snapshot.blocks.slice(0, -1), { ...snapshot.blocks.at(-1)! }] }))],
-    ["what the page covers changes", (w) => w.move((snapshot) => ({ ...snapshot, baseCoveredBlocks: (snapshot.baseCoveredBlocks ?? 0) - 1 }))],
-    ["the live start changes", (w) => w.move((snapshot) => ({ ...snapshot, baseLiveStart: undefined }))],
+    })) },
+    { name: "a turn is cut off", during: (w) => statusOf(w, { 0: "interrupted" }) },
+    // The same count cut off, other turns: turn 0 failed before the read; during it, turn 0 completes and turn 1 fails.
+    { name: "the turns cut off swap", before: (w) => statusOf(w, { 0: "failed" }), during: (w) => statusOf(w, { 0: "completed", 1: "failed" }) },
+    { name: "a block is added", during: (w) => w.move((snapshot) => ({ ...snapshot, blocks: [...snapshot.blocks, { type: "text", text: "More" }] })) },
+    { name: "the turn's block is replaced", during: (w) => w.move((snapshot) => ({ ...snapshot, blocks: [...snapshot.blocks.slice(0, -1), { ...snapshot.blocks.at(-1)! }] })) },
+    { name: "what the page covers changes", during: (w) => w.move((snapshot) => ({ ...snapshot, baseCoveredBlocks: (snapshot.baseCoveredBlocks ?? 0) - 1 })) },
+    { name: "the live start changes", during: (w) => w.move((snapshot) => ({ ...snapshot, baseLiveStart: undefined })) },
+    { name: "what a fork's parent supplied changes", during: (w) => w.move((snapshot) => ({ ...snapshot, baseSupplied: 1 })) },
+    // As a relocation does at rest, dropping the native fork the conversation began from (`live-relocations.ts`).
+    { name: "the ancestry changes", during: (w) => w.move((snapshot) => ({
+      ...snapshot, control: snapshot.control && { ...snapshot.control,
+        ancestry: { kind: "fork", parentId: "00000000-0000-4000-8000-000000000a00", sourceRevision: 1, point: "after-run" } },
+    })) },
+    // Who holds the conversation moves: what the merge read is another's to merge, or nobody's.
+    { name: "the conversation is loaded again", during: (w) => { w.resident().generation++ } },
+    { name: "a session opens on it", during: (w) => { w.resident().opening = true }, after: (w) => { w.resident().opening = false } },
+    { name: "it goes on in another harness", during: (w) => { w.resident().transferring = true }, after: (w) => { w.resident().transferring = false } },
+    { name: "Mako begins to close", during: (w) => w.host["admission"].follow(() => true), after: (w) => w.host["admission"].follow(() => false) },
+    { name: "another resident holds it", during: (w) => {
+      const held = w.resident()
+      w.host["records"]["residents"].set(w.id, { ...held })
+      w.restore = () => w.host["records"]["residents"].set(w.id, held)
+    }, after: (w) => w.restore?.() },
   ]
-  for (const [name, change] of fenced) {
+  for (const { name, before: setUp, during, after } of fenced) {
     await world(join(root, `fenced-${thrownAway}`), true, 2, async (w) => {
       const before = ids(w.host.snapshot(w.id))
       assert.deepEqual(before, ["u0", "a0"], `${name}: the first turn is merged`)
-      w.whileRead = () => change(w)
+      setUp?.(w)
+      w.whileRead = () => during(w)
       await w.host.windowSnapshot(w.id)
+      after?.(w)
       assert.deepEqual(ids(w.host.snapshot(w.id)), before, `${name}: the merge is thrown away`)
       thrownAway++
     })
   }
-  assert.equal(kept, 3)
-  assert.equal(thrownAway, fenced.length + 2)
-  console.log(`Record merge fence: ${kept} merges kept (two though the conversation moved while the record was read or written ahead, and the moves kept too); ${thrownAway} thrown away where what they read moved, during the read or the write, or anything moved under a completion`)
+
+  // A turn running when a read would begin: no read goes out, so nothing is merged.
+  await world(join(root, "running"), true, 2, async (w) => {
+    const reads = w.reads
+    w.move((snapshot) => ({ ...snapshot, session: { ...snapshot.session, status: "running" } }))
+    await w.host.windowSnapshot(w.id)
+    assert.equal(w.reads, reads, "a turn running: the record isn't read")
+    assert.deepEqual(ids(w.host.snapshot(w.id)), ["u0", "a0"], "a turn running: nothing is merged")
+    w.move((snapshot) => ({ ...snapshot, session: { ...snapshot.session, status: "ready" } }))
+    thrownAway++
+  })
+  assert.equal(kept, 4)
+  assert.equal(thrownAway, fenced.length + 3)
+  console.log(`Record merge fence: ${kept} merges kept (three though the conversation moved while the record was read or written ahead, the moves kept too); ${thrownAway} thrown away where what they read moved, a turn ran, its holder changed, or anything moved under a completion`)
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
