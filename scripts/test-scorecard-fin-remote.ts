@@ -205,9 +205,13 @@ try {
     cleanup: (step) => void cleanups.push(step),
   }
   const link = (name: string, upstream: number): Relay => {
-    const relay = { name, upstream, listened: [] as number[], closed: 0 }
+    const listened: number[] = []
+    const relay = { name, upstream, listened, closed: 0 }
     relays.push(relay)
-    return { listen: async (port) => void relay.listened.push(port), close: () => void relay.closed++ }
+    return { listen: async (port) => {
+      listened.push(port)
+      return port
+    }, close: () => void relay.closed++ }
   }
   const options = { name: "watcher", other: { name: "owner", port: 41_001 }, localPort: 41_002, devicePort: 41_003, port: 41_004 }
   const plain = await linkThere({ ...wiring, link }, { ...options, fin: false })

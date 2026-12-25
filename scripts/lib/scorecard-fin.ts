@@ -62,7 +62,7 @@ export function earlyStops(): EarlyStops {
  */
 export async function firstHost(device: { name: string; hosts: ReadonlySet<number> }, starting: Promise<unknown>, ms: number, sleep: (ms: number) => Promise<void>): Promise<number> {
   let over: string | undefined
-  void starting.then(() => void (over = "its start finished without one"), (error: unknown) => void (over = error instanceof Error ? error.message : String(error)))
+  void starting.then(() => void (over = "its start finished without one"), (error: Error) => void (over = error.message))
   for (const deadline = Date.now() + ms; ; await sleep(100)) {
     const [host] = device.hosts
     if (host !== undefined) return host
@@ -190,9 +190,9 @@ export interface Wiring {
   cleanup: (step: () => Promise<void>) => void
 }
 
-/** A relay here to a port here, as the driver's `link` is. */
+/** A relay here to a port here, as the driver's `link` is: listening, it answers the port it listens on. */
 export interface Relay {
-  listen(port: number): Promise<unknown>
+  listen(port: number): Promise<number>
   close(): void
 }
 
