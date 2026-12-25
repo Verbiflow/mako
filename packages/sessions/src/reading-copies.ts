@@ -176,6 +176,8 @@ export class ReadingCopies {
   readonly #history: HistoryLane
   #windowReady = false
   #stopped = false
+  /** The open store `#tidy` last tried its backlog in: once an open (`RecordStore.supersedeBacklog`). */
+  #backlogTried: RecordStore | null = null
   /** The repack under way (`#tidy`). */
   #tidying: Promise<void> | undefined
 
@@ -341,11 +343,17 @@ export class ReadingCopies {
 
   #open(): RecordStore {
     // Each copy's newest version only, and the one the account holds: every write supersedes the one before.
-    this.#store ??= new RecordStore(join(this.#folder, "store"), new NativeStores(true, join(this.#folder, "restored")), { newestOnly: true, fileDigests: false })
+    this.#store ??= new RecordStore(join(this.#folder, "store"), new NativeStores(true, join(this.#folder, "restored")), { newestOnly: true, fileDigests: false, copyLayout: true })
     return this.#store
   }
 
   /**
+   * The versions a build before kept in the store, dropped once (`RecordStore.supersedeBacklog`): a turn of the store
+   * at a time with the loop turning between, after the first look, never on the way to it. Done in a store, it reads
+   * one row: what a capture or push supersedes goes as it does. Tried once each time the store opens, whatever its
+   * outcome: one that fails is said once and tried again at the next open, and never keeps the repack from its turn.
+   * A store this can't write to (another build's newer format) is left as it is.
+   *
    * At most daily, the store's repack (`RecordStore.repack`): the chunks only superseded versions named dropped, and
    * packs mostly dead rewritten. Not laid out by session, which a copy read whole never needs; no sweep of every chunk.
    */
@@ -353,10 +361,20 @@ export class ReadingCopies {
     if (this.#tidying || this.#stopped) return
     const marker = join(this.#folder, TIDIED)
     this.#tidying = (async () => {
+      const store = this.#open()
+      if (store.access === "read") return
+      if (this.#backlogTried !== store) {
+        this.#backlogTried = store
+        const swept = await store.supersedeBacklog().catch((error: Error) => {
+          this.#log("warn", "copies' superseded versions couldn't be dropped", { error: error.message })
+          return null
+        })
+        if (swept?.versions) this.#log("info", "copies' superseded versions dropped", { versions: swept.versions, units: swept.units, ms: swept.ms })
+      }
       const last = Number((await readFile(marker, "utf8").catch(() => "")) || 0)
       if (this.#now() - last < TIDY_EVERY_MS || this.#stopped) return
       await writeFile(marker, String(this.#now()))
-      const report = await this.#open().repack({ group: false, sweep: false })
+      const report = await store.repack({ group: false, sweep: false })
       if (report.ran && (report.dropped || report.packsRemoved || report.copied))
         this.#log("info", "copies' store tidied", { dropped: report.dropped, droppedBytes: report.droppedBytes, copied: report.copied, packsRemoved: report.packsRemoved, packBytesBefore: report.packBytesBefore, packBytesAfter: report.packBytesAfter, ms: report.ms })
     })()
