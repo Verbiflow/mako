@@ -2882,7 +2882,9 @@ async function autoContinuedTurnOnTestClock() {
     assert.equal(requests.length, 1)
     assert.ok(requests[0]?.interruption?.autoContinue, "stamped while the send is pending")
     assert.ok((requests[0]?.interruption?.autoContinue?.at ?? 0) > Date.now(), "the stamp says when")
-    await sleep(60)
+    await sleep(19)
+    assert.equal(f.owner.snapshot(f.id)!.requests.length, 1, "the window is still open")
+    await sleep(41)
     requests = f.owner.snapshot(f.id)!.requests
     assert.equal(requests.length, 2, "Mako sent the continuation")
     assert.equal(requests[0]?.interruption?.autoContinue, undefined, "the stamp is gone once it is sent")
@@ -2920,8 +2922,9 @@ async function autoContinuedTurnOnTestClock() {
     await dropTurn(f, 0)
     assert.ok(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue)
     f.owner.submit(f.id, randomUUID(), "the user's own follow-up")
+    assert.equal(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, undefined, "the prompt clears the stamp at once")
+    mock.timers.tick(60)
     await tick()
-    await sleep(60)
     const requests = f.owner.snapshot(f.id)!.requests
     assert.equal(requests.length, 2)
     assert.equal(requests[0]?.interruption?.autoContinue, undefined, "the user's prompt clears the stamp")
@@ -2944,7 +2947,9 @@ async function autoContinuedTurnOnTestClock() {
     f.owner.submit(f.id, randomUUID(), "first")
     await tick()
     await dropTurn(f, 0)
-    assert.equal(await f.owner.cancelCurrent(f.id, null), true)
+    const stopping = f.owner.cancelCurrent(f.id, null)
+    mock.timers.tick(60)
+    assert.equal(await stopping, true)
     assert.equal(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, undefined)
     await sleep(60)
     assert.equal(f.owner.snapshot(f.id)!.requests.length, 1, "Stop declined the continuation")
@@ -2963,8 +2968,9 @@ async function autoContinuedTurnOnTestClock() {
     f.owner.submit(f.id, randomUUID(), "first")
     await tick()
     await dropTurn(f, 0)
-    await f.owner.stop()
-    await sleep(60)
+    const leaving = f.owner.stop()
+    mock.timers.tick(60)
+    await leaving
     const reopened = new LiveJournal(f.root, f.id)
     try {
       const persisted = reopened.read()?.requests ?? []
