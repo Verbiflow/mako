@@ -235,6 +235,7 @@ export function coreSurface({ route, opened, withHost, renditions, owned, childr
       if (link) machineRules?.linked()
       await catalog.syncRecords(machineRecords(link) ?? null)
     },
+    machineResumed: () => preferences.resumed(),
     restoreMachineSave: async (link, generation) => machineTracker?.restore(link, generation),
     machineSaves: machineTracker && {
       working: (busy) => machineTracker?.saves.working(busy),

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { GATEWAY_ALLOWED } from "@mako/host/contracts/gateway-allowed"
-import { answerClientCall, CLIENT_CALLS, gatewayCalls, HOST_SCREEN_CALLS, isClientCall, isHostScreenCall, openableLink, REMOTE_EDITORS, remoteEditorLink, socketCalls, type ClientAnswers, type RemoteEditor } from "@mako/host/contracts/client-calls"
+import { answerClientCall, CLIENT_CALLS, HOST_SCREEN_CALLS, isClientCall, isHostScreenCall, openableLink, REMOTE_EDITORS, remoteEditorLink, socketCalls, type ClientAnswers, type RemoteEditor } from "@mako/host/contracts/client-calls"
+import { gatewayCalls } from "@mako/host/contracts/host-operations"
 import { hostCallSchema, hostChannels, isHostChannel } from "@mako/host/contracts/host-call-inputs"
 
 for (const call of CLIENT_CALLS) assert.ok(isHostChannel(call), `${call} is a host call`)

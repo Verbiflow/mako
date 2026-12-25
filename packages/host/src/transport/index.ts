@@ -6,10 +6,11 @@
  */
 export { HostMethods, type HostMethodsOptions, type RoutedCall } from "./methods.js"
 export { startWebHost, type HostInvoke } from "./server.js"
-export { CarriedOperations, directPatchedLine, directRosteredLine, gatewayCompactLine, gatewayEventLine, historyChangedNotice, hostOperationHandler, serveHostThroughGateway, type GatewayHostOptions } from "./gateway.js"
+export { CarriedOperations, gatewayCompactLine, gatewayEventLine, historyChangedNotice, hostOperationHandler, liveLines, serveHostThroughGateway, writtenFor, type GatewayHostOptions, type LiveLines } from "./gateway.js"
 export { PortRelay } from "./port-relay.js"
 export { TunnelMux, loopbackOpener, type TunnelOpener, type TunnelReadings } from "./port-tunnel.js"
-export { DirectServer, DirectWatchers, type DirectSink, type DirectReadings } from "./direct-server.js"
+export { DirectServer, DirectWatchers, type DirectSink, type DirectSource, type DirectReadings } from "./direct-server.js"
+export { KeptUpdates, keptAsSent, servedFor, DIRECT_KEPT, GATEWAY_KEPT, type KeptBound, type KeptReadings, type KeptUpdate, type NumberFloor, type ServedUpdate } from "./kept-updates.js"
 export { DirectRoutesHost, ConnectionKeys, localNetworkAddresses, NOT_LOCAL_NETWORK, privateIPv4, serveHolder, tailnetName, tailscaleCli, DIRECT_TAILNET_PORT, type DirectRoutesHostOptions, type TailscaleRun } from "./direct-network.js"
 export { makeDirectCertificate, certificateFingerprint } from "./direct-cert.js"
 export { SshRelay } from "./ssh-relay.js"

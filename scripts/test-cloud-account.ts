@@ -54,9 +54,17 @@ import {
   PROBE_ANSWER_MS,
   SILENT_WHILE_WORKING_MS,
   TREE_NOTICES_LINK_VERSION,
+  LIVE_FORM,
+  LIVE_FORM_PARAM,
+  declaredNumbered,
+  saidLiveForm,
 } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
-import { DirectRoutesSchema } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, DirectRoutesSchema } from "@mako/protocol/direct-routes"
+import { DirectWatchers, type DirectSink } from "@mako/host/transport/direct-server"
+import { unreservedNumbers } from "@mako/host/base/update-numbers"
+import { DIRECT_KEPT, KeptUpdates } from "@mako/host/transport/kept-updates"
+import { DirectTailSchema } from "@mako/host/contracts/direct-routes"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, noticeIdOf, type TreeEdge } from "@mako/protocol/tree-notices"
 import { QuietNoteSchema, type QuietNote } from "@mako/protocol/handoff"
@@ -66,7 +74,7 @@ import { HandoffSchema, type Handoff } from "@mako/host/contracts/thread-executi
 import { accountEventClock, FileAccountEventCursors, memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
 import { memorySecrets, secretGrantId } from "@mako/host/base/secrets"
-import { CloudAccounts, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
+import { CloudAccounts, sessionUrls, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
 import { declareCloudAccountMethods } from "@mako/host/usage/cloud-account-methods"
 import { RequestTraces } from "@mako/host/usage/request-trace"
 import { HostMethods } from "@mako/host/transport/methods"
@@ -2427,6 +2435,15 @@ test("a device removed while its session is open signs out, and its session's co
   assert.equal(later.ok, false, "a signed-out device's session calls nothing")
 })
 
+test("a Mac's sessions ask both routes to another device for the owner's numbers, in the live form its followers read", () => {
+  const endpoint = { kind: "runtime", runtimeId: "d-studio" } as const
+  const routes = [["gateway", sessionUrls.gateway(endpoint, "https://cloud.example.com"), LIVE_FORM], ["direct", sessionUrls.direct(endpoint, { url: "https://192.0.2.10:4100" }), DIRECT_LIVE_FORM]] as const
+  for (const [route, url, form] of routes) {
+    assert.equal(declaredNumbered(url), true, `${route}: it reads the owner's numbers`)
+    assert.equal(saidLiveForm(url.searchParams.get(LIVE_FORM_PARAM)), form, `${route}: in the form its followers read`)
+  }
+})
+
 test("another device removed from the account is never reached directly again by this Mac's sessions", async () => {
   const cloud = await fakeCloud()
   const mac = await signedIn(cloud, { runtime: laptop })
@@ -2503,6 +2520,52 @@ test("another device removed from the account loses its direct connections to th
   assert.equal(await open(removed).opening, 403, "and it's refused from then on")
   assert.equal(stays.socket.readyState, WebSocket.OPEN, "another device's connection carries on")
   stays.socket.close()
+})
+
+test("a device answers what its direct route sent, through its registered call, only of a conversation it still publishes", async () => {
+  const cloud = await fakeCloud()
+  delete process.env.MAKO_CLOUD_URL
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  const opened: string[] = []
+  const unused = async (): Promise<never> => {
+    throw new Error("Not used by the account")
+  }
+  const machine: Machine = { kind: "present", offer: unused, reveal: unused, open: unused, openUrl: async (url) => void opened.push(url), chooseFolder: unused, defaultBrowser: unused, thumbnail: unused }
+  // The host's Session publisher, as far as the direct route sees it: where its watchers are, what it keeps of each
+  // conversation for them, and what it still publishes.
+  let watchers: DirectSink | undefined
+  const kept = new KeptUpdates(unreservedNumbers(1_000))
+  const published = new Set(["c"])
+  const account = declareCloudAccountMethods(methods, {
+    environment: { dataRoot: join(scratch, randomUUID()), version: "0.4.0", build: { makoCloud: cloud.url } },
+    secrets: { secrets: secrets(), adoptLegacy: () => {} },
+    machine,
+    emit: () => {},
+    fixture: false,
+    jobs: new HostJobs(),
+    sessions: { report: () => {}, linked: () => {}, watch: () => {}, direct: (sink) => {
+      sink?.from({ head: (id) => kept.head(id), open: (id) => kept.open(id), since: (id, after, reads) => kept.since(id, after, reads), unwatched: (id) => kept.drop(id) })
+      watchers = sink ?? watchers
+    }, published: (conversation) => published.has(conversation) },
+    directRoutes: { addresses: () => ["127.0.0.1"], tailscale: async () => ({ code: 127, stdout: "" }) },
+  })
+  after(() => account.stop())
+  await methods.invoke("mako:cloud-sign-in", [])
+  await cloud.approve(opened[0] ?? "")
+  await waitFor(() => watchers !== undefined, "this Mac's direct watchers up")
+  const direct = watchers
+  assert.ok(direct instanceof DirectWatchers)
+  const [head] = direct.watch("c", "phone", 0)
+  assert.ok(head?.type === "event")
+  const place = head.event.seq
+  const n = kept.number("c")
+  kept.keep("c", { n, text: "one" }, DIRECT_KEPT)
+  direct.live("c", "one", { n })
+  const asked = async () => DirectTailSchema.nullable().parse(JSON.parse(String(await methods.invoke("mako:direct-tail", ["c", place, DIRECT_LIVE_FORM]))))
+  assert.deepEqual(await asked(), { head: place + 1, lines: ["one"] })
+  // Archived, or no longer shared, while it's kept: the call says nothing of it.
+  published.delete("c")
+  assert.equal(await asked(), null)
 })
 
 test("a late 401 never retries another enrollment’s sign-in withdrawal", async () => {

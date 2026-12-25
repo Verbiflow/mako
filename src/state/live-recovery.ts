@@ -47,14 +47,16 @@ function readGoesOut(id: string): ReadOut {
  * the current host is read afresh where this window still holds the conversation. `fresh`: it's that read's answer.
  */
 function readAnswered(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "revision" | "epoch" | "copy"> | null, fresh = false): boolean {
-  return readVerdict(id, read, snapshot, fresh) !== "take"
+  const verdict = readVerdict(id, read, snapshot, fresh)
+  return verdict !== "take" && verdict !== "waited"
 }
 
 /**
- * `readAnswered`'s verdict: `take` it; `older` than what the window took of it while the read was out, and nothing
- * else (what holds it still takes only its view, `takeView`); or `past` altogether.
+ * `readAnswered`'s verdict: `take` it; `waited` on, taken though the stream moved past it, since every batch since
+ * waits on it here; `older` than what the window took of it while the read was out, and nothing else (what holds it
+ * still takes only its view, `takeView`); or `past` altogether.
  */
-function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "revision" | "epoch" | "copy"> | null, fresh = false): "take" | "older" | "past" {
+function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "revision" | "epoch" | "copy"> | null, fresh = false): "take" | "waited" | "older" | "past" {
   const out = readsOut.get(id)
   out?.delete(read)
   if (out && !out.size) readsOut.delete(id)
@@ -62,18 +64,33 @@ function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "re
   if (!snapshot) return "take"
   // Of a conversation its host stopped listing here while it was out: nothing the window holds, nor brings back.
   if (read.unlisted) return "past"
-  // Behind a batch of its own start the stream sent while it was out, taken or not: older, so a window that holds it
-  // keeps only its view, and one that doesn't never takes it.
-  if (read.heard && snapshot.epoch === read.heard.epoch && snapshot.revision < read.heard.revision) return "older"
-  if (read.revision < 0) return "take"
+  // Behind a batch of its own start the stream sent while it was out: older, so a window that holds it keeps only its
+  // view, and one that doesn't never takes it. Unless every batch after it, through the newest heard, waits on it
+  // here: taken, it replays them (`takeSnapshot`), which brings it to where the stream is, as reading again would.
+  const { heard } = read
+  const overtaken = heard !== undefined && snapshot.epoch === heard.epoch && snapshot.revision < heard.revision
+  if (overtaken && !waitsOn(id, heard.epoch, snapshot.revision, heard.revision)) return "older"
+  const take = overtaken ? "waited" : "take"
+  if (read.revision < 0) return take
   // A copy's revision is a timestamp. Even an older owner without an epoch supersedes it on reconnect.
-  if (!read.moved && !snapshot.copy && acpStore.get().conversations[id]?.copy) return "take"
+  if (!read.moved && !snapshot.copy && acpStore.get().conversations[id]?.copy) return take
   const order = olderLiveVersion(snapshot, read)
   if (order === true) return "older"
   // A fresh read speaks for the current host only while nothing was taken since it was asked.
-  if (order !== undefined || (fresh && !read.moved) || snapshot.epoch === currentStarts.get(id)) return "take"
+  if (order !== undefined || (fresh && !read.moved) || snapshot.epoch === currentStarts.get(id)) return take
   if (acpStore.get().conversations[id]) readAfresh(id)
   return "past"
+}
+
+/**
+ * Whether this window holds, waiting on a read of `id`, every batch of start `epoch` numbered after `revision` through
+ * `through`: none taken, none dropped from the buffer (`applyBatch` keeps the newest 128).
+ */
+function waitsOn(id: string, epoch: string, revision: number, through: number): boolean {
+  const waiting = new Set((pending.get(id) ?? []).flatMap((batch) => (batch.epoch === epoch ? [batch.revision] : [])))
+  if (through - revision > waiting.size) return false
+  for (let next = revision + 1; next <= through; next++) if (!waiting.has(next)) return false
+  return true
 }
 
 /** Every read out of this conversation hears the revision it now stands at here. */
@@ -101,7 +118,7 @@ function openRead(id: string | undefined): LiveRead {
 }
 
 /** The read's answer is `snapshot`: its verdict (`readVerdict`, or past when its conversation was unlisted since). */
-function answerVerdict(read: LiveRead, snapshot: LiveSnapshot): "take" | "older" | "past" {
+function answerVerdict(read: LiveRead, snapshot: LiveSnapshot): "take" | "waited" | "older" | "past" {
   if (read.out && read.id === snapshot.session.id) {
     const verdict = readVerdict(read.id, read.out, snapshot)
     read.out = undefined
@@ -113,12 +130,27 @@ function answerVerdict(read: LiveRead, snapshot: LiveSnapshot): "take" | "older"
 /**
  * Takes a read's answer by its verdict: what's current goes to `take`; one only older than what the window took
  * goes to the door, which keeps of it only its view while the window holds the conversation (`takeSnapshot`'s stale
- * path, as a recapture or a renewed view needs); one that's past goes nowhere.
+ * path, as a recapture or a renewed view needs); one that's past goes nowhere. One the batches since wait on goes to
+ * `take` as well, and to the door if `take` left the window behind it: those batches start no read of their own while
+ * a permanent failure is on record, so only taking it brings the window to where the stream is.
  */
 function takeAnswer<Answer>(read: LiveRead, snapshot: LiveSnapshot, answer: Answer, take: Take<Answer>): void {
   const verdict = answerVerdict(read, snapshot)
-  if (verdict === "take") take(snapshot, answer)
-  else if (verdict === "older" && acpStore.get().conversations[snapshot.session.id]) applyLiveSnapshot(snapshot)
+  if (verdict === "take" || verdict === "waited") take(snapshot, answer)
+  const held = acpStore.get().conversations[snapshot.session.id]
+  if ((verdict === "older" && held) || (verdict === "waited" && behind(held, snapshot))) applyLiveSnapshot(snapshot)
+}
+
+/**
+ * Whether the door would take `snapshot` over what the window holds of it (`takeSnapshot`'s order): a conversation it
+ * holds but not live (still starting), or at no revision, an older start or an older revision of the same one, or one
+ * it can't place, as the account's copy is (its epoch names no start), which the door replaces with the device's own.
+ * One at or past it isn't taken twice. Nothing the window doesn't hold: the read's own take decided that.
+ */
+function behind(held: AcpConversation | undefined, snapshot: LiveSnapshot): boolean {
+  if (!held) return false
+  if (held.kind !== "live" || held.revision === undefined) return true
+  return olderLiveVersion({ revision: held.revision, ...(held.epoch && { epoch: held.epoch }) }, snapshot) !== false
 }
 
 function closeRead(read: LiveRead): void {
@@ -264,6 +296,16 @@ function steerTaken(action: LiveAction): boolean {
   return action.state.kind !== "dispatching" && action.state.kind !== "not-accepted"
 }
 
+/**
+ * Whether what a conversation holds already shows the prompt `id` the window staged: as its request, a transfer that
+ * carries it, or a steer the host took. Staged beside it as well, its words show twice.
+ */
+export function holdsPrompt(held: Partial<Pick<LiveSnapshot, "requests" | "control">>, id: string): boolean {
+  return Boolean(held.requests?.some((request) => request.id === id) ||
+    held.control?.transfers.some((transfer) => transfer.input.id === id) ||
+    held.control?.actions?.some((action) => action.input.id === id && steerTaken(action)))
+}
+
 /** A snapshot taken in (a read's, or an action's answer), through the door (`receiveLive`). */
 export function applyLiveSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, covers?: LiveHistoryCursor, fresh = false): void {
   receiveLive(snapshot.session.id, { from: "answer" }, () => takeSnapshot(snapshot, replyBindingId, covers, fresh))
@@ -297,11 +339,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     if (narrower || (stale && acpStore.get().activeKey === id && !existing?.hydrated)) rereadLive(id, narrower ? "narrower" : "stale")
     return
   }
-  const pendingPrompts = existing?.pendingPrompts?.filter(
-    (prompt) => !snapshot.requests.some((request) => request.id === prompt.id) &&
-      !snapshot.control?.transfers.some((transfer) => transfer.input.id === prompt.id) &&
-      !snapshot.control?.actions?.some(action => action.input.id === prompt.id && steerTaken(action))
-  )
+  const pendingPrompts = existing?.pendingPrompts?.filter((prompt) => !holdsPrompt(snapshot, prompt.id))
   const observedChange = existing?.kind === "live" && sameEpoch(existing, snapshot) &&
     pending.get(id)?.some(batch => sameEpoch(batch, snapshot) && batch.revision > (existing.revision ?? 0) && batch.revision <= snapshot.revision)
   snapshot = retainLiveDetails(snapshot)
@@ -1044,11 +1082,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
   const changedRequests = requestsAfter(current.requests, batch)
   const requests = changedRequests ?? current.requests
   const pendingPrompts = changedRequests || batch.control
-    ? current.pendingPrompts?.filter(
-        (prompt) => !requests?.some((request) => request.id === prompt.id) &&
-          !(batch.control ?? current.control)?.transfers.some((transfer) => transfer.input.id === prompt.id) &&
-          !(batch.control ?? current.control)?.actions?.some(action => action.input.id === prompt.id && steerTaken(action))
-      )
+    ? current.pendingPrompts?.filter((prompt) => !holdsPrompt({ requests, control: batch.control ?? current.control }, prompt.id))
     : current.pendingPrompts
   // Nothing a projection reads moved: it stands as it is, shown or not.
   const unchanged =
