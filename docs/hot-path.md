@@ -226,10 +226,20 @@ Four rules hold this together, and each has a specific failure it prevents:
   base page that begins after the live part is stamped as the whole base is,
   so its items keep their names once the pages before it are read in; it is
   aligned from its end, which is the stream's, so an item of the turn it begins
-  inside of stands for none of an earlier turn's that reads alike. The stream's
-  items before what the page holds cost that alignment nothing, so a page of a
-  long conversation aligns at the cost of the page (one that began thousands of
-  items after the live part couldn't be aligned, and named nothing). Each of
+  inside of stands for none of an earlier turn's that reads alike. The whole base
+  is aligned from its end too, so where two items alike could each be the other
+  side's, a page and the whole pick the same one. The stream's items before what
+  the page holds cost that alignment nothing, and it reads only as much of the
+  stream's end as it can reach: the page's items and the 2,000 differences an
+  alignment is attempted for, from a turn's start. A page of 200 entries of a
+  conversation of 180,000 blocks merges in about a millisecond, as one of 3,000
+  does; before, a page that began thousands of items after the live part
+  couldn't be aligned and named nothing, and then took time in proportion to
+  the stream and failed past about 125,000 blocks. From the page's first pair
+  back, its first items pair with the stream's before it, over what the harness
+  declares only its stream holds (Codex's warnings and retries), as the whole
+  pairs them: else leaving them unpaired was as short, and the page named its
+  first prompt by no block and left out its turn's warnings. Each of
   the record's replies is named by
   the first live reply its entries stand for that no other takes, where that
   isn't its opener's own place (`Entry.reply`): empty thinking that opened a
@@ -281,7 +291,9 @@ Four rules hold this together, and each has a specific failure it prevents:
   (`countedBefore`), and the next revision's view counts on from there;
   the few requests a window reads trimmed are found once per list
   (`shownRequests`); and a page of plain JSON under 64K characters is
-  framed by `JSON.stringify` rather than value by value (`wholeRoom`). On
+  framed by `JSON.stringify` rather than value by value (`wholeRoom`); and
+  the page's merge with the live blocks reads only the end of the stream its
+  alignment can reach (above). On
   a copy of a 19,772-block Thread a streaming head read went from about
   4 ms and 1.1 MB of garbage to about 1 ms and 0.5 MB.
 - **History crosses between devices as what changed.** Even proved, the
