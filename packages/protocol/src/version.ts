@@ -66,9 +66,10 @@ export const PROTOCOL_VERSION = 1
  * Session row (`DISPLAY_REVISION_VERSION`). 43 carries the project's identity on a Session row's project
  * (`PROJECT_IDENTITY_VERSION`), so every device files it under the same project. 44 lets the gateway open a WebSocket
  * to a device's shared port (`port-socket`, `PORT_SOCKET_LINK_VERSION`), so a phone's page keeps its live updates.
+ * 45 carries live forms 3 and 4 (`BASE_PATCH_LIVE_VERSION`, in `live-form.ts`, which a window reads without zod).
  * Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 44
+export const LINK_VERSION = 45
 /** The first link version a gateway may send `port-socket` and a WebSocket's messages on (`ports.ts`). */
 export const PORT_SOCKET_LINK_VERSION = 44
 export const PROJECT_IDENTITY_VERSION = 43

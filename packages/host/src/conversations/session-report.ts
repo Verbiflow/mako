@@ -17,13 +17,13 @@ import type { ExternalThreadActivity } from "../contracts/host-events-boot.js"
 import type { LiveSummary } from "../contracts/live-conversations.js"
 import type { SessionExecution } from "../contracts/thread-execution.js"
 import { SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId, type ThreadPlacement } from "../contracts/thread-identity.js"
-import { COMPACT_LIVE_FORM, COMPACT_LIVE_VERSION, EPHEMERAL_LIVE_VERSION, Payload, SESSIONS_VERSION, WHOLE_LIVE_FORM, type LiveForm, type RuntimeLink, type ServedRuntime } from "@mako/protocol"
+import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, COMPACT_LIVE_VERSION, EPHEMERAL_LIVE_VERSION, LIVE_FORM, Payload, SESSIONS_VERSION, WHOLE_LIVE_FORM, linkLiveForm, readsLiveForm, type LiveForm, type RuntimeLink, type ServedRuntime } from "@mako/protocol"
 import type { HostWork } from "../base/event-loop.js"
 import type { Foreground } from "../base/foreground.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { ToolSteps } from "../contracts/tool-steps.js"
 import { encodeRuntimeEvent, readEventLine, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { directPatchedLine, directRosteredLine, gatewayCompactLine, gatewayEventLine, historyChangedNotice, type DirectSink } from "../transport/index.js"
+import { gatewayEventLine, historyChangedNotice, liveLines, writtenFor, type DirectSink } from "../transport/index.js"
 import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
@@ -821,15 +821,16 @@ export class SessionReporter {
 
 /**
  * One update of a watched conversation, numbered and kept to be sent again on a new link: its line whole (or the notice
- * in its place), and in the compact live form where it has one that fits (`gatewayCompactLine`), the same string as the
- * event's own. Its lines alone: the event would hold every other form it has (its batch's history page among them)
- * for as long as the update is kept.
+ * in its place); in the compact live form where it has one that fits and its watchers read compact; and `formed`, its
+ * line in a newer form (a roster or a history page as what changed) where that's what its watchers all read as it came
+ * (`liveLines`, `writtenFor`). Its lines alone: the event would hold every other form it has (its batch's history page
+ * among them) for as long as the update is kept.
  */
-type KeptUpdate = { n: number; text: string; compact?: string; correlationId?: string }
+type KeptUpdate = { n: number; text: string; compact?: string; formed?: { line: string; form: LiveForm }; correlationId?: string }
 
 /** What a kept update counts against `KEPT_BYTES`: each line it keeps. */
 function keptBytes(update: KeptUpdate): number {
-  return update.text.length + (update.compact?.length ?? 0)
+  return update.text.length + (update.compact?.length ?? 0) + (update.formed?.line.length ?? 0)
 }
 
 /** The runtime link a host serves its Sessions on, while it's up: the link itself (one per connection), and what serves on it. */
@@ -1704,9 +1705,11 @@ export class SessionPublisher {
   /** What this host sends of its own watched conversations, for Diagnostics' Sync. */
   readings(): OwnerReading {
     const watching = this.#watching
-    const compact = watching ? [...watching.conversations].filter((conversation) => this.#formOf(conversation) === COMPACT_LIVE_FORM).length : 0
-    const negotiated = (this.#current?.served.version ?? 0) >= COMPACT_LIVE_VERSION
-    return { watched: watching?.conversations.size ?? 0, compact, negotiated, resent: this.#resent, notices: this.#notices }
+    const version = this.#current?.served.version ?? 0
+    const forms = watching ? [...watching.conversations].map((conversation) => linkLiveForm(this.#formOf(conversation), version)) : []
+    const compact = forms.filter((form) => form >= COMPACT_LIVE_FORM).length
+    const patched = forms.filter((form) => form >= BASE_PATCH_LIVE_FORM).length
+    return { watched: forms.length, compact, patched, negotiated: version >= COMPACT_LIVE_VERSION, resent: this.#resent, notices: this.#notices }
   }
 
   /** The live form a watched conversation's updates go in on the link it's watched on. */
@@ -1715,13 +1718,16 @@ export class SessionPublisher {
   }
 
   /**
-   * One update on `current`, in the form the gateway last said every watcher of its conversation reads: the compact one
-   * where it has it and fits, else whole. The same update sent again on a new link goes in what that link says.
+   * One update on `current`, in the form the gateway last said every watcher of its conversation reads: the newest one
+   * it has that fits and that form takes (`writtenFor`), else whole. The same update sent again on a new link goes in
+   * what that link says, and never past what the link carries (`linkLiveForm`).
    */
   #send(current: SessionLink, conversation: string, update: KeptUpdate): void {
-    const compact = this.#formOf(conversation) === COMPACT_LIVE_FORM ? update.compact : undefined
-    const text = compact ?? update.text
-    current.served.live(conversation, Payload.encoded(text), { n: update.n, ...(update.correlationId && { correlationId: update.correlationId }), ...(compact !== undefined && { form: COMPACT_LIVE_FORM }) })
+    const reads = linkLiveForm(this.#formOf(conversation), current.served.version)
+    const formed: KeptUpdate["formed"] = update.formed && readsLiveForm(reads, update.formed.form) ? update.formed
+      : update.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM) ? { line: update.compact, form: COMPACT_LIVE_FORM }
+      : undefined
+    current.served.live(conversation, Payload.encoded(formed?.line ?? update.text), { n: update.n, ...(update.correlationId && { correlationId: update.correlationId }), ...(formed && { form: formed.form }) })
   }
 
   /**
@@ -1742,15 +1748,16 @@ export class SessionPublisher {
     if (line.fit === "too-large") return hostWarn("sessions", "a watched conversation's event too large for the gateway wasn't sent", { conversation, type: line.type, bytes: line.bytes })
     const n = ++this.#n
     const correlationId = event.trace
-    const compact = gatewayCompactLine(event)
-    const update: KeptUpdate = { n, text: line.text, ...(compact !== undefined && { compact }), ...(correlationId && { correlationId }) }
-    // Direct watchers get it in every form it has, its roster's and page's too: the listener picks the newest they all read.
-    if (this.#direct?.watches(conversation)) {
-      const rostered = directRosteredLine(event)
-      const patched = directPatchedLine(event)
-      this.#direct.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...(compact !== undefined && { compact }),
-        ...(rostered !== undefined && { rostered }), ...(patched !== undefined && { patched }) })
-    }
+    // Direct watchers, like the gateway's, get it in every form it has: the newest they all read goes (`writtenFor`). The
+    // gateway's alone get it in the forms up to the one it says they read; its compact line is kept beside a newer one,
+    // which a later link that says they read less takes instead of the whole line.
+    const direct = this.#direct?.watches(conversation) === true
+    const reads = this.#formOf(conversation)
+    const lines = liveLines(event, direct ? LIVE_FORM : reads)
+    if (direct) this.#direct!.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...lines })
+    const { line: formedLine, form } = writtenFor(line.text, lines, reads)
+    const update: KeptUpdate = { n, text: line.text, ...(lines.compact !== undefined && { compact: lines.compact }),
+      ...(form !== undefined && form > COMPACT_LIVE_FORM && { formed: { line: formedLine, form } }), ...(correlationId && { correlationId }) }
     // Kept only for the gateway, which says on a new link what it got to (`watch`'s `after`).
     if (!this.#watching?.conversations.has(conversation)) return
     this.#keep(conversation, update)

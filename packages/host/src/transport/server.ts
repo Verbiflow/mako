@@ -9,7 +9,7 @@ import { once } from "node:events"
 import { chmod } from "node:fs/promises"
 import { packageLoads } from "@mako/lazy"
 import { z } from "zod"
-import { ROSTER_LIVE_FORM, saidWindowForm, type WindowLiveForm } from "@mako/protocol/live-form"
+import { ROSTER_LIVE_FORM, saidLiveForm, type LiveForm } from "@mako/protocol/live-form"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import { CORRELATION_HEADER, CorrelationIdSchema, LIVE_FORM_HEADER, RuntimeCallSchema, SESSION_PROOF_HEADER, decodeRuntimeArgs, runtimeEventRouting, runtimeFailure, type RuntimeInfo } from "../contracts/runtime.js"
 import { encodeRuntimeEvent, payloadFor, runtimeEventLine, runtimeSuccessBody, type EncodedValue, type RuntimeEvent, type RuntimeEventChannel, isVideoRead, type VideoRead } from "../contracts/runtime-value.js"
@@ -101,7 +101,7 @@ type EventStream = {
   observer: boolean
   history: boolean
   eventLimit: number
-  live: WindowLiveForm
+  live: LiveForm
   openedAt: number
   /**
    * Its window said nobody can see it (`windowShown`): it's told nothing that exists only to be painted (`sendWindows`)
@@ -342,7 +342,7 @@ export async function startWebHost(
       const isWindow = older || request.headers["x-mako-window-stream"] === "1"
       if (isWindow) for (const previous of streams.values()) if (previous.client === clientId) previous.current = false
       const stream: EventStream = { id: randomUUID(), current: isWindow, client: clientId, window: isWindow, older, observer, history, eventLimit,
-        live: saidWindowForm(request.headers[LIVE_FORM_HEADER]?.toString()), openedAt: Date.now(), missedBytes: 0 }
+        live: saidLiveForm(request.headers[LIVE_FORM_HEADER]?.toString()), openedAt: Date.now(), missedBytes: 0 }
       streams.set(response, stream)
       subscribersChanged()
       if (isWindow) windowStarted.tell(clientId)

@@ -153,6 +153,21 @@ changes (`session_changes`) and log the count each unit last changed at
 passes `RecordStore.changedUnits` to the export. A push of a turn of the
 645,856-row chat read every row, 340 ms of CPU; it reads the turn's rows, 1 ms
 (`test/push-changed-units.mjs`).
+A push sends each byte of a Session once. A turn's chunks go with its bundle in
+one request; when that request got no answer (a dropped connection, a busy
+account, a route that isn't there), the remote may hold them or not, so the
+Session's next push asks which of the chunks it would carry the remote
+lacks, and carries only those, until a part is answered
+(`PushMemory.unanswered`, shared by a device's upload lanes). Carried again at each try, a scorecard whose
+stand-in answered the records routes 404 counted 1.12 MB of the owner's
+originals in 30 turns, each try the whole record. A push also leaves out the
+session's layout and marks where this process saw the remote take the same
+ones (`PushMemory.headsTaken`, the last 256 Sessions pushed): the account keeps the
+layout a session first came with and the marks it holds, and a store extends
+its own, so sent again they bought 1.8 KB of each 10 KB push of a busy
+Session's turn. They go whole where they changed, after a restart, where a
+unit begins, and after a gap, which is how a remote that lost the session says
+so (`test/push-retry-lean.mjs`).
 `test/loop-holds.mjs` times each on a 25MB Cursor chat, a push of 30,000
 versions, a push of 4,000 units past their first versions and an SDK run of
 23,400 events against a 50 ms budget of the

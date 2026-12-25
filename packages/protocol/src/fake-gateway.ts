@@ -92,7 +92,7 @@ import {
 } from "./tree-notices.js"
 import { APEX_CLOUD_CONTROL_LINK_VERSION, COMPACT_LIVE_VERSION, LEND_LINK_VERSION, MEDIA_VERSION, NUMBERED_LIVE_VERSION, PROTOCOL_VERSION, SESSIONS_VERSION, SSH_VERSION, SUPPORTED_VERSIONS, negotiate, type VersionRange } from "./version.js"
 import { LINGER_MS, LiveTail, frameFor, logFor, streamNoticeText } from "./live-tail.js"
-import { type LiveForm, WHOLE_LIVE_FORM, readersForm, readsLiveForm } from "./live-form.js"
+import { type LiveForm, WHOLE_LIVE_FORM, linkLiveForm, readersForm, readsLiveForm } from "./live-form.js"
 import {
   WireError,
   decodeEventFrame,
@@ -413,7 +413,8 @@ export function createFakeGateway(
     const conversations = watched.map(({ conversation }) => conversation)
     if ((runtime.version ?? 0) < NUMBERED_LIVE_VERSION) return runtime.deliver({ type: "watch", conversations })
     const after = Object.fromEntries(watched.flatMap(({ conversation, record }) => (record.tail.runtime === undefined ? [] : [[conversation, record.tail.runtime]])))
-    const forms = Object.fromEntries(watched.flatMap(({ conversation, record }) => (record.form === WHOLE_LIVE_FORM ? [] : [[conversation, record.form]])))
+    // A runtime on a link from before forms 3 and 4 is told 2 at most (`linkLiveForm`).
+    const forms = Object.fromEntries(watched.flatMap(({ conversation, record }) => (record.form === WHOLE_LIVE_FORM ? [] : [[conversation, linkLiveForm(record.form, runtime.version ?? 0)]])))
     runtime.deliver({ type: "watch", conversations, ...(Object.keys(after).length && { after }), ...((runtime.version ?? 0) >= COMPACT_LIVE_VERSION && Object.keys(forms).length && { forms }) })
   }
   /**
@@ -436,7 +437,7 @@ export function createFakeGateway(
     target.form = said.form
     log({ event: "live-form", threadId, ...said })
     const owner = target.owner ? runtimes.get(target.owner) : undefined
-    if ((owner?.version ?? 0) >= COMPACT_LIVE_VERSION) owner!.deliver({ type: "live-form", threadId, form: said.form })
+    if ((owner?.version ?? 0) >= COMPACT_LIVE_VERSION) owner!.deliver({ type: "live-form", threadId, form: linkLiveForm(said.form, owner!.version ?? 0) })
   }
   /** Streams being watched, each by one client, served by the runtime that ran its Thread when it was asked. */
   const watches = new Map<MediaStreamId, { threadId: string; runtime: Connection; inbox: Inbox<MediaDelivery> }>()
@@ -774,7 +775,7 @@ export function createFakeGateway(
     watchFrame(frame.runtimeId, true)
     // And the form each of its Threads' readers read, where that's above 1.
     if (version >= COMPACT_LIVE_VERSION)
-      for (const [threadId, owned] of threads) if (owned.owner === frame.runtimeId && owned.form !== WHOLE_LIVE_FORM) connection.deliver({ type: "live-form", threadId, form: owned.form })
+      for (const [threadId, owned] of threads) if (owned.owner === frame.runtimeId && owned.form !== WHOLE_LIVE_FORM) connection.deliver({ type: "live-form", threadId, form: linkLiveForm(owned.form, version) })
     const current = new Set<string>()
     for (const claim of frame.threads) {
       const known = threads.get(claim.threadId)
@@ -1356,7 +1357,7 @@ export function createFakeGateway(
       }
       const owner = runtimes.get(runtimeId)
       owner?.deliver({ type: "assign", threadId, generation: target.generation })
-      if (owner && (owner.version ?? 0) >= COMPACT_LIVE_VERSION && target.form !== WHOLE_LIVE_FORM) owner.deliver({ type: "live-form", threadId, form: target.form })
+      if (owner && (owner.version ?? 0) >= COMPACT_LIVE_VERSION && target.form !== WHOLE_LIVE_FORM) owner.deliver({ type: "live-form", threadId, form: linkLiveForm(target.form, owner.version ?? 0) })
       if (runtimes.get(runtimeId)) deliverDeferred(target)
       return target.generation
     },
