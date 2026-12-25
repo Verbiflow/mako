@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
+import { rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { connect, createServer, type Server } from "node:net"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import { HostCallTimeoutError } from "@mako/host/contracts/host-connection"
-import { accepted, boundedCall, connected, peer, spawned, watchSilence } from "./lib/scorecard-peer.ts"
+import { accepted, boundedCall, connected, connectFailure, peer, spawned, watchSilence } from "./lib/scorecard-peer.ts"
 
 // The scorecard driver's side of a device and the device's side of its port (scripts/scorecard-sync.ts).
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -121,4 +124,17 @@ refuseLater(new Error("its connection failed after its bound"))
 assert.equal(await boundedCall(Promise.resolve("answered"), 100), "answered", "while one answered within it is its answer")
 await sleep(150)
 
-console.log("scorecard peer: a device's asks are refused once it has ended; it's pinged while idle; one never ready, or a port that never says its run, is given up on without a word to it; a device takes only its own run's driver; it counts as silence only time it ran through; a call to its host fails at its bound, connected or not")
+// Why a host's stop call found no connection is looked at within what's left of the stop's 30 s. With nothing left it
+// says so, rather than giving the look a millisecond and saying a connection got no answer in 0.0 s.
+const absent = join(tmpdir(), `scorecard-peer-${process.pid}.sock`)
+const ranOut = "the stop's time ran out before a connection could be tried"
+assert.equal(await connectFailure(absent, 0), ranOut, "a look with no time left isn't made")
+assert.equal(await connectFailure(absent, -250), ranOut, "nor one past the time")
+assert.equal(await connectFailure(absent, 1_000), "ENOENT", "while one with time says what a connection met")
+const taker = createServer((socket) => socket.destroy())
+await new Promise<void>((resolve) => taker.listen(absent, resolve))
+assert.equal(await connectFailure(absent, 1_000), "something takes connections there now, but didn't take the call's", "or that something takes it now")
+taker.close()
+rmSync(absent, { force: true })
+
+console.log("scorecard peer: a device's asks are refused once it has ended; it's pinged while idle; one never ready, or a port that never says its run, is given up on without a word to it; a device takes only its own run's driver; it counts as silence only time it ran through; a call to its host fails at its bound, connected or not, and why it found no connection is looked at only in the time left")
