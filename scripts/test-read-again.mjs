@@ -664,6 +664,32 @@ async function check() {
     console.log("A read sent while the view waited, refused after the naming that left it be, is read again")
   }
 
+  // Answered once repaired, a read sent while the view waited is the view the naming asks for, so that naming leaves
+  // it be. A later naming while it's still out (the owner back again) is news it can't confirm: the view is read again.
+  {
+    await waitForView()
+    await evaluate(`(() => {
+      const read = window.mako.liveRead
+      Object.assign(window, { __views: 0, __released: [], __holding: true })
+      window.mako.liveRead = (id, input) => {
+        if (!window.__holding || id !== ${JSON.stringify(long)} || input?.kind !== "snapshot") return read(id, input)
+        return new Promise((resolve, reject) => window.__released.push(() => read(id, input).then(resolve, reject)))
+      }
+      return true
+    })()`)
+    await evaluate(`import('/src/state/live-recovery.ts').then(({ hydrateLive }) => (void hydrateLive(${JSON.stringify(long)}), true))`)
+    await until("window.__released.length > 0", "a read sent while it waits, held")
+    await evaluate("(window.longScene.repaired(), true)")
+    await wait(300)
+    await evaluate("(window.longScene.repaired(), true)")
+    await wait(300)
+    await evaluate(release)
+    await until(`${held}.then((count) => count > 0)`, "the view read")
+    await wait(1_000)
+    assert.equal(await views(), 2, "the read that was out, then once more for the later naming")
+    console.log("A naming leaves a read sent while the view waited for it be, and a later naming reads the view again")
+  }
+
   // Closed while it waits, the window forgets the wait: the host forgets a closed reader's refusal and never names it.
   {
     await waitForView()
