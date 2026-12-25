@@ -1421,9 +1421,9 @@ test("a held file that can't be opened for a reason that passes (too many open f
   const file = join(path, "peer-refusals-held.db")
   holdRefusal(path, row, "sharing")
   const openFile = fs.openSync
-  t.mock.method(fs, "openSync", (target: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
-    if (target === file) throw Object.assign(new Error("too many open files"), { code: "EMFILE" })
-    return openFile(target, flags, mode)
+  t.mock.method(fs, "openSync", (...args: Parameters<typeof fs.openSync>) => {
+    if (args[0] === file) throw Object.assign(new Error("too many open files"), { code: "EMFILE" })
+    return openFile(...args)
   })
   syncBuiltinESMExports()
   const prepare = DatabaseSync.prototype.prepare
