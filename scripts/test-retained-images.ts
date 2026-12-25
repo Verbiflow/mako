@@ -333,6 +333,25 @@ try {
   }
   console.log("PASS: a gateway that watches again from an older update is never resent what only the direct watcher was sent")
 
+  // The same re-watch, of updates that hold no retained image, as a host that started again sends while only direct
+  // watchers have reconnected: what the direct watchers were sent is what the gateway's are, so the gateway's watchers
+  // are resent those updates as they are, and read nothing again.
+  const plain: BatchEvent = { type: "live-batch", batch: { ...imageEvent.batch, base: undefined }, compact: { ...imageEvent.compact, base: undefined } }
+  for (const form of forms) {
+    const sent = await publishing(WHOLE_LIVE_FORM)
+    try {
+      sent.own.watch(sent.ownLink, [], {})
+      sent.own.own(plain)
+      sent.own.own(plain)
+      assert.equal(sent.toDirect.length, 2, "the direct watcher is sent both")
+      sent.own.watch(sent.ownLink, [id], { [id]: 1 }, { [id]: form })
+      assert.deepEqual(sent.toGateway, sent.toDirect, `form ${form}: the gateway's watchers are resent them as they are, and told to read nothing again`)
+    } finally {
+      sent.close()
+    }
+  }
+  console.log("PASS: a gateway that watches again from an older update is resent the updates that hold no retained image as they are")
+
   // Its whole snapshot, read through the host's own method, as the gateway calls it for a viewer, a machine or another
   // device: inline for those that read no file here, published or not, and the file for the person's devices.
   const methods = new HostMethods({ cloudMachine: false, fixtureDesk: false, route: async () => ({ handled: false }),
