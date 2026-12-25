@@ -29,7 +29,7 @@ function leaveFor(by: Origin): boolean {
 /** Leave at input time; a delayed completion lands as this origin, and drops its open once it isn't theirs. */
 function beginOpen(): Origin {
   const by = pendingOpen()
-  leaveFor(by)
+  inboxViewStore.set({ open: false, automations: false, pulls: false })
   return by
 }
 
