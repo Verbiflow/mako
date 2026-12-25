@@ -834,7 +834,8 @@ reads its files one at a time off the loop (`readInlinedBase`), and so does the 
 person's other devices, which read the file, and a shared page's viewer or a machine, which can't. No
 one copy of a page that holds such an image suits both, so the gateway's line says the history changed
 instead (`SessionPublisher`, `holdsRetainedImage`), and each watcher reads the page again with the
-source its kind reads. A reader of page patches (form 4) hears a patch as it is where the entries it
+source its kind reads. The batch's roster line, which carries the page too, gives way to the notice
+as well. A reader of page patches (form 4) hears a patch as it is where the entries it
 carries hold no such image: it holds the page it read, and the patch names the entries before it by id
 alone. So only a change the image is in costs it a page read; a reader of whole pages reads the page
 again for each batch whose page holds a covered image. Direct routes carry the file: their watchers are
