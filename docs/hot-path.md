@@ -218,7 +218,9 @@ Four rules hold this together, and each has a specific failure it prevents:
   base page that begins after the live part is stamped as the whole base is,
   so its items keep their names once the pages before it are read in; it is
   aligned from its end, which is the stream's, so an item of the turn it begins
-  inside of stands for none of an earlier turn's that reads alike. The stream's items before what
+  inside of stands for none of an earlier turn's that reads alike. The whole base
+  is aligned from its end too, so where two items alike could each be the other
+  side's, a page and the whole pick the same one. The stream's items before what
   the page holds cost that alignment nothing, and it reads only as much of the
   stream's end as it can reach: the page's items and the 2,000 differences an
   alignment is attempted for, from a turn's start. A page of 200 entries of a

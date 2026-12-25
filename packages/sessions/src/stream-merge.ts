@@ -214,7 +214,9 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
   // A page of the record that begins after the stream does ends where the stream ends: it is aligned from its end, so
   // where two alignments find as many items alike, its items stand for the stream's latest rather than for an earlier
   // turn's that read alike (a page beginning inside a turn, whose words a turn before it said too).
-  const aligned = suffix ? yield* alignedFromEnd(left.length, right.length, same) : yield* align(left.length, right.length, same)
+  // The whole record is aligned from its end as well: where two items alike could each be the other side's, the page
+  // and the whole pick the same one, so every desk names them alike however much of the history it read.
+  const aligned = yield* alignedFromEnd(left.length, right.length, same, suffix)
   const steps = aligned && suffix ? yield* firstPairedBack(aligned, same,
     (b) => declared(differences, "stream-only", stream[right[b]!.from]!, cut.has(right[b]!.from))) : aligned
   if (!steps) {
@@ -671,12 +673,13 @@ function sameRef(left: RecordRef | undefined, right: RecordRef | undefined): boo
  * `same` says two agree; null past `MAX_STREAM_DIFFERENCES`. What both
  * start and end with is taken first, so two sides that agree cost one pass.
  */
-function* align(n: number, m: number, same: (a: number, b: number) => boolean, open = false): Steps<Step[] | null> {
+function* align(n: number, m: number, same: (a: number, b: number) => boolean, open = false, tails = !open): Steps<Step[] | null> {
   let head = 0
   while (head < n && head < m && same(head, head)) if (++head % ITEMS_PER_STEP === 0) yield
-  // `open`: the stream may go on past where the record ends, so their ends are no pair.
+  // `open`: the stream may go on past where the record ends, so their ends are no pair. `tails`: what both end with is
+  // taken first too, which picks, of items alike, the earliest at their end.
   let tail = 0
-  if (!open) while (tail < n - head && tail < m - head && same(n - 1 - tail, m - 1 - tail)) if (++tail % ITEMS_PER_STEP === 0) yield
+  if (tails && !open) while (tail < n - head && tail < m - head && same(n - 1 - tail, m - 1 - tail)) if (++tail % ITEMS_PER_STEP === 0) yield
   const steps: Step[] = []
   for (let index = 0; index < head; index++) steps.push({ kind: "same", record: index, stream: index })
   const middle = yield* diff(head, n - tail, head, m - tail, same, open)
@@ -687,12 +690,12 @@ function* align(n: number, m: number, same: (a: number, b: number) => boolean, o
 }
 
 /**
- * `align` from the two sides' ends, for a record that holds the end of the stream: of the shortest scripts, one whose
- * items alike are as late as they can be, and the stream's items before what the record holds cost nothing, and take
- * no step.
+ * `align` from the two sides' ends: of the shortest scripts, one whose items alike are as late as they can be, the whole
+ * way back, so a page and the whole record pick alike. `open`, for a record that holds the end of the stream (a later
+ * page): the stream's items before what it holds cost nothing, and take no step.
  */
-function* alignedFromEnd(n: number, m: number, same: (a: number, b: number) => boolean): Steps<Step[] | null> {
-  const steps = yield* align(n, m, (a, b) => same(n - 1 - a, m - 1 - b), true)
+function* alignedFromEnd(n: number, m: number, same: (a: number, b: number) => boolean, open: boolean): Steps<Step[] | null> {
+  const steps = yield* align(n, m, (a, b) => same(n - 1 - a, m - 1 - b), open, false)
   if (!steps) return null
   return steps.reverse().map((step): Step => step.kind === "same" ? { kind: "same", record: n - 1 - step.record, stream: m - 1 - step.stream }
     : step.kind === "record" ? { kind: "record", record: n - 1 - step.record } : { kind: "stream", stream: m - 1 - step.stream })

@@ -328,6 +328,26 @@ const blocksFrom = (entries: readonly Entry[], id: string) => entries.slice(entr
   }
 }
 {
+  // A turn that streamed the same event three times, which its record keeps twice: the page and the whole name the
+  // same two, the latest.
+  const turns: Entry[] = [], kept: Entry[] = []
+  let frame = 0
+  for (let n = 0; n < 4; n++) {
+    turns.push({ type: "user", requestId: `e${n}`, text: `Ask ${n}`, stream: turnFrames(frame++) })
+    kept.push({ type: "user", id: `@eu${n}`, text: `Ask ${n}`, record: { ranges: [[frame * 10, frame * 10 + 10]] } })
+    for (let k = 0; k < 3; k++) turns.push({ type: "event", label: "Note", detail: "same", stream: turnFrames(frame++) })
+    for (let k = 0; k < 2; k++) kept.push({ type: "event", id: `@e${n}.${k}`, label: "Note", detail: "same", record: { ranges: [[frame * 10 + k, frame * 10 + k + 1]] } })
+    turns.push({ type: "text", id: `em${n}`, text: `Done ${n}.`, stream: turnFrames(frame) })
+    kept.push({ type: "text", id: `@et${n}`, text: `Done ${n}.`, record: { ranges: [[frame * 10, frame * 10 + 10]] } })
+    frame++
+  }
+  const whole = mergedBase({ ...page, entries: kept, total: kept.length }, turns, turns.length, 0)
+  for (let start = 1; start < kept.length; start++) {
+    const later = mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: true }, turns, turns.length, 0)
+    assert.deepEqual(blocksFrom(later.base.entries, kept[start]!.id!), blocksFrom(whole.base.entries, kept[start]!.id!), `a page from ${kept[start]!.id} names the events the whole does`)
+  }
+}
+{
   // A later page of a conversation of 180,000 blocks aligns, and at the cost of the page: before, its alignment made a
   // step for each of the stream's items before it, and spread them into another list past what a call takes.
   const turns: Entry[] = [], kept: Entry[] = []
