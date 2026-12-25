@@ -402,6 +402,18 @@ for (const when of ["before", "during"] as const) {
     const kept = await sent({ ...late, is: after === direct ? isDirect : after === resetNote ? isResetNote : lateCall.is }, when)
     assert.equal(kept.afterwards?.shown, 1, `and ${label} stays in the conversation, once (${JSON.stringify(kept)})`)
   }
+  // A call the record holds, after a block no record holds: a merge of the whole record would hold the call while it
+  // stands past the count too, after that block, so it would show twice. Said in the same batch (P1c), or once the
+  // record held it (P6c), it is shown once.
+  for (const [label, after] of [["a note Mako gave", resetNote], ["a person's message to a Fin", direct]] as const) {
+    const recorded = (entries: Entry[]) => lateCall.recorded(answerReplaced.recorded(entries))
+    const batch = await sent({ ...answerReplaced, updates: [...answerReplaced.updates, after, ...lateCall.updates], recorded, is: lateCall.is, afterwards: [laterNote] }, when)
+    assert.ok(batch.settled.shown === 1 && batch.afterwards?.shown === 1,
+      `a call its record holds, said after ${label} past the answer said in place of one withdrawn, is in the conversation once (${JSON.stringify(batch)})`)
+    const later = await sent({ ...answerReplaced, updates: [...answerReplaced.updates, after], recorded, is: lateCall.is, afterwards: lateCall.updates }, when)
+    assert.equal(later.afterwards?.shown, 1,
+      `a call its record held before it was said, said after ${label} past the answer said in place of one withdrawn, is in the conversation once (${JSON.stringify(later)})`)
+  }
   // A block no record holds, before the answer, keeps the count short of it for good: no refresh reads the record.
   const directBefore = await sent({ ...answerReplaced, updates: [answerReplaced.updates[0]!, direct, answerReplaced.updates[1]!], is: isReplacement }, when)
   assert.ok(directBefore.settled.shown === 1 && directBefore.settled.reads === 0,
