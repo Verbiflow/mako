@@ -44,6 +44,16 @@ export const STEPS = [
   [35, "node scripts/test-host-socket-folder.mjs"],
   // A harness none of whose processes runs is answered from the processes' names, read from /proc or by one `ps` on a Mac.
   [1, "tsx scripts/test-probe-names.ts"],
+  // The scorecard's link to its devices: an ended device refuses asks, a port that never says its run is given up on
+  // without a word to it, a device takes only its own run's driver, and time it spent stopped isn't silence.
+  [4, "tsx scripts/test-scorecard-peer.ts"],
+  // The scorecard's sweep of a remote computer takes only what an ended run of its own provably made.
+  [1, "tsx scripts/test-scorecard-sweep.ts"],
+  // How the scorecard runs a command on another computer: its answer whole, ended at its deadline, and a program that
+  // can't be started never signals the scorecard's own process group.
+  [2, "tsx scripts/test-scorecard-command.ts"],
+  // The scorecard's tunnels end with their driver, SIGKILLed too, and a port taken on the remote computer says so.
+  [3, "tsx scripts/test-scorecard-tunnel.ts"],
   // Agents' processes get the person's login shell's PATH, read from a real zsh and bash in a home of their own, a hung profile ended at its bound.
   [3, "npm run test:login-path"],
   // An agent's `computer` server answers its handshake and tools/list from a manifest, byte for byte as Local Control's server does.
