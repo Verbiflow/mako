@@ -5,15 +5,13 @@
  * home of its own) takes none of them from this shell: one left in would sign its harness or host in as the person.
  * Read from the harnesses themselves, so a harness or provider added there is left behind by every script.
  */
-import { harnessRunsAs } from "./harness-declarations.mjs"
+import { declarations } from "./harness-seal.mjs"
 
 const SECRET = /(?:API_KEY|_TOKEN|_SECRET|PASSWORD|CREDENTIALS)$/i
 
-let declared
-/** Whether `name` signs something in or says where a model is. */
+/** Whether `name` signs something in or says where a model is: each harness's `accountVariables`, as the seal reads them. */
 export function isAccountVariable(name) {
-  declared ??= [...harnessRunsAs().values()].map((runsAs) => runsAs.accountVariables)
-  return SECRET.test(name) || declared.some((pattern) => pattern.test(name))
+  return SECRET.test(name) || declarations().accountPatterns.some((pattern) => pattern.test(name))
 }
 
 /** `env` without any of them. */

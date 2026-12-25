@@ -17,11 +17,10 @@
  */
 import { createHash } from "node:crypto"
 import { accessSync, chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { harnessList, harnessModelEndpoint } from "./harness-declarations.mjs"
+import { harnessHomes, harnessList, harnessModelEndpoint } from "./harness-declarations.mjs"
 import { activeSeal, harnessCommands, sealChild, sealRefusal, withoutNpmGuard } from "./harness-seal.mjs"
 import { assertRealModels } from "./real-models.mjs"
 
@@ -161,9 +160,6 @@ function nodeHarness(args, cwd) {
   return undefined
 }
 
-const require = createRequire(import.meta.url)
-/** The host's own check of a launch's home, loaded once a launch is a harness's. */
-const homes = () => require("@mako/host/harnesses/sealed-launch")
 
 /** Refuses starting `harness` with these arguments and environment when its model isn't a stand-in, or in the person's own home. */
 function hold(harness, command, args, env, cwd) {
@@ -171,7 +167,7 @@ function hold(harness, command, args, env, cwd) {
   // Each word on one line and short: inline code (Mako's ConPTY bridge) is many lines.
   const word = (each) => { const flat = each.replace(/\s+/g, " ").trim(); return flat.length > 40 ? `${flat.slice(0, 40)}…` : flat }
   const shown = `${harness} (${[basename(command), ...args.slice(0, 2)].map(word).join(" ")}${args.length > 2 ? " …" : ""})`
-  const { onUsersFolders, launchHome, inUsersHome } = homes()
+  const { onUsersFolders, launchHome, inUsersHome } = harnessHomes()
   const own = onUsersFolders(harness, env)
   // What a test does about it first: a home of its own, which names the harness's folders.
   if (own) refuse(`starting ${shown} ${own.replace("the user's", "the person's")}${inUsersHome(env) ? ", where a model on this computer may be a proxy to their account" : ""}; give it a home of its own that names its folders (sandboxed in scripts/harness-sandbox.ts makes one)`, "prompts on their own sign-ins and settings")
@@ -193,50 +189,9 @@ function refuse(what, sends) {
   }
 }
 
-/** The name a command goes by, as the host's `commandName` reads it, without the host's build. */
-const plainName = (command) => basename(command).replace(/\.(?:exe|cmd|bat|ps1|com)$/i, "").toLowerCase()
-/** The system's own program folders, where no harness installs. */
-const SYSTEM_FOLDERS = onWindows ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32")] : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-const realOr = (path) => { try { return realpathSync(path) } catch { return path } }
-/** This checkout's own scripts, by their real folder. */
-const OWN_SCRIPTS = realOr(join(import.meta.dirname, ".."))
-/** Node's options that take the next argument as their value. */
-const NODE_VALUE_OPTIONS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions"])
-/** The script Node runs given `args`, or undefined: none, or inline code (`-e`, `-p`, its input). */
-function nodeScript(args) {
-  for (let at = 0; at < args.length; at += 1) {
-    const arg = args[at]
-    if (/^(?:-e|-p|--eval|--print|-)$/.test(arg) || /^--(?:eval|print)=/.test(arg)) return undefined
-    if (!arg.startsWith("-")) return arg
-    if (NODE_VALUE_OPTIONS.has(arg)) at += 1
-  }
-  return undefined
-}
-/**
- * With no host build to read the harnesses from, what can still be told apart from one: a program by its path in the
- * system's own folders, by a name no harness goes by, or Node running one of this checkout's own scripts (as tsx
- * starts a test). Anything else could be a harness's, and the check goes on to refuse it for want of the list.
- */
-function plainlyNoHarness(command, args, cwd) {
-  const real = realOr(command)
-  if (isAbsolute(command) && SYSTEM_FOLDERS.includes(dirname(command)) && SYSTEM_FOLDERS.includes(dirname(real)) && !harnessCommands().has(plainName(real))) return true
-  if (command !== process.execPath && plainName(command) !== "node") return false
-  const script = nodeScript(args)
-  if (!script) return false
-  const path = realOr(resolve(cwd ?? process.cwd(), script))
-  return path.startsWith(OWN_SCRIPTS + sep) && !path.slice(OWN_SCRIPTS.length).split(/[\\/]/).includes("node_modules")
-}
-/** Whether the host's build, and so its list of harnesses, is here to read. */
-const hostBuilt = () => { try { return Boolean(harnessList()) } catch { return false } }
-
 /** Refuses starting `command` when it's a harness whose model isn't a stand-in, or that runs in the person's home. */
 export function check(command, args, env, cwd) {
   if (!command) return
-  // A command by a name no harness goes by (git, npm), and not Node, Electron or a path, needs nothing of the host's
-  // build: a job that hasn't built it still starts one. The names are the seal's copy of the host's (`commands`).
-  const plain = plainName(command)
-  if (!harnessCommands().has(plain) && plain !== "node" && plain !== "electron" && !/[\\/]/.test(command)) return
-  if (!hostBuilt() && plainlyNoHarness(command, args, cwd)) return
   const name = nameOf(command)
   const byName = named(name) ?? launchedBy(name, args)
   // Only a harness's name, Node, or a path is worth reading the disk for.
@@ -255,8 +210,7 @@ export function check(command, args, env, cwd) {
 export function checkThisProcess() {
   const script = process.argv[1]
   if (!script) return
-  let harness
-  try { harness = scriptOf(sameFolder(script)) } catch { return /* the host isn't built: a launch this process makes says so */ }
+  const harness = scriptOf(sameFolder(script))
   if (harness) hold(harness, process.execPath, process.argv.slice(2), process.env, process.cwd())
 }
 
@@ -264,12 +218,10 @@ export function checkThisProcess() {
  * What holds a harness's script this process loads in itself, however it comes to (`node -e 'require(".../cli.js")'`,
  * a loader script that imports it), as it loads: the guard calls it with every module's URL or file
  * (`harness-launch-guard.mjs`).
- * The list is read once, first, so no module it loads is checked against a list half loaded. Undefined when the host
- * isn't built: a launch this process makes says so.
+ * The list is read once, first, so no module it loads is checked against a list half loaded.
  */
 export function loadCheck() {
-  let harnesses
-  try { harnesses = harnessList().HARNESSES } catch { return undefined }
+  const harnesses = harnessList().HARNESSES
   return (module) => {
     if (!module.startsWith("file:") && !isAbsolute(module)) return
     const path = module.startsWith("file:") ? fileURLToPath(module) : module

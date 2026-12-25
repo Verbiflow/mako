@@ -254,17 +254,78 @@
       "build"
     ]
   },
-  "commands": [
-    "agent",
-    "agy",
-    "antigravity",
-    "claude",
-    "codex",
-    "cursor",
-    "cursor-agent",
-    "devin",
-    "grok",
-    "opencode",
-    "opencode2"
+  "harnesses": [
+    {
+      "harness": "claude",
+      "executables": [
+        "claude"
+      ],
+      "installs": {
+        "source": "[\\\\/]claude[\\\\/]versions[\\\\/][^\\\\/]+$",
+        "flags": ""
+      },
+      "scripts": {
+        "source": "[\\\\/]claude-(?:code|agent-sdk)[\\\\/]cli\\.js$",
+        "flags": ""
+      }
+    },
+    {
+      "harness": "codex",
+      "executables": [
+        "codex"
+      ],
+      "scripts": {
+        "source": "[\\\\/]@openai[\\\\/]codex[\\\\/]bin[\\\\/]codex\\.js$",
+        "flags": ""
+      }
+    },
+    {
+      "harness": "cursor",
+      "executables": [
+        "cursor-agent",
+        "agent"
+      ],
+      "launchers": [
+        {
+          "program": "cursor",
+          "subcommand": "agent"
+        }
+      ],
+      "scripts": {
+        "source": "[\\\\/](?:cursor[\\\\/]sdk[\\\\/]child\\.[cm]?js|cursor-agent[\\\\/]versions[\\\\/][^\\\\/]+[\\\\/]index\\.js)$",
+        "flags": ""
+      }
+    },
+    {
+      "harness": "opencode",
+      "executables": [
+        "opencode",
+        "opencode2"
+      ]
+    },
+    {
+      "harness": "grok",
+      "executables": [
+        "grok",
+        "agent"
+      ],
+      "installs": {
+        "source": "[\\\\/]grok-\\d[^\\\\/]*$",
+        "flags": ""
+      }
+    },
+    {
+      "harness": "devin",
+      "executables": [
+        "devin"
+      ]
+    },
+    {
+      "harness": "antigravity",
+      "executables": [
+        "agy",
+        "antigravity"
+      ]
+    }
   ]
 }

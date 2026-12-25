@@ -1,8 +1,9 @@
 /**
  * Writes `scripts/lib/harness-seal.json`: what the launch guard's seal reads to keep a test off the person's accounts
- * (`scripts/lib/harness-seal.mjs`), from each harness's own declarations (`runsAs.folders`, `noAccount` and
- * `accountVariables`) and the host's runtime variables. Generated, so the seal works before the host is built and a
- * test needs no build; `--check` fails when it's stale, as `generate-host-inputs.mjs --check` does for its files.
+ * (`scripts/lib/harness-seal.mjs`), from each harness's own declarations (`runsAs.folders`, `noAccount`,
+ * `accountVariables`, and the names, installs and scripts a launch is known by) and the host's runtime variables.
+ * Generated, so the seal works before the host is built and a test needs no build; `--check` fails when it's stale, as
+ * `generate-host-inputs.mjs --check` does for its files.
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -81,7 +82,15 @@ export function sealDeclarations() {
     accountVariables: HARNESSES.map(({ provider, runsAs }) => ({ harness: provider, source: runsAs.accountVariables.source, flags: runsAs.accountVariables.flags })),
     runtimeVariables: [...MAKO_RUNTIME_ENV],
     inertScripts: inertScripts(),
-    commands: [...new Set(HARNESSES.flatMap(({ runsAs }) => [...runsAs.executables, ...(runsAs.launchers ?? []).map(({ program }) => program)]))].sort(),
+    // How a launch is known as a harness's, as the host's list knows it (`harness-list.ts`), so the guard tells a
+    // harness from anything else without the host's build, and needs the build only to hold a harness's launch.
+    harnesses: HARNESSES.map(({ provider, runsAs }) => ({
+      harness: provider,
+      executables: [...runsAs.executables],
+      ...(runsAs.launchers && { launchers: runsAs.launchers.map(({ program, subcommand }) => ({ program, subcommand })) }),
+      ...(runsAs.installs && { installs: { source: runsAs.installs.source, flags: runsAs.installs.flags } }),
+      ...(runsAs.scripts && { scripts: { source: runsAs.scripts.source, flags: runsAs.scripts.flags } }),
+    })),
   }
 }
 
