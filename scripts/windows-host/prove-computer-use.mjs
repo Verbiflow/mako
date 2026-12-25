@@ -1,3 +1,5 @@
+// CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
+import "../lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"

@@ -16,6 +16,8 @@
 //
 // The tab's live video through the capture extension is `scripts/test-machine-tab-video.mjs` with
 // MAKO_TEST_BROWSER_EXECUTABLE set; this script prints the latencies each step took.
+// CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { createHash } from "node:crypto"

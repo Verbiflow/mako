@@ -21,6 +21,8 @@ if ($Prove) {
         throw "The Antigravity proof must run without administrator rights."
     }
     Write-Output "PASS: running Antigravity account tests as a standard Windows user"
+    # Unsealed on purpose (docs/development.md, "The seal"): the proof is of junctions in a standard user's own profile,
+    # this throwaway account's on a disposable runner, which holds no sign-in, and it starts no harness.
     $env:USERPROFILE = [Environment]::GetFolderPath("UserProfile")
     $env:HOME = $env:USERPROFILE
     $env:TEMP = $env:TMP = Join-Path $env:HOME "AppData\Local\Temp"

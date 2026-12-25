@@ -1,5 +1,7 @@
 // Runs every suite `npm run test:attribution` names (and the holds suite), one after another, and goes on past a
 // failure so one run says how many pass: the list is read from package.json, never copied here.
+// CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
+import "../lib/harness-launch-guard.mjs"
 import { spawnSync } from "node:child_process"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"

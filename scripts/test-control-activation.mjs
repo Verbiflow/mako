@@ -1,3 +1,5 @@
+// CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { once } from "node:events"
 import { access, appendFile, cp, mkdir, mkdtemp, realpath, rm, rmdir } from "node:fs/promises"

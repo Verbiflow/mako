@@ -1,3 +1,6 @@
+// CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
+import "./lib/harness-launch-guard.mjs"
+import { sealSummary } from "./lib/harness-seal.mjs"
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
 import { appendFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -1266,6 +1269,9 @@ const lines = [
   "| step | exit | seconds |",
   "|---|---|---|",
   ...results.map(({ command, code, seconds }) => `| \`${command}\` | ${code ?? "none"} | ${seconds} |`),
+  "",
+  // What the seal did for this shard, by name only: a green shard that ran unsealed would say so here.
+  `Seal: ${sealSummary()}`,
 ]
 console.log(lines.join("\n"))
 if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)

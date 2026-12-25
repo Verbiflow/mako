@@ -16,6 +16,8 @@
 //   5. A still window: nothing sent and no CPU; a key frame when asked; a smaller box gives a key frame at its size.
 //   6. A window under another: its own pixels, never the cover's; its closing ends the video.
 //   7. The whole display.
+// CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
