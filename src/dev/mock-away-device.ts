@@ -14,8 +14,9 @@ import { MOCK_MACHINES } from "./mock-cloud-account"
  * the host answers it (`copySnapshot`). `&identity`: its rows carry their project's identity, as owners that list it do
  * (`rail.project.identity`); `&quiet`: the Studio is already away when this desk starts, so nothing can be proved.
  * `&repairing`: this desk's host is reading the account's list again after it missed an update, so the chart in "Trace
- * the slow checkout" is refused as the host refuses a read it can't confirm yet, until `window.awayScene.repaired()`
- * says the repair completed, as the host says it (`live-listed` with `ownerBack`).
+ * the slow checkout", and the page and table in "Write the refunds runbook", are refused as the host refuses a read it
+ * can't confirm yet, until `window.awayScene.repaired()` says the repair completed, as the host says it (`live-listed`
+ * with `ownerBack`).
  */
 export const AWAY_DEVICE_SCENE = "away-device"
 
@@ -38,11 +39,19 @@ export function awayRepairing(now: boolean): void {
   repairing = now
 }
 
-/** The chart as the Studio's host answers a read of it: refused while the listing is repaired. */
-export function awayChart(path: string) {
-  if (path !== AWAY_CHART) return undefined
+/** A page and a table the Studio's agent opened in "Write the refunds runbook", as the Studio's host serves them. */
+export const AWAY_RUNBOOK = `${AWAY_FOLDER}/docs/refunds-runbook.html`
+export const AWAY_REFUNDS = `${AWAY_FOLDER}/docs/refunds.csv`
+const RUNBOOK = "<!doctype html><title>Refunds runbook</title><h1>Refunds</h1><p>Check the charge settled before refunding it.</p>"
+const REFUNDS = "refund,amount,status\nre_1,40.00,succeeded\nre_2,12.50,pending\n"
+
+/** A file of the Studio's as its host answers a read of it: refused while the listing is repaired. */
+export function awayFile(path: string) {
+  if (path !== AWAY_CHART && path !== AWAY_RUNBOOK && path !== AWAY_REFUNDS) return undefined
   if (repairing) throw electronRefusal("mako:read-live-file", UNREPAIRED_READ)
-  return { path, contents: "", size: 750, binary: true, truncated: false, media: "image" as const, mimeType: "image/png", previewUrl: CHART }
+  if (path === AWAY_CHART) return { path, contents: "", size: 750, binary: true, truncated: false, media: "image" as const, mimeType: "image/png", previewUrl: CHART }
+  const contents = path === AWAY_RUNBOOK ? RUNBOOK : REFUNDS
+  return { path, contents, size: contents.length, binary: false, truncated: false, mimeType: path === AWAY_RUNBOOK ? "text/html" : "text/csv" }
 }
 
 const THREADS = [
@@ -111,7 +120,12 @@ export function awayDeviceSnapshot(summary: LiveSummary): LiveSnapshot {
     const request = { id: `a7a70000-0000-4000-8000-0000000003${id}`, createdAt: summary.promptedAt ?? summary.createdAt, text: ask, attachments: [], status: "completed" as const }
     const chart = id === "a3" ? [{ type: "tool" as const, id: "away-chart", name: "view_image", toolKind: "other", title: "View the checkout latency chart", status: "completed",
       input: JSON.stringify({ path: AWAY_CHART }), attachments: [{ type: "attachment" as const, name: "checkout-latency.png", mimeType: "image/png", source: { kind: "file" as const, path: AWAY_CHART } }] }] : []
-    return { ...summary, base: null, permissions: [], requests: [request], blocks: [{ type: "user", text: ask, requestId: request.id }, ...chart, { type: "text", text: answer }] }
+    const runbook = id === "a4" ? [{ type: "tool" as const, id: "away-runbook", name: "read_file", toolKind: "read", title: "Read the refunds runbook", status: "completed",
+      input: JSON.stringify({ path: AWAY_RUNBOOK }), attachments: [
+        { type: "attachment" as const, name: "refunds-runbook.html", mimeType: "text/html", source: { kind: "file" as const, path: AWAY_RUNBOOK } },
+        { type: "attachment" as const, name: "refunds.csv", mimeType: "text/csv", source: { kind: "file" as const, path: AWAY_REFUNDS } },
+      ] }] : []
+    return { ...summary, base: null, permissions: [], requests: [request], blocks: [{ type: "user", text: ask, requestId: request.id }, ...chart, ...runbook, { type: "text", text: answer }] }
   }
   const at = summary.quietSince
   const entries: ThreadPage["entries"] = [{ id: `${id}-0`, type: "user", text: ask }, { id: `${id}-1`, type: "text", text: answer }]

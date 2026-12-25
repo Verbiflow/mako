@@ -18,7 +18,8 @@ import type { ThreadRef } from "@/lib/types"
  * again, the prompt index, the rest of the newest turn's long command output) is refused as the host refuses a read it
  * can't confirm yet, until `window.longScene.repaired()` says the repair completed, as the host says it (`live-listed`
  * with `ownerBack`). `window.longScene.repair()` begins one later, and `window.longScene.restarted()` ends one as this
- * desk's host restarting does: the new host refused nothing, so it names nothing.
+ * desk's host restarting does: the new host refused nothing, so it names nothing. `window.longScene.batch()` sends a
+ * batch of the Thread's, which a window holding no view of it can't merge.
  * `&release`: the window lets go of this Thread's turns past a small budget (64 KB, where a desk allows 24 MB), as it
  * does of a long one's, so a turn scrolled back to is read again.
  */

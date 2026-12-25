@@ -12,18 +12,21 @@ import { atSize, capturedPage, navigate, wheelUntil, withMotion } from "./lib/te
  * with `ownerBack`, `readAgain`): the person presses nothing and scrolls nowhere.
  *
  * - A chart in one of another device's Threads (`?app=away-device&repairing`): refused, saying it loads once this computer
- *   has caught up, then drawn; also when the refusal arrives after the repair completed. A chart that failed otherwise
- *   isn't asked for again.
+ *   has caught up, whole, on a card with nothing to press and no sign that it broke, then drawn; also when the refusal
+ *   arrives after the repair completed. A chart that failed otherwise isn't asked for again. A page and a table in
+ *   another of its Threads wait alike, then read.
  * - A long Thread (`?app=long-thread&repairing`): the rest of the newest turn's long command output, read as its row
  *   opens (and one that failed otherwise isn't asked for again); its prompt index, whose ticks the navigator draws; an
  *   earlier page, asked for as the reader reaches the top, read in with the reader still where they were, also when the
- *   refusal arrives after the repair completed; and a turn the window let go of (`&release`), read again as the reader
- *   scrolls back to it.
+ *   refusal arrives after the repair completed; a turn the window let go of (`&release`), read again as the reader
+ *   scrolls back to it, also when it was pressed while its refused load was out, logged once for all its turns; and
+ *   its view, opened again after the window let go of it, which says it's catching up and isn't asked for again on
+ *   each batch meanwhile.
  *
  * Each also when it's shown or asked for again while its read is out, joining that read, and the refusal it shares
  * arrives after the repair completed. While a read waits it says so with nothing to press, a view refused meanwhile
- * raises no notice, and a row closed while it waits stops waiting; one still waiting when this desk's host restarts
- * asks again, though the new host names nothing.
+ * raises no notice, and a row closed while it waits stops waiting; one still waiting when this desk's host restarts,
+ * or when this desk's account changes, asks again, though the host names nothing.
  *
  * The mock desk's host refuses as Electron hands a refusal to a window, after its own words.
  *
@@ -72,7 +75,9 @@ async function check() {
   const window = new BrowserWindow({ width: 1280, height: 800, useContentSize: true, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   atSize(window, 1280, 800)
   const page = window.webContents
+  const warnings = []
   page.on("console-message", (details) => {
+    if (details.level === "warning") warnings.push(details.message)
     if (details.level === "error" && !/flushSync was called from inside a lifecycle method/.test(details.message)) console.error(`[ui] ${details.message}`)
   })
   const evaluate = (code) => page.executeJavaScript(code)
@@ -125,12 +130,27 @@ async function check() {
   })()`
   const release = "(window.__holding = false, window.__released.splice(0).forEach((answer) => answer()), true)"
 
+  // A picture or page that waits says so whole on a card with nothing to press and no sign that it broke.
+  const waitsWhole = async (what) => {
+    const card = await evaluate(`JSON.stringify([...document.querySelectorAll('[data-live-conversation] [data-media-waiting]')].map((node) => ({
+      status: node.getAttribute("role"), words: node.innerText, whole: getComputedStyle(node.lastElementChild).whiteSpace !== "nowrap" })))`)
+    const cards = JSON.parse(card)
+    assert.ok(cards.length > 0, `${what} waits on a card`)
+    for (const { status, whole, words: said } of cards) {
+      assert.deepEqual({ status, whole }, { status: "status", whole: true }, `${what} waits on a card that says its reason whole`)
+      assert.match(said, refusal, `${what} says what it waits for`)
+    }
+    assert.equal(await evaluate("document.querySelectorAll('[data-live-conversation] [data-media-unavailable]').length"), 0, `${what} isn't shown as broken`)
+    assert.equal(await evaluate(`[...document.querySelectorAll('[data-live-conversation] button')].filter((node) => /^Retry/.test(node.getAttribute("aria-label") ?? node.title ?? "")).length`), 0, `${what} offers nothing to press`)
+  }
+
   await openChart("&repairing")
   await until(`${refusal}.test(${words})`, "the chart refused while the listing is repaired")
   // The row enters with motion: the screenshot waits for it to settle.
   await wait(1_000)
   await capture("chart-refused-during-repair")
   assert.equal(await evaluate(drawn), false, "not drawn while refused")
+  await waitsWhole("the chart")
   await evaluate("window.awayScene.repaired(), true")
   await until(drawn, "the chart drawn once the repair completed")
   await capture("chart-after-repair")
@@ -175,6 +195,28 @@ async function check() {
   await wait(1_500)
   assert.equal(await evaluate("window.__fileReads"), missing, "a missing file isn't asked for again when the owner is back")
   console.log("A chart that failed otherwise isn't asked for again when the owner is back")
+
+  // A page and a table in another of the Studio's Threads, refused alike: the page waits on its card, the table's row
+  // says it waits with no Retry, and both read by themselves once the repair completed.
+  await navigate(window, `${base}?mock&cloud=signed-in&app=away-device&repairing&theme=dark`)
+  const runbookRow = `document.querySelector('[data-thread-row][data-conversation-id="a7a70000-0000-4000-8000-0000000000a4"]')`
+  await until(`Boolean(${runbookRow})`, "the Studio's runbook Thread in the rail")
+  await evaluate(`${runbookRow}.click(), true`)
+  await until(`Boolean(${button("Read a file")})`, "the runbook turn's reads")
+  await evaluate(`${button("Read a file")}.click(), true`)
+  await until(`Boolean(${button("refunds-runbook.html")})`, "the call that opened the runbook")
+  await evaluate(`${button("refunds-runbook.html")}.click(), true`)
+  const table = `document.querySelector('[data-live-conversation] [data-inline-file-preview$="/refunds.csv"]')`
+  await until(`Boolean(document.querySelector('[data-live-conversation] [data-media-waiting]')) && ${refusal}.test(${table}?.innerText ?? "")`, "the page and the table refused while the listing is repaired")
+  await wait(1_000)
+  await capture("page-and-table-refused-during-repair")
+  await waitsWhole("the page")
+  assert.match(await evaluate(`${table}.querySelector('[role="status"]')?.innerText ?? ""`), refusal, "the table says it waits")
+  await evaluate("window.awayScene.repaired(), true")
+  await until(`!${refusal}.test(${words}) && !document.querySelector('[data-live-conversation] [data-media-waiting]')`, "the page and the table read once the repair completed")
+  assert.doesNotMatch(await evaluate(words), /could not be read|unavailable/, "both read")
+  await capture("page-and-table-after-repair")
+  console.log("A page and a table refused while the listing was repaired wait on cards with nothing to press, then read by themselves")
 
   // An earlier page of a long Thread, asked for as the reader reaches the top. `setUp` runs in the page once it's open.
   const long = "10a90000-0001-4000-8000-0000000010a9"
@@ -301,6 +343,30 @@ async function check() {
   assert.equal(await evaluate("window.__details"), details, "an output that failed otherwise isn't asked for again")
   console.log("The rest of a long output that failed otherwise isn't asked for again when the owner is back")
 
+  // This desk's account changes during a repair (here it signs out): what waits asks again, though the host names
+  // nothing, as the conversations this window could read are no longer the ones it was refused for.
+  await showLong("&repairing&cloud=signed-in")
+  await evaluate(`(() => {
+    const read = window.mako.liveRead
+    window.__details = 0
+    window.mako.liveRead = (id, input) => {
+      if (input?.kind === "detail") window.__details++
+      return read(id, input)
+    }
+    return true
+  })()`)
+  await until(`Boolean(${group})`, "the newest turn's calls")
+  await evaluate(`${group}.click(), true`)
+  await until(`Boolean(${run})`, "the newest turn's command")
+  await evaluate(`${run}.click(), true`)
+  await until(`${refusal}.test(${runWords})`, "the rest of its output refused while the listing is repaired")
+  await wait(1_500)
+  const refusedReads = await evaluate("window.__details")
+  assert.equal(refusedReads, 1, "refused, it waits rather than asking again")
+  await evaluate("import('/src/state/cloud-account.ts').then(({ cloudAccount }) => cloudAccount.signOut())")
+  await until(`window.__details > ${refusedReads}`, "the rest of its output asked again once the account changed")
+  console.log("The rest of a long output refused while the listing was repaired is asked for again once this desk's account changes")
+
   // Its prompt index, refused as it opens: the navigator draws a tick for every question once the repair completed,
   // with the reader still at the newest page.
   // Its ticks group questions when they don't fit, so the count is the one the navigator names.
@@ -333,6 +399,40 @@ async function check() {
   await until(`${questions} === 200`, "every question once the host restarted")
   console.log("A prompt index refused while the listing was repaired is read by itself once the host restarts")
 
+  // The long Thread is left, let go of and opened again during a repair: its view is refused, so with nothing to draw
+  // the pane says it's catching up, with nothing to press. A batch of the Thread's meanwhile, which the window can't
+  // merge with no view held, doesn't ask for the view again; once the repair completed the view is read.
+  await showLong()
+  await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
+  await until(`import('/src/state/live-recovery.ts').then(({ unloadLive }) => unloadLive(${JSON.stringify(long)}))`, "the long Thread let go of")
+  await evaluate(`(() => {
+    const read = window.mako.liveRead
+    window.__views = 0
+    window.mako.liveRead = (id, input) => {
+      if (id === ${JSON.stringify(long)} && input?.kind === "snapshot") window.__views++
+      return read(id, input)
+    }
+    return true
+  })()`)
+  await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
+  const viewWaiting = "document.querySelector('[data-view-waiting]')"
+  await until(`${refusal}.test(${viewWaiting}?.innerText ?? "")`, "the pane says it's catching up")
+  assert.equal(await evaluate(held), 0, "nothing held to draw")
+  assert.equal(await evaluate(`${viewWaiting}.getAttribute("role")`), "status")
+  assert.doesNotMatch(await evaluate("document.body.innerText"), /could not refresh|Couldn’t refresh|Error invoking remote method/, "a view refused during a repair raises no notice")
+  assert.equal(await evaluate(`${viewWaiting}.parentElement.querySelectorAll('button').length`), 0, "it offers nothing to press")
+  await capture("view-waiting-during-repair")
+  const viewReads = await evaluate("window.__views")
+  await evaluate("(window.longScene.batch(), window.longScene.batch(), true)")
+  await wait(1_500)
+  assert.equal(await evaluate("window.__views"), viewReads, "a batch meanwhile doesn't ask for the view again")
+  await evaluate("window.longScene.repaired(), true")
+  await until(`${held}.then((count) => count > 0)`, "the view read once the repair completed")
+  await until(`!${viewWaiting}`, "the pane no longer waiting")
+  await wait(1_000)
+  await capture("view-after-repair")
+  console.log(`A Thread opened again during a repair says it's catching up, asks nothing on a batch, and reads once the repair completes (${viewReads} view reads refused)`)
+
   // A turn the window let go of, read again as the reader scrolls back down to it during a repair.
   const releasedTurns = `import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[${JSON.stringify(long)}]?.releasedTurns?.length ?? 0)`
   await showLong("&release")
@@ -346,6 +446,7 @@ async function check() {
   const turn = await evaluate(`import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[${JSON.stringify(long)}].releasedTurns[0].id)`)
   const released = `document.querySelector('[data-exchange=${JSON.stringify(turn)}]')`
   await evaluate("window.longScene.repair(), true")
+  const saidBefore = warnings.length
   // Only turns near the reader are drawn: the reader wheels down until it's in view.
   await wheelUntil(window, "document.querySelector('[data-transcript-viewport]')",
     `(() => { const box = ${released}?.getBoundingClientRect(); return Boolean(box && box.bottom > 0 && box.top < innerHeight) })()`,
@@ -355,9 +456,57 @@ async function check() {
   assert.ok(await evaluate(`${released}.hasAttribute('data-unloaded')`), "not read in while refused")
   assert.match(await evaluate(`${released}.innerText`), /Loading turn/, "it waits, offering nothing to press")
   await capture("released-turn-refused-during-repair")
+  // Every turn mounted is refused alike: the log says so once until the conversation is named.
+  const said = warnings.slice(saidBefore).filter((line) => /Earlier turns wait for the account's list/.test(line)).length
+  assert.equal(said, 1, `the refused turns are logged once (${said})`)
   await evaluate("window.longScene.repaired(), true")
   await until(`${released} && !${released}.hasAttribute('data-unloaded')`, "the turn read again once the repair completed")
   console.log("A turn the window let go of, refused while the listing was repaired, is read again by itself once the repair completes")
+
+  // A turn let go of whose load is out and refused during a repair, pressed while that load is out (so joining it)
+  // after the repair completed, when the view read the naming asks fails: only the turn's own re-ask, judged by the
+  // count its load began at, brings it back.
+  {
+    await showLong("&release")
+    await evaluate(holdEarlier(false))
+    await wheelUntil(window, "document.querySelector('[data-transcript-viewport]')", "window.__earlier > 2", { timeout: 30_000 })
+    await wait(5_500)
+    await evaluate("(() => { document.querySelector('[data-transcript-viewport]').scrollTop += 4; return true })()")
+    await until(`${releasedTurns}.then((count) => count > 0)`, "turns the window let go of")
+    const turn = await evaluate(`import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[${JSON.stringify(long)}].releasedTurns[0].id)`)
+    const released = `document.querySelector('[data-exchange=${JSON.stringify(turn)}]')`
+    await evaluate("window.longScene.repair(), true")
+    // Snapshots are held while `__holding`; once `__failNext` is set, the next one asked fails outright.
+    await evaluate(`(() => {
+      const read = window.mako.liveRead
+      Object.assign(window, { __snapshots: [], __released: [], __holding: true, __failNext: false })
+      window.mako.liveRead = (id, input) => {
+        if (input?.kind !== "snapshot") return read(id, input)
+        if (window.__failNext) {
+          window.__failNext = false
+          window.__snapshots.push("failed")
+          return Promise.reject(new Error("This view read failed."))
+        }
+        window.__snapshots.push(window.__holding ? "held" : "passed")
+        const answer = read(id, input)
+        if (!window.__holding) return answer
+        answer.catch(() => {})
+        return new Promise((resolve, reject) => window.__released.push(() => answer.then(resolve, reject)))
+      }
+      return true
+    })()`)
+    await wheelUntil(window, "document.querySelector('[data-transcript-viewport]')",
+      `(() => { const box = ${released}?.getBoundingClientRect(); return Boolean(box && box.bottom > 0 && box.top < innerHeight) })()`,
+      { deltaY: 400, timeout: 30_000 })
+    await until("window.__released.length > 0", "the turn's load out, held")
+    await evaluate("(window.__failNext = true, window.longScene.repaired(), true)")
+    await wait(300)
+    await evaluate(`${released}.querySelector('button').click(), true`)
+    await wait(300)
+    await evaluate(release)
+    await until(`${released} && !${released}.hasAttribute('data-unloaded')`, "the joined turn read again by its own re-ask")
+    console.log(`A turn let go of, pressed while its refused load was out, is read again by its own re-ask (${await evaluate("JSON.stringify(Object.groupBy(window.__snapshots, (read) => read))").then((text) => Object.entries(JSON.parse(text)).map(([how, reads]) => `${reads.length} ${how}`).join(", "))} snapshot reads)`)
+  }
 
   let before = await openLong(holdEarlier(false))
   await wait(1_500)

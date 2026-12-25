@@ -133,7 +133,7 @@ import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
 import { ELSEWHERE_ROWS, ONE_PROJECT_RECORDS, ONE_PROJECT_ROWS, oneProjectScene, PROJECT_IDENTITY_SCENE, projectIdentityCloudHistory, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
-import { AWAY_DEVICE_SCENE, AWAY_FOLDER, AWAY_IDENTITY, AWAY_LOCAL, awayChart, awayDeviceRefs, awayDeviceSnapshot, awayDeviceSummaries, awayRepairing } from "./mock-away-device"
+import { AWAY_DEVICE_SCENE, AWAY_FOLDER, AWAY_IDENTITY, AWAY_LOCAL, awayDeviceRefs, awayFile, awayDeviceSnapshot, awayDeviceSummaries, awayRepairing } from "./mock-away-device"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /** What the mock host suggests after the cloud Thread's turn (`?app=cloud-thread&prompt-suggestion`). */
@@ -744,6 +744,8 @@ export function installMockBridge() {
         longRepairing = false
         emit({ type: "live-listed", summaries: [longSummary(longThread)], ownerBack: true })
       },
+      // A batch of the long Thread's, which a window holding no view of it can't merge.
+      batch: () => emit({ type: "live-batch", batch: { id: LONG_CONVERSATION, revision: longThread.revision + 1, updates: [] } }),
       // This desk's host restarts during the repair: the new one reads the list whole and never refused anything, so it
       // names nothing.
       restarted: () => {
@@ -3407,7 +3409,7 @@ export function installMockBridge() {
     liveFilesFolders: async (_id: string, paths: string[], options?: FileFoldersOptions) => mockFileIndex().folders(paths, options),
     liveFilesFind: async (_id: string, query: string, limit?: number) => mockFileIndex().find(query, limit),
     liveFilesGrep: async (_id: string, query: string) => mockGrep(query),
-    readLiveFile: async (_id: string, path: string) => awayChart(path) ?? ({
+    readLiveFile: async (_id: string, path: string) => awayFile(path) ?? ({
       path,
       contents: "Mock file",
       size: 9,
