@@ -672,6 +672,8 @@ export class CloudConversations {
    * leaves it when its window closes it or it's forgotten here, and all leave when the account or this device changes.
    */
   readonly #unrepaired = new Set<string>()
+  /** The last read of the list ended with the listing still repaired, and none is under way (`live-repair`). */
+  #stalled = false
   #repairThrough = 0
   #completeListing = false
   #recent?: RecentProjects
@@ -1975,24 +1977,24 @@ export class CloudConversations {
    * repaired listing names is the one a read asked during it goes to; an answer already given is checked against the
    * reading it was asked of by its caller.
    *
-   * It waits for one pass: the first read of the list begun since the latest away, the one that repairs what this read
-   * found. A link or wake during that pass begins another, which this read doesn't join: a link that keeps dropping
-   * would hold it pass after pass, so it's judged by the pass it waited for.
+   * It waits for one pass: the one under way, or, when the last ended with the repair still incomplete (it stalled),
+   * one it begins, as nothing else reads the list again until the account or the network changes. A link or wake
+   * during that pass begins another, which this read doesn't join: a link that keeps dropping would hold it pass after
+   * pass, so it's judged by the pass it waited for.
    */
   async #afterRepair(reading: DesktopPeerReading, id: string): Promise<void> {
     if (!reading.repairing) return
     const held = reading.current(id)
-    if (this.#listing) {
-      const generation = this.#ownerCheck.generation()
-      // Once for the reads that wait on a pass, however many (a transcript's every picture); `#passEnded` says how many.
-      let waiting = this.#passWaiters.get(generation)
-      if (!waiting) {
-        hostLog("cloud-conversations", "reads wait for the account's Threads to be read again", { stage: "repair", outcome: "waiting" })
-        this.#passWaiters.set(generation, waiting = [])
-      }
-      const wait = waiting
-      await new Promise<void>(ended => wait.push(ended))
+    void this.#readList()
+    const generation = this.#ownerCheck.generation()
+    // Once for the reads that wait on a pass, however many (a transcript's every picture); `#passEnded` says how many.
+    let waiting = this.#passWaiters.get(generation)
+    if (!waiting) {
+      hostLog("cloud-conversations", "reads wait for the account's Threads to be read again", { stage: "repair", outcome: "waiting" })
+      this.#passWaiters.set(generation, waiting = [])
     }
+    const wait = waiting
+    await new Promise<void>(ended => wait.push(ended))
     if (!held) return
     if (reading.repairing) {
       this.#unrepaired.add(id)
@@ -4291,6 +4293,7 @@ export class CloudConversations {
     this.#listing ??= (async () => {
       for (;;) {
         const generation = this.#ownerCheck.asking()
+        this.#repairStalls(false)
         try {
           const account = this.#options.account()
           const accountId = account?.sessionListings ? await account.id() : undefined
@@ -4369,6 +4372,9 @@ export class CloudConversations {
           // A newer link or wake joined this read. Its own request is still due even when the old link failed.
           if (!this.#ownerCheck.behind(generation)) return
         } finally {
+          // Ended with the repair incomplete and no read of the list after it: windows say so, before the reads that
+          // waited for it are refused.
+          if (!this.#ownerCheck.behind(generation)) this.#repairStalls(!!this.#reading?.repairing)
           this.#passEnded(generation)
         }
       }
@@ -4377,6 +4383,14 @@ export class CloudConversations {
       this.#passEnded(Infinity)
     })
     return this.#listing
+  }
+
+  /** Tells windows whether the listing's repair stalled (`live-repair`), as that changes. */
+  #repairStalls(stalled: boolean): void {
+    if (this.#stalled === stalled) return
+    this.#stalled = stalled
+    hostLog("cloud-conversations", stalled ? "the account's Threads couldn't be read again whole; read again when a Thread of another device's is read" : "the account's Threads are read again", { stage: "repair", outcome: stalled ? "stalled" : "reading" })
+    this.#options.emit(encodeRuntimeEvent({ type: "live-repair", stalled }))
   }
 
   /** A pass of `#readList` begun at `generation` ended, however: the reads that waited for it are judged now. */

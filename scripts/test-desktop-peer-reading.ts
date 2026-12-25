@@ -1006,8 +1006,37 @@ test("a tool image asked for while the listing's repair fails is refused saying 
   const answer = d.bridge.readLiveFile(d.row.conversation, path, "preview")
   repaired.resolve()
   await assert.rejects(answer, /couldn't read the account's Threads again/)
-  // With the list read over and still unrepaired, a new read is refused at once, as nothing is repairing it.
+  // With the list read over and still unrepaired, a new read reads the list again, and is refused when that fails too.
+  const failing = d.state.beforeList
+  let lists = 0
+  d.state.beforeList = async () => {
+    lists++
+    await failing()
+  }
   await assert.rejects(d.bridge.readLiveFile(d.row.conversation, path, "preview"), /couldn't read the account's Threads again/)
+  assert.equal(lists, 1, "the read read the list again, once")
+})
+
+/** Whether the host said its listing's repair stalled, in order (`live-repair`). */
+function stalls(events: RuntimeEvent[]): boolean[] {
+  return events.flatMap(event => event.type === "live-repair" ? [decodeRuntimeEvent<Extract<HostEvent, { type: "live-repair" }>>(event.payload).stalled] : [])
+}
+
+test("a repair whose read of the list fails says it stalled, and a read then reads the list again, which completes it", async t => {
+  const { d, path, expected } = await heldImage(t)
+  const cursor = d.events.length
+  const repaired = await repairing(d, true)
+  const refused = d.bridge.readLiveFile(d.row.conversation, path, "preview")
+  repaired.resolve()
+  await assert.rejects(refused, /couldn't read the account's Threads again/)
+  assert.deepEqual(stalls(d.events.slice(cursor)), [true], "windows are told the repair stalled, once")
+  assert.deepEqual(returnedReaders(d.events.slice(cursor)), [], "and nothing is named")
+  // The account can be read again: the next read reads the list again, which completes the repair, and is answered.
+  d.state.beforeList = async () => {}
+  const after = d.events.length
+  assert.equal((await d.bridge.readLiveFile(d.row.conversation, path, "preview")).previewUrl, expected)
+  assert.deepEqual(stalls(d.events.slice(after)), [false], "windows are told the list is read again")
+  assert.deepEqual(returnedReaders(d.events.slice(after)), [d.row.conversation], "what it refused is named, once")
 })
 
 test("a page of a peer's history asked for while the listing is repaired loads once the repair lists its Session", async t => {
