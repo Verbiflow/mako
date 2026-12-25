@@ -9,7 +9,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 | Claude Code | 2026-12-25 | 2.1.358 | its own listing (MCP) |
 | Codex | 2026-12-25 | 0.180.0 | its own listing (skills) |
 | Cursor | 2026-12-12 | SDK 1.6.0 | its own listing (skills, MCP) |
-| OpenCode | 2026-12-10 | 2.5.1 | its own listing (skills, MCP) |
+| OpenCode | 2026-12-25 | 2.6.7 | its own listing (skills, MCP) |
 | Grok | 2026-12-25 | 1.0.116 | its own listing (skills, MCP) |
 | Devin | 2026-12-16 | 3000.17.20 | its own listing (skills, MCP) |
 | Antigravity | 2026-12-25 | 1.6.4 | the build searched only |
@@ -148,7 +148,7 @@ Each harness's tools as it defines them, recorded per version by `npm run harnes
 | Claude Code | 2.1.358 | 2026-12-25 | 26 (14 deferred) | 6 | 17 | the tools in the model request of Claude Code as Mako's SDK driver launches it (claudeSdkOptions), once per Mako mode; deferred tools' schemas from a second run with tool search off |
 | Codex | 0.180.0 | 2026-12-25 | 23 (9 called from a script) | 36 | 20 | the tools in the model request of Codex's app-server with Mako's thread config (codexInteractiveConfig, codexCollaborationMode), per listed model, with and without plan, and as a lead (codexRoutingConfig) |
 | Cursor | 1.6.0 | 2026-12-12 | 17 | 1 | 8 | the tool-call schema in @cursor/sdk (ConversationStepSchema's toolCall message): the arguments Cursor reports each tool with, not its model's definitions |
-| OpenCode | 2.5.1 | 2026-12-10 | 13 | 4 | 4 | the tools in the model request of OpenCode's native API as Mako starts it (startOpenCodeApi), per agent Mako's modes use, on an Anthropic and an OpenAI model |
+| OpenCode | 2.6.7 | 2026-12-25 | 13 | 4 | 4 | the tools in the model request of OpenCode's native API as Mako starts it (startOpenCodeApi), per agent Mako's modes use, on an Anthropic and an OpenAI model |
 | Grok | 1.0.116 | 2026-12-25 | 27 | 8 | 2 | the tools in the model request of grok agent stdio as Mako's ACP source launches it, once per Mako mode, and as a lead (nativeSpawnsOff) |
 | Devin | 3000.17.20 | 2026-12-16 | 26 | 5 | 3 | the tools in Devin's GetChatMessage request to a stand-in Windsurf API, devin acp launched as Mako's ACP source launches it, once per Mako mode |
 | Antigravity | 1.6.4 | 2026-12-25 | 15 | 1 | 0 | The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint. |
