@@ -1,9 +1,11 @@
+import type { ReactNode } from "react"
 import { describeFollow, describeList, describeOwner, describeOwnerChecks, type SyncReadings } from "@mako/host/contracts/sync-readings"
 import { describeSending, type SyncStatus } from "@mako/host/contracts/sync-status"
 import { describeSyncArea, type SyncAreasReading } from "@mako/host/contracts/sync-areas"
 import { Action } from "@/components/ui/kit"
 import { formatRelative } from "@/lib/format"
 import { localWords } from "@mako/protocol/computer-words"
+import { updates } from "@/state/updates"
 
 /** At most this many followed streams are listed: the ones heard from most recently. */
 const SHOWN = 8
@@ -33,7 +35,8 @@ export function SyncReadout({ readings, sending, areas }: { readings: SyncReadin
       </div>
       <div className="">
         {areas?.areas.map((area) => (
-          <Line key={area.area} title={area.label} detail={describeSyncArea(area, areas.at)} tone={area.state === "failing" ? "failing" : undefined} />
+          <Line key={area.area} title={area.label} detail={describeSyncArea(area, areas.at)} tone={area.state === "failing" ? "failing" : undefined}
+            fix={area.state === "failing" && area.failing?.fix === "update" ? <Action tone="ghost" onClick={() => void updates.check()}>Check for updates</Action> : undefined} />
         ))}
         {sending ? <Line title={localWords("This Mac's Sessions")} detail={describeSending(sending)} /> : null}
         <Line title="Account list" detail={describeList(readings.list)} />
@@ -56,7 +59,7 @@ export function SyncReadout({ readings, sending, areas }: { readings: SyncReadin
   )
 }
 
-function Line({ title, detail, when, tone }: { title: string; detail: string; when?: string | undefined; tone?: "failing" | undefined }) {
+function Line({ title, detail, when, tone, fix }: { title: string; detail: string; when?: string | undefined; tone?: "failing" | undefined; fix?: ReactNode }) {
   return (
     <div className="flex items-baseline gap-2 px-3 py-2" data-sync-area-state={tone}>
       <div className="min-w-0 flex-1">
@@ -64,6 +67,7 @@ function Line({ title, detail, when, tone }: { title: string; detail: string; wh
         <p className={`text-label leading-relaxed ${tone === "failing" ? "text-caution" : "text-faint"}`}>{detail}</p>
       </div>
       {when ? <span className="tabular shrink-0 text-label text-faint">{when}</span> : null}
+      {fix}
     </div>
   )
 }

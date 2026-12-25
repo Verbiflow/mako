@@ -14,6 +14,8 @@ import { formatTrace, mergeTraces, readTrace, traceRefusal } from "@mako/host/ba
 import { SyncAreas, syncArea } from "@mako/host/base/sync-areas"
 import { TraceQuerySchema, type TraceLines } from "@mako/host/contracts/log-trace"
 import { describeSyncArea, type SyncAreasReading } from "@mako/host/contracts/sync-areas"
+import { SyncRecorder } from "@mako/host/contracts/sync-readings"
+import { followThreadList } from "@mako/host/base/thread-list-area"
 import { callChanges } from "@mako/host/transport/callers"
 
 /**
@@ -227,6 +229,25 @@ try {
     settings.outcome({ op: "push", outcome: "ok" })
     assert.equal(areas.readings().areas.find((area) => area.area === "settings-sync")?.failing, undefined, "a success clears the failure")
     assert.match(describeSyncArea({ area: "a", label: "A", state: "failing", lastOkAt: 0, failing: { since: 60_000, count: 3, reason: "signed-out" } }, 25 * 60_000), /^failing for 24 min \(3 times\): signed-out · last done 25 min ago$/)
+
+    // The account's list failing: said in the product's words for each kind, with its one fix where it doesn't fix
+    // itself, and a frame heard while it fails isn't its work done.
+    const recorder = new SyncRecorder(() => now)
+    followThreadList(recorder)
+    const threadList = () => areas.readings().areas.find((area) => area.area === "thread-list")
+    now = 4_000
+    recorder.listRead({ failed: "unreachable", error: "fetch failed", reads: 1, failingMs: 0 })
+    assert.equal(threadList()?.failing?.fix, undefined, "no answer fixes itself once the cloud answers")
+    assert.match(describeSyncArea(threadList()!, 4_000), /^failing for under a minute: Can't reach the Mako cloud to list your other devices' Threads\. Mako reads the list again once the cloud answers\. · last done just now$/)
+    recorder.listRead({ failed: "unreadable", error: "This version of Mako can't read the Mako cloud's answer.", reads: 2, failingMs: 0 })
+    assert.equal(threadList()?.failing?.fix, "update", "an answer this build can't read is fixed by a newer Mako")
+    assert.match(threadList()?.failing?.said ?? "", /Update Mako/)
+    now = 600_000
+    recorder.listHeard(43)
+    assert.deepEqual({ lastOkAt: threadList()?.lastOkAt, state: threadList()?.state, facts: threadList()?.facts }, { lastOkAt: 3_000, state: "failing", facts: { reads: 2, failingMs: 0 } },
+      "a word heard while the list fails moves neither its last done nor its facts")
+    recorder.listRead({ ok: true, failedReads: 2, failingMs: 596_000 })
+    assert.deepEqual({ state: threadList()?.state, lastOkAt: threadList()?.lastOkAt, said: threadList()?.said }, { state: "ok", lastOkAt: 600_000, said: undefined }, "read whole, its failure's words go with it")
     stopKeeping()
     stopHearing()
     settings.outcome({ op: "push", outcome: "failed" })
