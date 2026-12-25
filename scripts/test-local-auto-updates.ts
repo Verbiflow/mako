@@ -390,6 +390,30 @@ try {
     assert.equal(lifecycle.installs, 0, "nor installed")
     await person.stop()
 
+    // The person built the upstream as it was and didn't install it (2026-12-22): it waits for them while it has the
+    // upstream's newest commit, and once the upstream moves past it, the newest is built in its place, by itself.
+    const made = "5".repeat(40)
+    const upstreamBuild = fakeBuilder(made, () => false)
+    upstreamBuild.set({ kind: "ready", build: { ...built(made), automatic: undefined }, changes: null, from: "upstream" })
+    const stale = make(upstreamBuild, hooks, join(root, "d2/auto.json")).auto
+    await stale.start()
+    await stale.look()
+    assert.deepEqual(upstreamBuild.started, [], "the person's upstream build has the newest commit: it waits for them")
+    upstreamBuild.move("6".repeat(40))
+    await stale.look()
+    assert.deepEqual(upstreamBuild.started, ["upstream"], "the upstream moved past the person's build: the newest is built in its place")
+    assert.deepEqual(stale.state().step, { kind: "building", revision: "6".repeat(40) })
+    assert.equal(lifecycle.installs, 0, "the person's build is never installed from here")
+    await stale.stop()
+
+    // One from their checkout stays theirs however far the upstream moves.
+    theirs.move("7".repeat(40))
+    const still = make(theirs, hooks, join(root, "d3/auto.json")).auto
+    await still.start()
+    await still.look()
+    assert.deepEqual(theirs.started, [], "a build the person made from their checkout isn't replaced")
+    await still.stop()
+
     const elsewhere = make(fakeBuilder(upstream, () => false), hooks, join(root, "e/auto.json"), { unavailable: "This copy of Mako runs from outside /Applications/Mako.app, so it doesn't update itself." })
     await elsewhere.auto.start()
     await elsewhere.auto.look()
