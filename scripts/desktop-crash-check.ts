@@ -223,7 +223,7 @@ async function check() {
     await control("/booting-desk")
 
     // A window that never answers fails the close at the deadline: Mako stays open, each window says why, and the
-    // close is over. A window opened since isn't asked the old request, and the next Quit asks again.
+    // close is over. A window opened since isn't asked the old request, and the next close asks again.
     await window.webContents.executeJavaScript("void window.mako.quitClient(); true")
     await until(async () => (await heard()).length === 1, "the window hears the close's ask")
     await until(async () => (await window.webContents.executeJavaScript("window.notices")).some((notice: string) => notice.startsWith("A Mako window could not save")), "a failed close says why", 20_000)
@@ -233,28 +233,71 @@ async function check() {
     await titled(late, "Desk")
     assert.deepEqual(await late.webContents.executeJavaScript("window.heard"), [], "a window opened after a failed close isn't asked its request")
 
-    // A window still loading as the close asks (it listens only once loaded, then boots), one reloaded after it, and
-    // one closed before it answers: main asks a window again as its boot arrives, before the host answers it (the
-    // reloaded one's host never does), and takes a closed window's going as its word.
+    const [failed] = await heard()
+
+    // Restart Mako, for a host that stays lost: drafts saved as a quit saves them (a window reloaded meanwhile, whose
+    // host never answers its boot, too), the host looked into (`endHungHost`: this one answers, so it's left as it is),
+    // then a relaunch. A relaunch that can't happen leaves the app as it was, open and usable, to restart again.
+    let relaunches = 0
+    const relaunchApp = app.relaunch.bind(app)
+    app.relaunch = () => { relaunches++; throw new Error("This check can't relaunch Mako.") }
+    /** Reloads a window and waits for its new document, which neither listens nor boots till told. */
+    const reload = async (other: BrowserWindow) => {
+      await other.webContents.executeJavaScript("window.left = true")
+      other.webContents.reload()
+      await until(async () => (await other.webContents.executeJavaScript("!window.left && typeof window.listen === 'function'")) === true, "the window reloads")
+    }
+    await reload(window)
+    await listen(window)
+    await titled(window, "Desk")
+    await reload(late)
+    await window.webContents.executeJavaScript("void window.mako.restartClient(); true")
+    await until(async () => (await heard()).length === 1, "Restart asks the windows to save")
+    const [restarting] = await heard()
+    assert.notEqual(restarting, failed, "with a request of its own")
+    await control("/hang-boot")
+    await listen(late)
+    await until(async () => (await window.webContents.executeJavaScript("window.notices")).includes("This check can't relaunch Mako."), "a relaunch that can't happen says why")
+    await control("/answer-boot")
+    assert.equal(relaunches, 1, "Restart asked to relaunch once every window had saved")
+    assert.equal(quits, 0, "and Mako, not relaunched, stays open")
+    assert.match(await readFile(desktopLog, "utf8"), /restart found its host[^\n]*answering/, "Restart looked into the host first and left one that answers")
+    app.relaunch = relaunchApp
+
+    // Cmd+Q with a window still loading as the close asks (it listens only once loaded, then boots), one reloaded after
+    // it, and one closed before it answers: main asks a window again as its boot arrives, before the host answers it
+    // (the reloaded one's host never does), and takes a closed window's going as its word. An agent view booting
+    // meanwhile isn't asked: it holds no drafts and the close doesn't wait on it.
     const loading = await opened()
     const leaving = await opened()
+    const before = new Set(BrowserWindow.getAllWindows())
+    await control("/agent-view")
+    const agent = BrowserWindow.getAllWindows().find((other) => !before.has(other))
+    assert.ok(agent, "the host's agent view opened")
+    await until(async () => (await agent.webContents.executeJavaScript("typeof window.listen")) === "function", "the agent view loads")
     const began = Date.now()
     await window.webContents.executeJavaScript("void window.mako.quitClient(); true")
     await until(async () => (await heard()).length === 2, "the next Quit asks again")
-    const [failed, request] = await heard()
-    assert.notEqual(request, failed, "with a request of its own")
+    const request = (await heard())[1]
+    assert.notEqual(request, restarting, "with a request of its own")
     await listen(loading)
     await titled(loading, "Desk")
+    await listen(agent)
+    await titled(agent, "Desk")
+    assert.deepEqual(await agent.webContents.executeJavaScript("window.heard"), [], "an agent view booting during the close isn't asked")
     leaving.close()
     await control("/hang-boot")
-    window.webContents.reload()
-    await until(async () => (await window.webContents.executeJavaScript("typeof window.listen")) === "function", "the window reloads")
+    await reload(window)
     await listen(window)
     await until(() => quits === 1, "main quits once each window has answered or gone", 10_000)
     const tookMs = Date.now() - began
     assert.ok(tookMs < 5_000, `without waiting for the deadline (${tookMs} ms)`)
-    for (const each of [window, late, loading])
-      assert.deepEqual(await each.webContents.executeJavaScript("window.kept"), [request], "each window answered the close once")
+    // A page records its answer once main has replied to it, which can be just after the quit.
+    const kept = (each: BrowserWindow) => each.webContents.executeJavaScript("JSON.stringify(window.kept)")
+    for (const [each, answered] of [[window, [request]], [late, [restarting, request]], [loading, [request]]] as const) {
+      await until(async () => (await kept(each)) !== "[]", "the window's answer was replied to")
+      assert.deepEqual(JSON.parse(await kept(each)), answered, "each window answered each close once")
+    }
   } finally {
     for (const window of BrowserWindow.getAllWindows()) window.destroy()
   }
@@ -268,7 +311,7 @@ async function report(verdict: "passed" | "failed") {
 
 void check().then(async () => {
   await report("passed")
-  console.log("Desktop crash checks passed: actual client, 20 completion transitions, real renderer death/reload, persisted draft, unchanged host attachment, post-recovery events, offline diagnostics, main errors, bounded retry, shutdown, a failed local close, Cmd+Q asking loading, reloaded and closed windows, and the page and video answers.")
+  console.log("Desktop crash checks passed: actual client, 20 completion transitions, real renderer death/reload, persisted draft, unchanged host attachment, post-recovery events, offline diagnostics, main errors, bounded retry, shutdown, a failed local close, Restart through to a refused relaunch, Cmd+Q asking loading, reloaded and closed windows but not an agent view, and the page and video answers.")
   app.exit(0)
 }).catch(async (error) => {
   console.error(error)

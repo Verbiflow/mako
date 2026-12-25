@@ -23,7 +23,10 @@ const dataRoot = join(root, "profile")
 const location = runtimeLocation(dataRoot)
 await mkdir(location.directory, { recursive: true, mode: 0o700 })
 const forwarded = []
-/** Once the check asks, a desk's boot reaches a host that never answers it, as a hung host's does. */
+/**
+ * While the check asks, a desk's boot reaches a host that never answers it, as a hung host's does. Only the boot hangs:
+ * the host still answers the event stream, probes and every other call, which a hung host wouldn't.
+ */
 let bootHangs = false
 /** The host's end of the desktop's link, one for each start of the host. */
 let desktop = new DesktopChannel()
@@ -69,6 +72,13 @@ const page = createServer((request, response) => {
     } else if (request.method === "POST" && request.url === "/hang-boot") {
       bootHangs = true
       response.end("hang-boot")
+    } else if (request.method === "POST" && request.url === "/answer-boot") {
+      bootHangs = false
+      response.end("answer-boot")
+    } else if (request.method === "POST" && request.url === "/agent-view") {
+      // A hidden desk window the host asks this desktop for, for an agent to drive: an agent view.
+      await desktop.deskPage(randomUUID())
+      response.end("agent-view")
     } else if (request.method === "POST" && request.url === "/video-open") {
       desktop.liveVideo(video, { packet() {}, dropped() {}, ended() {} })
       response.end(JSON.stringify(await desktop.ask("live-video-open", { session: video, source: { kind: "frames" }, fps: 30, box: null })))
@@ -81,10 +91,12 @@ const page = createServer((request, response) => {
     } else if (servesBootingDesk) response.end(`<!doctype html><title>Loading</title><script>
       window.heard = [];
       window.kept = [];
+      window.notices = [];
       const answering = new Set();
       // The check says when: the page then listens and boots, in the desk's order, a signal rather than a timer.
       window.listen = () => {
         window.mako.onEvent(event => {
+          if (event.type === 'notice') window.notices.push(event.message);
           if (event.type !== 'app-shutdown') return;
           window.heard.push(event.requestId);
           // One answer to each request however often it's heard, as the desk gives (application.shutdown).
