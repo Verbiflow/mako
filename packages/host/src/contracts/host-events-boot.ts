@@ -197,6 +197,12 @@ type HostEventBody =
   | { type: "live-listed"; summaries: LiveListing[]; ownerBack?: true }
   /** Conversations the account no longer lists here: gone from every window. */
   | { type: "live-unlisted"; ids: string[] }
+  /**
+   * Whether this host's repair of the account's list stalled: its last read of the list ended with the repair still
+   * incomplete, and none is under way. Said as it changes. A read refused meanwhile (`UNREPAIRED_READ`) is named only
+   * once a read of the list completes it, which the next read of another device's conversation begins.
+   */
+  | { type: "live-repair"; stalled: boolean }
   /** The device stream lost its place. Only the owner can say which revision is current. */
   | { type: "live-stream-gap"; id: string }
   | { type: "live-owner-connection"; ids: string[]; connected: boolean }

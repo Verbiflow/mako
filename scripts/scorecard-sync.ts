@@ -46,8 +46,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * and its diff, a plan, an image a tool viewed (complete when both desks load the same bytes), a question, an approval
  * (asked on the owner, answered from the watcher), and a message sent from the watcher.
  * Then each kind again while the watcher's link is cut, while it is stalled as a sleeping computer's is, and while the
- * owner's is. The
- * report says which is shown, complete, its p50 and p90, and whether it survived.
+ * owner's is; `--disturb-rounds <n>` does each disturbance n times, to measure a race one pass rarely meets. The
+ * report says which is shown, complete, its p50 and p90, and how many of n survived (an item whose owner turn failed apart).
  *
  * Every device reaches the fake gateway through a TCP link in the driver that the driver can cut or stall. A device
  * over SSH reaches it through a reverse tunnel to that link, so nothing listens beyond loopback on either computer.
@@ -75,7 +75,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * found a real sign-in would answer it instead.
  *
  *   npm run scorecard:sync -- --remote <ssh host> --remote-dir <checkout there> [--owner local|remote] [--out <file>]
- *     [--direct --cloud-delay 30] [--rounds 3] [--only text,image] [--codex <folder with codex>] [--records-absent]
+ *     [--direct --cloud-delay 30] [--rounds 3] [--disturb-rounds 1] [--only text,image] [--codex <folder with codex>]
+ *     [--records-absent]
  *   npm run scorecard:sync -- --owner local --direct --disturb-direct --cloud-delay 30
  *     both on this computer, the direct route cut and stalled with the cloud's, as between two
  *   npm run scorecard:sync -- --owner local   both devices on this computer, to check the scorecard itself
@@ -92,6 +93,7 @@ const { values } = parseArgs({
     root: { type: "string" },
     out: { type: "string" },
     rounds: { type: "string", default: "3" },
+    "disturb-rounds": { type: "string", default: "1" },
     words: { type: "string", default: "120" },
     pace: { type: "string", default: "20" },
     only: { type: "string" },
@@ -141,6 +143,9 @@ const now = () => performance.timeOrigin + performance.now()
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 const progress = (line: string) => process.stderr.write(`${line}\n`)
 const MARKER = /\bmk([a-z]+)(\d+)w(\d+)\b/g
+/** How many times each disturbance runs. Anything but a whole number from 1 would quietly skip them all. */
+const DISTURB_ROUNDS = Number(values["disturb-rounds"])
+if (!Number.isInteger(DISTURB_ROUNDS) || DISTURB_ROUNDS < 1) throw new Error(`--disturb-rounds takes a whole number of 1 or more, not "${values["disturb-rounds"]}"`)
 
 /* ---------------------------------------------------------- the kinds */
 
@@ -1361,7 +1366,7 @@ async function driver(): Promise<void> {
   const notOpened = (kind: Kind) => opens[openedFor(kind)].failed !== undefined
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn }; ownerTurn?: string }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -1426,7 +1431,9 @@ async function driver(): Promise<void> {
       }
       await disturbed
       await sleep(500)
-      await idle(owner, id)
+      // A turn that failed on the owner draws nothing on either desk: say so, rather than leave it to look like a sync gap.
+      const ended = await idle(owner, id)
+      if (ended !== "ready") sample.ownerTurn = ended
       // What the watcher still has to catch up, after a disturbance or a slow link.
       for (const deadline = Date.now() + 30_000; Date.now() < deadline && markers.some((marker) => !watcher.seen.has(marker)); await sleep(100));
       await sleep(1_000)
@@ -1462,7 +1469,7 @@ async function driver(): Promise<void> {
     }
     samples.push(sample)
     const shown = sample.watcherAt.filter((at) => at !== undefined).length
-    progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.error ? `, error ${sample.error}` : ""}`)
+    progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.ownerTurn ? `, owner turn ${sample.ownerTurn}` : ""}${sample.error ? `, error ${sample.error}` : ""}`)
   }
 
   const steadyLoop = monitorEventLoopDelay({ resolution: 5 })
@@ -1485,7 +1492,8 @@ async function driver(): Promise<void> {
     records: Object.fromEntries(Object.entries(since(deliveredBefore.records, deliveredAfter.records)).map(([key, taken]) => [key.replace(ownerHost.deviceId, "owner").replace(watcherHost.deviceId, "watcher"), taken])),
   } satisfies Delivered
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
-  for (const disturbance of ["cut", "stall", "owner-stall"] as const) for (const kind of kinds) await item(kind, 0, disturbance)
+  for (const disturbance of ["cut", "stall", "owner-stall"] as const)
+    for (let round = 0; round < DISTURB_ROUNDS; round++) for (const kind of kinds) await item(kind, round, disturbance)
   wholeLoop.disable()
   const ms = (ns: number) => Math.round(ns / 1e4) / 100
   const loopOf = (histogram: IntervalHistogram) => ({ p50Ms: ms(histogram.percentile(50)), p99Ms: ms(histogram.percentile(99)), maxMs: ms(histogram.max) })
@@ -1508,10 +1516,15 @@ async function driver(): Promise<void> {
     })).sort((a, b) => a - b)
     const drawn = steady.reduce((sum, sample) => sum + sample.watcherAt.filter((at) => at !== undefined).length, 0)
     const total = steady.reduce((sum, sample) => sum + sample.markers.length, 0)
-    const survived = (disturbance: string) => {
-      const sample = samples.find((each) => each.kind === kind && each.disturbance === disturbance)
-      if (!sample) return null
-      return sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error
+    // How many items the watcher caught up on after each disturbance, of those whose owner turn ran: one that failed on
+    // the owner drew nothing to catch up on, so it's counted apart rather than as the watcher's miss.
+    const survived = (disturbance: string): string | null => {
+      const disturbed = samples.filter((each) => each.kind === kind && each.disturbance === disturbance)
+      if (!disturbed.length) return null
+      const ran = disturbed.filter((sample) => !sample.ownerTurn)
+      const passed = ran.filter((sample) => sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error).length
+      const failed = disturbed.length - ran.length
+      return `${passed}/${ran.length}${failed ? ` (${failed} owner turn${failed === 1 ? "" : "s"} failed)` : ""}`
     }
     return {
       kind,
@@ -1541,7 +1554,7 @@ async function driver(): Promise<void> {
     watcherSteady,
     watcherCounts: await watcher.ask("counts"),
     ownerCounts: await owner.ask("counts"),
-    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image),
+    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image || sample.ownerTurn),
     table,
   }
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}; records taken ${JSON.stringify(delivered.records)}; driver loop ${JSON.stringify(driverLoop)}\n`)

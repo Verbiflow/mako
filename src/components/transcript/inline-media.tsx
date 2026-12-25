@@ -10,7 +10,7 @@ import { usePinchToOpen } from "@/components/viewer/use-pinch-to-open"
 import type { FileContents } from "@/lib/types"
 import { lonePictureUrl } from "@/lib/transcript-media"
 import { cn } from "@/lib/utils"
-import { MediaUnavailable } from "./media-preview"
+import { MediaUnavailable, MediaWaiting } from "./media-preview"
 
 /**
  * A picture or video drawn as itself: no card, no header, a hairline and a
@@ -22,7 +22,7 @@ import { MediaUnavailable } from "./media-preview"
  * than its own pixels, one to a device pixel: a small one sits at its size
  * in the middle of its tile or box.
  */
-export function InlineMedia({ hostRef, path, name, format, file, error, tile, size, onOpen, onRetry, onMediaError, openPath }: {
+export function InlineMedia({ hostRef, path, name, format, file, error, waiting, tile, size, onOpen, onRetry, onMediaError, openPath }: {
   hostRef: RefObject<HTMLDivElement | null>
   /** What `data-inline-file-preview` names: the spelling the answer used. */
   path: string
@@ -30,6 +30,8 @@ export function InlineMedia({ hostRef, path, name, format, file, error, tile, si
   format: "image" | "video"
   file?: FileContents
   error?: string
+  /** `error` says what the read waits for, and it loads by itself once it can (`MediaWaiting`). */
+  waiting?: boolean
   tile: MediaTile | null
   /** Its pixels as known before it is read: the box holds its shape from the first frame. */
   size?: MediaSize
@@ -118,7 +120,7 @@ export function InlineMedia({ hostRef, path, name, format, file, error, tile, si
   if (error)
     return (
       <div ref={hostRef} data-inline-file-preview={path} className="not-prose my-3">
-        <MediaUnavailable name={name} reason={error} path={openPath ?? path} onRetry={onRetry} />
+        {waiting ? <MediaWaiting name={name} reason={error} /> : <MediaUnavailable name={name} reason={error} path={openPath ?? path} onRetry={onRetry} />}
       </div>
     )
   const box = mediaBox(known?.width, known?.height, ratio)
