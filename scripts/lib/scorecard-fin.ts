@@ -1,7 +1,8 @@
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { createReadStream, mkdirSync, realpathSync, statSync, writeFileSync, type Stats } from "node:fs"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
+import { createServer as createNetServer } from "node:net"
 import { DatabaseSync } from "node:sqlite"
 import { basename, join, relative, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -133,41 +134,46 @@ export interface Forwarded {
   ended: Promise<string>
 }
 
-/** A process listening on a TCP port here, and the address it listens at. */
-export interface ListenerHere {
-  pid: number
-  address: string
+/** Whether a TCP listen here on every address at `host` (0.0.0.0 or ::) and `port` fails, and why. */
+function bindsAt(port: number, host: "0.0.0.0" | "::"): Promise<NodeJS.ErrnoException | undefined> {
+  return new Promise((resolve) => {
+    // It takes no connection while it's up: one that arrives is closed at once.
+    const probe = createNetServer((socket) => socket.destroy())
+    probe.maxConnections = 0
+    probe.once("error", (error: NodeJS.ErrnoException) => resolve(error))
+    probe.listen({ port, host, ipv6Only: host === "::" }, () => probe.close(() => resolve(undefined)))
+  })
 }
 
 /**
- * What listens on TCP `port` on this computer, at any address (`lsof`), or none when that can't be told. A listen on
- * 127.0.0.1 succeeds beside one on every address (0.0.0.0, [::]), so a listen alone doesn't say a port is free.
+ * Why `port` here is held at every address, by any process of any user, or can't be told to be free; nothing when it's
+ * free. A listen on 127.0.0.1 succeeds beside one at 0.0.0.0 or [::], so a listen alone doesn't say it is; a listen at
+ * each fails with EADDRINUSE while anything holds it there, whoever owns it, with no tool to ask.
  */
-export function listenersHere(port: number): ListenerHere[] | undefined {
-  const listed = spawnSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-F", "pn"], { encoding: "utf8", timeout: 10_000 })
-  // lsof exits 1 when nothing matches.
-  if (listed.error || (listed.status !== 0 && listed.status !== 1)) return undefined
-  const found: ListenerHere[] = []
-  let pid = 0
-  for (const line of listed.stdout.split("\n")) {
-    if (line.startsWith("p")) pid = Number(line.slice(1))
-    else if (line.startsWith("n")) found.push({ pid, address: line.slice(1) })
+export async function heldHere(port: number): Promise<string | undefined> {
+  for (const host of ["0.0.0.0", "::"] as const) {
+    const at = host === "::" ? `[::]:${port}` : `${host}:${port}`
+    const failed = await bindsAt(port, host)
+    // A computer without IPv6 has no [::] for anything to hold.
+    if (!failed || (host === "::" && (failed.code === "EAFNOSUPPORT" || failed.code === "EADDRNOTAVAIL"))) continue
+    return failed.code === "EADDRINUSE" ? `something here already listens at ${at}` : `couldn't tell whether anything here listens at ${at}: ${failed.message}`
   }
-  return found
+  return undefined
 }
 
 /**
- * A tunnel that has the other computer listen on a port, and this computer on the same one (`listening`), so an address
- * there names what it does here: what `--fin`'s one cloud address and the Fin's project need. A port taken here, by a
- * listen that fails or by another process's listener at any address (`held`), is given up for another as one taken
- * there is (`forwardPort`, `PortTaken`), and giving it up stops listening here too.
+ * A tunnel that has the other computer listen on a port, and this computer on the same one (`listen`), so an address
+ * there names what it does here: what `--fin`'s one cloud address and the Fin's project need. A port taken here, held at
+ * any address (`heldHere`) or by a listen that fails, is given up for another as one taken there is (`forwardPort`,
+ * `PortTaken`), and giving it up stops listening here too. One that can't be told to be free is given up the same way,
+ * saying so.
  */
-export function listenedHereToo(port: number, opened: Forwarded, listening: Promise<unknown>, close: () => void, held: (port: number) => ListenerHere[] | undefined = listenersHere): Forwarded {
-  const here = listening.then(() => {
-    const others = held(port)?.filter((listener) => listener.pid !== process.pid)
-    if (others?.length) throw new PortTaken(`port ${port} is taken on this computer: ${others.map((listener) => `process ${listener.pid} listens at ${listener.address}`).join(", ")}`)
-  }, (error: Error) => {
-    throw new PortTaken(`port ${port} is taken on this computer: ${error.message}`)
+export function listenedHereToo(port: number, opened: Forwarded, listen: () => Promise<unknown>, close: () => void): Forwarded {
+  const here = heldHere(port).then(async (held) => {
+    if (held) throw new PortTaken(`port ${port} is taken on this computer: ${held}`)
+    await listen().catch((error: Error) => {
+      throw new PortTaken(`port ${port} is taken on this computer: ${error.message}`)
+    })
   })
   // Both settle before `up` does, so a tunnel that fails first leaves no listener unawaited.
   const up = Promise.allSettled([opened.up, here]).then(([there, mine]) => {
@@ -224,7 +230,7 @@ export function linkThere(wiring: Wiring & { link: (name: string, upstreamPort: 
     })
   return wiring.forwardLink((linkPort) => {
     const opened = wiring.tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)
-    return hereAt ? listenedHereToo(linkPort, opened, hereAt.listen(linkPort), () => hereAt.close()) : opened
+    return hereAt ? listenedHereToo(linkPort, opened, () => hereAt.listen(linkPort), () => hereAt.close()) : opened
   })
 }
 
@@ -239,7 +245,7 @@ export async function servedProject(wiring: Wiring & { carrying: (what: string, 
   wiring.cleanup(async () => {
     files.close()
   })
-  const forwarded = await wiring.forwardLink((at) => listenedHereToo(at, wiring.tunnel("-R", `${at}:127.0.0.1:${at}`), files.listen(at), files.close))
+  const forwarded = await wiring.forwardLink((at) => listenedHereToo(at, wiring.tunnel("-R", `${at}:127.0.0.1:${at}`), () => files.listen(at), files.close))
   await wiring.carrying("Fin's project's", forwarded.tunnel)
   return `http://127.0.0.1:${forwarded.port}`
 }

@@ -1626,8 +1626,10 @@ the owner's host has stopped. Both hosts can be here, or the watcher on another
 computer (`--owner local --remote`): a Fin on a different computer from its Apex. Device trust
 signs the cloud's address into every object it makes, so both devices are told
 one: with the watcher elsewhere, the port its link is forwarded to there, which
-the owner reaches its own link at here too, a port free on both (here at every
-address, since a loopback listen succeeds beside one on all of them). Mako won't
+the owner reaches its own link at here too, a port free on both. Here that's
+checked by listening at 0.0.0.0 and [::] for a moment, which fails while any
+process of any user holds it there, since a loopback listen succeeds beside
+one; a port that can't be told to be free is given up, saying so. Mako won't
 clone a folder on another computer, so the Fin's bare repository is then served
 from here, on loopback and to GET alone, over Git's read-only HTTP at an address
 that names it on both. The Apex

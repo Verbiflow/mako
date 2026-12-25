@@ -2,11 +2,11 @@ import assert from "node:assert/strict"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { connect, createServer, type Server } from "node:net"
-import { tmpdir } from "node:os"
+import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { cloneableRemote } from "@mako/host/contracts/place-checkout"
-import { cloneable, fileServer, finCloud, finRefusal, linkThere, listenedHereToo, listenersHere, servedProject, signInCloud, type Forwarded, type Relay, type Wiring } from "./lib/scorecard-fin.ts"
+import { cloneable, fileServer, finCloud, finRefusal, linkThere, listenedHereToo, servedProject, signInCloud, type Forwarded, type Relay, type Wiring } from "./lib/scorecard-fin.ts"
 import { forwardPort } from "./lib/scorecard-sweep.ts"
 
 // `--fin` with the watcher on another computer (`--remote`): the Fin it places there is the case that matters, a Fin placed on a
@@ -77,7 +77,7 @@ const forwarded = await forwardPort<Forwarded>({
   open: (port) => listenedHereToo(port, { up: Promise.resolve(), ended: new Promise(() => undefined), child: { kill: () => {
     killed.push(port)
     return true
-  } } }, listenHere(port), () => listeners.get(port)?.close()),
+  } } }, () => listenHere(port), () => listeners.get(port)?.close()),
   owners: async () => ({ known: true, owners: [1] }),
   say: (line) => void said.push(line),
 })
@@ -99,7 +99,7 @@ listeners.clear()
   const told: string[] = []
   const given = await forwardPort<Forwarded>({
     taken: new Set(), range: { from: lowest, span: Math.abs(firstPort - secondPort) + 1 }, random: () => (order.shift() === lowest ? 0 : 0.999_999),
-    open: (port) => listenedHereToo(port, { up: Promise.resolve(), ended: new Promise(() => undefined), child: { kill: () => true } }, listenHere(port), () => listeners.get(port)?.close()),
+    open: (port) => listenedHereToo(port, { up: Promise.resolve(), ended: new Promise(() => undefined), child: { kill: () => true } }, () => listenHere(port), () => listeners.get(port)?.close()),
     owners: async (port) => ({ known: true, owners: port === firstPort ? [1, 2] : [1] }),
     say: (line) => void told.push(line),
   })
@@ -111,28 +111,46 @@ listeners.clear()
 }
 
 // One held by another process on all of this computer's addresses, where a listen on 127.0.0.1 alone still succeeds: a
-// port the person's own service has, which the run would shadow for loopback clients, is given up too.
-// It holds the port and takes no connection: none from the network is served while it does (`maxConnections`), and
-// each that arrives is closed at once.
-const holder = spawn(process.execPath, ["-e", 'const s = require("node:net").createServer((c) => c.destroy()); s.maxConnections = 0; s.listen(0, "0.0.0.0", () => console.log(s.address().port))'], { stdio: ["ignore", "pipe", "inherit"] })
+// port the person's own service has, which the run would shadow for loopback clients, is given up too, held at 0.0.0.0
+// or at [::], whoever holds it and with no tool to list who does: this looks with `lsof` nowhere on PATH.
+// The holder takes no connection: none from the network is served while it does (`maxConnections`), and each that
+// arrives is closed at once.
+const holder = spawn(process.execPath, ["-e", `const net = require("node:net")
+const hold = (host) => new Promise((done) => { const s = net.createServer((c) => c.destroy()); s.maxConnections = 0; s.listen({ port: 0, host, ipv6Only: host === "::" }, () => done(s.address().port)) })
+Promise.all([hold("0.0.0.0"), hold("::")]).then((ports) => console.log(ports.join(" ")))`], { stdio: ["ignore", "pipe", "inherit"] })
+const withoutTools = mkdtempSync(join(tmpdir(), "scorecard-fin-path-"))
+const path = process.env.PATH
 try {
-  const heldPort = Number(await new Promise<string>((resolve) => holder.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString().trim()))))
+  const [heldV4 = 0, heldV6 = 0] = (await new Promise<string>((resolve) => holder.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString())))).trim().split(" ").map(Number)
   const { server: spare, port: sparePort } = await listening()
   await new Promise<void>((resolve) => spare.close(() => resolve()))
-  const lowest = Math.min(heldPort, sparePort)
-  const order = [heldPort, sparePort]
+  const order = [heldV4, heldV6, sparePort]
+  const from = Math.min(...order)
+  const range = { from, span: Math.max(...order) - from + 1 }
+  const drawn = new Set<number>()
+  /** Draws each of `order` in turn, out of the ports in the range not drawn yet, as `drawPort` lists them. */
+  const next = () => {
+    const free = Array.from({ length: range.span }, (_, at) => from + at).filter((port) => !drawn.has(port))
+    return (free.indexOf(order.shift() ?? from) + 0.5) / free.length
+  }
   const elsewhere: string[] = []
+  process.env.PATH = withoutTools
   const shadowed = await forwardPort<Forwarded>({
-    taken: new Set(), range: { from: lowest, span: Math.abs(heldPort - sparePort) + 1 }, random: () => (order.shift() === lowest ? 0 : 0.999_999),
-    open: (port) => listenedHereToo(port, { up: Promise.resolve(), ended: new Promise(() => undefined), child: { kill: () => true } }, listenHere(port), () => listeners.get(port)?.close()),
+    taken: drawn, range, random: next,
+    open: (port) => listenedHereToo(port, { up: Promise.resolve(), ended: new Promise(() => undefined), child: { kill: () => true } }, () => listenHere(port), () => listeners.get(port)?.close()),
     owners: async () => ({ known: true, owners: [1] }),
     say: (line) => void elsewhere.push(line),
   })
-  assert.equal(shadowed.port, sparePort, `a port another process holds here on every address is given up: ${elsewhere.join("; ")}`)
-  assert.ok(elsewhere.some((line) => line.includes(`port ${heldPort} is taken on this computer`) && line.includes(String(holder.pid))), `naming what holds it: ${elsewhere.join("; ")}`)
+  process.env.PATH = path
+  assert.equal(shadowed.port, sparePort, `ports another process holds here at 0.0.0.0 and at [::] are given up: ${elsewhere.join("; ")}`)
+  for (const [held, at] of [[heldV4, "0.0.0.0"], [heldV6, "[::]"]] as const)
+    assert.ok(elsewhere.some((line) => line.includes(`port ${held} is taken on this computer`) && line.includes(at)), `saying where it's held: ${elsewhere.join("; ")}`)
 } finally {
+  process.env.PATH = path
+  rmSync(withoutTools, { recursive: true, force: true })
   holder.kill()
   for (const server of listeners.values()) server.close()
+  listeners.clear()
 }
 
 // The Fin's project: cloneable from another computer by Mako's rule, which a folder here isn't, and cloned from the
@@ -178,8 +196,9 @@ try {
   // Read-only: what Git's dumb HTTP asks, a GET, and nothing else.
   for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await fetch(`${address}/fin-origin.git/HEAD`, { method })).status, 404, `a ${method} isn't answered`)
   // On loopback alone: the tunnel carries it to the other computer, and nothing on the network reaches it.
-  const addresses = listenersHere(served)?.filter((listener) => listener.pid === process.pid).map((listener) => listener.address)
-  assert.deepEqual(addresses, [`127.0.0.1:${served}`], "it listens on loopback alone")
+  const network = Object.values(networkInterfaces()).flat().find((each) => each?.family === "IPv4" && !each.internal)?.address
+  assert.ok(network, "this computer has an address on a network, to be refused at")
+  assert.ok(await refused(served, network), `it listens on loopback alone: ${network} is refused`)
   files.close()
   assert.ok(await refused(served), "and once closed, not at all")
 } finally {
