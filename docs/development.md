@@ -322,8 +322,9 @@ It holds a launch in two places (`scripts/lib/harness-launch-check.mjs`):
   process's too, for good: a write that only ever adds it and is never undone, so threads sharing the environment
   can't undo one another's. A child still gets them without it, and takes the guard as a process does. A worker that
   shares the process's environment (`SHARE_ENV`) and its options, given no `execArgv`, can't be given the guard unless
-  the process started with it, and is refused, as is ESLint's `--concurrency` in a guarded process; an environment
-  that isn't one is Node's to refuse.
+  the process started with it (npm's `--require`), and is refused elsewhere: ESLint's `--concurrency` started by npm
+  runs, and in a process that got the guard any other way it is refused; an environment that isn't one is Node's to
+  refuse.
 
 The guard catches a script's mistakes; it isn't a sandbox, and a script that means to get past it can. What none of
 these sees, and isn't held by the guard, each left because it takes a deliberate step or a shell no script here uses.
