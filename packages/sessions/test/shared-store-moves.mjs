@@ -94,6 +94,13 @@ async function opencode(home, events = true) {
         db.prepare("UPDATE session SET time_updated = ? WHERE id = ?").run(Date.now(), `ses_${i}`)
       })],
       ["a rename", (i) => projected(`ses_${i}`, () => db.prepare("UPDATE session SET title = ? WHERE id = ?").run(`Renamed ${Math.random()}`, `ses_${i}`))],
+      // Written by something other than OpenCode's projector, which moves no event sequence: still told.
+      ["a message added outside an event", (i) => {
+        const seq = seqs.get(`ses_${i}`) ?? 0
+        seqs.set(`ses_${i}`, seq + 1)
+        db.prepare("INSERT INTO session_message VALUES (?, ?, 'user', ?, ?, ?, '{}')").run(`msg_ses_${i}_${seq}`, `ses_${i}`, seq, Date.now() - 1_000, Date.now() - 1_000)
+      }],
+      ["a rename outside an event", (i) => db.prepare("UPDATE session SET title = ? WHERE id = ?").run(`Renamed ${Math.random()}`, `ses_${i}`)],
     ],
   })
 }
@@ -224,7 +231,7 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
         run.stop = catalog.watchWrites(pathOf(i), () => run.told.push(Date.now()))
         return run
       }
-      return { catalog, provider, watch }
+      return { catalog, provider, watch, pathOf }
     }
     const told = (runs) => runs.map((run) => run.told.length)
     /** Writes, then waits until the run is told, and says how long that took. */
@@ -237,7 +244,7 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
     }
 
     // Session 0 writes; runs watch sessions 1 to 5.
-    let { catalog, provider, watch } = await open()
+    let { catalog, provider, watch, pathOf } = await open()
     let runs = Array.from({ length: RUNS }, (_, n) => watch(n + 1))
     await delay(100)
     // The first look has no stamp to compare with: every run is told once.
@@ -354,11 +361,50 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
     world.db = new DatabaseSync(world.file)
     await delay(150)
     await toldOf(runs[0], () => world.write(1), "a write to the store that replaced the old one")
+
+    // A listener that throws as a replacement is told leaves the replacement to tell at the next look: the store's files
+    // and stamps are kept only once their runs were told.
+    const thrown = []
+    const caught = (error) => {
+      if (error?.message !== "A listener failed.") {
+        console.error(error)
+        process.exit(1)
+      }
+      thrown.push(error)
+    }
+    process.on("unhandledRejection", caught)
+    process.on("uncaughtException", caught)
+    let throwing = false
+    const breaking = catalog.watchWrites(pathOf(2), () => {
+      if (throwing) throw new Error("A listener failed.")
+    })
+    const beside = watch(3)
+    await delay(100)
+    await toldOf(beside, () => world.write(0), "a run beside a listener that throws, first look")
+    await delay(150)
+    const besideHad = beside.told.length
+    const next = `${world.file}.again`
+    world.db.exec(`VACUUM INTO '${next}'`)
+    world.db.close()
+    await rm(`${world.file}-wal`, { force: true })
+    await rm(`${world.file}-shm`, { force: true })
+    await delay(150)
+    throwing = true
+    await rename(next, world.file)
+    await until(() => thrown.length > 0, `${world.name}: the listener threw`)
+    throwing = false
+    world.db = new DatabaseSync(world.file)
+    await delay(150)
+    if (beside.told.length === besideHad) await toldOf(beside, () => world.write(0), "a replacement a throwing listener cut short")
+    process.off("unhandledRejection", caught)
+    process.off("uncaughtException", caught)
+    breaking()
+    beside.stop()
     runs[0].stop()
 
     // A restart: a new catalog on the same store tells a watched run of its write.
     await catalog.stop()
-    ;({ catalog, provider, watch } = await open())
+    ;({ catalog, provider, watch, pathOf } = await open())
     const restarted = watch(2)
     await delay(100)
     await toldOf(restarted, () => world.write(2), "a write after a restart")
