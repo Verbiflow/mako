@@ -49,8 +49,12 @@ moved only in the blocks the merge covers, however they changed, with as many
 blocks, every block past them and everything else the same, is one the merge
 keeps nothing of (`movedUnder`). The merge lands on it as it is then: the
 call's block keeps its newest output, and the conversation shows the record's
-copy of it, as of every block the merge covers, until the next merge. Fenced on the whole snapshot, a read that outlasted the 50 ms frame
-while a covered call streamed never landed (`scripts/test-record-merge-read-ends.ts`).
+copy of it, as of every block the merge covers, until the next merge. Fenced
+on the whole snapshot, a read that outlasted the 50 ms frame while a covered
+call streamed never landed (`scripts/test-record-merge-read-ends.ts`). Blocks
+may move only under the count the read began with: one a read covers past it,
+as the stale-base read below does, was never covered, so a frame that swapped
+it is a change.
 A batch that withdraws blocks takes what the base and each binding cover down
 by the ones it withdrew under them (`withdrawnUnder`, from the indexes
 `deliverLiveUpdates` names): left where it was, the count hid the blocks that
