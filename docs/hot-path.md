@@ -71,15 +71,18 @@ batch that withdraws an answer the base covers and says another left the base
 holding the one withdrawn, shown with the new one after it, and no refresh
 merged while the new one stood past the count. The host marks such a batch
 (`withdrawnUnderBase`), and while the mark stands and a block stands past the
-count, a refresh reads the record: what the record holds past the count is
-covered with the merge, and while the record holds less nothing merges and the
-next refresh reads again. That is one record read per refresh, shared by the
-windows refreshing at once, only between such a batch and the merge that
-clears the mark; an ordinary refresh never reads for it. A block no record
-holds (an opening notice) before the new one keeps the count short of it for
-good, so nothing is read for it then. The mark is the host's alone: a host
-that restarts before the merge shows the withdrawn block until the next turn's
-end merges the record.
+count, a refresh reads the record: what the record holds past the count, up
+to the first block it doesn't (a note Mako gave, a person's message to a Fin, a
+stopped turn's late call), is covered with the merge, and the rest stay past
+the count, as `heldByBase` leaves them. While the record holds none of them,
+nothing merges and the next refresh reads again. That is one record read per
+refresh, shared by the windows refreshing at once, only between such a batch
+and the merge that clears the mark; an ordinary refresh never reads for it. A
+first block past the count that no record holds (an opening notice, or one its
+harness declares only its stream keeps) keeps the count where it is for good,
+so nothing is read for it then. The mark is the host's alone: a host that
+restarts before the merge shows the withdrawn block until the next turn's end
+merges the record.
 The conversation's history page the merge makes (`base`, up to 512 entries) is the
 page before with the turn's entries added: a window or another host over a
 direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)
