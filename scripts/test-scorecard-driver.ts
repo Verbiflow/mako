@@ -178,7 +178,10 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       assert.ok(naming().some((row) => Number(row.trim().split(/\s+/)[0]) === owner.device), `the owner's device is the run's (${what})`)
       process.kill(owner.device, "SIGKILL")
     } else process.kill(-(driver.pid ?? 0), "SIGINT")
-    /** Writes `file` once the run has said `line`, or has ended: a step that must come after what the line says. When. */
+    /**
+     * Writes `file` once the run has said `line`, or has ended: a step that must come after what the line says. Resolves
+     * with when it wrote it, a little after the line was said.
+     */
     const afterLine = async (line: string, file: string) => {
       while (driver.exitCode === null && !said.includes(line)) await pause(100)
       signal(file)
