@@ -590,6 +590,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     dropAll: () => {
       for (const socket of sockets.keys()) socket.terminate()
     },
+    /** How many of the links' upgrades are held unanswered now. */
+    heldLinks: () => heldLinks.size,
     releaseLinks: () => {
       held.linkUpgrades = false
       for (const socket of heldLinks) socket.destroy()
@@ -2221,10 +2223,10 @@ test("what a token's request took stands for a minute, as a link's round trip do
   let ahead = 0
   t.mock.method(performance, "now", () => realNow() + ahead)
   try {
-    while (cloud.subscribes.length === 0) await sleep(10)
+    await waitFor(() => cloud.subscribes.length > 0, "the account link's subscription")
     cloud.held.linkUpgrades = true
     cloud.dropAll()
-    while (mac.accounts.accountHeard()) await sleep(10)
+    await waitFor(() => !mac.accounts.accountHeard(), "the account link gone")
     assert.ok(mac.accounts.dialRoundTrip() !== undefined, "the enrolment's time, with no link open")
     ahead = 61_000
     const old = mac.accounts.dialRoundTrip()
@@ -2233,17 +2235,16 @@ test("what a token's request took stands for a minute, as a link's round trip do
     // The links come back; then their tokens expire, and the refresh is answered while the clock moves on 10 s (a
     // stalled process, a sleep): it measured the pause, not the path.
     cloud.releaseLinks()
-    const back = performance.now()
-    while (!mac.accounts.accountHeard() && performance.now() - back < 10_000) await sleep(10)
-    assert.ok(mac.accounts.accountHeard(), "the links came back")
+    await waitFor(() => mac.accounts.accountHeard(), "the account link back after its upgrades were released")
     cloud.held.linkUpgrades = true
     cloud.options.tokenDelayMs = 300
     const refreshes = () => cloud.calls.filter((call) => call === "POST /v1/devices/token").length
     const before = refreshes()
     cloud.closeAll(4001)
-    while (refreshes() === before) await sleep(10)
+    await waitFor(() => refreshes() > before, "the link's refresh after its token expired")
     ahead = 10_000
-    await sleep(600)
+    // The refresh is timed before the link dials with its token, so the dial, held, says the answer was taken.
+    await waitFor(() => cloud.heldLinks() > 0, "the link's dial with the refreshed token")
     assert.equal(mac.accounts.dialRoundTrip(), undefined, "the stalled refresh times nothing, and the enrolment's time is gone")
     cloud.options.tokenDelayMs = 0
     cloud.releaseLinks()

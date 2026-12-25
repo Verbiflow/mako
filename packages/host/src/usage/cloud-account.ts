@@ -97,6 +97,8 @@ import {
   APEX_TREE_MOVE_LINK_VERSION,
   APEX_CLOUD_CONTROL_LINK_VERSION,
   portTunnelPath,
+  measuresPath,
+  standsAt,
 } from "@mako/protocol"
 import {
   CloudBrowserSessionSchema,
@@ -161,13 +163,6 @@ const PullsPageSchema = z.lazy(() => z.object({ pulls: z.array(z.unknown()) }).l
 const SIGN_IN_MS = 10 * 60_000
 const REQUEST_MS = 15_000
 const NETWORK_BURST_MS = 200
-/**
- * How long what a token's request took stands for the path, and the longest such request that measured it: as for a
- * link's round trip (`SHOWN_FRESH_MS` and `ROUND_TRIP_MOST_MS` in @mako/protocol). One that took longer measured a
- * pause, a stalled process or a sleep, not the path.
- */
-const TOKEN_TIME_FRESH_MS = 60_000
-const TOKEN_TIME_MOST_MS = 10_000
 /** Freshness for background refreshes; the last account reading survives this deadline. */
 export const CLOUD_FIN_LIMITS_MS = 30_000
 /**
@@ -2492,7 +2487,7 @@ export class CloudAccounts {
    * answers or a token is asked for afresh.
    */
   dialRoundTrip(): number | undefined {
-    const token = this.#tokenTime && performance.now() - this.#tokenTime.at <= TOKEN_TIME_FRESH_MS ? this.#tokenTime.ms : undefined
+    const token = this.#tokenTime && standsAt(this.#tokenTime.at, performance.now()) ? this.#tokenTime.ms : undefined
     return longest([this.#accountLink?.roundTrip(), this.#runtimeLink?.roundTrip()]) ?? token
   }
 
@@ -2879,13 +2874,15 @@ export class CloudAccounts {
   }
 
   /**
-   * A request for a connection token, asked at `asked`, was given one now: timed, unless the path changed since. One that
-   * took as long as a pause measured nothing, and the time before it no longer stands either.
+   * A request for a connection token, asked at `asked`, was given one now: timed, unless the path changed since. It's
+   * held to a link's round trip's bounds (`measuresPath`, `standsAt`): one that took as long as a pause measured
+   * nothing. Unlike a link, which keeps its earlier measure past a stalled answer, the time before it is dropped too, so
+   * a dial falls back to the most a round trip is taken to be rather than to a time from before the stall.
    */
   #tokenAnswered(asked: number): void {
     if (asked < this.#pathAt) return
     const now = performance.now()
-    this.#tokenTime = now - asked < TOKEN_TIME_MOST_MS ? { ms: now - asked, at: now } : undefined
+    this.#tokenTime = measuresPath(now - asked) ? { ms: now - asked, at: now } : undefined
   }
 
   async #refresh(): Promise<string> {
