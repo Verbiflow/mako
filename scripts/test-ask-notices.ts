@@ -64,7 +64,7 @@ Object.assign(globalThis, {
   cancelAnimationFrame: clock.clear,
 })
 const { acpStore } = await import("../src/state/acp-state")
-const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, recaptureLive, unlistLive, unloadLive } = await import("../src/state/live-recovery")
+const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, readLive, recaptureLive, unlistLive, unloadLive } = await import("../src/state/live-recovery")
 const { installNotificationEnvironment, notificationsStore, reconcileVisible, subjectId } = await import("../src/state/notifications")
 const { applyThreadGroupChange } = await import("../src/state/thread-groups")
 const { applyThreadActivity } = await import("../src/state/threads")
@@ -534,6 +534,22 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     notificationsStore.set({ items: [] })
     bridgeReads.length = 0
   }
+  /** Answers each read of the bridge with `answer` as it goes out, one asked again after a backoff too: how many. */
+  const answerEach = async (answer: () => LiveSnapshot) => {
+    let reads = 0
+    for (let quiet = 0; quiet < 2;) {
+      const read = bridgeReads.shift()
+      if (!read) {
+        quiet += 1
+        await clock.advance(8_000)
+        continue
+      }
+      reads += 1
+      read(answer())
+      for (let wait = 0; wait < 6; wait += 1) await turn()
+    }
+    return reads
+  }
 
   // Tagged starts of one data root, the newer's clock gone back: the newer is taken at once, the older's reply is past.
   {
@@ -731,21 +747,32 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     bridgeReads.shift()!(state(key, held, 3, [fin]))
     await second
     for (let wait = 0; wait < 6; wait += 1) await turn()
-    let reads = 0
-    for (let quiet = 0; quiet < 2;) {
-      const read = bridgeReads.shift()
-      if (!read) {
-        quiet += 1
-        await clock.advance(8_000)
-        continue
-      }
-      reads += 1
-      read(state(key, lost, 3, [fin], [approval]))
-      for (let wait = 0; wait < 6; wait += 1) await turn()
-    }
+    const reads = await answerEach(() => state(key, lost, 3, [fin], [approval]))
     assert.equal(acpStore.get().conversations[key]?.epoch, lost, `the stream's start is taken, read ${reads} times`)
     assert.equal(approvalShown(key), "approve", "and its approval is shown")
     acpStore.set({ activeKey: null })
+  }
+
+  // A read sent while the window holds no revision of the Session (a start's, as `liveStart` is read) across the same
+  // restart: it has no record to stand at, so its answer goes to its caller's take, as one did before (the start is
+  // adopted: its binding, the follow-ups typed while it started), and the stream's start is read after it.
+  {
+    const key = "start-across-lost-root", asked = "g1.startroot.a", lost = "g1.lostroot.c"
+    fresh()
+    let answer: (snapshot: LiveSnapshot) => void = () => {}
+    const taken: string[] = []
+    const reading = readLive(key, () => new Promise<LiveSnapshot>((done) => { answer = done }), (snapshot) => {
+      taken.push(`${snapshot.epoch}:${snapshot.revision}`)
+      applyLiveSnapshot(snapshot)
+    })
+    await turn()
+    applyLiveBatch({ id: key, revision: 1, epoch: lost, updates: [], permissions: [approval] })
+    answer(state(key, asked, 1, [fin]))
+    await reading
+    assert.deepEqual(taken, [`${asked}:1`], "the start's answer goes to its caller's take")
+    await answerEach(() => state(key, lost, 1, [fin], [approval]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, lost, "and the stream's start is taken after it")
+    assert.equal(approvalShown(key), "approve", "with its approval")
   }
 
   // A read out of a Session its host stops listing here: its answer, newer than anything the window took, speaks for a

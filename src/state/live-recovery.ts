@@ -71,16 +71,17 @@ function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "re
   const overtaken = heard !== undefined && snapshot.epoch === heard.epoch && snapshot.revision < heard.revision
   if (overtaken && !waitsOn(id, heard.epoch, snapshot.revision, heard.revision)) return "older"
   const take = overtaken ? "waited" : "take"
+  if (read.revision < 0) return take
   // Of another start than the stream's newest batch while it was out, and one it can't place against that start
   // (another data root's, or one without a generation): the stream has left it, unless it said that start since.
   // Taken, it would say its own start is current again, and a second answer of it would then drop every batch of the
-  // stream's start that waits as past, their asks never shown. The current host is read afresh instead.
+  // stream's start that waits as past, their asks never shown. The current host is read afresh instead. A read with no
+  // record (a start's, a capture's) has nothing to stand at, and its answer still goes to its caller's take.
   if (heard && snapshot.epoch !== heard.epoch && snapshot.epoch !== currentStarts.get(id) &&
       olderLiveVersion(snapshot, heard) === undefined) {
     if (acpStore.get().conversations[id]) readAfresh(id)
     return "past"
   }
-  if (read.revision < 0) return take
   // A copy's revision is a timestamp. Even an older owner without an epoch supersedes it on reconnect.
   if (!read.moved && !snapshot.copy && acpStore.get().conversations[id]?.copy) return take
   const order = olderLiveVersion(snapshot, read)
