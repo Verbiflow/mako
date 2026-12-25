@@ -12,12 +12,12 @@
         {
           "side": "-",
           "line": "tool #1 shell exec {\"command\":\"sleep 3\"} -> Exited with code 0",
-          "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: \u2026\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
+          "reason": "When a message is steered into a running command, Devin moves the command to the background and keeps the model's word for it on the call (\"Command interrupted. Command running in background with ID: \u2026\"), not the exit it showed its client once the command ended. From 3000.18.13 its store keeps the exit as a system message of its own (\"Background shell \u2026 exited with code 0\"), which Mako draws as the note that opens the woken turn, not on the call."
         },
         {
           "side": "+",
           "line": "tool #1 shell exec {\"command\":\"sleep 3\"} -> ",
-          "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: \u2026\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
+          "reason": "When a message is steered into a running command, Devin moves the command to the background and keeps the model's word for it on the call (\"Command interrupted. Command running in background with ID: \u2026\"), not the exit it showed its client once the command ended. From 3000.18.13 its store keeps the exit as a system message of its own (\"Background shell \u2026 exited with code 0\"), which Mako draws as the note that opens the woken turn, not on the call."
         }
       ]
     },

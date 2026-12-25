@@ -914,10 +914,11 @@ function translator(
           backgroundShells.delete(exited.id)
           const { reason, cause, body } = backgroundCommandTurn({ ...command && { command }, exitCode: exited.exitCode })
           // From 3000.18.13 Devin tells its model when a background shell exits: in the turn still running, where live
-          // draws it as a marker (`midTurn`), or in a turn of its own that opens on it, as it does live.
+          // draws it as a marker (`midTurn`) from an update that names no record of this one, so it cites none, or in a
+          // turn of its own that opens on it, as it does live.
           if (running) {
             turns.close()
-            turns.queue({ kind: "event", source, label: reason, ...cause && { cause }, ...body && { body } }, at)
+            turns.queue({ kind: "event", label: reason, ...cause && { cause }, ...body && { body } }, at)
             return
           }
           commit()

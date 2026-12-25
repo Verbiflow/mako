@@ -46,8 +46,8 @@ export function devinProviderTurns(now: () => number = Date.now): AcpProviderTur
     midTurn: "marker",
     updateCause({ sessionId, update }) {
       if (update.sessionUpdate !== "tool_call_update") return undefined
-      // From 3000.18.13 a shell moved to the background, by its model or by a steer that came while it ran ("Command
-      // interrupted. Command running in background"), wakes Devin when it exits: its call completes with
+      // From 3000.18.13 a shell moved to the background by a steer that came while it ran ("Command interrupted.
+      // Command running in background"), the one route recorded, wakes Devin when it exits: its call completes with
       // `terminal_exit`, and Devin runs a turn on "Background shell … exited with code 0" (`harness:decode-pairs devin
       // steered-shell`).
       const shell = ShellMeta.safeParse(update._meta ?? {}).data
