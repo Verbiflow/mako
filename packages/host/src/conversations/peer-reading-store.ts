@@ -416,9 +416,10 @@ export class PeerReadingStore {
       const db = openHeld(this.#held)
       try {
         if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='held'").get()) return "read"
-        const { rows, bad } = HeldRows.parse(db.prepare(`SELECT ${HELD_ROWS} AS rows,
-          count(*) FILTER (WHERE typeof(id)||typeof(account)||typeof(device)||typeof(reason) <> 'texttexttexttext') AS bad
-          FROM held`).get())
+        // A row that isn't four strings is damage; JSON can't hold a blob, so only the others go into the array.
+        const { rows, bad } = HeldRows.parse(db.prepare(`WITH rows AS (SELECT *,
+            typeof(id)||typeof(account)||typeof(device)||typeof(reason) = 'texttexttexttext' AS text FROM held)
+          SELECT ${HELD_ROWS} FILTER (WHERE text) AS rows, count(*) FILTER (WHERE NOT text) AS bad FROM rows`).get())
         if (!bad) {
           this.#db.prepare(`INSERT OR REPLACE INTO temp.held ${FROM_ROWS}`).run(rows)
           return "read"

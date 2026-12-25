@@ -1170,6 +1170,43 @@ for (const [name, body] of [["empty", ""], ["not a database", "[{\"id\":"], ["cu
     assert.ok(!existsSync(file))
   })
 
+test("a held file with a row this build can't read is damaged: every copy is let go of, and the file", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  const db = new DatabaseSync(file)
+  db.prepare("INSERT INTO held VALUES (?, x'00', 'device', 'sharing')").run(readingId(listed()))
+  db.close()
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  cache.update(other)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await capture(cache, other), null)
+  assert.deepEqual(unread.map(({ level, why, count }) => ({ level, why, count })), [{ level: "warn", why: "damaged", count: 1 }])
+  assert.ok(!existsSync(file))
+})
+
+test("a held file with nothing this build records is only read, never written", async t => {
+  const { path, row } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  const db = new DatabaseSync(file)
+  db.prepare("UPDATE held SET reason='later'").run()
+  db.close()
+  const opened: string[] = []
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.startsWith("DELETE FROM held")) opened.push(sql)
+    return prepare.call(this, sql)
+  })
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  t.mock.restoreAll()
+  cache.update(row)
+  assert.equal(await capture(cache, row), null, "its copy is let go of")
+  assert.deepEqual(opened, [], "and the hold stays for the build that knows it, untouched")
+})
+
 test("a refusal held beside the store under a reason a later build added hides its copy, and stays for that build", async t => {
   const { path, row, other } = oneCopy(t)
   holdRefusal(path, other, "sharing")
@@ -1232,7 +1269,7 @@ for (const errcode of [5, 10, 7]) test(`a held file SQLite can't read for now ($
   else {
     const prepare = DatabaseSync.prototype.prepare
     t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
-      if (sql.includes("json_group_array(json_array(id, account, device, reason)) AS rows,"))
+      if (sql.includes("AS bad FROM rows"))
         throw Object.assign(new Error("refused"), { code: "ERR_SQLITE_ERROR", errcode })
       return prepare.call(this, sql)
     })
