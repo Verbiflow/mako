@@ -1014,7 +1014,10 @@ export class LiveSources {
         // What the history said before keeps its objects, so the journal writes, the weights measure and the views
         // hold only the turns it gained, and nothing below compares it whole on one stretch of the loop.
         const refreshed = merged && (base ? { ...merged.base, entries: await sharedEntries(base.entries, merged.base.entries) } : merged.base)
-        const current = () => this.access.resident(id) === resident && resident.snapshot === before &&
+        // An update the harness sent during the read waits for its batch in `updates`, not yet in the snapshot's
+        // blocks. A block past what the record covers, which the record may already hold, would land after a base that
+        // holds it too, so the merge counts a waiting update as a change, as it does a flushed one.
+        const current = () => this.access.resident(id) === resident && resident.snapshot === before && !resident.updates.length &&
           resident.generation === generation && (completing || (!resident.opening && !resident.transferring)) && !this.access.admission.closed
         if (refreshed && current() &&
             ((before.baseCoveredBlocks ?? 0) !== covered || before.baseSupplied !== baseSupplied || !base || !samePage(base, refreshed))) {
