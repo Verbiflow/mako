@@ -36,6 +36,8 @@ import { cpuBetween, type CpuSample } from "@mako/host/usage/process-cpu"
 import { HostProfiler } from "@mako/host/usage/host-profile"
 import { ranOut, ticksSet } from "./lib/ran-out.ts"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { PreferenceStore } from "@mako/host/harnesses/preferences"
+import type { AccountPreferences } from "@mako/host/contracts/preferences"
 
 const scratch = testScratch("mako-machine-runtime-")
 after(() => rm(scratch, { recursive: true, force: true }))
@@ -120,7 +122,7 @@ async function machineGateway(runtimeId = RUNTIME, options: FakeGatewayOptions =
 }
 
 /** The machine's agent: its end of the host's channel, and every message the host sent on it. */
-function machineAgent(options: { dataRoot: string; now?: () => number; work?: () => LifecycleWork[]; sessions?: SessionPublisher; media?: () => MediaHandler | undefined; sampleCpu?: () => Promise<CpuSample | undefined>; restore?: MachineRuntimeOptions["restore"]; restoreFailed?: MachineRuntimeOptions["restoreFailed"]; restoreBackoffMs?: readonly number[]; saves?: MachineRuntimeOptions["saves"]; artifacts?: MachineRuntimeOptions["artifacts"] }) {
+function machineAgent(options: { dataRoot: string; now?: () => number; work?: () => LifecycleWork[]; sessions?: SessionPublisher; media?: () => MediaHandler | undefined; sampleCpu?: () => Promise<CpuSample | undefined>; restore?: MachineRuntimeOptions["restore"]; restoreFailed?: MachineRuntimeOptions["restoreFailed"]; restoreBackoffMs?: readonly number[]; saves?: MachineRuntimeOptions["saves"]; artifacts?: MachineRuntimeOptions["artifacts"]; resumed?: MachineRuntimeOptions["resumed"] }) {
   const [agentEnd, hostEnd] = duplexPair()
   const messages: HostMessage[] = []
   // SAFETY: the host under test writes only HostMessage lines on its channel; the assertions read what it said.
@@ -179,6 +181,7 @@ function machineAgent(options: { dataRoot: string; now?: () => number; work?: ()
     ...options.restoreBackoffMs && { restoreBackoffMs: options.restoreBackoffMs },
     ...options.saves && { saves: options.saves },
     ...options.artifacts && { artifacts: options.artifacts },
+    ...options.resumed && { resumed: options.resumed },
     carriedFiles: (files) => void carried.push(files.flatMap((file) => file.names)),
     installSignIns: async (signIns, secrets, accounts, wanted) => {
       installs.push({ harnesses: signIns.map((signIn) => signIn.harness), secrets, ...(accounts && { accounts: accounts.map((one) => `${one.harness}:${one.account}:${"missing" in one ? "missing" : "given"}`) }) })
@@ -778,6 +781,52 @@ test("a credential the agent renewed keeps the connection, and the next connecti
   await agent.until("enrolled again on the renewed credential", () => agent.state()?.link === "connected" && agent.state()?.enrolls === 2, 15_000)
 })
 
+test("a wake that renewed nothing lets a move's preferences check go on past a read the pause lost", async () => {
+  const cloud = await machineGateway()
+  // The account's preferences as a cloud machine keeps them. A read made as the machine pauses is never answered.
+  const answer = { account: "ana", preferences: {}, revision: 0 }
+  const lost: Array<PromiseWithResolvers<AccountPreferences>> = []
+  let losing = false
+  const preferences = new PreferenceStore({
+    file: join(scratch, "bare-wake-preferences.json"),
+    account: { account: "ana", origin: "https://example.com", read: async () => {
+      if (!losing) return answer
+      losing = false
+      const read = Promise.withResolvers<AccountPreferences>()
+      lost.push(read)
+      return read.promise
+    }, write: async () => undefined },
+    announce: () => {},
+  })
+  const agent = machineAgent({ dataRoot: join(scratch, "bare-wake"), resumed: () => preferences.resumed() })
+  await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello"))
+  const link = { type: "link", gatewayUrl: cloud.url, runtimeId: RUNTIME, credential: CREDENTIAL, machine: "m-0123456789abcdef", generation: 1 } as const
+  agent.tell(link)
+  await agent.until("enrolled", () => agent.state()?.link === "connected")
+  const pausedOn = async () => {
+    losing = true
+    const count = lost.length
+    const pending = preferences.sync()
+    await agent.until("a read on the wire as the machine pauses", () => lost.length > count)
+    return { pending }
+  }
+  // A move's check asked after the wake: not told of it, the preferences wait behind the lost read until it times out
+  // (20 s), and the move is refused meanwhile.
+  const checked = async (what: string) => {
+    const outcome = await Promise.race([preferences.syncForMove().then(() => "checked"), new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting"))])
+    assert.equal(outcome, "checked", what)
+  }
+  const first = await pausedOn()
+  agent.tell({ type: "wake" })
+  await checked("after the agent says the machine woke")
+  // The agent's same link again, a wake that renewed no credential, says the same.
+  const second = await pausedOn()
+  agent.tell(link)
+  await checked("after the agent's same link again")
+  for (const read of lost) read.resolve(answer)
+  await Promise.all([first.pending, second.pending])
+})
+
 test("a borrow push waits for runtime enrolment, not just an open socket", async () => {
   const admission = Promise.withResolvers<void>()
   let received = false
@@ -1148,9 +1197,11 @@ test("a machine made for a lost one restores its Thread's save before its runtim
   const cloud = await machineGateway(replacement)
   let tries = 0
   let release: (() => void) | undefined
+  let resumes = 0
   const asked: Array<{ machine: string; generation: number }> = []
   const agent = machineAgent({
     dataRoot: join(scratch, "restore"),
+    resumed: () => void resumes++,
     restore: async (link, generation) => {
       asked.push({ machine: link.machine, generation })
       tries += 1
@@ -1160,8 +1211,14 @@ test("a machine made for a lost one restores its Thread's save before its runtim
     },
   })
   await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello"))
-  agent.tell({ type: "link", gatewayUrl: cloud.url, runtimeId: replacement, credential: CREDENTIAL, machine: "m-0123456789abcdef", generation: 2 })
+  const link = { type: "link", gatewayUrl: cloud.url, runtimeId: replacement, credential: CREDENTIAL, machine: "m-0123456789abcdef", generation: 2 } as const
+  agent.tell(link)
   await agent.until("restoring, once tried again", () => tries === 2 && release !== undefined)
+  // A pause while it restores: the wake, and the agent's same link again, each let the account's preferences go on
+  // past a read the restore's link made and the pause lost, and nothing more.
+  agent.tell({ type: "wake" })
+  agent.tell(link)
+  await agent.until("both said to the preferences while restoring", () => resumes === 2)
   assert.equal(agent.links.length, 1, "the records' link given first, which the restore reads")
   agent.tell({ type: "inspect" })
   await agent.until("restoring said", () => agent.state()?.restore?.state === "restoring" && agent.state()?.restore?.attempts === 2)
