@@ -269,6 +269,18 @@ Four rules hold this together, and each has a specific failure it prevents:
   only the record holds would take, since the part of the turn before the page
   could hold either. Before, a page's first item could pair with an earlier
   turn's block, and a desk that read that page held the block's name twice.
+  A call a turn was cut off under goes after the last record entry of its
+  turn that says what streamed before it, a place each page tells from that
+  entry alone (docs/transcript.md, "A turn cut off under a call"); where the
+  page holds the record's copy of the call, it pairs with it. What only the
+  stream ever says (a setup notice, Mako's retry marker) pairs with no record
+  entry of the harness's own, however alike they read, only with a copy an
+  earlier merge supplied; before, a record's own lookalike paired with one
+  notice on the whole and with another on a page. Thinking a model streamed
+  empty more than once, each block by its own id, gives the record's empty
+  thinking the first one's place, which opened the reply live. A Devin prompt
+  counts as never kept only when its turn failed before its model said
+  anything; one cut off under a call was kept, and showed twice.
   The stream's items before what the page holds cost its alignment nothing,
   and it reads only as much of the stream's end as it can reach: the page's
   items and the 2,000 differences an alignment is attempted for, from a turn's

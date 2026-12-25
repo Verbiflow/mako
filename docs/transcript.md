@@ -382,6 +382,18 @@ says it (`WakeReport.answered`). The Overview is the side rail's own surface and
 `scripts/test-report-runs.ts` holds the rule and the words, and `scripts/test-shiver-card.tsx` the update's lines,
 the one place to answer and the Shiver card's rows.
 
+## A turn cut off under a call
+
+A turn the person stopped, or whose process died or whose host lost it, can end under a call that never returned:
+live, the host closes the call as failed (`closeCutOffCalls`), and the harness's record may lack it, or keep it run
+to its end when only the host lost its result. Once the record lands, the history shows the call where it ran: after
+the last record entry of its turn that says what streamed before it, with whatever only the stream said before the
+call, and before the record's stop marker and whatever the record alone holds after that entry (`cutAnchors` in
+`packages/sessions/src/stream-merge.ts`). Where the record kept the call, its copy is the one shown. Every page of
+the history, and every page read after the ones before it, shows the call once, in that place. Before, the call went
+after the stop marker, and a page beginning after the record's copy showed it a second time
+(`test-merged-identity.ts`).
+
 ## Chat style
 
 Settings › Appearance › Chat style (and "Toggle Console chat style" in the palette) picks how a Thread's conversation
