@@ -932,10 +932,13 @@ times what they need. A ceiling from the answer's length can't serve: the cloud'
 A body nobody begins to read within 15 seconds of its headers is let go, and a call that refuses its answer unread (a
 sign-in that changed meanwhile) lets it go at once: an unread body otherwise held its connection paused for as long as
 the process ran. Both clocks run only while the body is read and waits on the network, so a reader slower than the
-network isn't failed. A call with a body is said as its body ends (`cloud request`, `body`: done, stalled, unread,
-cancelled or failed, with the bytes it got), so its time counts the body: a list that took 73 seconds reads as slow,
-and a stalled one's outcome is `stalled`. The words a stall gives its caller say only that the answer stopped. One deadline over headers and body failed the account's list on every read on a slow path: measured through
-a proxy modelling the path (TCP's slow start, and the handshakes of a new connection), 500 rows (about 575 KB) failed
+network isn't failed. A call is said as its answer begins, and again as its body ends where that tells more: a body
+that stalled or failed is reported as the call's failure (`stalled` or `failed`, with the bytes it got), and one read
+whole or cancelled after `SLOW_REQUEST_MS` says how long the body took (`cloud request`, `stage: body`), so a list that
+took 73 seconds reads as slow. A body let go unread says nothing more: its call was already said by its status. The
+words a stall gives its caller say only that the answer stopped. One deadline over headers and body failed the
+account's list on every read on a slow path: measured through a proxy modelling the path (TCP's slow start, and the
+handshakes of a new connection), 500 rows (about 575 KB) failed
 at 1.5 s each way, at 3 s each way on a kept connection, and at 64 or 128 kbit/s, and now arrive in 15 to 73 seconds.
 
 A device's version of moves is its own word (`AgentsCapabilities.moves`), read as the picker opens, never guessed from

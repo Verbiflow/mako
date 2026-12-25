@@ -971,16 +971,18 @@ test("the account's list and a checkpoint are read to their ends while they keep
   assert.match(none.error.message, /^The Mako cloud didn't answer within 1[5-7] seconds\.$/)
   assert.ok(none.ms >= 14_900 && none.ms < 18_000, `it failed ${Math.round(none.ms)} ms after it was asked`)
 
-  // Each call is said once, as it ends: the slow list as a slow ok with its body read, the stalled one as stalled.
+  // Each call is said as its answer begins, and again as its body ends where that tells more: the slow list says how
+  // long its body took, the stalled one that it stalled, as the call's failure.
   const line = (body: string) => lines.filter((each) => each.route === "sessions.list" && each.body === body)
   assert.equal(line("done").length, 1)
-  assert.ok(Number(line("done")[0]?.elapsedMs) > 17_000, "the slow list's line counts its body's time")
+  assert.equal(line("done")[0]?.stage, "body")
+  assert.ok(Number(line("done")[0]?.elapsedMs) > 17_000, "the slow list's body line counts its body's time")
   assert.equal(line("stalled").length, 1)
   assert.equal(line("stalled")[0]?.outcome, "stalled")
   assert.equal(line("stalled")[0]?.status, 200)
   assert.match(String(line("stalled")[0]?.reached), /^answered, then its body stalled after 1\d{3} bytes in \d+ ms$/)
   assert.ok(Number(line("stalled")[0]?.receivedBytes) >= 1_000)
-  assert.deepEqual(reported.filter((call) => call.route === "sessions.list").map((call) => call.outcome).sort(), ["ok", "stalled", "unreachable"])
+  assert.deepEqual(reported.filter((call) => call.route === "sessions.list").map((call) => call.outcome).sort(), ["ok", "ok", "stalled", "unreachable"])
   assert.deepEqual(reported.filter((call) => call.route === "moves.checkpoint-read").map((call) => call.outcome), ["ok"])
 })
 

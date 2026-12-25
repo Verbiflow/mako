@@ -3046,7 +3046,7 @@ export class CloudAccounts {
    */
   async #fetch(route: CloudRoute, url: URL, init: CloudRequest, correlationId: string = randomUUID(), expected: readonly number[] = [], scope?: AccountEventScope): Promise<CloudResponse> {
     const started = performance.now()
-    const report = (outcome: DiagnosticEvents["cloud.request"]["outcome"], status: number | undefined, how: { reached: string; body?: AnswerEnd["how"]; receivedBytes?: number }) => {
+    const report = (outcome: DiagnosticEvents["cloud.request"]["outcome"], status: number | undefined, how: { reached: string; body?: "stalled" | "failed"; receivedBytes?: number }) => {
       const ms = Math.round(performance.now() - started)
       this.#options.onRequest?.({ route, outcome, ...(status !== undefined && { status }), ms, correlationId })
       // A slow answer is said too: after a wake, how long the cloud took is what tells a stalled network apart.
@@ -3087,10 +3087,18 @@ export class CloudAccounts {
       admitting = finAdmission(route)
       // `answering` bounds the wait for the answer's headers; its body is read for as long as it keeps arriving.
       let status: number | undefined
-      // A call with a body is said as its body ends, so a slow one reads as slow and a stalled one as stalled.
+      // A call is said as its answer begins, and again as its body ends where that changes what it says: a body that
+      // stalled or failed is the call's failure; one read slowly says how long it took, which its answer's beginning
+      // didn't. A body let go unread is how an answer its caller didn't need ends, and says nothing: every refusal read
+      // by its status alone would otherwise be said fifteen seconds late.
       const ended = ({ how, received, elapsedMs }: AnswerEnd) => {
-        const answered = status !== undefined && ((status >= 200 && status < 300) || expected.includes(status)) ? "ok" : status !== undefined && status < 500 ? "refused" : "failed"
-        report(how === "stalled" ? "stalled" : answered, status, { reached: how === "done" ? trace.describe() : `answered, then its body ${how === "stalled" ? "stalled" : how === "unread" ? "went unread" : how} after ${received} bytes in ${elapsedMs} ms`, body: how, receivedBytes: received })
+        const reached = `answered, then its body ${how === "done" ? "came whole" : how} after ${received} bytes in ${elapsedMs} ms`
+        if (how === "stalled" || how === "failed") return report(how, status, { reached, body: how, receivedBytes: received })
+        const ms = Math.round(performance.now() - started)
+        if (how === "unread" || ms < SLOW_REQUEST_MS) return
+        const said = this.#requestLines.say([route, "body", how, status].join("/"))
+        const id = safeCorrelation(correlationId)
+        if (said) this.#options.log?.("cloud request", { route, stage: "body", body: how, ...(status !== undefined && { status }), elapsedMs: ms, receivedBytes: received, reached, ...(id && { correlationId: id }), repeats: said.repeats })
       }
       response = await timedByProgress((signal) => fetchWith(url, { ...init, signal: stoppingSignal(signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
         headersBy: answering.signal,
@@ -3117,7 +3125,7 @@ export class CloudAccounts {
       void fresh?.close().catch(() => undefined)
       trace.end()
     }
-    if (!response.body) report(response.ok || expected.includes(response.status) ? "ok" : response.status < 500 ? "refused" : "failed", response.status, { reached: trace.describe() })
+    report(response.ok || expected.includes(response.status) ? "ok" : response.status < 500 ? "refused" : "failed", response.status, { reached: trace.describe() })
     return response
   }
 
