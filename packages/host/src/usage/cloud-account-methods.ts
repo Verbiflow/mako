@@ -351,6 +351,8 @@ export interface CloudAccount {
   onThreadListings?(listener: (heard: AccountListNotice) => void): () => void
   /** Hears the cloud answer the account's link's heartbeat, about every 25 s while it's up; returns how to stop. */
   onAccountAnswered?(listener: () => void): () => void
+  /** Hears each call to the cloud end, by route and outcome: one that answered shows its server working; returns how to stop. */
+  onCloudRequest?(listener: (call: Pick<DiagnosticEvents["cloud.request"], "route" | "outcome" | "status" | "ms">) => void): () => void
   /** Hears each time this device's runtime is enrolled on a new link: its account's other devices' calls reach it from then. */
   onRuntimeLinked?(listener: () => void): () => void
   /** The account's automations calls (`@mako/protocol/automations-cloud`), through this Mac's device sign-in. */
@@ -553,6 +555,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   })
   const threadListeners = new Set<(heard: AccountListNotice) => void>()
   const answeredListeners = new Set<() => void>()
+  const requestListeners = new Set<(call: Pick<DiagnosticEvents["cloud.request"], "route" | "outcome" | "status" | "ms">) => void>()
   const automationListeners = new Set<() => void>()
   const runtimeListeners = new Set<() => void>()
   const recipeListeners = new Set<(repository?: string) => void>()
@@ -727,7 +730,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     },
     onFinLimitsChanged: () => finLimitsChanged?.(),
     onProjectReadChanged: projectReadChanged,
-    onRequest: request,
+    onRequest: (call) => {
+      request?.(call)
+      for (const listener of requestListeners) listener(call)
+    },
     sessions,
     ...(lending && { lending }),
     ...(runLogs && { outbox: runLogs }),
@@ -993,6 +999,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onAccountAnswered: (listener) => {
       answeredListeners.add(listener)
       return () => answeredListeners.delete(listener)
+    },
+    onCloudRequest: (listener) => {
+      requestListeners.add(listener)
+      return () => requestListeners.delete(listener)
     },
     onRuntimeLinked: (listener) => {
       runtimeListeners.add(listener)
