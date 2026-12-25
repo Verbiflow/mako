@@ -35,6 +35,8 @@ interface During {
   updates(read: number): LiveUpdate[]
   recorded(entries: Entry[], read: number): Entry[]
   is(entry: Entry): boolean
+  /** The harness starts a turn of its own as it writes, and says what it wrote only once the read is done. */
+  turn?: LiveUpdate[]
 }
 
 const output = (read: number) => `first line${Array.from({ length: read }, (_, line) => `\nline ${line + 2}`).join("")}`
@@ -49,6 +51,14 @@ const lateCall: During = {
   updates: (read) => read === 1 ? [{ kind: "tool", id: "call-late", title: "Note", name: "Note", status: "completed", output: "noted" }] : [],
   recorded: (entries, read) => read === 1 ? [...entries, { type: "tool", id: "call-late", name: "Note", status: "completed", input: "" }] : entries,
   is: (entry) => entry.type === "tool" && entry.id === "call-late",
+}
+
+/** A turn the harness starts of its own during the read: its record goes on past the blocks before it says so. */
+const ownTurn: During = {
+  updates: () => [],
+  recorded: (entries) => [...entries, { type: "text", id: "own", text: "Something it started on its own." }],
+  is: (entry) => entry.type === "text" && entry.text === "Something it started on its own.",
+  turn: [{ kind: "text", id: "own", text: "Something it started on its own." }],
 }
 
 /** What a window read leaves: whether the merge landed on the record as read, and how the conversation holds `is`. */
@@ -128,11 +138,21 @@ async function read(during: During, reads: number): Promise<Read[]> {
           const started = host.snapshot(id)!
           const updates = during.updates(at)
           record(during.recorded(entries, at))
+          if (during.turn) {
+            emit?.({ type: "live-session", session: session(binding!, "running", "run-own") })
+            await waitFor(() => host.snapshot(id)!.revision > started.revision, "the harness's turn was not flushed during the read")
+          }
           if (!updates.length) return
           emit?.({ type: "live-updates", id: binding!, updates })
           await waitFor(() => host.snapshot(id)!.revision > started.revision, "the update was not flushed during the read")
         }
         await host.windowSnapshot(id)
+        if (during.turn) {
+          const read = host.snapshot(id)!
+          emit?.({ type: "live-updates", id: binding!, updates: during.turn })
+          emit?.({ type: "live-session", session: session(binding!) })
+          await waitFor(() => host.snapshot(id)!.revision > read.revision && host.snapshot(id)!.session.status === "ready", "the harness's turn did not end")
+        }
         const snapshot = host.snapshot(id)!
         const call = snapshot.blocks.find((block) => block.type === "tool" && block.id === "watch")
         results.push({
@@ -162,4 +182,6 @@ for (const [at, each] of streamed.entries()) {
 const [late, after] = await read(lateCall, 2)
 assert.ok(!late!.landed && late!.shown === 1, `a read during which a call past what the merge covers flushed doesn't land (${JSON.stringify(late)})`)
 assert.equal(after!.shown, 1, `and the call stays in the conversation once after the next read (${JSON.stringify(after)})`)
+const [own] = await read(ownTurn, 1)
+assert.ok(!own!.landed && own!.shown === 1, `a read during which the harness started a turn of its own doesn't land, and what it said is in the conversation once (${JSON.stringify(own)})`)
 console.log(`Record merge read ends: a merge whose read outlasts a frame lands when it ends, over flushed output of a covered call (${JSON.stringify(streamed.at(-1))})`)

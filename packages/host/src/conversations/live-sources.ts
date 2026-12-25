@@ -965,10 +965,14 @@ export class LiveSources {
     const { dependencies } = this.access
     const before = resident.snapshot
     const generation = resident.generation
-    // Nothing changed since the read began. An update the harness sent meanwhile waits for its batch in `updates`, not
-    // yet in the snapshot's blocks: one that adds a block, which the record may already hold, would land it after a base
-    // that holds it too, so it is a change, as a flushed one is (`addsBlocks`).
-    const unmoved = () => resident.snapshot === before && !addsBlocks(before.blocks, resident.updates)
+    // Nothing the merge keeps changed since the read began. A frame that flushed updates only into blocks the merge
+    // covers changed nothing it keeps: it takes those blocks from the record (`movedUnder`), and a read that outlasted a
+    // frame while a covered call streamed never landed. An update the harness sent meanwhile waits for its batch in
+    // `updates`, not yet in the snapshot's blocks: one that adds a block, which the record may already hold, would land
+    // it after a base that holds it too, so it is a change, as a flushed one is (`addsBlocks`). A completion or a
+    // recovery is of every block it read, so it holds them all.
+    const unmoved = () => (resident.snapshot === before || (!completing && movedUnder(before, resident.snapshot, covered))) &&
+      !addsBlocks(resident.snapshot.blocks, resident.updates)
     const work = (async (): Promise<LiveSnapshot> => {
       try {
         const latest = await dependencies.history(path)
@@ -1027,14 +1031,16 @@ export class LiveSources {
           // it adds (`holdBase`); the same history, moved or decoded by
           // another build, is still the one it holds.
           const sameHistory = base !== null && (before.baseCoveredBlocks ?? 0) === covered && sameEntries(base.entries, refreshed.entries)
-          const next = { ...before, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined }
+          // Onto the conversation as it is when the merge lands: what flushed into the blocks it covers stays.
+          const mergedInto = (snapshot: LiveSnapshot): LiveSnapshot =>
+            ({ ...snapshot, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined })
           // An idle read no longer stages the history. A changed record can be the first work that needs
           // a copy, so give it the same sliced write as a turn and check ownership again after yielding.
-          if (before.baseSource && storedBase(next)) {
+          if (before.baseSource && storedBase(mergedInto(resident.snapshot))) {
             await resident.journal.writeAhead(refreshed)
             if (!current()) return this.access.stamp(resident.snapshot)
           }
-          resident.snapshot = next
+          resident.snapshot = mergedInto(resident.snapshot)
           this.access.flush(resident)
           if (completing) { completion?.applied(); if (recovering) recovery?.applied() }
           // A block the record held before was compared then; the record standing alone is one finding.
@@ -1334,6 +1340,19 @@ export function updateBinding(dependencies: Pick<Dependencies, "driver" | "nativ
 
 function isFork(snapshot: LiveSnapshot): boolean {
   return snapshot.control?.ancestry?.kind === "fork"
+}
+
+/**
+ * Whether `now` moved from `before` only by frames that flushed updates into the first `covered` blocks: each changed
+ * in place, every block past them the same, and nothing else but the revision and when it last showed work. A merge
+ * takes those blocks from the record, so what such a frame changed is nothing the merge keeps.
+ */
+function movedUnder(before: LiveSnapshot, now: LiveSnapshot, covered: number): boolean {
+  if (now.blocks.length !== before.blocks.length || covered > before.blocks.length) return false
+  for (let index = covered; index < before.blocks.length; index++) if (now.blocks[index] !== before.blocks[index]) return false
+  const keys = new Set([...Object.keys(before), ...Object.keys(now)] as (keyof LiveSnapshot)[])
+  for (const key of keys) if (key !== "blocks" && key !== "revision" && key !== "activityAt" && before[key] !== now[key]) return false
+  return true
 }
 
 /**
