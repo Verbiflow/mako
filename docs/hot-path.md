@@ -58,7 +58,15 @@ record alike (`heldByBase`). Nothing is read for it and nothing is awaited
 between the check and the cover, so a block said meanwhile is never covered
 unchecked; one the base doesn't hold, such as a note Mako gave, stays after
 the base, and the blocks before it are covered all the same
-(`scripts/test-record-merge-pending.ts`).
+(`scripts/test-record-merge-pending.ts`). The alignment leaves out what a
+harness declares only its stream keeps: a merge takes such a block from the
+stream with no mismatch, as it does a stopped turn's calls, so with the
+declarations a late call no record held read as held, and a base without it
+hid it. The duplicate goes only at that refresh, a window's read or the
+background sweep of journals (`settleBases`), not as the block arrives in a
+window already open; the
+record entries the cover pairs were reported as the record's own by the
+merge that read the base, so the cover reports nothing of its own.
 The conversation's history page the merge makes (`base`, up to 512 entries) is the
 page before with the turn's entries added: a window or another host over a
 direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)
