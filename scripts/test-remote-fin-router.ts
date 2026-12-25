@@ -251,9 +251,9 @@ for (const device of ["up", "off"] as const)
     const d = await desk(t)
     d.router.finRoster(d.key, d.locations, { revision: 1 })
     const fin = d.first
-    const answering = Promise.withResolvers<void>()
+    let asked = false
     const taking = Promise.withResolvers<void>()
-    d.state.beforeAnswer = () => (answering.resolve(), taking.promise)
+    d.state.beforeAnswer = () => ((asked = true), taking.promise)
     await d.restart(async (folder) => {
       if (device === "off") d.off()
       await writeFile(join(folder, "kept-answers.json"), JSON.stringify({ version: 1, answers: [{
@@ -268,7 +268,7 @@ for (const device of ["up", "off"] as const)
       await d.back()
     }
     // Held as it goes again, it's kept as the Fin's, so a host that stops again opens it the same way.
-    await answering.promise
+    await t.waitFor(() => assert.ok(asked, "the Fin's owner is asked"), { timeout: 3_000 })
     await new Promise((resolve) => setTimeout(resolve, 100))
     assert.deepEqual(JSON.parse(await readFile(join(d.root, "kept-answers.json"), "utf8")).answers.map((kept: { fin?: unknown }) => kept.fin),
       [{ parent: d.parent, thread: fin.thread }])
