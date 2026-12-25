@@ -924,7 +924,9 @@ test("the account's list is read to its end however long it takes while it keeps
       response.end(`"}`)
     },
   })
-  const mac = await signedIn(cloud)
+  const lines: Array<Record<string, string | number | boolean>> = []
+  const reported: DiagnosticEvents["cloud.request"][] = []
+  const mac = await signedIn(cloud, { log: (message, fields) => message === "cloud request" && fields?.route === "sessions.list" && void lines.push(fields), onRequest: (call) => call.route === "sessions.list" && void reported.push(call) })
   const started = performance.now()
   const moving = mac.accounts.sessionListings().then((listing) => ({ listing, ms: performance.now() - started }))
   await waitFor(() => sent.moving > 0, "the first list's bytes")
@@ -938,10 +940,19 @@ test("the account's list is read to its end however long it takes while it keeps
   assert.ok("error" in stop, "a list whose bytes stopped fails")
   assert.match(stop.error.message, /stopped arriving: nothing for 15 seconds after \d+ bytes/)
   assert.ok(stop.ms < 18_000, `it failed ${Math.round(stop.ms)} ms after it was asked, soon after its bytes stopped`)
+  // The stalled call's line says it stalled, how far its body got, and under which status its answer began.
+  const said = lines.filter((line) => line.outcome === "stalled")
+  assert.equal(said.length, 1)
+  assert.equal(said[0]?.status, 200)
+  assert.match(String(said[0]?.reached), /^answered, then its body stalled: nothing for 15 seconds after \d+ bytes in \d+ ms$/)
+  assert.deepEqual(reported.map((call) => call.outcome).sort(), ["ok", "ok", "stalled"])
 })
 
-test("an answer's body is timed by its progress: its headers by their deadline, a stall promptly, a slow reader never", async () => {
-  const stallMs = 300
+test("an answer's body is timed by its progress: its headers by their deadline, a stall or a trickle promptly, a slow reader never", async () => {
+  // As ANSWER_STALL_MS and ANSWER_SLOWEST, scaled down: 15 s becomes 600 ms, a minute's grace 1.5 s, 1 KB a second
+  // a byte a millisecond.
+  const stallMs = 600
+  const slowest = { graceMs: 1_500, bytesPerSecond: 1_000 }
   const chunks: Array<{ wait: number; bytes: number } | "stall"> = []
   const server = createServer(async (_request, response) => {
     const plan = chunks.splice(0)
@@ -950,6 +961,7 @@ test("an answer's body is timed by its progress: its headers by their deadline, 
     for (const step of plan) {
       if (step === "stall") return
       await sleep(step.wait)
+      if (response.destroyed) return
       response.write(Buffer.alloc(step.bytes, 1))
     }
     response.end()
@@ -964,13 +976,15 @@ test("an answer's body is timed by its progress: its headers by their deadline, 
   const read = (headersMs: number) => timedByProgress((signal) => undiciFetch(url, { signal, dispatcher: pool }), {
     headersBy: AbortSignal.timeout(headersMs),
     stallMs,
+    slowest,
     rebuild: (body, from) => new UndiciResponse(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
-    stalled: ({ received }) => new Error(`stalled after ${received} bytes`),
+    stalled: ({ kind, received }) => new Error(`${kind} after ${received} bytes`),
     unread: () => new Error("never read"),
   })
   const bytesOf = async (response: Awaited<ReturnType<typeof read>>) => (await response.arrayBuffer()).byteLength
 
-  // Moving: twelve chunks 150 ms apart take 1.8 s, six times the stall deadline and longer than the headers' 1 s.
+  // Moving: twelve chunks 150 ms apart take 1.8 s, three times the stall deadline, past the grace and longer than the
+  // headers' 1 s; each chunk earns more time than it took.
   chunks.push(...Array.from({ length: 12 }, () => ({ wait: 150, bytes: 512 })))
   const moving = await read(1_000)
   assert.equal(moving.status, 200)
@@ -980,17 +994,27 @@ test("an answer's body is timed by its progress: its headers by their deadline, 
   chunks.push({ wait: 0, bytes: 100 }, { wait: 50, bytes: 100 }, "stall")
   const stalled = await read(1_000)
   const asked = performance.now()
-  await assert.rejects(bytesOf(stalled), /stalled after 200 bytes/)
+  await assert.rejects(bytesOf(stalled), /silent after 200 bytes/)
   const failedIn = performance.now() - asked
-  assert.ok(failedIn >= stallMs && failedIn < stallMs + 400, `it failed ${Math.round(failedIn)} ms in`)
+  assert.ok(failedIn >= stallMs && failedIn < stallMs + 1_000, `it failed ${Math.round(failedIn)} ms in`)
 
-  // A reader that waits longer than the stall deadline between reads while the bytes are already here isn't failed.
+  // A trickle: a byte every 560 ms, each within the stall deadline (as a byte every 14 s against 15 s), fails once its
+  // waiting passes the grace and what its bytes earned. A body timed by its stalls alone read all twenty, for 11 s.
+  chunks.push(...Array.from({ length: 20 }, () => ({ wait: 560, bytes: 1 })))
+  const trickle = await read(1_000)
+  const trickled = performance.now()
+  await assert.rejects(bytesOf(trickle), /slow after [1-3] bytes/)
+  const cutIn = performance.now() - trickled
+  assert.ok(cutIn >= slowest.graceMs && cutIn < slowest.graceMs + 1_000, `the trickle was cut ${Math.round(cutIn)} ms in`)
+
+  // A reader that waits longer than the stall deadline and the grace between reads while the bytes are already here
+  // isn't failed: neither clock runs while nothing waits on the network.
   chunks.push({ wait: 0, bytes: 64 }, { wait: 0, bytes: 64 })
   const patient = await read(1_000)
   const reader = patient.body!.getReader()
   const first = await reader.read()
   let total = first.value?.byteLength ?? 0
-  await sleep(stallMs * 3)
+  await sleep(slowest.graceMs + stallMs)
   for (let next = await reader.read(); !next.done; next = await reader.read()) total += next.value.byteLength
   assert.equal(total, 128)
 
@@ -1021,6 +1045,7 @@ test("an answer nobody reads, or reads and cancels, lets its connection go", { t
   const read = (path: string) => timedByProgress((signal) => undiciFetch(`${url}${path}`, { signal, dispatcher: pool }), {
     headersBy: AbortSignal.timeout(5_000),
     stallMs,
+    slowest: { graceMs: 60_000, bytesPerSecond: 1_000 },
     rebuild: (body, from) => new UndiciResponse(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
     stalled: ({ received }) => new Error(`stalled after ${received} bytes`),
     unread: () => new Error("never read"),

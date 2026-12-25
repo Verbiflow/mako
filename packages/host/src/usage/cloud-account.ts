@@ -180,6 +180,14 @@ const CONNECT_MOST_MS = connectingWithin(undefined)
  * one deadline over headers and body failed it every time.
  */
 const ANSWER_STALL_MS = 15_000
+/**
+ * The slowest an answer's body is read at: its time waiting on the network may reach a minute, and as long again as
+ * its bytes take at 1 KB a second. A server trickling a byte at a time, each within `ANSWER_STALL_MS`, fails within
+ * about a minute. The slowest moving list measured (5,000 rows, 5.8 MB, at 64 kbit/s: about 8 KB a second, 12
+ * minutes) earns eight times the time it needs, so no slow link is cut however large its answer. A ceiling from the
+ * length the answer gives can't serve: the cloud's edge compresses JSON and then says none.
+ */
+const ANSWER_SLOWEST = { graceMs: 60_000, bytesPerSecond: 1_000 }
 const NETWORK_BURST_MS = 200
 /** Freshness for background refreshes; the last account reading survives this deadline. */
 export const CLOUD_FIN_LIMITS_MS = 30_000
@@ -3006,6 +3014,8 @@ export class CloudAccounts {
       drop()
       this.#checkEnrollment(scope)
       if (this.#token?.token === token) this.#token = undefined
+      // Its body is never read: let it go, so it holds no connection.
+      void response.body?.cancel().catch(() => undefined)
       return this.#call(route, method, path, body, true, answers, correlationId, scope)
     }
     if (!response.ok && answers !== "any" && !answers.includes(response.status)) {
@@ -3076,15 +3086,23 @@ export class CloudAccounts {
       // Authentication and local validation are complete. A dropped admission may have allocated a machine.
       admitting = finAdmission(route)
       // `answering` bounds the wait for the answer's headers; its body is read for as long as it keeps arriving.
+      let status: number | undefined
       response = await timedByProgress((signal) => fetchWith(url, { ...init, signal: stoppingSignal(signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
         headersBy: answering.signal,
         stallMs: ANSWER_STALL_MS,
-        rebuild: (body, from) => new Response(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
+        slowest: ANSWER_SLOWEST,
+        rebuild: (body, from) => {
+          status = from.status
+          return new Response(body, { status: from.status, statusText: from.statusText, headers: from.headers })
+        },
         unread: () => new CloudAccountError("The Mako cloud's answer wasn't read in time."),
-        stalled: ({ received, elapsedMs, stallMs }) => {
-          const id = safeCorrelation(correlationId)
-          this.#options.log?.("cloud answer stalled", { route, receivedBytes: received, elapsedMs, ...(id && { correlationId: id }) })
-          return new CloudAccountError(`The Mako cloud's answer stopped arriving: nothing for ${stallMs / 1000} seconds after ${received} bytes.`)
+        stalled: ({ kind, received, elapsedMs, stallMs }) => {
+          // The call's own line says it stalled: its answer began, then its body stopped or slowed past the slowest.
+          const words = kind === "silent" ? `nothing for ${stallMs / 1000} seconds` : `slower than ${ANSWER_SLOWEST.bytesPerSecond / 1000} KB a second`
+          report("stalled", status, { reached: `answered, then its body stalled: ${words} after ${received} bytes in ${elapsedMs} ms` })
+          return new CloudAccountError(kind === "silent"
+            ? `The Mako cloud's answer stopped arriving: nothing for ${stallMs / 1000} seconds after ${received} bytes.`
+            : `The Mako cloud's answer came too slowly: ${received} bytes in ${Math.round(elapsedMs / 1000)} seconds.`)
         },
       })
     } catch (error) {

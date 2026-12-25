@@ -925,9 +925,12 @@ own 10-second limit on a handshake is raised to the slowest path's so it doesn't
 start, every call needing a new connection at 3 seconds each way failed before it went out (its handshakes take 12
 seconds, its answer 6 more), and undici closes a connection idle for 4 seconds, so most calls at that delay need one.
 Its body is then read for as long as it keeps arriving, and fails once nothing of it has
-come for 15 seconds (`ANSWER_STALL_MS`, `timedByProgress`), logged as `cloud answer stalled` with the bytes it got.
-The stall clock runs only while the body is read and waits on the network, so a reader slower than the network isn't
-failed. One deadline over headers and body failed the account's list on every read on a slow path: measured through
+come for 15 seconds (`ANSWER_STALL_MS`, `timedByProgress`), or once it comes slower than the slowest a body is read at
+(`ANSWER_SLOWEST`): its waiting may reach a minute and as long again as its bytes take at 1 KB a second, so a server
+trickling a byte at a time fails in about a minute while 5,000 rows at 64 kbit/s (5.8 MB in 12 minutes) earn eight
+times what they need. A ceiling from the answer's length can't serve: the cloud's edge compresses JSON and says none.
+The call's `cloud request` line then says `stalled`, with how far its body got. Both clocks run only while the body is
+read and waits on the network, so a reader slower than the network isn't failed. One deadline over headers and body failed the account's list on every read on a slow path: measured through
 a proxy modelling the path (TCP's slow start, and the handshakes of a new connection), 500 rows (about 575 KB) failed
 at 1.5 s each way, at 3 s each way on a kept connection, and at 64 or 128 kbit/s, and now arrive in 15 to 73 seconds.
 

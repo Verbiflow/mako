@@ -103,7 +103,7 @@ export interface DiagnosticEvents {
    * One call to the Mako cloud and how it went: `refused` is a 4xx, `failed` a 5xx, `unreachable` no answer.
    * `correlationId` is a random ID sent with the call, which names the same call in the cloud's logs and traces.
    */
-  "cloud.request": { route: CloudRoute; outcome: "ok" | "refused" | "failed" | "unreachable"; status?: number; ms: number; correlationId: string }
+  "cloud.request": { route: CloudRoute; outcome: "ok" | "refused" | "failed" | "unreachable" | "stalled"; status?: number; ms: number; correlationId: string }
   /**
    * A traced update from another device (its owner traces one in 25, and every one that starts or ends a turn, asks or
    * answers), heard here `heardMs` after its owner emitted it, by the two clocks. `prompt`: it carried a message the
