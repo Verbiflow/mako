@@ -130,10 +130,8 @@ function openHeld(path: string, options: { readOnly?: true } = {}): DatabaseSync
   }
 }
 
-/** Whether SQLite refused a write because the file is read-only (8): a mode a restore or a sudo run can leave on it. */
-function readOnlyFile(error: unknown): boolean {
-  return ((SqliteCode.safeParse(error).data ?? 0) & 255) === 8
-}
+/** SQLite refusing a write because the file is read-only (8): a mode a restore or a sudo run can leave on it. */
+const ReadOnlyFile = z.lazy(() => z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.int().refine(code => (code & 255) === 8) }))
 
 /**
  * Writes the held file at `path` again as one this desktop can, without the holds in `drop` (a JSON array of id and
@@ -178,7 +176,7 @@ export function holdRefusal(folder: string, key: PeerReadingKey, reason: PeerRef
   const row = [readingId(key), digest(key.account), digest(key.device), reason] as const
   try { return hold(path, ...row) }
   catch (error) {
-    if (!readOnlyFile(error)) throw error
+    if (!ReadOnlyFile.safeParse(error).success) throw error
     remakeHeld(path)
     return hold(path, ...row)
   }
@@ -485,7 +483,7 @@ export class PeerReadingStore {
         try { db.prepare("DELETE FROM held WHERE (id, reason) IN (SELECT value->>0, value->>1 FROM json_each(?))").run(pairs) }
         finally { db.close() }
       } catch (error) {
-        if (!readOnlyFile(error)) throw error
+        if (!ReadOnlyFile.safeParse(error).success) throw error
         remakeHeld(this.#held, pairs)
       }
     } catch (error) {
