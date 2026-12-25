@@ -117,8 +117,9 @@ type CaptureStep = "written" | "synced" | "sliced" | "versioned" | "stamped" | "
 export class ChunkListIndex {
   /** Each hash's eight words, in the list's order. */
   readonly #words: Uint32Array
-  /** The hashes by their first six bytes: the first's index, and any others' after it. */
-  readonly #byPrefix = new Map<number, number | number[]>()
+  /** The hashes by their first six bytes: the first's index, and any others' with the same six. */
+  readonly #byPrefix = new Map<number, number>()
+  readonly #alsoByPrefix = new Map<number, number[]>()
   constructor(list: Uint8Array) {
     const bytes = Buffer.from(list.buffer, list.byteOffset, list.byteLength)
     const count = Math.floor(bytes.length / HASH_BYTES)
@@ -127,19 +128,17 @@ export class ChunkListIndex {
       const at = each * HASH_BYTES
       for (let word = 0; word < WORDS; word++) this.#words[each * WORDS + word] = bytes.readUInt32BE(at + word * 4)
       const prefix = prefixOf(bytes, at)
-      const found = this.#byPrefix.get(prefix)
-      if (found === undefined) this.#byPrefix.set(prefix, each)
-      else if (typeof found === "number") this.#byPrefix.set(prefix, [found, each])
-      else found.push(each)
+      if (!this.#byPrefix.has(prefix)) this.#byPrefix.set(prefix, each)
+      else this.#alsoByPrefix.set(prefix, [...(this.#alsoByPrefix.get(prefix) ?? []), each])
     }
   }
 
   /** Whether the hash at `at` in `other` is one of this list's. */
   has(other: Buffer, at: number): boolean {
-    const found = this.#byPrefix.get(prefixOf(other, at))
-    if (found === undefined) return false
-    if (typeof found === "number") return this.#same(found, other, at)
-    return found.some((each) => this.#same(each, other, at))
+    const prefix = prefixOf(other, at)
+    const first = this.#byPrefix.get(prefix)
+    if (first === undefined) return false
+    return this.#same(first, other, at) || (this.#alsoByPrefix.get(prefix)?.some((each) => this.#same(each, other, at)) ?? false)
   }
 
   #same(each: number, other: Buffer, at: number): boolean {
