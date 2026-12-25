@@ -1307,7 +1307,7 @@ for (const errcode of [5, 10, 7]) test(`a held file SQLite can't read for now ($
 })
 
 /** Saves `row`'s copy in the store in `path` again, as a launch that read it would. */
-function saveAgain(path: string, row: ListedSession) {
+function saveAgain(path: string, row: PeerReadingRow) {
   const store = new PeerReadingStore(path)
   store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now())
   store.close()
@@ -1317,7 +1317,7 @@ function saveAgain(path: string, row: ListedSession) {
  * A held file no launch will read: it lets every copy go and goes, so the launch after reads what was saved since,
  * rather than every launch reading no copy.
  */
-async function lettingGoOf(t: TestContext, path: string, row: ListedSession, other: ListedSession, why: string, code: number | null) {
+async function lettingGoOf(t: TestContext, path: string, row: PeerReadingRow, other: PeerReadingRow, why: string, code: number | null) {
   const options = { authorized: () => true, read: async () => undefined }
   const file = join(path, "peer-refusals-held.db")
   const unread = linesFrom(t, "Could not read the owners' refusals")
@@ -1466,7 +1466,7 @@ test("a held file this desktop can't write, in a folder it can, still keeps new 
  * Holds `row` beside the store in `path`, makes the held file read-only, holds `other` too, and opens the store: both
  * are kept, recorded and taken from the file, with nothing left for the next open.
  */
-async function readOnlyHeld(t: TestContext, path: string, row: ListedSession, other: ListedSession) {
+async function readOnlyHeld(t: TestContext, path: string, row: PeerReadingRow, other: PeerReadingRow) {
   const file = join(path, "peer-refusals-held.db")
   holdRefusal(path, row, "sharing")
   chmodSync(file, 0o444)
