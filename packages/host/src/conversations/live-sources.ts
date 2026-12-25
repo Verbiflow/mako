@@ -969,13 +969,15 @@ export class LiveSources {
     const onlyOpening = uncovered.every((block) => block.type === "event" && block.setup === true)
     // A batch withdrew a block the base covers, and another stands past the count: the base still holds the one
     // withdrawn, which the base alone can't tell from the one said in its place. The record can, so it's read, and
-    // what it holds past the count is covered with the merge (`heldIn`); while it holds less, nothing merges.
-    const withdrawnUnder = !completing && !onlyOpening && resident.withdrawnUnderBase === true
+    // what it holds past the count is covered with the merge (`heldIn`); while it holds less, nothing merges. A block
+    // no record holds, before one it may, keeps the count short of that one for good, so nothing is read for it.
+    const staleBase = !completing && !onlyOpening && resident.withdrawnUnderBase === true && provider !== undefined &&
+      recordable(uncovered, provider)
     // A fork that hasn't opened a session of its own has only the copy it began from: its parent's record goes on past the fork.
     if (!path || !nativeId || ((!completing) && (resident.opening || resident.transferring)) || (isFork(resident.snapshot) && !binding) ||
         resident.snapshot.session.status === "running" ||
         resident.snapshot.requests.some((request) => request.status === "dispatching") ||
-        (!completing && resident.snapshot.blocks.length > 0 && (!binding?.includesBase || (!onlyOpening && !withdrawnUnder))))
+        (!completing && resident.snapshot.blocks.length > 0 && (!binding?.includesBase || (!onlyOpening && !staleBase))))
       return this.access.snapshot(id)
     const pending = this.refreshes.get(id)
     if (pending) return pending
@@ -995,7 +997,7 @@ export class LiveSources {
           return this.access.stamp(resident.snapshot)
         if (completing && latest.ref.copyOnly) return this.access.stamp(resident.snapshot)
         if (recovering && (latest.preview || latest.unread?.length)) return this.access.stamp(resident.snapshot)
-        if (withdrawnUnder) {
+        if (staleBase) {
           const held = heldIn(latest.entries, before.blocks, covered, provider)
           if (!before.blocks.slice(held).every((block) => block.type === "event" && block.setup === true)) return this.access.stamp(resident.snapshot)
           covered = held
@@ -1057,7 +1059,7 @@ export class LiveSources {
             if (!current()) return this.access.stamp(resident.snapshot)
           }
           // What the record held past the count is covered by the binding too, as `heldByBase` covers it.
-          resident.snapshot = withdrawnUnder ? coveredTo(next, covered) : next
+          resident.snapshot = staleBase ? coveredTo(next, covered) : next
           resident.withdrawnUnderBase = false
           this.access.flush(resident)
           if (completing) { completion?.applied(); if (recovering) recovery?.applied() }
@@ -1382,6 +1384,16 @@ function heldByBase(resident: Resident): number | undefined {
   alignedWith.set(blocks, base)
   const held = heldIn(base.entries, blocks, covered, base.ref.harness)
   return held > covered ? held : undefined
+}
+
+/**
+ * Whether a record could hold every block of `uncovered` but the last opening notices: none it never holds, an opening
+ * notice or a block the harness doesn't record, stands before one it may, which the covered count can't pass it to.
+ */
+function recordable(uncovered: readonly Entry[], harness: string): boolean {
+  const differences = streamDifferences(harness)
+  const unheld = uncovered.findIndex((block) => (block.type === "event" && block.setup === true) || declaredStreamOnly(differences, block))
+  return unheld < 0 || uncovered.slice(unheld).every((block) => block.type === "event" && block.setup === true)
 }
 
 /**
