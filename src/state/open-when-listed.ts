@@ -1,5 +1,6 @@
 import { acpStore } from "@/state/acp-state"
 import { inboxView } from "@/state/inbox-view"
+import { onWindowChange, windowChanging } from "@/state/screen-origin"
 import { threadsStore } from "@/state/thread-store"
 import { viewerStore } from "@/state/viewer"
 
@@ -26,13 +27,12 @@ const restores = new Set<ListedOpenCause>(["launch", "reload"])
  *
  * Unless the person did anything meanwhile, which leaves the screen theirs. Three things let the ask go: an explicit
  * open moved `inboxView`'s intent (the Inbox, Automations and Pulls included); what's on screen changed, the active
- * conversation, the Thread viewed or the panes, however it changed and even if it changed back, unless it's the
- * window's own start choosing (`asWindow`); or the person typed or sent (`personActed`). A person's ask outranks the
- * window's own restore. There's no timer: an ask nothing lets go of waits for its listing, or the next ask.
+ * conversation, the Thread viewed or the panes, however it changed and even if it changed back, unless the window made
+ * the change itself (`asWindow` in `screen-origin.ts`); or the person typed or sent (`personActed`). A person's ask
+ * outranks the window's own restore. There's no timer: an ask nothing lets go of waits for its listing, or the next.
  */
 let held: HeldOpen | undefined
 let unwatch: (() => void) | undefined
-let windowChoosing = false
 
 /** What's on screen: the active conversation, the Thread viewed, and which pane shows which tab. */
 function screen(): string {
@@ -46,7 +46,7 @@ function letGo(): void {
   unwatch = undefined
 }
 
-/** Holds `ask`, and lets it go at the first change to what's on screen that isn't the window's own start. */
+/** Holds `ask`, and lets it go at the first change to what's on screen that the window didn't make itself. */
 function hold(ask: HeldOpen): void {
   held = ask
   if (unwatch) return
@@ -55,9 +55,15 @@ function hold(ask: HeldOpen): void {
     const now = screen()
     if (now === shown) return
     shown = now
-    if (!windowChoosing) letGo()
+    if (!windowChanging()) letGo()
   }
-  const stops = [acpStore.subscribe(changed), threadsStore.subscribe(changed), viewerStore.subscribe(changed)]
+  const window = onWindowChange({
+    starting: () => {
+      if (screen() !== shown) letGo()
+    },
+    settled: () => void (shown = screen()),
+  })
+  const stops = [acpStore.subscribe(changed), threadsStore.subscribe(changed), viewerStore.subscribe(changed), window]
   unwatch = () => stops.forEach((stop) => stop())
 }
 
@@ -76,19 +82,6 @@ export function openWhenListed(id: string, cause: ListedOpenCause, open: (id: st
     return
   }
   hold({ id, cause, open, current: mine })
-}
-
-/**
- * Runs the window's own start choosing what it shows meanwhile (the newest it lists, the one it last showed, or New):
- * the window's doing, not the person's, so it lets no held ask go.
- */
-export function asWindow(choose: () => void): void {
-  windowChoosing = true
-  try {
-    choose()
-  } finally {
-    windowChoosing = false
-  }
 }
 
 /** The person typed in a composer or sent: they're at work where they are, and a held ask is let go. */
