@@ -22,6 +22,7 @@ import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { harnessList, harnessModelEndpoint } from "./harness-declarations.mjs"
+import { activeSeal, sealChild, sealRefusal, withoutNpmGuard } from "./harness-seal.mjs"
 import { assertRealModels } from "./real-models.mjs"
 
 /** What seals a host: `packages/host/src/harnesses/sealed-launch.ts` reads the same name. */
@@ -173,6 +174,9 @@ function hold(harness, command, args, env, cwd) {
   const own = onUsersFolders(harness, env)
   // What a test does about it first: a home of its own, which names the harness's folders.
   if (own) refuse(`starting ${shown} ${own.replace("the user's", "the person's")}${inUsersHome(env) ? ", where a model on this computer may be a proxy to their account" : ""}; give it a home of its own that names its folders (sandboxed in scripts/harness-sandbox.ts makes one)`, "prompts on their own sign-ins and settings")
+  // Its home and folders as given, under the seal: a test's own, never another person's (`harness-seal.mjs`).
+  const outside = sealRefusal(env)
+  if (outside) refuse(`starting ${shown} ${outside}; give it a home of its own in the temporary folder (sandboxed in scripts/harness-sandbox.ts makes one)`, "prompts on sign-ins outside a test's folders")
   const endpoint = harnessModelEndpoint(harness)
   const place = endpoint ? endpoint.read({ env, cwd, home: launchHome(env), args }) : { at: `${harness}'s own default`, here: false }
   if (!place.here) refuse(`starting ${shown} with no stand-in for its model (pointNowhere or pointAt in scripts/scripted-harness-env.ts sets one)`, `prompts to ${place.at}, which isn't on this computer`)
@@ -407,8 +411,12 @@ export function shimLaunch(name, args, env = process.env, cwd = process.cwd()) {
   process.exit(127)
 }
 
-/** `NODE_OPTIONS` with this guard in it, for a process's main thread; a worker thread loads it by `withWorkerGuard`. */
-function withGuard(options = "") {
+/**
+ * `NODE_OPTIONS` with this guard in it, for a process's main thread; a worker thread loads it by `withWorkerGuard`. By
+ * its file, never the `.npmrc`'s package name, which a child in a folder outside this checkout couldn't find.
+ */
+export function withGuard(given = "") {
+  const options = withoutNpmGuard(given)
   return options.includes(GUARD) ? options : `${options} --import=${GUARD.includes(" ") ? JSON.stringify(GUARD) : GUARD}`.trim()
 }
 
@@ -433,12 +441,15 @@ const searchedWithoutPath = () => onWindows
   : ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 
 /**
- * A child's environment, sealed: `MAKO_SEALED=1`, this guard in its `NODE_OPTIONS` for any Node it starts, and the
+ * A child's environment, sealed: held to the seal's home and folders (`sealChild`), `MAKO_SEALED=1`, this guard in its
+ * `NODE_OPTIONS` for any Node it starts, and the
  * shims first on its PATH for anything else, with zsh and bash given the guard's startup files and functions, which
  * put the shims first again after the person's own startup files run. An environment with no PATH (`{ HOME }`) gets
  * the shims before the folders its shell would search without one, so a harness there is found through its shim.
  */
-export function sealed(env) {
+export function sealed(given) {
+  const seal = activeSeal()
+  const env = seal ? sealChild(given, seal) : given
   const next = { ...env, [SEALED_VARIABLE]: "1", NODE_OPTIONS: withGuard(withoutWorkerGuard(env.NODE_OPTIONS)) }
   const { folder } = shimFolder()
   // One folder of shims, first: a parent's (or another checkout's) is taken out, so no shim runs another.

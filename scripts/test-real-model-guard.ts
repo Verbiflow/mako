@@ -1023,6 +1023,8 @@ try {
       rmSync(link, { force: true })
     }
     if (process.platform === "darwin") assert.throws(() => readPersonSignIns(userInfo().homedir.toUpperCase()), refusal, "their home in another case")
+    // This process's HOME is the seal's own: as the person's, the refusal comes before their keychain is read.
+    process.env["HOME"] = userInfo().homedir
     assert.throws(() => readPersonSignIns(nobody), refusal, "a stand-in folder under their HOME")
     process.env["HOME"] = nobody
     process.env["CURSOR_API_KEY"] = "this-shell's-cursor-key"
@@ -1554,7 +1556,9 @@ try {
     for (const [harness, variable, extra] of homes) {
       const { args, launch } = pointed(harness, extra)
       assert.throws(() => execFileSync(executableOf(harness), args, { ...launch, stdio: "pipe" }), inPersonsHome(harness, variable), `${harness} with its ${variable} the person's`)
-      if (!onWindows) assert.throws(() => byNameInShell(executableOf(harness), args, launch), inPersonsHome(harness, variable), `and through its shim`)
+      // Through a shell, the seal replaces the person's home or folder at the spawn, so the shim sees a test's own and the
+      // launch starts there (docs/development.md, "The seal").
+      if (!onWindows) byNameInShell(executableOf(harness), args, launch)
     }
     const { args, launch } = pointed("claude", {})
     const without = (env: NodeJS.ProcessEnv, ...names: string[]) => Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(name)))
@@ -1571,7 +1575,8 @@ try {
       const named = pointed(harness, {})
       const unnamed = new RegExp(`refused starting ${harness} \\(.*\\) without naming its ${variable}, .*; give it a home of its own that names its folders \\(sandboxed in scripts/harness-sandbox\\.ts makes one\\): it sends`)
       assert.throws(() => execFileSync(executableOf(harness), named.args, { ...named.launch, env: without(named.launch.env, variable), stdio: "pipe" }), unnamed, `${harness} without its ${variable}`)
-      if (!onWindows) assert.throws(() => byNameInShell(executableOf(harness), named.args, { ...named.launch, env: without(named.launch.env, variable) }), unnamed, "and through its shim")
+      // Through a shell, the seal names it from the launch's own home at the spawn, so the shim sees it named.
+      if (!onWindows) byNameInShell(executableOf(harness), named.args, { ...named.launch, env: without(named.launch.env, variable) })
       execFileSync(executableOf(harness), named.args, named.launch)
     }
 

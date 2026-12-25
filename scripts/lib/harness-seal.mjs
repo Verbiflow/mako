@@ -366,6 +366,22 @@ export function installChild(seal, env = process.env) {
   return seal
 }
 
+/** How the root `.npmrc` loads the guard into what npm starts (`packages/seal`). */
+const NPM_GUARD = /(^|\s)--import[= ]@mako\/seal(?=\s|$)/g
+/** `NODE_OPTIONS` without the `.npmrc`'s guard entry, every other option kept. */
+export const withoutNpmGuard = (options = "") => options.replace(NPM_GUARD, "$1").replace(/\s+/g, " ").trim()
+
+/**
+ * Whether this process starts no test, so the guard stays out of it: npm runs it for a script that builds, lints,
+ * installs or starts the person's own app (`inertScripts`, decided by what each script runs), and no sealed tree is
+ * above it. An unknown script is a test's. Inside a sealed tree a build stays sealed, as a test may run one.
+ */
+export function inertHere(env = process.env) {
+  const event = env.npm_lifecycle_event
+  if (!event || sealAt(env[MARKER_VARIABLE])) return false
+  return declarations().inertScripts?.[env.npm_package_name ?? ""]?.includes(event) ?? false
+}
+
 let active
 /** Seals this process: a child of the sealed tree its marker names, else the top of a new one. */
 export function installSeal(env = process.env) {

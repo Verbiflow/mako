@@ -22,7 +22,8 @@
 import cp from "node:child_process"
 import module, { syncBuiltinESMExports } from "node:module"
 import workers from "node:worker_threads"
-import { check, checkThisProcess, loadCheck, loadsWorkerGuard, sealed, SEALED_VARIABLE, withWorkerGuard } from "./harness-launch-check.mjs"
+import { check, checkThisProcess, loadCheck, loadsWorkerGuard, sealed, SEALED_VARIABLE, withGuard, withWorkerGuard } from "./harness-launch-check.mjs"
+import { inertHere, installSeal, withoutNpmGuard } from "./harness-seal.mjs"
 import { realModelsAllowed } from "./real-models.mjs"
 
 export { SEALED_VARIABLE }
@@ -39,8 +40,19 @@ function normalized(args, options) {
   return Array.isArray(args) ? { args: args.map(String), options: options ?? {} } : { args: [], options: args ?? {} }
 }
 
-if (!globalThis[INSTALLED] && !realModelsAllowed()) {
+if (!globalThis[INSTALLED] && (realModelsAllowed() || inertHere(process.env))) {
+  // Opted in, or a build, lint, install or the person's own app (`npm run dev`): nothing is sealed, and what it starts
+  // doesn't load the guard by its `.npmrc` name, which a Node in a folder outside this checkout couldn't find.
   globalThis[INSTALLED] = true
+  if (process.env.NODE_OPTIONS) process.env.NODE_OPTIONS = withoutNpmGuard(process.env.NODE_OPTIONS)
+}
+if (!globalThis[INSTALLED]) {
+  globalThis[INSTALLED] = true
+  // What this process starts loads the guard by its file, wherever it runs (the `.npmrc` names it by its package).
+  if (process.env.NODE_OPTIONS) process.env.NODE_OPTIONS = withGuard(process.env.NODE_OPTIONS)
+  // This process in a home of its own, the top of a sealed tree or a child of one (`harness-seal.mjs`), before anything
+  // reads its home: a harness it starts finds no sign-in of the person's, whatever starts it.
+  installSeal(process.env)
   // A host this process builds in itself is sealed too: `HarnessAccounts` reads it when it's made.
   process.env[SEALED_VARIABLE] = "1"
   checkThisProcess()

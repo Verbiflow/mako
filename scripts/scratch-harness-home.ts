@@ -143,9 +143,10 @@ export function isPersonsHome(folder: string): boolean {
 /**
  * The person's sign-ins, read once; nothing here writes anywhere. A harness given them sends to the person's accounts,
  * so reading their own home's takes the real-model opt-in (`lib/real-models.mjs`): every scratch home and packaged app
- * signed in as them comes through here. A test's stand-in person, with a home and HOME of its own, needs none.
+ * signed in as them comes through here. A test's stand-in person, with a home and HOME of its own, needs none. With
+ * no folder given it reads the person's own, whatever `HOME` says: a sealed test's is a home of its own.
  */
-export function readPersonSignIns(real = homedir()): PersonSignIns {
+export function readPersonSignIns(real = userInfo().homedir): PersonSignIns {
   // Their keychain is read under this process's HOME whatever `real` is, so a stand-in person needs a HOME of its own too.
   const theirs = isPersonsHome(real) || isPersonsHome(homedir())
   if (theirs) assertRealModels("a run signed in as the person", "prompts to the person's own harness accounts")
