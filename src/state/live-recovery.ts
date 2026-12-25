@@ -85,12 +85,13 @@ function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "re
 /**
  * Whether the stream left the start `snapshot` is of while a read was out: the last batch it heard (`heard`) is of a
  * start `snapshot` can't be placed against (another data root's, or one without a generation; one of the same start
- * always can), and nothing has said `snapshot`'s start since. The last batch by arrival is the stream's word: one host
- * connection sends a conversation's batches in the order its host made them, and a batch of another start is one its
- * host sent after it restarted.
+ * always can). The last batch by arrival is the stream's word: one host connection sends a conversation's batches in
+ * the order its host made them, and a batch of another start is one its host sent after it restarted. The start
+ * that's current decides only for a start that can't be ordered against what's held (`goesOn`, `readVerdict`,
+ * `takeSnapshot`), so an answer whose start can be ordered against the stream's may say its own.
  */
-function leftByStream(id: string, snapshot: Pick<LiveSnapshot, "revision" | "epoch">, heard: ReadOut["heard"]): boolean {
-  return heard !== undefined && snapshot.epoch !== currentStarts.get(id) && olderLiveVersion(snapshot, heard) === undefined
+function leftByStream(snapshot: Pick<LiveSnapshot, "revision" | "epoch">, heard: ReadOut["heard"]): boolean {
+  return heard !== undefined && olderLiveVersion(snapshot, heard) === undefined
 }
 
 /**
@@ -147,7 +148,7 @@ function answerVerdict(read: LiveRead, snapshot: LiveSnapshot): "take" | "waited
  */
 function takeAnswer<Answer>(read: LiveRead, snapshot: LiveSnapshot, answer: Answer, take: Take<Answer>): void {
   const id = snapshot.session.id
-  const left = read.out !== undefined && read.id === id && leftByStream(id, snapshot, read.out.heard)
+  const left = read.out !== undefined && read.id === id && leftByStream(snapshot, read.out.heard)
   const verdict = answerVerdict(read, snapshot)
   takeLeft(id, left, () => {
     if (verdict === "take" || verdict === "waited") take(snapshot, answer)
@@ -164,7 +165,7 @@ function takeAnswer<Answer>(read: LiveRead, snapshot: LiveSnapshot, answer: Answ
 const leftStarts = new Set<string>()
 
 function takeLeft(id: string, left: boolean, take: () => void): void {
-  if (!left || leftStarts.has(id)) return take()
+  if (!left) return take()
   leftStarts.add(id)
   try {
     take()
@@ -661,7 +662,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
         if (held?.kind === "live") dropHeld(held)
       }
       else if (snapshot) {
-        const left = snapshot.session.id === id && leftByStream(id, snapshot, read.heard)
+        const left = snapshot.session.id === id && leftByStream(snapshot, read.heard)
         takeLeft(id, left, () => applyLiveSnapshot(snapshot, undefined, covers, fresh && !read.moved))
         if (!snapshot.copy) keptPages?.(snapshot)
       }
