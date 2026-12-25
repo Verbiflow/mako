@@ -3,7 +3,7 @@ import { build } from "esbuild"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { randomUUID } from "node:crypto"
-import { copyFile, mkdir, rm, symlink, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { join, resolve } from "node:path"
 import { DesktopChannel } from "@mako/host/control/desktop-channel"
@@ -18,7 +18,12 @@ await copyFile(resolve("dist-electron/preload.cjs"), join(root, "preload.cjs"))
 // Main's live video page, beside it as in a build: the host asks this desktop to encode through it.
 for (const file of ["live-video.html", "live-video-page.js", "live-video-preload.cjs"]) await copyFile(resolve("dist-electron", file), join(root, file))
 await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-crash-fixture", version: "0.0.1", type: "module", main: "check.mjs" }))
-await build({ entryPoints: ["scripts/desktop-crash-check.ts"], bundle: true, platform: "node", format: "esm", packages: "external", outfile: join(root, "check.mjs") })
+/** Restart's lazy module stays apart from the check, as it does in a build, and is loaded from beside it. */
+const hungHostApart = { name: "hung-host apart", setup: (built) => built.onResolve({ filter: /^\.\/hung-host\.js$/ }, () => ({ path: "./hung-host.js", external: true })) }
+await build({ entryPoints: ["scripts/desktop-crash-check.ts"], bundle: true, platform: "node", format: "esm", packages: "external", outfile: join(root, "check.mjs"), plugins: [hungHostApart] })
+// Under another name till the check puts it in place: its first Restart meets it missing, as when the app's files change
+// under a running Mako.
+await build({ entryPoints: ["electron/hung-host.ts"], bundle: true, platform: "node", format: "esm", packages: "external", outfile: join(root, "hung-host.staged.js") })
 const dataRoot = join(root, "profile")
 const location = runtimeLocation(dataRoot)
 await mkdir(location.directory, { recursive: true, mode: 0o700 })
@@ -42,9 +47,8 @@ const video = randomUUID()
 let host = await startHost()
 /** Once the check asks, a page loads as the desk does: it listens only once it has loaded, then boots. */
 let servesBootingDesk = false
-/** The check's verdict, "passed" or "failed", posted before its app.exit. */
-let report
-const reported = new Promise((resolve) => { report = resolve })
+/** Hears the running check's verdict, "passed" or "failed", posted before its app.exit. */
+let report = (_verdict) => {}
 const page = createServer((request, response) => {
   void (async () => {
     if (request.method === "POST" && request.url === "/verdict") {
@@ -72,6 +76,9 @@ const page = createServer((request, response) => {
     } else if (request.method === "POST" && request.url === "/hang-boot") {
       bootHangs = true
       response.end("hang-boot")
+    } else if (request.method === "POST" && request.url === "/place-hung-host") {
+      await rename(join(root, "hung-host.staged.js"), join(root, "hung-host.js"))
+      response.end("placed")
     } else if (request.method === "POST" && request.url === "/answer-boot") {
       bootHangs = false
       response.end("answer-boot")
@@ -140,35 +147,48 @@ function within(ms, promise) {
   let timer
   return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(resolve, ms) })]).finally(() => clearTimeout(timer))
 }
-const child = spawn(electron, [root, "--background"], { env, stdio: "inherit" })
-const exited = new Promise((resolve, reject) => {
-  child.once("error", reject)
-  child.once("exit", (code, signal) => resolve({ code, signal }))
-})
-const how = ({ code, signal }) => signal ?? `code ${code}`
-try {
-  const first = await within(CHECKS_MS, Promise.race([reported.then((verdict) => ({ verdict })), exited.then((exit) => ({ exit }))]))
-  if (!first) {
-    console.error(`The desktop crash check reported no verdict in ${CHECKS_MS / 1000} s`)
-    process.exitCode = 1
-  } else if ("exit" in first) {
-    console.error(`Electron exited (${how(first.exit)}) before the desktop crash check reported a verdict`)
-    process.exitCode = 1
-  } else {
-    process.exitCode = first.verdict === "passed" ? 0 : 1
+/** One Electron run of the check, `stage` saying which part; true once it passed and exited cleanly. */
+async function run(stage) {
+  const reported = new Promise((resolve) => { report = resolve })
+  const child = spawn(electron, [root, "--background"], { env: { ...env, MAKO_CRASH_STAGE: stage }, stdio: "inherit" })
+  const exited = new Promise((resolve, reject) => {
+    child.once("error", reject)
+    child.once("exit", (code, signal) => resolve({ code, signal }))
+  })
+  const how = ({ code, signal }) => signal ?? `code ${code}`
+  try {
+    const first = await within(CHECKS_MS, Promise.race([reported.then((verdict) => ({ verdict })), exited.then((exit) => ({ exit }))]))
+    if (!first) {
+      console.error(`The desktop crash check (${stage}) reported no verdict in ${CHECKS_MS / 1000} s`)
+      return false
+    }
+    if ("exit" in first) {
+      console.error(`Electron exited (${how(first.exit)}) before the desktop crash check (${stage}) reported a verdict`)
+      return false
+    }
     const exit = await within(EXIT_MS, exited)
     if (!exit) console.log(`Electron was still exiting ${EXIT_MS / 1000} s after its verdict; stopped it`)
     else if (first.verdict === "passed" && exit.code !== 0) {
       console.error(`Electron's exit after a passing check: ${how(exit)}`)
-      process.exitCode = 1
+      return false
+    }
+    return first.verdict === "passed"
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL")
+      // A process the kernel is still taking down can outlast its SIGKILL: the test doesn't wait on it for good.
+      if (!(await within(5_000, exited))) child.unref()
     }
   }
+}
+try {
+  let passed = await run("checks")
+  // A quit that goes through ends the run it's in, so a Restart that relaunches and quits has a short run of its own,
+  // with boots answered again.
+  bootHangs = false
+  if (passed) passed = await run("restart")
+  process.exitCode = passed ? 0 : 1
 } finally {
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill("SIGKILL")
-    // A process the kernel is still taking down can outlast its SIGKILL: the test doesn't wait on it for good.
-    if (!(await within(5_000, exited))) child.unref()
-  }
   host.close()
   page.close()
   await rm(location.directory, { recursive: true, force: true })

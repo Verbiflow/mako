@@ -236,11 +236,16 @@ async function check() {
     const [failed] = await heard()
 
     // Restart Mako, for a host that stays lost: drafts saved as a quit saves them (a window reloaded meanwhile, whose
-    // host never answers its boot, too), the host looked into (`endHungHost`: this one answers, so it's left as it is),
-    // then a relaunch. A relaunch that can't happen leaves the app as it was, open and usable, to restart again.
-    let relaunches = 0
+    // host never answers its boot, too), the host looked into (`endHungHost`), and only then a relaunch. The first
+    // Restart meets its hung-host module missing, as when the app's files change under it, and goes on. A relaunch that
+    // can't happen is logged and leaves the app open and usable, saying what to do; Restart pressed twice restarts once.
+    /** What Restart did, in order: its hung-host step's line, each relaunch it asked for, and a close that failed. */
+    const restarted: string[] = []
+    const steps = new Set(["restart found its host", "restart went on past a step that failed", "a close of Mako's couldn't end it"])
+    const stopFollowing = followHostLog((line) => { if (steps.has(line.message)) restarted.push(line.message) })
     const relaunchApp = app.relaunch.bind(app)
-    app.relaunch = () => { relaunches++; throw new Error("This check can't relaunch Mako.") }
+    app.relaunch = () => { restarted.push("relaunch"); throw new Error("This check can't relaunch Mako.") }
+    const refused = async (count: number) => (await window.webContents.executeJavaScript("window.notices")).filter((notice: string) => notice === "Mako couldn't restart. Try Restart Mako again.").length === count
     /** Reloads a window and waits for its new document, which neither listens nor boots till told. */
     const reload = async (other: BrowserWindow) => {
       await other.webContents.executeJavaScript("window.left = true")
@@ -250,18 +255,23 @@ async function check() {
     await reload(window)
     await listen(window)
     await titled(window, "Desk")
+    await window.webContents.executeJavaScript("void window.mako.restartClient(); void window.mako.restartClient(); true")
+    await until(() => refused(1), "a relaunch that can't happen says what to do")
+    assert.deepEqual(restarted, ["restart went on past a step that failed", "relaunch", "a close of Mako's couldn't end it"], "Restart, pressed twice, went on past its missing module to one relaunch")
+    await control("/place-hung-host")
     await reload(late)
     await window.webContents.executeJavaScript("void window.mako.restartClient(); true")
-    await until(async () => (await heard()).length === 1, "Restart asks the windows to save")
-    const [restarting] = await heard()
+    await until(async () => (await heard()).length === 2, "Restart asks the windows to save")
+    const restarting = (await heard())[1]
     assert.notEqual(restarting, failed, "with a request of its own")
     await control("/hang-boot")
     await listen(late)
-    await until(async () => (await window.webContents.executeJavaScript("window.notices")).includes("This check can't relaunch Mako."), "a relaunch that can't happen says why")
+    await until(() => refused(2), "the next Restart works as far as its relaunch")
     await control("/answer-boot")
-    assert.equal(relaunches, 1, "Restart asked to relaunch once every window had saved")
-    assert.equal(quits, 0, "and Mako, not relaunched, stays open")
-    assert.match(await readFile(desktopLog, "utf8"), /restart found its host[^\n]*answering/, "Restart looked into the host first and left one that answers")
+    assert.deepEqual(restarted.slice(3), ["restart found its host", "relaunch", "a close of Mako's couldn't end it"], "and relaunches only once it has looked into the host")
+    assert.match(await readFile(desktopLog, "utf8"), /restart found its host[^\n]*answering/, "and left one that answers")
+    assert.equal(quits, 0, "Mako, not relaunched, stays open")
+    stopFollowing()
     app.relaunch = relaunchApp
 
     // Cmd+Q with a window still loading as the close asks (it listens only once loaded, then boots), one reloaded after
@@ -277,8 +287,8 @@ async function check() {
     await until(async () => (await agent.webContents.executeJavaScript("typeof window.listen")) === "function", "the agent view loads")
     const began = Date.now()
     await window.webContents.executeJavaScript("void window.mako.quitClient(); true")
-    await until(async () => (await heard()).length === 2, "the next Quit asks again")
-    const request = (await heard())[1]
+    await until(async () => (await heard()).length === 3, "the next Quit asks again")
+    const request = (await heard())[2]
     assert.notEqual(request, restarting, "with a request of its own")
     await listen(loading)
     await titled(loading, "Desk")
@@ -295,7 +305,7 @@ async function check() {
     // A page records its answer once main has replied to it, which can be just after the quit.
     const kept = (each: BrowserWindow) => each.webContents.executeJavaScript("JSON.stringify(window.kept)")
     for (const [each, answered] of [[window, [request]], [late, [restarting, request]], [loading, [request]]] as const) {
-      await until(async () => (await kept(each)) !== "[]", "the window's answer was replied to")
+      await until(async () => JSON.parse(await kept(each)).length === answered.length, "the window's answer was replied to")
       assert.deepEqual(JSON.parse(await kept(each)), answered, "each window answered each close once")
     }
   } finally {
@@ -309,9 +319,25 @@ async function report(verdict: "passed" | "failed") {
   assert.equal(response.status, 200)
 }
 
-void check().then(async () => {
+/** Restart Mako that relaunches and quits: a quit that goes through ends the run it's in, so this has a run of its own. */
+async function restarts() {
+  await until(() => BrowserWindow.getAllWindows().some((window) => window.getTitle() === "Loading"), "desktop should load", 30_000)
+  const window = BrowserWindow.getAllWindows()[0]!
+  await window.webContents.executeJavaScript("window.listen(); true")
+  await until(async () => (await window.webContents.executeJavaScript("document.title")) === "Desk", "the desk boots")
+  let relaunches = 0
+  let quits = 0
+  app.relaunch = () => { relaunches++ }
+  app.on("before-quit", (event) => { quits++; event.preventDefault() })
+  await window.webContents.executeJavaScript("void window.mako.restartClient(); true")
+  await until(() => quits === 1, "Restart relaunches Mako and quits this one")
+  assert.equal(relaunches, 1, "having asked to relaunch once")
+}
+
+const restartOnly = process.env.MAKO_CRASH_STAGE === "restart"
+void (restartOnly ? restarts() : check()).then(async () => {
   await report("passed")
-  console.log("Desktop crash checks passed: actual client, 20 completion transitions, real renderer death/reload, persisted draft, unchanged host attachment, post-recovery events, offline diagnostics, main errors, bounded retry, shutdown, a failed local close, Restart through to a refused relaunch, Cmd+Q asking loading, reloaded and closed windows but not an agent view, and the page and video answers.")
+  console.log(restartOnly ? "Desktop restart check passed: Restart relaunches Mako and quits this one." : "Desktop crash checks passed: actual client, 20 completion transitions, real renderer death/reload, persisted draft, unchanged host attachment, post-recovery events, offline diagnostics, main errors, bounded retry, shutdown, a failed local close, Restart past a missing module to a refused relaunch, pressed twice, Cmd+Q asking loading, reloaded and closed windows but not an agent view, and the page and video answers.")
   app.exit(0)
 }).catch(async (error) => {
   console.error(error)
