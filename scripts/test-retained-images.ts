@@ -130,7 +130,7 @@ const shown = (attachment: AttachmentContent | undefined) => {
   return { name, mimeType, ...source.kind === "inline" ? { inline: createHash("sha512").update(source.data).digest("hex") } : { source } }
 }
 /** How many times `work` hashes bytes to find what a retained file is named by. */
-const hashed = async (work: () => unknown) => {
+const hashed = async (work: () => void | Promise<void>) => {
   const real = crypto.createHash
   let count = 0
   crypto.createHash = (algorithm, options) => {
@@ -250,7 +250,7 @@ try {
   // Each merge reads the record afresh, and each page a shared page's viewer reads gives the file's bytes again: the
   // image is hashed once for each, not at every refresh or page.
   const reread = (): ThreadPage => ({ ...page(), entries: structuredClone(record) })
-  assert.equal(await hashed(() => mergedBase(reread(), blocks, covered, 0)), 1, "a merge finds the record's copy is the file's bytes")
+  assert.equal(await hashed(() => void mergedBase(reread(), blocks, covered, 0)), 1, "a merge finds the record's copy is the file's bytes")
   assert.equal(await hashed(() => assert.deepEqual(image(mergedBase(reread(), blocks, covered, 0).base.entries), fromBatch)), 0,
     "and a merge of the record read again finds it where it was, without hashing it again")
   const other = Buffer.concat([bytes, Buffer.alloc(3, 1)]).toString("base64")
@@ -302,6 +302,8 @@ try {
   // A journal that keeps its own copy of the history (here, while its session doesn't hold a turn Mako began) keeps the
   // record's bytes of each image whole: a journal restored without its assets still shows it. Read in while the file
   // is here, it holds the file again, and its row isn't written again for that.
+  assert.ok(retained.source.kind === "file")
+  const retainedFile = retained.source.path
   const keeping = new LiveJournal(root, id)
   const before = keeping.read()!
   const turned: LiveSnapshot = { ...merged, revision: before.revision + 1, blocks: [...merged.blocks, { type: "user", requestId: "r3", text: "One more", stream: frames(9_000, 9_100) }] }
@@ -334,15 +336,15 @@ try {
   }
   // Its paged entries hold its rows open until they are collected, so its close settles only then.
   void reading.close()
-  assert.deepEqual(opens.filter((file) => file === retained.source.path), [], "and the next commit doesn't write its row again")
-  const away = `${retained.source.path}.away`
-  renameSync(retained.source.path, away)
+  assert.deepEqual(opens.filter((file) => file === retainedFile), [], "and the next commit doesn't write its row again")
+  const away = `${retainedFile}.away`
+  renameSync(retainedFile, away)
   try {
     const restored = new LiveJournal(root, id)
     assert.deepEqual(image(restored.read()?.base?.entries), shown(inline), "restored without its assets, it shows the record's bytes")
     await restored.close()
   } finally {
-    renameSync(away, retained.source.path)
+    renameSync(away, retainedFile)
   }
   console.log("PASS: a journal that keeps its own history keeps the record's copy of an image whole")
 } finally {
