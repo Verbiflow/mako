@@ -838,6 +838,33 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     acpStore.set({ activeKey: null })
   }
 
+  // A read asked again while the window's own is out (a reply of a start it can't place), then the person closes the
+  // Session and opens it again: what was asked of the closed read went with it, so the open's read, the host's word
+  // now, is the only one, and nothing reads the Session again after it.
+  {
+    const key = "reopened-after-reread", epoch = "g1.rereadopen.a"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    const closedRead = hydrateLive(key)
+    await turn()
+    applyLiveSnapshot(state(key, "LegacyReread1", 9, [fin]))
+    assert.equal(bridgeReads.length, 1, "asked again, it waits on the read out")
+    assert.ok(acp.close(), "the person closes the Session")
+    const opening = acp.openRelated(key)
+    await turn()
+    assert.equal(bridgeReads.length, 2, "the open reads the Session itself")
+    bridgeReads.shift()!(state(key, epoch, 4, [fin]))
+    assert.equal(await closedRead, false, "the closed read's answer isn't taken")
+    bridgeReads.shift()!(state(key, epoch, 5, [fin], [approval]))
+    await opening
+    await settled()
+    assert.equal(acpStore.get().conversations[key]?.revision, 5, "the open's read is taken")
+    assert.equal(approvalShown(key), "approve", "with its ask")
+    assert.equal(bridgeReads.length, 0, "and nothing reads the Session again")
+    acpStore.set({ activeKey: null })
+  }
+
   // The same open, a batch with an ask arriving while both reads are out, so it waits on the open's read; then the
   // closed read answers first, with nothing or with less than the window held. That answer speaks for nothing, so the
   // batch still waits, goes on after the open's answer, and the Session opens with its ask.
