@@ -11,6 +11,8 @@ import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 const progress = (line: string) => process.stderr.write(`${line}\n`)
 const JsonSchema = z.json()
 const AddressSchema = z.object({ port: z.number() })
+/** What a device's own stop left, as it says it (`ev: "stopped"`). */
+const LeftSchema = z.array(z.string())
 
 /**
  * A device ends through its own stop once its driver has sent nothing for this long: a link that dropped without
@@ -109,6 +111,11 @@ export type Peer = {
   folders: Set<string>
   /** The hosts a device on this computer started (`its host is …`), for a device killed outright. */
   hosts: Set<number>
+  /**
+   * What the device's own stop left, as it said once it had stopped without its driver's `stop` answered (a signal
+   * reached it too); none once its channel has closed without its saying.
+   */
+  ownStop: Promise<string[] | undefined>
 }
 
 /**
@@ -228,7 +235,9 @@ export function peer(name: string, channel: Channel, { readyWithinMs = 120_000, 
   const seen = new Map<string, number>()
   /** Why the channel closed, once it has: nothing sent after that is ever answered. */
   let closed: string | undefined
-  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "", gone: channel.exited, folders: new Set(), hosts: new Set(),
+  let stoppedItself: (left: string[] | undefined) => void = () => undefined
+  const ownStop = new Promise<string[] | undefined>((resolve) => void (stoppedItself = resolve))
+  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "", gone: channel.exited, folders: new Set(), hosts: new Set(), ownStop,
     ask: (op, askArgs = {}) => new Promise((resolve, reject) => {
       if (closed) return reject(new Error(`${name} ${closed} before ${op} was asked`))
       const id = next++
@@ -256,7 +265,7 @@ export function peer(name: string, channel: Channel, { readyWithinMs = 120_000, 
       for (const held of waiting.values()) held.reject(new Error(`${name} ${why} before answering ${held.op}`))
       waiting.clear()
     })
-    createInterface({ input: channel.input }).on("line", (line) => {
+    createInterface({ input: channel.input }).on("close", () => stoppedItself(undefined)).on("line", (line) => {
       let message
       try {
         message = JSON.parse(line)
@@ -271,6 +280,7 @@ export function peer(name: string, channel: Channel, { readyWithinMs = 120_000, 
         void channel.exited.then(() => clearInterval(ping))
         return resolve(it)
       }
+      if (message.ev === "stopped") return stoppedItself(LeftSchema.safeParse(message.left).data)
       if (message.ev === "seen") return void (seen.has(message.marker) || seen.set(message.marker, message.at - it.offset))
       if (message.ev) return progress(`[${name}] ${line}`)
       const held = waiting.get(message.id)

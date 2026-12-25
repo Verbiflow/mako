@@ -229,7 +229,7 @@ const CommandSchema = z.object({ id: z.number(), op: z.string(), args: z.record(
 /** What a device's command answers: anything JSON can carry, written as its line. */
 type Answer = JsonValue | object | undefined | void
 /** A device's line to the driver: an answer, its being ready, or a marker its desk drew. */
-type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "events-ended"; at: number }
+type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "events-ended"; at: number } | { ev: "stopped"; left: string[] }
 type Op = (args: JsonObject) => Promise<Answer>
 const AccountSchema = z.object({
   state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose(),
@@ -657,24 +657,40 @@ async function device(): Promise<void> {
     keep: Boolean(values.keep), removeFolders, exists: existsSync, contents: (path) => readdirSync(path, { recursive: true }).map(String), stays, sleep, now: Date.now,
   }))
   }
+  /**
+   * Ends this device through its stop, not asked for by its driver, once it has told its driver what that stop left:
+   * a signal ends a device before its driver's `stop` comes (Ctrl-C reaches the driver too, whose cleanup asks each
+   * device in turn), and what it couldn't undo is still the run's to count. A driver that's gone hears nothing, and
+   * the write's failure or a second's wait ends it all the same.
+   */
+  let ended = false
+  const end = (code: number) => {
+    if (ended) return
+    ended = true
+    void finish().finally(() => {
+      const exit = () => process.exit(code)
+      setTimeout(exit, 1_000).unref()
+      channel.output.write(`${JSON.stringify({ ev: "stopped", left: stayed } satisfies DeviceLine)}\n`, exit)
+    })
+  }
   // The last resort, for an exit that came some other way: no time to wait for the host's own stop there, nor to look
   // for what it started, so its folders are left to its driver's cleanup or a later run's sweep.
   process.once("exit", () => killHost(child))
   // A signal (Ctrl-C reaches the whole group, a closed terminal, a task ended) ends this device through the same stop;
   // a second one while that runs waits for it rather than ending the process.
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void finish().finally(() => process.exit(128 + constants.signals[signal])))
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => end(128 + constants.signals[signal]))
   // Once the driver is gone a write to it fails (EPIPE): this device's cue to end through the same stop, not an
   // exception that would end it partway through. Anything else uncaught ends it that way too.
-  for (const stream of new Set([channel.output, process.stdout, process.stderr])) stream.on("error", () => void finish().finally(() => process.exit(DRIVER_GONE)))
+  for (const stream of new Set([channel.output, process.stdout, process.stderr])) stream.on("error", () => end(DRIVER_GONE))
   process.on("uncaughtException", (error) => {
     process.stderr.write(`${error.stack ?? error.message}\n`)
-    void finish().finally(() => process.exit(1))
+    end(1)
   })
   process.stderr.write(`its folder is ${root}\n`)
   // A driver that has sent nothing for this long is gone though its channel never closed (a dropped link): it pings.
   const silence = watchSilence(DRIVER_SILENCE_MS, () => {
     process.stderr.write(`its driver has sent nothing for ${DRIVER_SILENCE_MS / 1000} s; stopping\n`)
-    void finish().finally(() => process.exit(DRIVER_GONE))
+    end(DRIVER_GONE)
   })
   say({ ev: "ready", at: now(), platform: process.platform })
   for await (const line of createInterface({ input: channel.input })) {
@@ -987,14 +1003,17 @@ async function driver(): Promise<void> {
     const it = await Promise.race([reaching.catch(() => undefined), sleep(Math.max(0, reachBy + 5_000 - Date.now())).then(() => undefined)])
     if (!it) return
     // Its stop answers within its own bound, its host's stop and its folders' (DEVICE_STOP_MS): this waits that and more.
-    const stopped = StoppedSchema.safeParse(await askStop(() => it.ask("stop"), sleep))
-    for (const what of stopped.data?.left ?? []) leftBehind(`the ${name} device: ${what}`)
+    // One that ended before it was asked (Ctrl-C reaches the devices here as well as this driver) said, as it ended,
+    // what its own stop left.
+    const answered = StoppedSchema.safeParse(await askStop(() => it.ask("stop"), sleep))
+    const left = answered.success ? answered.data.left : await Promise.race([it.ownStop, sleep(5_000).then(() => undefined)])
+    for (const what of left ?? []) leftBehind(`the ${name} device: ${what}`)
     if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
     if (values.keep || ![...it.folders].some((folder) => existsSync(folder))) return
     // A device here killed outright stopped nothing: its host goes through its own stop, by signal, as the device's
     // would have, and then its folders, once nothing it started is left to write into them (`outlasting`), as with any
-    // folder of a device. One that answered its stop has stopped its host itself, whose process id may since be another's.
-    if (!stopped.success) for (const pid of it.hosts) if (!(await endHost(pid))) leftBehind(`the ${name} device's host ${pid} didn't end`)
+    // folder of a device. One that stopped has stopped its host itself, whose process id may since be another's.
+    if (!left) for (const pid of it.hosts) if (!(await endHost(pid))) leftBehind(`the ${name} device's host ${pid} didn't end`)
     await removeUnnamed({
       folders: [...it.folders].filter((folder) => existsSync(folder)).map((folder) => ({ path: folder, mark: folder })),
       list: listProcessesHere, sleep, now: Date.now, deadline: Date.now() + FOLDERS_MS,
