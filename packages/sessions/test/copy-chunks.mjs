@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { DatabaseSync } from "node:sqlite"
@@ -867,6 +867,31 @@ test("a lock file a crashed host left neither stops supersedeOutside before its 
     assert.equal(done.stopped, null, "not stopped by a lock its owner left")
     assert.equal(done.swept?.versions, 38, "every superseded version dropped")
     assert.ok(done.repack?.ran, "and the store repacked")
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a lock a crash left half taken on macOS is cleared once its process is gone, and one still being taken is left", { skip: process.platform !== "darwin" && "only macOS takes a lock under a taking name" }, async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-taking-"))
+  try {
+    const copy = new Copy(folder)
+    await keptEvery(folder, copy, new MemoryRemote("account/devices/d1/copies"), 40, 0)
+    const owners = join(folder, "store", "owners")
+    await mkdir(owners, { recursive: true })
+    const exited = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" })
+      child.once("error", reject)
+      child.once("exit", () => resolve(child.pid))
+    })
+    const crashed = `${createHash("sha256").update("crashed").digest("hex").slice(0, 36)}`
+    const taking = `${createHash("sha256").update("taking").digest("hex").slice(0, 36)}`
+    await writeFile(join(owners, `${crashed}.lock`), "")
+    await writeFile(join(owners, `${crashed}.${exited}.taking`), "")
+    await writeFile(join(owners, `${taking}.${process.pid}.taking`), "")
+    const done = await supersedeOutside(join(folder, "store"))
+    assert.equal(done.stopped, null, "a taking file stops nothing")
+    assert.deepEqual((await readdir(owners)).sort(), [`${taking}.${process.pid}.taking`], "the crashed owner's lock and taking file cleared; a running process's taking file kept")
   } finally {
     await rm(folder, { recursive: true, force: true })
   }

@@ -18,7 +18,7 @@ import { keepAwake } from "@/state/keep-awake"
 import { revealWorkedProject } from "@/state/rail-projects"
 import { revealFolder } from "@/state/rail-ranks"
 import { playFeedback } from "@/state/feedback"
-import { transcriptOwner } from "./transcript-owner"
+import { repairStalled, transcriptOwner } from "./transcript-owner"
 import { workspaceTransitionStore } from "@/state/workspace-transition"
 import { applyThreadArchives, threadLifecycle } from "@/state/thread-lifecycle"
 import { applyThreadGroupChange, loadThreadGroups } from "@/state/thread-groups"
@@ -530,6 +530,10 @@ function apply(event: HostEvent) {
   }
   if (event.type === "live-unlisted") {
     unlistLive(event.ids)
+    return
+  }
+  if (event.type === "live-repair") {
+    repairStalled(event.stalled)
     return
   }
   if (event.type === "harness-profile") {
