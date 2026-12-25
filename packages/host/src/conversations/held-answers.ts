@@ -66,8 +66,8 @@ export class HeldAnswers<T> {
   }
 
   /**
-   * The answers on their way now, sent or held: each shown so in every window, whose own call may have stopped waiting
-   * (45 s) while its first try still repeats (`sendWithRepeats`) or after it was held. One taken back while a try was on
+   * The answers on their way now, sent or held: each shown so in every window, whose own call may have timed out
+   * while its first try still repeats (`sendWithRepeats`) or after it was held. One taken back while a try was on
    * its way stays until that try ends, since it may still land.
    */
   held(): HeldAnswer[] {
