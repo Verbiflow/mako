@@ -1295,12 +1295,16 @@ await test("each action's late change lands as the origin it took as it began: a
     }
   }
   assert.deepEqual(wrong, [], "each lands as the origin it took as it began")
-  // With nothing asked meanwhile, a run's Thread opens as the person's.
+  // With nothing asked meanwhile, a run's Thread opens as the person's: an ask made before they pressed goes, as it
+  // would stay held over what they chose had the Thread opened as the window's.
+  const before = elsewhere(1162)
+  openWhenListed(before.session.id, "menu-bar", (key, by) => acp.open(by, key))
   const run = elsewhere(1161)
   list(run)
   await openRunThread({ thread: { conversation: run.session.id, request: "run" } })
   await settled()
   assert.ok(showing(run.session.id), "a run's Thread opens when nothing was asked meanwhile")
+  assert.equal(heldOpen(), undefined, "the run's Thread opened as the person's press, so the ask made before it goes")
 })
 
 await test("a plan's build that sends once it's claimed, after an ask, leaves the ask standing", async () => {
