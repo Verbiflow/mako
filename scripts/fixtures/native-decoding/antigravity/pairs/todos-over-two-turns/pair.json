@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.32"
+    "version": "1.6.4"
   },
   "about": "Use your todo list to plan the release in two items: QA sign-off, in progress, then shipping the release, pending. Don't run commands or change files. / QA signed off. Update the todo list: QA sign-off completed, shipping in progress. Don't run commands or change files. A todo list in the first turn, updated in the second.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/e088f56b-a656-4205-ba95-a9c6e9188896.db",
+      "path": ".gemini/mako-antigravity-key/conversations/7359e93e-56dd-4567-acf0-b2763d4080f8.db",
       "known": []
     }
   ]

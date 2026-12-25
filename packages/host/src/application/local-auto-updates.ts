@@ -36,9 +36,15 @@ import { errorMessage } from "../base/error-message.js"
  *   * **Fail.** A failed build or install is logged and tried again later, an hour after the first failure and
  *     doubling to a day; Settings › Maintenance shows when.
  *
- * A build the person made (Build in Settings) is theirs: it's never replaced or installed from here, and looking waits
- * until it's installed or gone. The person turns all of this off in Settings › Maintenance.
+ * A build the person made (Build in Settings) is theirs: it's never installed from here. One made from their checkout
+ * is never replaced either, and looking waits until it's installed or gone. One made from the upstream waits for them
+ * only while it has the upstream's newest commit: once the upstream moves past it, the newest is built in its place,
+ * as for its own, so a Build nobody installed can't hold every update after it. The person turns all of this off in
+ * Settings › Maintenance.
  */
+
+/** A ready build made from the upstream, by the person or by itself: the build `look` would make. */
+const fromUpstream = (ready: Extract<LocalBuildState, { kind: "ready" }>): boolean => (ready.from ?? ready.build.from) === "upstream"
 
 /** What it drives: Settings' builder (`LocalUpdates`). */
 export interface AutoUpdateBuilder {
@@ -381,8 +387,9 @@ export class LocalAutoUpdates {
     const local = builder.snapshot()
     if (!local.source) return this.#interval()
     if (builder.building) return local.local.kind === "building" && local.local.automatic ? null : this.#interval()
-    // The person's ready build is theirs to install. Its own waits for quiet, and is looked past below.
-    if (local.local.kind === "ready" && !local.local.automatic) {
+    // A build the person made from their checkout is theirs to install. Its own waits for quiet, and one the person
+    // made from the upstream waits for them; both are looked past below once the upstream moves on.
+    if (local.local.kind === "ready" && !local.local.automatic && !fromUpstream(local.local)) {
       hostLog("updates", "a build the person made is ready; the automatic update waits for it to be installed")
       return this.#interval()
     }
@@ -419,11 +426,23 @@ export class LocalAutoUpdates {
     if (this.#stopped || !this.#on || builder.building) return this.#interval()
     const waiting = builder.snapshot().local
     if (waiting.kind === "ready") {
-      if (!waiting.automatic || await builder.readyHas(commit)) return this.#interval()
-      // Read again after every wait above: an install asked meanwhile, or the person's own build, keeps the one waiting.
+      if (await builder.readyHas(commit)) {
+        if (!waiting.automatic) hostLog("updates", "a build the person made from the upstream is ready and has its newest commit; the automatic update waits for it to be installed")
+        return this.#interval()
+      }
+      // Read again after every wait above: an install asked meanwhile, or another build of the person's, keeps the one waiting.
       const now = builder.snapshot().local
-      if (this.#stopped || !this.#on || this.#step.kind !== "waiting" || lifecycle.pending() || builder.building || now.kind !== "ready" || !now.automatic) return this.#interval()
-      hostLog("updates", "the upstream moved past the automatic update waiting to install; building the newest in its place", { waiting: this.#step.revision.slice(0, 12), revision: commit.slice(0, 12) })
+      if (this.#stopped || !this.#on || lifecycle.pending() || builder.building || now.kind !== "ready") return this.#interval()
+      if (now.automatic) {
+        if (this.#step.kind !== "waiting") return this.#interval()
+        hostLog("updates", "the upstream moved past the automatic update waiting to install; building the newest in its place", { waiting: this.#step.revision.slice(0, 12), revision: commit.slice(0, 12) })
+      } else {
+        // The person built the upstream as it was and hasn't installed it. Waiting for that build held every update
+        // after it, for good: a Build on 2026-12-22 left a Mac 254 commits behind two days later, its harness updates
+        // with them. Built from the upstream, it's what this would have built, so the newest takes its place.
+        if (!fromUpstream(now)) return this.#interval()
+        hostLog("updates", "the upstream moved past a build the person made from it; building the newest in its place", { waiting: now.build.revision?.slice(0, 12) ?? "", revision: commit.slice(0, 12) })
+      }
     } else hostLog("updates", "the upstream has a commit the running build lacks; building it by itself", { revision: commit.slice(0, 12), upstream: reading.upstream.name })
     this.#step = { kind: "building", revision: commit }
     builder.start("upstream", { automatic: true })

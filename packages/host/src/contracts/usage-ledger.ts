@@ -83,6 +83,10 @@ export interface PriceTable {
  */
 export const PRICE_TABLES: readonly PriceTable[] = [
   {
+    id: "2026-12-25",
+    sources: ["docs.claude.com/en/docs/about-claude/pricing", "developers.openai.com/api/docs/pricing", "aistudio.google.com/docs/pricing"],
+  },
+  {
     id: "2026-12-22",
     sources: ["docs.claude.com/en/docs/about-claude/pricing", "developers.openai.com/api/docs/pricing", "aistudio.google.com/docs/pricing"],
   },
