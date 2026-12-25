@@ -127,6 +127,13 @@ const answerReplaced: Late = {
   is: (entry) => entry.type === "text" && entry.text === "Answer 0",
 }
 const isReplacement = (entry: Entry) => entry.type === "text" && entry.text === "Answer 1 instead"
+/** Said once the stale base is merged, to count the reads of the refresh after it. */
+const laterNote: LiveUpdate = { kind: "event", label: "Usage resets at 6 pm" }
+/** The person's message to a Fin, which Mako writes into its Apex's conversation and no record holds. */
+const direct: LiveUpdate = {
+  kind: "event", label: "To a Fin", body: "Go on", direct: { to: "fin:worker", fin: "00000000-0000-4000-8000-0000000000f1", request: "request-1", received: "message-1", delivery: "turn", at: 0 },
+}
+const isDirect = (entry: Entry) => entry.type === "event" && entry.label === "To a Fin"
 
 /** A note Mako gives in a quiet session, which no record holds, such as when a limit resets. */
 const resetNote: LiveUpdate = { kind: "event", label: "Usage resets at 5 pm" }
@@ -373,6 +380,44 @@ for (const when of ["before", "during"] as const) {
   const noticeBefore = await sent({ ...answerReplaced, opening: true, is: isReplacement }, when)
   assert.ok(noticeBefore.settled.shown === 1 && noticeBefore.settled.reads === 0,
     `an answer said in place of one withdrawn, past an opening notice, stays in the conversation, and no refresh reads the record for it (${JSON.stringify(noticeBefore)})`)
+  // A block no record holds, after the answer, stays past the count, which covers the answer up to it: the answer
+  // withdrawn goes, and once the merge lands no refresh reads the record for it.
+  for (const [label, after, harness] of [["a note Mako gave", resetNote, undefined], ["a person's message to a Fin", direct, undefined],
+    ["a late call after a stopped turn, under claude", lateCall.updates[0]!, "claude"], ["a late call after a stopped turn, under codex", lateCall.updates[0]!, "codex"]] as const) {
+    const late: Late = { ...answerReplaced, updates: [...answerReplaced.updates, after], afterwards: [laterNote], ...harness && { harness, unfinished: true } }
+    const withdrawnAnswer = await sent(late, when)
+    assert.ok(withdrawnAnswer.afterwards?.shown === 0 && withdrawnAnswer.afterwards.reads === 0,
+      `an answer withdrawn ${when === "during" ? "while" : "before"} the record is read, with another said in its place and ${label} after it, is gone, and then no refresh reads the record (${JSON.stringify(withdrawnAnswer)})`)
+    const replacement = await sent({ ...late, is: isReplacement }, when)
+    assert.ok(replacement.afterwards?.shown === 1 && replacement.afterwards.covered === replacement.afterwards.blocks - 2,
+      `and the answer said in its place is in the conversation once, covered up to ${label} (${JSON.stringify(replacement)})`)
+    const kept = await sent({ ...late, is: after === direct ? isDirect : after === resetNote ? isResetNote : lateCall.is }, when)
+    assert.equal(kept.afterwards?.shown, 1, `and ${label} stays in the conversation, once (${JSON.stringify(kept)})`)
+  }
+  // A block no record holds, before the answer, keeps the count short of it for good: no refresh reads the record.
+  const directBefore = await sent({ ...answerReplaced, updates: [answerReplaced.updates[0]!, direct, answerReplaced.updates[1]!], is: isReplacement }, when)
+  assert.ok(directBefore.settled.shown === 1 && directBefore.settled.reads === 0,
+    `an answer said in place of one withdrawn, past a person's message to a Fin, stays, and no refresh reads the record for it (${JSON.stringify(directBefore)})`)
+}
+// A note said while the stale base's record is read: the merge is fenced off, and the next refresh covers the answer.
+{
+  const noteDuring = await sent({ ...answerReplaced, next: [resetNote], afterwards: [laterNote] }, "before")
+  assert.ok(noteDuring.afterwards?.shown === 0 && noteDuring.afterwards.reads === 0,
+    `an answer withdrawn, with another said in its place and a note said during the next read, is gone, and then no refresh reads the record (${JSON.stringify(noteDuring)})`)
+  const note = await sent({ ...answerReplaced, next: [resetNote], is: isResetNote }, "before")
+  assert.equal(note.settled.shown, 1, `and the note said during the read stays in the conversation, once (${JSON.stringify(note)})`)
+  // The answer said in place of that one withdrawn, and again during the read: the record holds the first, so the
+  // second stands past the count, shown.
+  const again = await sent({ ...answerReplaced, next: [{ kind: "retract", ids: ["a1"] }, { kind: "text", id: "a2", text: "Answer 2" }],
+    is: (entry) => entry.type === "text" && entry.text === "Answer 2" }, "before")
+  assert.ok(again.settled.shown === 1 && again.settled.covered < again.settled.blocks,
+    `an answer said again during the read of the stale base's record, which holds the one before, stays past the count, shown once (${JSON.stringify(again)})`)
+}
+// A withdrawal past the count leaves the base as it was: a block said later past the count reads no record.
+{
+  const past = await sent({ ...saidThenWithdrawn, afterwards: lateWords.updates, is: lateWords.is }, "before")
+  assert.ok(past.afterwards?.shown === 1 && past.afterwards.reads === 0,
+    `a block said after a withdrawal past the count reads no record (${JSON.stringify(past)})`)
 }
 // A harness that declares what its record lacks of a stopped turn: the merge takes such a call from the stream with no
 // mismatch, but the base doesn't hold it, so it isn't covered.
