@@ -1148,6 +1148,41 @@ test("a newest page whose reply is lost while the listing is repaired isn't answ
   await repairCompletes(t, repaired)
 })
 
+test("an owner's refusal of a background read the listing's repair let go is heard on the read after the repair", async t => {
+  const { d, path, expected } = await heldImage(t)
+  const id = d.row.conversation
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).previewUrl, expected)
+  // The owner stops sharing: the window's next read is held, then refused, as every read after it is.
+  const asked = Promise.withResolvers<void>()
+  const refuse = Promise.withResolvers<void>()
+  let held = false
+  d.state.before = async key => {
+    if (key === id && !held) {
+      held = true
+      asked.resolve()
+      await refuse.promise
+    }
+    throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
+  }
+  // The owner's turn ends: the listing moves, and the window reads the newest page in the background.
+  const ended = new Date().toISOString()
+  const moved = { ...d.row, activityAt: ended, changedAt: ended }
+  d.state.rows = d.state.rows.map(row => row.session === d.row.session ? moved : row)
+  d.change({ type: "sessions-listed", sessions: [moved] })
+  await asked.promise
+  // A repair begins while it's out, which lets every read go: the owner's refusal of this one is answered meanwhile.
+  const cursor = d.events.length
+  const repaired = await repairing(d)
+  refuse.resolve()
+  // The repair gives each reading a new revision, so the window reads it again once its refresh is due, and keeps
+  // what the owner says then.
+  await repairCompletes(t, repaired)
+  await t.waitFor(() => assert.ok(accessNotices(d.events.slice(cursor)).some(item => item.session.id === id && item.readRefusal === "sharing")), { timeout: 15_000 })
+  d.state.before = async () => {}
+  await d.offline()
+  await assert.rejects(d.bridge.readLiveFile(id, imageReference(path), "preview"), /no longer shared/)
+})
+
 /**
  * An owner that's off, and a page of its history read from this desktop's copy, held as the copy is read until
  * `release` resolves.
