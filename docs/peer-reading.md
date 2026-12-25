@@ -867,7 +867,9 @@ own state counts as the store refusing: a statement's own error is a fault and i
 A body file that waits keeps serving what it holds. Its maintenance waits for the file as it does
 for another connection, and withdrawals (an account change, a device's revocation, a refusal, an
 owner's head confirming access) go to the withdrawals file beside it, which hides those copies from
-every read. A withdrawal that file can't take either, as a damaged page or both files held can make
+every read. A withdrawal with nothing to withdraw (no other account's copy at a launch, a listing that
+keeps every copy) writes nothing, so it never closes a store that waits. A withdrawal that file can't
+take either, as a damaged page or both files held can make
 it, closes the cache for that launch ("Disabled the local reading cache"): the account's listing goes
 on without it, and nothing is read from the saved copies. The listing's refusal marks alone only
 read, so a moment's hold on the withdrawals file leaves them off until the next listing instead.

@@ -105,7 +105,6 @@ const HeldRow = z.lazy(() => z.object({ id: z.string(), account: z.string(), dev
 const KnownRefusal = z.lazy(() => z.enum(["sharing", "placement"]))
 /** SQLite's result code on an error, the only part of one that's logged: its message might include conversation text. */
 const SqliteCode = z.lazy(() => z.object({ errcode: z.int() }).transform(({ errcode }) => errcode))
-const sqliteCode = (error: unknown) => SqliteCode.safeParse(error).data ?? null
 
 function openHeld(path: string): DatabaseSync {
   const db = new DatabaseSync(path)
@@ -372,7 +371,7 @@ export class PeerReadingStore {
     } catch (error) {
       // Never log a database error that might include conversation text.
       hostWarn("peer-reading", "Could not read the owners' refusals kept beside the local reading cache.", {
-        correlationId: null, op: "peer-reading", stage: "held", outcome: "failed", code: sqliteCode(error),
+        correlationId: null, op: "peer-reading", stage: "held", outcome: "failed", code: SqliteCode.safeParse(error).data ?? null,
       })
       return false
     }
@@ -400,7 +399,7 @@ export class PeerReadingStore {
       // Never log a database error that might include conversation text.
       ;(failure?.outcome === "held" ? hostLog : hostWarn)("peer-reading", "Kept owners' refusals beside the local reading cache until its store can record them.", {
         correlationId: null, op: "peer-reading", stage: "held", outcome: failure?.outcome ?? "failed", why: failure?.why ?? "fault",
-        code: failure?.code ?? sqliteCode(waiting), count: held.length - recorded.length,
+        code: failure?.code ?? SqliteCode.safeParse(waiting).data ?? null, count: held.length - recorded.length,
       })
     }
     if (!recorded.length || !this.#held) return
@@ -416,7 +415,7 @@ export class PeerReadingStore {
     } catch (error) {
       // Recorded already: the next open records them again, which changes nothing.
       hostLog("peer-reading", "Left recorded refusals beside the local reading cache for the next open.", {
-        correlationId: null, op: "peer-reading", stage: "held", outcome: "held", code: sqliteCode(error),
+        correlationId: null, op: "peer-reading", stage: "held", outcome: "held", code: SqliteCode.safeParse(error).data ?? null,
       })
     }
     const settled = this.#db.prepare("DELETE FROM temp.held WHERE id=?")
@@ -635,7 +634,7 @@ export class PeerReadingStore {
       } catch (error) {
         // The next open records the older one over it: still refused, under its earlier reason.
         hostLog("peer-reading", "Left an earlier refusal beside the local reading cache for the next open.", {
-          correlationId: null, op: "peer-reading", stage: "held", outcome: "held", code: sqliteCode(error),
+          correlationId: null, op: "peer-reading", stage: "held", outcome: "held", code: SqliteCode.safeParse(error).data ?? null,
         })
       }
     }
