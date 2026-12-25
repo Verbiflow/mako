@@ -71,7 +71,7 @@ import { wokeAfterRest, type WokeAfterRest } from "@/lib/woke-after-rest"
 import { keptEntries } from "@/lib/kept-entries"
 import { RowHeights, estimateRow, sameFacts, type KeptRow, type RowFacts } from "@/lib/row-heights"
 import { whenIdle } from "@/lib/idle"
-import { firstRefusalSince, readAgainCount, readBeganAt, useReadAgain, whenReadAgain } from "@/state/transcript-owner"
+import { firstRefusalSince, readAgainCount, readBeganAt, useReadAgain, useRepairStalled, whenReadAgain } from "@/state/transcript-owner"
 import { unrepairedRead } from "@mako/host/contracts/live-conversations"
 
 /** Room to show the jump button, independent of the pixel rounding at the actual end. */
@@ -592,6 +592,8 @@ function ReleasedExchange({ id, label, height, viewport, liveId, load }: {
    * began at, to ask again by itself once the host says it can (`whenReadAgain`).
    */
   const [again, setAgain] = useState<number>()
+  // Waiting for a naming, it offers to load again once the host's read of the list stalled (`repairStalled`).
+  const stalled = useRepairStalled()
   const fetch = useCallback(() => {
     setFailed(false)
     setAgain(undefined)
@@ -629,7 +631,7 @@ function ReleasedExchange({ id, label, height, viewport, liveId, load }: {
   return (
     <article ref={element} data-exchange={id} data-unloaded className="scroll-mt-6" style={{ height: Math.max(28, height) }}>
       <button type="button" className="pressable text-ui text-faint" onClick={fetch}>
-        {failed && again === undefined ? "Try loading this turn again" : "Loading turn…"}
+        {failed && (again === undefined || stalled) ? "Try loading this turn again" : "Loading turn…"}
       </button>
       <span className="sr-only">{label}</span>
     </article>

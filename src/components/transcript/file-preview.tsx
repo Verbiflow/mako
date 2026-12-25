@@ -3,7 +3,7 @@ import { ChevronDownIcon, ExpandIcon, RotateCwIcon } from "lucide-react"
 import { FileIcon } from "@/components/ui/file-icon"
 import { ExpandedFilePreview } from "@/components/viewer/expanded-file-preview"
 import { heldTranscriptFile, readTranscriptFile } from "@/state/transcript-media"
-import { CATCHING_UP, readBeganAt, whenReadAgain } from "@/state/transcript-owner"
+import { CATCH_UP_STALLED, CATCHING_UP, readBeganAt, useRepairStalled, whenReadAgain } from "@/state/transcript-owner"
 import { hostWords } from "@/lib/mend"
 import { viewer } from "@/state/viewer"
 import { formatBytes } from "@/lib/attachments"
@@ -142,12 +142,15 @@ export function InlineFilePreview({
       observer.disconnect()
     }
   }, [path, context.liveId, context.threadPath, key, resolvedFile, held, attempt, galleryOpen, loaded?.key, purpose, tile?.kind])
-  const result = loaded?.key === key ? loaded : held ? { key, file: held, error: undefined } : undefined
+  const answered = loaded?.key === key ? loaded : held ? { key, file: held, error: undefined } : undefined
   // A read refused while the host couldn't confirm its conversation (its listing was being read again) asks once more
   // when the host says it can (`readAgain`), with nothing for the person to do.
-  const failedAgain = result?.error === undefined ? undefined : loaded?.again
-  // Said as a wait, with nothing to press, until then.
-  const waiting = failedAgain !== undefined
+  const failedAgain = answered?.error === undefined ? undefined : loaded?.again
+  const stalled = useRepairStalled()
+  // Said as a wait, with nothing to press, until then; once that read of the list stalled, as a failure to try again,
+  // which reads the list again too (`repairStalled`).
+  const waiting = failedAgain !== undefined && !stalled
+  const result = failedAgain !== undefined && stalled ? { ...answered, error: CATCH_UP_STALLED } : answered
   useEffect(() => failedAgain === undefined ? undefined :
     whenReadAgain(context.liveId, failedAgain, () => setAttempt((count) => count + 1)), [context.liveId, failedAgain])
   const file = resolvedFile ?? result?.file

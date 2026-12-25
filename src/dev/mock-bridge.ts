@@ -420,6 +420,38 @@ async function mockTurnMedia(checks: readonly unknown[]) {
   return checks.map(() => ({ kind: "dropped" as const, reason: "The browser mock has no filesystem" }))
 }
 
+/**
+ * The mock host's repair of the account's list as the host runs it (`#afterRepair`): `stall` ends its read of the list
+ * with the repair incomplete (`live-repair`); a read during a stalled repair reads the list again, which stalls again
+ * unless the scene said it `heal`s, when it completes the repair (`complete`) before the read is answered.
+ */
+function mockRepair(emit: (event: HostEvent) => void, complete: () => void) {
+  let stalled = false
+  let heals = false
+  return {
+    stall() {
+      stalled = true
+      emit({ type: "live-repair", stalled: true })
+    },
+    heal() {
+      heals = true
+    },
+    read() {
+      if (!stalled) return
+      emit({ type: "live-repair", stalled: false })
+      if (!heals) return emit({ type: "live-repair", stalled: true })
+      stalled = heals = false
+      complete()
+    },
+    /** The repair completed by itself: a read of the list begun since. */
+    over() {
+      if (stalled) emit({ type: "live-repair", stalled: false })
+      stalled = heals = false
+    },
+  }
+}
+let awayRepair: ReturnType<typeof mockRepair> | undefined
+
 export function installMockBridge() {
   const params = new URLSearchParams(globalThis.location?.search)
   if (params.get("github") === "linked")
@@ -719,20 +751,35 @@ export function installMockBridge() {
     }
     boot.live.push(...listed(search.has("quiet") ? Date.now() - 20 * 60_000 : undefined))
     awayRepairing(search.has("repairing"))
+    const repaired = () => {
+      awayRepairing(false)
+      emit({ type: "live-listed", summaries: listed(), ownerBack: true })
+    }
+    awayRepair = mockRepair(emit, repaired)
     Reflect.set(window, "awayScene", {
       away: () => emit({ type: "live-listed", summaries: listed(Date.now()) }),
       back: () => emit({ type: "live-listed", summaries: listed(), ownerBack: true }),
       repaired: () => {
-        awayRepairing(false)
-        emit({ type: "live-listed", summaries: listed(), ownerBack: true })
+        awayRepair?.over()
+        repaired()
       },
+      stall: () => awayRepair?.stall(),
+      heal: () => awayRepair?.heal(),
       linkAsks,
     })
   }
   /** `?app=long-thread`: one Thread of 2,400 questions, read a page at a time (`mock-long-thread`). */
   const longThread = scene === "long-thread" ? longSnapshot() : undefined
   let longRepairing = longThread !== undefined && new URLSearchParams(window.location.search).has("repairing")
-  const longRead = longThread && longReader(longThread, () => longRepairing)
+  const longRepaired = () => {
+    longRepairing = false
+    if (longThread) emit({ type: "live-listed", summaries: [longSummary(longThread)], ownerBack: true })
+  }
+  const longRepair = mockRepair(emit, longRepaired)
+  const longRead = longThread && longReader(longThread, () => {
+    if (longRepairing) longRepair.read()
+    return longRepairing
+  })
   if (longThread) {
     liveSnapshots.set(LONG_CONVERSATION, longThread)
     boot.live.push(longSummary(longThread))
@@ -741,11 +788,20 @@ export function installMockBridge() {
         longRepairing = true
       },
       repaired: () => {
-        longRepairing = false
-        emit({ type: "live-listed", summaries: [longSummary(longThread)], ownerBack: true })
+        longRepair.over()
+        longRepaired()
       },
+      stall: () => longRepair.stall(),
+      heal: () => longRepair.heal(),
       // A batch of the long Thread's, which a window holding no view of it can't merge.
       batch: () => emit({ type: "live-batch", batch: { id: LONG_CONVERSATION, revision: longThread.revision + 1, updates: [] } }),
+      // The long Thread moves on two revisions, and only the batch of the second arrives: one a window holding its
+      // view can't merge, which asks for the view again, where it's now.
+      gap: () => {
+        longThread.revision += 2
+        emit({ type: "live-batch", batch: { id: LONG_CONVERSATION, revision: longThread.revision, epoch: longThread.epoch, updates: [] } })
+        return longThread.revision
+      },
       // This desk's host restarts during the repair: the new one reads the list whole and never refused anything, so it
       // names nothing.
       restarted: () => {
@@ -3409,13 +3465,16 @@ export function installMockBridge() {
     liveFilesFolders: async (_id: string, paths: string[], options?: FileFoldersOptions) => mockFileIndex().folders(paths, options),
     liveFilesFind: async (_id: string, query: string, limit?: number) => mockFileIndex().find(query, limit),
     liveFilesGrep: async (_id: string, query: string) => mockGrep(query),
-    readLiveFile: async (_id: string, path: string) => awayFile(path) ?? ({
-      path,
-      contents: "Mock file",
-      size: 9,
-      binary: false,
-      truncated: false,
-    }),
+    readLiveFile: async (_id: string, path: string) => {
+      awayRepair?.read()
+      return awayFile(path) ?? {
+        path,
+        contents: "Mock file",
+        size: 9,
+        binary: false,
+        truncated: false,
+      }
+    },
     liveAttach: async () => null,
     remoteFin: async (parent: string, thread: string) => {
       const fin = parent === APEX_CONVERSATION && remoteApex && apexSummaries().find((summary) => summary.threadId === thread && summary.parent)

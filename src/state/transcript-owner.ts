@@ -77,7 +77,37 @@ export function readAgain(ids: readonly string[]): void {
 function readAgainEverywhere(): void {
   everywhere++
   for (const listener of readAgainListeners) listener()
+  // A new host, or the host for a new account, says its own repair's state.
+  repairStalled(false)
 }
+
+/**
+ * Whether the host's repair of the account's list stalled (`live-repair`): what waits for a naming (`CATCHING_UP`)
+ * then offers to try again (`CATCH_UP_STALLED`), as nothing else would read the list again until the account or the
+ * network changes, and a read during a stalled repair begins one.
+ */
+let stalled = false
+const stallListeners = new Set<() => void>()
+
+export function repairStalled(now: boolean): void {
+  if (stalled === now) return
+  stalled = now
+  for (const listener of stallListeners) listener()
+}
+
+/** `repairStalled`'s state, for a component that waits on a naming. */
+export function useRepairStalled(): boolean {
+  return useSyncExternalStore(subscribeStalls, readStalled, readStalled)
+}
+
+function subscribeStalls(listener: () => void): () => void {
+  stallListeners.add(listener)
+  return () => {
+    stallListeners.delete(listener)
+  }
+}
+
+const readStalled = () => stalled
 
 /** How many times conversation `liveId` was said to be readable again (`readAgain`, `readAgainEverywhere`). */
 export function readAgainCount(liveId?: string): number {
@@ -90,6 +120,9 @@ export function readAgainCount(liveId?: string): number {
  * aren't the window's.
  */
 export const CATCHING_UP = "This computer is catching up with the account. This loads once it has."
+
+/** What waits on a naming says once the host's repair stalled (`repairStalled`), beside the action that retries it. */
+export const CATCH_UP_STALLED = "This computer couldn’t catch up with the account."
 
 /** For each conversation, the count (`readAgainCount`) a refusal of it was last said at (`firstRefusalSince`). */
 const refusalsSaid = new Map<string | undefined, number>()

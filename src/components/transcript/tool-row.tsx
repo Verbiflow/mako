@@ -43,7 +43,7 @@ import { TranscriptAttachment } from "./attachment"
 import { viewer } from "@/state/viewer"
 import { loadThreadEntry } from "@/state/thread-viewing"
 import { loadLiveHistoryDetail } from "@/state/live-history"
-import { CATCHING_UP, readBeganAt, whenReadAgain } from "@/state/transcript-owner"
+import { CATCH_UP_STALLED, CATCHING_UP, readBeganAt, useRepairStalled, whenReadAgain } from "@/state/transcript-owner"
 import { hostWords } from "@/lib/mend"
 import {
   ChevronRightIcon,
@@ -206,7 +206,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
           {consoleLook && state === "failed" && !rest ? <FailedFoot call={call} /> : null}
           {rest ? (
             <p className="text-label">
-              {readError === CATCHING_UP ? <span role="status">{readError}</span>
+              {readError === CATCHING_UP ? <RestWaits retry={() => { setReadError(null); setReadAttempt(value => value + 1) }} />
                 : readError ? <><span role="alert">{readError}</span>{" "}<button type="button" className="pressable underline" onClick={() => { setReadError(null); setReadAttempt(value => value + 1) }}>Try again</button></>
                 : <Shimmer text={`Reading the rest of this output${rest.length ? ` · ${rest.length.toLocaleString()} characters` : ""}`} />}
             </p>
@@ -216,6 +216,16 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
     </div>
   )
 })
+
+/**
+ * The rest of an output that waits for the account's list (`CATCHING_UP`): said with nothing to press, or, once the
+ * host's read of the list stalled (`repairStalled`), with the action that reads it again. Apart from the row, so only a
+ * row that waits follows the repair.
+ */
+function RestWaits({ retry }: { retry: () => void }) {
+  if (!useRepairStalled()) return <span role="status">{CATCHING_UP}</span>
+  return <><span role="alert">{CATCH_UP_STALLED}</span>{" "}<button type="button" className="pressable underline" onClick={retry}>Try again</button></>
+}
 
 /** Console's fact at the end of a row's leader: how long a finished call took ("2s", "1m 4s"). */
 function CallTook({ call }: { call: ToolCall }) {

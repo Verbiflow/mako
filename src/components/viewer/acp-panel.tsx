@@ -21,7 +21,7 @@ import { useHostConnection } from "@/state/host-connection"
 import { MendLine } from "@/components/ui/kit"
 import { copyRefusals } from "@mako/host/contracts/copy-history"
 import { hydrateLive, loadEarlierLive, retryLiveRead, useLiveFailures } from "@/state/live-recovery"
-import { CATCHING_UP } from "@/state/transcript-owner"
+import { CATCH_UP_STALLED, CATCHING_UP, useRepairStalled } from "@/state/transcript-owner"
 import { continueTurn, turnUnderWay } from "@/state/acp-queue"
 import { checkStart, skipWorktree } from "@/state/acp-start"
 import { WorktreeOpening } from "@/components/viewer/worktree-opening"
@@ -149,11 +149,18 @@ function RefreshConversation({ id }: { id: string }) {
   })
   const connected = useHostConnection((state) => state.kind === "connected")
   const held = useCloudHold(id)
+  const stalled = useRepairStalled()
   if (held || !connected) return null
   if (!failed) return reading && !drawn ? (
     <p role="status" className="py-2 text-center text-label text-faint">Loading history from {reading}…</p>
   ) : null
-  // Refused while this computer reads the account's list again: it loads by itself once it has, with nothing to press.
+  // Refused while this computer reads the account's list again: it loads by itself once it has, with nothing to press,
+  // unless that read stalled: then reading it again reads the list again too (`repairStalled`).
+  if (failed.waiting && stalled) return <MendLine className="justify-center py-2" mend={{
+    line: CATCH_UP_STALLED,
+    label: "Try again",
+    run: () => { void hydrateLive(id, false, false, false, "retry") },
+  }} />
   if (failed.waiting) return drawn ? null : (
     <p role="status" data-view-waiting className="py-2 text-center text-label text-faint">{CATCHING_UP}</p>
   )
