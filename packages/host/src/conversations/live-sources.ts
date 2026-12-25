@@ -967,8 +967,8 @@ export class LiveSources {
     const generation = resident.generation
     // Nothing changed since the read began. An update the harness sent meanwhile waits for its batch in `updates`, not
     // yet in the snapshot's blocks: one that adds a block, which the record may already hold, would land it after a base
-    // that holds it too, so it is a change, as a flushed one is (`movesBlocks`).
-    const unmoved = () => resident.snapshot === before && !movesBlocks(before.blocks, resident.updates)
+    // that holds it too, so it is a change, as a flushed one is (`addsBlocks`).
+    const unmoved = () => resident.snapshot === before && !addsBlocks(before.blocks, resident.updates)
     const work = (async (): Promise<LiveSnapshot> => {
       try {
         const latest = await dependencies.history(path)
@@ -1337,24 +1337,26 @@ function isFork(snapshot: LiveSnapshot): boolean {
 }
 
 /**
+ * Whether `updates`, waiting for their batch, add a block to `blocks`. A merge covers blocks up to a count and takes
+ * each of them from the record (`mergedBaseSteps`), so an update to a block it covers changes nothing it keeps: kept,
+ * its base is the one a merge just before the update would have left, and the update lands behind it, as one sent
+ * after the merge does. A block added is appended (`reduceLiveUpdates`), past what the merge covers, after a base that
+ * may already hold it. A withdrawal only takes blocks away: what is left past the covered count was there before, the
+ * opening notices no record holds. A call's update replaces its call in place, so a call streaming its output is
+ * answered without reducing; otherwise a copy is reduced, so the turn index the batch's own flush reuses stays.
+ */
+function addsBlocks(blocks: readonly Entry[], updates: LiveBatch["updates"]): boolean {
+  if (updates.every((update) => update.kind === "tool-update")) return false
+  let added = false
+  reduceLiveUpdates([...blocks], updates, (_block, previous) => { if (!previous) added = true })
+  return added
+}
+
+/**
  * Whether `now` merges with a history read from its session as `before` did:
  * the same blocks covered, each the same entry or its paged copy, the same
  * live start and the same turns cut off.
  */
-/**
- * Whether `updates`, waiting for their batch, add a block to `blocks` or withdraw one. A merge covers blocks up to a
- * count and takes each of them from the record (`mergedBaseSteps`), so an update to a block it covers changes nothing it
- * keeps: kept, its base is the one a merge just before the update would have left, and the update lands behind it, as
- * one sent after the merge does. A block added lands past what the merge covers, after a base that may already hold it.
- * New blocks are appended (`reduceLiveUpdates`); a copy is reduced, so the turn index the batch's own flush reuses stays.
- */
-function movesBlocks(blocks: readonly Entry[], updates: LiveBatch["updates"]): boolean {
-  if (!updates.length) return false
-  let added = false
-  const next = reduceLiveUpdates([...blocks], updates, (_block, previous) => { if (!previous) added = true })
-  return added || next.length !== blocks.length
-}
-
 function sameMergeInputs(before: LiveSnapshot, now: LiveSnapshot): boolean {
   const covered = before.baseCoveredBlocks ?? 0
   if ((now.baseCoveredBlocks ?? 0) !== covered || now.baseLiveStart !== before.baseLiveStart || now.baseSupplied !== before.baseSupplied ||
