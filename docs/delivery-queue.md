@@ -212,7 +212,7 @@ had called it quiet, so the list here may never have held it quiet. Nothing on t
 meanwhile. Before, such an answer waited on the look for devices found off, every 15 seconds while a window had one
 of its conversations open, and an answer given from the Inbox, with no conversation open, waited until something
 else came. Before that, the answer failed as "is off", and the person answered again once the device woke. This
-needs the gateway that says so (mako-cloud #765); an older one says it only for a device it called quiet.
+needs a gateway that says so; an older one says it only for a device it called quiet.
 
 An answer on its way is kept on disk from its first try until its owner settles it, it's taken back or it's let go
 (`KeptAnswers`, `cloud/kept-answers.json`), so a host that stops (the person quits Mako, it updates, or it crashes)
