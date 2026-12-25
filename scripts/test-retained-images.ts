@@ -281,7 +281,9 @@ try {
   console.log(`PASS: in every live form the gateway's watchers are carried no file, and a page change after the image reads nothing again for a reader of patches (rereads by form ${JSON.stringify(rereadsByForm)})`)
 
   // The same page in a batch that also moves the roster (a Fin's row changed), whose roster line carries the page as
-  // well: a reader of form 3, or of form 4 with no patch in the batch, would read that line.
+  // well: a reader of form 3, or of form 4 with no patch in the batch, would read that line. And the page as a long
+  // conversation's is once a sweep passes, beginning past its first entry, the image's call first: its entries are
+  // found by their place in the history, not in the page.
   const worker = (n: number, activity: string) => NativeAgentSchema.parse({
     bindingId: "binding", provider: harness, nativeId: `worker-${n}`, title: `Worker ${n}, with a title long enough to be worth leaving out of a change`, observedAt: 1,
     state: { kind: "working", activity }, child: { thread: `11111111-1111-4111-8111-00000000000${n}`, origin: "started", name: `worker-${n}`, state: { kind: "working", step: activity } },
@@ -292,19 +294,23 @@ try {
   const rostered = rosteredLiveBatch({ ...imageEvent.compact, nativeAgents: rosterAfter }, rosterBefore)
   assert.ok(rostered?.rosterPatch && rostered.base, "the roster line carries the page")
   const movedRoster: BatchEvent = { type: "live-batch", batch: imageEvent.batch, compact: imageEvent.compact, rostered }
+  assert.ok(at > 0, "the image's call isn't the page's first entry")
+  const pagedPage = { ...imagePage, start: imagePage.start + at, hasEarlier: true, entries: imagePage.entries.slice(at) }
+  const pagedEvent: BatchEvent = { type: "live-batch", batch: { ...imageEvent.batch, base: pagedPage }, compact: { ...imageEvent.compact, base: pagedPage } }
   for (const form of forms) {
     const sent = await publishing(form)
     try {
       sent.own.watch(sent.ownLink, [id], undefined, { [id]: form })
       sent.own.own(movedRoster)
-      assert.deepEqual(sent.toGateway.map((line) => ({ file: holdsFile(line), notice: notice(line) })), [{ file: false, notice: true }],
-        `form ${form}: a batch that moves the roster too goes to the gateway's watchers as the notice`)
-      assert.equal(sent.toDirect.filter(holdsFile).length, 1, `form ${form}: and to the direct watcher with the file`)
+      sent.own.own(pagedEvent)
+      assert.deepEqual(sent.toGateway.map((line) => ({ file: holdsFile(line), notice: notice(line) })), [{ file: false, notice: true }, { file: false, notice: true }],
+        `form ${form}: a batch that moves the roster too, and a page that begins past its first entry, go to the gateway's watchers as the notice`)
+      assert.equal(sent.toDirect.filter(holdsFile).length, 2, `form ${form}: and to the direct watcher with the file`)
     } finally {
       sent.close()
     }
   }
-  console.log("PASS: a batch's roster line carries no file to the gateway's watchers")
+  console.log("PASS: a batch's roster line, and a page that begins past its first entry, carry no file to the gateway's watchers")
 
   // The gateway watched none of it while the direct watcher did, then watches it again, saying it relayed up to an
   // update from before (a host that started again, a conversation published again): it's never sent what only the
