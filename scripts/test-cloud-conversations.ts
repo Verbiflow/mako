@@ -3958,6 +3958,15 @@ async function soon(what: string, check: () => boolean | Promise<boolean>): Prom
   }
 }
 
+/** `promise` once it settles, waited for in time with real timers, failing rather than hanging when nothing ends it. */
+async function within<T>(what: string, promise: Promise<T>): Promise<T> {
+  let done = false
+  const watched = promise.finally(() => { done = true })
+  watched.catch(() => undefined)
+  await until(what, () => done)
+  return watched
+}
+
 /** `promise` once it settles, failing in turns rather than hanging when nothing ends it: timers may be mocked. */
 async function settles<T>(what: string, promise: Promise<T>): Promise<T> {
   let done = false
@@ -4701,7 +4710,7 @@ for (const found of ["the account said so first", "the gateway refused it first"
     assert.deepEqual(peer.answers, [])
     peer.control.online = true
     peer.wake(3)
-    assert.ok((await sent).handled)
+    assert.ok((await within("the answer's call ends", sent)).handled)
     assert.ok((await again).handled)
     assert.deepEqual(peer.answers, ["approval"], "the device takes it once")
     const ids = peer.gatewayIds.filter((_, index) => peer.gatewayCalls[index] === "host.live-permission")
@@ -4730,7 +4739,7 @@ test("an answer refused as off while the account doesn't call its device quiet g
   peer.wake(2)
   // Nothing else wakes it: no peer is marked off, so no check of the device answers first.
   await soon("taken on the account's word alone", () => peer.answers.length > 0)
-  assert.ok((await sent).handled)
+  assert.ok((await settles("the answer's call ends", sent)).handled)
   assert.deepEqual(peer.answers, ["approval"], "taken once")
 })
 
@@ -4822,7 +4831,7 @@ test("an answer held for a device the gateway can't reach goes over a direct rou
   // The direct route opening is the only sign: the account says nothing, and the device sends no events.
   await peer.connect()
   await until("taken over the direct route", () => peer.answers.length > 0)
-  assert.ok((await sent).handled)
+  assert.ok((await within("the answer's call ends", sent)).handled)
   assert.deepEqual(peer.answers, ["approval"], "taken once")
   assert.ok(peer.direct.some((op) => op.op === "host.live-permission"), "over the direct route")
 })
