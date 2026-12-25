@@ -602,6 +602,7 @@ export class LiveSources {
       await this.windowsAnswered()
       return await read(path, before)
     }
+    // By path alone: `read` takes no time, so a page as Mako had captured it (`historyAsOf`) is never read through here.
     const key = `${stale ? "stale" : "fresh"}\n${path}`
     const running = this.newestReads.get(key)
     if (running) return await running
