@@ -28,7 +28,7 @@ import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mak
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
 import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
-import { readAgain } from "@/state/transcript-owner"
+import { CATCHING_UP, readAgain, readAgainCount, whenReadAgain } from "@/state/transcript-owner"
 import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
 type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean }
@@ -186,7 +186,11 @@ export async function readBackLive(id: string): Promise<LiveSnapshot | null> {
 // Invalid/oversized snapshots cannot be repaired by refetching on every token.
 // Activation and reconnect retry them. Transient outages may recover on a later
 // batch even if the independent event stream stayed connected throughout.
-const failures = createStore({ byId: new Map<string, { description: string; transient: boolean }>() })
+/**
+ * Why each conversation's last view read failed. `waiting`: it was refused while this computer reads the account's
+ * list again (`UNREPAIRED_READ`), so it's asked for again once the host names it, and a batch meanwhile doesn't ask.
+ */
+const failures = createStore({ byId: new Map<string, { description: string; transient: boolean; waiting?: true }>() })
 export const useLiveFailures = createHook(failures)
 
 export function retryLiveRead(id: string): void {
@@ -204,7 +208,12 @@ const mergedSince = new Map<string, number>()
  */
 const stuck = new Map<string, { waiting: HeardLiveBatch | "listing"; tries: number }>()
 
+/** For each conversation whose view waits for the account's list (`waiting`), how to stop waiting for its naming. */
+const viewWaits = new Map<string, () => void>()
+
 function restoredLive(id: string): void {
+  viewWaits.get(id)?.()
+  viewWaits.delete(id)
   if (!failures.get().byId.has(id)) return
   const byId = new Map(failures.get().byId)
   byId.delete(id)
@@ -546,11 +555,28 @@ export function previewKeptPage(id: string, page: LiveSnapshot): boolean {
   return true
 }
 
+/**
+ * Records that conversation `id`'s view waits for the account's list, until it's said readable again past `askedAt`
+ * (the count its read began at): then the wait ends, and a view still not held is asked for again.
+ */
+function waitForNaming(id: string, askedAt: number): void {
+  viewWaits.get(id)?.()
+  failures.set({ byId: new Map(failures.get().byId).set(id, { description: CATCHING_UP, transient: false, waiting: true }) })
+  viewWaits.set(id, whenReadAgain(id, askedAt, () => {
+    viewWaits.delete(id)
+    if (!failures.get().byId.get(id)?.waiting) return
+    restoredLive(id)
+    const held = acpStore.get().conversations[id]
+    if (held?.kind === "live" && !held.hydrated && acpStore.get().activeKey === id) void hydrateLive(id, false, false, false, "listing")
+  }))
+}
+
 export async function hydrateLive(id: string, quiet = false, checkHold = false, opening = false, why: LiveReadCause = "asked"): Promise<boolean> {
   if (!hasBridge() || (!checkHold && cloudHold(id))) return false
   const existing = fetching.get(id)
   if (existing) return existing.answer
   if (failures.get().byId.get(id)?.transient) restoredLive(id)
+  const askedAt = readAgainCount(id)
   let restored = false
   let missing: "listing" | undefined
   const covers = windowStart(acpStore.get().conversations[id])
@@ -613,10 +639,11 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
         return false
       }
       // Refused while this computer reads the account's list again (`UNREPAIRED_READ`): nothing failed that the person
-      // can mend. The host names the conversation once it can (`live-listed` with `ownerBack`), which reads its view
-      // again; until then the window keeps what it holds, and the words go to the log.
+      // can mend. The window keeps what it holds, says it's catching up where it holds nothing, and asks again once the
+      // host names the conversation, or reaches a host again or changes account (`whenReadAgain`), not on each batch.
       if (unrepairedRead(description)) {
         console.warn(`A conversation's view waits for the account's list ${JSON.stringify({ id, why, error: description })}`)
+        waitForNaming(id, askedAt)
         return false
       }
       const refusal = peerReadRefusal(description)

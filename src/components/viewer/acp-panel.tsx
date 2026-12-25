@@ -21,6 +21,7 @@ import { useHostConnection } from "@/state/host-connection"
 import { MendLine } from "@/components/ui/kit"
 import { copyRefusals } from "@mako/host/contracts/copy-history"
 import { hydrateLive, loadEarlierLive, retryLiveRead, useLiveFailures } from "@/state/live-recovery"
+import { CATCHING_UP } from "@/state/transcript-owner"
 import { continueTurn, turnUnderWay } from "@/state/acp-queue"
 import { checkStart, skipWorktree } from "@/state/acp-start"
 import { WorktreeOpening } from "@/components/viewer/worktree-opening"
@@ -152,6 +153,10 @@ function RefreshConversation({ id }: { id: string }) {
   if (!failed) return reading && !drawn ? (
     <p role="status" className="py-2 text-center text-label text-faint">Loading history from {reading}…</p>
   ) : null
+  // Refused while this computer reads the account's list again: it loads by itself once it has, with nothing to press.
+  if (failed.waiting) return drawn ? null : (
+    <p role="status" data-view-waiting className="py-2 text-center text-label text-faint">{CATCHING_UP}</p>
+  )
   if (device && failed.description.includes(copyRefusals.none(device)))
     return <MendLine className="justify-center py-2" mend={{
       line: `${device} is off. This Fin will load when it reconnects.`,
