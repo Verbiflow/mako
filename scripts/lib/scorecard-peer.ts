@@ -38,10 +38,10 @@ export function boundedCall<T>(calling: Promise<T>, ms: number): Promise<T> {
 }
 /**
  * What a connection to `socket` meets now, within `ms`, what's left of a host's stop (at most a second): the code a
- * refused one fails with (ENOENT, ECONNREFUSED), or that something takes it. With nothing left, no look is made.
+ * refused one fails with (ENOENT, ECONNREFUSED), or that something takes it. With nothing left it has one short look,
+ * as a refused connection answers at once.
  */
 export function connectFailure(socket: string, ms: number): Promise<string> {
-  if (ms <= 0) return Promise.resolve("the stop's time ran out before a connection could be tried")
   return new Promise((resolve) => {
     const probe = connect(socket)
     const met = (what: string) => {
@@ -49,7 +49,7 @@ export function connectFailure(socket: string, ms: number): Promise<string> {
       probe.destroy()
       resolve(what)
     }
-    const waited = Math.min(1_000, ms)
+    const waited = Math.min(1_000, Math.max(100, ms))
     const timer = setTimeout(() => met(waited < 1_000 ? "no answer to a connection before the stop's time ran out" : "no answer to a connection in 1 s"), waited)
     probe.once("connect", () => met("something takes connections there now, but didn't take the call's")).once("error", (error: NodeJS.ErrnoException) => met(error.code ?? error.message))
   })

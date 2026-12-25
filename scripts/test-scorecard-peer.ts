@@ -125,12 +125,12 @@ assert.equal(await boundedCall(Promise.resolve("answered"), 100), "answered", "w
 await sleep(150)
 
 // Why a host's stop call found no connection is looked at within what's left of the stop's 30 s. With nothing left it
-// says so, rather than giving the look a millisecond and saying a connection got no answer in 0.0 s.
+// still has one short look, which a missing socket answers at once, rather than a millisecond and a connection that
+// got no answer in 0.0 s.
 const absent = join(tmpdir(), `scorecard-peer-${process.pid}.sock`)
-const ranOut = "the stop's time ran out before a connection could be tried"
-assert.equal(await connectFailure(absent, 0), ranOut, "a look with no time left isn't made")
-assert.equal(await connectFailure(absent, -250), ranOut, "nor one past the time")
-assert.equal(await connectFailure(absent, 1_000), "ENOENT", "while one with time says what a connection met")
+assert.equal(await connectFailure(absent, 0), "ENOENT", "a look with no time left still says what a connection met")
+assert.equal(await connectFailure(absent, -250), "ENOENT", "as does one past the time")
+assert.equal(await connectFailure(absent, 1_000), "ENOENT", "and one with time")
 const taker = createServer((socket) => socket.destroy())
 await new Promise<void>((resolve) => taker.listen(absent, resolve))
 assert.equal(await connectFailure(absent, 1_000), "something takes connections there now, but didn't take the call's", "or that something takes it now")
