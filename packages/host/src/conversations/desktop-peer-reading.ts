@@ -8,7 +8,7 @@ import { LISTED_FINS, LISTED_PER_OWNER, type ListedSession } from "@mako/protoco
 import type { CloudAccount } from "../usage/index.js"
 import { hostCorrelation } from "../base/host-client.js"
 import { foregroundRead, type ForegroundRead } from "./peer-reading-diagnostics.js"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { hostWarn } from "../base/host-log.js"
 import { sendWithRepeats } from "../contracts/gateway-host-calls.js"
 import { gatewayHostCalls } from "../transport/index.js"
 import { AdmissionRefusedError, PEER_REFUSALS, type PeerRefusal } from "../contracts/host-connection.js"
@@ -18,7 +18,7 @@ import type { CopyConversation } from "../contracts/copy-history.js"
 import { busyRow, newerSession, threadActivity } from "./session-report.js"
 import { syncTier } from "./sync-window.js"
 import { readingOwner, sameReading } from "./peer-fin-index.js"
-import { readingId, ReportedOutput, StoreRefusal } from "./peer-reading-store.js"
+import { readingId, ReportedOutput } from "./peer-reading-store.js"
 import { PeerReadingWindow, type PeerReadingOptions, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-window.js"
 
 interface DesktopOptions {
@@ -94,19 +94,14 @@ export class DesktopPeerReading {
   }
 
   /**
-   * Opens the cache, or leaves this desktop without one this launch. The first open after an upgrade adds what the store
-   * now keeps (the owner's revision), and every read needs it, so a store that can't be written then (another
-   * connection holding it, a file this desktop can't write to) waits for the next launch: the line says which.
+   * Opens the desktop's reading. A store that can't open leaves its cache closed rather than this (the window says
+   * why), so membership still gates reads; only a fault here leaves the desktop without it.
    */
   static open(options: DesktopOptions) {
     try { return new DesktopPeerReading(options) }
-    catch (error) {
-      const parsed = StoreRefusal.safeParse(error)
-      const failure = parsed.success ? parsed.data : undefined
-      const log = failure?.outcome === "held" ? hostLog : hostWarn
-      // Never log a database error that might include conversation text.
-      log("peer-reading", failure ? `Could not open the local reading cache: its store is ${failure.why}.` : "Could not open the local reading cache.", {
-        correlationId: null, op: "peer-reading", stage: "open", outcome: failure?.outcome ?? "failed", code: failure?.code, why: failure?.why,
+    catch {
+      hostWarn("peer-reading", "Could not open the local reading cache.", {
+        correlationId: null, op: "peer-reading", stage: "open", outcome: "failed",
       })
     }
   }
