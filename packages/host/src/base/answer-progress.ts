@@ -23,12 +23,16 @@ export type AnswerTiming<R extends TimedAnswer> = {
   rebuild: (body: ReadableStream<Uint8Array>, from: R) => R
   /** The error a stalled body's reader gets. */
   stalled: (stall: AnswerStall) => Error
+  /** The error a body gets that nobody began to read within `stallMs` of its headers, let go so it holds no connection. */
+  unread: () => Error
 }
 
 /**
  * `send` called with the signal its request must use, and its answer with a body that fails only once it stalls. The
  * stall clock runs only while the body is being read and waits on the network, so a reader slower than the network
- * (writing to a busy disk) never trips it.
+ * (writing to a busy disk) never trips it. A body nobody begins to read within `stallMs` of its headers is let go: the
+ * reader holds the client's stream, so neither its collection of a dropped answer nor its own body timeout (which
+ * waits while the connection is paused) would, and the connection stayed held for as long as the process ran.
  */
 export async function timedByProgress<R extends TimedAnswer>(send: (signal: AbortSignal) => Promise<R>, timing: AnswerTiming<R>): Promise<R> {
   const cut = new AbortController()
@@ -46,8 +50,11 @@ export async function timedByProgress<R extends TimedAnswer>(send: (signal: Abor
   const reader = source.getReader()
   const started = performance.now()
   let received = 0
+  const unread = setTimeout(() => cut.abort(timing.unread()), timing.stallMs)
+  unread.unref()
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
+      clearTimeout(unread)
       const stall = setTimeout(() => cut.abort(timing.stalled({ received, elapsedMs: Math.round(performance.now() - started), stallMs: timing.stallMs })), timing.stallMs)
       try {
         const next = await reader.read()
@@ -60,7 +67,10 @@ export async function timedByProgress<R extends TimedAnswer>(send: (signal: Abor
         clearTimeout(stall)
       }
     },
-    cancel: (reason) => reader.cancel(reason),
+    cancel: (reason) => {
+      clearTimeout(unread)
+      return reader.cancel(reason)
+    },
   }, { highWaterMark: 0 })
   return timing.rebuild(body, answer)
 }

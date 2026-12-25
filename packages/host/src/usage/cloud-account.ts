@@ -2990,10 +2990,20 @@ export class CloudAccounts {
       init.body = JSON.stringify(body)
     }
     const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers, scope)
-    if (finAdmission(route) && scope !== this.#enrollment) throw new CloudRecoveryError(true)
-    if (checkReply && scope !== this.#enrollment) throw new Removed()
+    // An answer dropped here is never read: its body is let go at once, so it holds no connection (a list on a slow
+    // link answered after a sign-out kept its socket paused, and the pool's close waiting on it).
+    const drop = () => void response.body?.cancel().catch(() => undefined)
+    if (finAdmission(route) && scope !== this.#enrollment) {
+      drop()
+      throw new CloudRecoveryError(true)
+    }
+    if (checkReply && scope !== this.#enrollment) {
+      drop()
+      throw new Removed()
+    }
     // The token can lapse between being handed out and arriving; one fresh one settles it.
     if (response.status === 401 && !retried) {
+      drop()
       this.#checkEnrollment(scope)
       if (this.#token?.token === token) this.#token = undefined
       return this.#call(route, method, path, body, true, answers, correlationId, scope)
@@ -3070,6 +3080,7 @@ export class CloudAccounts {
         headersBy: answering.signal,
         stallMs: ANSWER_STALL_MS,
         rebuild: (body, from) => new Response(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
+        unread: () => new CloudAccountError("The Mako cloud's answer wasn't read in time."),
         stalled: ({ received, elapsedMs, stallMs }) => {
           const id = safeCorrelation(correlationId)
           this.#options.log?.("cloud answer stalled", { route, receivedBytes: received, elapsedMs, ...(id && { correlationId: id }) })

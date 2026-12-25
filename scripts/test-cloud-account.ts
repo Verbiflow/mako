@@ -960,12 +960,13 @@ test("an answer's body is timed by its progress: its headers by their deadline, 
   // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const pool = new Pool(url)
-  after(() => pool.close())
+  after(() => pool.destroy())
   const read = (headersMs: number) => timedByProgress((signal) => undiciFetch(url, { signal, dispatcher: pool }), {
     headersBy: AbortSignal.timeout(headersMs),
     stallMs,
     rebuild: (body, from) => new UndiciResponse(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
     stalled: ({ received }) => new Error(`stalled after ${received} bytes`),
+    unread: () => new Error("never read"),
   })
   const bytesOf = async (response: Awaited<ReturnType<typeof read>>) => (await response.arrayBuffer()).byteLength
 
@@ -996,6 +997,79 @@ test("an answer's body is timed by its progress: its headers by their deadline, 
   // No headers: the headers' deadline ends it as before, with its own error.
   chunks.push("stall")
   await assert.rejects(read(200), { name: "TimeoutError" })
+})
+
+test("an answer nobody reads, or reads and cancels, lets its connection go", { timeout: 20_000 }, async () => {
+  // One connection, a 4 MB answer a paused reader can't take whole: the next call needs that connection back. A body
+  // nobody reads held it for as long as the process ran, its stream locked to the timing so neither undici's
+  // collection of a dropped answer nor its body timeout let it go.
+  const stallMs = 400
+  let served = 0
+  const server = createServer((request, response) => {
+    served += 1
+    if (request.url === "/small") return response.end("{}")
+    response.writeHead(200, { "content-type": "application/octet-stream" })
+    response.end(Buffer.alloc(4 * 1024 * 1024, 1))
+  })
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  after(() => { server.closeAllConnections(); server.close() })
+  // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const pool = new Pool(url, { connections: 1 })
+  after(() => pool.destroy())
+  const read = (path: string) => timedByProgress((signal) => undiciFetch(`${url}${path}`, { signal, dispatcher: pool }), {
+    headersBy: AbortSignal.timeout(5_000),
+    stallMs,
+    rebuild: (body, from) => new UndiciResponse(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
+    stalled: ({ received }) => new Error(`stalled after ${received} bytes`),
+    unread: () => new Error("never read"),
+  })
+  const answeredIn = async () => {
+    const asked = performance.now()
+    await (await read("/small")).text()
+    return performance.now() - asked
+  }
+
+  // Never read: let go a stall's time after its headers, and a read after says why.
+  const unread = await read("/large")
+  const waited = await answeredIn()
+  assert.ok(waited >= stallMs * 0.9 && waited < stallMs + 2_000, `the next call waited ${Math.round(waited)} ms`)
+  await assert.rejects(unread.arrayBuffer(), /never read/)
+
+  // Read a little, then cancelled (as a pipeline does when its file can't be written): let go at once.
+  const cancelled = await read("/large")
+  const reader = cancelled.body!.getReader()
+  await reader.read()
+  await reader.cancel(new Error("the disk is full"))
+  assert.ok(await answeredIn() < stallMs, "the next call didn't wait on a cancelled body's connection")
+  assert.equal(served, 4)
+})
+
+test("a list answered after its sign-in ended is let go unread, so its connection doesn't stay held", { timeout: 30_000 }, async () => {
+  // A list on a slow link, its answer arriving after the person signed out: the read refuses it without reading its
+  // body, and the body is let go at once rather than holding its socket paused for as long as the process runs.
+  let release: () => void = () => undefined
+  const released = new Promise<void>((resolve) => { release = resolve })
+  let socketClosed = false
+  let asked = false
+  const cloud = await fakeCloud({
+    listing: async (response) => {
+      asked = true
+      response.socket?.once("close", () => { socketClosed = true })
+      await released
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"seq":7,"sessions":[],"pad":"`)
+      response.end(`${"x".repeat(8 * 1024 * 1024)}"}`)
+    },
+  })
+  const mac = await signedIn(cloud)
+  const listing = mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  await waitFor(() => asked, "the list asked for")
+  await mac.accounts.signOut()
+  release()
+  assert.ok(await listing instanceof Error, "the list read after sign-out is refused")
+  await waitFor(() => socketClosed, "the refused list's connection let go")
 })
 
 test("a call on a new connection seconds from the cloud waits for its handshakes before its answer's deadline starts", { timeout: 60_000 }, async () => {
