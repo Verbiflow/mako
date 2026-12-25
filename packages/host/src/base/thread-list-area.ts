@@ -22,7 +22,7 @@ const STILL_FAILING_SAID = new Map(Object.entries({
   busy: "The Mako cloud is still too busy to list your other devices' Threads, though it answers other calls.",
   failed: "The Mako cloud still can't list your other devices' Threads, though it answers other calls.",
   // A change heard once its sign is spent reads nothing: only a new link (or a wake, a gap, another account) does.
-  refused: `${REFUSED} Mako reads the list again when it links to the cloud again.`,
+  refused: `${REFUSED} Mako reads the list again when Mako links to the cloud again.`,
 }))
 
 /**
