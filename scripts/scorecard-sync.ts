@@ -22,6 +22,7 @@ import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
+import { caughtUp, undrawnApproval, unsettledTurn } from "./lib/scorecard-owner-turn.ts"
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
@@ -1375,6 +1376,8 @@ async function driver(): Promise<void> {
     const sample: Sample = { kind, round, disturbance, markers, ownerAt: [], watcherAt: [], complete: null }
     try {
       let answeredAt: number | undefined
+      // The approval the watcher answered: an owner turn still asking it waits on an answer the watcher's route lost.
+      let answered: string | undefined
       const sentAt = now()
       const text = `CARD-${kind}-${n} ${kind === "watcher-send" ? `mksent${n}w1 from the watcher` : "please"}`
       const disturb = async () => {
@@ -1406,8 +1409,7 @@ async function driver(): Promise<void> {
         for (const deadline = Date.now() + 60_000; !watcher.seen.has(`mkask${n}w1`); await sleep(50)) {
           if (Date.now() <= deadline) continue
           const status = StatusSchema.parse(await owner.ask("status", { conversation: id }))
-          // An approval the owner never drew is its turn failing before it asked, not one the watcher missed.
-          if (!owner.seen.has(`mkask${n}w1`)) sample.ownerTurn = `never asked (${status?.status ?? "unknown"})`
+          sample.ownerTurn = undrawnApproval(owner.seen.has(`mkask${n}w1`), status?.status)
           throw new Error(`the watcher never drew the approval; the owner ${owner.seen.has(`mkask${n}w1`) ? "drew" : "never drew"} it, asking ${JSON.stringify(await owner.ask("approval", { conversation: id }))}, status ${JSON.stringify(status)}`)
         }
         // The command shows in its call as its approval is asked: what's answered is the approval the watcher holds.
@@ -1416,6 +1418,7 @@ async function driver(): Promise<void> {
           if (Date.now() > deadline) throw new Error("the watcher drew the command but never its approval")
         const allow = permission.options.find((option) => option.kind === "allow_once") ?? permission.options[0]!
         answeredAt = now()
+        answered = permission.id
         await watcher.ask("call", { channel: "mako:live-permission", args: [id, permission.id, { kind: "choice", optionId: allow.optionId }] })
       }
       await disturbed
@@ -1425,9 +1428,9 @@ async function driver(): Promise<void> {
       try {
         ended = await idle(owner, id)
       } catch (error) {
-        // A turn that never settles on the owner is the owner's failure too.
-        sample.ownerTurn = "unsettled"
-        throw error
+        const unsettled = await unsettledTurn(() => owner.ask("approval", { conversation: id }), answered)
+        sample.ownerTurn = unsettled.ownerTurn
+        throw new Error(`${error instanceof Error ? error.message : String(error)}: ${unsettled.why}`)
       }
       if (ended !== "ready") sample.ownerTurn = ended
       // What the watcher still has to catch up, after a disturbance or a slow link.
@@ -1512,16 +1515,7 @@ async function driver(): Promise<void> {
     })).sort((a, b) => a - b)
     const drawn = steady.reduce((sum, sample) => sum + sample.watcherAt.filter((at) => at !== undefined).length, 0)
     const total = steady.reduce((sum, sample) => sum + sample.markers.length, 0)
-    // How many items the watcher caught up on after each disturbance, of those whose owner turn ran: one that failed on
-    // the owner drew nothing to catch up on, so it's counted apart rather than as the watcher's miss.
-    const survived = (disturbance: string): string | null => {
-      const disturbed = samples.filter((each) => each.kind === kind && each.disturbance === disturbance)
-      if (!disturbed.length) return null
-      const ran = disturbed.filter((sample) => !sample.ownerTurn)
-      const passed = ran.filter((sample) => sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error).length
-      const failed = disturbed.length - ran.length
-      return `${passed}/${ran.length}${failed ? ` (${failed} owner turn${failed === 1 ? "" : "s"} failed)` : ""}`
-    }
+    const survived = (disturbance: string) => caughtUp(samples.filter((each) => each.kind === kind && each.disturbance === disturbance))
     return {
       kind,
       shown: notOpened(kind) ? `not opened (${drawn}/${total})` : `${drawn}/${total}`,
