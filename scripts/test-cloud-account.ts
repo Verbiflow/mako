@@ -610,6 +610,10 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
       accountEvents.push(entry)
       for (const ws of following) if (ws.readyState === ws.OPEN) ws.send(eventFrame(entry))
     },
+    /** Answers each account link as the cloud's edge answers its ping, unasked: what a listener of its answers hears. */
+    pong() {
+      for (const [ws, held] of sockets) if (held.kind === "account" && ws.readyState === ws.OPEN) ws.send(PONG)
+    },
     /** A number given out and never sent, as an event lost on its way would look to a follower. */
     skip() {
       accountEvents.push({ seq: accountEvents.length + 1, at: new Date().toISOString(), text: JSON.stringify({ type: "device-joined-elsewhere" }) })
@@ -3779,17 +3783,21 @@ test("the cloud answering the account's link reaches each listener the host's ac
   })
   after(() => account.stop())
   let answered = 0
+  let kept = 0
   const stop = account.onAccountAnswered?.(() => { answered += 1 })
+  const keep = account.onAccountAnswered?.(() => { kept += 1 })
+  after(() => keep?.())
   await methods.invoke("mako:cloud-sign-in", [])
   await cloud.approve(opened[0] ?? "")
   await waitFor(() => cloud.pings.account > 0, "the account's link pinged")
-  await waitFor(() => answered > 0, "its pong heard by the listener")
+  await waitFor(() => answered > 0 && kept > 0, "its pong heard by each listener")
   stop?.()
   const heard = answered
-  const pinged = cloud.pings.account
-  account.checkAccountWaiting?.()
-  await waitFor(() => cloud.pings.account > pinged, "pinged again")
-  await sleep(100)
+  const keptHeard = kept
+  // The cloud answers again. The listener still held hearing it is what says it arrived, so the one let go would have
+  // heard it in the same turn: no ping's timer is waited on.
+  cloud.pong()
+  await waitFor(() => kept > keptHeard, "the cloud's next answer heard by the listener still held")
   assert.equal(answered, heard, "a listener let go hears no more")
 })
 
