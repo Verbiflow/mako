@@ -404,7 +404,23 @@ try {
     assert.deepEqual(upstreamBuild.started, ["upstream"], "the upstream moved past the person's build: the newest is built in its place")
     assert.deepEqual(stale.state().step, { kind: "building", revision: "6".repeat(40) })
     assert.equal(lifecycle.installs, 0, "the person's build is never installed from here")
+    // The newest fails to build: no build waits any more (the person's went with the build that replaced it), the
+    // running app is unchanged, and the failure is retried as any is.
+    upstreamBuild.set({ kind: "error", message: "npm run build exited with 2." })
+    stale.builderChanged()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(stale.state().failed?.revision, "6".repeat(40))
+    assert.equal(stale.state().step.kind, "watching")
     await stale.stop()
+
+    // A ready build from before the choice was recorded says where it came from only in its bundle.
+    const older = fakeBuilder("8".repeat(40), () => false)
+    older.set({ kind: "ready", build: { ...built("9".repeat(40)), automatic: undefined }, changes: null })
+    const bundle = make(older, hooks, join(root, "d4/auto.json")).auto
+    await bundle.start()
+    await bundle.look()
+    assert.deepEqual(older.started, ["upstream"], "its bundle says the upstream: the newest is built in its place")
+    await bundle.stop()
 
     // One from their checkout stays theirs however far the upstream moves.
     theirs.move("7".repeat(40))
