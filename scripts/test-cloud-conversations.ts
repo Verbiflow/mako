@@ -12,21 +12,26 @@ import { WebSocketServer } from "ws"
 import {
   PING,
   PONG,
+  LinkClosedError,
+  RouteMovedError,
   PROTOCOL_VERSION,
   Payload,
   RuntimeThreads,
   problem,
+  sessionStream,
+  streamNoticeText,
   clientSessionOverSockets,
   decodeClientFrame,
   encodeGatewayClientFrame,
   type ClientSession,
+  type EventFrame,
   type Operation,
   type Reply,
   type SshClient,
   type ClientSessionOverSockets,
   type Subscription,
 } from "@mako/protocol"
-import { directRoutedSession, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
 import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-gateway"
 import { Git } from "@mako/git"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
@@ -38,6 +43,7 @@ import { localStageRead, openStaged } from "@mako/host/base/staged-attachments"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
 import { bindAttachments } from "@mako/host/conversations/prompt-chips"
 import { CopyHistory, copySnapshot } from "@mako/host/contracts/copy-history"
+import { DIRECT_TAIL_MS, askDirectRoutes } from "@mako/host/contracts/direct-routes"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { CLOUD_REPEAT_MS, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
@@ -232,7 +238,9 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
   }
   /** The Thread's object's word on its machine, written into its stream as the gateway writes it (`machineNoticeText`). */
   const notice = (threadId: string, state: ThreadMachineNotice["state"]) => threads.emit(threadId, Payload.encoded(machineNoticeText({ at: Date.now(), state })))
-  return { account, calls, uploads, created, asked, machineState, bases, batch, notice, network, served, wake, app, forkSessions, filing, gateway, folder }
+  /** Any other line of the machine host's on its Thread's stream. */
+  const line = (threadId: string, text: string) => threads.emit(threadId, Payload.encoded(text))
+  return { account, calls, uploads, created, asked, machineState, bases, batch, notice, line, network, served, wake, app, forkSessions, filing, gateway, folder }
 }
 
 /**
@@ -970,7 +978,7 @@ for (const matches of [true, false])
     send(5)
     send(6)
     await drain()
-    assert.equal(events.filter((event) => event.type === "live-batch").length, 7)
+    assert.equal(events.filter((event) => event.type === "live-batch").length, 6, "the repeated revision isn't relayed again")
     assert.equal(calls.length, 0, "buffered frame, another reader, repeated revision, old sample and replay are not new activity")
     const relists = () => events.filter((event) => event.type === "live-listed").length
     for (let revision = 7; revision < 47; revision++) send(revision)
@@ -1061,6 +1069,482 @@ test("another device's conversation followed here picks up where it was: a dropp
   assert.equal(reading.rereads, 1)
   assert.ok(reading.probes >= 1, "a probe while it was silent")
   assert.deepEqual([...new Set(reading.reconnects.map((reconnect) => reconnect.why))].sort(), ["closed", "silent"], "a dropped link and a silent one, told apart")
+})
+
+test("a batch a route sends again, as a follower resumed on the other route hears what it heard meanwhile, reaches its windows once", async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "8c4e1a7b-2d9f-4b3e-a5c6-7d8e9f0a1b2c"
+  const conversation = randomUUID()
+  const watched: string[][] = []
+  const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${studio}`, build: "test", invoke: async (channel) => JSON.stringify({ channel }), watch: (conversations) => watched.push([...conversations]) })
+  after(() => studioRuntime.close())
+  const row: ListedSession = { session: randomUUIDFor(conversation), thread: "9d3f2b84-3e6a-4c1d-b7e8-5f4a3b2c1d0e", conversation, harness: "claude", title: "Trim the logs", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  machine.account.onThreadListings = () => () => {}
+  const { router, events, ended } = conversations(machine.account, join(scratch, "relayed-once", "conversations.json"))
+  await router.start()
+  await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  await until("the Studio told it's watched", () => watched.at(-1)?.includes(conversation) === true)
+  let n = 0
+  // SAFETY: a batch as the Studio's live driver sends it, filled only as far as the router and summary read it.
+  const send = (revision: number, status: string) => studioRuntime.live(conversation, Payload.encoded(runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, epoch: "e-1", updates: [], sessionChanges: { status } } } as never)).slice(0, -1)), { n: ++n })
+  const revisions = () => events.filter((event) => event.conversation === conversation)
+    .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "live-batch" }>>(event.payload).batch.revision)
+  send(2, "running")
+  send(3, "idle")
+  await until("its batches relayed", () => revisions().length === 2)
+  assert.equal(ended.length, 1, "its turn ended")
+  // The same two again, as a route resumed from its place there sends them, then the next.
+  send(2, "running")
+  send(3, "idle")
+  send(4, "running")
+  await until("the next relayed", () => revisions().includes(4))
+  assert.deepEqual(revisions(), [2, 3, 4], "each once: its windows hold them already")
+  assert.equal(ended.length, 1, "and its turn's end is said once")
+  assert.equal(router.summaries().find((summary) => summary.session.id === conversation)?.session.status, "running", "where it stands is the newest batch's")
+})
+
+for (const [said, answer] of [
+  ["resumes from what the device's direct route sent since, read again by no window", "tail"],
+  ["reads it again once where the device's direct route kept nothing so far back", "gone"],
+  ["reads it again once where the device is a build from before the call", "older"],
+  ["reads it again once where the device doesn't answer in time", "silent"],
+  ["relays nothing of the answer where the conversation went while it was asked", "forgotten"],
+  ["reads nothing again where the conversation went while it was asked and the device kept nothing", "forgotten-gone"],
+] as const) test(`a follower that drops from a device's direct route to the gateway, which numbers the stream its own way, ${said}`, async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "3b7e1d9a-6c2f-4a8e-9d1b-5f0e4c3a2b18"
+  const conversation = randomUUID()
+  const stream = sessionStream(`d-${studio}`, conversation)
+  // SAFETY: a batch as the Studio's live driver sends it, filled only as far as the router and summary read it.
+  const line = (revision: number) => runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, epoch: "e-1", updates: [], sessionChanges: { status: "running" } } } as never)).slice(0, -1)
+  // What the agent did on the Studio's screen, which has no revision: only when it was says which came first.
+  const acted = (updatedAt: number) => runtimeEventLine("event", encodeRuntimeEvent({ type: "control-activity", activity: { conversationId: conversation, kind: "browser", operation: "click", target: "Save", status: "running", updatedAt } })).slice(0, -1)
+  // The Studio's direct route numbers the stream from its own base: a follower that heard up to `place` there.
+  const opened = DIRECT_SEQ_BASE + 1_000
+  const place = opened + 1
+  const asked: unknown[][] = []
+  const watched: string[][] = []
+  const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${studio}`, build: "test", watch: (conversations) => watched.push([...conversations]),
+    invoke: async (channel, args) => {
+      if (channel !== "mako:direct-tail") return JSON.stringify({ channel })
+      asked.push(args)
+      if (answer === "older") throw new Error("Unknown Mako host method")
+      if (answer === "silent") return new Promise<string>(() => {})
+      if (answer === "forgotten" || answer === "forgotten-gone") {
+        // Unlisted while the Studio answers: no longer followed here, so nothing of the answer goes to a window.
+        for (const listener of listeners) listener({ seq: 2, event: { type: "sessions-unlisted", sessions: [row.session] } })
+        await until("the conversation gone", () => !router.summaries().some((summary) => summary.session.id === conversation))
+      }
+      return JSON.stringify(answer === "gone" || answer === "forgotten-gone" ? null : { head: place + 4, lines: [line(3), acted(1), line(4), acted(2)] })
+    },
+  })
+  after(() => studioRuntime.close())
+  const row: ListedSession = { session: randomUUIDFor(conversation), thread: "2c8f4e1a-9b3d-4f7e-a6c5-8d1e0b2f3a49", conversation, harness: "claude", title: "Tidy the routes", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  const listeners = new Set<(heard: AccountListHeard | "account-changed") => void>()
+  machine.account.onThreadListings = (listener) => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }
+  // Its first subscription is the Studio's direct route: opened at its head, one batch, and then the route's lost.
+  const gatewaySession = machine.account.session
+  let direct = true
+  // Where it says it stands on each route, each time it subscribes.
+  const placed: Array<Parameters<ClientSession["subscribe"]>[1]> = []
+  machine.account.session = (...args) => {
+    const inner = gatewaySession(...args)
+    const subscribe = (request: Parameters<ClientSession["subscribe"]>[0], places?: Parameters<ClientSession["subscribe"]>[1]): Subscription => {
+      if (request.stream === stream) placed.push(places)
+      if (!direct || request.stream !== stream) return inner.subscribe(request, places)
+      direct = false
+      const frames = [{ seq: opened, text: streamNoticeText({ streamNotice: "head", head: opened }) }, { seq: place, text: line(2) }]
+        .map(({ seq, text }): EventFrame => ({ v: PROTOCOL_VERSION, stream, seq, at: new Date().toISOString(), event: Payload.encoded(text) }))
+      return { next: async () => frames.shift() ?? Promise.reject(new LinkClosedError()), close: () => {} }
+    }
+    return { ...inner, subscribe }
+  }
+  const { router, events } = conversations(machine.account, join(scratch, `direct-tail-${answer}`, "conversations.json"))
+  await router.start()
+  await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  const revisions = () => events.filter((event) => event.conversation === conversation)
+    .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "live-batch" }>>(event.payload).batch.revision)
+  const rereads = () => events.filter((event) => event.type === "live-stream-gap" &&
+    decodeRuntimeEvent<Extract<HostEvent, { type: "live-stream-gap" }>>(event.payload).id === conversation).length
+  // On the gateway now, which watches the conversation before it says it can't resume from a number of the direct route.
+  await until("the Studio told it's watched through the gateway", () => watched.at(-1)?.includes(conversation) === true)
+  if (answer === "forgotten" || answer === "forgotten-gone") {
+    await until("the Studio asked", () => asked.length === 1)
+    await until("the conversation gone", () => !router.summaries().some((summary) => summary.session.id === conversation))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.deepEqual(revisions(), [2], "nothing of the answer relayed")
+    assert.equal(rereads(), 0, "nor is it read again")
+    return
+  }
+  // The gateway relays what the direct route sent last too, as both routes carried it while it moved.
+  studioRuntime.live(conversation, Payload.encoded(acted(1)), { n: 1 })
+  studioRuntime.live(conversation, Payload.encoded(line(4)), { n: 2 })
+  studioRuntime.live(conversation, Payload.encoded(line(5)), { n: 3 })
+  await until("the gateway's next batch relayed", () => revisions().includes(5), DIRECT_TAIL_MS + 3_000)
+  const activities = events.filter((event) => event.type === "control-activity")
+    .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "control-activity" }>>(event.payload).activity.updatedAt)
+  if (answer === "tail") {
+    assert.deepEqual(revisions(), [2, 3, 4, 5], "what went by while it moved, then the gateway's, each once and in order")
+    assert.deepEqual(activities, [1, 2], "what the agent did, never going back to what it did before")
+    assert.equal(rereads(), 0, "no window reads it again")
+  } else {
+    assert.deepEqual(revisions(), [2, 4, 5], "nothing invented in between")
+    assert.equal(rereads(), 1, "its windows read it again, once")
+  }
+  assert.deepEqual(asked, [[conversation, place, DIRECT_LIVE_FORM]], "the Studio asked once, after the last heard there, in the form a host reads")
+  // Followed again: its place on the direct route is where what it was told of that route left it, to go back to.
+  const subscribed = placed.length
+  machine.network!.cut()
+  await until("followed again", () => placed.length > subscribed)
+  assert.equal(placed.at(-1)?.direct, answer === "tail" ? place + 4 : place, "its direct place")
+})
+
+/**
+ * An idle conversation's follower whose every subscription opens, on the device's direct route and the gateway in
+ * turn (or always the direct route, `alternate` false), and ends `ends` after with `error`, nothing applied in between.
+ * `heard`: the connection carrying it is heard while it's open, as its heartbeat answering. Says when each subscription
+ * was made, the follower's warnings, and its rereads.
+ */
+test("a Mac whose first subscription to another device's conversation went through the gateway resumes the device's direct route by its owner's numbers, reading nothing again", async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "5a2c8e1f-7b3d-4f6a-9c0e-1d4b7a2f8e53"
+  const conversation = randomUUID()
+  const stream = sessionStream(`d-${studio}`, conversation)
+  const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${studio}`, build: "test", watch: () => {}, invoke: async (channel) => JSON.stringify({ channel }) })
+  after(() => studioRuntime.close())
+  const row: ListedSession = { session: randomUUIDFor(conversation), thread: "6b3d9f2a-8c4e-4a7b-8d1f-2e5c9a3b7f14", conversation, harness: "claude", title: "Read the logs", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  machine.account.onThreadListings = () => () => {}
+  // SAFETY: a batch as the Studio's live driver sends it, filled only as far as the router and summary read it.
+  const batch = runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision: 2, epoch: "e-1", updates: [], sessionChanges: { status: "running" } } } as never)).slice(0, -1)
+  const frame = (seq: number, text: string, n: number): EventFrame => ({ v: PROTOCOL_VERSION, stream, seq, at: new Date().toISOString(), n, event: Payload.encoded(text) })
+  // The gateway numbers the stream by its clock, the Studio's direct route by its owner's numbers; both say those.
+  const routes = [
+    [frame(5_000, streamNoticeText({ streamNotice: "head", head: 5_000, n: 7 }), 7), frame(5_001, batch, 8)],
+    [frame(DIRECT_SEQ_BASE + 9, streamNoticeText({ streamNotice: "head", head: DIRECT_SEQ_BASE + 9, n: 9 }), 9)],
+  ]
+  const asked: number[] = []
+  const gatewaySession = machine.account.session
+  machine.account.session = (...args) => {
+    const inner = gatewaySession(...args)
+    const subscribe = (request: Parameters<ClientSession["subscribe"]>[0], places?: Parameters<ClientSession["subscribe"]>[1]): Subscription => {
+      if (request.stream !== stream) return inner.subscribe(request, places)
+      asked.push(request.after)
+      const frames = routes.shift()
+      // Past the two routes it moves between: nothing more, until it's closed.
+      if (!frames) return { next: () => new Promise<EventFrame>(() => {}), close: () => {} }
+      return { next: async () => frames.shift() ?? Promise.reject(new RouteMovedError()), close: () => {} }
+    }
+    return { ...inner, subscribe }
+  }
+  const { router } = conversations(machine.account, join(scratch, "owner-numbers", "conversations.json"))
+  await router.start()
+  await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  await until("asked a third time", () => asked.length >= 3)
+  assert.deepEqual(asked.slice(0, 3), [0, 5_001, DIRECT_SEQ_BASE + 8], "on the direct route it's asked again after the owner's number it last heard, not read again")
+})
+
+async function idleFollower(name: string, ends: { error: () => Error; heard: boolean; alternate: boolean }) {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "8d4f2a6b-3c1e-4b9d-a7f0-2e5c8b1d4a63"
+  const conversation = randomUUID()
+  const stream = sessionStream(`d-${studio}`, conversation)
+  // The Studio's direct route numbers the stream from its own base; nothing goes by on it, as nothing goes by at all.
+  const opened = DIRECT_SEQ_BASE + 1_000
+  const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${studio}`, build: "test", watch: () => {},
+    // Nothing went by on the direct route since its place.
+    invoke: async (channel) => JSON.stringify(channel === "mako:direct-tail" ? { head: opened, lines: [] } : { channel }),
+  })
+  after(() => studioRuntime.close())
+  const row: ListedSession = { session: randomUUIDFor(conversation), thread: "4e9b1c7d-2a8f-4d3e-b6c5-0f1a7e2d9c84", conversation, harness: "claude", title: "Wait for review", state: "idle", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  machine.account.onThreadListings = () => () => {}
+  const subscribedAt: number[] = []
+  // Each time the follower asked to hear of its link: how many frames its subscription had handed it by then, and how
+  // many times it stopped asking.
+  const hearings: Array<{ handed: number; stops: number }> = []
+  let handed = 0
+  const ending = (subscription: Subscription): Subscription => {
+    let opening = true
+    return {
+      next: async (ms) => {
+        if (opening) {
+          opening = false
+          const frame = await subscription.next(ms)
+          handed++
+          return frame
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        subscription.close()
+        throw ends.error()
+      },
+      close: () => subscription.close(),
+    }
+  }
+  const gatewaySession = machine.account.session
+  machine.account.session = (...args) => {
+    const inner = gatewaySession(...args)
+    const subscribe = (request: Parameters<ClientSession["subscribe"]>[0], places?: Parameters<ClientSession["subscribe"]>[1]): Subscription => {
+      if (request.stream !== stream) return inner.subscribe(request, places)
+      subscribedAt.push(performance.now())
+      handed = 0
+      if (ends.alternate && subscribedAt.length % 2 === 0) return ending(inner.subscribe(request, places))
+      const frames = [{ seq: opened, text: streamNoticeText({ streamNotice: "head", head: opened }) }]
+        .map(({ seq, text }): EventFrame => ({ v: PROTOCOL_VERSION, stream, seq, at: new Date().toISOString(), event: Payload.encoded(text) }))
+      return ending({ next: async () => frames.shift() ?? Promise.reject(new LinkClosedError()), close: () => {} })
+    }
+    const heardOn = (heardStream: string, heard: () => void): (() => void) => {
+      if (heardStream !== stream) return inner.heardOn?.(heardStream, heard) ?? (() => {})
+      const hearing = { handed, stops: 0 }
+      hearings.push(hearing)
+      const timer = ends.heard ? setTimeout(heard, 5) : undefined
+      return () => {
+        hearing.stops++
+        clearTimeout(timer)
+      }
+    }
+    return { ...inner, subscribe, heardOn }
+  }
+  const warned: string[] = []
+  const stopHearing = followHostLog((line) => line.message === "a cloud Thread's events stopped; following again" && warned.push(line.message))
+  after(stopHearing)
+  const { router, events } = conversations(machine.account, join(scratch, name, "conversations.json"))
+  await router.start()
+  await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  const rereads = () => events.filter((event) => event.type === "live-stream-gap").length
+  const waits = () => subscribedAt.slice(1).map((at, index) => Math.round(at - subscribedAt[index]!))
+  const until7 = async (ms: number) => {
+    const deadline = performance.now() + ms
+    while (subscribedAt.length < 7 && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  const stop = async () => {
+    stopHearing()
+    await router.dispose()
+  }
+  return { subscribedAt, hearings, warned, rereads, waits, until7, stop }
+}
+
+test("an idle conversation's follower moved from route to route subscribes again promptly each time, its backoff never growing", async () => {
+  // Each ends as its route moves (the device's direct route came up or went down), which is no failure.
+  const follower = await idleFollower("idle-moves", { error: () => new RouteMovedError(), heard: false, alternate: true })
+  // Seven openings, three of them back on the direct route: a follower whose failures grew would wait 1, 2 and 5 s.
+  await follower.until7(3_000)
+  const waits = follower.waits()
+  assert.ok(follower.subscribedAt.length >= 7 && Math.max(...waits) < 600, `each move followed again at once, not after a growing backoff: ${waits.join(", ")} ms`)
+  assert.equal(follower.rereads(), 0, "and none of them read it again")
+  assert.equal(follower.warned.length, 0, "a move is no failure to warn of")
+  await follower.stop()
+})
+
+test("a peer that ends every subscription right after it opens is followed again on the backoff, warned of once", async () => {
+  // Each opens, then its link closes before anything more is heard on it: opening says the route is up, not that it stays up.
+  const follower = await idleFollower("flapping", { error: () => new LinkClosedError(), heard: false, alternate: false })
+  await new Promise((resolve) => setTimeout(resolve, 5_000))
+  assert.ok(follower.subscribedAt.length <= 5, `subscribed ${follower.subscribedAt.length} times in 5 s: ${follower.waits().join(", ")} ms`)
+  assert.equal(follower.warned.length, 1, "one warning for the whole episode")
+  await follower.stop()
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  // It asks to hear of its link once per subscription, only after the opening notice (opening alone proves nothing), and
+  // stops asking once that subscription ends, however it ends.
+  const { hearings, subscribedAt } = follower
+  assert.ok(hearings.length >= subscribedAt.length - 1 && hearings.length <= subscribedAt.length, `${hearings.length} asks for ${subscribedAt.length} subscriptions`)
+  assert.deepEqual(hearings.filter((hearing) => hearing.handed < 1), [], "none before its subscription's opening notice")
+  assert.deepEqual(hearings.filter((hearing) => hearing.stops !== 1), [], "each stopped once")
+})
+
+test("a follower whose link is heard while its subscription is open starts its backoff over, and warns again of the next drop", async () => {
+  // Each opens, its link answers, and later it closes: each drop is a new episode after a sound link.
+  const follower = await idleFollower("heard-between", { error: () => new LinkClosedError(), heard: true, alternate: false })
+  await follower.until7(3_000)
+  const waits = follower.waits()
+  assert.ok(follower.subscribedAt.length >= 7 && Math.max(...waits) < 600, `followed again at once after each sound link: ${waits.join(", ")} ms`)
+  assert.ok(follower.warned.length >= 6, `each drop after a sound link warned of: ${follower.warned.length}`)
+  await follower.stop()
+})
+
+test("a conversation moved to another device shows what its agent does there, whatever the last device's clock said", async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const [studio, laptop] = ["2a6c9e1f-4b8d-4e3a-9c7f-1d5b3e8a6f20", "7f3b1d9e-5c2a-4f6e-8b1d-3e9a7c5f2b41"]
+  const conversation = randomUUID()
+  const acted = (updatedAt: number) => runtimeEventLine("event", encodeRuntimeEvent({ type: "control-activity", activity: { conversationId: conversation, kind: "browser", operation: "click", target: "Save", status: "running", updatedAt } })).slice(0, -1)
+  const runtimes = await Promise.all([studio, laptop].map(async (device) => serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${device}`, build: "test", watch: () => {}, invoke: async (channel) => JSON.stringify({ channel }) })))
+  after(() => { for (const runtime of runtimes) runtime.close() })
+  const row = (device: string, generation: number): ListedSession => ({ session: randomUUIDFor(conversation), thread: "5d8e2b7a-1c4f-4a9e-b3d6-7f0c2e9a1b58", conversation, harness: "claude", title: "Click through the form", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation, runsOn: { kind: "device", deviceId: device }, listedAt: "2026-10-24T20:00:01.000Z" })
+  machine.account.sessionListings = async () => ({ sessions: [row(studio, 1)], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }, { id: laptop, name: "Laptop" }], current: (await machine.account.deviceId())! })
+  const listeners = new Set<(heard: AccountListHeard | "account-changed") => void>()
+  machine.account.onThreadListings = (listener) => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }
+  const { router, events } = conversations(machine.account, join(scratch, "owner-moved", "conversations.json"))
+  await router.start()
+  const shown = () => router.summaries().find((summary) => summary.session.id === conversation)
+  await until("the Studio's conversation listed", () => shown() !== undefined)
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  const activities = () => events.filter((event) => event.type === "control-activity")
+    .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "control-activity" }>>(event.payload).activity.updatedAt)
+  // Sent again until it's relayed: its follower may not have subscribed yet.
+  const sending = async (what: string, send: () => void, ms: number) => {
+    const deadline = Date.now() + ms
+    while (!activities().includes(Number(what))) {
+      if (Date.now() > deadline) assert.fail(`timed out waiting for the activity at ${what}`)
+      send()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
+  // The Studio's clock runs ahead.
+  await sending("5000", () => runtimes[0]!.live(conversation, Payload.encoded(acted(5_000)), { n: 1 }), 3_000)
+  // The conversation moves to the Laptop, whose clock is behind the Studio's.
+  for (const listener of listeners) listener({ seq: 2, event: { type: "sessions-listed", sessions: [row(laptop, 2)] } })
+  // Its window reads it again from there, and follows it on the Laptop.
+  await sending("1000", () => {
+    void router.route("mako:live-snapshot", [conversation])
+    runtimes[1]!.live(conversation, Payload.encoded(acted(1_000)), { n: 1 })
+  }, 6_000)
+  assert.deepEqual([...new Set(activities())], [5_000, 1_000], "its new machine's, though its clock is behind the last one's")
+})
+
+/** One control activity of a device's conversation: its time by the device's clock, its status, and its preview source. */
+type Acted = { at: number; status?: "running" | "observed"; source?: string; ended?: true }
+
+/**
+ * A device's conversation followed through the gateway, its first activity relayed, and each relayed after as a window
+ * hears it ("5000 running", "1000 ended"). `act` sends the next under the owner's next number.
+ */
+async function deviceActivity(name: string, first: Acted) {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "4c2e8a1f-7b3d-4e9a-8f1c-2d6b9e3a5f71"
+  const conversation = randomUUID()
+  const line = ({ at, status = "running", source, ended }: Acted) => runtimeEventLine("event", encodeRuntimeEvent({ type: "control-activity",
+    activity: { conversationId: conversation, kind: "browser", operation: "click", target: "Save", status, updatedAt: at, ...(source && { sourceId: source }), ...(ended && { sourceEnded: ended }) } })).slice(0, -1)
+  const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${studio}`, build: "test", watch: () => {}, invoke: async (channel) => JSON.stringify({ channel }) })
+  after(() => runtime.close())
+  const row: ListedSession = { session: randomUUIDFor(conversation), thread: "8e1d3c5a-2f7b-4a9e-b6d1-0c4f8a2e7b93", conversation, harness: "claude", title: "Click through the form", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  machine.account.onThreadListings = () => () => {}
+  const { router, events } = conversations(machine.account, join(scratch, name, "conversations.json"))
+  await router.start()
+  await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  const relayed = () => events.filter((event) => event.type === "control-activity").map((event) => {
+    const { activity } = decodeRuntimeEvent<Extract<HostEvent, { type: "control-activity" }>>(event.payload)
+    return `${activity.updatedAt} ${activity.sourceEnded ? "ended" : activity.status}`
+  })
+  const said = `${first.at} ${first.ended ? "ended" : first.status ?? "running"}`
+  // Sent again until it's relayed: its follower may not have subscribed yet. The gateway relays a number once.
+  for (const deadline = Date.now() + 3_000; !relayed().includes(said);) {
+    assert.ok(Date.now() < deadline, "timed out waiting for the first activity")
+    runtime.live(conversation, Payload.encoded(line(first)), { n: 1 })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  let n = 1
+  return {
+    act: (acted: Acted) => runtime.live(conversation, Payload.encoded(line(acted)), { n: ++n }),
+    /** What was relayed, once `last` was: the first activity once, however often it was sent before it was heard. */
+    relayed: async (last: string) => {
+      await until(`${last} relayed`, () => relayed().includes(last))
+      return relayed().filter((each, at, all) => all.indexOf(each) === at || each !== said)
+    },
+  }
+}
+
+test("a device's preview ends on its card even after its clock steps back, and what it did in the same millisecond shows", async () => {
+  const [a, b, c, d] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+  const device = await deviceActivity("activity-ends", { at: 5_000, source: a })
+  // The Studio's clock steps back (an NTP correction), and the preview ends. The next preview's activity older than
+  // the last shown still isn't shown: the end didn't lower the last time shown.
+  device.act({ at: 1_000, source: a, ended: true })
+  device.act({ at: 3_000, source: b })
+  // Its clock right again: an activity and its result in the same millisecond, then the preview's end, and the next
+  // preview's activity stamped before it, which the end leaves behind it.
+  device.act({ at: 7_000, source: c })
+  device.act({ at: 7_000, status: "observed", source: c })
+  device.act({ at: 8_000, source: c, ended: true })
+  device.act({ at: 7_500, source: d })
+  device.act({ at: 9_000, source: d })
+  assert.deepEqual(await device.relayed("9000 running"), ["5000 running", "1000 ended", "7000 running", "7000 observed", "8000 ended", "9000 running"])
+})
+
+test("what a device's preview did again after its end, in the millisecond of the last shown, isn't shown again", async () => {
+  const [a, b] = [randomUUID(), randomUUID()]
+  const device = await deviceActivity("activity-repeat", { at: 5_000, source: a })
+  device.act({ at: 5_000, status: "observed", source: a })
+  // Its clock steps back and the preview ends; a direct tail then repeats its last result.
+  device.act({ at: 1_000, source: a, ended: true })
+  device.act({ at: 5_000, status: "observed", source: a })
+  device.act({ at: 6_000, source: b })
+  assert.deepEqual(await device.relayed("6000 running"), ["5000 running", "5000 observed", "1000 ended", "6000 running"])
+})
+
+test("a window with no preview held isn't told of an older preview's end, nor of an end again", async () => {
+  const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()]
+  const device = await deviceActivity("activity-older-end", { at: 5_000, source: a })
+  device.act({ at: 6_000, source: b })
+  // The first preview's end comes late, on the other route, after the next began: it's older than what's shown.
+  device.act({ at: 5_500, source: a, ended: true })
+  device.act({ at: 6_500, source: b, ended: true })
+  // A direct tail repeats the end.
+  device.act({ at: 6_500, source: b, ended: true })
+  device.act({ at: 7_000, source: c })
+  assert.deepEqual(await device.relayed("7000 running"), ["5000 running", "6000 running", "6500 ended", "7000 running"])
+})
+
+test("the last 8 of a device's previews to end stay ended, though all of them ended in one millisecond", async () => {
+  const sources = Array.from({ length: 9 }, () => randomUUID())
+  const device = await deviceActivity("activity-ended-kept", { at: 4_000, source: randomUUID() })
+  for (const source of sources) {
+    device.act({ at: 5_000, source })
+    device.act({ at: 5_000, source, ended: true })
+  }
+  // A direct tail repeats a result of the second, which is among the last 8 ended, then of the first, which isn't
+  // remembered any more: only the first is shown again, in the millisecond of the last shown.
+  device.act({ at: 5_000, status: "observed", source: sources[1] })
+  device.act({ at: 5_000, status: "observed", source: sources[0] })
+  device.act({ at: 6_000, source: randomUUID() })
+  const ended = sources.flatMap(() => ["5000 running", "5000 ended"])
+  assert.deepEqual(await device.relayed("6000 running"), ["4000 running", ...ended, "5000 observed", "6000 running"])
+})
+
+test("a device build whose previews have no source ids has its preview ended only by an end newer than what's shown", async () => {
+  const device = await deviceActivity("activity-no-source", { at: 5_000 })
+  // An end older than what's shown, as a direct tail brings it after the gateway brought newer: it isn't this preview's.
+  device.act({ at: 3_000, ended: true })
+  device.act({ at: 5_500, status: "observed" })
+  device.act({ at: 6_000, ended: true })
+  assert.deepEqual(await device.relayed("6000 ended"), ["5000 running", "5500 observed", "6000 ended"])
+})
+
+test("a device's routes asked for through the gateway are none only where its build refuses the call", async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const older = "6f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+  const olderRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${older}`, build: "test", watch: () => {},
+    invoke: async () => { throw new Error("Unknown Mako host method") },
+  })
+  after(() => olderRuntime.close())
+  const session = machine.account.session()
+  after(() => session.close())
+  const actor = { kind: "client", client: "desktop", deviceId: (await machine.account.deviceId())! } as const
+  assert.equal(await askDirectRoutes(session, `d-${older}`, actor), undefined, "a build from before direct routes has none to say")
+  // A device whose runtime is off (asleep, or its link stalled) says nothing of its routes: asked again on the backoff.
+  await assert.rejects(askDirectRoutes(session, "d-7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d", actor), (error: Error) => error instanceof RuntimeDisconnectedError)
 })
 
 test("a followed conversation whose stream lost what it can't replay takes where it stands from the account's row until its next batch", async () => {
@@ -1912,6 +2396,28 @@ test("a desktop that answers a status in tens of milliseconds is read again with
   assert.equal(changedFloor(12), 3_000, "a kept folder's owner")
   assert.equal(changedFloor(450), 4_500)
   assert.equal(changedFloor(1_500), 10_000, "an owner that rescans every repository for each read")
+})
+
+test("a cloud Thread whose machine was replaced shows what its agent does on the next one, whatever the last machine's clock said", async () => {
+  const machine = await cloudMachine()
+  const { router, events } = conversations(machine.account, join(scratch, "machine-replaced-activity", "conversations.json"))
+  const conversationId = randomUUID()
+  const options = { conversationId, cloud: { repository: REPOSITORY }, initialRequest: { id: "r-1", text: "hi", attachments: [] } }
+  assert.ok((await router.route("mako:live-start", ["claude", "/Users/me/project", options])).handled)
+  const [threadId] = machine.created
+  const acted = (updatedAt: number) => machine.line(threadId!, runtimeEventLine("event", encodeRuntimeEvent({ type: "control-activity", activity: { conversationId, kind: "browser", operation: "click", target: "Save", status: "running", updatedAt } })).slice(0, -1))
+  const activities = () => events.filter((event) => event.type === "control-activity")
+    .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "control-activity" }>>(event.payload).activity.updatedAt)
+  acted(5_000)
+  await until("the first machine's activity shown", () => activities().length === 1)
+  // Replaced as a matter of course, which the cloud doesn't announce: the next machine's clock is behind the last one's.
+  acted(1_000)
+  await until("the next machine's activity shown", () => activities().includes(1_000))
+  // And where the last one was lost, which it does announce.
+  machine.notice(threadId!, "changes-lost")
+  acted(500)
+  await until("the third machine's activity shown", () => activities().includes(500))
+  assert.deepEqual(activities(), [5_000, 1_000, 500])
 })
 
 test("a cloud Thread is followed as its own work: what it logs hours on names no call, not even the one that started it", async () => {
