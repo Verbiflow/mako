@@ -693,7 +693,7 @@ assert.equal(unheld(sample("PATH=/opt/x:$PATH ls packages/host/src/harnesses/cla
 for (const line of ["npm run test:agent", "node scripts/agent.ts --role agent", "curl -A agent https://example.com", "cursor ."])
   assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: a harness's name where no command starts, or the editor's cursor, starts none`)
 assert.equal(unheld(sample("PATH=/opt/x:$PATH cursor agent -p hi")), 1, "cursor agent, Cursor's agent by its launcher")
-for (const line of [">out claude -p hi", "2>/dev/null codex exec hi", "> out claude -p hi", "2>&1 claude -p hi", "&>out claude -p hi", "time -p claude -p hi"])
+for (const line of [">out claude -p hi", "2>/dev/null codex exec hi", "> out claude -p hi", "2>&1 claude -p hi", "&>out claude -p hi", "time -p claude -p hi", "< in claude -p hi", "<in claude -p hi", "<<<hi claude -p hi", "<<EOF claude -p hi"])
   assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 1, `${line}: a harness after a redirection or under time`)
 for (const line of ["command -v claude", "command -V codex", 'echo "cursor agent docs"', "echo 'run claude -p hi to start'", 'printf "%s" "claude"'])
   assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: a lookup, or words in quotes, starts none`)
