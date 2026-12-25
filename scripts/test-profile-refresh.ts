@@ -181,3 +181,27 @@ console.log("Profile refresh: a failed discovery retries with backoff until it a
   assert.equal(providerStore.get().contexts[key]?.configurationError, undefined)
 }
 console.log("Profile refresh: an account switch keeps the old list, marked stale, until the new one lands")
+
+// A host that kept the last discovered settings already says so: the desk shows its words once, not with its own
+// "Showing the last reported settings." after them.
+{
+  const key = providerProfileKey("kept", "/work")
+  const kept: HarnessProfile = { ...profile, id: "kept", models: [{ id: "kept-model", label: "Kept model", options: [] }], settings: { model: "kept-model" } }
+  const good = providers.load("kept", true, "/work")
+  requests.at(-1)!.resolve(kept)
+  await good
+  const failedRefresh = providers.load("kept", true, "/work")
+  const keptByHost: HarnessProfile = { ...kept, models: [{ id: "host-kept", label: "Host kept", options: [] }], settings: { model: "host-kept" } }
+  requests.at(-1)!.resolve({ ...keptByHost, configurationError: "Claude Code is unavailable. Showing the last discovered settings." })
+  await failedRefresh
+  assert.equal(providerStore.get().contexts[key]?.configurationError, "Claude Code is unavailable. Showing the last discovered settings.", "the host's notice is shown as it said it")
+  assert.equal(providerStore.get().contexts[key]?.settings?.model, "host-kept", "with the settings the host sent, not the desk's last")
+
+  // A discovery that answered with a warning (a harness with no default model) shows its own fresh list.
+  const warned = providers.load("kept", true, "/work")
+  requests.at(-1)!.resolve({ ...kept, models: [...kept.models, { id: "new-model", label: "New model", options: [] }], settings: undefined, configurationError: "Choose a model for this conversation." })
+  await warned
+  assert.deepEqual(providerStore.get().contexts[key]?.models.map((model) => model.id), ["kept-model", "new-model"], "the fresh list replaces the last one")
+  assert.equal(providerStore.get().contexts[key]?.configurationError, "Choose a model for this conversation.")
+}
+console.log("Profile refresh: settings the host kept are shown with its notice alone")
