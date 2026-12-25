@@ -43,7 +43,7 @@ const leftKey = (requestId: string) => LEFT + encodeURIComponent(clientStorageSc
 /**
  * How long a window's answer can take to reach its host. The call itself can be out far longer (each try waits five
  * minutes of silence, `callRuntime`), but the host lists an answer for another device from its first try until it ends
- * (`heldAnswers`), and answers one for this Mac at once: one given longer ago that the host doesn't list has no
+ * (`heldWrites`), and answers one for this Mac at once: one given longer ago that the host doesn't list has no
  * window's call out for it. Its window said its end, holds it for the host's word, or is gone.
  */
 const CALL_MS = 45_000
