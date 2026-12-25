@@ -3066,8 +3066,7 @@ export class CloudAccounts {
       // Authentication and local validation are complete. A dropped admission may have allocated a machine.
       admitting = finAdmission(route)
       // `answering` bounds the wait for the answer's headers; its body is read for as long as it keeps arriving.
-      const { answerMs: _answerMs, ...request } = init
-      response = await timedByProgress((signal) => fetchWith(url, { ...request, signal: stoppingSignal(signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
+      response = await timedByProgress((signal) => fetchWith(url, { ...init, signal: stoppingSignal(signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
         headersBy: answering.signal,
         stallMs: ANSWER_STALL_MS,
         rebuild: (body, from) => new Response(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
