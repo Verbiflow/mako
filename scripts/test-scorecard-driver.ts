@@ -37,8 +37,10 @@ createRequire(import.meta.url)("electron")
 
 /**
  * How a run ends, and what its hosts do:
- * - "quit": Ctrl-C, and both hosts quit when asked. The owner's says it started, but listens only once the test has
- *   sent its SIGINT (`go`), as a host still coming up when a run is ended: its quit has to wait until it can be heard.
+ * - "quit": Ctrl-C, and both hosts quit when asked. Both say they started before they listen, as hosts still coming up
+ *   when a run is ended. The owner's listens once its device's stop has begun (`go`): its quit has to wait until it can
+ *   be heard. The watcher's never listens, and exits once its device's stop has begun (`exit`): its quit mustn't wait on
+ *   a host that has gone.
  * - "stay": Ctrl-C. The owner's host quits when asked, leaving a process that names its device's folder until the test
  *   lets it go (`release`), as what a host started can outlive it. The watcher's stays through its SIGTERM, so it's killed.
  * - "killed": the owner's device is killed outright. Both hosts stay until a SIGTERM. The watcher's is slow: it says it
@@ -56,7 +58,7 @@ const GivenSchema = z.object({ routes: z.string().nullable(), said: z.string().n
  * `mako:lifecycle-command` to quit, which it notes in `quit-<pid>`), as `end` has it. It answers nothing else, so its
  * device's start waits on it as on a host still starting. The owner's is the one given a direct port (every run's
  * route is direct), on which it listens as a host does. It writes down what it was given, and says it started (its id
- * in `hosts/`) once it listens, or, the "quit" owner's, before.
+ * in `hosts/`) once it listens, or, the "quit" and slow ones, before.
  */
 const standIn = (hosts: string, end: End) => `const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs")
 const { dirname, join } = require("node:path")
@@ -100,6 +102,9 @@ const server = require("node:http").createServer((request, response) => {
 if (end === "quit" && owner) {
   started()
   after("go", () => server.listen(socket))
+} else if (end === "quit") {
+  started()
+  after("exit", () => process.exit(0))
 } else if (slow) {
   started()
   after("listen", () => setTimeout(() => server.listen(socket), 25_000))
@@ -160,14 +165,15 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       assert.ok(naming().some((row) => Number(row.trim().split(/\s+/)[0]) === owner.device), `the owner's device is the run's (${what})`)
       process.kill(owner.device, "SIGKILL")
     } else process.kill(-(driver.pid ?? 0), "SIGINT")
-    // The owner's host listens only now, once the run is ending.
-    if (end === "quit") signal("go")
     /** Writes `file` once the run has said `line`, or has ended: a step that must come after what the line says. */
     const afterLine = async (line: string, file: string) => {
       while (driver.exitCode === null && !said.includes(line)) await pause(100)
       signal(file)
     }
     const steps = Promise.all([
+      // The owner's host listens, and the watcher's exits, only once each device's stop is waiting on it.
+      end === "quit" && afterLine("[owner] its stop has begun", "go"),
+      end === "quit" && afterLine("[watcher] its stop has begun", "exit"),
       // What the owner's host left goes once the run has counted it: the run, by then, has asked the watcher to stop
       // and the owner, which had ended.
       end === "stay" && afterLine("cleaning up: the owner device: its folder ", "release"),
@@ -193,6 +199,7 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       assert.deepEqual(couldnt, [], `with nothing it couldn't undo (${what})`)
       assert.equal(stops.filter(fast).length, 2, `each host stops as asked, within seconds (${what}): ${stops.join("; ")}`)
       assert.ok(existsSync(join(hosts, `quit-${ownerHost}`)), `the owner's host was asked to quit once it listened (${what})`)
+      assert.ok(!existsSync(join(hosts, `quit-${watcherHost}`)), `and the watcher's, gone before it listened, never was (${what})`)
       assert.deepEqual(removed, [], `each folder removed by its own device (${what})`)
     } else if (end === "stay") {
       // The watcher's device killed its host, which wouldn't stop, and said so as the run asked it to stop. The
@@ -228,7 +235,7 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
     assert.deepEqual(naming(), [], `and nothing of it still running (${what})`)
     return { took, stops }
   } finally {
-    for (const file of ["go", "release", "listen"]) signal(file)
+    for (const file of ["go", "exit", "release", "listen"]) signal(file)
     // Only what is this run's: its driver's group, while it leads one, and its own stand-ins and what they left, whose
     // command lines name its folder (a process id may since be another's).
     try {
