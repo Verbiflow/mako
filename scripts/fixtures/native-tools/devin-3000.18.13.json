@@ -37,6 +37,75 @@
             }
           }
         },
+        "computer": {
+          "form": "function",
+          "description": {
+            "chars": 4712,
+            "sha": "41900393b33c"
+          },
+          "parameters": {
+            "action": {
+              "type": "enum",
+              "required": true
+            },
+            "app": {
+              "type": "string",
+              "required": false
+            },
+            "max_nodes": {
+              "type": "integer",
+              "required": false
+            },
+            "role": {
+              "type": "string",
+              "required": false
+            },
+            "name": {
+              "type": "string",
+              "required": false
+            },
+            "state": {
+              "type": "string",
+              "required": false
+            },
+            "text": {
+              "type": "string",
+              "required": false
+            },
+            "reference": {
+              "type": "string",
+              "required": false
+            },
+            "operation": {
+              "type": "string",
+              "required": false
+            },
+            "steps": {
+              "type": "array",
+              "required": false
+            },
+            "coordinate": {
+              "type": "array",
+              "required": false
+            },
+            "start_coordinate": {
+              "type": "array",
+              "required": false
+            },
+            "scroll_direction": {
+              "type": "string",
+              "required": false
+            },
+            "scroll_amount": {
+              "type": "integer",
+              "required": false
+            },
+            "foreground": {
+              "type": "boolean",
+              "required": false
+            }
+          }
+        },
         "edit": {
           "form": "function",
           "description": {
@@ -525,6 +594,75 @@
             },
             "answers": {
               "type": "object",
+              "required": false
+            }
+          }
+        },
+        "computer": {
+          "form": "function",
+          "description": {
+            "chars": 4712,
+            "sha": "41900393b33c"
+          },
+          "parameters": {
+            "action": {
+              "type": "enum",
+              "required": true
+            },
+            "app": {
+              "type": "string",
+              "required": false
+            },
+            "max_nodes": {
+              "type": "integer",
+              "required": false
+            },
+            "role": {
+              "type": "string",
+              "required": false
+            },
+            "name": {
+              "type": "string",
+              "required": false
+            },
+            "state": {
+              "type": "string",
+              "required": false
+            },
+            "text": {
+              "type": "string",
+              "required": false
+            },
+            "reference": {
+              "type": "string",
+              "required": false
+            },
+            "operation": {
+              "type": "string",
+              "required": false
+            },
+            "steps": {
+              "type": "array",
+              "required": false
+            },
+            "coordinate": {
+              "type": "array",
+              "required": false
+            },
+            "start_coordinate": {
+              "type": "array",
+              "required": false
+            },
+            "scroll_direction": {
+              "type": "string",
+              "required": false
+            },
+            "scroll_amount": {
+              "type": "integer",
+              "required": false
+            },
+            "foreground": {
+              "type": "boolean",
               "required": false
             }
           }
@@ -1680,6 +1818,75 @@
             },
             "answers": {
               "type": "object",
+              "required": false
+            }
+          }
+        },
+        "computer": {
+          "form": "function",
+          "description": {
+            "chars": 4712,
+            "sha": "41900393b33c"
+          },
+          "parameters": {
+            "action": {
+              "type": "enum",
+              "required": true
+            },
+            "app": {
+              "type": "string",
+              "required": false
+            },
+            "max_nodes": {
+              "type": "integer",
+              "required": false
+            },
+            "role": {
+              "type": "string",
+              "required": false
+            },
+            "name": {
+              "type": "string",
+              "required": false
+            },
+            "state": {
+              "type": "string",
+              "required": false
+            },
+            "text": {
+              "type": "string",
+              "required": false
+            },
+            "reference": {
+              "type": "string",
+              "required": false
+            },
+            "operation": {
+              "type": "string",
+              "required": false
+            },
+            "steps": {
+              "type": "array",
+              "required": false
+            },
+            "coordinate": {
+              "type": "array",
+              "required": false
+            },
+            "start_coordinate": {
+              "type": "array",
+              "required": false
+            },
+            "scroll_direction": {
+              "type": "string",
+              "required": false
+            },
+            "scroll_amount": {
+              "type": "integer",
+              "required": false
+            },
+            "foreground": {
+              "type": "boolean",
               "required": false
             }
           }

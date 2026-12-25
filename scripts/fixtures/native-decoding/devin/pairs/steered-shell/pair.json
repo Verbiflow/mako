@@ -1,34 +1,34 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.20"
+    "version": "3000.18.13"
   },
   "about": "Run `sleep 3` in the shell, then tell me how it went. A message steered in while a shell command runs, which the harness reads at its next step, then the answer it asked for.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#bold-skirt",
+      "path": ".local/share/devin/cli/sessions.db#marble-aluminum",
       "known": [
         {
           "side": "-",
           "line": "tool #1 shell exec {\"command\":\"sleep 3\"} -> Exited with code 0",
-          "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: …\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
+          "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: \u2026\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
         },
         {
           "side": "+",
           "line": "tool #1 shell exec {\"command\":\"sleep 3\"} -> ",
-          "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: …\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
+          "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: \u2026\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
         }
       ]
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/f0abd70f-67fa-4077-84c1-4005077fa18e.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/134f8fb4-a963-4cfd-adb6-954f2e8ac3df.db",
       "known": [
         {
           "side": "-",
           "line": "tool #1 shell exec {\"command\":\"sleep 3\"} -> Exited with code 0",
-          "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: …\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
+          "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: \u2026\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
         },
         {
           "side": "-",
@@ -41,9 +41,24 @@
           "reason": "Devin 3000.11.205 replays a finished call on session/load as the call and a bare `completed` update, without the result it sent live. A question's picks and a quiet command's exit come back from the update's `_meta` (`DEVIN_ACP_HOOKS.restated`); nothing in a read's update says how many lines it showed. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same. Devin's CLI store keeps the result."
         },
         {
+          "side": "-",
+          "line": "text: The shell finished, and notes.md says the release ships on Friday.",
+          "reason": "From 3000.18.13 Devin runs a turn of its own when a background shell exits, on a system message (\"Background shell \u2026 exited with code 0. Read its output if you have not yet.\") that Devin's CLI store keeps, and Mako draws it as a note opening that turn, live and from that store. Its session/load replay leaves the message out (its event ids skip it), so the woken turn's answer runs on from the one before. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same."
+        },
+        {
+          "side": "-",
+          "line": "note: Background command \"sleep 3\" completed (exit code 0)",
+          "reason": "From 3000.18.13 Devin runs a turn of its own when a background shell exits, on a system message (\"Background shell \u2026 exited with code 0. Read its output if you have not yet.\") that Devin's CLI store keeps, and Mako draws it as a note opening that turn, live and from that store. Its session/load replay leaves the message out (its event ids skip it), so the woken turn's answer runs on from the one before. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same."
+        },
+        {
+          "side": "-",
+          "line": "text: The background sleep exited cleanly.",
+          "reason": "From 3000.18.13 Devin runs a turn of its own when a background shell exits, on a system message (\"Background shell \u2026 exited with code 0. Read its output if you have not yet.\") that Devin's CLI store keeps, and Mako draws it as a note opening that turn, live and from that store. Its session/load replay leaves the message out (its event ids skip it), so the woken turn's answer runs on from the one before. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same."
+        },
+        {
           "side": "+",
           "line": "tool #1 shell exec {\"command\":\"sleep 3\"} -> ",
-          "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: …\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
+          "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: \u2026\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
         },
         {
           "side": "+",
@@ -54,6 +69,11 @@
           "side": "+",
           "line": "tool #2 read read {\"file_path\":\"/tmp/mako-pair/project/notes.md\"} ->  details=[{\"path\":\"/tmp/mako-pair/project/notes.md\",\"type\":\"location\"}]",
           "reason": "Devin 3000.11.205 replays a finished call on session/load as the call and a bare `completed` update, without the result it sent live. A question's picks and a quiet command's exit come back from the update's `_meta` (`DEVIN_ACP_HOOKS.restated`); nothing in a read's update says how many lines it showed. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same. Devin's CLI store keeps the result."
+        },
+        {
+          "side": "+",
+          "line": "text: The shell finished, and notes.md says the release ships on Friday.The background sleep exited cleanly.",
+          "reason": "From 3000.18.13 Devin runs a turn of its own when a background shell exits, on a system message (\"Background shell \u2026 exited with code 0. Read its output if you have not yet.\") that Devin's CLI store keeps, and Mako draws it as a note opening that turn, live and from that store. Its session/load replay leaves the message out (its event ids skip it), so the woken turn's answer runs on from the one before. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same."
         }
       ]
     }
@@ -63,7 +83,7 @@
       {
         "side": "-",
         "line": "tool #1 shell exec {\"command\":\"sleep 3\"} -> Exited with code 0",
-        "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: …\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
+        "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: \u2026\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
       },
       {
         "side": "-",
@@ -76,9 +96,24 @@
         "reason": "Devin 3000.11.205 replays a finished call on session/load as the call and a bare `completed` update, without the result it sent live. A question's picks and a quiet command's exit come back from the update's `_meta` (`DEVIN_ACP_HOOKS.restated`); nothing in a read's update says how many lines it showed. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same. Devin's CLI store keeps the result."
       },
       {
+        "side": "-",
+        "line": "text: The shell finished, and notes.md says the release ships on Friday.",
+        "reason": "From 3000.18.13 Devin runs a turn of its own when a background shell exits, on a system message (\"Background shell \u2026 exited with code 0. Read its output if you have not yet.\") that Devin's CLI store keeps, and Mako draws it as a note opening that turn, live and from that store. Its session/load replay leaves the message out (its event ids skip it), so the woken turn's answer runs on from the one before. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same."
+      },
+      {
+        "side": "-",
+        "line": "note: Background command \"sleep 3\" completed (exit code 0)",
+        "reason": "From 3000.18.13 Devin runs a turn of its own when a background shell exits, on a system message (\"Background shell \u2026 exited with code 0. Read its output if you have not yet.\") that Devin's CLI store keeps, and Mako draws it as a note opening that turn, live and from that store. Its session/load replay leaves the message out (its event ids skip it), so the woken turn's answer runs on from the one before. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same."
+      },
+      {
+        "side": "-",
+        "line": "text: The background sleep exited cleanly.",
+        "reason": "From 3000.18.13 Devin runs a turn of its own when a background shell exits, on a system message (\"Background shell \u2026 exited with code 0. Read its output if you have not yet.\") that Devin's CLI store keeps, and Mako draws it as a note opening that turn, live and from that store. Its session/load replay leaves the message out (its event ids skip it), so the woken turn's answer runs on from the one before. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same."
+      },
+      {
         "side": "+",
         "line": "tool #1 shell exec {\"command\":\"sleep 3\"} -> ",
-        "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: …\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
+        "reason": "When a message is steered into a running command, Devin 3000.11.205 moves the command to the background and keeps the model's word for it (\"Command interrupted. Command running in background with ID: \u2026\"), not the exit it showed its client once the command ended; nothing it keeps says how the command ended, and its replay sends none."
       },
       {
         "side": "+",
@@ -89,6 +124,11 @@
         "side": "+",
         "line": "tool #2 read read {\"file_path\":\"/tmp/mako-pair/project/notes.md\"} ->  details=[{\"path\":\"/tmp/mako-pair/project/notes.md\",\"type\":\"location\"}]",
         "reason": "Devin 3000.11.205 replays a finished call on session/load as the call and a bare `completed` update, without the result it sent live. A question's picks and a quiet command's exit come back from the update's `_meta` (`DEVIN_ACP_HOOKS.restated`); nothing in a read's update says how many lines it showed. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same. Devin's CLI store keeps the result."
+      },
+      {
+        "side": "+",
+        "line": "text: The shell finished, and notes.md says the release ships on Friday.The background sleep exited cleanly.",
+        "reason": "From 3000.18.13 Devin runs a turn of its own when a background shell exits, on a system message (\"Background shell \u2026 exited with code 0. Read its output if you have not yet.\") that Devin's CLI store keeps, and Mako draws it as a note opening that turn, live and from that store. Its session/load replay leaves the message out (its event ids skip it), so the woken turn's answer runs on from the one before. Devin.app reloads a session by replacing its journal with that replay (`endReplay` mode `replace`), so the journal holds the same."
       }
     ]
   }
