@@ -44,6 +44,13 @@ one does: a block the harness sent during the read may already be in the
 record, and it would land after a base that holds it too. An update to a block
 the merge covers doesn't: the merge takes that block from the record, so a call
 streaming its output while a window reads doesn't hold the history back.
+Nor does a frame that flushed such an update during the read: a snapshot that
+moved only in the blocks the merge covers, however they changed, with as many
+blocks, every block past them and everything else the same, is one the merge
+keeps nothing of (`movedUnder`). The merge lands on it as it is then: the
+call's block keeps its newest output, and the conversation shows the record's
+copy of it, as of every block the merge covers, until the next merge. Fenced on the whole snapshot, a read that outlasted the 50 ms frame
+while a covered call streamed never landed (`scripts/test-record-merge-read-ends.ts`).
 A batch that withdraws blocks takes what the base and each binding cover down
 by the ones it withdrew under them (`withdrawnUnder`, from the indexes
 `deliverLiveUpdates` names): left where it was, the count hid the blocks that
