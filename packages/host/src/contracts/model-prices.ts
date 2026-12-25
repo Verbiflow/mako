@@ -82,6 +82,7 @@ const CLAUDE_PRICES = new Map<string, ModelPrice>([
 
 /** Standard API prices in USD per million tokens, from developers.openai.com/api/docs/pricing, its Fast tier as a multiple, for `CURRENT_PRICE_TABLE`. */
 const OPENAI_PRICES = new Map<string, ModelPrice>([
+  ["gpt-6.3-astra", openai(8, 40, 0.4, { long: true, writes: true, fast: 2 })],
   ["gpt-6.2-astra", openai(8, 40, 0.4, { long: true, writes: true, fast: 2 })],
   ["gpt-6.2-sol", openai(2, 10, 0.1, { long: true, writes: true, fast: 2 })],
   ["gpt-6-astra", openai(10, 50, 1, { long: true, writes: true, fast: 2 })],
@@ -241,6 +242,7 @@ export function pricingKey(model: string | undefined): string | null {
  * snapshot (`gpt-4o-2024-08-06`) or Codex's `gpt-5-codex`.
  */
 const OPENAI_PREFIXES: readonly (readonly [string, string])[] = [
+  ["gpt-6-3-astra", "gpt-6.3-astra"],
   ["gpt-6-2-astra", "gpt-6.2-astra"],
   ["gpt-6-2-sol", "gpt-6.2-sol"],
   ["gpt-6-astra", "gpt-6-astra"],
