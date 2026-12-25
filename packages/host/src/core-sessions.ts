@@ -127,11 +127,16 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
       const store = threads.store
       if (!store || JSON.stringify(launchProof()) !== key) return
       const started = performance.now()
-      // A row a claim from before left naming where a moved Session's journal was follows it to where it came back.
-      const followed = store.followArrivedOwners(proof.owner)
-      if (followed) {
-        hostLog("threads", "owner rows followed journals a move laid into another Thread", { rows: followed })
-        sessions.changed()
+      // A row a claim from before left naming where a moved Session's journal was follows it to where it came back. On
+      // its own: what it couldn't do is tried again at the next start, and the launches below are owned all the same.
+      try {
+        const followed = store.followArrivedOwners(proof.owner)
+        if (followed) {
+          hostLog("threads", "owner rows followed journals a move laid into another Thread", { rows: followed })
+          sessions.changed()
+        }
+      } catch (error) {
+        hostWarn("threads", "owner rows of arrivals will be followed again at the next start", { error: String(error) })
       }
       const plan = store.ownLaunches({ ...proof, journalHere: id => existsSync(join(journalRoot, `${id}.sqlite`)) }, { again })
       if (!plan) return
