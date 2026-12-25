@@ -106,7 +106,7 @@ console.log("host reconnect stages: quiet at first, Try now past 10 s, Restart M
   assert.ok(timers.every(timer => timer.cancelled), "closing during a failed launch leaves no retry")
   // A close of Mako's that didn't finish (a Restart whose relaunch couldn't happen): a link lost while the window didn't
   // want its host, heard then or by a try that came then, tries again once it does, and Try now always tries.
-  let wanted = false
+  let wanted = true
   let closingAttaches = 0
   const closing = new HostReconnect({
     attach: () => { closingAttaches += 1; return Promise.resolve() },
@@ -114,22 +114,36 @@ console.log("host reconnect stages: quiet at first, Try now past 10 s, Restart M
     later: (run, ms) => { const timer = { run, ms, cancelled: false }; timers.push(timer); return () => { timer.cancelled = true } },
     wanted: () => wanted,
   })
+  const none = () => timers.every((timer) => timer.cancelled)
   closing.resume()
-  assert.ok(timers.every((timer) => timer.cancelled), "a link that wasn't lost has nothing to resume")
+  assert.ok(none(), "a link that wasn't lost has nothing to resume")
   closing.lost()
-  assert.ok(timers.every((timer) => timer.cancelled), "a loss heard while closing waits")
+  await runNext()
+  closing.reconnected()
+  closing.resume()
+  assert.ok(none(), "nor one that came back")
+  wanted = false
+  closing.lost()
+  assert.ok(none(), "a loss heard while closing waits")
   wanted = true
   closing.resume()
   await runNext()
-  assert.equal(closingAttaches, 1, "and tries once the window wants its host again")
+  assert.equal(closingAttaches, 2, "and tries once the window wants its host again")
   closing.reconnected()
   closing.lost()
   wanted = false
   await runNext()
-  assert.equal(closingAttaches, 1, "a try that comes while closing doesn't attach")
+  assert.equal(closingAttaches, 2, "a try that comes while closing doesn't attach")
   wanted = true
   await closing.now()
-  assert.equal(closingAttaches, 2, "Try now tries though nothing was scheduled")
+  assert.equal(closingAttaches, 3, "Try now tries though nothing was scheduled")
+  closing.reconnected()
+  closing.lost()
+  const scheduled = timers.at(-1)
+  await closing.now()
+  assert.ok(scheduled?.cancelled, "Try now takes the place of the try that was scheduled")
+  assert.ok(none(), "so nothing is left to try")
+  assert.equal(closingAttaches, 4, "and only it attaches")
   closing.dispose()
 
   // Restart Mako with a host that answers nothing ends it, and only a Mako host.
