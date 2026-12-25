@@ -8,20 +8,25 @@ import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
-import { join } from "node:path"
+import { basename, delimiter, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { SEAL_FILE, STARTS_THE_APP, inertScript, sealDeclarations } from "./generate-harness-seal.ts"
 import { HARNESS_FOLDERS } from "./lib/sealed-profile.ts"
-import { HARNESSES } from "@mako/host/harnesses/harness-list"
+import * as hostList from "@mako/host/harnesses/harness-list"
+import { harnessList } from "./lib/harness-declarations.mjs"
+import { shimsFolder } from "./lib/harness-launch-check.mjs"
+import { findExecutable, resolveExecutable } from "@mako/host/base/executable"
+import { LAUNCH_GUARD_SHIMS } from "@mako/host/base/sealed-host"
 import { packageTestReach } from "./lib/package-test-graph.mjs"
 import { NOT_TESTS, firstImportsGuard, startsAProcess, workflowEntries } from "./lib/workflow-entries.mjs"
-import { MARKER_VARIABLE, allowed, inertHere, installTop, sealAt, sealChild, sealRefusal } from "./lib/harness-seal.mjs"
+import { MARKER_VARIABLE, allowed, harnessCommands, inertHere, installTop, sealAt, sealChild, sealRefusal } from "./lib/harness-seal.mjs"
 import { z } from "zod"
 
 /** What the npm probe prints: its seal marker, home and NODE_OPTIONS, and what the Node it starts said. */
 const Probe = z.object({ marker: z.string().nullable(), home: z.string(), options: z.string(), child: z.string(), sealed: z.string().nullable(), codexHome: z.string().nullable(), key: z.string().nullable() })
 /** What the B1 driver prints for each line: the stand-in it reached (its name, home, what it found and the key it saw), if any. */
 const Reached = z.object({ line: z.string(), status: z.number().nullable(), reached: z.object({ who: z.string(), home: z.string(), found: z.string(), key: z.string() }).nullable(), stderr: z.string() })
+const { HARNESSES } = hostList
 const lastLine = (output: string) => JSON.parse(output.trim().split("\n").at(-1) ?? "null")
 
 // The declarations the seal reads are each harness's own, and current.
@@ -134,43 +139,97 @@ const lastLine = (output: string) => JSON.parse(output.trim().split("\n").at(-1)
   assert.equal(inertHere({ npm_lifecycle_event: "test:credential-seal", npm_package_name: "mako", npm_package_json: join(import.meta.dirname, "..", "package.json") }), false, "the repository's own scripts go by what they run")
 }
 
-// A job that hasn't built the host (public-text, a dependency's install) still starts what isn't a harness: the guard
-// knows a harness's command names from the seal's declarations, and loads the host's list only for one of them, Node,
-// Electron or a path. A harness's name with no list to check it against is refused, never let through. The guard's own
-// files, copied to a folder with no node_modules above it, are a checkout whose host isn't built; the only `claude` on
-// its PATH is a stand-in.
+// A job that hasn't built the host (public-text, lint's rules, a dependency's install) still starts what isn't a
+// harness: the guard knows a launch as a harness's from the seal's copy of the host's list (`harness-seal.json`), and
+// loads the host's build only to hold a harness's launch, which with no build is refused, never let through. The
+// guard's own files, copied to a folder with no node_modules above it, are a checkout whose host isn't built; each
+// harness on its PATH or run by Node is a stand-in.
 {
   const bare = realpathSync(mkdtempSync(join(tmpdir(), "mako-no-build-")))
   try {
     mkdirSync(join(bare, "scripts", "lib"), { recursive: true })
     for (const name of readdirSync(join(import.meta.dirname, "lib")).filter((each) => /\.(?:mjs|json)$/.test(each))) writeFileSync(join(bare, "scripts", "lib", name), readFileSync(join(import.meta.dirname, "lib", name)))
     mkdirSync(join(bare, "bin"))
-    writeFileSync(join(bare, "bin", "claude"), "#!/bin/sh\necho stand-in reached\n", { mode: 0o755 })
+    // A harness's file that isn't a test's script (a binary, here one that does nothing), and a test's stand-in script.
+    writeFileSync(join(bare, "bin", "claude"), readFileSync("/usr/bin/true"), { mode: 0o755 })
+    mkdirSync(join(bare, "stand-in"))
+    writeFileSync(join(bare, "stand-in", "claude"), "#!/bin/sh\necho stand-in ran\n", { mode: 0o755 })
+    writeFileSync(join(bare, "bin", "linter"), "#!/bin/sh\necho linted\n", { mode: 0o755 })
+    const cli = join(bare, "lib", "node_modules", "@anthropic-ai", "claude-code", "cli.js")
+    mkdirSync(join(cli, ".."), { recursive: true })
+    writeFileSync(cli, "console.log('stand-in reached')\n")
+    writeFileSync(join(bare, "scripts", "own.mjs"), "console.log('own script')\n")
     // Only the copy's guard: this test's own guard passes itself on in NODE_OPTIONS, and its host is built.
     const guard = pathToFileURL(join(bare, "scripts", "lib", "harness-launch-guard.mjs")).href
     const run = (command: string, args: string[]) => spawnSync("env", ["-u", "NODE_OPTIONS", process.execPath, "--import", guard, "-e", `process.stdout.write(String(require("node:child_process").execFileSync(${JSON.stringify(command)}, ${JSON.stringify(args)})))`], { cwd: bare, encoding: "utf8", env: { ...process.env, PATH: `${join(bare, "bin")}:/usr/bin:/bin` } })
-    const git = run("git", ["--version"])
-    assert.equal(git.status, 0, `git starts with no host build: ${git.stderr}`)
-    const claude = run("claude", ["-p", "hi"])
-    assert.notEqual(claude.status, 0, `a harness's name with no host build is refused: ${claude.stdout} ${claude.stderr}`)
-    assert.ok(!claude.stdout.includes("stand-in reached"), "and nothing by its name starts")
-    assert.match(claude.stderr, /build it first/, "for want of the host's list")
-    // A system program by its path, and Node running one of the checkout's own scripts (tsx starts its test so) start;
-    // Node running anything else, or a program by its path elsewhere, could be a harness's, and is refused.
-    writeFileSync(join(bare, "scripts", "own.mjs"), "console.log('own script')\n")
     const starts = (command: string, args: string[]) => {
       const ran = run(command, args)
-      return ran.status === 0 ? "started" : /build it first/.test(ran.stderr) ? "refused" : `failed: ${ran.stderr}`
+      if (ran.stdout.includes("stand-in reached")) return "reached a harness"
+      return ran.status === 0 ? `started${ran.stdout.includes("stand-in ran") ? " the stand-in" : ""}` : /build it first/.test(ran.stderr) ? "refused" : `failed: ${ran.stderr}`
     }
     assert.deepEqual(
-      [starts("/usr/bin/env", ["true"]), starts(process.execPath, [join(bare, "scripts", "own.mjs")]), starts(process.execPath, ["--import", "data:text/javascript,", "scripts/own.mjs"]), starts(process.execPath, ["-e", "1"]), starts(process.execPath, [join(bare, "bin", "claude")]), starts(join(bare, "bin", "claude"), ["-p", "hi"])],
-      ["started", "started", "started", "refused", "refused", "refused"],
-      "with no host build: a system program and the checkout's own script start; inline code, another script and a program elsewhere don't",
+      [
+        starts("git", ["--version"]),
+        starts("/usr/bin/env", ["true"]),
+        starts(join(bare, "bin", "linter"), []),
+        starts(process.execPath, [join(bare, "scripts", "own.mjs")]),
+        starts(process.execPath, ["-e", "1"]),
+        starts("claude", ["-p", "hi"]),
+        starts(join(bare, "bin", "claude"), ["-p", "hi"]),
+        starts(join(bare, "stand-in", "claude"), ["-p", "hi"]),
+        starts(process.execPath, [cli]),
+        starts(process.execPath, ["-e", `require(${JSON.stringify(cli)})`]),
+      ],
+      ["started", "started", "started", "started", "started", "refused", "refused", "started the stand-in", "refused", "refused"],
+      "with no host build: what isn't a harness starts, as with it, and so does a test's stand-in; a harness by name, path, script or a require is refused for want of the build",
     )
   } finally {
     rmSync(bare, { recursive: true, force: true })
   }
-  assert.deepEqual(sealDeclarations().commands, [...new Set(HARNESSES.flatMap(({ runsAs }) => [...runsAs.executables, ...(runsAs.launchers ?? []).map(({ program }) => program)]))].sort(), "the declared command names are every harness's")
+  // The seal's copy of the list knows each launch as the host's does.
+  const copy = harnessList()
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "mako-list-parity-")))
+  try {
+    const files = ["claude/versions/2.1.354", "grok-1.2.3", "node_modules/@anthropic-ai/claude-code/cli.js", "node_modules/@anthropic-ai/claude-agent-sdk/cli.js", "node_modules/@openai/codex/bin/codex.js", "cursor/sdk/child.mjs", "cursor-agent/versions/1/index.js", "bin/cursor", "bin/agent", "bin/opencode.cmd", "bin/oxlint", "bin/node"].map((file) => join(scratch, file))
+    for (const file of files) { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, "") }
+    symlinkSync(join(scratch, "claude", "versions", "2.1.354"), join(scratch, "bin", "anything"))
+    symlinkSync(join(scratch, "bin", "cursor"), join(scratch, "bin", "cur"))
+    files.push(join(scratch, "bin", "anything"), join(scratch, "bin", "cur"), join(scratch, "bin", "missing-claude"))
+    const names = [...new Set([...HARNESSES.flatMap(({ runsAs }) => [...runsAs.executables, ...(runsAs.launchers ?? []).map(({ program }) => program)]), "git", "node", "Claude.EXE"])]
+    for (const name of names) {
+      assert.equal(copy.harnessNamed(copy.commandName(name)), hostList.harnessNamed(hostList.commandName(name)), `${name} by name`)
+      for (const args of [["agent"], ["."], []]) assert.equal(copy.harnessLaunchedBy(name, args), hostList.harnessLaunchedBy(name, args), `${name} ${args.join(" ")}`)
+    }
+    for (const file of files) {
+      assert.equal(copy.harnessOfFile(file), hostList.harnessOfFile(file), `${file} as a file`)
+      for (const args of [["agent"], []]) assert.equal(copy.harnessLaunchedByFile(file, args), hostList.harnessLaunchedByFile(file, args), `${file} ${args.join(" ")}`)
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+  // The host doesn't take a guard's shim for an installed harness: one with no program of its name after it on the
+  // PATH stands for none, and one with a program after it is what a launch goes through.
+  {
+    const shims = shimsFolder()
+    assert.ok(basename(shims).startsWith(LAUNCH_GUARD_SHIMS), "the host knows the guard's shims by their folder")
+    const later = realpathSync(mkdtempSync(join(tmpdir(), "mako-shim-lookup-")))
+    // A harness's name the host's fixed folders don't hold here either.
+    const name = [...harnessCommands()].find((each) => !["/opt/homebrew/bin", "/usr/local/bin"].some((folder) => existsSync(join(folder, each))))
+    try {
+      const path = [shims, later].join(delimiter)
+      if (name) {
+        assert.equal(resolveExecutable(name, { PATH: path }, later), null, "a shim alone is no installed harness")
+        assert.equal(await findExecutable(name, { PATH: path }, later), null, "nor found off the thread")
+      }
+      writeFileSync(join(later, "codex"), "#!/bin/sh\n", { mode: 0o755 })
+      assert.equal(resolveExecutable("codex", { PATH: path }, later), join(shims, "codex"), "with a program after it, the shim is what runs")
+      assert.equal(await findExecutable("codex", { PATH: path }, later), join(shims, "codex"), "off the thread too")
+    } finally {
+      rmSync(later, { recursive: true, force: true })
+    }
+  }
+  assert.deepEqual([...harnessCommands()], [...new Set(HARNESSES.flatMap(({ runsAs }) => [...runsAs.executables, ...(runsAs.launchers ?? []).map(({ program }) => program)]))].sort(), "the declared command names are every harness's")
+  console.log("With no host build, what isn't a harness starts and a harness is refused; the seal's copy of the list knows each launch as the host's does")
 }
 
 // Entry points through npm (proof 12): the root .npmrc loads the guard into what npm starts, by its package name. A
@@ -193,10 +252,16 @@ if (process.platform !== "win32") {
     writeFileSync(join(work, ".npmrc"), readFileSync(join(import.meta.dirname, "..", ".npmrc")))
     writeFileSync(join(work, "electron", "start.mjs"), probe)
     writeFileSync(join(work, "probe.mjs"), probe)
-    // A script that loads the guard itself, as on main, and a CI entry that takes the seal alone first.
+    // A script that loads the guard itself, and a CI entry that takes the seal alone first.
     writeFileSync(join(work, "self.mjs"), `import ${JSON.stringify(guard)}\n${probe}`)
     writeFileSync(join(work, "ci.mjs"), `import ${JSON.stringify(`${guard}?seal-only`)}\n${probe}`)
-    writeFileSync(join(work, "package.json"), JSON.stringify({ name: "mako", private: true, type: "module", scripts: { dev: "npm run web", web: "node electron/start.mjs --web", "test:probe": "node probe.mjs", "test:self": "node self.mjs" } }))
+    // A worker thread sharing the process's environment and options, as ESLint's `--concurrency` makes one.
+    writeFileSync(join(work, "workers.mjs"), `
+      import { SHARE_ENV, Worker } from "node:worker_threads"
+      const worker = new Worker("require('node:worker_threads').parentPort.postMessage(String(globalThis[Symbol.for('mako.harnessLaunchGuard')]))", { eval: true, env: SHARE_ENV })
+      worker.once("message", (guard) => { console.log(guard); void worker.terminate() })
+    `)
+    writeFileSync(join(work, "package.json"), JSON.stringify({ name: "mako", private: true, type: "module", scripts: { dev: "npm run web", web: "node electron/start.mjs --web", "test:probe": "node probe.mjs", "test:self": "node self.mjs", "test:workers": "node workers.mjs" } }))
     // Started as from a person's shell, outside this sealed tree: `env -u` drops the marker, the guard this process's
     // children load and the npm script this runs under.
     // A fixture key in that shell, which the top takes out.
@@ -214,7 +279,7 @@ if (process.platform !== "win32") {
     }
     const test = npm("run", "-s", "test:probe")
     sealedAlone(test, "a test's script")
-    // The host's own check on each launch's model and home (MAKO_SEALED) stays where main has it: a script that loads
+    // The host's own check on each launch's model and home (MAKO_SEALED) stays with a script that loads
     // the guard itself. One that has the guard only from the .npmrc or a CI runner is sealed and goes unchecked.
     assert.equal(test.sealed, null, "with the guard from the .npmrc alone, MAKO_SEALED is unset")
     assert.ok(!test.options.includes("@mako/seal") && test.options.includes("harness-launch-guard.mjs?seal-only"), "its children load the seal by its file")
@@ -223,12 +288,15 @@ if (process.platform !== "win32") {
     assert.equal(ci.status, 0, ci.stderr)
     const runner = Probe.parse(lastLine(ci.stdout))
     sealedAlone(runner, "a CI entry with the seal first")
-    assert.equal(runner.sealed, null, "and MAKO_SEALED unset, as the gate's suites had it on main")
+    assert.equal(runner.sealed, null, "and MAKO_SEALED unset")
     assert.equal(runner.child, "started unchecked", "in its children too")
     const self = npm("run", "-s", "test:self")
     sealedAlone(self, "a script that loads the guard itself")
-    assert.equal(self.sealed, "1", "and its hosts checked, as on main")
+    assert.equal(self.sealed, "1", "and its hosts checked")
     assert.equal(self.child, "started 1", "and its children's")
+    const workers = spawnSync("env", [...outside, "npm", "run", "-s", "test:workers"], { cwd: work, encoding: "utf8" })
+    assert.equal(workers.status, 0, `a worker sharing the environment starts under npm: ${workers.stderr}`)
+    assert.equal(workers.stdout.trim(), "sealed", "and loads the guard, from the .npmrc's --require")
     const execed = npm("exec", "--", "node", "probe.mjs")
     assert.ok(execed.marker, "npm exec (npx) is sealed")
     const dev = npm("run", "-s", "dev")
@@ -263,7 +331,7 @@ if (process.platform !== "win32") {
   const root = join(import.meta.dirname, "..")
   const workflows = readdirSync(join(root, ".github", "workflows")).map((name) => readFileSync(join(root, ".github", "workflows", name), "utf8"))
   assert.deepEqual(workflows.flatMap((text) => text.match(/^\s*NODE_OPTIONS:.*$/gm) ?? []), [], "no workflow step sets NODE_OPTIONS, which npm would replace")
-  assert.equal(readFileSync(join(root, ".npmrc"), "utf8").match(/^node-options=.*$/m)?.[0], "node-options=--import=@mako/seal", "the .npmrc loads the guard")
+  assert.equal(readFileSync(join(root, ".npmrc"), "utf8").match(/^node-options=.*$/m)?.[0], "node-options=--require=@mako/seal", "the .npmrc loads the guard")
   console.log(`CI's ${entries.size} direct Node entries: ${entries.size - NOT_TESTS.size} seal themselves first, ${NOT_TESTS.size} start no test; ${inline.length} inline lines start no process`)
 }
 
