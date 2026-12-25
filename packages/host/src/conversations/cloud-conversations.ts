@@ -4424,13 +4424,16 @@ export class CloudConversations {
     // none (`LONGEST_LIST_WAIT_MS`).
     const time = retryMs !== undefined && retryMs <= LONGEST_LIST_WAIT_MS && listCures(kind).includes("after") && !tried.has("after") && !this.#closed
       ? retryMs : undefined
-    if (time !== undefined || !run) clearTimeout(last?.wait?.timer)
-    // The cloud's newest time moves the read it promised; a failure that names none, as a read the person asked for that
-    // was busy again, leaves it standing. Only another run, or the list read, takes it back.
+    // The cloud's newest time moves the read it promised, and an older time that came while this read was out is
+    // replaced, not read now. A failure that names none, as a read the person asked for that was busy again, leaves the
+    // promise standing. Only another run, or the list read, takes it back. A timer not carried is cleared, so none is
+    // left to read a later run.
+    if (time !== undefined || !run) this.#heldCures.delete("after")
     if (time !== undefined) {
       failed.wait = { timer: setTimeout(() => this.#cure("after"), time), ms: time }
       failed.wait.timer.unref()
     } else if (run?.wait && !tried.has("after")) failed.wait = run.wait
+    if (failed.wait !== last?.wait) clearTimeout(last?.wait?.timer)
     this.#listFailure = failed
     const signsLeft = listCures(kind).some((sign) => !tried.has(sign) && (sign !== "after" || failed.wait !== undefined))
     this.#options.readings?.listRead({ failed: kind, error: words, reads: failed.reads, failingMs: Date.now() - failed.since, signsLeft,

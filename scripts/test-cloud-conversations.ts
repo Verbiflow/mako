@@ -6018,6 +6018,40 @@ test("a read asked for now that fails busy again with no time keeps the read the
   await router.dispose()
 })
 
+test("a held cloud time whose read names a new time leaves no timer behind to read a later run", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  machine.account.sessionListings = async () => {
+    reads += 1
+    // The pong's read is out as the first read's 50 ms come, and names 250 ms of its own.
+    if (reads === 2) await new Promise((resolve) => setTimeout(resolve, 80))
+    if (reads === 4) throw new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable")
+    throw new CloudAccountError("The Mako cloud is busy just now.", "busy", reads === 1 ? 50 : reads === 2 ? 250 : undefined)
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let answered: (() => void) | undefined
+  machine.account.onThreadListings = () => () => {}
+  machine.account.onAccountAnswered = (listener) => ((answered = listener), () => {})
+  machine.account.onCloudRequest = () => () => {}
+  const { router } = conversations(machine.account, join(testScratch("mako-list-time-moved-"), "conversations.json"))
+  await router.start()
+  await until("the first read", () => reads === 1)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  answered?.()
+  await until("the pong's read", () => reads === 2)
+  await new Promise((resolve) => setTimeout(resolve, 120))
+  assert.equal(reads, 2, "the newer time replaces the one that came while its read was out: no read straight after it")
+  await until("the read at the newer time", () => reads === 3)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await router.relist() // no answer: another run
+  await router.relist() // busy with no time: another run, with signs of its own
+  assert.equal(reads, 5)
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.equal(reads, 5, "no read at a time an older run's read named")
+  await router.dispose()
+})
+
 test("another account's list starts afresh: the old account's spent signs and failures go with it", async () => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()
