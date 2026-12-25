@@ -458,7 +458,9 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
     })
     const beside = watch(3)
     await delay(100)
-    await toldOf(beside, () => world.write(0), "a run beside a listener that throws, first look")
+    // Its first look, begun by the watch or by this write, tells it: it has no stamp yet.
+    world.write(0)
+    await until(() => beside.told.length > 0, `${world.name}: a run beside a listener that throws, first look`)
     await delay(150)
     const besideHad = beside.told.length
     const next = `${world.file}.again`
