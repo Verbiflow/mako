@@ -76,7 +76,7 @@ const { answerLiveApproval } = await import("../src/state/live-approvals")
 const { answerAgentAsk } = await import("../src/state/agent-ask-cards")
 const { readBackLive } = await import("../src/state/live-recovery")
 const { acp } = await import("../src/state/acp")
-const { receivingLive } = await import("../src/state/live-door")
+const { currentStarts, receivingLive } = await import("../src/state/live-door")
 const { watchDoor } = await import("./live-door-watch")
 // Every change to what a host said of a conversation, in every case and run, goes through the door.
 const door = watchDoor(acpStore, receivingLive)
@@ -903,6 +903,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     await first
     bridgeReads.shift()!(state(key, held, 3, [fin]))
     await second
+    assert.equal(currentStarts.get(key), lost, "the hydrate's take of the start before doesn't say it's current")
     for (let wait = 0; wait < 6; wait += 1) await turn()
     const reads = await answerEach(() => state(key, lost, 3, [fin], [approval]))
     assert.equal(acpStore.get().conversations[key]?.epoch, lost, `the stream's start is taken, read ${reads} times`)
@@ -929,6 +930,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     await first
     bridgeReads.shift()!(state(key, held, 4, [fin]))
     await second
+    assert.equal(currentStarts.get(key), lost, "the hydrate's take past the record doesn't say its start is current")
     for (let wait = 0; wait < 6; wait += 1) await turn()
     const reads = await answerEach(() => state(key, lost, 3, [fin], [approval]))
     assert.equal(acpStore.get().conversations[key]?.epoch, lost, `the stream's start is taken, read ${reads} times`)
