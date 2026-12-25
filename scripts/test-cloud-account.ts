@@ -950,6 +950,22 @@ test("a failure says its kind: a refusal by default, none for a sign-out, and no
   assert.equal(retryAfterMs(null), undefined)
 })
 
+test("a Retry-After is read as HTTP says it, seconds or a date; anything else, or a wait no timer holds, is none", () => {
+  const now = Date.parse("1994-11-06T08:48:37.000Z")
+  // The three date forms HTTP takes (RFC 9110, section 5.6.7), each a minute on.
+  for (const date of ["Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994"])
+    assert.equal(retryAfterMs(date, now), 60_000, date)
+  assert.equal(retryAfterMs(" 5 ", now), 5_000, "space around it is no part of it")
+  assert.equal(retryAfterMs("0", now), 0)
+  // What a lax date reader takes for a date or a number: "1.5" reads as 2001, "-1" as the year 1, both long past.
+  for (const header of ["1.5", "-1", "1e3", "+5", "5 s", "Sun, 06 Nov 1994", "2026-12-24T09:00:00Z", ""])
+    assert.equal(retryAfterMs(header, now), undefined, `${JSON.stringify(header)} is no Retry-After`)
+  // Past what a timer can wait (about 24.8 days), one fires at once: no wait this host can keep.
+  assert.equal(retryAfterMs("2147483", now), 2_147_483_000)
+  assert.equal(retryAfterMs("2147484", now), undefined)
+  assert.equal(retryAfterMs("99999999", now), undefined)
+})
+
 test("a read goes out twice at most, however many kept connections the cloud closed", async () => {
   const { cloud, network, mac, outcomes } = await behindDroppingProxy(2)
   try {

@@ -27,16 +27,26 @@ export class CloudAccountError extends Error {
 /** The account a call was for was signed out or switched while it went: no failure of the cloud's. */
 export class SignedOut extends Error {}
 
+const DAY = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+const MONTH = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+const TIME = "\\d{2}:\\d{2}:\\d{2}"
+/** HTTP's dates (RFC 9110, section 5.6.7): its own form, and the two older ones a recipient still takes. */
+const HTTP_DATE = new RegExp(`^(?:${DAY}, \\d{2} ${MONTH} \\d{4} ${TIME} GMT|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \\d{2}-${MONTH}-\\d{2} ${TIME} GMT|${DAY} ${MONTH} [ \\d]\\d ${TIME} \\d{4})$`)
+/** The longest a timer waits: one set for longer fires at once. */
+const LONGEST_WAIT_MS = 2 ** 31 - 1
+
 /**
- * When a busy answer says to ask again (RFC 9110, section 10.2.3): seconds, or a date. Undefined for none, or one that
- * can't be read; a date already past is now.
+ * When a busy answer says to ask again (RFC 9110, section 10.2.3): whole seconds, or one of HTTP's dates. Anything else
+ * is none, as is a wait longer than a timer holds: a lax reader takes "1.5" or "-1" for a date long past, and asks again
+ * at once. A date already past is now.
  */
 export function retryAfterMs(header: string | null, now = Date.now()): number | undefined {
   if (header === null) return undefined
-  const trimmed = header.trim()
-  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000
-  const at = Date.parse(trimmed)
-  return Number.isFinite(at) ? Math.max(0, at - now) : undefined
+  const value = header.trim()
+  // An older form's date carries no zone: HTTP's are all GMT.
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : HTTP_DATE.test(value) ? Date.parse(value.endsWith("GMT") ? value : `${value} GMT`) - now : Number.NaN
+  if (!Number.isFinite(ms) || ms > LONGEST_WAIT_MS) return undefined
+  return Math.max(0, ms)
 }
 
 /** A call's failure by its answer's status: transient ones apart, as they cure themselves. */
