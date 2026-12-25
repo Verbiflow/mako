@@ -4030,8 +4030,6 @@ export class CloudConversations {
               const fresh = entry.runtime && frame.seq > openingHead && frame.seq < DIRECT_SEQ_BASE && frame.stream === stream &&
                 this.#session?.session === session && follow.subscription === subscription
               this.#relay(entry, frame.event.text, fresh ? frame.at : undefined)
-              // Its owner's events say it's there: an answer held for that owner goes now. Another's say nothing of it.
-              this.#answers.back(entry.runtime ?? entry.threadId)
               this.#saveSoon()
               failures = 0
               gapsInRow = 0
@@ -4141,6 +4139,9 @@ export class CloudConversations {
     const head = readEventLine(line)
     if (!head || head.channel !== "event") return
     // Only its host's events are a runtime's lines: the machine is up (woken by another device, or by its own work).
+    // Its owner's events say it's there, on whichever route they came: an answer held for that owner goes now. A cloud
+    // Thread's owner is the Thread, which `#heardAwake` wakes. Another owner's events say nothing of it.
+    if (entry.runtime && entry.runtime !== entry.threadId) this.#answers.back(entry.runtime)
     this.#heardAwake(entry.threadId)
     const address = placedView(entry.conversationId)
     if (head.type === "control-activity") {

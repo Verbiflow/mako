@@ -1213,6 +1213,85 @@ for (const [said, answer] of [
   assert.equal(placed.at(-1)?.direct, answer === "tail" ? place + 4 : place, "its direct place")
 })
 
+test("an answer held for a device goes again once the device's lines come through where the gateway picks up from its direct route", async (t) => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "3b7e1d9a-6c2f-4a8e-9d1b-5f0e4c3a2b77"
+  const conversation = randomUUID()
+  const stream = sessionStream(`d-${studio}`, conversation)
+  // SAFETY: a batch as the Studio's live driver sends it, filled only as far as the router and summary read it.
+  const line = (revision: number) => runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, epoch: "e-1", updates: [], sessionChanges: { status: "running" } } } as never)).slice(0, -1)
+  const opened = DIRECT_SEQ_BASE + 1_000
+  const place = opened + 1
+  let taken = 0
+  let tails = 0
+  const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${studio}`, build: "test", watch: () => {},
+    invoke: async (channel) => {
+      if (channel === "mako:live-permission") {
+        taken++
+        return JSON.stringify(true)
+      }
+      if (channel !== "mako:direct-tail") return JSON.stringify({ channel })
+      tails++
+      return JSON.stringify({ head: place + 2, lines: [line(3), line(4)] })
+    },
+  })
+  after(() => studioRuntime.close())
+  const row: ListedSession = { session: randomUUIDFor(conversation), thread: "2c8f4e1a-9b3d-4f7e-a6c5-8d1e0b2f3a77", conversation, harness: "claude", title: "Wait on approval", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  machine.account.onThreadListings = () => () => {}
+  const gatewaySession = machine.account.session
+  // The first subscription stands for the Studio's direct route: it brings line 2, then drops once the test says so.
+  let direct = true
+  let drop!: () => void
+  const dropped = new Promise<void>((resolve) => (drop = resolve))
+  let linkDown = false
+  const calls: string[] = []
+  machine.account.session = (...args) => {
+    const inner = gatewaySession(...args)
+    const subscribe = (request: Parameters<ClientSession["subscribe"]>[0], places?: Parameters<ClientSession["subscribe"]>[1]): Subscription => {
+      if (!direct || request.stream !== stream) return inner.subscribe(request, places)
+      direct = false
+      const frames = [{ seq: opened, text: streamNoticeText({ streamNotice: "head", head: opened }) }, { seq: place, text: line(2) }]
+        .map(({ seq, text }): EventFrame => ({ v: PROTOCOL_VERSION, stream, seq, at: new Date().toISOString(), event: Payload.encoded(text) }))
+      return { next: async () => frames.shift() ?? dropped.then(() => Promise.reject(new LinkClosedError())), close: () => {} }
+    }
+    const call = async (operation: Parameters<ClientSession["call"]>[0], signal?: AbortSignal) => {
+      calls.push(operation.op)
+      if (linkDown && operation.op === "host.live-permission") throw new Error("The link closed")
+      return inner.call(operation, signal)
+    }
+    return { ...inner, subscribe, call }
+  }
+  const { router, events } = conversations(machine.account, join(scratch, "caught-up-wakes", "conversations.json"))
+  await router.start()
+  await until("listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  const revisions = () => events.filter((event) => event.conversation === conversation && event.type === "live-batch")
+    .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "live-batch" }>>(event.payload).batch.revision)
+  await until("the direct route's line", () => revisions().includes(2))
+  // The link to the Studio drops with the answer on its way: it's held.
+  linkDown = true
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const sent = router.route("mako:live-permission", [conversation, "approval", { kind: "choice", optionId: "allow" }])
+  sent.catch(() => undefined)
+  await soon("tried", () => calls.includes("host.live-permission"))
+  await outlastRepeats(t)
+  t.mock.timers.reset()
+  const waiting = async () => (await router.heldAnswers()).some((held) => held.waiting)
+  for (let turn = 0; turn < 300 && !(await waiting()); turn++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.ok(await waiting(), "held")
+  // The Studio is reachable again. Its direct route drops, and the gateway picks up where it left off, bringing lines 3
+  // and 4 from the Studio: the answer waiting for it goes, and once.
+  linkDown = false
+  drop()
+  await until("picked up from the direct route", () => tails === 1 && revisions().includes(4))
+  await until("taken", () => taken === 1)
+  assert.deepEqual(await router.heldAnswers(), [])
+  assert.equal(taken, 1)
+})
+
 /**
  * An idle conversation's follower whose every subscription opens, on the device's direct route and the gateway in
  * turn (or always the direct route, `alternate` false), and ends `ends` after with `error`, nothing applied in between.
