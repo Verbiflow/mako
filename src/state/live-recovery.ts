@@ -24,7 +24,7 @@ import { settleMessage } from "@/state/message-outbox"
 import { listedDraftKey } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
 import type { LiveListing } from "@mako/host/contracts/host-events-boot"
-import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
+import { isHostReconnectingError, PEER_REFUSALS, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
 import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
@@ -252,6 +252,16 @@ export async function readBackLive(id: string): Promise<LiveSnapshot | null> {
 // batch even if the independent event stream stayed connected throughout.
 const failures = createStore({ byId: new Map<string, { description: string; transient: boolean }>() })
 export const useLiveFailures = createHook(failures)
+
+/**
+ * What the desk says of a conversation whose read failed or was refused, outside React (the scorecard's desk reads
+ * it). A refused read records no failure: its conversation holds the refusal, said here in its own words.
+ */
+export function liveFailure(id: string): string | undefined {
+  const held = acpStore.get().conversations[id]
+  if (held?.kind === "live" && held.readRefusal) return PEER_REFUSALS[held.readRefusal]
+  return failures.get().byId.get(id)?.description
+}
 
 export function retryLiveRead(id: string): void {
   if (failures.get().byId.get(id)?.transient) void hydrateLive(id, false, false, false, "retry")
