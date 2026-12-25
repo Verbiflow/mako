@@ -397,7 +397,7 @@ try {
   const good = await profiles.get(profile.id, true, workspace("flaky"))
   assert.equal(good.available, true)
   now += ASKED_AGAIN_MS + 1
-  failWith = new Error("cursor-agent discovery timed out during cursor/list_available_models after 30000 ms")
+  failWith = new Error("cursor-agent discovery timed out during cursor/list_available_models after 30000 ms\n")
   const kept = await profiles.get(profile.id, true, workspace("flaky"))
   assert.equal(kept.available, true, "the last discovered models still answer")
   assert.deepEqual(kept.models, profile.models)
