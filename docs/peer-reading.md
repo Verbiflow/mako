@@ -20,7 +20,13 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   Use the individual removal methods for subsequent changes.
 - Supply the latest authoritative activity in milliseconds and an opaque content revision.
   Carry live epoch and revision when known. A changed revision queues one newest read. A repaired
-  stream gap that invalidates a previously complete revision needs a changed revision as well.
+  stream gap that invalidates a previously complete revision sets `repair` instead: it queues the
+  same read, but it is the desktop's own mark, not the owner's word, so saved files stay valid.
+  The mark holds until the owner's revision moves: a listing that only says the owner woke or slept
+  keeps it, so the copy is still checked once the owner answers. (A Session's state is part of the
+  revision, so one that starts work again, or whose state becomes `moving`, is a new revision and its
+  copy is read again anyway. Only a Thread with a move under way, the listing's `move`, counts as busy
+  without a new revision, and keeps the mark as a wake does.)
   Set `online` false for a disconnected owner. Call `reconnect(device)` on a new link to resume
   interrupted reads. Reserve `read = beginRead()` just before a foreground newest request and
   pass `observe(row, snapshot, read)` the same number and the original row on completion.
@@ -838,6 +844,84 @@ Threads. Each reference requires its own enrollment, device, placement, conversa
 path hash. A Fin report also requires its producer’s current route and reading copy. Losing either
 page removes the reference. Deleting the last reference frees the bytes. Both the activity window
 and the copy’s own age limit offline use to seven days. A local hit checks the digest again.
+
+A saved file and the images on older saved pages follow what the owner last said about the
+conversation, not this desktop's repairs. When the desktop misses an account update and reads the
+listing again, it marks each copy to be checked again with its owner. An owner that's off can't
+answer that check, and nothing it said has changed, so its files and older page images still open.
+Once the listing says the conversation changed, they wait for the owner again. Each copy keeps the
+owner's revision as one short digest beside its own. An older build saves copies without that
+digest, so after a rollback and an upgrade a copy can hold none, or a past one. One with none takes
+its own revision as the owner's each time the desktop opens its copies, which is what it was outside
+a repair. An index of only such copies, which any build keeps up, finds them without reading the
+others, so a large or damaged store opens as fast as it did. Once the store has the owner's revision,
+if it can't be written to (another connection holds it or pins its log, the file is read-only, the
+disk is full or a page is damaged), the desktop logs why and opens its copies anyway, leaving those to
+the next open; meanwhile one counts only by its own revision. A past one can't be told from the
+owner's: a copy current by its own revision still counts, so its files open as before, but a repair
+while its owner is off withholds them until the owner reads it again. The line is `held`, at information
+level, while the file waits (busy, read-only), and `failed`, a warning, when it broke (full,
+damaged), and it comes again on each open until the copies are given their revision. Only the file's
+own state counts as the store refusing: a statement's own error is a fault and is thrown.
+
+A body file that waits keeps serving what it holds. Its maintenance waits for the file as it does
+for another connection, and withdrawals (an account change, a device's revocation, a refusal, an
+owner's head confirming access) go to the withdrawals file beside it, which hides those copies from
+every read. A withdrawal with nothing to withdraw (no other account's copy at a launch, a listing that
+keeps every copy, an owner's head with no refusal to lift) writes nothing, so it never closes a store that waits. A withdrawal that file can't
+take either, as a damaged page or both files held can make
+it, closes the cache for that launch ("Disabled the local reading cache"): the account's listing goes
+on without it, and nothing is read from the saved copies. The listing's refusal marks alone only
+read, so a moment's hold on the withdrawals file leaves them off until the next listing instead.
+
+An owner's refusal that neither file takes, or that comes while the cache is closed, is kept beside
+them in a database of its own (`peer-refusals-held.db`, digests only, like a pending withdrawal), and
+the views are told at once. A fault in the withdrawal itself (an error that isn't the file's state)
+fails closed the same way: the cache closes, the refusal is kept, and the fault is logged where it
+happens, never thrown into the read the owner refused.
+Every open reads those refusals first and leaves their copies out of every read (`readable`), so
+honouring one needs no write: the cache opens and serves everything else, and the listing marks the
+copy refused. It then records them as any other, in one transaction, and takes them from the file;
+ones the store can't take yet (both files busy, read-only, damaged) stay held for a later open. An
+owner's head that confirms access lifts a hold of its copy that this open couldn't record, so a store
+neither of whose files can be written still serves the copy once the owner grants it again. A reason a
+later build added retires its copy as any refusal does but marks nothing, and stays in the file for
+the build that knows it until the owner's head confirms access, which would lift it there too. SQLite
+keeps each hold whole and durable (`synchronous=EXTRA`), two hosts on one folder add theirs in turn,
+and the file is capped at 1 MiB, thousands of refusals. A statement on it waits at most 100 ms for
+another host's: theirs is one row or one batch, committed in milliseconds, and a holder that's stuck
+stops the host for that long, not seconds.
+
+A held file no launch will read may have named any copy and won't mend, so that open lets go of every
+saved copy (it's only a cache) and then the file: SQLite says it's malformed or not a database, a row
+isn't four strings, its table lacks any of this build's four columns (a later build renamed one), a
+directory sits at its path, or another user's mode keeps this one from opening it. One this user's own
+mode keeps it from (a restore or a sudo run can leave it so) has its mode changed, and is read again;
+still refused, something the mode doesn't show refuses it (an ACL, a Windows DACL), and it goes too. A
+held file another host holds past those 100 ms is never damage, whatever its mode: it's kept, journal and
+all. One that can't be read for now (that, an I/O error, no memory) is kept, and that launch reads no
+saved copy, since any could be refused; the next launch that reads it serves the rest. A store that
+can't let the copies go yet reads none of them that launch, and one whose file can't be removed yet
+(Windows refuses while another program has it open) lets go of them again at the next open. None of
+these closes the cache or drops the desktop's reading. A held file this desktop can't write (a restore
+or a sudo run can leave one read-only) has its mode changed, which on Windows clears the read-only
+attribute a rename over it would be refused for; one whose mode it can't change (another user's), in a
+folder it can write, is written again beside itself and renamed over it. Either way new holds are still
+kept and recorded ones still go, except on Windows for a read-only file whose attribute this user can't
+clear, over which the rename is refused: the new hold is lost and logged, and a recorded one stays, to be
+recorded again by the next open.
+
+What still loses a refusal: a folder this desktop can't write at all and a full held file, each logged
+where it happens, and a crash before the hold is written and a rollback to a build before this one,
+which doesn't read the file, neither of which can log. A held refusal also isn't tied to a store or a
+time: a copied or reset data folder still applies it, and one held while the cache was closed and then
+lifted by the owner in the same launch is applied again at the next open until the owner's head
+confirms access, as is a recorded one in a folder this desktop can't write. Both err toward hiding.
+
+The first open after an upgrade from a build that kept no owner's revision adds that column, and
+every read needs it, so a store that can't be written then (and any store that can't open) leaves
+the desktop's cache closed that launch, with a line saying why. The desktop's reading stays, so the
+account's membership still gates what it reads.
 
 The compact listing alone cannot prove a file. A settled Thread’s existing passive newest-page
 read can also keep up to two recent outputs totaling 16 KiB. Up to 512 additional lightweight references

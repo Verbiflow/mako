@@ -13,10 +13,27 @@ import { ZstdFrames } from "./zstd-frames.js"
  * and always by 64 KiB.
  */
 const MIN_CHUNK = 4 * 1024
-const MAX_CHUNK = 64 * 1024
+export const MAX_CHUNK = 64 * 1024
 const CUT_MASK = (1 << 14) - 1
+
+/** How a `Chunker` cuts: never a chunk of `least` bytes or fewer but at the end, always one of `most`, and between them where the hash's bits under `mask` are zero. */
+type ChunkSizes = { least: number; mask: number; most: number }
+
+const COARSE: ChunkSizes = { least: MIN_CHUNK, mask: CUT_MASK, most: MAX_CHUNK }
+
+/**
+ * The finer cut of a reading copy's bytes past its last coarse cut (`RecordStoreOptions.copyLayout`): 3 to 4 KiB a
+ * chunk, never past `FINE_MOST`, so a fine chunk is never as long as the shortest a coarse cut makes (`MIN_CHUNK` and
+ * one byte) and a chunk's length says which cut made it. No finer: a reader takes a copy's newest page from as many
+ * chunks at its end as a page's bytes take at the copy's average (`CopyReader.tailChunks`), and each fine chunk there
+ * reads that much less. A finer cut sent a little less of a growing copy: 1.5 KiB chunks posted 4% fewer bytes in
+ * `burst-cost.mjs`, and read a 4 MB copy's newest page in two requests, not one (`reading-copies.mjs`).
+ */
+export const FINE_MOST = MIN_CHUNK
+const FINE: ChunkSizes = { least: 3 * 1024, mask: (1 << 9) - 1, most: FINE_MOST }
+
 /** Each step shifts the 32-bit hash a bit left, so it holds only the last 32 bytes: the bytes of a chunk before those can't move a cut. */
-const UNHASHED = MIN_CHUNK - 32
+const WARM = 32
 
 /** Signed, so the rolling hash stays a 32-bit integer: `>>> 0` made it a double past 2^31, and the hash ran at a seventh of this speed. */
 const GEAR = (() => {
@@ -41,7 +58,16 @@ export class Chunker {
   private pendingBytes = 0
   private hash = 0
 
+  constructor(private readonly sizes: ChunkSizes = COARSE) {}
+
+  /** A chunker of a reading copy's last bytes (`FINE`). */
+  static fine(): Chunker {
+    return new Chunker(FINE)
+  }
+
   push(bytes: Uint8Array): Buffer[] {
+    const { least, mask, most } = this.sizes
+    const unhashed = least - WARM
     const out: Buffer[] = []
     const piece = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     let start = 0
@@ -50,33 +76,33 @@ export class Chunker {
     let index = 0
     const size = piece.length
     while (index < size) {
-      if (length < UNHASHED) {
-        const skipped = Math.min(UNHASHED - length, size - index)
+      if (length < unhashed) {
+        const skipped = Math.min(unhashed - length, size - index)
         index += skipped
         length += skipped
         continue
       }
-      // The 32 bytes before MIN_CHUNK only warm the hash; no cut falls there.
-      if (length < MIN_CHUNK) {
-        const warm = Math.min(MIN_CHUNK - length, size - index)
+      // The 32 bytes before `least` only warm the hash; no cut falls there.
+      if (length < least) {
+        const warm = Math.min(least - length, size - index)
         for (let at = index; at < index + warm; at++) hash = ((hash << 1) + GEAR[piece[at]!]!) | 0
         index += warm
         length += warm
-        if (length < MIN_CHUNK) break
+        if (length < least) break
       }
-      const end = Math.min(size, index + MAX_CHUNK - length)
+      const end = Math.min(size, index + most - length)
       let at = index
       let found = false
       while (at < end) {
         hash = ((hash << 1) + GEAR[piece[at++]!]!) | 0
-        if ((hash & CUT_MASK) === 0) {
+        if ((hash & mask) === 0) {
           found = true
           break
         }
       }
       length += at - index
       index = at
-      if (found || length >= MAX_CHUNK) {
+      if (found || length >= most) {
         const tail = piece.subarray(start, index)
         out.push(this.pending.length ? Buffer.concat([...this.pending, tail]) : tail)
         this.pending = []
@@ -98,6 +124,12 @@ export class Chunker {
     this.hash = 0
     return rest
   }
+}
+
+/** `bytes` cut finely, its last chunk too: the bytes of a reading copy past its last coarse cut (`CopyCut`). */
+export function fineChunks(bytes: Buffer): Buffer[] {
+  const chunker = Chunker.fine()
+  return [...chunker.push(bytes), ...chunker.end()]
 }
 
 export const HASH_BYTES = 32

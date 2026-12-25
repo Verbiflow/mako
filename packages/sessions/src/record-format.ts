@@ -28,6 +28,14 @@ const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units
 /** Additive changes this build made to the format, each a name in `meta.additions`; a build that doesn't know one ignores what it added. */
 const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "retired", "remote-whole", "unit-changes", "retired-cleanup"]
 
+/**
+ * In `meta`, `SUPERSEDED_ALL` once a newest-only store's superseded versions were all dropped, by a sweep to its end
+ * or because this build made the store (`supersedeBacklog`). A store a build before kept every version in has none,
+ * and is swept once.
+ */
+export const SUPERSEDED = "superseded"
+export const SUPERSEDED_ALL = "all"
+
 export const MetaValueSchema = z.lazy(() => z.object({ value: z.string() }))
 /** `PRAGMA table_info`'s columns, by name. */
 const TableColumnsSchema = z.lazy(() => z.object({ name: z.string() }).array())
@@ -43,7 +51,7 @@ export function recordStoreStanding(folder: string): StoreStanding {
  * raises a format an older build wrote (`raiseFormat`). `read` when a newer build's format holds it, which this build
  * may read but not write; a store newer still, or from before Mako first released it, is refused.
  */
-export function migrateStore(db: DatabaseSync, folder: string, formatWriter: string | undefined): "write" | "read" {
+export function migrateStore(db: DatabaseSync, folder: string, formatWriter: string | undefined, newestOnly = false): "write" | "read" {
   db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID")
   const meta = (key: string) => MetaValueSchema.optional().parse(db.prepare("SELECT value FROM meta WHERE key = ?").get(key))?.value
   const version = meta("schema")
@@ -173,6 +181,12 @@ export function migrateStore(db: DatabaseSync, folder: string, formatWriter: str
       BEGIN SELECT RAISE(ABORT, 'The session was retired during a write.'); END`)
   }
   logUnitChanges(db)
+  // A newest-only store asks, at each version it would drop, whether a remote holds it as its head (`remoteHeld`):
+  // by unit and head, which the table's key (remote, session, unit) can't answer but by reading every row. Only
+  // there, where the table has a row a copy: a Cursor chat's own store notes 645,856 units, and never asks.
+  if (newestOnly) db.exec("CREATE INDEX IF NOT EXISTS remote_session_units_by_head ON remote_session_units (unit, head)")
+  // A store this build makes holds no version a build before kept: nothing for `supersedeBacklog` to catch up on.
+  if (version === undefined) db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING").run(SUPERSEDED, SUPERSEDED_ALL)
   const additions = new Set((meta("additions") ?? "").split(" ").filter(Boolean))
   if (ADDITIONS.some((name) => !additions.has(name)))
     db.prepare("INSERT INTO meta (key, value) VALUES ('additions', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run([...new Set([...additions, ...ADDITIONS])].join(" "))
