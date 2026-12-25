@@ -917,8 +917,14 @@ A frame counts only if it arrived after the probe began, even when the timestamp
 an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
 probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.
 
-A call to the cloud over HTTP waits 15 seconds for its answer to begin (`REQUEST_MS`, its status and headers; an
-upload more, by its size). Its body is then read for as long as it keeps arriving, and fails once nothing of it has
+A call to the cloud over HTTP waits 15 seconds for its answer to begin once it went out on a connection
+(`REQUEST_MS`, its status and headers; an upload more, by its size). Until it goes out, it waits as long as a new
+connection's TCP and TLS handshakes take on the path (`connectingWithin`: 3 seconds and two round trips at the links'
+round trip, as a dial's are timed, or at 10 seconds each with none measured), never less than 15 seconds; undici's
+own 10-second limit on a handshake is raised to the slowest path's so it doesn't cut first. Timed from the call's
+start, every call needing a new connection at 3 seconds each way failed before it went out (its handshakes take 12
+seconds, its answer 6 more), and undici closes a connection idle for 4 seconds, so most calls at that delay need one.
+Its body is then read for as long as it keeps arriving, and fails once nothing of it has
 come for 15 seconds (`ANSWER_STALL_MS`, `timedByProgress`), logged as `cloud answer stalled` with the bytes it got.
 The stall clock runs only while the body is read and waits on the network, so a reader slower than the network isn't
 failed. One deadline over headers and body failed the account's list on every read on a slow path: measured through
