@@ -501,7 +501,13 @@ the whole Thread. A row of another account's, or of a Fin still being vouched fo
 before left stale are pointed the same way by the owner pass at sign-in (`followArrivedOwners`), from the handoffs this
 store recorded as it took each move; that pass owns nothing new. It reads each arrival once per account: where it
 stopped is kept in `store_meta` (`arrived-owners`), so a start with nothing new since reads two rows, and only another
-account, or a copy of the store that numbered its rows again, reads every arrival again. A recorded handoff that can't
+account, or a copy of the store that numbered its rows again, reads every arrival again. It reads them a batch at a
+time (250 arrivals), each batch in a write transaction of its own that moves the mark past it, with a turn of the
+event loop between, so a store with many arrivals doesn't hold the host, and a pass the host quit part way through goes
+on from the mark at the next start. Each batch reads the store as it is then, and a row is only ever pointed at where
+its journal is now, so a claim between batches stands. A Session that came back inside another Thread is split into a
+Thread of its own at the next open of a store with one conversation per Thread (`splitThreads`); its row is followed
+there, from the move that laid it into the Thread it was split from (`thread_splits`). A recorded handoff that can't
 be read is left as it is and said once in the log; the rest are followed, and launches are owned (`ownLaunches`) in the same
 pass even if following fails, which is tried again at the next start. From a cloud machine, which no account signs in to,
 it's the device's own record of the Thread's departure there, never the machine's word. A Thread that left held for no

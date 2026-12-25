@@ -283,14 +283,23 @@ const PENDING_FIN = "pending-fin"
 const JournalOwnerRowSchema = z.lazy(() => z.object({ owner: z.string().nullable() }))
 const HandoffRowSchema = z.lazy(() => z.object({ handoff: z.string() }))
 /** An arrival this store recorded (`recordArrival`): where it sits in `moves`, and the handoff it took. */
-const ArrivalRowSchema = z.lazy(() => z.object({ at: z.number().int(), handoff: z.string().nullable() }))
-/** The newest row of `moves`, by where it sits. */
+const ArrivalRowSchema = z.lazy(() => z.object({ at: z.number().int(), id: z.string(), handoff: z.string().nullable() }))
+/** A row of `moves`, by where it sits. */
 const LastMoveRowSchema = z.lazy(() => z.object({ at: z.number().int(), id: z.string() }).optional())
 /**
  * How far `followArrivedOwners` has read this store's moves for an account: the account, and the row it read last, by
  * where it sits and its ID (which says a copy of the store that numbered its rows again isn't the one read).
  */
 const ARRIVED_OWNERS_KEY = "arrived-owners"
+/** Arrivals `followArrivedOwners` reads in one write transaction: a few milliseconds of the event loop at most. */
+const ARRIVALS_PER_TURN = 250
+/** One batch of `followArrivedOwners`: the rows it wrote, and whether arrivals past it are still to be read. */
+interface ArrivalsFollowed {
+  wrote: number
+  more: boolean
+}
+/** The next turn of the event loop, after what's waiting in it. */
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve))
 /** Text a row keeps as JSON; text that isn't JSON is taken by nothing it's piped to. */
 const JsonText = z.string().transform((text, context) => {
   try {
@@ -4517,7 +4526,8 @@ export class ThreadStore {
    * that sits now under the Session it names it under, in the Thread it claims. One this store holds for no account is
    * that account's when the Thread left as its (`carried`), as it was there. A row of that account's own that still names
    * where the journal was before its Session moved is pointed at where it is now, so the Thread it came back in is
-   * listed; publication reads a row only where it names the journal's Session and Thread (`publication`). A row of
+   * listed; publication reads a row only where it names the journal's Session and Thread (`publication`). A journal
+   * whose Session a split has taken into a Thread of its own since is followed there. A row of
    * another account's, or of a Fin still being vouched for, stays as it is, and so does a journal this store files under
    * a Session the handoff doesn't name it under. Answers how many rows it wrote.
    */
@@ -4527,7 +4537,9 @@ export class ThreadStore {
       for (const journal of session.journals) {
         const home = JournalHomeRowSchema.safeParse(this.sql(`SELECT journals.session_id, memberships.thread_id FROM journals
           JOIN memberships ON memberships.session_id = journals.session_id WHERE journals.conversation_id = ?`).get(journal)).data
-        if (home?.session_id !== session.id || home.thread_id !== handoff.thread.id) continue
+        // In the Thread it claims, or the one a split made of it for that Session since (`splitThreads`, at each open).
+        if (home?.session_id !== session.id || (home.thread_id !== handoff.thread.id &&
+          !this.sql("SELECT 1 FROM thread_splits WHERE thread_id = ? AND from_thread = ? AND session_id = ?").get(home.thread_id, handoff.thread.id, session.id))) continue
         if (carried)
           wrote += Number(this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(journal, home.session_id, home.thread_id, owner).changes)
         wrote += Number(this.sql("UPDATE journal_accounts SET session = ?, thread = ? WHERE conversation = ? AND owner = ? AND (session <> ? OR thread <> ?)")
@@ -4541,11 +4553,28 @@ export class ThreadStore {
    * Rows of `owner`'s that a claim from before left naming where its journals were (`ownArrived`), pointed at where the
    * claim laid them: every move this store took records its handoff, so each is read again, once per account. Where
    * the last pass for `owner` stopped is kept (`ARRIVED_OWNERS_KEY`), so a pass with nothing new since reads two rows and
-   * writes nothing. A handoff that can't be read is left as it is, said once, and the rest still followed. Answers how
-   * many rows it wrote. Nothing new is owned here: only a row the account already had follows its journal.
+   * writes nothing. The arrivals are read `batch` at a time, each batch in a write transaction of its own that moves the
+   * mark past it, with a turn of the event loop between (`turn`): a store with many arrivals doesn't hold the host, and
+   * a pass that stops part way (the host quits) goes on from the mark at the next. Each batch reads the store as it is
+   * then, and a row is pointed only at where its journal is now, so a claim between batches stands. A handoff that
+   * can't be read is left as it is, said once, and the rest still followed. Answers how many rows it wrote. Nothing new
+   * is owned here: only a row the account already had follows its journal.
    */
-  followArrivedOwners(owner: string): number {
-    if (!this.writable || this.self.kind !== "device" || !owner) return 0
+  async followArrivedOwners(owner: string, options: { batch?: number; turn?: () => Promise<void> } = {}): Promise<number> {
+    const batch = options.batch ?? ARRIVALS_PER_TURN
+    let wrote = 0
+    for (;;) {
+      const read = this.followArrivals(owner, batch)
+      wrote += read.wrote
+      if (!read.more) return wrote
+      await (options.turn ?? nextTurn)()
+    }
+  }
+
+  /** Up to `batch` of the arrivals past `owner`'s mark followed (`followArrivedOwners`), and whether there are more. */
+  private followArrivals(owner: string, batch: number): ArrivalsFollowed {
+    const none: ArrivalsFollowed = { wrote: 0, more: false }
+    if (!this.writable || this.self.kind !== "device" || !owner) return none
     // Rows sit in `moves` in the order they were written: none is ever deleted, and an arrival is written arrived.
     const last = () => LastMoveRowSchema.parse(this.sql("SELECT rowid AS at, id FROM moves ORDER BY rowid DESC LIMIT 1").get())
     const readTo = () => {
@@ -4554,24 +4583,27 @@ export class ThreadStore {
       return LastMoveRowSchema.parse(this.sql("SELECT rowid AS at, id FROM moves WHERE rowid = ?").get(mark[1]))?.id === mark[2] ? mark[1] : 0
     }
     const newest = last()
-    if (!newest || readTo() === newest.at) return 0
+    if (!newest || readTo() === newest.at) return none
     return this.write(() => {
       const from = readTo()
       const to = last()
-      if (!to || from === to.at) return 0
+      if (!to || from === to.at) return none
+      const rows = this.sql(`SELECT rowid AS at, id, handoff FROM moves
+        WHERE rowid > ? AND rowid <= ? AND phase = 'arrived' AND target_kind = ? AND target_id = ? ORDER BY rowid LIMIT ?`)
+        .all(from, to.at, ...ownerColumns(this.self), batch).map((row) => ArrivalRowSchema.parse(row))
       let wrote = 0
       let unread = 0
-      for (const row of this.sql(`SELECT rowid AS at, handoff FROM moves
-        WHERE rowid > ? AND rowid <= ? AND phase = 'arrived' AND target_kind = ? AND target_id = ? ORDER BY rowid`)
-        .all(from, to.at, ...ownerColumns(this.self))) {
+      for (const row of rows) {
         // The store's own record of the handoff it took (`recordArrival`).
-        const handoff = ArrivedHandoffSchema.safeParse(ArrivalRowSchema.parse(row).handoff).data
+        const handoff = ArrivedHandoffSchema.safeParse(row.handoff).data
         if (handoff) wrote += this.ownArrived(handoff, owner, false)
         else unread++
       }
-      this.sql("INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)").run(ARRIVED_OWNERS_KEY, JSON.stringify([owner, to.at, to.id]))
+      const more = rows.length === batch
+      const mark = more ? rows[rows.length - 1]! : to
+      this.sql("INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)").run(ARRIVED_OWNERS_KEY, JSON.stringify([owner, mark.at, mark.id]))
       if (unread) hostWarn("threads", "arrivals whose recorded handoff couldn't be read keep their owner rows as they are", { unread })
-      return wrote
+      return { wrote, more }
     })
   }
 

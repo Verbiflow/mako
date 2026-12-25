@@ -143,7 +143,7 @@ try {
 
   // Rows it can't follow this time are followed at the next start; the launches are owned in the same pass all the same.
   const failing = storeAt("failing", true)
-  failing.store.followArrivedOwners = () => { throw new Error("the store is busy") }
+  failing.store.followArrivedOwners = async () => { throw new Error("the store is busy") }
   await startOn(failing.store)
   const looked = new DatabaseSync(failing.path, { readOnly: true })
   assert.ok(looked.prepare("SELECT 1 FROM store_meta WHERE key = ?").get(JOURNAL_OWNERS_KEY), "the launches were looked at though following rows failed")
