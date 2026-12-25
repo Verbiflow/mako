@@ -370,7 +370,7 @@ function closeClient(how: "exit" | "menu-bar" | "relaunch" = "exit", beforeRelau
       // It didn't go: the app stays usable, and the next Restart can work.
       shuttingDown = false
       hostWarn("desktop", "a close of Mako's couldn't end it", { how, error: String(error) })
-      throw new Error(how === "relaunch" ? "Mako couldn't restart. Try Restart Mako again." : "Mako couldn't quit. Try again.")
+      throw new Error(how === "relaunch" ? "Mako couldn't restart. Try Restart Mako again." : "Mako couldn't quit. Try again.", { cause: error })
     }
   })
 }
