@@ -320,6 +320,13 @@ export class AwayStops {
     const { answer, epoch } = await this.placed.touchPlaced<Exclude<AgentsStopResult, AgentRefused>>(apex, edge, "mako:agents-stop", { child: edge.child, reason: why }, "stop")
     const store = this.store()!
     if ("refused" in answer) {
+      // A return ended its cloud Thread: its edge closed on that answer (`PlacedFins.fencedOff`), and a stop kept for it
+      // could never be delivered there, so none is kept.
+      if (answer.fence) {
+        if (store.edges().of(edge.child)?.placed?.stop) store.keepPlaced(edge.child, { stop: undefined })
+        this.stopMisses.delete(edge.op)
+        return { refused: answer.refused, why: answer.why }
+      }
       // Its device answered that it won't: there's nothing to keep.
       if (answer.refused !== "place-unavailable" && answer.refused !== "unavailable") return { refused: answer.refused, why: answer.why }
       const name = edge.placed ? placeName(edge.placed.target) : "its device"
