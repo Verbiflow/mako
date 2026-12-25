@@ -162,7 +162,8 @@ can't send to one, however it was started. So the launch guard (below) also seal
 (`scripts/lib/harness-seal.mjs`), through `HOME`, which every harness finds its folders from:
 
 - **The top.** The first guarded process makes a sealed home in the temporary folder (`mako-sealed-home-*`, its own
-  `.gitconfig` with a placeholder identity and no credential helper) and takes out of its environment, once: every
+  `.gitconfig` with a placeholder identity, no credential helper, and `core.autocrlf` off, so a test's line ends are as
+  it wrote them on every system) and takes out of its environment, once: every
   account variable (each harness's `runsAs.accountVariables`, and any `*_API_KEY`, `*_TOKEN`, `*_SECRET`, `PASSWORD`,
   `CREDENTIALS`), each harness folder and credential file that names one outside a test's folders, `ZDOTDIR`,
   `BASH_ENV`, `ENV` and `GIT_CONFIG_GLOBAL` likewise, Mako's runtime variables, `MAKO_SESSION_*`, `MAKO_CONTROL_*`
@@ -198,20 +199,21 @@ can't send to one, however it was started. So the launch guard (below) also seal
   outside a test's folders (`GROK_AUTH_PATH`, `OPENCODE_DB` read from its data folder, the AWS and Google credential
   files), and `value`s every launch gets: `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, `AWS_EC2_METADATA_DISABLED=true`,
   `GCE_METADATA_HOST=127.0.0.1:9`, `CURSOR_API_KEY_FILE=/dev/null`. `npm run generate:host-inputs` writes them,
-  each package's inert scripts and every command a harness goes by to `scripts/lib/harness-seal.json`, which CI's gate
-  checks is current: the seal needs no host build, and a guarded process in a job that hasn't built it still starts
-  `git` or `npm`. A harness's name there is refused for want of the host's list, never let through. So, without the
-  build, is a program named by path or Node with a script, except a system program (`/usr/bin`, `/bin`, `/usr/sbin`,
-  `/sbin`, Windows' `System32`) whose name no harness goes by, and Node running a script in this checkout's
-  `scripts/`.
+  each package's inert scripts and how a launch is known as each harness's (its commands, launchers, installs and
+  scripts, as `harnesses/harness-list.ts` has them) to `scripts/lib/harness-seal.json`, which CI's gate checks is
+  current, and `test:credential-seal` holds to the host's list launch by launch. So neither the seal nor telling a
+  harness from anything else needs a host build: a job that hasn't built it starts `git`, `npm`, `oxlint` by its path
+  or esbuild's service as with it. Only holding a harness's launch reads the host's build, which refuses it without
+  one, never lets it through.
 - **Passes.** A script that pushes or fetches on purpose keeps `GH_TOKEN`, `GITHUB_TOKEN` and `SSH_AUTH_SOCK` for its
   whole tree, by its file's name (`scripts/lib/seal-passes.mjs`); never a harness's or model provider's variable.
 - **A summary.** CI's gate and suite shards print what the seal did, by name: the sealed home, what the top took out,
   what a launch had replaced. A shard that ran unsealed says so.
 - **Opted in** (`MAKO_REAL_MODELS=1`), nothing is sealed.
 
-**Where the guard loads.** The root `.npmrc`'s `node-options=--import=@mako/seal` loads it into every Node process
-npm starts in this checkout (`npm run`, `npm test -w`, `npx`, `npm exec`, a nested `npm run`, a package's own script),
+**Where the guard loads.** The root `.npmrc`'s `node-options=--require=@mako/seal` loads it into every Node process
+npm starts in this checkout, each worker thread it starts included (a `--require` runs in every thread, a `SHARE_ENV`
+one such as ESLint's `--concurrency` makes too, where an `--import` runs on the main thread alone) (`npm run`, `npm test -w`, `npx`, `npm exec`, a nested `npm run`, a package's own script),
 and a guarded process passes it on by its file to every child, Node or not, wherever the child runs. Measured, and
 held by `npm run test:credential-seal`:
 
@@ -286,7 +288,9 @@ It holds a launch in two places (`scripts/lib/harness-launch-check.mjs`):
   one folder of shims per PATH, made once in the temporary folder for this checkout and Node; a shim never runs another,
   nor a link to one, and a folder by that name that isn't this user's alone (another user may make one first in a
   shared temporary folder) is never used: a folder of its own is made under a name nobody could guess. The folder is
-  named for everything in it, so a changed shim is a new folder, never an older checkout's reused. A child given an
+  named for everything in it, so a changed shim is a new folder, never an older checkout's reused. The host's own
+  lookup of a program (`resolveExecutable`, `findExecutable`) takes a shim for an installed harness only when a
+  program of its name comes after it on the PATH, and then returns the shim, so a launch still goes through it. A child given an
   environment with no PATH (`{ env: { HOME } }`) gets the shims before the folders its shell would search without one
   (`/usr/local/bin`, `/usr/bin`, `/bin`), and not the working folder, which a shell's own default has too. On Windows,
   where an environment may hold its PATH as both `Path` and `PATH` and Node keeps one, each is sealed. A harness's
