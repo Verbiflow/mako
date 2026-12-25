@@ -537,6 +537,39 @@ test("a device tells what its direct route sent only of a conversation it still 
   watchers.close()
 })
 
+for (const told of ["at its next batch", "by the gateway's next watch"]) test(`a conversation the gateway watches before it's published here is sent once it is, ${told}, its watchers told first to read it again`, () => {
+  const gatewaySent: Array<{ text: string; n: number }> = []
+  const published = new Set<string>()
+  const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined, publication: () => ({ conversations: published, sessions: new Set(), threads: new Set(), natives: new Map(), review: false }) })
+  // SAFETY: a link the publisher only tells apart from another, never sends on.
+  const link = {} as never
+  publisher.linked({ link, served: { version: LINK_VERSION, sessions: () => true, ephemeral: () => false, live: (_conversation, event, numbered) => {
+    gatewaySent.push({ text: event.text, n: numbered!.n })
+    return true
+  } } })
+  let revision = 0
+  const publish = () => publisher.event("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: "c", revision: ++revision, updates: [] } }))
+  /** What the gateway's watchers were sent: each batch's revision, and whether it says to read the conversation again. */
+  const heard = () => gatewaySent.map(({ text }) => {
+    // SAFETY: the publisher encoded this line from a `live-batch` event.
+    const { batch } = JSON.parse(readEventLine(text)!.payload) as { batch: { revision: number; historyChanged?: true } }
+    return { revision: batch.revision, ...(batch.historyChanged && { reread: true }) }
+  })
+  // The gateway says another device watches it while this host doesn't publish it (a launch whose owner isn't
+  // recorded yet, a Fin still pending): its batches go nowhere.
+  publisher.watch(link, ["c"])
+  publish()
+  publish()
+  assert.equal(gatewaySent.length, 0, "nothing goes while it isn't published")
+  published.add("c")
+  if (told === "by the gateway's next watch") publisher.watch(link, ["c"])
+  publish()
+  publish()
+  assert.deepEqual(heard(), [{ revision: 3, reread: true }, { revision: 4 }], "published: the first batch says to read it again, the next goes as it is")
+  assert.ok(gatewaySent[0]!.n < gatewaySent[1]!.n, "each numbered")
+  publisher.close()
+})
+
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
   const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })

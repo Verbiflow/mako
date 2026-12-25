@@ -665,6 +665,12 @@ export function sessionOrderIn(sessions: readonly string[] | undefined, session:
 /** What `sameShown` compares by its JSON: a row's Fins and its ask. */
 type ShownJson = ReportedSession["fins"] | ReportedSession["asking"]
 
+/**
+ * What the gateway said is watched on `link`, and the live form each one's watchers read where that's above 1:
+ * `conversations` published here, and `withheld`, those it named that weren't, watched once they are.
+ */
+type GatewayWatch = { link: RuntimeLink; conversations: Set<string>; withheld: Set<string>; forms: Readonly<Record<string, LiveForm>> }
+
 /** A conversation's batch as its host emits it, in each form it has (`HostEvent`). */
 type LiveBatchEvent = Extract<HostEvent, { type: "live-batch" }>
 
@@ -1023,8 +1029,13 @@ export class SessionPublisher {
   #current: SessionLink | undefined
   /** The link the last report went out on: a link not reported on yet is told every row. */
   #reportedLink: RuntimeLink | undefined
-  /** What the gateway said is watched on `link`, and the live form each one's watchers read where that's above 1. */
-  #watching: { link: RuntimeLink; conversations: ReadonlySet<string>; forms: Readonly<Record<string, LiveForm>> } | undefined
+  /** What the gateway said is watched (`GatewayWatch`). */
+  #watching: GatewayWatch | undefined
+  /**
+   * Conversations the gateway watches whose watchers missed batches while this host didn't publish them: the next batch
+   * goes to them as the notice to read the conversation again (`#admitPublished`).
+   */
+  readonly #rereadOwed = new Set<string>()
   #dirty = true
   /** Changes since the last report. Journal and native edits to one Thread share a single read. */
   readonly #touched = new Set<string>()
@@ -1649,9 +1660,25 @@ export class SessionPublisher {
    * that comes back from its last number is told it missed something, rather than that it missed nothing.
    */
   #passed(conversation: string): boolean {
+    this.#admitPublished(conversation)
     if (this.#watchedAnywhere(conversation)) return false
     this.#kept.pass(conversation)
     return true
+  }
+
+  /**
+   * A conversation the gateway watches that this host didn't publish when it said so (`watch`), published now: watched
+   * from its next update on, as the gateway said, which would otherwise wait for the gateway's next word on what it
+   * watches. Its watchers were sent nothing meanwhile, and the gateway's numbering doesn't show it, so its next batch
+   * goes to them as the notice to read the conversation again. Only a withheld conversation's publication is read.
+   */
+  #admitPublished(conversation: string): void {
+    const watching = this.#watching
+    if (!watching?.withheld.has(conversation) || !this.published(conversation)) return
+    watching.withheld.delete(conversation)
+    watching.conversations.add(conversation)
+    this.#rereadOwed.add(conversation)
+    this.#keepFor(conversation)
   }
 
   /**
@@ -1662,14 +1689,21 @@ export class SessionPublisher {
   watch(link: RuntimeLink, conversations: readonly string[], after?: Readonly<Record<string, number>>, forms: Readonly<Record<string, LiveForm>> = {}): void {
     if (this.#closed) return
     const publication = this.#publication?.()
+    // What isn't published here is withheld, and kept, so it's watched as the gateway said once it is
+    // (`#admitPublished`). One withheld before and published now owes its watchers the batches they missed meanwhile;
+    // one the gateway no longer names owes nothing.
+    const asked = new Set(conversations)
+    const withheld = new Set(publication ? conversations.filter((id) => !publication.conversations.has(id)) : [])
     if (publication) conversations = conversations.filter(id => publication.conversations.has(id))
+    for (const id of this.#watching?.withheld ?? []) if (asked.has(id) && !withheld.has(id)) this.#rereadOwed.add(id)
+    for (const id of this.#rereadOwed) if (!asked.has(id)) this.#rereadOwed.delete(id)
     const before = this.#watching?.link === link ? this.#watching.forms : {}
     for (const conversation of conversations) {
       const form = forms[conversation] ?? WHOLE_LIVE_FORM
       const was = before[conversation] ?? WHOLE_LIVE_FORM
       if (form !== was) hostLog("sync", "a watched conversation's watchers read another live form; its updates go in it from now", { conversation, form, was })
     }
-    this.#watching = { link, conversations: new Set(conversations), forms }
+    this.#watching = { link, conversations: new Set(conversations), withheld, forms }
     for (const conversation of this.#kept.conversations()) this.#keepFor(conversation)
     if (after) {
       // What the gateway relayed may be numbered past this host's numbers (`KeptUpdates.relayed`): they go on above it.
@@ -1821,7 +1855,9 @@ export class SessionPublisher {
       // The gateway's line: a page only some of its watchers read goes there as the notice to read it again
       // (`relayedPage`); direct watchers, the person's own devices, get the page. A batch's line always goes, whole or
       // as the notice; one that didn't would go as an update too large for the gateway does, numbered and not kept.
-      const relayedEvent = relayed?.() ?? event
+      // Owed (`#admitPublished`): the batch goes to the gateway's watchers as the notice to read the conversation again.
+      const owed = event.type === "live-batch" && this.#rereadOwed.delete(conversation) ? historyChangedNotice(event) : null
+      const relayedEvent = owed ?? relayed?.() ?? event
       const relayedLine = relayedEvent === event ? line : gatewayEventLine(channel, relayedEvent)
       if (relayedLine.fit === "too-large") return
       const relayedLines = relayedEvent === event ? lines : liveLines(relayedEvent, gatewayForm)
