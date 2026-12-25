@@ -13,6 +13,7 @@ import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import { holdHostLease } from "@mako/host/base/host-idle"
 import { LifecycleStateSchema } from "@mako/host/contracts/app-lifecycle"
+import { HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { decodeRuntimeEvent, decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
@@ -272,38 +273,55 @@ function killHost(child: ChildProcess | undefined): void {
   }
 }
 
+/** What a connection to `socket` meets now: the code a refused one fails with (ENOENT, ECONNREFUSED), or that it's taken. */
+function connectFailure(socket: string): Promise<string> {
+  return new Promise((resolve) => {
+    const probe = connect(socket)
+    const met = (what: string) => {
+      probe.destroy()
+      resolve(what)
+    }
+    probe.once("connect", () => met("it accepts connections now")).once("error", (error: NodeJS.ErrnoException) => met(error.code ?? error.message))
+    setTimeout(() => met("no answer to a connection in 1 s"), 1_000).unref()
+  })
+}
+
+/** Why a call to the host on `socket` failed, as what happened there rather than the desk's words for it. */
+async function callFailure(error: Error, socket: string): Promise<string> {
+  if (error instanceof HostCallTimeoutError) return "it didn't answer in time"
+  if (error instanceof RuntimeDisconnectedError) return error.unconfirmed ? "it dropped the call" : `nothing took the connection: ${await connectFailure(socket)}`
+  return error.message
+}
+
 /**
  * Stops a host through its own stop, as `mako-host stop` does, and resolves once it has exited. That stop ends its work
  * and each process it started with that process's own group (every harness, probe and git call leads one), which no
  * kill from outside reaches. It has 30 s from when it's asked (it takes a few, once this device's desk has said it may
- * close: see `desk`), however long the calls take. One that doesn't answer, or isn't gone in time, gets a SIGTERM (the
- * same stop, by signal), and past that is killed.
+ * close: see `desk`), its calls included. It's asked once it listens (`listening`: a read of it has reached it), since a
+ * call before then is lost, and asked where it says it listens now (`location`: on Windows, the pipe it published). One
+ * that doesn't listen, answer or go in time gets a SIGTERM (the same stop, by signal), and past that is killed.
  */
-async function quitHost(child: ChildProcess | undefined, socket: string, client: string, stays: (what: string) => void): Promise<void> {
+async function quitHost({ child, location, listening, client, stays }: { child: ChildProcess | undefined; location: () => string; listening: Promise<void>; client: string; stays: (what: string) => void }): Promise<void> {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return
   const began = Date.now()
+  const askedBy = began + HOST_STOP_MS.asked
   const exited = new Promise<true>((resolve) => child.once("exit", () => resolve(true)))
   const within = (ms: number) => Promise.race([exited, sleep(ms).then(() => false)])
   const stopped = (why = "") => void process.stderr.write(`host ${child.pid} stopped in ${((Date.now() - began) / 1000).toFixed(1)} s${why}\n`)
-  // A host that takes a call and never answers mustn't hold this past the stages below.
-  const call = (channel: string, args: JsonValue[]) => invokeRuntime(socket, client, channel, args, 1, { timeoutMs: 10_000 })
-  let refused = ""
-  let unheard = ""
-  // A host still coming up (its socket not listening yet) is asked again until it's gone or its time is up, so its quit
-  // lands as soon as it can hear it. One that quit as it answered is gone by then.
-  for (;;)
+  let why = ""
+  if (await Promise.race([listening.then(() => true), exited.then(() => false), sleep(HOST_STOP_MS.asked).then(() => false)])) {
+    // Each call has only what's left of the 30 s, so one the host is slow to answer doesn't hold its SIGTERM back.
+    const call = (channel: string, args: JsonValue[]) => invokeRuntime(location(), client, channel, args, 1, { timeoutMs: Math.max(1, askedBy - Date.now()) })
     try {
       const state = LifecycleStateSchema.parse(await call("mako:lifecycle-state", []))
       const after = LifecycleStateSchema.parse(await call("mako:lifecycle-command", [state.work.length ? { kind: "stop", action: "quit", revision: state.revision } : { kind: "wait", action: "quit" }]))
-      if (after.operation.kind === "error") refused = ` (its quit failed: ${after.operation.message})`
-      break
+      if (after.operation.kind === "error") why = ` (its quit failed: ${after.operation.message})`
     } catch (error) {
-      // Whether it exits is what counts, and why the call failed is said if it doesn't.
-      unheard = ` (its quit call failed: ${error instanceof Error ? error.message : String(error)})`
-      if (Date.now() + 250 >= began + HOST_STOP_MS.asked || (await within(250))) break
+      // One that quit as it answered is gone: whether it exits is what counts, and why the call failed is said if it doesn't.
+      why = ` (its quit call failed: ${await callFailure(error instanceof Error ? error : new Error(String(error)), location())})`
     }
-  if (await within(Math.max(0, began + HOST_STOP_MS.asked - Date.now()))) return stopped()
-  const why = refused || unheard
+  } else why = " (it never listened)"
+  if (await within(Math.max(0, askedBy - Date.now()))) return stopped()
   if (process.platform !== "win32") {
     child.kill("SIGTERM")
     if (await within(HOST_STOP_MS.signalled)) return stopped(why)
@@ -337,6 +355,11 @@ async function device(): Promise<void> {
   // Elsewhere than Windows a host keeps its socket and lease in a folder of the temp directory, apart from `root`; it's
   // named after this run's data root, so it's this run's alone.
   let hostFolder: string | undefined
+  /** Where this device's host says it listens, read now. */
+  let hostLocation = () => socket
+  /** Settles once a read of this device's host has reached it, whatever it answered: from then on it listens. */
+  let heard: () => void = () => undefined
+  const listening = new Promise<void>((resolve) => void (heard = resolve))
   let count = Number(values.words)
   const prompts: string[] = []
   /** Bytes the desk's host sent its window, by event type, and what its reads answered. */
@@ -443,7 +466,22 @@ async function device(): Promise<void> {
       // So a driver on this computer can stop it should this device be killed outright (on Windows its tree goes with it).
       if (process.platform !== "win32") process.stderr.write(`its host is ${child.pid}\n`)
       let failed = ""
-      for (const deadline = Date.now() + 120_000; !(await runtimeInfo((socket = runtimeLocation(dataRoot).socket)).catch((error: Error) => void (failed = error.message))); await sleep(250))
+      hostLocation = () => runtimeLocation(dataRoot).socket
+      // A read that reaches the host says it listens, whatever it answers (a 404 from a host still starting, one that's
+      // closing): what its stop waits for before it asks it to quit. Only nothing there is no answer.
+      const read = () =>
+        runtimeInfo((socket = hostLocation())).then(
+          (info) => {
+            if (info) heard()
+            return info
+          },
+          (error: Error) => {
+            heard()
+            failed = error.message
+            return null
+          },
+        )
+      for (const deadline = Date.now() + 120_000; !(await read()); await sleep(250))
         if (Date.now() > deadline) throw new Error(`host ${name} didn't start on ${socket} (${failed}); its log is ${join(dataRoot, "logs", "host.log")}`)
       release = await holdHostLease(runtimeLocation(dataRoot).directory)
       call = (channel, callArgs) => invokeRuntime(socket, client, channel, callArgs)
@@ -651,7 +689,7 @@ async function device(): Promise<void> {
     return (finished = stopDevice({
     folders: () => deviceFolders({ root, hostFolder, remote: Boolean(values.listen), run: values.run }),
     quit: async () => {
-      await quitHost(child, socket, client, stays)
+      await quitHost({ child, location: hostLocation, listening, client, stays })
       await release?.()
     },
     keep: Boolean(values.keep), removeFolders, exists: existsSync, contents: (path) => readdirSync(path, { recursive: true }).map(String), stays, sleep, now: Date.now,
