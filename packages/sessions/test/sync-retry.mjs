@@ -16,15 +16,23 @@ import { LASTING_MS, SLEPT_MS, ScopedUploads } from "../dist/scoped-uploads.js"
  * answered again.
  */
 
-/** The gateway's records routes in memory; while `down`, every call gets no answer, as fetch says it with no network. */
+/**
+ * The gateway's records routes in memory; while `down`, every call gets no answer, as fetch says it with no network.
+ * Each try of a push is counted (`pushes`) once, by its first call: carrying its chunks with its bundle, or, after a try
+ * that went unanswered, asking which chunks it lacks (which names a Session by the chunks a bundle of it carried) before
+ * carrying those with its bundle.
+ */
 class Remote {
   constructor(id) {
-    Object.assign(this, { id, chunks: new Map(), units: new Map(), down: false, pushes: [] })
+    Object.assign(this, { id, chunks: new Map(), units: new Map(), down: false, pushes: [], sessionOf: new Map(), asked: undefined })
   }
   #answer() {
     if (this.down) throw new TypeError("fetch failed")
   }
   async missing(hashes) {
+    const nativeId = hashes.map((hash) => this.sessionOf.get(hash)).find(Boolean)
+    if (nativeId) this.pushes.push({ nativeId, down: this.down })
+    this.asked = nativeId
     this.#answer()
     return hashes.filter((hash) => !this.chunks.has(hash))
   }
@@ -34,12 +42,16 @@ class Remote {
     return { taken: pack.length }
   }
   async pushWith(bundle, pack) {
-    this.pushes.push({ nativeId: bundle.nativeId, down: this.down })
+    // The same try's push, after it asked what it lacks.
+    if (this.asked !== bundle.nativeId) this.pushes.push({ nativeId: bundle.nativeId, down: this.down })
+    this.asked = undefined
+    for (const chunk of pack) this.sessionOf.set(chunk.hash, bundle.nativeId)
     this.#answer()
     for (const chunk of pack) this.chunks.set(chunk.hash, chunk)
     return this.push(bundle)
   }
   async push(bundle) {
+    this.asked = undefined
     this.#answer()
     const plan = planRecordImport(bundle, (key) => {
       const held = this.units.get(`${bundle.nativeId}\n${key}`)

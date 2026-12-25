@@ -900,10 +900,16 @@ looked up afresh after a network change waits on the resolver, and the gateway d
 three round trips (TCP, TLS and the upgrade). Measured through a proxy delaying each way, a dial took 223 ms at a 50 ms
 round trip, 4.5 s at 1.5 s and 9.0 s at 3 s. The round trip is the longest standing for the path now: what the session's
 other connections to the same gateway show, unless a wake restarted one and its answer hasn't come, or it was measured
-two heartbeats ago; and on the desktop, what its request for the connection's token took (the enrolment's, at sign-in),
-which reached the same cloud just before the dial, and what the account's links to it show, each unless a wake or
-network change came since, as it measured the path before. With nothing measured (the web client, whose token can
-come from elsewhere), it's 10 seconds each. Past that, it's dropped and its socket closed. A call made on it is
+two heartbeats ago; and on the desktop, what the account's links to it show. While neither link shows one (before they
+open, or between a pause and their first answer), the desktop goes by what its last request given a connection token
+took: a refresh, or at sign-in the enrolment or the approved poll of a code. That request reached the same cloud just
+before the dial, but it also paid for its own connection and the cloud's work. It stands for a minute, as a link's
+round trip does, and a request that took 10 seconds or more measured a pause and counts for nothing. Unlike a link,
+which keeps its earlier measure past such an answer, the time before it is dropped too, so a dial falls back to the
+most a round trip is taken to be. A wake or
+network change drops it, along with the links' round trips, as all of them measured the path before; a token asked
+for after the change is timed afresh. With nothing measured, it's 10 seconds each: on the web client, whose token can
+come from elsewhere, and on the desktop from a wake or network change until a link answers or a token is asked for. Past that, it's dropped and its socket closed. A call made on it is
 answered as never sent, since a call is written only to an open socket, so its caller can repeat it. It's looked at with each
 probe and wake, and with the quiet check every 5 seconds from its dial, so an idle conversation's reads don't wait on a
 socket that will never open.

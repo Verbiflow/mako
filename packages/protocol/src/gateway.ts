@@ -2,12 +2,24 @@ import type { Actor, Operation, Reply } from "./envelope.js"
 import type { EventFrame, Subscribe } from "./events.js"
 import type { MediaWatch, MediaWatchRequest } from "./media.js"
 import type { LiveForm } from "./live-form.js"
+import type { StreamPlaces } from "./direct-routes.js"
 import type { GatewayFrame, RuntimeFrame } from "./runtime-frames.js"
 
 export class LinkClosedError extends Error {
-  constructor() {
-    super("The link to the gateway closed")
+  constructor(message = "The link to the gateway closed") {
+    super(message)
     this.name = "LinkClosedError"
+  }
+}
+
+/**
+ * A subscription ended because its stream moved to another route (`directRoutedSession`: the device's direct route came
+ * up, went down or changed), not because anything failed: its follower subscribes again at once, and counts no failure.
+ */
+export class RouteMovedError extends LinkClosedError {
+  constructor() {
+    super("The stream moved to another route")
+    this.name = "RouteMovedError"
   }
 }
 
@@ -47,14 +59,20 @@ export interface ClientSession {
   /** The reply says what happened, including that the gateway refused an operation it couldn't read.
    * Aborting stops waiting locally. It says nothing about whether the operation ran. */
   call(operation: Operation, signal?: AbortSignal): Promise<Reply>
-  subscribe(request: Subscribe): Subscription
+  /**
+   * `places`: a follower's place on each route of a conversation's stream (`StreamCursor.places`), which a session that
+   * reaches a device directly resumes the route it takes from, where `after` is the other route's number.
+   */
+  subscribe(request: Subscribe, places?: StreamPlaces): Subscription
   /** Watches a live stream of the Thread's runtime (`media.ts`). A stream of the same name already watched is closed first. */
   watch(request: MediaWatchRequest): MediaWatch
 }
 
-/** How a client connects: the live form it reads (`live-form.ts`, said on its connection's URL), form 1 when unsaid. */
-/** How a client connects: the live form it reads, and whether it reads `ephemeral` frames (`EPHEMERAL_PARAM`). */
-export type ClientConnection = { live?: LiveForm; ephemeral?: boolean }
+/**
+ * How a client connects: the live form it reads (`live-form.ts`, said on its connection's URL), form 1 when unsaid;
+ * whether it reads `ephemeral` frames (`EPHEMERAL_PARAM`); and whether it reads the owner's numbers (`NUMBERED_PARAM`).
+ */
+export type ClientConnection = { live?: LiveForm; ephemeral?: boolean; numbered?: boolean }
 
 /**
  * What the conformance suite drives. The fake gateway implements it in memory; the real gateway
