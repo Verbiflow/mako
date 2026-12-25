@@ -938,10 +938,14 @@ try {
       refusedThrough(`process.binding's ${kind} in a worker thread`, zen, process.execPath, ["-e", inWorker(launch)], options)
       for (const where of ["process", "worker"] as const) {
         const said = join(sandbox.root, `${kind}-${where}.json`)
-        const reports = `require('node:fs').writeFileSync(${JSON.stringify(said)}, JSON.stringify([process.env.MAKO_SEALED ?? null, globalThis[Symbol.for('mako.harnessLaunchGuard')] === true]))`
-        const sealing = throughBinding(kind, process.execPath, ["-e", reports], JSON.stringify(unsealed))
-        execFileSync(process.execPath, ["-e", where === "process" ? sealing : inWorker(sealing)], { ...options, stdio: "pipe" })
-        assert.deepEqual(JSON.parse(readFileSync(said, "utf8")), ["1", true], `a child through ${kind} from a ${where}, given an environment without the seal, is sealed and loads the guard`)
+        const reports = `require('node:fs').writeFileSync(${JSON.stringify(said)}, JSON.stringify([process.env.MAKO_SEALED ?? null, globalThis[Symbol.for('mako.harnessLaunchGuard')] === true, process.env.MAKO_PROBE_MARK ?? null]))`
+        const run = (envPairs: string) => {
+          const sealing = throughBinding(kind, process.execPath, ["-e", reports], envPairs)
+          execFileSync(process.execPath, ["-e", where === "process" ? sealing : inWorker(sealing)], { ...options, env: { ...options.env, MAKO_PROBE_MARK: "kept" }, stdio: "pipe" })
+          return JSON.parse(readFileSync(said, "utf8"))
+        }
+        assert.deepEqual(run(JSON.stringify(unsealed)), ["1", true, null], `a child through ${kind} from a ${where}, given an environment without the seal, is sealed and loads the guard`)
+        assert.deepEqual(run("undefined"), ["1", true, "kept"], `and one given none has the ${where}'s own, sealed`)
       }
     }
     // `agent`, which Cursor's installer and Grok's both put on the PATH, is a harness's name: Cursor's, unless the file
@@ -951,6 +955,7 @@ try {
     // And Cursor's installer puts a `cursor` on the PATH that runs its agent for `cursor agent`; given anything else
     // it's the editor's, which starts no harness.
     assert.throws(() => execFileSync("cursor", ["agent", "-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal("cursor"), "cursor agent, from Node")
+    assert.throws(() => execFileSync(join(shelf, onWindows ? "cursor.exe" : "cursor"), ["agent", "-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal("cursor"), "and by its path, which no shim sees")
     assert.throws(() => execSync("cursor agent -p hi", { ...options, stdio: "pipe" }), launchRefusal("cursor"), "and in a shell's line, through its shim")
     execFileSync("cursor", [...lead, "--list-extensions"], { ...options, stdio: "pipe" })
     byNameInShell("cursor", [...lead, "."], options)

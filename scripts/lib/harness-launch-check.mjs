@@ -199,7 +199,7 @@ export function check(command, args, env, cwd) {
   const script = standIn(path)
   if (script === null) return
   // By the file it runs: a version's file (`claude/versions/2.1.354`), or a link of any name to a harness's.
-  const harness = script ?? (path ? ofFile(path) : undefined) ?? byName ?? launchedBy(name, args) ?? (runsOnNode(path ?? command) ? nodeHarness(args, cwd) : undefined)
+  const harness = script ?? (path ? ofFile(path) : undefined) ?? byName ?? (runsOnNode(path ?? command) ? nodeHarness(args, cwd) : undefined)
   if (harness) hold(harness, command, args, env, cwd)
 }
 
