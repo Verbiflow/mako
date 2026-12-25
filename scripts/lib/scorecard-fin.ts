@@ -253,5 +253,6 @@ async function follows(owner: FinPeer, watcher: FinPeer, apex: string, child: st
   if (!gone()) return { ownerDeskFollowsIt, watcherRanTheMessage, ownerLinkClosed: false, watcherOpensItWithItsApexGone: false }
   const quiet = DeskSchema.parse(await watcher.ask("finDesk", { apex, child }))
   const watcherOpensItWithItsApexGone = quiet.opening?.kind === "conversation" && quiet.opening.key === conversation
-  return { ownerDeskFollowsIt, watcherRanTheMessage, watcherOpensItWithItsApexGone }
+  // The same checks either way: a report says each, true or false, so two runs read alike.
+  return { ownerDeskFollowsIt, watcherRanTheMessage, ownerLinkClosed: true, watcherOpensItWithItsApexGone }
 }
