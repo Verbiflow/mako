@@ -815,7 +815,20 @@ function installed(program: string, env: NodeJS.ProcessEnv): boolean {
   return (env["PATH"] ?? env["Path"] ?? "").split(delimiter).some((folder) => folder && extensions.some((extension) => existsSync(join(folder, program + extension))))
 }
 /** What a process run with V8 and process-wide flags says of the workers it starts. */
-const WORKER_REPORT = z.object({ workers: z.array(z.object({ guarded: z.boolean(), gc: z.string(), execArgv: z.array(z.string()) })), shared: z.string(), execArgv: z.array(z.string()) })
+const WORKER_REPORT = z.object({
+  workers: z.array(z.object({ guarded: z.boolean(), gc: z.string(), execArgv: z.array(z.string()) })),
+  shared: z.string(),
+  execArgv: z.array(z.string()),
+  before: z.string(),
+  after: z.string(),
+  thrown: z.string(),
+  afterThrow: z.string(),
+  child: z.string(),
+  badEnv: z.string(),
+  raced: z.array(z.number()),
+  afterRace: z.string(),
+  unsetAfter: z.string().nullable(),
+})
 /** A launch through `command` refused: what it printed (its own output or a terminal's) says so, whatever it exited with. */
 function refusedThrough(how: string, refusal: RegExp, command: string, args: string[], options: Launch, input?: string): void {
   if (!installed(command, options.env) && !command.includes("/") && !command.includes("\\")) {
@@ -895,14 +908,34 @@ try {
     // options in its NODE_OPTIONS: each worker starts with the flags Node gives it and loads the guard, and one sharing
     // its environment and options, which can't, is refused rather than started without it.
     const probe = "const { parentPort } = require('node:worker_threads'); parentPort.postMessage({ guarded: globalThis[Symbol.for('mako.harnessLaunchGuard')] === true, gc: typeof gc, execArgv: process.execArgv })"
+    const asks = `const ask = (options) => new Promise((done, fail) => { const worker = new Worker(${JSON.stringify(probe)}, { eval: true, ...options }); worker.once('message', done); worker.once('error', fail) })`
+    // A thread that shares the environment makes workers while this one does: each guarded, whichever writes first.
+    const racer = `const { Worker, parentPort } = require('node:worker_threads'); ${asks}; Promise.all(Array.from({ length: 30 }, () => ask({}))).then((all) => parentPort.postMessage(all.filter((each) => each.guarded).length))`
     const flagged = [
       "const { Worker, SHARE_ENV } = require('node:worker_threads')",
-      `const ask = (options) => new Promise((done, fail) => { const worker = new Worker(${JSON.stringify(probe)}, { eval: true, ...options }); worker.once('message', done); worker.once('error', fail) })`,
+      "const before = process.env.NODE_OPTIONS",
+      asks,
       "const shared = () => { try { new Worker('', { eval: true, env: SHARE_ENV }).terminate(); return 'started' } catch (error) { return error.message } }",
+      "const code = (make) => { try { make(); return 'started' } catch (error) { return error.code } }",
       // A worker started with the guard starts one sharing its environment and options with it.
       `const nested = ${JSON.stringify(`const { Worker, SHARE_ENV, parentPort } = require('node:worker_threads'); const inner = new Worker(${JSON.stringify(probe)}, { eval: true, env: SHARE_ENV }); inner.once('message', (said) => parentPort.postMessage(said))`)}`,
+      "const report = {}",
       "Promise.all([ask({}), ask({ execArgv: ['--no-warnings'] }), ask({ env: { PATH: process.env.PATH ?? '' } }), ask({ env: SHARE_ENV, execArgv: [] }), new Promise((done, fail) => { const worker = new Worker(nested, { eval: true }); worker.once('message', done); worker.once('error', fail) })])",
-      "  .then((workers) => console.log(JSON.stringify({ workers, shared: shared(), execArgv: process.execArgv })))",
+      "  .then((workers) => {",
+      "    Object.assign(report, { workers, shared: shared(), execArgv: process.execArgv, before, after: process.env.NODE_OPTIONS })",
+      "    report.thrown = code(() => new Worker('', { eval: true, execArgv: ['--not-a-node-option'] }))",
+      "    report.afterThrow = process.env.NODE_OPTIONS",
+      "    report.child = require('node:child_process').execFileSync(process.execPath, ['-p', 'process.env.NODE_OPTIONS'], { encoding: 'utf8' }).trim()",
+      "    report.badEnv = code(() => new Worker('', { eval: true, env: 'not-an-environment' }))",
+      `    const racing = new Promise((done, fail) => { const worker = new Worker(${JSON.stringify(racer)}, { eval: true, env: SHARE_ENV, execArgv: [] }); worker.once('message', done); worker.once('error', fail) })`,
+      "    return Promise.all([Promise.all(Array.from({ length: 30 }, () => ask({}))).then((all) => all.filter((each) => each.guarded).length), racing])",
+      "  })",
+      "  .then((raced) => {",
+      "    Object.assign(report, { raced, afterRace: process.env.NODE_OPTIONS })",
+      "    delete process.env.NODE_OPTIONS",
+      "    return ask({})",
+      "  })",
+      "  .then((unset) => console.log(JSON.stringify({ ...report, unsetAfter: unset.guarded ? process.env.NODE_OPTIONS ?? null : 'unguarded' })))",
     ].join("\n")
     const flags = ["--max-old-space-size=256", "--stack-size=900", "--expose-gc", "--title=mako-guard-probe", ...HOST_NODE_OPTIONS]
     const flaggedRun = WORKER_REPORT.parse(JSON.parse(execFileSync(process.execPath, [...flags, "-e", flagged], { ...options, env: { ...options.env, NODE_OPTIONS: "--v8-pool-size=4 --use-openssl-ca" }, encoding: "utf8" })))
@@ -911,6 +944,18 @@ try {
     assert.equal(flaggedRun.workers[0]!.gc, "function", "with the V8 flags in force")
     assert.deepEqual(flaggedRun.workers[1]!.execArgv, ["--no-warnings"], "and one given an execArgv has its own alone")
     assert.match(flaggedRun.shared, /can't load into a worker thread that shares this process's environment/, "one sharing its environment and options is refused")
+    // This process's NODE_OPTIONS keep the guard once a worker given them is made, as Node takes a process-wide option
+    // in a worker's only when they read as its parent's: added once, and never undone, so a thread sharing the
+    // environment can't undo another's. A child gets them without it.
+    const workerGuard = `--require=${join(scripts, LAUNCH_GUARD)}`
+    const asNodeOption = /[ "]/.test(workerGuard) ? `"${workerGuard.replace(/[\\"]/g, "\\$&")}"` : workerGuard
+    assert.equal(flaggedRun.after, `${flaggedRun.before} ${asNodeOption}`, "this process's NODE_OPTIONS take the guard once a worker given them is made")
+    assert.deepEqual([flaggedRun.thrown, flaggedRun.afterThrow], ["ERR_WORKER_INVALID_EXEC_ARGV", flaggedRun.after], "a worker Node refuses leaves them as they were")
+    assert.deepEqual(flaggedRun.raced, [30, 30], "every worker two threads sharing the environment make at once loads the guard")
+    assert.equal(flaggedRun.afterRace, flaggedRun.after, "and the guard stays in them once, whoever wrote it")
+    assert.equal(flaggedRun.unsetAfter, asNodeOption, "a process with no NODE_OPTIONS gets the guard alone, never the word undefined")
+    assert.ok(flaggedRun.child.includes("--import=") && !flaggedRun.child.includes("--require="), `a child takes the guard as a process does, not a worker's: ${flaggedRun.child}`)
+    assert.equal(flaggedRun.badEnv, "ERR_INVALID_ARG_TYPE", "an environment that isn't one is Node's to refuse")
     refusedThrough("a worker thread in a Node child run with V8 and process-wide flags", zen, process.execPath, [...flags, "-e", inWorker(byPath)], { ...options, env: { ...options.env, NODE_OPTIONS: "--v8-pool-size=4" } })
     // The bindings Node's own spawns go through, reached directly, from a process and from a worker thread: each launch
     // is checked, and its child sealed whatever environment it's given.
