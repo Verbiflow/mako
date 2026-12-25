@@ -997,6 +997,254 @@ await test("the scorecard's restore time counts from the start's boot read, as a
   assert.ok(restored.ms >= 80, `${restored.ms} ms includes the 80 ms boot`)
 })
 
+/** The host names `owner` as the conversation that owns a Thread's record once `release` is called. */
+function ownerNamedLate(owner: LiveSnapshot): { release: () => void; restore: () => void } {
+  let answer: () => void = () => {}
+  const resolving = mock.method(getMako(), "resolveOwner", async () => {
+    await new Promise<void>((resolve) => { answer = resolve })
+    return { transport: "attached" as const, provider: owner.session.harness, conversationId: owner.session.id, snapshot: owner }
+  })
+  return { release: () => answer(), restore: () => resolving.mock.restore() }
+}
+
+await test("a Thread's owner named late lands as the open that asked for it: an ask made meanwhile still opens", async () => {
+  const { openSessionTab } = await import("../src/state/thread-sessions")
+  const wrong: string[] = []
+  for (const how of ["the person's open", "the window's restore"] as const) {
+    const n = how === "the person's open" ? 0 : 1
+    const ref = nativeThread(31 + n)
+    const answered = slowReads(30)
+    const owner = { ...elsewhere(1001 + 2 * n), elsewhere: undefined, threadPath: ref.path }
+    const named = ownerNamedLate(owner)
+    threadsStore.set({ threads: [ref], loaded: true })
+    const asked = elsewhere(1002 + 2 * n)
+    try {
+      // The person opens a Thread row the window holds no conversation of, so its owner is asked; then, while that's
+      // out, they ask for a conversation not listed yet. A restore is the window's own, with the ask made before it.
+      if (how === "the window's restore") openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+      if (how === "the person's open") void threads.view(ref)
+      else openSessionTab({ kind: "session", id: ref.sessionId!, ref }, "restore")
+      await settled()
+      if (how === "the person's open") openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+      named.release()
+      await until("the owner taken in", () => acpStore.get().activeKey === owner.session.id)
+      await settled()
+      assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, `${how}: the owner landing late let the ask go`)
+      list(asked)
+      await settled()
+      assert.ok(shown(asked.session.id), `${how}: the ask opens once listed`)
+    } catch (error) {
+      wrong.push(error instanceof Error ? error.message.split("\n")[0]! : String(error))
+    } finally {
+      await sleep(60)
+      answered()
+      named.restore()
+      threadsStore.set({ threads: [], viewing: null, opening: null })
+    }
+  }
+  assert.deepEqual(wrong, [], "each lands as the view that asked for it")
+})
+
+await test("the reconnect's reread of an open the outage broke is the window's: an ask held over the outage opens", async () => {
+  const { rereadFailedOpening } = await import("../src/state/thread-viewing")
+  const ref = nativeThread(33)
+  const answered = slowReads(80)
+  threadsStore.set({ threads: [ref], loaded: true, viewing: null, opening: { kind: "failed", ref, error: "The host is reconnecting." } })
+  try {
+    const asked = elsewhere(1005)
+    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    rereadFailedOpening()
+    await until("the reread landed", () => threadsStore.get().viewing?.ref.path === ref.path)
+    await settled()
+    assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "the window's reread let the ask go")
+    list(asked)
+    await settled()
+    assert.ok(shown(asked.session.id), "the ask opens once listed")
+  } finally {
+    answered()
+    threadsStore.set({ threads: [], viewing: null, opening: null })
+  }
+})
+
+await test("a fork landing after the person opened another listed conversation leaves the screen theirs", async () => {
+  const first = elsewhere(1011), other = elsewhere(1012), fork = elsewhere(1013)
+  list(first)
+  list(other)
+  acp.open(first.session.id)
+  await settled()
+  let answer: (value: LiveSnapshot) => void = () => {}
+  const slow = mock.method(getMako(), "liveFork", () => new Promise<LiveSnapshot>((resolve) => { answer = resolve }))
+  const live = acpStore.get().conversations[first.session.id]
+  assert.ok(live?.kind === "live")
+  const making = acp.fork({ kind: "run", requestId: auditId(7981) }, "parent", live)
+  await settled()
+  acp.open(other.session.id)
+  await settled()
+  answer({ ...fork, elsewhere: undefined })
+  const made = await making
+  await settled()
+  slow.mock.restore()
+  assert.equal(made, fork.session.id, "the fork is made")
+  assert.equal(acpStore.get().activeKey, other.session.id, "the fork landing replaced what the person opened since")
+})
+
+await test("a Thread read before paints at once, and its fresh read lands late, as the open that asked: a newer ask opens", async () => {
+  const { rememberThread } = await import("../src/state/thread-viewing")
+  const ref = nativeThread(34)
+  const answered = slowReads(80)
+  threadsStore.set({ threads: [ref], loaded: true })
+  rememberThread({ ...viewed(ref.path), ref })
+  try {
+    void threads.view(ref)
+    // Asked in the same moment, before the last read paints.
+    const asked = elsewhere(1014)
+    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    await until("the fresh read landed", () => threadsStore.get().viewing?.ref.path === ref.path && !threadsStore.get().opening)
+    await settled()
+    assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "the last read's paint let the newer ask go")
+    list(asked)
+    await settled()
+    assert.ok(shown(asked.session.id), "the ask opens once listed")
+  } finally {
+    answered()
+    threadsStore.set({ threads: [], viewing: null, opening: null })
+  }
+})
+
+await test("a Thread with no preview lands with its page, late, as the open that asked: a newer ask opens", async () => {
+  const ref = nativeThread(35)
+  threadsStore.set({ threads: [ref], loaded: true })
+  const previews = mock.method(getMako(), "previewThread", async () => null)
+  const pages = mock.method(getMako(), "pageThread", async () => (await sleep(80), { ref, entries: [], start: 0, total: 0, hasEarlier: false }))
+  try {
+    void threads.view(ref)
+    await settled()
+    const asked = elsewhere(1015)
+    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    await until("the page landed", () => threadsStore.get().viewing?.ref.path === ref.path)
+    await settled()
+    assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "the page landing let the newer ask go")
+    list(asked)
+    await settled()
+    assert.ok(shown(asked.session.id), "the ask opens once listed")
+  } finally {
+    previews.mock.restore()
+    pages.mock.restore()
+    threadsStore.set({ threads: [], viewing: null, opening: null })
+  }
+})
+
+await test("a Thread still being read whose record moved is read where it went as the window's: an ask made meanwhile opens", async () => {
+  const { followMovedThread } = await import("../src/state/thread-viewing")
+  const ref = nativeThread(36)
+  const to = { ...ref, path: "/native/moved-36.jsonl" }
+  const answered = slowReads(80)
+  threadsStore.set({ threads: [ref, to], loaded: true })
+  try {
+    void threads.view(ref)
+    await settled()
+    const asked = elsewhere(1016)
+    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    followMovedThread(ref.path, to)
+    await until("the moved record's read landed", () => threadsStore.get().viewing?.ref.path === to.path)
+    await settled()
+    assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "reading it where it went let the ask go")
+    list(asked)
+    await settled()
+    assert.ok(shown(asked.session.id), "the ask opens once listed")
+  } finally {
+    answered()
+    threadsStore.set({ threads: [], viewing: null, opening: null })
+  }
+})
+
+await test("what the person began before an ask, landing after it, leaves the ask standing: a capture, a tab closed, a version, a search hit", async () => {
+  const { showPromptVersion } = await import("../src/state/prompt-versions")
+  const { openIndexedThread } = await import("../src/state/thread-index")
+  const tab = (id: string) => ({ id, title: id, cwd: "/tmp", working: false, streaming: false, unread: false })
+  const cases = [
+    ["a move and send", "liveCapture", (n: number) => ({ ...elsewhere(n), elsewhere: undefined }), () => threads.moveAndSend(nativeThread(37), "claude", "go on")],
+    ["a continue with", "liveCapture", (n: number) => ({ ...elsewhere(n), elsewhere: undefined }), () => threads.continueWith(nativeThread(38), "claude", "Claude")],
+    ["a tab closed", "closeTab", () => ({ activeId: "tab-1" }), () => {
+      tabsStore.set({ tabs: [tab("tab-1"), tab("tab-2")], activeId: "tab-2" })
+      return actions.closeTab("tab-2")
+    }],
+    ["another version of a prompt", "liveSnapshot", (n: number) => ({ ...elsewhere(n), elsewhere: undefined }), (id: string) => showPromptVersion(id)],
+    ["a search hit", "threadIndexOpen", (n: number) => {
+      // One this window lists, so it would open.
+      const hit = elsewhere(n)
+      list(hit)
+      return { kind: "conversation" as const, conversation: hit.session.id }
+    }, () => openIndexedThread({ thread: auditId(9937) })],
+  ] as const
+  const wrong: string[] = []
+  for (const [i, [how, method, answer, begin]] of cases.entries()) {
+    const n = 1021 + 2 * i
+    const shownBefore = elsewhere(1041 + i)
+    list(shownBefore)
+    acp.open(shownBefore.session.id)
+    await settled()
+    const value = answer(n)
+    let release: () => void = () => {}
+    const slow = mock.method(getMako(), method, () => new Promise((resolve) => { release = () => resolve(value) }))
+    const asked = elsewhere(n + 1)
+    try {
+      const began = Promise.resolve(begin(elsewhere(n).session.id)).catch(() => undefined)
+      await settled()
+      openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+      release()
+      await began
+      await settled()
+      assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, `${how}: landing after the ask let it go`)
+      list(asked)
+      await settled()
+      assert.ok(shown(asked.session.id), `${how}: the ask opens once listed`)
+    } catch (error) {
+      wrong.push(error instanceof Error ? error.message : String(error))
+    } finally {
+      slow.mock.restore()
+    }
+  }
+  assert.deepEqual(wrong, [], "each lands as the window's once the person asked since")
+})
+
+await test("a plan's build that sends once it's claimed, after an ask, leaves the ask standing", async () => {
+  const { buildPlan } = await import("../src/state/plan-mode")
+  const { proposedPlanBlock } = await import("@mako/sessions/content")
+  const claim = getMako().claimPlanBuild.bind(getMako())
+  const wrong: string[] = []
+  for (const how of ["in its conversation", "in its Thread"] as const) {
+    const n = how === "in its conversation" ? 1051 : 1053
+    const source = elsewhere(n)
+    list(source)
+    acp.open(source.session.id)
+    await settled()
+    const ref = nativeThread(40 + n - 1051)
+    if (how === "in its Thread") threadsStore.set({ threads: [ref], loaded: true })
+    const plan = proposedPlanBlock(`plan-${n}`, "Do the thing.")
+    assert.ok(plan)
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const slow = mock.method(getMako(), "claimPlanBuild", async (...args: Parameters<typeof claim>) => (await gate, claim(...args)))
+    const asked = elsewhere(n + 1)
+    try {
+      const building = buildPlan(how === "in its conversation" ? { liveId: source.session.id } : { threadPath: ref.path }, plan).catch(() => undefined)
+      await settled()
+      openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+      release()
+      await building
+      await settled()
+      assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, `${how}: its request, sent after the ask, let it go`)
+    } catch (error) {
+      wrong.push(error instanceof Error ? error.message.split("\n")[0]! : String(error))
+    } finally {
+      slow.mock.restore()
+      threadsStore.set({ threads: [], viewing: null, opening: null })
+    }
+  }
+  assert.deepEqual(wrong, [], "each sends as the window's once the person asked since")
+})
+
 await test("the menu bar opens its conversation once it's listed, past 8 s", async () => {
   // The menu bar names a conversation the window doesn't list for longer than the 8 s it used to wait.
   let receive: (event: HostEvent) => void = () => {}

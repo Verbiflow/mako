@@ -239,10 +239,20 @@ what it shows, the panes and focus a reload puts back and what it shows in them,
 Session went and what the pane left then shows, a conversation it no longer lists taken off screen, a Thread it learns
 is an internal review taken off screen, a Thread followed where its record moved, and the held open's own apply. A
 store batch can tell of a change late, so the watch looks again as each of the window's changes starts and ends: what
-moved before one began is still the person's. An `asWindow` scope ends when its callback returns, so an open that
-lands after a read (a Thread's page, a fork, a rewind) checks the intent it began under as it lands (`landing`): if
-something was asked since, such as an ask held for its listing, it lands as the window's doing, shown while that ask
-waits, and the ask still opens once listed. The focused Session a reload puts back waits for its Thread's modules, so
+moved before one began is still the person's. An `asWindow` scope ends when its callback returns, so a change that
+lands after an await (a Thread's page or its owner named, a fork, a rewind, a capture, a transfer, a reply that reopens
+its conversation, a tab closed, a plan's build) checks the intent it began under as it lands (`landing`, and
+`landsLater` for an action that captures it as it starts): if something was asked since, such as an ask held for its
+listing, it lands as the window's doing, shown while that ask waits, and the ask still opens once listed. A send made
+that way is the window's too, and lets no ask go, and so is an action begun inside it (the resume a reply goes on to,
+a draft's start, a plan's request), whenever that one lands. A late open that's only an open (a search hit, another version of a
+prompt, a run's Thread, a Cloud history row) doesn't land at all once the person opened something since, and a fork,
+as a rewind, opens only while the screen still shows what it was made from. The window's own reread of an open the
+host's outage broke is the window's, as a Thread it follows where its record moved is. The browser has no async
+context, so nothing can tell a late change from one made in the person's click as it's made, and treating every
+unmarked change as the window's would let a held ask take the screen from any person's change nobody marked; so an
+unmarked change stays the person's, and `scripts/check-late-landings.mjs` (in `npm run lint`) fails any change to the
+screen in `src/state` made after an await without `land`, `asWindow` or an intent check. The focused Session a reload puts back waits for its Thread's modules, so
 it gives way to an ask held before it starts, and one asked while it's read outranks it the same way. An open the
 person starts (a conversation, a Thread, a pane beside, a Fin in its Apex, the Inbox, Automations or Pulls, a rewind,
 a fork) moves `inboxView`'s intent at the click, so going elsewhere and back before the screen settles still counts,
