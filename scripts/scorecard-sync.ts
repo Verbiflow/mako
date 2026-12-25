@@ -24,8 +24,9 @@ import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
+import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { accepted, askStop, boundedCall, connected, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
+import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -47,8 +48,9 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * and its diff, a plan, an image a tool viewed (complete when both desks load the same bytes), a question, an approval
  * (asked on the owner, answered from the watcher), and a message sent from the watcher.
  * Then each kind again while the watcher's link is cut, while it is stalled as a sleeping computer's is, while the
- * owner's is, and while the owner's drops and is back seconds later (`owner-blip`). The report says which is shown,
- * complete, its p50 and p90, and whether it survived.
+ * owner's is, and while the owner's drops and is back seconds later (`owner-blip`); `--disturb-rounds <n>` does each
+ * disturbance n times, to measure a race one pass rarely meets. The report says which is shown, complete, its p50 and
+ * p90, and how many of n survived (an item whose owner turn failed apart).
  *
  * Every device reaches the fake gateway through a TCP link in the driver that the driver can cut or stall. A device
  * over SSH reaches it through a reverse tunnel to that link, so nothing listens beyond loopback on either computer.
@@ -82,7 +84,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * found a real sign-in would answer it instead.
  *
  *   npm run scorecard:sync -- --remote <ssh host> --remote-dir <checkout there> [--owner local|remote] [--out <file>]
- *     [--direct --cloud-delay 30] [--rounds 3] [--only text,image] [--codex <folder with codex>] [--records-absent]
+ *     [--direct --cloud-delay 30] [--rounds 3] [--disturb-rounds 1] [--only text,image] [--codex <folder with codex>]
+ *     [--records-absent]
  *   npm run scorecard:sync -- --owner local --direct --disturb-direct --cloud-delay 30
  *     both on this computer, the direct route cut and stalled with the cloud's, as between two
  *   npm run scorecard:sync -- --owner local   both devices on this computer, to check the scorecard itself
@@ -99,6 +102,7 @@ const { values } = parseArgs({
     root: { type: "string" },
     out: { type: "string" },
     rounds: { type: "string", default: "3" },
+    "disturb-rounds": { type: "string", default: "1" },
     words: { type: "string", default: "120" },
     pace: { type: "string", default: "20" },
     only: { type: "string" },
@@ -141,8 +145,10 @@ if (values["fail-stop"] && (values.role === "device" ? values.listen !== undefin
   throw new Error("--fail-stop is a test's, for a device on this computer or a driver with --owner local and no --remote")
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
-// A silence that isn't a number of milliseconds would end the device at its first tick, or never.
-if (values["driver-silence"] !== undefined && !(Number(values["driver-silence"]) > 0)) throw new Error(`--driver-silence is milliseconds, not ${JSON.stringify(values["driver-silence"])}`)
+// A silence that isn't a number of milliseconds would end the device at its first tick, or never (Infinity is one, and
+// 1e300 as good as one). A test's silence only shortens the one a device has anyway.
+if (values["driver-silence"] !== undefined && !(Number(values["driver-silence"]) > 0 && Number(values["driver-silence"]) <= DRIVER_SILENCE_MS))
+  throw new Error(`--driver-silence is milliseconds, not ${JSON.stringify(values["driver-silence"])}: more than 0 and at most ${DRIVER_SILENCE_MS}, the silence it shortens`)
 /** The checkout its hosts start from: a test's stand-in, or this one, as an absolute path, which is how a host's command line names it. */
 const hostCheckout = resolve(values["host-folder"] ?? process.cwd())
 
@@ -150,6 +156,9 @@ const now = () => performance.timeOrigin + performance.now()
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 const progress = (line: string) => process.stderr.write(`${line}\n`)
 const MARKER = /\bmk([a-z]+)(\d+)w(\d+)\b/g
+/** How many times each disturbance runs. Anything but a whole number from 1 would quietly skip them all. */
+const DISTURB_ROUNDS = Number(values["disturb-rounds"])
+if (!Number.isInteger(DISTURB_ROUNDS) || DISTURB_ROUNDS < 1) throw new Error(`--disturb-rounds takes a whole number of 1 or more, not "${values["disturb-rounds"]}"`)
 
 /* ---------------------------------------------------------- the kinds */
 
@@ -160,6 +169,7 @@ type Kind = (typeof KINDS)[number]
 // Each schema is made once here: one made in a function is made and compiled again on every call.
 const TextSchema = z.string()
 const CountSchema = z.number()
+const RestoredSchema = z.object({ ms: z.number(), held: z.boolean() })
 const RailOpenedSchema = z.object({ listedAt: z.number(), relisted: z.literal(true).optional(), failed: z.string().optional() })
 const MaybeCountSchema = z.number().optional()
 const FlagSchema = z.boolean()
@@ -307,24 +317,6 @@ function killHost(child: ChildProcess | undefined): void {
   }
 }
 
-/**
- * What a connection to `socket` meets now, within `ms` (at most a second): the code a refused one fails with (ENOENT,
- * ECONNREFUSED), or that something takes it.
- */
-function connectFailure(socket: string, ms: number): Promise<string> {
-  return new Promise((resolve) => {
-    const probe = connect(socket)
-    const met = (what: string) => {
-      clearTimeout(timer)
-      probe.destroy()
-      resolve(what)
-    }
-    const waited = Math.max(1, Math.min(1_000, ms))
-    const timer = setTimeout(() => met(`no answer to a connection in ${(waited / 1000).toFixed(1)} s`), waited)
-    probe.once("connect", () => met("something takes connections there now, but didn't take the call's")).once("error", (error: NodeJS.ErrnoException) => met(error.code ?? error.message))
-  })
-}
-
 /** Why a call to the host on `socket` failed, as what happened there rather than the desk's words for it, looked at within `ms`. */
 async function callFailure(error: Error, socket: string, ms: number): Promise<string> {
   if (error instanceof HostCallTimeoutError) return "it didn't answer in time"
@@ -411,7 +403,9 @@ async function device(): Promise<void> {
   const seen = new Map<string, number>()
   const rereads: Array<{ at: number; why: string; bytes: number }> = []
   let state: typeof import("../src/state/live-recovery.ts") | undefined
+  let deskBridge: ReturnType<typeof createMakoBridge> | undefined
   let acp: typeof import("../src/state/acp-state.ts") | undefined
+  let held: typeof import("../src/state/open-when-listed.ts") | undefined
   let listings: ReturnType<typeof listingTimes> | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
 
@@ -547,7 +541,7 @@ async function device(): Promise<void> {
       if (state) return true
       Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => setTimeout(run, 16) })
       const listeners = new Set<(event: HostEvent) => void>()
-      const bridge = createMakoBridge({
+      const bridge = deskBridge = createMakoBridge({
         async invoke<Result>(channel: string, ...callArgs: unknown[]) {
           const encoded = await invokeRuntimeEncoded(socket, client, channel, callArgs)
           if (channel === "mako:live-read" || channel === "mako:live-snapshot") {
@@ -569,6 +563,7 @@ async function device(): Promise<void> {
       Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: bridge } })
       state = await import("../src/state/live-recovery.ts")
       acp = await import("../src/state/acp-state.ts")
+      held = await import("../src/state/open-when-listed.ts")
       listings = listingTimes(acp.acpStore, now)
       projection = await import("../src/state/live-projection.ts")
       const desk = state
@@ -599,6 +594,21 @@ async function device(): Promise<void> {
       }, () => say({ ev: "events-ended", at: now() }), { history: true, live: WINDOW_LIVE_FORM })
       setInterval(scan, 50).unref()
       return true
+    },
+    /**
+     * The desk's start, as a window opening on the conversation the app last showed, made as its owner creates it
+     * (`restoreAtStart`). Its reads are counted apart from the rereads the scorecard compares across runs.
+     */
+    restore: async (args) => {
+      const conversation = TextSchema.parse(args.conversation)
+      followed.add(conversation)
+      if (!state || !acp || !held || !deskBridge) throw new Error("no desk")
+      const bridge = deskBridge
+      const from = rereads.length
+      const restored = await restoreAtStart({ boot: () => bridge.boot(), hydrateLiveSummaries: state.hydrateLiveSummaries, store: acp.acpStore, heldOpen: held.heldOpen }, conversation)
+      for (const read of rereads.slice(from)) read.why = `restore:${read.why}`
+      scan()
+      return { ms: restored.ms, held: restored.held }
     },
     /**
      * Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease; says what the
@@ -1355,6 +1365,11 @@ async function driver(): Promise<void> {
   // When the owner was asked to create each, by the driver's clock: how long the watcher's desk took to list it from
   // then is a person's wait.
   const created = new Map([[conversation, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] }))]])
+  // The watcher's desk starts on the conversation as its owner creates it, as a window opening on the one the app last
+  // showed: on a slow link it isn't listed there yet, and the start holds it for the listing.
+  const restoring = watcher.ask("restore", { conversation })
+  // Awaited once the owner's first turn is done; a run that stops before then says why it stopped, not this.
+  restoring.catch(() => {})
   await owner.ask("open", { conversation })
   // The owner's turn must reach the stand-in model: a harness that found a real sign-in stops the scorecard here.
   let heard = false
@@ -1370,6 +1385,8 @@ async function driver(): Promise<void> {
   await idle(owner, approvals)
   progress(`tools offered: ${JSON.stringify(await owner.ask("tools"))}`)
   if (process.env.SCORECARD_PROMPTS) await owner.ask("dumpPrompt", { path: process.env.SCORECARD_PROMPTS })
+  const restored = RestoredSchema.parse(await restoring)
+  progress(`the watcher's desk opened the conversation at its start, ${restored.held ? "held until it was listed" : "listed already"}, read ${Math.round(restored.ms)} ms later`)
   // The watcher opens both, as a desk opening them from its rail: each once it's listed, waited for once. One whose
   // read then fails is said as not opened, so what it then didn't draw isn't taken for drawn nothing.
   const unopened: Opened = { listedMs: NaN }
@@ -1394,7 +1411,7 @@ async function driver(): Promise<void> {
   const notOpened = (kind: Kind) => opens[openedFor(kind)].failed !== undefined
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; outcome?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; outcome?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn }; ownerTurn?: string }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -1505,7 +1522,9 @@ async function driver(): Promise<void> {
       }
       await disturbed
       await sleep(500)
-      await idle(owner, id)
+      // A turn that failed on the owner draws nothing on either desk: say so, rather than leave it to look like a sync gap.
+      const ended = await idle(owner, id)
+      if (ended !== "ready") sample.ownerTurn = ended
       // What the watcher still has to catch up, after a disturbance or a slow link.
       for (const deadline = Date.now() + 30_000; Date.now() < deadline && markers.some((marker) => !watcher.seen.has(marker)); await sleep(100));
       await sleep(1_000)
@@ -1542,7 +1561,7 @@ async function driver(): Promise<void> {
     }
     samples.push(sample)
     const shown = sample.watcherAt.filter((at) => at !== undefined).length
-    progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.error ? `, error ${sample.error}` : ""}`)
+    progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.ownerTurn ? `, owner turn ${sample.ownerTurn}` : ""}${sample.error ? `, error ${sample.error}` : ""}`)
   }
 
   const steadyLoop = monitorEventLoopDelay({ resolution: 5 })
@@ -1565,7 +1584,8 @@ async function driver(): Promise<void> {
     records: Object.fromEntries(Object.entries(since(deliveredBefore.records, deliveredAfter.records)).map(([key, taken]) => [key.replace(ownerHost.deviceId, "owner").replace(watcherHost.deviceId, "watcher"), taken])),
   } satisfies Delivered
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
-  for (const disturbance of ["cut", "stall", "owner-stall", "owner-blip"] as const) for (const kind of kinds) await item(kind, 0, disturbance)
+  for (const disturbance of ["cut", "stall", "owner-stall", "owner-blip"] as const)
+    for (let round = 0; round < DISTURB_ROUNDS; round++) for (const kind of kinds) await item(kind, round, disturbance)
   wholeLoop.disable()
   const ms = (ns: number) => Math.round(ns / 1e4) / 100
   const loopOf = (histogram: IntervalHistogram) => ({ p50Ms: ms(histogram.percentile(50)), p99Ms: ms(histogram.percentile(99)), maxMs: ms(histogram.max) })
@@ -1588,10 +1608,15 @@ async function driver(): Promise<void> {
     })).sort((a, b) => a - b)
     const drawn = steady.reduce((sum, sample) => sum + sample.watcherAt.filter((at) => at !== undefined).length, 0)
     const total = steady.reduce((sum, sample) => sum + sample.markers.length, 0)
-    const survived = (disturbance: string) => {
-      const sample = samples.find((each) => each.kind === kind && each.disturbance === disturbance)
-      if (!sample) return null
-      return sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error
+    // How many items the watcher caught up on after each disturbance, of those whose owner turn ran: one that failed on
+    // the owner drew nothing to catch up on, so it's counted apart rather than as the watcher's miss.
+    const survived = (disturbance: string): string | null => {
+      const disturbed = samples.filter((each) => each.kind === kind && each.disturbance === disturbance)
+      if (!disturbed.length) return null
+      const ran = disturbed.filter((sample) => !sample.ownerTurn)
+      const passed = ran.filter((sample) => sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error).length
+      const failed = disturbed.length - ran.length
+      return `${passed}/${ran.length}${failed ? ` (${failed} owner turn${failed === 1 ? "" : "s"} failed)` : ""}`
     }
     return {
       kind,
@@ -1625,7 +1650,7 @@ async function driver(): Promise<void> {
     watcherSteady,
     watcherCounts: await watcher.ask("counts"),
     ownerCounts: await owner.ask("counts"),
-    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image),
+    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image || sample.ownerTurn),
     table,
   }
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}; records taken ${JSON.stringify(delivered.records)}; driver loop ${JSON.stringify(driverLoop)}\n`)

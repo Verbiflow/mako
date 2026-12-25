@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { readdirSync, readlinkSync } from "node:fs"
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -71,7 +71,7 @@ export class IntentOwner {
    * abstract socket): the intent says so, and its pid is all that answers.
    */
   async locked(): Promise<boolean> {
-    this.lock ??= takeLock(ownerLockPath(this.folder, this.id)).then(named(this.folder, this.id)).catch(() => null)
+    this.lock ??= ownerLock(this.folder, this.id).then(named(this.folder, this.id)).catch(() => null)
     return (await this.lock) !== null
   }
 
@@ -82,6 +82,41 @@ export class IntentOwner {
     if (!held) return
     await held.release()
     if (onMac() || onLinux()) await rm(ownerLockPath(this.folder, this.id), { force: true })
+  }
+}
+
+/**
+ * Where an owner's lock is made and taken on macOS before it has its name (`ownerLock`): named for its process, so a
+ * file a crash left there is known by its process being gone (`RecordRepack`'s `clearOwnerLocks`), and never probed.
+ */
+export function takingPath(folder: string, owner: string, pid = process.pid): string {
+  return join(folder, OWNERS, `${owner}.${pid}${TAKING}`)
+}
+
+/** The ending of a lock file an owner is still taking (`takingPath`). */
+export const TAKING = ".taking"
+
+/**
+ * This owner's lock at `ownerLockPath`. On macOS the open that makes the lock file takes its lock (`O_EXLOCK`), but
+ * the file is there an instant before it's locked, and a probe opening it then (`probeLock`, which takes what it asks
+ * about) would hold it as the owner tries, and the owner, which takes its lock once, would hold none for the store's
+ * life. So the file is made and locked under a name no probe asks about (`takingPath`), and given its own once held:
+ * a lock goes with its file. Elsewhere nothing can probe a lock before it's held: on Linux a probe only connects, and
+ * on Windows the open that makes the file holds it with no sharing.
+ */
+async function ownerLock(folder: string, owner: string): Promise<HeldLock | null> {
+  const path = ownerLockPath(folder, owner)
+  if (!onMac()) return takeLock(path)
+  const taking = takingPath(folder, owner)
+  const lock = await takeLock(taking)
+  if (!lock) return null
+  try {
+    await rename(taking, path)
+    return lock
+  } catch (error) {
+    await lock.release()
+    await rm(taking, { force: true })
+    throw error
   }
 }
 
@@ -197,18 +232,23 @@ export interface IntentStanding {
 
 export const droppable = (standing: IntentStanding | undefined): boolean => standing?.state === "failed" || standing?.state === "gone"
 
+/** Whether no process has `pid`. EPERM means another user's process has it: alive. */
+export function processGone(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ESRCH"
+  }
+}
+
 /**
  * Whether `pid` is the process that took the intent: alive and, where the
  * platform says when it started (Linux), started then. Null when only its
  * being alive is known.
  */
 function sameProcess(pid: number, start: number | null): boolean | null {
-  try {
-    process.kill(pid, 0)
-  } catch (error) {
-    // EPERM: another user's process holds the pid; alive, and told apart only by its start.
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false
-  }
+  if (processGone(pid)) return false
   const now = start === null ? null : processStart(pid)
   if (start === null || now === null) return null
   return now === start

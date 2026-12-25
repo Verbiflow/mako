@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.20"
+    "version": "3000.18.13"
   },
   "about": "Use your todo list to plan the release in two items: QA sign-off, in progress, then shipping the release, pending. Then send it again with no items. Don't run commands or change files. A todo list, then an empty one the harness may refuse: what the list shows after it.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#crystal-selenium",
+      "path": ".local/share/devin/cli/sessions.db#pale-duchess",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/44336a0c-5a07-49be-8b15-75b00013c2c8.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/368970b6-2492-4ffd-94a3-2861bf1d418a.db",
       "known": []
     }
   ],

@@ -7,7 +7,8 @@ import { remoteDestination, sendTo, takesSteer, type QueueTarget } from "@/state
 import { keepRoutedSend } from "@/state/routing"
 import { ChildComposerNote } from "@/components/stage/child-view"
 import { useApexStop } from "@/components/composer/stop-apex"
-import { address, addressableFins, addresseeOf, addresseeStore, pickedFin, sendDirect, threadChildren, unaddress, useAddressee, useThreadChildren, type Addressee } from "@/state/apex-fins"
+import { address, addressableFins, addresseeOf, addresseeStore, pickedFin, sendDirect, sendToApex, threadChildren, unaddress, useAddressee, useThreadChildren, type Addressee } from "@/state/apex-fins"
+import { landsLater } from "@/state/screen-origin"
 import { savedContinuation } from "@mako/host/contracts/turn-continuation"
 import { FIN_WORD } from "@mako/host/contracts/agents"
 import { useOnScreen } from "@/state/thread-sessions"
@@ -1202,17 +1203,18 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       // Addressed to an Apex: it goes to that Apex's conversation as the person's, and the Apex opens.
       const apex = apexAddresseeStore.get().to[draftKey]
       if (apex) {
-        await submitDraft(mode, async (message, files) => {
+        // Taken as the person sends: the Apex opens once the send is taken, which can be seconds later.
+        const land = landsLater()
+        await submitDraft(mode, (message, files) => sendToApex(apex.conversation, land, async () => {
           const request = crypto.randomUUID()
           const sent = await sendTo(apex.conversation, message, files, request)
           if (sent) {
             // Placed by the router: kept with why, for the line above it in the Apex's Thread and the router's recent.
             if (apex.route) keepRoutedSend({ request, conversation: apex.conversation, to: apex.thread, level: apex.route.level, why: apex.route.why, ...(apex.route.also && { also: apex.route.also }), ...(apex.route.cluster && { cluster: apex.route.cluster }), text: message, ...(cwd && { folder: cwd }) })
             unaddressApex(draftKey)
-            acp.open(apex.conversation)
           }
           return sent
-        })
+        }))
         return
       }
       const conversation = activeLiveAcp(acpStore.get())?.key
