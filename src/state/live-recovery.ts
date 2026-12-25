@@ -733,9 +733,10 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       if (unrepairedRead(description)) {
         console.warn(`A conversation's view waits for the account's list ${JSON.stringify({ id, why, error: description })}`)
         // Named since it went out (a read sent while this window waited, which the naming left be): the naming it would
-        // wait for has come, so it's read again once this read settles, as one superseded is.
-        if (readAgainCount(id) !== askedAt) hydration.superseded = true
-        else waitForNaming(id, askedAt)
+        // wait for has come, so it's read again once this read settles, as one superseded is, if it's still on screen.
+        // Off screen nothing waits on it: opening it, or a batch it can't merge, reads it then.
+        if (readAgainCount(id) === askedAt) waitForNaming(id, askedAt)
+        else if (acpStore.get().activeKey === id) hydration.superseded = true
         return false
       }
       const refusal = peerReadRefusal(description)
