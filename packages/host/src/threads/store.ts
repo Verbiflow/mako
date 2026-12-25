@@ -4484,21 +4484,56 @@ export class ThreadStore {
           sessions: handoff.sessions.map((session) => ({ id: session.id, generation: session.generation + 1 })),
         })
         for (const session of receipt.sessions) this.setExecution(session.id, this.self, session.generation, null, actor)
-        // The account it was the source's for, this device's too: each journal it names that the Thread holds now, once
-        // its Sessions are laid in (those new here, and one moved in from another Thread here, as it was there), is that
-        // one's if this store holds it for no account. One this store files under a Session the handoff doesn't name
-        // stays in its own Thread, and stays as it was; one held for another account stays that one's.
-        const ownable = owner && this.carriedAccount(handoff) === owner ? handoff.sessions.flatMap((session) => session.journals) : []
-        for (const journal of ownable) {
-          const home = JournalHomeRowSchema.safeParse(this.sql(`SELECT journals.session_id, memberships.thread_id FROM journals
-            JOIN memberships ON memberships.session_id = journals.session_id WHERE journals.conversation_id = ?`).get(journal)).data
-          if (home?.thread_id === handoff.thread.id && owner)
-            this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(journal, home.session_id, home.thread_id, owner)
-        }
+        if (owner) this.ownArrived(handoff, owner, this.carriedAccount(handoff) === owner)
         adopt?.()
         this.recordArrival(handoff, "arrived", JSON.stringify(receipt), actor)
         return receipt
       }, ClaimReceiptSchema)
+    })
+  }
+
+  /**
+   * The journals a claim laid in, as `owner`'s, the account this device is signed in to: each journal the handoff names
+   * that sits now under the Session it names it under, in the Thread it claims. One this store holds for no account is
+   * that account's when the Thread left as its (`carried`), as it was there. A row of that account's own that still names
+   * where the journal was before its Session moved is pointed at where it is now, so the Thread it came back in is
+   * listed; publication reads a row only where it names the journal's Session and Thread (`publication`). A row of
+   * another account's, or of a Fin still being vouched for, stays as it is, and so does a journal this store files under
+   * a Session the handoff doesn't name it under. Answers how many rows it wrote.
+   */
+  private ownArrived(handoff: Handoff, owner: string, carried: boolean): number {
+    let wrote = 0
+    for (const session of handoff.sessions) {
+      for (const journal of session.journals) {
+        const home = JournalHomeRowSchema.safeParse(this.sql(`SELECT journals.session_id, memberships.thread_id FROM journals
+          JOIN memberships ON memberships.session_id = journals.session_id WHERE journals.conversation_id = ?`).get(journal)).data
+        if (home?.session_id !== session.id || home.thread_id !== handoff.thread.id) continue
+        if (carried)
+          wrote += Number(this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(journal, home.session_id, home.thread_id, owner).changes)
+        wrote += Number(this.sql("UPDATE journal_accounts SET session = ?, thread = ? WHERE conversation = ? AND owner = ? AND (session <> ? OR thread <> ?)")
+          .run(home.session_id, home.thread_id, journal, owner, home.session_id, home.thread_id).changes)
+      }
+    }
+    return wrote
+  }
+
+  /**
+   * Rows of `owner`'s that a claim from before left naming where its journals were (`ownArrived`), pointed at where the
+   * claim laid them: every move this store took records its handoff, so each is read again. Idempotent; answers how
+   * many rows it wrote. Nothing new is owned here: only a row the account already had follows its journal.
+   */
+  followArrivedOwners(owner: string): number {
+    if (!this.writable || this.self.kind !== "device" || !owner) return 0
+    return this.write(() => {
+      let wrote = 0
+      for (const row of this.sql("SELECT handoff FROM moves WHERE phase = 'arrived' AND target_kind = ? AND target_id = ? AND handoff IS NOT NULL")
+        .all(...ownerColumns(this.self))) {
+        // The store's own record of the handoff it took (`recordArrival`).
+        const text = HandoffRowSchema.safeParse(row).data?.handoff
+        const handoff = text === undefined ? undefined : HandoffSchema.safeParse(JSON.parse(text)).data
+        if (handoff) wrote += this.ownArrived(handoff, owner, false)
+      }
+      return wrote
     })
   }
 

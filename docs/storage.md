@@ -492,9 +492,14 @@ person's review), which would put that Session's brief and work on this account'
 that moved here from another of the account's devices, or came back from the cloud, is the account's here as it was
 there, so it places as it did: a move's handoff carries the one account all the Thread's journals were launched for
 where it left, none still being vouched for (`Handoff.account`), and a device signed in to that same account owns those
-it doesn't hold yet as it claims the Thread (`ThreadStore.claim`): each journal the Thread holds once its Sessions are
-laid in, those new here and one whose Session moved into it while it was away, never one this device files under a
-Session the handoff doesn't name, which stays in its own Thread as it was. From a cloud machine, which no account signs in to,
+it doesn't hold yet as it claims the Thread (`ThreadStore.claim`): each journal that sits, once its Sessions are laid
+in, under the Session the handoff names it under, in the Thread it claims, those new here and one whose Session moved
+into it while it was away. A journal this device files under a Session the handoff doesn't name it under stays as it
+was. A journal that already has a row of the signed-in account's follows its Session: the row is pointed at where it is
+now, since publication reads a row only where it names the journal's Session and Thread, and a stale one would withhold
+the whole Thread. A row of another account's, or of a Fin still being vouched for, stays as it is. Rows a claim from
+before left stale are pointed the same way by the owner pass at sign-in (`followArrivedOwners`), from the handoffs this
+store recorded as it took each move; that pass owns nothing new. From a cloud machine, which no account signs in to,
 it's the device's own record of the Thread's departure there, never the machine's word. A Thread that left held for no
 one account, or arrives where another account is signed in, is owned by none there, as before. Here the
 Fin is the account's from its start, as a Thread the person starts here is (`startFin`), when the account the call

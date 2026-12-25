@@ -127,6 +127,12 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
       const store = threads.store
       if (!store || JSON.stringify(launchProof()) !== key) return
       const started = performance.now()
+      // A row a claim from before left naming where a moved Session's journal was follows it to where it came back.
+      const followed = store.followArrivedOwners(proof.owner)
+      if (followed) {
+        hostLog("threads", "owner rows followed journals a move laid into another Thread", { rows: followed })
+        sessions.changed()
+      }
       const plan = store.ownLaunches({ ...proof, journalHere: id => existsSync(join(journalRoot, `${id}.sqlite`)) }, { again })
       if (!plan) return
       hostLog("threads", "owned launches made before their owner was recorded", {
