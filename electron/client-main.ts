@@ -984,7 +984,6 @@ async function retireOldDeskCode(): Promise<void> {
   }
 }
 
-/** The agent views app: windows for the host that started it, while it's there, and nothing for a person. */
 /** This process's own pages and their video, as either link answers the host for them. */
 function pageAnswers() {
   const pages = deskPageAnswers({ agentView: (previewId) => openWindow({ agentView: previewId }), frame: (frame) => desktopLink?.frame(frame) })
@@ -993,6 +992,7 @@ function pageAnswers() {
   return { handlers: { ...pages.handlers, ...video.handlers }, forget() { video.forget(); pages.forget() } }
 }
 
+/** The agent views app: windows for the host that started it, while it's there, and nothing for a person. */
 async function startAgentViews() {
   app.dock?.hide()
   const location = runtimeLocation(dataRoot)
