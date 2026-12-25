@@ -504,7 +504,16 @@ reads every message of a session for its newest time, which no index holds,
 so where the store keeps each session's event sequence (every message write
 is a projector's, in the transaction that moves it) that row, the session's
 own row and its newest message number are read first, and only sessions
-whose gate moved are stamped again. A Session with
+whose gate moved are stamped again. A look starts on the loop's next turn,
+never in the watch's own callback: macOS watches a file again only once that
+callback returns, so a write made while it ran would go unheard. Before its
+query a look asks the provider for a commit on disk its readers can't see
+yet (`pendingShared`; a SQLite store answers with `pendingCommit`): SQLite
+writes a commit's frames to `-wal`, syncs them when `synchronous` is FULL,
+and only then indexes them in `-shm` through a shared mapping, which raises
+no file event, so a look between the two reads the store as it was and
+nothing would wake another. While one is pending the store is looked at
+again, at most `PENDING_LOOKS` times for the same commit. A Session with
 nothing to compare (just watched, unstamped, its store unreadable or replaced
 on disk) is told, and so is one whose stamp is as late as the look, which a
 later write in the same millisecond could share
