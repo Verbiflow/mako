@@ -332,7 +332,8 @@ export class AwayStops {
       const name = edge.placed ? placeName(edge.placed.target) : "its device"
       const kept = store.edges().of(edge.child)?.placed?.stop
       const cloud = edge.placed?.target.kind === "cloud"
-      const pending = { pending: `${name} can't be reached now, so ${edge.name} isn't stopped yet and may be at work there. The stop is kept: it goes once ${name} answers${cloud ? ", and if nobody there does within the hour you're told" : ""}. ${answer.why}` }
+      // Named mid-sentence, the cloud is "the cloud"; a device keeps its name.
+      const pending = { pending: `${name} can't be reached now, so ${edge.name} isn't stopped yet and may be at work there. The stop is kept: it goes once ${cloud ? "the cloud" : name} answers${cloud ? ", and if nobody there does within the hour you're told" : ""}. ${answer.why}` }
       // Its Apex sent it on while this was on its way: the stop is over.
       if (edge.placed?.stop && !kept) return pending
       const stop = kept ?? { at: this.now(), why: why.slice(0, 2_000) }

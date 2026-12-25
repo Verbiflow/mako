@@ -642,6 +642,7 @@ try {
       const edge = () => host.store.edges().of(child)!
       const answer = await host.agents.stop(apex.caller, { child: "parser", reason: "not needed" })
       assert.ok(!("refused" in answer) && answer.stopped.length === 0 && /within the hour you're told/.test(answer.pending?.[0]?.why ?? ""), JSON.stringify(answer))
+      assert.match(answer.pending?.[0]?.why ?? "", /^The cloud can't be reached now, .* it goes once the cloud answers,/, "the place named as a sentence reads it")
       assert.equal(paused(), false, "a kept stop is looked at by itself, whatever else the host does")
       await pass(STOP_ANSWER_BY_MS - 5 * 60_000)
       assert.ok(sent >= 5 && sent <= 8, `an hour's sends back off: ${sent}`)
