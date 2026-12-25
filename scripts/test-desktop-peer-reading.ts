@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import sharp from "sharp"
 import { createHash, randomUUID } from "node:crypto"
+import { chmodSync, existsSync } from "node:fs"
 import { link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
-import { LINK_VERSION, Payload, PROTOCOL_VERSION, problem } from "@mako/protocol"
+import { LINK_VERSION, Payload, PROTOCOL_VERSION, problem, type Subscription } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
 import type { WaitingMessage } from "@mako/protocol/waiting"
@@ -188,6 +189,8 @@ async function pair(t: TestContext, count = 1, options: {
   const reader = new LiveHistoryReader()
   const prompts: unknown[][] = []
   const watched = new Set<string>()
+  /** The streams this desktop follows now, by name, for a test to end one as a dropped link would. */
+  const follows = new Map<string, Subscription>()
   const account = (local: string): CloudAccount => ({
     token: async () => undefined, gateway: () => new URL("https://example.com"), id: async () => state.enrolled ? state.account : undefined,
     accountId: () => state.enrolled ? state.account : undefined, sessionEnrollment: () => state.enrolled ? local : undefined,
@@ -208,7 +211,11 @@ async function pair(t: TestContext, count = 1, options: {
         if (options.unpublished && !operation.passive && operation.op === "host.live-read") await state.beforeReply()
         state.bytes += Buffer.byteLength(JSON.stringify(response))
         return response
-      }, subscribe: (request) => client.subscribe(request),
+      }, subscribe: (request) => {
+        const subscription = client.subscribe(request)
+        follows.set(request.stream, subscription)
+        return subscription
+      },
       watch: (request) => client.watch(request), ssh: (request) => client.ssh(request), close() {}, wake() {}, probe() {},
     }),
     devices: async () => {
@@ -510,7 +517,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { account, snapshot, home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { account, snapshot, home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, follows, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -534,6 +541,12 @@ async function pair(t: TestContext, count = 1, options: {
       beforeLaunch?.()
       router = await launch(windows)
       await t.waitFor(() => assert.ok(router.has(ready ?? (catalog.has("listed-parent") ? row.conversation : sibling.conversation))))
+    },
+    /** The owner goes off, as a computer put to sleep: its host gone and the account saying so, with this desktop running on. */
+    asleep: () => {
+      owner.close()
+      state.quiet = true
+      change({ type: "device-quiet", deviceId: mac, since: new Date().toISOString(), why: "sleep" })
     },
     online: async (listed = true) => {
       owner = await serve()
@@ -849,6 +862,249 @@ test("desktop tool images survive an old journal and an offline restart without 
   await assert.rejects(d.bridge.readLiveFile(id, imageReference(paths[0]!)), /isn’t saved/)
   d.state.enrolled = false
   await assert.rejects(d.bridge.readLiveFile(id, imageReference(paths[0]!)))
+})
+
+/**
+ * A desktop that read an owner's tool image, with the owner then off and the account's list read again whole after it
+ * skipped a number (or, with `repair`, another repair of this desktop's): nothing the owner said changed, only this
+ * desktop's bookkeeping did.
+ */
+async function offlineAfterRepair(t: TestContext, repair?: (d: Awaited<ReturnType<typeof pair>>, id: string) => Promise<void>) {
+  const { d, id, path, expected } = await toolImageRead(t)
+  await d.offline()
+  /** The images the saved history page shows. */
+  const shown = async () => {
+    const page = await d.bridge.liveSnapshot(id)
+    return page?.base?.entries.flatMap(entry => entry.type === "tool" ? entry.attachments ?? [] : []).map(attachment => attachment.source)
+  }
+  const image = [{ kind: "file", path: imageReference(path) }]
+  assert.deepEqual(await shown(), image)
+  await (repair ? repair(d, id) : repaired(t, d))
+  return { d, id, path, expected, shown, image }
+}
+
+/** A desktop that read an owner's tool image while the owner was on. */
+async function toolImageRead(t: TestContext) {
+  const jpeg = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#3c5a7d" } }).jpeg().toBuffer()
+  let path = ""
+  const d = await pair(t, 1, { publishOutputs: async (_, row, root, blocks) => {
+    const image = toolImage(root, jpeg)
+    blocks.push(image.entry)
+    path = image.path
+    const writer = new LiveJournal(join(root, "conversations"), row.conversation)
+    try { writer.commit({ ...listedSummary(row, "Studio", undefined), requests: [], base: null, permissions: [], blocks }) }
+    finally { writer.close() }
+  } })
+  const id = d.row.conversation
+  const expected = "data:image/jpeg;base64," + jpeg.toString("base64")
+  await d.filled()
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).previewUrl, expected)
+  return { d, id, path, expected }
+}
+
+/** Reads the account's list again whole, as after it skipped a number, and returns once the repair is over. */
+async function repaired(t: TestContext, d: Awaited<ReturnType<typeof pair>>) {
+  let over = false
+  t.after(followHostLog(line => {
+    if (line.scope === "peer-reading" && line.fields?.outcome === "reconnect") over = true
+  }))
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await t.waitFor(() => assert.ok(over))
+}
+
+test("an owner that's off still opens its saved tool image after the listing is repaired", async t => {
+  const { d, id, path, expected } = await offlineAfterRepair(t)
+  assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
+})
+
+/**
+ * Ends this desktop's follow of `id`'s stream as a dropped link would, once the gateway has let go of what went by: taken
+ * up again, the stream says to read the conversation again, and the host does (`#reread`).
+ */
+async function rereadStream(t: TestContext, d: Awaited<ReturnType<typeof pair>>, id: string) {
+  const stream = `session:d-${d.mac}:${id}`
+  await t.waitFor(() => assert.ok(d.follows.has(stream)))
+  const from = d.events.length
+  d.follows.get(stream)!.close()
+  await t.waitFor(() => assert.ok(d.events.slice(from).some(event => event.type === "live-stream-gap" &&
+    decodeRuntimeEvent<Extract<HostEvent, { type: "live-stream-gap" }>>(event.payload).id === id)), { timeout: 10_000 })
+}
+
+test("an owner that's off still opens its saved tool image after its conversation's own stream was read again, and has its copy checked once it wakes", async t => {
+  const { d, id, path, expected } = await toolImageRead(t)
+  d.asleep()
+  await t.waitFor(() => assert.ok(d.router.summaries().find(row => row.session.id === id)?.quietSince))
+  // Its stream was read again meanwhile: what this desktop holds may have missed something the owner said.
+  await rereadStream(t, d, id)
+  // Only this desktop's bookkeeping changed, not what the owner said: what it answered before still opens.
+  assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
+  const from = d.calls.length
+  // The owner waking is a change of the listing's own, which keeps that mark until the copy is checked.
+  await d.online()
+  await t.waitFor(() => assert.ok(d.calls.slice(from).some((channel, index) => channel === "mako:live-read" && d.ids[from + index] === id)), { timeout: 30_000 })
+})
+
+test("a conversation's repair mark goes once its owner says something new, so a restart doesn't read its copy again", async t => {
+  // A window opened it, which follows its stream.
+  const { d, id } = await toolImageRead(t)
+  /** What the owner was asked for this conversation since `from`. */
+  const reads = (from: number) => d.calls.slice(from).filter((channel, index) => channel === "mako:live-read" && d.ids[from + index] === id).length
+  let from = d.calls.length
+  // Each step past the next refresh (an injected clock), so the head it asks for goes at once.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 11_000 })
+  await rereadStream(t, d, id)
+  await t.waitFor(() => assert.ok(reads(from) >= 1), { timeout: 10_000 })
+  // The owner says something new: the copy is read for it, and what this desktop marked has nothing left to check.
+  from = d.calls.length
+  t.mock.timers.setTime(Date.now() + 11_000)
+  const later = new Date().toISOString()
+  const changed = { ...d.row, activityAt: later, changedAt: later }
+  d.state.rows = d.state.rows.map(row => row.conversation === id ? changed : row)
+  d.change({ type: "sessions-listed", sessions: [changed] })
+  await t.waitFor(() => assert.ok(reads(from) >= 1), { timeout: 10_000 })
+  await new Promise(resolve => setTimeout(resolve, 500))
+  from = d.calls.length
+  await d.restart()
+  await new Promise(resolve => setTimeout(resolve, 3_000))
+  assert.equal(reads(from), 0)
+})
+
+test("an owner that's off still opens and shows its saved tool image after a rollback to a build that kept no listed revision", async t => {
+  for (const listed of [null, "an owner revision from before"]) {
+    // An older build saved or updated the copy without the owner's revision kept apart; this one opened it again after.
+    const { id, path, expected, shown, image, d } = await offlineAfterRepair(t, async d => {
+      const db = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"))
+      try { db.prepare("UPDATE copies SET listed=?").run(listed) }
+      finally { db.close() }
+      // Opened again by this build, which captures its newest page afresh.
+      await d.offline()
+      // A copy saved with none is taken as the owner's at once, so a repair while it's off leaves its files too. One an
+      // older build updated past its listed revision holds only while nothing is repaired, until the owner's next read.
+      if (listed === null) await repaired(t, d)
+    })
+    assert.deepEqual(await shown(), image, `the saved page shows the image (listed ${listed})`)
+    assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
+  }
+})
+
+for (const unwritable of ["its copies", "its copies or its withdrawals"]) test(`a reading store that can't write ${unwritable} still lets the account's Threads be listed`, async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  const disabled: HostLogFields[] = []
+  t.after(followHostLog(line => {
+    if (line.message.startsWith("Disabled the local reading cache")) disabled.push(line.fields ?? {})
+  }))
+  const folder = join(d.root, d.windows)
+  const files = ["peer-reading.db", ...unwritable.includes("withdrawals") ? ["peer-withdrawals.db"] : []]
+    .flatMap(name => ["", "-wal", "-shm", "-journal"].map(end => join(folder, name + end)))
+  // The owner goes off and this desktop starts again with files it can only read; `offline` waits for the listing.
+  await d.offline(undefined, () => { for (const file of files) if (existsSync(file)) chmodSync(file, 0o444) })
+  // The listing's account and its Threads ask nothing to be withdrawn, so neither file is written, and maintenance
+  // waits for the file: its copies still open.
+  assert.deepEqual(disabled, [])
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy, "its saved copy still opens")
+})
+
+for (const held of ["read-only", "busy"] as const) test(`a reading store an older build wrote that's ${held} on the first open after an upgrade leaves the desktop listing with its cache closed, saying why`, async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const opens: Array<HostLogFields & { level: string }> = []
+  t.after(followHostLog(line => {
+    if (line.message.startsWith("Could not open the local reading cache")) opens.push({ ...line.fields, level: line.level })
+  }))
+  const file = join(d.root, d.windows, "peer-reading.db")
+  let holder: DatabaseSync | undefined
+  t.after(() => holder?.close())
+  // An older build kept no owner's revision, which this one must add before it reads a copy.
+  await d.offline(undefined, () => {
+    const db = new DatabaseSync(file)
+    try { db.exec("DROP INDEX unlisted; ALTER TABLE copies DROP COLUMN listed; PRAGMA wal_checkpoint(TRUNCATE)") }
+    finally { db.close() }
+    if (held === "read-only") for (const each of [file, `${file}-wal`, `${file}-shm`]) { if (existsSync(each)) chmodSync(each, 0o444) }
+    else {
+      holder = new DatabaseSync(file)
+      holder.exec("BEGIN IMMEDIATE")
+    }
+  })
+  // It waits for the file, so it's said as information, not as a warning.
+  assert.deepEqual(opens.map(({ level, outcome, why }) => ({ level, outcome, why })), [{ level: "info", outcome: "held", why: held }])
+})
+
+test("an owner back after the listing was repaired while it was off has its copy checked again, once", async t => {
+  const { d, id } = await offlineAfterRepair(t)
+  // What the owner was asked for this conversation since `from`.
+  const reads = (from: number) => d.calls.slice(from).filter((channel, index) => channel === "mako:live-read" && d.ids[from + index] === id).length
+  const from = d.calls.length
+  await d.online()
+  // The repair may have missed what the owner said: its copy is checked with it, as one newest read.
+  await t.waitFor(() => assert.ok(reads(from) >= 1), { timeout: 10_000 })
+  // Past the next refresh (an injected clock), the owner sleeps and wakes again, which asks for its head: the copy it
+  // has now stands for what the owner said, so it isn't read again.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 11_000 })
+  d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sleep" })
+  await t.waitFor(() => assert.ok(d.router.summaries().find(row => row.session.id === id)?.quietSince))
+  d.change({ type: "device-quiet", deviceId: d.mac, since: null })
+  await t.waitFor(() => assert.ok(!d.router.summaries().find(row => row.session.id === id)?.quietSince))
+  await new Promise(resolve => setTimeout(resolve, 1_500))
+  assert.equal(reads(from), 1)
+})
+
+test("an owner that's off no longer opens its saved tool image once the listing says its conversation changed", async t => {
+  const { d, id, path } = await offlineAfterRepair(t)
+  // What the owner said changed (a later turn, as the account lists it) can rule out the file it answered before.
+  const later = new Date().toISOString()
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, activityAt: later, changedAt: later }] })
+  await t.waitFor(() => assert.rejects(d.bridge.readLiveFile(id, imageReference(path), "preview"), /isn’t saved here/))
+})
+
+test("an owner that's off still shows its saved tool images on older history pages after the listing is repaired", async t => {
+  const jpeg = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#7d3c5a" } }).jpeg().toBuffer()
+  const paths: string[] = []
+  const d = await pair(t, 1, { harness: "claude", publishOutputs: async (_, row, root, blocks, snapshot) => {
+    blocks.length = 0
+    const entries: LiveSnapshot["blocks"] = []
+    for (let i = 0; i < 583; i++) {
+      if (i >= 370 && i < 373) {
+        const bytes = Buffer.concat([jpeg], 4000 + i)
+        const { entry, attachment, path } = toolImage(root, bytes)
+        paths.push(path)
+        blocks.push(entry)
+        entries.push({ ...entry, attachments: [{ ...attachment, source: { kind: "inline", data: bytes.toString("base64") } }] })
+      } else {
+        const event = { type: "event" as const, id: String(i), label: "Step " + i }
+        entries.push(event)
+        blocks.push(event)
+      }
+    }
+    snapshot.baseCoveredBlocks = blocks.length
+    snapshot.baseLiveStart = 0
+    snapshot.base = mergedBase({ ref: { harness: "claude", nativeId: "session", path: "fixture" },
+      start: 0, total: entries.length, hasEarlier: false, entries }, blocks, blocks.length, 0).base
+    const writer = new LiveJournal(join(root, "conversations"), row.conversation)
+    try { writer.commit(snapshot) } finally { writer.close() }
+  } })
+  const id = d.row.conversation
+  /** Every page of the history, newest first then each older one, as a window scrolls back through it. */
+  const read = async () => {
+    const first = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+    assert.ok(first.history)
+    const all = [...first.base?.entries ?? []]
+    for (let before = first.history.before; before;) {
+      const page = await readHistoryParts<LiveHistoryPage>({ kind: "earlier", token: first.history.token, before }, part => d.bridge.liveRead(id, part))
+      all.unshift(...page.base?.entries ?? [])
+      before = page.history.before
+    }
+    return turnMedia(all, "claude").map(item => item.path)
+  }
+  await read()
+  await d.filled(10)
+  for (const path of paths) assert.equal((await d.bridge.readLiveFile(id, path, "preview")).generatedSha256, assetDigest(path))
+  await d.offline()
+  assert.deepEqual(await read(), paths.map(imageReference))
+  // Once the repair is over, the pages must still show the images they showed.
+  await repaired(t, d)
+  assert.deepEqual(await read(), paths.map(imageReference))
 })
 
 test("a desktop sees journal images inside a refreshed native history and its offline pages", async t => {
