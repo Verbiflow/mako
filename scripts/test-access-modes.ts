@@ -342,7 +342,7 @@ assert.deepEqual(Object.fromEntries(accessDrivers.map(driver => [driver.provider
 
 // Stop ends the turn and the background work it started on every harness.
 assert.deepEqual(Object.fromEntries(accessDrivers.map(driver => [driver.provider, driver.backgroundStop.kind])), {
-  cursor: "ends-with-turn", devin: "ends-on-stop", grok: "ends-on-stop", opencode: "ends-on-stop", codex: "ends-on-stop", claude: "ends-on-stop",
+  cursor: "ends-on-stop", devin: "ends-on-stop", grok: "ends-on-stop", opencode: "ends-on-stop", codex: "ends-on-stop", claude: "ends-on-stop",
 }, "every adapter says how Stop ends its background work, or why none outlives its turn")
 assert.throws(() => validateLiveDriver(codexWithout("backgroundStop")), /how Stop ends its background work/,
   "registration rejects a new adapter that does not say how Stop ends its background work")
