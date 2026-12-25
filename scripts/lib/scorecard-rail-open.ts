@@ -192,7 +192,9 @@ function neverWatched(route: Route, what: string, known: number, count: number, 
  * Resolves once `watch` says the owner's host knows at least `count` of its conversations are watched, as it does
  * once the cloud tells it (or, over a direct route, once a watcher of its own listener has them): from then on, each of
  * its events goes to the watcher. Rejects within `withinMs`, each ask bounded by the time left, saying how many it
- * knew of.
+ * knew of. An ask that runs out at the deadline after another answered ends as the wait does, with what that one said:
+ * it's the wait that ran out, not the owner that stopped answering, and on a far owner the last ask often has less than
+ * a round trip left.
  *
  * A host's readings carry no event, so `watch` is asked again `everyMs` after each answer. The driver asks over its
  * own channel to the device, which no cloud delay slows, so the wait ends at most `everyMs` and one ask's round trip
@@ -202,9 +204,11 @@ export async function untilWatched(watch: OwnerWatch, count: number, withinMs: n
   clock: { now: () => number; pause: (ms: number) => Promise<void>; bound?: <T>(asking: Promise<T>, ms: number) => Promise<T> }, everyMs = 50): Promise<number> {
   const deadline = clock.now() + withinMs
   const bound = clock.bound ?? answeredWithin
+  let known: number | undefined
   for (;;) {
     const left = deadline - clock.now()
-    const known = await bound(watch.read(), left).catch((error: Error) => {
+    known = await bound(watch.read(), left).catch((error: Error) => {
+      if (known !== undefined && clock.now() >= deadline) throw new Error(neverWatched(watch.route, what, known, count, withinMs))
       throw new Error(`the owner's host didn't say what it knew watched ${routeWords(watch.route)} (${watch.reading}): ${error.message}`)
     })
     if (known >= count) return known

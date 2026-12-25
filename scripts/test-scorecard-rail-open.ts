@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import type { JsonValue } from "@mako/host/contracts/json"
 import test from "node:test"
-import { answeredWithin, listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched, within, type OwnerWatch } from "./lib/scorecard-rail-open.ts"
+import { answeredWithin, listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, readFailure, routeWords, stampedBefore, untilWatched, within, type OwnerWatch } from "./lib/scorecard-rail-open.ts"
 
 function store() {
   const listed = new Map<string, { kind: string }>()
@@ -176,6 +176,28 @@ test("a direct route that never wins says so: the watcher followed through the c
   const direct: OwnerWatch = { route: "direct", reading: "server.watching", read: async () => 0 }
   await assert.rejects(untilWatched(direct, 2, 120, "main and approvals", clock()),
     /^Error: the direct route never won: the watcher followed main and approvals through the cloud, and the owner's listener had a watcher of 0 of 2 within 120 ms$/)
+})
+
+test("a direct route that never wins says so even when its last ask runs out at the deadline", async () => {
+  // A round trip of 30 ms and 100 ms to wait: asked at 0, answered at 30, asked again at 80 with 20 ms left, which no
+  // answer comes back in. The owner answered all along; what ran out is the wait, and the direct route never won.
+  const time = clock()
+  const roundTripMs = 30
+  const bound = async <T>(asking: Promise<T>, ms: number): Promise<T> => {
+    if (ms < roundTripMs) {
+      time.at.now += ms
+      throw new Error(`no answer within ${within(ms)}`)
+    }
+    time.at.now += roundTripMs
+    return asking
+  }
+  const direct: OwnerWatch = { route: "direct", reading: "server.watching", read: async () => 1 }
+  await assert.rejects(untilWatched(direct, 2, 100, "main and approvals", { ...time, bound }),
+    /^Error: the direct route never won: the watcher followed main and approvals through the cloud, and the owner's listener had a watcher of 1 of 2 within 100 ms$/)
+  // One that never answered at all is an owner that didn't say, on either route, named as its route.
+  await assert.rejects(untilWatched({ ...direct, read: () => new Promise<number>(() => {}) }, 2, 30, "main and approvals", { now: Date.now, pause: async () => {} }),
+    /^Error: the owner's host didn't say what it knew watched over the direct route \(server\.watching\): no answer within 30 ms$/)
+  assert.deepEqual([routeWords("direct"), routeWords("cloud")], ["over the direct route", "through the cloud"])
 })
 
 test("the owner's count is read from the cloud's word through the cloud, and from its own listener's watchers over a direct route", async () => {
