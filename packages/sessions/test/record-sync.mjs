@@ -427,7 +427,10 @@ try {
     const scoped = new MemoryRemote("gateway/d-1")
     const order = []
     const pushWith = scoped.pushWith.bind(scoped)
-    scoped.pushWith = async (bundle, pack) => (order.push(bundle.nativeId), pushWith(bundle, pack))
+    // Each bundle the account takes, carried with its chunks (`pushWith` ends in `push`) or alone after asking what it
+    // lacks, as a push after one that went unanswered does.
+    const push = scoped.push.bind(scoped)
+    scoped.push = async (bundle) => (order.push(bundle.nativeId), push(bundle))
     const session = (nativeId, tier, busy = false) => ({ harness: "synthetic", nativeId, path: own(nativeId), thread: `t-${nativeId}`, busy, tier })
     const inCloud = (uploads, ...names) => names.map((name) => uploads.inCloud("synthetic", name))
     const uploads = new ScopedUploads(store, scoped, () => {})
@@ -478,7 +481,7 @@ try {
     again.look()
     await again.settled()
     assert.deepEqual([again.status().failures.length, again.status().retrying, ...inCloud(again, "s3")], [0, 1, false])
-    scoped.pushWith = async (bundle, pack) => (order.push(bundle.nativeId), pushWith(bundle, pack))
+    scoped.pushWith = pushWith
     await appendFile(own("s3"), line(3, 1))
     await store.capture({ harness: "synthetic", nativeId: "s3", home, records: recordsOf("s3") })
     again.look()
@@ -510,12 +513,24 @@ try {
     // s6's first chunk is one the account refuses wherever it's carried, as the gateway refused a chunk of exactly
     // 40,960 bytes: with its bundle, in a pack, and alone. Each try sends it alone first, which counts the try.
     const poisoned = new Set()
+    // A try of s7's: its bundle carried with its chunks, or, after a try that went unanswered, sent alone once the
+    // account said what it lacks. Either goes unanswered while `unanswered` lasts.
+    let carrying = false
+    const tryS7 = async (send) => {
+      tries.s7 += 1
+      if (unanswered-- > 0) throw new GatewayHttpError(503, "Something went wrong", { method: "POST", path: "/sessions/with-chunks", tries: 4, correlationId: `c-${tries.s7}` })
+      return send()
+    }
+    remote.push = async (bundle) => bundle.nativeId === "s7" && !carrying ? tryS7(() => MemoryRemote.prototype.push.call(remote, bundle)) : MemoryRemote.prototype.push.call(remote, bundle)
     remote.pushWith = async (bundle, pack) => {
-      if (bundle.nativeId === "s7") {
-        tries.s7 += 1
-        if (unanswered-- > 0) throw new GatewayHttpError(503, "Something went wrong", { method: "POST", path: "/sessions/with-chunks", tries: 4, correlationId: `c-${tries.s7}` })
-        return MemoryRemote.prototype.pushWith.call(remote, bundle, pack)
-      }
+      if (bundle.nativeId === "s7") return tryS7(async () => {
+        carrying = true
+        try {
+          return await MemoryRemote.prototype.pushWith.call(remote, bundle, pack)
+        } finally {
+          carrying = false
+        }
+      })
       if (!poisoned.size) for (const chunk of pack) poisoned.add(chunk.hash)
       refusedBytes += pack.reduce((total, chunk) => total + chunk.body.length, 0)
       throw new GatewayHttpError(400, "The pack was refused", { method: "POST", path: "/sessions/with-chunks", tries: 1, correlationId: `c-${tries.s6}` })

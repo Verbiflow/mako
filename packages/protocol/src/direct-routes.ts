@@ -4,7 +4,7 @@ import type { MediaWatch } from "./media.js"
 import type { Subscribe } from "./events.js"
 import { LinkClosedError, type Subscription } from "./gateway.js"
 import { PONG, sendPing } from "./heartbeat.js"
-import { BASE_PATCH_LIVE_FORM, type WindowLiveForm } from "./live-form.js"
+import { BASE_PATCH_LIVE_FORM, type LiveForm } from "./live-form.js"
 import { encodeClientFrame } from "./wire.js"
 import {
   type CarriedFrame,
@@ -92,7 +92,7 @@ function eligible({ kind, url, cert }: DirectRoute): boolean {
 }
 
 /** The newest form a host reads from another over a direct route, and relays to its windows. */
-export const DIRECT_LIVE_FORM: WindowLiveForm = BASE_PATCH_LIVE_FORM
+export const DIRECT_LIVE_FORM: LiveForm = BASE_PATCH_LIVE_FORM
 
 /** A direct stream's first number is above this: far above any gateway's, which count from the clock in ms. */
 export const DIRECT_SEQ_BASE = 2 ** 52

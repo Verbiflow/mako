@@ -18,7 +18,7 @@ import {
   type Subscription,
 } from "./gateway.js"
 import { type AnswerTime, PING, PONG, answerTime, openingWithin, sendPing } from "./heartbeat.js"
-import { EPHEMERAL_PARAM, type WindowLiveForm, WHOLE_LIVE_FORM, readingLiveForm } from "./live-form.js"
+import { EPHEMERAL_PARAM, type LiveForm, WHOLE_LIVE_FORM, readingLiveForm } from "./live-form.js"
 import {
   BinaryMessageSchema,
   type MediaDelivery,
@@ -88,7 +88,7 @@ export function endpointOfTarget(target: Operation["target"]): ClientEndpoint {
  * The gateway's route a client's connection to `endpoint` opens, saying the live form its client reads (`live-form.ts`):
  * every subscription of that connection is sent in it. A client that reads only form 1 says nothing.
  */
-export function clientEndpointPath(endpoint: ClientEndpoint, form: WindowLiveForm = WHOLE_LIVE_FORM, ephemeral = false): string {
+export function clientEndpointPath(endpoint: ClientEndpoint, form: LiveForm = WHOLE_LIVE_FORM, ephemeral = false): string {
   const path =
     endpoint.kind === "thread"
       ? `/v1/threads/${encodeURIComponent(endpoint.threadId)}/connect`

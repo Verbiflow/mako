@@ -1494,7 +1494,7 @@ They're versioned apart from the live form, so a batch's fields can change witho
 `@mako/protocol/digest-line`), its first paragraph; its Apex's digest carries it whole. `test:run-events` walks every harness's kept captures through decode, the live form and the
 projection against golden fixtures, with a lead of two Fins.
 
-A host's own windows hear rosters as what changed, form 3 (`ROSTER_LIVE_FORM`): the entries new or changed, those gone and a seal over the resulting roster, every field in order. The writer falls back to a whole roster when a patch costs more or cannot preserve order. A window applies it only against the preceding revision in the same host start; a failed seal or missing base follows the existing guarded snapshot recovery (`receiveLive`, `hydrateLive`, `readLive`), including for listed Sessions. There is no separate roster revision or read history. Another host of the account hears them so over a direct route (`DIRECT_LIVE_FORM`), when every direct watcher of the conversation says that form, and relays them to its windows as they came; an Apex whose Codex polled its background terminals sent its 72 KB roster for each poll, and sends 3.5 KB. The gateway's link keeps its own forms (`LiveForm` stays 2), an owner from before reads a host's said 3 as 2, and a reader from before says 2, so every other reader keeps hearing rosters whole. `test:roster-delta` checks the contract, real renderer recovery and generated lifecycles.
+A host's own windows hear rosters as what changed, form 3 (`ROSTER_LIVE_FORM`): the entries new or changed, those gone and a seal over the resulting roster, every field in order. The writer falls back to a whole roster when a patch costs more or cannot preserve order. A window applies it only against the preceding revision in the same host start; a failed seal or missing base follows the existing guarded snapshot recovery (`receiveLive`, `hydrateLive`, `readLive`), including for listed Sessions. There is no separate roster revision or read history. Another host of the account hears them so over a direct route (`DIRECT_LIVE_FORM`), when every direct watcher of the conversation says that form, and relays them to its windows as they came; an Apex whose Codex polled its background terminals sent its 72 KB roster for each poll, and sends 3.5 KB. The gateway's link carries the same forms from link version 45 (`BASE_PATCH_LIVE_VERSION`): a gateway from before reads a client's said 3 or 4 as 2, an owner on an older link is told 2 at most (`linkLiveForm`), and a reader from before says 2, so every reader of an older build keeps hearing rosters whole. `test:roster-delta` checks the contract, real renderer recovery and generated lifecycles.
 
 One update can be followed from its owner to every device. One batch in
 `TRACE_EVERY` (25) of a conversation, and each that starts or ends a turn or
@@ -1573,7 +1573,17 @@ bytes, a long output once its row opens), how long after the owner it shows
 sleeping owner. It also counts what the watcher was sent, how much of that
 was a whole history page, and its desk's rereads. `--direct` measures over a
 direct route, with `--cloud-delay` putting the cloud as far off as a real
-one. It stops before measuring unless the owner's first turn reached the
+one. Its cloud keeps each device's records apart as the account does, and the
+report says, for the owner and the watcher each, what their pushes of originals
+and reading copies sent and what they carried that the cloud held already
+(`records`). The cloud keeps a pushed chunk by its hash without reading it: the
+same process relays both devices' links, and decompressing a large upload there
+would hold them. The report's `driverLoop` says how long that process's event
+loop kept the links waiting (p50, p99 and the longest), steady and in all, and
+how long the records routes' answers held it. `--records-absent`
+answers those routes 404 instead, as the stand-in did before it kept any: there
+every push fails and goes again, which once counted as 1.1 MB of the owner's
+originals in 30 turns. It stops before measuring unless the owner's first turn reached the
 stand-in model, so a harness that found a real sign-in never answers it.
 
 The account's rows here (`CloudConversations`) take nothing from a catalog that

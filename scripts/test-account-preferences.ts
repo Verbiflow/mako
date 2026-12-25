@@ -591,7 +591,7 @@ test("a move's preferences check on a cloud machine goes on as the machine's cre
   const answer: PreferencesAnswer = { preferences: { "fins.forFins": { value: "Run the tests you touch.", at: 5, op: "o-1" } }, revision: 2 }
   const heard: string[] = []
   let held: PromiseWithResolvers<void> | undefined
-  const asked = Promise.withResolvers<void>()
+  let asked = Promise.withResolvers<void>()
   const server = createServer(async (request, response) => {
     heard.push(request.headers.authorization ?? "")
     const holding = held
@@ -627,10 +627,12 @@ test("a move's preferences check on a cloud machine goes on as the machine's cre
     await preferences.sync()
     assert.equal(heard.at(-1), "Bearer mmc_renewed", "what's asked next goes on the renewed credential")
     assert.ok(!logged.some(({ message }) => message.includes("for a move")), "no failed move check was logged")
-    // Another machine is another enrollment: a check for the one before it ends, and says why in the log.
+    // Another machine is another enrollment: a check for the one before it, its read in flight, ends and says why.
     held = Promise.withResolvers<void>()
+    asked = Promise.withResolvers<void>()
     const other = held
     const stale = preferences.syncForMove()
+    await asked.promise
     link = { gatewayUrl, machine: "m-00000000000000c5", credential: "mmc_other" }
     linked()
     other.resolve()
@@ -642,6 +644,72 @@ test("a move's preferences check on a cloud machine goes on as the machine's cre
   } finally {
     server.close()
   }
+})
+
+test("a move's check queued behind a request the link lost goes on once the link is back, and that request's late answer changes nothing", async () => {
+  const cloud = account()
+  const stalled = Promise.withResolvers<AccountPreferences>()
+  const read = cloud.end.read
+  let reads = 0
+  const end = { ...cloud.end, read: () => ++reads === 1 ? stalled.promise : read() }
+  const preferences = new PreferenceStore({ file: join(scratch(), "preferences.json"), account: end, announce: () => {} })
+  cloud.elsewhere("theme", "dark", Date.now())
+  // A machine pauses with a read on the wire; it resumes, and a continue's check arrives behind that read.
+  const lost = preferences.sync()
+  const move = preferences.syncForMove()
+  preferences.linked()
+  const outcome = await Promise.race([move.then(() => "checked"), new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting"))])
+  assert.equal(outcome, "checked", "the check goes on the link that's back, not after the lost request times out")
+  assert.equal(preferences.value("theme"), "dark")
+  stalled.resolve({ account: "ana", preferences: {}, revision: 0 })
+  await lost
+  assert.equal(preferences.value("theme"), "dark", "the lost request's older answer, arriving late, is skipped")
+})
+
+test("a move's check asked after the link came back doesn't queue behind a request the link lost", async () => {
+  const cloud = account()
+  const stalled = Promise.withResolvers<AccountPreferences>()
+  const read = cloud.end.read
+  let reads = 0
+  const end = { ...cloud.end, read: () => ++reads === 1 ? stalled.promise : read() }
+  const preferences = new PreferenceStore({ file: join(scratch(), "preferences.json"), account: end, announce: () => {} })
+  const lost = preferences.sync()
+  while (reads === 0) await new Promise((resolve) => setImmediate(resolve))
+  // The read is on the wire as the link drops. The link comes back first, as a machine's renewal does
+  // (`followMachineLink`: linked, then a sync), then the check.
+  preferences.linked()
+  const again = preferences.sync()
+  const move = preferences.syncForMove()
+  const outcome = await Promise.race([move.then(() => "checked"), new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting"))])
+  assert.equal(outcome, "checked")
+  stalled.resolve({ account: "ana", preferences: {}, revision: 0 })
+  await Promise.all([lost, again])
+})
+
+test("a wake that renewed nothing lets later requests past a lost one, and asks nothing again by itself", async () => {
+  const cloud = account()
+  const preferences = store(scratch(), cloud)
+  cloud.state.reachable = false
+  // A read that fails: it's kept to retry, and the store says nothing of it to the caller.
+  await preferences.sync()
+  cloud.state.reachable = true
+  const reads = cloud.state.reads
+  preferences.resumed()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(cloud.state.reads, reads, "a wake isn't a reconnect: the failed read is retried at the next sync")
+  preferences.linked()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(cloud.state.reads, reads + 1, "while a relink repairs it at once")
+})
+
+test("a move's check that timed out says so in the log", async () => {
+  const logged: Array<string | number | boolean | undefined> = []
+  const end = { ...account().end, read: () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError")) }
+  const preferences = new PreferenceStore({ file: join(scratch(), "preferences.json"), account: end, announce: () => {}, log: (message, fields) => {
+    if (message.includes("for a move")) logged.push(fields?.reason)
+  } })
+  await assert.rejects(preferences.syncForMove(), { name: "TimeoutError" })
+  assert.deepEqual(logged, ["timeout"])
 })
 
 test("move readiness needs a fresh account answer and a failed check does not poison the next one", async () => {
