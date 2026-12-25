@@ -58,7 +58,7 @@ import { PairCoverage } from "./pair-coverage.ts"
 import { FIXTURE_ROOT, readRecording, type Frame, type Opening, type Prompt, type PromptFile, type Recording } from "./native-decoding.ts"
 import { scriptedModel, type ScriptedRequest } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
-import { planFile, SCENARIOS, script, stagedFolder, STOP_AFTER_MS, type Call, type Control, type Need, type Scenario, type Script, type ToolVocabulary, type Turn } from "./decode-scenarios.ts"
+import { planFile, SCENARIOS, script, stagedFolder, STOP_AFTER_MS, type Call, type Control, type Need, type Scenario, type Script, type Step, type ToolVocabulary, type Turn } from "./decode-scenarios.ts"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
 const nativeStores = new NativeStores(false)
@@ -750,6 +750,15 @@ const opencode: Recorder = {
     /** The root's executions whose start the stream has brought, and how many it owes before the root's work is done. */
     let rootStarts = 0
     let owedStarts = 0
+    /**
+     * The background reports OpenCode queued on the root, and whether a root execution has ended since one was
+     * delivered. OpenCode 2.6.7's event stream can trail its model requests by a whole execution: the turn it runs on a
+     * subagent's report asks for its step while the stream still shows the turn before it running, so no start is owed
+     * yet. Its delivery and the end that follows close it, whether it opened a turn of its own or joined one.
+     */
+    const reports = new Set<string>()
+    let reportDelivered = false
+    let reportTurnEnded = false
     const model = await scriptedModel({
       reply: (heard) => {
         const reply = steps.reply(heard)
@@ -809,6 +818,8 @@ const opencode: Recorder = {
           if (event.type === "session.created" && event.data.parentID && (event.data.parentID === root || subagents.has(event.data.parentID))) subagents.set(event.data.sessionID, false)
           const ending = OPENCODE_TURN_ENDS.has(event.type) ? OpenCodeSessionEvent.safeParse(event).data?.data.sessionID : undefined
           if (ending && subagents.has(ending)) subagents.set(ending, true)
+          if (event.type === "session.inbox.enqueued" && event.data.sessionID === root && openCodeNotice(event.data.item)) reports.add(event.data.inboxID)
+          if (event.type === "session.inbox.delivered" && event.data.sessionID === root && reports.delete(event.data.inboxID)) [reportDelivered, reportTurnEnded] = [true, false]
           if (event.type === "session.inbox.enqueued" && event.data.sessionID === root && !prompting && !rootRunning) {
             const cause = openCodeNotice(event.data.item)?.cause
             if (cause) noticeCause = JSON.parse(JSON.stringify({ ...cause, source: { harness: "opencode", record: event.data.inboxID } }))
@@ -821,6 +832,7 @@ const opencode: Recorder = {
             rootStarts += 1
           }
           if (ending === root) rootRunning = false
+          if (ending === root && reportDelivered) reportTurnEnded = true
           ownMoved()
           // A compaction is an execution too, and ends after `session.compaction.ended`.
           if (ending === root) turnEnded()
@@ -914,9 +926,9 @@ const opencode: Recorder = {
       }
       // Its own work goes on after the last turn: subagents left running in the background, until every step was asked for and each one's execution ended.
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`OpenCode's subagents didn't finish within ${TURN_MS / 1000}s (every step asked for: ${steps.done()}, a turn of its own running: ${rootRunning}, ended: ${[...subagents.values()].filter(Boolean).length} of ${subagents.size})`)), TURN_MS)
+        const timer = setTimeout(() => reject(new Error(`OpenCode's subagents didn't finish within ${TURN_MS / 1000}s (every step asked for: ${steps.done()}, a turn of its own running: ${rootRunning}, a report's turn ended: ${!steps.woke() || reportTurnEnded}, ended: ${[...subagents.values()].filter(Boolean).length} of ${subagents.size})`)), TURN_MS)
         ownMoved = () => {
-          if (!steps.done() || rootRunning || rootStarts < owedStarts || [...subagents.values()].some((ended) => !ended)) return
+          if (!steps.done() || rootRunning || rootStarts < owedStarts || (steps.woke() && !reportTurnEnded) || [...subagents.values()].some((ended) => !ended)) return
           clearTimeout(timer)
           resolve()
         }
@@ -995,6 +1007,16 @@ const DEVIN_TOOLS: ToolVocabulary = {
 }
 
 /**
+ * The turns Devin runs on its own after a scenario's last step. From 3000.18.13 a steer that comes while a command runs
+ * moves the command to the background ("Command interrupted. Command running in background with ID: ...") and the
+ * turn goes on; when it exits, Devin tells its model so ("Background shell ... exited with code 0. Read its output if
+ * you have not yet.") in a turn of its own.
+ */
+const DEVIN_WAKES = new Map<string, Step>([
+  ["steered-shell", { text: "The background sleep exited cleanly." }],
+])
+
+/**
  * Devin over ACP, as Mako's ACP source launches it, in Mako's default mode,
  * its model the scripted one behind a stand-in for Windsurf's API server
  * (`scripted-windsurf.ts`). Its data home holds no `credentials.toml`, so
@@ -1022,7 +1044,7 @@ const devin: Recorder = {
   async record(sandbox, scenario) {
     const config = sandbox.env.XDG_CONFIG_HOME
     if (!config) throw new Error("The sandbox has no config home")
-    const steps = script(scenario, DEVIN_TOOLS, sandbox.project)
+    const steps = script({ ...scenario, woken: scenario.woken ?? DEVIN_WAKES.get(scenario.name) }, DEVIN_TOOLS, sandbox.project)
     const model = await scriptedWindsurf({ reply: steps.reply, waits: steps.waits })
     // Devin checks its update manifest at startup unless told not to, as Mako's host image tells it.
     await mkdir(join(config, "devin"), { recursive: true })

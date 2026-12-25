@@ -204,6 +204,22 @@ proof of the sync reader needs; packaging's startup check
 (`scripts/test-packaged-startup.mjs`) fails if its run left a row in the person's
 session ledger.
 
+`?mock&app=<scene>` opens the mock desk on a scene of its own (`src/dev/mock-bridge.ts`). A few speak for a host
+reading the account's list again after it missed an update (a repair), for checking what a window does while its reads
+are refused and once they aren't (`npm run test:read-again`):
+
+- `?mock&app=away-device&repairing`: another device's Threads whose file reads (a chart in one, a page and a table in
+  another) are refused until `window.awayScene.repaired()` says the repair completed.
+- `?mock&app=long-thread&repairing`: a long Thread whose every read after its first view is refused until
+  `window.longScene.repaired()`. `window.longScene.repair()` begins one later, and `window.longScene.restarted()` ends
+  one as a restart of this desk's host does, naming nothing; `window.longScene.batch()` sends a batch of the Thread's,
+  and `window.longScene.gap()` moves it on two revisions and sends only the second's batch, which a window holding its
+  view can't merge (it returns the revision). `&release` has the window let go of its turns past 64 KB, so a turn
+  scrolled back to is read again.
+- In both, `stall()` (`window.awayScene.stall()`, `window.longScene.stall()`) says the host's read of the list ended
+  with the repair incomplete, and each read meanwhile reads the list again and stalls again, until `heal()`: then the
+  next read completes the repair, names what was refused, and is answered.
+
 A UI test that esbuild bundles for Node (`esbuild scripts/test-<name>.tsx --bundle ...`) is built with `--splitting`
 into its own `--outdir`, as the desk's own build is. Without it, every `import()` the rendered components reach, such
 as each piece in `src/desk/pieces.ts`, is inlined, and the external imports inside are hoisted to the bundle's top: the

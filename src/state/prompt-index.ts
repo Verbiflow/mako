@@ -2,6 +2,8 @@ import type { LiveHistoryCursor, PromptPlace } from "@mako/host/contracts/live-h
 import { promptBefore, type PromptIndex, type PromptIndexEntry, type PromptWords } from "@mako/host/contracts/prompt-index"
 import { acpStore, type AcpConversation } from "@/state/acp-state"
 import { readLiveValue } from "@/state/live-history"
+import { readAgainCount, whenReadAgain } from "@/state/transcript-owner"
+import { unrepairedRead } from "@mako/host/contracts/live-conversations"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import { createHook, createStore } from "@/state/store"
 
@@ -61,6 +63,7 @@ export function wantPromptIndex(id: string): void {
   } else if (held && held.epoch === window.epoch && covers(held.before, window.start)) return
   if (Date.now() - (failedAt.get(id) ?? 0) < RETRY_MS) return
   const release = transcriptReaders.protect(liveReadingSource(id), "*")
+  const askedAt = readAgainCount(id)
   const work = (async () => {
     try {
       const { withLiveView } = await import("@/state/live-recovery")
@@ -77,13 +80,62 @@ export function wantPromptIndex(id: string): void {
       // An owner from before the index doesn't know the read. Ask it again only once it starts again.
       if (error instanceof Error && /prompts|Invalid (?:input|discriminator)|Unknown Mako host method|newer shared host/i.test(error.message))
         indexes.set((state) => ({ held: { ...state.held, [id]: { refused: window.epoch } } }))
-      else failedAt.set(id, Date.now())
+      else {
+        failedAt.set(id, Date.now())
+        // Refused while the host couldn't confirm the conversation: asked again once it says it can. One ask a
+        // conversation: a later refusal (the next demand, 5 s on) replaces the one before.
+        if (error instanceof Error && unrepairedRead(error.message)) {
+          reasking.get(id)?.()
+          reasking.set(id, whenReadAgain(id, askedAt, () => {
+            reasking.delete(id)
+            askWhenHeld(id)
+          }))
+        }
+      }
     } finally {
       release()
       reading.delete(id)
     }
   })()
   reading.set(id, work)
+}
+
+/** Conversations whose index was refused during a repair, each with how to stop waiting for the host to say it can. */
+const reasking = new Map<string, () => void>()
+/** Those the host said it can read, waiting for this window to hold a view of them again. */
+const askAgain = new Set<string>()
+let stopAsking: (() => void) | undefined
+
+/** How many conversations wait to have their index asked for again, and whether the window's store is watched for one. */
+export function promptIndexWaits() {
+  return { reasking: reasking.size, askAgain: askAgain.size, watching: stopAsking !== undefined }
+}
+
+/**
+ * Reads conversation `id`'s index again as soon as this window holds a view of it. The host says it can be read as the
+ * same listing has the window read its view again, so at that moment there's often no view to read the index against;
+ * nothing else asks once it lands, since the window's start is where it was. It waits only while that view is read
+ * again: one the window let go of asks when it's opened again, as its start moves, and one whose whole history it holds
+ * has no index to read.
+ */
+function askWhenHeld(id: string): void {
+  failedAt.delete(id)
+  askAgain.add(id)
+  stopAsking ??= acpStore.subscribe(askHeld)
+  askHeld()
+}
+
+function askHeld(): void {
+  const { conversations } = acpStore.get()
+  for (const id of askAgain) {
+    const held = conversations[id]
+    if (held?.kind === "live" && !held.hydrated && held.history?.before) continue
+    askAgain.delete(id)
+    if (windowOf(held)) wantPromptIndex(id)
+  }
+  if (askAgain.size) return
+  stopAsking?.()
+  stopAsking = undefined
 }
 
 /**

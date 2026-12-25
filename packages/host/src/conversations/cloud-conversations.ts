@@ -43,7 +43,7 @@ import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepa
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
 import { AdmissionRefusedError, CloudRecoveryError, FIN_SESSION_UNAVAILABLE, HostCallTimeoutError, OwnerUnavailableError, PEER_FILES_DENIED, PEER_REFUSALS, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
-import { heardForm, isCompactBatch, sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
+import { heardForm, isCompactBatch, sameListedFolder, sessionAfter, UNREPAIRED_READ, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
 import { sameWaiting, type WaitingMessage } from "@mako/protocol/waiting"
 import { IntakeFull, WaitingIntake, type PendingIntake } from "./waiting-intake.js"
 import type { ListedContinue } from "@mako/protocol/continues"
@@ -687,6 +687,16 @@ export class CloudConversations {
   readonly #askedNames = new Set<string>()
   #unlisten: (() => void) | undefined
   #listing: Promise<void> | undefined
+  /** Reads waiting out a repair (`#afterRepair`), each for the first pass of `#readList` begun at or after its generation. */
+  readonly #passWaiters = new Map<number, Array<() => void>>()
+  /**
+   * Conversations a read of was refused because the listing couldn't be repaired yet (`UNREPAIRED_READ`): once a repair
+   * completes, their windows are told to read again (`#resumeReaders`), once, and the set is emptied. A conversation
+   * leaves it when its window closes it or it's forgotten here, and all leave when the account or this device changes.
+   */
+  readonly #unrepaired = new Set<string>()
+  /** The last read of the list ended with the listing still unrepaired, and none is under way (`live-repair`). */
+  #stalled = false
   #repairThrough = 0
   #completeListing = false
   #recent?: RecentProjects
@@ -1302,6 +1312,7 @@ export class CloudConversations {
     // Closing a window can race a refusal or a copy still being read. A relist must not reopen that conversation.
     if (peer && channel === "mako:live-close") {
       entry.readerClosed = true
+      this.#unrepaired.delete(entry.conversationId)
       peer.off?.readers.delete(entry)
       peer.answeredQuiet?.readers.delete(entry)
     } else if (entry.readerClosed && snapshotRead(channel, args)) delete entry.readerClosed
@@ -1790,10 +1801,22 @@ export class CloudConversations {
     return !!since && (since !== peer.answeredQuiet?.since || this.#list.quietWhy(device) === "sign-out")
   }
 
-  /** Resume only windows that took a local page during an interrupted read. No probes or follows per listing. */
+  /**
+   * Resume only windows that took a local page during an interrupted read, and, once the listing is repaired, those
+   * refused a read because it wasn't yet: once each, so a link that keeps dropping never has them read in a loop. No
+   * probes or follows per listing.
+   */
   #resumeReaders(device?: string): void {
     const summaries: LiveSummary[] = []
-    for (const id of this.#reading?.interrupted(device) ?? []) {
+    const ids = new Set(this.#reading?.interrupted(device))
+    // Refusals are named by a completed pass over the account's list, never by a device's route coming back. Outside a
+    // repair they're only held between an account change and the new account's first pass, so this defers naming
+    // them to that pass rather than guarding anything a read could get wrong.
+    if (!device && !this.#reading?.repairing) {
+      for (const id of this.#unrepaired) ids.add(id)
+      this.#unrepaired.clear()
+    }
+    for (const id of ids) {
       const entry = this.#entries.get(id)
       if (entry?.summary && !entry.readerClosed) summaries.push(this.#overview(entry.summary))
     }
@@ -1908,7 +1931,9 @@ export class CloudConversations {
       this.#reading?.release(entry.conversationId)
       this.#copyHistory.released(entry.conversationId)
       peer.answeredQuiet?.readers.set(entry, "reading")
-      summaries.push({ ...entry.summary, quietSince: undefined, quietWhy: undefined, cloudContinue: undefined })
+      // While the listing is repaired no read of theirs is answered (`#afterRepair`): they're told once it completes.
+      if (this.#reading?.repairing) this.#unrepaired.add(entry.conversationId)
+      else summaries.push({ ...entry.summary, quietSince: undefined, quietWhy: undefined, cloudContinue: undefined })
     }
     hostLog("cloud-conversations", "another device is back; its conversations are read there again", { stage: "route", outcome: "recovered", open: summaries.length })
     if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries, ownerBack: true }))
@@ -1994,15 +2019,50 @@ export class CloudConversations {
     }
   }
 
+  /**
+   * A read of another device's conversation while the listing is read again after it missed something (a repair).
+   * The repair is the listing catching up, not the Session changing, so the read waits for the list read under way and
+   * is judged by what it left: a Session the repaired listing no longer has is refused as changed, and one it couldn't
+   * repair (the list read failed, or answered from before what it missed) is refused saying so. Whatever placement the
+   * repaired listing names is the one a read asked during it goes to; an answer already given is checked against the
+   * reading it was asked of by its caller.
+   *
+   * It waits for one pass: the one under way, or, when the last ended with the repair still incomplete (it stalled),
+   * one it begins, as nothing else reads the list again until the account or the network changes. A link or wake
+   * during that pass begins another, which this read doesn't join: a link that keeps dropping would hold it pass after
+   * pass, so it's judged by the pass it waited for.
+   */
+  async #afterRepair(reading: DesktopPeerReading, id: string): Promise<void> {
+    if (!reading.repairing) return
+    const held = reading.current(id)
+    void this.#readList()
+    const generation = this.#ownerCheck.generation()
+    // Once for the reads that wait on a pass, however many (a transcript's every picture); `#passEnded` says how many.
+    let waiting = this.#passWaiters.get(generation)
+    if (!waiting) {
+      hostLog("cloud-conversations", "reads wait for the account's Threads to be read again", { stage: "repair", outcome: "waiting" })
+      this.#passWaiters.set(generation, waiting = [])
+    }
+    const wait = waiting
+    await new Promise<void>(ended => wait.push(ended))
+    if (!held) return
+    if (reading.repairing) {
+      this.#unrepaired.add(id)
+      throw new Error(UNREPAIRED_READ)
+    }
+    if (!reading.current(id)) throw new Error("This Session has changed. Open it again from its Thread.")
+  }
+
   /** A call for a conversation whose device is off: answered from its copy in the account, as every client answers it (`CopyHistory`). */
   async #offCall(entry: Entry, channel: string, args: unknown[], interrupted?: Error): Promise<EncodedValue> {
     if (entry.runtime && !entry.readerClosed && (channel === "mako:live-read" || channel === "mako:live-snapshot")) this.#peers.get(entry.runtime)?.off?.readers.add(entry)
     const key = entry.finOf ? this.finKey(entry.conversationId) : undefined
     if (entry.finOf && !key) throw new Error("This Fin’s Session has changed. Open it again from its Thread.")
+    if (peerRead(channel) && this.#reading) await this.#afterRepair(this.#reading, entry.conversationId)
     const row = this.#reading?.current(entry.conversationId)
     const valid = () => !this.#closed && this.#entries.get(entry.conversationId) === entry && (!key || this.finAuthorized(key)) &&
       (!this.#reading || !!entry.runtime && this.#reading.member(entry.runtime.slice(2))) &&
-      (!row || this.#reading?.authorized(row) && this.#reading.current(entry.conversationId) === row)
+      (!row || !!this.#reading?.authorized(row))
     if (!valid()) throw new Error("This Session has changed. Open it again from its Thread.")
     this.#reading?.checkRefusal(entry.conversationId)
     if (channel === "mako:read-live-file" && row && !hostClient().startsWith(GATEWAY_CLIENT)) {
@@ -2020,6 +2080,15 @@ export class CloudConversations {
     } catch (error) {
       this.#routes.info("saved copy unavailable", { ...fallback, outcome: "failed", elapsedMs: Math.round(performance.now() - began) })
       throw error
+    }
+    // A repair begun while the copy was read is waited out as before it, then the answer judged by the repaired listing.
+    if (row && this.#reading) {
+      try {
+        await this.#afterRepair(this.#reading, entry.conversationId)
+      } catch (error) {
+        this.#copyHistory.released(entry.conversationId)
+        throw error
+      }
     }
     this.#reading?.checkRefusal(entry.conversationId)
     if (!valid()) {
@@ -2096,18 +2165,31 @@ export class CloudConversations {
       waitingChanges: revision,
       ...entry.summary && { listed: this.#overview(entry.summary) },
     }
-    const row = this.#reading?.current(entry.conversationId)
-    if (row) {
-      if (!this.#reading?.authorized(row))
-        throw new Error("This Session has changed. Open it again from its Thread.")
+    const reading = this.#reading
+    const row = reading?.current(entry.conversationId)
+    if (reading && row) {
+      const changed = () => new Error("This Session has changed. Open it again from its Thread.")
+      // A repair begun since the call waited one out is waited out too, and the row judged by what it left.
+      await this.#afterRepair(reading, entry.conversationId)
+      if (!reading.authorized(row)) throw changed()
       if (row.branch && conversation.listed) {
-        const reading = this.#reading
         const roster = this.#finIndex.children(row, child => reading.authorized(child) && !reading.denied(child.conversation))
         conversation.listed = { ...conversation.listed, ...roster }
       }
-      const captured = await this.#reading.capture(row, conversation, hostClient(), !!interrupted)
-      if (this.#reading.current(entry.conversationId) !== row || !this.#reading.authorized(row))
-        throw new Error("This Session has changed. Open it again from its Thread.")
+      const repairs = reading.repairs
+      let captured = await reading.capture(row, conversation, hostClient(), !!interrupted)
+      // No copy is read while the listing is repaired (the window holds every reading until it is). One that began
+      // during this read is waited out, and the copy read for the reading the repaired listing has, as a read asked now
+      // would be.
+      const repaired = !captured && reading.repairs !== repairs
+      await this.#afterRepair(reading, entry.conversationId)
+      // The same reading, relisted or repaired meanwhile, still answers with its copy; another placement doesn't.
+      if (!reading.authorized(row)) throw changed()
+      if (repaired) {
+        captured = await reading.capture(reading.current(entry.conversationId)!, conversation, hostClient(), !!interrupted)
+        await this.#afterRepair(reading, entry.conversationId)
+        if (!reading.authorized(row)) throw changed()
+      }
       if (captured) return captured
     }
     if (interrupted) throw interrupted
@@ -3271,6 +3353,7 @@ export class CloudConversations {
     this.#ended.delete(entry.conversationId)
     this.#endHeard.delete(entry.conversationId)
     this.#open.delete(entry.conversationId)
+    this.#unrepaired.delete(entry.conversationId)
     this.#relayed.delete(entry.conversationId)
     if (![...this.#entries.values()].some((other) => other.threadId === entry.threadId)) this.#following.get(entry.threadId)?.subscription?.close()
   }
@@ -3728,10 +3811,12 @@ export class CloudConversations {
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
     const correlationId = hostCorrelation()
     const ask = async (pending?: Map<string, Promise<EncodedValue>>) => {
-      const path = peer?.path
-      const off = peer?.off
       const { conversationId, runtime, threadId } = entry
       const reading = runtime && peerRead(channel) ? this.#reading : undefined
+      if (reading) await this.#afterRepair(reading, conversationId)
+      const file = channel === "mako:read-live-file"
+      const path = peer?.path
+      const off = peer?.off
       const row = reading?.current(conversationId)
       if (row && !reading?.authorized(row)) throw new Error("This Session has changed. Open it again from its Thread.")
       // The same fences that retire joined requests also retire answers. A new subscription
@@ -3756,9 +3841,12 @@ export class CloudConversations {
         return true
       } : undefined
       const head = reading?.foreground(conversationId, channel, args, watched, restored)
-      const accepts = channel === "mako:read-live-file" && row && reading?.beginOutput(row)
+      const accepts = file && row && reading?.beginOutput(row)
       const value = await this.#callThread(threadId, channel, args, { entry, conversationId, runtime, correlationId, ...passive && { passive }, ...refuseUnstarted && { refuseUnstarted } }, connection)
         .finally(head?.resume)
+      // One answered as a repair began is the owner's answer for the reading it was asked of: only the same reading, in
+      // the repaired listing, takes it.
+      if (row && reading) await this.#afterRepair(reading, conversationId)
       if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row) || accepts && !accepts(value)))
         throw new Error("This Session has changed. Open it again from its Thread.")
       // A batch can retire the joined reads even when the listing still has the same revision.
@@ -4424,83 +4512,119 @@ export class CloudConversations {
     this.#listing ??= (async () => {
       for (;;) {
         const generation = this.#ownerCheck.asking()
-        const account = this.#options.account()
-        const accountId = account?.sessionListings ? await account.id() : undefined
-        if (this.#closed) return
-        if (this.#ownerCheck.behind(generation)) continue
-        if (!account?.sessionListings || !accountId) {
-          this.#suspendProjects()
-          if (account && !accountId) this.#reading?.account(undefined)
-          return this.#ownerCheck.none()
-        }
-        account.checkAccountWaiting?.()
+        this.#repairStalls(false)
         try {
-          const deviceId = await account.deviceId()
-          const [listings, devices, blocked] = await Promise.all([account.sessionListings(), account.devices?.().catch(() => undefined), account.cloudBlocked?.()])
-          // A sign-in can change while the old account's response is in flight. Never restore its routes.
-          if (this.#ownerCheck.behind(generation)) continue
+          const account = this.#options.account()
+          const accountId = account?.sessionListings ? await account.id() : undefined
           if (this.#closed) return
-          if (this.#device !== deviceId || this.#accountId !== accountId) this.#resetDeferred()
-          // A stale full snapshot cannot account for missing per-key events. Keep the affected
-          // views paused until a later link supplies the missing range.
-          if (listings.seq < this.#repairThrough) return
-          this.#repairThrough = 0
-          this.#device = deviceId
-          this.#reading?.account(accountId, deviceId)
-          if (devices) {
-            for (const removed of this.#reading?.devices(devices) ?? []) this.revoked(removed)
+          if (this.#ownerCheck.behind(generation)) continue
+          if (!account?.sessionListings || !accountId) {
+            this.#suspendProjects()
+            if (account && !accountId) this.#reading?.account(undefined)
+            return this.#ownerCheck.none()
           }
-          for (const device of devices?.devices ?? []) this.#heardDevice(device)
-          this.#accountId = accountId
-          this.#continuable = blocked === undefined
-          const previous = new Set(this.#list.allWaiting().keys())
-          const firstList = !this.#list.known
-          const changed = this.#list.listed(listings)
-          const membership = !!devices && devices.current === deviceId && devices.devices.every(device => !!device.kind)
-          this.#completeListing = membership && this.#list.seq === listings.seq
-          // AccountSessions merges later events into the snapshot. Project setup
-          // can use that exact result without changing history's deletion rules.
-          const tail = this.#projectEvents
-          const roster = this.#completeListing || (membership && !!tail && tail.after <= listings.seq && tail.seq === this.#list.seq)
-          if (!roster) this.#suspendProjects()
-          if (this.#recent && this.#awaitingRoster) hostLog("project-sync", "Project roster", {
-            state: !membership ? "membership-unconfirmed" : !roster ? "incomplete" : this.#completeListing ? "current" : "caught-up",
-          })
-          if (changed || firstList || this.#reading) this.#reconcile()
-          else this.#archivedNow()
-          for (const peer of this.#peers.values()) for (const entry of peer.off?.readers ?? []) {
-            const session = entry.summary?.sessionId
-            if (session && (previous.has(session) || this.#list.allWaiting().has(session) || this.#waitingReplies.has(entry))) {
-              this.#waitingReplies.delete(entry)
-              this.#retold(entry)
+          account.checkAccountWaiting?.()
+          try {
+            const deviceId = await account.deviceId()
+            const [listings, devices, blocked] = await Promise.all([account.sessionListings(), account.devices?.().catch(() => undefined), account.cloudBlocked?.()])
+            // A sign-in can change while the old account's response is in flight. Never restore its routes.
+            if (this.#ownerCheck.behind(generation)) continue
+            if (this.#closed) return
+            if (this.#device !== deviceId || this.#accountId !== accountId) {
+              this.#resetDeferred()
+              // What another account or device was refused is never named: the first pass for this one forgets it, a
+              // sign-out leaving it unnamed until then (`#accountId` goes with the account).
+              this.#unrepaired.clear()
             }
-          }
-          this.#takeWaiting()
-          if (deviceId) this.#sendKept(accountId, deviceId)
-          this.#ownerCheck.read(generation, this.#heldQuiet())
-          if (devices && devices.current === deviceId) {
-            this.#reading?.reconnect()
-            if (this.#awaitingRoster && roster) {
-              this.#awaitingRoster = false
-              this.#recentRows()
+            // A stale full snapshot cannot account for missing per-key events. Keep the affected
+            // views paused until a later link supplies the missing range.
+            if (listings.seq < this.#repairThrough) return
+            this.#repairThrough = 0
+            this.#device = deviceId
+            this.#reading?.account(accountId, deviceId)
+            if (devices) {
+              for (const removed of this.#reading?.devices(devices) ?? []) this.revoked(removed)
             }
-            this.#publishListings([], true)
-            this.#resumeReaders()
+            for (const device of devices?.devices ?? []) this.#heardDevice(device)
+            this.#accountId = accountId
+            this.#continuable = blocked === undefined
+            const previous = new Set(this.#list.allWaiting().keys())
+            const firstList = !this.#list.known
+            const changed = this.#list.listed(listings)
+            const membership = !!devices && devices.current === deviceId && devices.devices.every(device => !!device.kind)
+            this.#completeListing = membership && this.#list.seq === listings.seq
+            // AccountSessions merges later events into the snapshot. Project setup
+            // can use that exact result without changing history's deletion rules.
+            const tail = this.#projectEvents
+            const roster = this.#completeListing || (membership && !!tail && tail.after <= listings.seq && tail.seq === this.#list.seq)
+            if (!roster) this.#suspendProjects()
+            if (this.#recent && this.#awaitingRoster) hostLog("project-sync", "Project roster", {
+              state: !membership ? "membership-unconfirmed" : !roster ? "incomplete" : this.#completeListing ? "current" : "caught-up",
+            })
+            if (changed || firstList || this.#reading) this.#reconcile()
+            else this.#archivedNow()
+            for (const peer of this.#peers.values()) for (const entry of peer.off?.readers ?? []) {
+              const session = entry.summary?.sessionId
+              if (session && (previous.has(session) || this.#list.allWaiting().has(session) || this.#waitingReplies.has(entry))) {
+                this.#waitingReplies.delete(entry)
+                this.#retold(entry)
+              }
+            }
+            this.#takeWaiting()
+            if (deviceId) this.#sendKept(accountId, deviceId)
+            this.#ownerCheck.read(generation, this.#heldQuiet())
+            if (devices && devices.current === deviceId) {
+              this.#reading?.reconnect()
+              if (this.#awaitingRoster && roster) {
+                this.#awaitingRoster = false
+                this.#recentRows()
+              }
+              this.#publishListings([], true)
+              this.#resumeReaders()
+            }
+            // No changed row to prompt an open window. Ask once per unreachable owner, never per listing.
+            for (const [runtime, peer] of this.#peers) {
+              if (peer.off && !peer.direct) void this.#checkOwner(runtime, peer)
+            }
+          } catch {
+            hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the account or the network changes", { stage: "listing", outcome: "failed" })
           }
-          // No changed row to prompt an open window. Ask once per unreachable owner, never per listing.
-          for (const [runtime, peer] of this.#peers) {
-            if (peer.off && !peer.direct) void this.#checkOwner(runtime, peer)
-          }
-        } catch {
-          hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the account or the network changes", { stage: "listing", outcome: "failed" })
+          // A newer link or wake joined this read. Its own request is still due even when the old link failed.
+          if (!this.#ownerCheck.behind(generation)) return
+        } finally {
+          // Ended with the repair incomplete and no read of the list after it: windows say so. The event and the
+          // refusals of the reads that waited travel apart (the event stream, each read's reply), so a window may hear
+          // either first, and its components follow whichever comes.
+          if (!this.#ownerCheck.behind(generation)) this.#repairStalls(!!this.#reading?.repairing)
+          this.#passEnded(generation)
         }
-        // A newer link or wake joined this read. Its own request is still due even when the old link failed.
-        if (!this.#ownerCheck.behind(generation)) return
       }
     })().finally(() => {
       this.#listing = undefined
+      this.#passEnded(Infinity)
     })
     return this.#listing
+  }
+
+  /** Tells windows whether the listing's repair stalled (`live-repair`), as that changes. */
+  #repairStalls(stalled: boolean): void {
+    if (this.#stalled === stalled) return
+    this.#stalled = stalled
+    hostLog("cloud-conversations", stalled ? "the account's Threads couldn't be read again whole; read again when a Thread of another device's is read" : "the account's Threads are read again", { stage: "repair", outcome: stalled ? "stalled" : "reading" })
+    this.#options.emit(encodeRuntimeEvent({ type: "live-repair", stalled }))
+  }
+
+  /** A pass of `#readList` begun at `generation` ended, however: the reads that waited for it are judged now. */
+  #passEnded(generation: number): void {
+    let reads = 0
+    for (const [waited, ended] of this.#passWaiters) {
+      if (waited > generation) continue
+      this.#passWaiters.delete(waited)
+      for (const end of ended) end()
+      reads += ended.length
+    }
+    if (reads) hostLog("cloud-conversations", "reads waited for the account's Threads to be read again", {
+      stage: "repair", outcome: this.#reading?.repairing ? "unrepaired" : "repaired", reads })
   }
 
   /** The list holds this Mac quiet in a way the account continues its Sessions from: a continue may begin any moment. */

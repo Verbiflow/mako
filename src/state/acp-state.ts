@@ -17,6 +17,7 @@ import type {
   LiveSessionState,
 } from "@/lib/types"
 import { createEntryHook, createHook, createStore, keyedSubscriptions } from "@/state/store"
+import { asWindow } from "@/state/screen-origin"
 import { backgroundWork, type BackgroundWork } from "@mako/host/contracts/background-work"
 import { entryState, type ChildState } from "@mako/host/contracts/agents"
 import { finsAsChildren, rosterChildren, type Rollup } from "@mako/host/contracts/children"
@@ -902,9 +903,10 @@ export function removeAcpConversation(key: string): AcpConversation | null {
   delete conversations[key]
   carryThreadIndex(state.conversations, conversations, key, lookupKeys(current), [])
   if (saysTheSame(current, undefined)) carrySayings(state.conversations, conversations)
-  acpStore.set({
+  // Taking a conversation off the list takes it off screen too: the window's doing, whoever removed it.
+  asWindow(() => acpStore.set({
     conversations,
     activeKey: state.activeKey === key ? null : state.activeKey,
-  })
+  }))
   return current
 }

@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.20"
+    "version": "3000.18.13"
   },
   "about": "Start one subagent to run `echo marker-9` in the shell and report what it printed. Don't run it yourself; answer with what it reports. A subagent that runs a command and reports back: a harness that asks the person for its subagents' calls forwards them on the parent's session.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#vintage-garden",
+      "path": ".local/share/devin/cli/sessions.db#humane-walker",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/eacb9ff6-11dc-487d-8219-696eba84a131.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/e4a05536-0e59-48dd-a57d-4f4091cf3286.db",
       "known": [
         {
           "side": "-",
