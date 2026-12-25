@@ -969,8 +969,9 @@ export class LiveSources {
     const onlyOpening = uncovered.every((block) => block.type === "event" && block.setup === true)
     // A batch withdrew a block the base covers, and another stands past the count: the base still holds the one
     // withdrawn, which the base alone can't tell from the one said in its place. The record can, so it's read, and
-    // what it holds past the count is covered with the merge (`heldIn`); while it holds less, nothing merges. A block
-    // no record holds, before one it may, keeps the count short of that one for good, so nothing is read for it.
+    // what it holds past the count, up to the first block it doesn't, is covered with the merge (`heldIn`); the rest
+    // stay past it, as `heldByBase` leaves them. While it holds none, nothing merges. A first block no record holds
+    // keeps the count where it is for good, so nothing is read for it.
     const staleBase = !completing && !onlyOpening && resident.withdrawnUnderBase === true && provider !== undefined &&
       recordable(uncovered, provider)
     // A fork that hasn't opened a session of its own has only the copy it began from: its parent's record goes on past the fork.
@@ -999,7 +1000,7 @@ export class LiveSources {
         if (recovering && (latest.preview || latest.unread?.length)) return this.access.stamp(resident.snapshot)
         if (staleBase) {
           const held = heldIn(latest.entries, before.blocks, covered, provider)
-          if (!before.blocks.slice(held).every((block) => block.type === "event" && block.setup === true)) return this.access.stamp(resident.snapshot)
+          if (held === covered) return this.access.stamp(resident.snapshot)
           covered = held
         }
         const sameRevision = base && (resident.snapshot.baseCoveredBlocks ?? 0) === covered && latest.checkpoint !== undefined && latest.checkpoint === base.checkpoint &&
@@ -1387,13 +1388,12 @@ function heldByBase(resident: Resident): number | undefined {
 }
 
 /**
- * Whether a record could hold every block of `uncovered` but the last opening notices: none it never holds, an opening
- * notice or a block the harness doesn't record, stands before one it may, which the covered count can't pass it to.
+ * Whether a record could hold the first block of `uncovered`, so the covered count could pass it: an opening notice, or
+ * a block its harness declares it never records, keeps the count short of every block after it.
  */
 function recordable(uncovered: readonly Entry[], harness: string): boolean {
-  const differences = streamDifferences(harness)
-  const unheld = uncovered.findIndex((block) => (block.type === "event" && block.setup === true) || declaredStreamOnly(differences, block))
-  return unheld < 0 || uncovered.slice(unheld).every((block) => block.type === "event" && block.setup === true)
+  const first = uncovered[0]
+  return first !== undefined && !(first.type === "event" && first.setup === true) && !declaredStreamOnly(streamDifferences(harness), first)
 }
 
 /**
