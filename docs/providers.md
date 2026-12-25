@@ -3450,7 +3450,8 @@ them, so a script's launch guard reads each harness the one way the host does wi
 
 Only a sealed host reads them: one started with `MAKO_SEALED=1`, as every test, bench, throwaway host and
 packaged-app proof starts one. `HarnessAccounts.launch` refuses any launch (a session's, a run's, a utility call's, a
-sign-in's, a model list's, a profile's) whose model isn't on this computer or whose home is the user's own, and
+sign-in's, a model list's, a profile's) whose model isn't on this computer or whose home is the user's own, but not an
+account read that starts nothing (`readOnly`, Tools reading MCP or skill config, which a Thread's prompt waits on), and
 `spawnProviderProcess` checks every harness process the host starts by what it runs as (`harnesses/sealed-spawn.ts`),
 so a usage reading or a prefetch on an account's environment is held too. The host is where this holds, rather than
 the command that started it, because only the host knows which harness it starts and where that harness's model

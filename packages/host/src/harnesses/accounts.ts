@@ -648,12 +648,15 @@ export class HarnessAccounts {
 
   /**
    * `account` runs this launch on one of the harness's accounts instead of the one selected: a Fin moved off an
-   * account at its limit (`contracts/fin-fallback.ts`). Only a selectable harness takes it.
+   * account at its limit (`contracts/fin-fallback.ts`). Only a selectable harness takes it. `readOnly`: the account is
+   * read for its name and environment and nothing starts on it here (Tools reading a harness's MCP or skill config), so
+   * a sealed host checks only what a reader then starts, at its spawn (`assertSealedSpawn`). Refused here, a Claude
+   * Thread's prompt failed because OpenCode, which no one started, would have used a hosted model.
    */
   async launch(
     provider: string,
     base: NodeJS.ProcessEnv,
-    options: { trackCredential?: boolean; holder?: AccountHolder; account?: string; thread?: LaunchingThread; cwd?: string } = {}
+    options: { trackCredential?: boolean; holder?: AccountHolder; account?: string; thread?: LaunchingThread; cwd?: string; readOnly?: true } = {}
   ): Promise<AccountLaunch> {
     if (options.trackCredential !== false) await this.gate?.(provider)
     const child = childProcessEnv(base)
@@ -666,7 +669,7 @@ export class HarnessAccounts {
     const capability = this.capabilities.get(provider)
     if (!capability) {
       const routed = await this.routed(provider, env, options.thread)
-      try { this.assertSealed(provider, routed.env, options.cwd) } catch (error) {
+      try { if (!options.readOnly) this.assertSealed(provider, routed.env, options.cwd) } catch (error) {
         await routed.release?.().catch(() => undefined)
         throw error
       }
@@ -696,7 +699,7 @@ export class HarnessAccounts {
       const accountEnv = await capability.accountEnv(onMachine ? null : selection, env)
       routed = isApiKeyAccount(name) ? { env: accountEnv } : await this.routed(provider, accountEnv, options.thread)
       const resolved = routed.env
-      this.assertSealed(provider, resolved, options.cwd)
+      if (!options.readOnly) this.assertSealed(provider, resolved, options.cwd)
       const revision = options.trackCredential === false ? undefined : await capability.credentialRevision(store, env, this.revisions.holder(provider))
       if (before !== revision) throw new ExecutionAccountChanged("credentials")
       if (capability.mode === "selectable") this.machine?.confirm(provider, pinned ?? null, capability.label)

@@ -27,6 +27,7 @@ import { CursorSdkClient, cursorSdkChildEntry } from "@mako/host/harnesses/curso
 import { accountAdmission, withExecutionAdmission } from "@mako/host/harnesses/execution-admission"
 import { grokInspect } from "@mako/host/harnesses/grok/person-code"
 import { createHarnessHost, detachedHarnessContext, harnessModules } from "@mako/host/harnesses/harness-host"
+import { toolHarnesses } from "@mako/host/harnesses/tool-harnesses"
 import { createProviderHost } from "@mako/host/harnesses/host"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { HARNESSES as HARNESS_LIST, HARNESS_RUNS_AS } from "@mako/host/harnesses/harness-list"
@@ -1622,6 +1623,13 @@ try {
       const refusal = () => host.accounts.sealedRefusal(harness, env, sandbox.project)
       assert.match(refusal() ?? "", outside, `a sealed host doesn't start ${harness} on its own default, a hosted model`)
       assert.throws(() => assertSealedSpawn(executableOf(harness), [], env, sandbox.project), outside, `nor spawn ${harness} on it`)
+      if (harness === "opencode") {
+        // Its account read for what Tools read of its config, which starts nothing, isn't refused: refused, a Claude
+        // Thread's prompt failed on an OpenCode no one started (steer-harness-turn, the sync bench).
+        await assert.rejects(host.accounts.launch(harness, env, { trackCredential: false, cwd: sandbox.project }), outside, `nor launch ${harness} on its account`)
+        assert.equal((await host.accounts.launch(harness, env, { trackCredential: false, readOnly: true, cwd: sandbox.project })).env.HOME, env.HOME, "but its account is read")
+        await toolHarnesses(host).account(harness)
+      }
       if (harness === "cursor") env["CURSOR_BACKEND_URL"] = local
       else await pointAt(harness, sandbox, local, env, "sealed-host")
       assert.equal(refusal(), undefined, `it starts ${harness} pointed at a stand-in`)

@@ -123,7 +123,8 @@ no account otherwise. Each harness declares two things in its definition, throug
 A harness joins one list, `harnesses/harness-list.ts`, which holds what each runs as and which a script loads without
 the host; where each reads its model is a table keyed by the list's ids (`harnesses/model-endpoints.ts`), as is the
 host's install of each (`harnessModules`), so the compiler holds both to it. A sealed host and a script's launch guard
-read each harness one way. `HarnessAccounts.launch` checks every launch, held or not, and `spawnProviderProcess`, which
+read each harness one way. `HarnessAccounts.launch` checks every launch, held or not, except an account read that
+starts nothing (`readOnly`: Tools reading a harness's MCP or skill config), and `spawnProviderProcess`, which
 starts every harness process, checks each again by what it runs as (`harnesses/sealed-spawn.ts`): by its command's
 name, the real file a path to it names, or its script on Node. A one-shot, Antigravity's usage reading and Grok's
 inspection are checked the same way. A launch that took an account's environment without `launch`, such as Codex's
