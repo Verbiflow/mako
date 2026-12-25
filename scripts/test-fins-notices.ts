@@ -1198,7 +1198,8 @@ async function doneAfterLostMessage(): Promise<void> {
 
 /**
  * What a cloud Fin's notice is not taken for. One from before a message reached its machine is a reason to ask it,
- * but not while a message is still on its way, since its answer says more.
+ * but not while a message is still on its way, since its answer says more. A stop kept for it, or its edge closed
+ * here, is a later word than any queued notice that says it's idle or at work.
  */
 async function standingSetAside(): Promise<void> {
   const world = await placed({ linked: false })
@@ -1235,6 +1236,27 @@ async function standingSetAside(): Promise<void> {
     assert.ok(!("refused" in sent), JSON.stringify(sent))
     console.log("set aside: a notice from before a message asked its machine nothing while another message was on its way")
 
+    // Its edge closed here: a notice that it's at work, of its newest turn, doesn't open it again.
+    const store = mac.world.store
+    const epoch = edge()!.placed!.epoch ?? 1
+    assert.equal(edge()?.placed?.working, true)
+    store.keepEdge({ ...edge()!, closedAt: Date.now(), closedReason: "Closed here." })
+    assert.notEqual(edge()?.closedAt, undefined)
+    await post(3, epoch, true)
+    assert.notEqual(edge()?.closedAt, undefined, "a queued notice that it's at work doesn't reopen a closed edge")
+    console.log("set aside: a cloud Fin's notice that it was at work left its closed edge closed")
+
+    // A stop kept for it: a notice that it's idle, of its newest turn, doesn't settle the stop or what it does.
+    store.reopenEdge(child, Date.now())
+    cloud.disconnected = true
+    const stopped = await mac.world.agents.stop(apex.caller, { child, reason: "Not needed now." })
+    assert.ok(!("refused" in stopped) || /kept|once/.test(stopped.why), JSON.stringify(stopped))
+    assert.ok(edge()?.placed?.stop, "the stop is kept")
+    assert.equal(edge()?.placed?.working, true)
+    await post(4, edge()!.placed!.epoch ?? 1, false)
+    assert.equal(edge()?.placed?.working, true, "a queued notice that it's idle doesn't stand for a kept stop's answer")
+    assert.ok(edge()?.placed?.stop, "and the stop stays kept")
+    console.log("set aside: a cloud Fin's notice left a stop kept for it, and its work, as they were")
   } finally { await world.close() }
 }
 
