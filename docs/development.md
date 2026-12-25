@@ -413,10 +413,13 @@ request, a transfer or a steer the host took, isn't staged again beside it
 less of it, still has it applied through the door wherever the door would take
 it (`behind`): over a window still starting the conversation or holding it at
 no revision, an older revision of the same start, an older start, the
-account's copy, or a start the window can't place. It goes through only once,
-never over a window already at it. The held batches start no read of their
-own while a permanent failure is on record, so nothing else would bring the
-window forward. This also covers reopening a listed Thread
+account's copy, or a start the window can't place (one of another data root,
+or naming no generation). It goes through only once, never over a window already at it, and never for a
+conversation the window doesn't hold (a capture's). The held batches start no
+read of their own while a permanent failure is on record, so nothing else would
+bring the window forward, but for a start: its retry reads it again 2 s on,
+which shows it then, or never if every retry's answer (three, then it stops)
+also lacks the start's request. This also covers reopening a listed Thread
 whose owner keeps answering behind the listing, even when there is no
 buffered batch. Leaving it cancels that listing’s next retry.
 A client making the same call about the same thing 40 times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
