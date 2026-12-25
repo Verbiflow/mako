@@ -775,6 +775,24 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     assert.equal(approvalShown(key), "approve", "with its approval")
   }
 
+  // One batch of a start the window can't order, never said again, while a read is out of the Session it holds: the
+  // host is still the one it holds, and answers newer than the read's record, with an ask. That answer is the host's
+  // word, past anything the window holds, and is taken at once, its ask shown without another read.
+  {
+    const key = "stray-start-newer", held = "g2.strayroot.a", stray = "LegacyStray1"
+    fresh()
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    const reading = readBackLive(key)
+    await turn()
+    applyLiveBatch({ id: key, revision: 1, epoch: stray, updates: [] })
+    bridgeReads.shift()!(state(key, held, 4, [fin], [approval]))
+    await reading
+    assert.equal(acpStore.get().conversations[key]?.revision, 4, "the newer answer is taken")
+    assert.equal(approvalShown(key), "approve", "its ask shown at once")
+    await answerEach(() => state(key, held, 4, [fin], [approval]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, held)
+  }
+
   // A read out of a Session its host stops listing here: its answer, newer than anything the window took, speaks for a
   // Session no longer listed, and never brings it back with its ask.
   {
