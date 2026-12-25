@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
 import ts from "typescript"
 import { conptyCommand } from "@mako/host/base/conpty-command"
+import { HOST_NODE_OPTIONS } from "@mako/host/base/process-warnings"
 import { accountFetch, hostFetch } from "@mako/host/base/host-fetch"
 import { SEALED_VARIABLE } from "@mako/host/base/sealed-host"
 import { NativeRuns } from "@mako/host/conversations/native-runs"
@@ -219,6 +220,8 @@ const STARTS_A_HARNESS: ((text: string) => boolean)[] = [
   (text) => /\bcreateCodexEngine\(/.test(text),
   (text) => new RegExp(String.raw`\b(?:codexBinary|claudeSdkBinary)\(|\bresolveExecutable\(\s*${HARNESS_NAME}`).test(text) && SPAWNS.test(text),
   (text) => new RegExp(String.raw`\b(?:spawn|execFile|exec|spawnSync|execFileSync|execSync|execa)\(\s*${HARNESS_NAME}`).test(text),
+  // A program that starts a harness given its first argument (`cursor agent`, `runsAs.launchers`).
+  (text) => [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.launchers ?? []).some(({ program, subcommand }) => new RegExp(String.raw`\b(?:spawn|execFile|spawnSync|execFileSync|execa)\(\s*["'\`]${program}["'\`]\s*,\s*\[\s*["'\`]${subcommand}["'\`]|\bexec(?:Sync)?\(\s*["'\`]${program}\s+${subcommand}\b`).test(text)),
   (text) => /(?<!chromium|puppeteer|firefox|webkit|browser|browserType)\.launch\(\{/.test(text) && SPAWNS.test(text),
   (text) => /\bharnessModules\b|\binstall(?:Claude|Codex|Grok|OpenCode|Devin|Antigravity|Cursor)\b|\bsealedDrivers\(/.test(text) && /\.start\(/.test(text),
   (text) => /node_modules\/\.bin\/electron|\(\s*["']electron["']\s*\)|electronExecutable|spawnHost\(|hostCommand\(|startHost\(/.test(text) && /liveStart|mako:live-start|\bdriver\.start\(|\bowner\.start\(/.test(text),
@@ -466,8 +469,61 @@ for (const [name, text] of texts) if (bareImportsIn(text)) faults.push(`scripts/
 // - a harness in a shell that reads none of the guard's startup files: fish, dash, ksh, tcsh, csh, yash, nu, busybox's,
 //   PowerShell with its profile, `zsh -f` or `--norcs`, `sh` as a login shell (dash on Linux), and an interactive bash
 //   or one given its own startup file, whose alias comes before a function.
+// A harness counts where a command starts (after any `NAME=value`), or anywhere among the arguments of a program that
+// runs one (exec, env, nohup, timeout, xargs, a shell): `npm run test:agent`, `curl -A agent` and `scripts/agent.ts`
+// start none. A quoted string is read as a command of its own too, as a shell's `-c` or an interpreter's code is one.
 // A harness or a shell named by a variable isn't seen. This file runs each form on purpose, on stand-ins.
-const A_HARNESS = new RegExp(String.raw`(?<![\w.-])(?:[\w./~$-]*/)?(?:${EXECUTABLES})(?![\w/-])`, "g")
+const HARNESS_COMMANDS = new Set([...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables))
+const LAUNCHERS = [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.launchers ?? [])
+const RUNNERS = new Set(["exec", "env", "nohup", "nice", "timeout", "gtimeout", "caffeinate", "command", "builtin", "xargs", "sudo", "doas", "time", "stdbuf", "setsid", "script", "chrt", "ionice", "taskset", "watch", "unbuffer", "find", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "yash", "nu", "busybox", "pwsh", "powershell", "sh", "bash", "zsh", "cmd"])
+const KEYWORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "time", "and", "or", "not"])
+/** The harness `word` starts, given the word after it (`cursor agent`), by the name it goes by on any path. */
+function harnessWord(word: string, next: string | undefined): string | undefined {
+  const name = word.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "")
+  if (HARNESS_COMMANDS.has(name)) return name
+  return LAUNCHERS.some(({ program, subcommand }) => program === name && next === subcommand) ? `${name} ${next}` : undefined
+}
+/** Each harness `command` starts, by its name and where it is, in the order they come. */
+function harnessesIn(command: string, offset = 0): { name: string; at: number }[] {
+  const found: { name: string; at: number }[] = []
+  let words: { word: string; at: number }[] = []
+  let word: { word: string; at: number } | undefined
+  const close = () => { if (word) words.push(word); word = undefined }
+  const segment = () => {
+    close()
+    let start = 0
+    while (start < words.length && (/^[A-Za-z_]\w*\+?=/.test(words[start]!.word) || KEYWORDS.has(words[start]!.word))) start += 1
+    const program = words[start]
+    const harness = program && harnessWord(program.word, words[start + 1]?.word)
+    if (program && harness) found.push({ name: harness, at: program.at })
+    else if (program && RUNNERS.has(program.word.replace(/^.*[\\/]/, "").replace(/\.exe$/i, ""))) {
+      for (let at = start + 1; at < words.length; at += 1) {
+        const runs = harnessWord(words[at]!.word, words[at + 1]?.word)
+        if (runs) found.push({ name: runs, at: words[at]!.at })
+      }
+    }
+    words = []
+  }
+  for (let at = 0; at < command.length; at += 1) {
+    const char = command[at]!
+    if (char === "'" || char === '"') {
+      const end = command.indexOf(char, at + 1)
+      const inside = command.slice(at + 1, end === -1 ? undefined : end)
+      found.push(...harnessesIn(inside, offset + at + 1))
+      word ??= { word: "", at: offset + at }
+      word.word += inside
+      at = end === -1 ? command.length : end
+    } else if (char === "\\" && at + 1 < command.length) {
+      if (command[at + 1] !== "\n") (word ??= { word: "", at: offset + at }).word += command[at + 1]
+      else close()
+      at += 1
+    } else if (/[;&|()`{}\n]/.test(char)) segment()
+    else if (/\s/.test(char)) close()
+    else (word ??= { word: "", at: offset + at }).word += char
+  }
+  segment()
+  return found.sort((a, b) => a.at - b.at)
+}
 const PATH_CHANGES: [RegExp, string][] = [
   [/(?<![.\w$])PATH\+?=/, "PATH="],
   [/(?<![.\w$])path\+?=\(/, "zsh's path=(…)"],
@@ -488,22 +544,20 @@ function readsNoGuardFile(shell: string | undefined, flags: string): boolean {
   if (shell === "zsh") return /(?:^|\s)(?:-[a-zA-Z]*f|--no-?rcs|--emulate|-o\s+norcs|\+o\s+rcs)/.test(flags)
   return shell === "bash" && /(?:^|\s)(?:-[a-zA-Z]*i|--rcfile|--init-file)/.test(flags)
 }
-/** Where a harness is named in `command` after `from`, or undefined. */
-function harnessAfter(command: string, from: number): RegExpExecArray | undefined {
-  A_HARNESS.lastIndex = from
-  return A_HARNESS.exec(command) ?? undefined
-}
+/** The first harness `command` starts after `from`, or undefined. */
+const harnessAfter = (harnesses: { name: string; at: number }[], from: number) => harnesses.find((harness) => harness.at >= from)
 /** What in `command` starts a harness in a form the guard can't hold, each as a form and the offset of the harness. */
 function unheldIn(command: string): { form: string; at: number }[] {
   const found: { form: string; at: number }[] = []
   const changes = PATH_CHANGES.map(([change, form]) => ({ match: change.exec(command), form })).filter((each) => each.match).sort((a, b) => a.match!.index - b.match!.index)
   const first = changes[0]
-  for (let after = first && harnessAfter(command, first.match!.index); first && after; after = harnessAfter(command, after.index + after[0].length))
-    found.push({ form: `changes its PATH (${first.form}) and then names ${after[0]}, which whatever runs it can find past the shims`, at: after.index })
+  const harnesses = harnessesIn(command)
+  if (first) for (const after of harnesses.filter((harness) => harness.at >= first.match!.index))
+    found.push({ form: `changes its PATH (${first.form}) and then starts ${after.name}, which whatever runs it can find past the shims`, at: after.at })
   for (const shell of command.matchAll(A_SHELL)) {
     if (!readsNoGuardFile(shell[1], shell[2] ?? "")) continue
-    const harness = harnessAfter(command, shell.index + shell[0].length)
-    if (harness) found.push({ form: `runs ${harness[0]} in ${shell[1]}${shell[2] ?? ""}, which reads none of the guard's startup files`, at: harness.index })
+    const harness = harnessAfter(harnesses, shell.index + shell[0].length)
+    if (harness) found.push({ form: `runs ${harness.name} in ${shell[1]}${shell[2] ?? ""}, which reads none of the guard's startup files`, at: harness.at })
   }
   return found
 }
@@ -529,8 +583,10 @@ function commandsOf(name: string, text: string): { at: number; command: string }
       const [program, list] = node.arguments
       const runs = program && literal(program)
       if (runs !== undefined && list && ts.isArrayLiteralExpression(list)) {
+        // Each argument one word, as the program is given it: quoted when it has a space.
+        const word = (arg: string) => (!/\s/.test(arg) ? arg : !arg.includes("'") ? `'${arg}'` : !arg.includes('"') ? `"${arg}"` : arg)
         const args = list.elements.map((element) => literal(element) ?? "…")
-        commands.push({ at: node.getStart(source), command: [runs, ...args].join(" ") })
+        commands.push({ at: node.getStart(source), command: [runs, ...args].map(word).join(" ") })
       }
     }
     ts.forEachChild(node, visit)
@@ -581,6 +637,10 @@ assert.equal(unheld(`spawnSync("bash", ["-ic", "echo $TERM"])\nconst harness = "
 assert.equal(unheld(`spawn("fish", ["-c", "ls"])`), 0, "fish running no harness")
 assert.equal(unheld(`// spawn("fish", ["-c", "claude -p hi"])`), 0, "a comment")
 assert.equal(unheld(sample("PATH=/opt/x:$PATH ls packages/host/src/harnesses/claude/runs-as.ts ~/.claude @anthropic-ai/claude-code")), 0, "a harness's folder or package isn't the harness")
+for (const line of ["npm run test:agent", "node scripts/agent.ts --role agent", "curl -A agent https://example.com", "cursor ."])
+  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: a harness's name where no command starts, or the editor's cursor, starts none`)
+assert.equal(unheld(sample("PATH=/opt/x:$PATH cursor agent -p hi")), 1, "cursor agent, Cursor's agent by its launcher")
+assert.equal(unheld(sample("PATH=/opt/x:$PATH; if true; then nohup ~/.local/bin/agent -p hi; fi")), 1, "agent where a command starts, by its path")
 const SHELL_SOURCES = [
   ...[...texts].map(([name, text]) => [`scripts/${name}`, text] as const),
   ...readdirSync(scripts).filter((name) => name.endsWith(".sh")).map((name) => [`scripts/${name}`, readFileSync(join(scripts, name), "utf8")] as const),
@@ -721,7 +781,7 @@ const trueBinary = existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true"
 const exits = join(shelf, "exits.js")
 writeFileSync(exits, "")
 const lead: string[] = onWindows ? [exits] : []
-for (const name of new Set([...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables))) {
+for (const name of new Set([...HARNESS_RUNS_AS.values()].flatMap((runsAs) => [...runsAs.executables, ...(runsAs.launchers ?? []).map(({ program }) => program)]))) {
   if (!onWindows) symlinkSync(trueBinary, join(shelf, name))
   else try { linkSync(process.execPath, join(shelf, `${name}.exe`)) } catch { copyFileSync(process.execPath, join(shelf, `${name}.exe`)) }
 }
@@ -751,6 +811,8 @@ function installed(program: string, env: NodeJS.ProcessEnv): boolean {
   const extensions = onWindows ? [".exe", ".cmd", ".bat", ""] : [""]
   return (env["PATH"] ?? env["Path"] ?? "").split(delimiter).some((folder) => folder && extensions.some((extension) => existsSync(join(folder, program + extension))))
 }
+/** What a process run with V8 and process-wide flags says of the workers it starts. */
+const WORKER_REPORT = z.object({ workers: z.array(z.object({ guarded: z.boolean(), gc: z.string(), execArgv: z.array(z.string()) })), shared: z.string(), execArgv: z.array(z.string()) })
 /** A launch through `command` refused: what it printed (its own output or a terminal's) says so, whatever it exited with. */
 function refusedThrough(how: string, refusal: RegExp, command: string, args: string[], options: Launch, input?: string): void {
   if (!installed(command, options.env) && !command.includes("/") && !command.includes("\\")) {
@@ -813,27 +875,80 @@ try {
     refusedThrough("a Node child", zen, process.execPath, ["-e", nodeChild], options)
     // A worker thread loads the guard as a process does: from NODE_OPTIONS in a child, and in this process, which
     // imported it, through Worker itself. Each runs the harness by its path, which no shim sees.
-    const byPath = `require('node:child_process').execFileSync(${JSON.stringify(join(shelf, onWindows ? "opencode.exe" : "opencode"))}, ${JSON.stringify([...lead, "run", "hi"])})`
-    refusedThrough("a worker thread in a Node child", zen, process.execPath, ["-e", `new (require('node:worker_threads').Worker)(${JSON.stringify(byPath)}, { eval: true })`], options)
-    const inWorker = await new Promise<string>((done) => {
-      const worker = new Worker(byPath, { eval: true, env: options.env, stderr: true })
+    const opencodeFile = join(shelf, onWindows ? "opencode.exe" : "opencode")
+    const byPath = `require('node:child_process').execFileSync(${JSON.stringify(opencodeFile)}, ${JSON.stringify([...lead, "run", "hi"])})`
+    const inWorker = (code: string) => `new (require('node:worker_threads').Worker)(${JSON.stringify(code)}, { eval: true })`
+    refusedThrough("a worker thread in a Node child", zen, process.execPath, ["-e", inWorker(byPath)], options)
+    const ownWorker = (workerOptions: { execArgv?: string[] }) => new Promise<string>((done) => {
+      const worker = new Worker(byPath, { eval: true, env: options.env, stderr: true, ...workerOptions })
       let said = ""
       worker.stderr.on("data", (chunk: Buffer) => { said += chunk.toString() })
       worker.on("error", (error) => done(`${said}${error.message}`))
       worker.on("exit", () => done(said))
     })
-    assert.match(inWorker, zen, "a worker thread of this process")
-    // The binding a synchronous spawn goes through, reached directly.
-    const binding = [
-      "const found = process.binding('spawn_sync')",
-      `const file = ${JSON.stringify(join(shelf, onWindows ? "opencode.exe" : "opencode"))}`,
-      `found.spawn({ file, args: [file, ...${JSON.stringify([...lead, "run", "hi"])}], envPairs: Object.entries(process.env).map(([name, value]) => name + '=' + value), stdio: [{ type: 'pipe', readable: true, writable: false }, { type: 'pipe', readable: false, writable: true }, { type: 'pipe', readable: false, writable: true }] })`,
+    assert.match(await ownWorker({}), zen, "a worker thread of this process")
+    assert.match(await ownWorker({ execArgv: [] }), zen, "and one given an execArgv of its own")
+    // A process run with V8 flags and process-wide ones, as the host is (HOST_NODE_OPTIONS), and with process-wide
+    // options in its NODE_OPTIONS: each worker starts with the flags Node gives it and loads the guard, and one sharing
+    // its environment and options, which can't, is refused rather than started without it.
+    const probe = "const { parentPort } = require('node:worker_threads'); parentPort.postMessage({ guarded: globalThis[Symbol.for('mako.harnessLaunchGuard')] === true, gc: typeof gc, execArgv: process.execArgv })"
+    const flagged = [
+      "const { Worker, SHARE_ENV } = require('node:worker_threads')",
+      `const ask = (options) => new Promise((done, fail) => { const worker = new Worker(${JSON.stringify(probe)}, { eval: true, ...options }); worker.once('message', done); worker.once('error', fail) })`,
+      "const shared = () => { try { new Worker('', { eval: true, env: SHARE_ENV }).terminate(); return 'started' } catch (error) { return error.message } }",
+      "Promise.all([ask({}), ask({ execArgv: ['--no-warnings'] }), ask({ env: { PATH: process.env.PATH ?? '' } }), ask({ env: SHARE_ENV, execArgv: [] })])",
+      "  .then((workers) => console.log(JSON.stringify({ workers, shared: shared(), execArgv: process.execArgv })))",
     ].join("\n")
-    refusedThrough("process.binding's spawn_sync", zen, process.execPath, ["-e", binding], options)
+    const flags = ["--max-old-space-size=256", "--stack-size=900", "--expose-gc", "--title=mako-guard-probe", ...HOST_NODE_OPTIONS]
+    const flaggedRun = WORKER_REPORT.parse(JSON.parse(execFileSync(process.execPath, [...flags, "-e", flagged], { ...options, env: { ...options.env, NODE_OPTIONS: "--v8-pool-size=4 --use-openssl-ca" }, encoding: "utf8" })))
+    assert.deepEqual(flaggedRun.workers.map(({ guarded }) => guarded), [true, true, true, true], "each worker of a process run with V8 and process-wide flags loads the guard: inheriting its options, given an execArgv, an environment, or sharing it with an execArgv")
+    assert.deepEqual(flaggedRun.workers[0]!.execArgv, flaggedRun.execArgv, "one inheriting its options has them all, as Node gives them")
+    assert.equal(flaggedRun.workers[0]!.gc, "function", "with the V8 flags in force")
+    assert.deepEqual(flaggedRun.workers[1]!.execArgv, ["--no-warnings"], "and one given an execArgv has its own alone")
+    assert.match(flaggedRun.shared, /can't load into a worker thread that shares this process's environment/, "one sharing its environment and options is refused")
+    refusedThrough("a worker thread in a Node child run with V8 and process-wide flags", zen, process.execPath, [...flags, "-e", inWorker(byPath)], { ...options, env: { ...options.env, NODE_OPTIONS: "--v8-pool-size=4" } })
+    // The bindings Node's own spawns go through, reached directly, from a process and from a worker thread: each launch
+    // is checked, and its child sealed whatever environment it's given.
+    const stdio = "[{ type: 'ignore' }, { type: 'ignore' }, { type: 'ignore' }]"
+    // The asynchronous one takes its launch as one object, or since Node 24.19 as its parts in order: the probe calls
+    // it as Node's own ChildProcess does (read from Node's own source).
+    const throughBinding = (kind: "spawn_sync" | "process_wrap", file: string, args: string[], envPairs: string) => {
+      const argv = JSON.stringify([file, ...args])
+      const launch = `{ file: ${JSON.stringify(file)}, args: ${argv}, envPairs: ${envPairs}, stdio: ${stdio} }`
+      if (kind === "spawn_sync") return `process.binding('spawn_sync').spawn(${launch})`
+      const parts = `${JSON.stringify(file)}, ${argv}, undefined, ${envPairs}, ${stdio}, 0`
+      return [
+        "const inParts = /_handle\\.spawn\\(\\s*options\\.file/.test(process.binding('natives')['internal/child_process'])",
+        "const child = new (process.binding('process_wrap').Process)()",
+        "child.onexit = () => child.close()",
+        `const failed = inParts ? child.spawn(${parts}) : child.spawn(${launch})`,
+        "if (failed) throw new Error('spawn failed: ' + failed)",
+      ].join("\n")
+    }
+    const allPairs = "Object.entries(process.env).map(([name, value]) => name + '=' + value)"
+    const unsealed = [`PATH=${options.env["PATH"] ?? ""}`, ...(process.env["SystemRoot"] ? [`SystemRoot=${process.env["SystemRoot"]}`] : [])]
+    for (const kind of ["spawn_sync", "process_wrap"] as const) {
+      const launch = throughBinding(kind, opencodeFile, [...lead, "run", "hi"], allPairs)
+      refusedThrough(`process.binding's ${kind}`, zen, process.execPath, ["-e", launch], options)
+      refusedThrough(`process.binding's ${kind} in a worker thread`, zen, process.execPath, ["-e", inWorker(launch)], options)
+      for (const where of ["process", "worker"] as const) {
+        const said = join(sandbox.root, `${kind}-${where}.json`)
+        const reports = `require('node:fs').writeFileSync(${JSON.stringify(said)}, JSON.stringify([process.env.MAKO_SEALED ?? null, globalThis[Symbol.for('mako.harnessLaunchGuard')] === true]))`
+        const sealing = throughBinding(kind, process.execPath, ["-e", reports], JSON.stringify(unsealed))
+        execFileSync(process.execPath, ["-e", where === "process" ? sealing : inWorker(sealing)], { ...options, stdio: "pipe" })
+        assert.deepEqual(JSON.parse(readFileSync(said, "utf8")), ["1", true], `a child through ${kind} from a ${where}, given an environment without the seal, is sealed and loads the guard`)
+      }
+    }
     // `agent`, which Cursor's installer and Grok's both put on the PATH, is a harness's name: Cursor's, unless the file
     // it links to is Grok's (below).
     assert.throws(() => execFileSync("agent", [...lead, "-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal("cursor"), "agent by name, from Node")
     assert.throws(() => execSync("agent -p hi", { ...options, stdio: "pipe" }), launchRefusal("cursor"), "and in a shell's line")
+    // And Cursor's installer puts a `cursor` on the PATH that runs its agent for `cursor agent`; given anything else
+    // it's the editor's, which starts no harness.
+    assert.throws(() => execFileSync("cursor", ["agent", "-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal("cursor"), "cursor agent, from Node")
+    assert.throws(() => execSync("cursor agent -p hi", { ...options, stdio: "pipe" }), launchRefusal("cursor"), "and in a shell's line, through its shim")
+    execFileSync("cursor", [...lead, "--list-extensions"], { ...options, stdio: "pipe" })
+    byNameInShell("cursor", [...lead, "."], options)
     refusedThrough("Node behind a shell", zen, onWindows ? process.env["ComSpec"] ?? "cmd.exe" : "/bin/sh", onWindows ? ["/d", "/s", "/c", `"${process.execPath}" -e "${nodeChild}"`] : ["-c", `"${process.execPath}" -e "${nodeChild}"`], options)
     const optedIn = spawnSync(process.execPath, ["--import", pathToFileURL(join(scripts, LAUNCH_GUARD)).href, "-e", nodeChild], { ...options, env: { ...options.env, [REAL_MODELS_VARIABLE]: "1" }, encoding: "utf8" })
     assert.equal(optedIn.status, 0, `with the opt-in it starts: ${optedIn.stderr}`)
@@ -1076,7 +1191,7 @@ try {
     }
 
     // The Cursor SDK's child, which Mako starts on Node with no NODE_OPTIONS, is held where it starts.
-    const child = join(shelf, "cursor", "sdk", "child.js")
+    const child = join(shelf, "sdk-child", "cursor", "sdk", "child.js")
     mkdirSync(dirname(child), { recursive: true })
     writeFileSync(child, "")
     assert.throws(() => execFileSync(process.execPath, ["--max-old-space-size=512", child], { ...options, stdio: "pipe" }), launchRefusal("cursor"), "the Cursor SDK's child")
@@ -1471,15 +1586,19 @@ try {
   }
 
   // A packaged app's desktop hands its environment to the host it starts, which is sealed whatever its caller says.
-  // A desktop shell names folders under the person's home (XDG's), which a home of its own doesn't take.
-  const shellFolders = { XDG_CONFIG_HOME: process.env["XDG_CONFIG_HOME"], npm_config_prefix: process.env["npm_config_prefix"] }
+  // A desktop shell names folders under the person's home (XDG's, a harness's own), which a home of its own doesn't take.
+  const harnessHomes = [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.folders).map(({ variable, inHome }) => [variable, join(userInfo().homedir, ...inHome)] as const)
+  const shellFolders = Object.fromEntries(["XDG_CONFIG_HOME", "npm_config_prefix", ...harnessHomes.map(([variable]) => variable)].map((name) => [name, process.env[name]]))
   process.env["XDG_CONFIG_HOME"] = join(userInfo().homedir, ".config")
   process.env["npm_config_prefix"] = join(userInfo().homedir, ".npm-global")
+  for (const [variable, folder] of harnessHomes) process.env[variable] = folder
   try {
     const packaged = new PackagedApp({ executable: process.execPath, root: join(hostRoot, "app"), workspace: hostRoot, env: { HOME: join(hostRoot, "app-home"), [SEALED_VARIABLE]: "0" } })
     const environment = packaged.environment()
     assert.equal(environment[SEALED_VARIABLE], "1", "a packaged app's host is sealed")
     assert.deepEqual([environment["XDG_CONFIG_HOME"], environment["npm_config_prefix"]], [undefined, undefined], "and takes none of the shell's folders under the person's home")
+    assert.ok(harnessHomes.length > 1, "harnesses name their folders")
+    for (const [variable] of harnessHomes) assert.equal(environment[variable], undefined, `nor its ${variable}, which its own home names`)
   } finally {
     for (const [name, value] of Object.entries(shellFolders)) {
       if (value === undefined) delete process.env[name]
