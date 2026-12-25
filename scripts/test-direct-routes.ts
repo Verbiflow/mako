@@ -584,6 +584,8 @@ interface GatewayHeard { type: string; revision?: number; reread?: true }
 function publishedRig(publishedAtStart: boolean) {
   const sent: GatewayHeard[] = []
   const direct: GatewayHeard[] = []
+  /** The number of each update a link relayed, in order. */
+  const relayed: number[] = []
   const published = new Set<string>(publishedAtStart ? ["c"] : [])
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined, appPosition: () => ({ epoch: randomUUID(), revision: 1 }), appsFollowing: () => new Set(["c"]),
     publication: () => ({ conversations: published, sessions: new Set(), threads: new Set(), natives: new Map(), review: false }) })
@@ -597,8 +599,9 @@ function publishedRig(publishedAtStart: boolean) {
   const serve = (link: never) => publisher.linked({ link, served: { version: LINK_VERSION, sessions: () => true, ephemeral: (_conversation, event) => {
     sent.push(heard(event.text))
     return true
-  }, live: (_conversation, event) => {
+  }, live: (_conversation, event, numbered) => {
     sent.push(heard(event.text))
+    if (numbered) relayed.push(numbered.n)
     return true
   } } })
   // SAFETY: a link the publisher only tells apart from another, never sends on.
@@ -607,7 +610,7 @@ function publishedRig(publishedAtStart: boolean) {
   let revision = 0
   const step = () => publisher.own({ type: "thread-move-step", conversationId: "c", move: "m", step: { kind: "packing" } })
   return {
-    sent, direct, published, publisher, link, serve, step,
+    sent, direct, relayed, published, publisher, link, serve, step,
     watchDirectly: () => publisher.direct({ watches: (conversation) => conversation === "c", from: () => undefined, live: (_conversation, text) => {
       direct.push(heard(text))
       return { line: text }
@@ -761,6 +764,26 @@ test("a direct watcher back on a conversation unpublished while it was away is s
   assert.deepEqual(missed, [], "none of what was kept goes")
   assert.equal(notice?.type === "event" && readStreamNotice(notice.event.event.text)?.streamNotice, "reread", "it reads the conversation again, which asks whether it's published")
   watchers.close()
+  rig.publisher.close()
+})
+
+test("a new link owes an unpublished conversation's watchers no reread where only a move's step went by past what the gateway relayed", () => {
+  const rig = publishedRig(true)
+  rig.publisher.watch(rig.link, ["c"])
+  rig.batch()
+  // The gateway relayed the batch, and missed the step after it.
+  const batchRelayed = rig.relayed.at(-1)!
+  rig.step()
+  // SAFETY: a link the publisher only tells apart from another, never sends on.
+  const next = {} as never
+  rig.publisher.watch(next, ["c"], { c: batchRelayed })
+  rig.published.delete("c")
+  rig.sent.length = 0
+  rig.serve(next)
+  assert.deepEqual(rig.sent, [], "nothing goes while it isn't published")
+  rig.published.add("c")
+  rig.batch()
+  assert.deepEqual(batchesOf(rig.sent), [{ type: "live-batch", revision: 2 }], "a step is no gap to read again: its next batch goes as it is")
   rig.publisher.close()
 })
 
