@@ -47,6 +47,11 @@ export function harnessNamed(name: string): HarnessId | undefined {
   return HARNESSES.find(({ runsAs }) => runsAs.executables.includes(name))?.provider
 }
 
+/** The harness a program by another name starts given these arguments (`cursor agent`, `runsAs.launchers`), or undefined. */
+export function harnessLaunchedBy(name: string, args: readonly string[]): HarnessId | undefined {
+  return HARNESSES.find(({ runsAs }) => runsAs.launchers?.some(({ program, subcommand }) => program === name && args[0] === subcommand))?.provider
+}
+
 /**
  * The harness a file on disk is: by the file a link to it names, as that file's name, its install's layout
  * (`runsAs.installs`) or the script it is on Node (`runsAs.scripts`), else by its own name. So Claude Code started by
@@ -62,10 +67,11 @@ export function harnessOfFile(path: string): HarnessId | undefined {
 
 /**
  * The harness a launch starts, from its command and arguments: a command by a harness's name, a path to a harness's
- * file (`harnessOfFile`), or Node given a harness's script. Undefined for anything else.
+ * file (`harnessOfFile`), a program that starts one given its first argument (`harnessLaunchedBy`), or Node given a
+ * harness's script. Undefined for anything else.
  */
 export function harnessOfLaunch(command: string, args: readonly string[], cwd: string | undefined): HarnessId | undefined {
-  const harness = /[\\/]/.test(command) ? harnessOfFile(resolve(cwd ?? process.cwd(), command)) : harnessNamed(commandName(command))
+  const harness = (/[\\/]/.test(command) ? harnessOfFile(resolve(cwd ?? process.cwd(), command)) : harnessNamed(commandName(command))) ?? harnessLaunchedBy(commandName(command), args)
   if (harness) return harness
   for (const arg of args) {
     const script = HARNESSES.find(({ runsAs }) => runsAs.scripts?.test(arg))?.provider

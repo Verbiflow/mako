@@ -63,6 +63,11 @@ export interface HarnessRunsAs {
    * folders: Claude Code's `versions/<version>`, Grok's `grok-<version>`. A launch by that file's path is the harness's.
    */
   installs?: RegExp
+  /**
+   * A program by another name that starts the harness given its first argument: Cursor's installer puts a `cursor` on
+   * the PATH that runs its agent for `cursor agent`. The program is the harness only then.
+   */
+  launchers?: readonly { program: string; subcommand: string }[]
   scripts?: RegExp
   folders: readonly HarnessFolder[]
   accountVariables: RegExp
