@@ -4753,6 +4753,38 @@ test("the account saying a device linked starts its reads again when they paused
   assert.deepEqual(linked, [device])
 })
 
+test("the account saying a device linked starts its reads again when this Mac found it off, though the list never held it quiet", async (t) => {
+  const peer = await peerRoutes("lan", undefined, undefined, {}, { peerFolder: join(scratch, randomUUID()) })
+  const restarted: string[] = []
+  const reconnect = DesktopPeerReading.prototype.reconnect
+  t.mock.method(DesktopPeerReading.prototype, "reconnect", function (this: DesktopPeerReading, device?: string) {
+    if (device) restarted.push(device)
+    return reconnect.call(this, device)
+  })
+  const device = peer.first.runsOn.kind === "device" ? peer.first.runsOn.deviceId : ""
+  // Its reads aren't paused: only this Mac's finding it off says it was away.
+  t.mock.method(DesktopPeerReading.prototype, "paused", () => false)
+  // The device is the account's: these peer routes never hand their reads the account's list.
+  t.mock.method(DesktopPeerReading.prototype, "member", (member: string) => member === device)
+  peer.control.online = true
+  await until("listed", () => peer.router.summaries().some((summary) => summary.session.id === peer.first.conversation))
+  let opened = false
+  for (let turn = 0; turn < 50 && !opened; turn++) opened = await peer.read().then(() => true, async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    return false
+  })
+  assert.ok(opened, "read while it's up")
+  // A blip shorter than quiet: a read the gateway refuses as off finds the device off here, while the list never
+  // calls it quiet.
+  peer.control.online = false
+  await assert.rejects(peer.read(), /is off/, "found off")
+  // This Mac's own check of it gets no answer (the gateway still refuses it): only the account's word that it linked
+  // starts its reads again.
+  const before = restarted.length
+  peer.wake(2)
+  await until("its reads start again", () => restarted.slice(before).includes(device))
+})
+
 test("an answer held for a device the gateway can't reach goes over a direct route to it as that route opens", async () => {
   const peer = await peerRoutes("lan")
   // The device lost its internet but this Mac shares its network: the gateway refuses the answer as off, and holds it.
