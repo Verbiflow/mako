@@ -16,6 +16,8 @@ import { currentDescriptor, sayUnavailable } from "@/state/new-thread-start"
 import { apexesStore, useApexes } from "@/state/apexes"
 import { shallowEqual } from "@/state/store"
 import { tabsStore } from "@/state/tabs"
+import { personActed } from "@/state/open-when-listed"
+import { landsLater } from "@/state/screen-origin"
 import { toast } from "sonner"
 import {
   discardSessionDraft,
@@ -491,7 +493,8 @@ export function openSessionTab(tab: SessionTab, intent: "person" | "restore" = "
   const { ref, presence } = tab
   const owns = presence && ref && (presence.threadPath === ref.path || presence.nativePaths?.includes(ref.path))
   if (ref && (!presence || owns)) {
-    if (intent === "restore") void threadViewingActions.view(ref)
+    // The window's own: what it shows when the read lands is the window's too, so an ask made meanwhile stands.
+    if (intent === "restore") void threadViewingActions.view(ref, "conversation", true)
     else void threads.view(ref)
   } else if (presence) {
     if (intent === "restore") acp.activate(presence.key)
@@ -631,6 +634,8 @@ export async function startInThread(
   harness: string,
   first: { prompt: string; attachments: PromptAttachment[] } | StartFirst
 ): Promise<boolean> {
+  personActed()
+  const land = landsLater()
   // What the host says now, not what this window heard when it opened (`currentDescriptor`).
   if ((await currentDescriptor(harness))?.live !== true) {
     sayUnavailable(harness)
@@ -644,11 +649,11 @@ export async function startInThread(
   // It starts where the Thread it was opened beside runs (its access, or plan mode), with that Thread's harness.
   const mode = draft.access?.harness === harness ? draft.access.mode : undefined
   const where = { ...placement, ...(mode && { modeId: mode }) }
-  const started = "prompt" in first
-    ? await acp.startFresh(harness, draft.cwd, first.prompt, first.attachments, first.prompt, undefined, where)
-    : await acp.startWith(harness, draft.cwd, first, where)
+  const started = await land(() => "prompt" in first
+    ? acp.startFresh(harness, draft.cwd, first.prompt, first.attachments, first.prompt, undefined, where)
+    : acp.startWith(harness, draft.cwd, first, where))
   if (started) discardSessionDraft(draft.thread)
-  else if (!activeAcp(acpStore.get()) && !viewSlot(threadsStore.get())) showDraft(placed)
+  else if (!activeAcp(acpStore.get()) && !viewSlot(threadsStore.get())) land(() => showDraft(placed))
   else putSessionDraft(placed, false)
   return started
 }

@@ -3,6 +3,7 @@ import { automations, automationsStore, automationView } from "@/state/automatio
 import { automationsPane, inboxViewStore } from "@/state/inbox-view"
 import { setPref } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
+import { landsLater } from "@/state/screen-origin"
 import { stage } from "@/state/stage"
 import { viewer } from "@/state/viewer"
 
@@ -92,9 +93,12 @@ export function duplicateAutomation(project: string, id: string): void {
 
 /** "Make this an automation": the editor on what the Thread's first prompt and start make. */
 export async function automationFromThread(conversationId: string, title?: string): Promise<void> {
+  // The draft is read from the Thread's host, seconds away on a slow link: its editor opens as the window's once
+  // something was asked since, such as an ask held for its listing, which still opens.
+  const land = landsLater()
   const draft = await automations.draft(conversationId)
   if (!draft) return
-  openAutomations({ kind: "edit", project: draft.project, seed: draft.definition, source: "thread", ...(title && { from: title }) })
+  land(() => openAutomations({ kind: "edit", project: draft.project, seed: draft.definition, source: "thread", ...(title && { from: title }) }))
 }
 
 /** Back a page: the editor to where it was opened from, a page to the list, the list to the conversation. */

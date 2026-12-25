@@ -18,6 +18,8 @@ import {
 } from "@/state/thread-sessions"
 import type { ViewedThread } from "@/state/thread-state"
 import { threadsStore } from "@/state/thread-store"
+import { heldOpen } from "@/state/open-when-listed"
+import { asWindow } from "@/state/screen-origin"
 import { readThreadForPane, useRememberedThreads } from "@/state/thread-viewing"
 import { AGENT_TAB_ID, viewer, viewerStore, type PaneSession, type PaneSide, type ViewerState } from "@/state/viewer"
 
@@ -48,14 +50,14 @@ export function tabFor(session: PaneSession): SessionTab | undefined {
  * becomes the active conversation; until it has, that pane keeps showing it
  * from its binding, so nothing flashes in between.
  */
-function apply(sessions: Record<string, PaneSession | undefined>, focus: string): void {
+function apply(sessions: Record<string, PaneSession | undefined>, focus: string, intent: "person" | "restore" = "person"): void {
   const target = sessions[focus]
   const from = onScreenSession()
   const settled = !target || same(from, target)
   const tab = target && !settled ? tabFor(target) : undefined
   pendingFrom = tab ? from : undefined
   viewer.bindPanes({ ...sessions, [focus]: tab ? target : undefined }, focus)
-  if (tab) openSessionTab(tab)
+  if (tab) openSessionTab(tab, intent)
 }
 
 /** What was on screen when the focused pane's binding was set, while it waits to become active. */
@@ -81,6 +83,8 @@ export function openTabInPane(paneId: string, thread: string | undefined, tab: S
  * that follows puts that Thread beside what was there, not over it.
  */
 export function openInPane(tab: SessionTab, thread: string, side: PaneSide, shown?: PaneSession): boolean {
+  // The person's open, even where the pane in focus keeps showing what it did (`open-when-listed.ts`).
+  inboxView.pendingOpen()
   const state = viewerStore.get()
   const session = { thread, tab: tab.id }
   const focusedShows = shown ?? onScreenSession()
@@ -161,12 +165,15 @@ export function focusWorkbenchPane(paneId: string): void {
   apply({ ...leaving, [paneId]: pane.session }, paneId)
 }
 
-/** Close a pane; the one left shows what it showed and takes focus. */
-export function closeWorkbenchPane(paneId: string): void {
+/**
+ * Close a pane; the one left shows what it showed and takes focus. `restore`: the window closes it itself, so showing
+ * what's left claims nothing of the person's.
+ */
+export function closeWorkbenchPane(paneId: string, intent: "person" | "restore" = "person"): void {
   const state = viewerStore.get()
   const remaining = state.panes.find((candidate) => candidate.id !== paneId)
   viewer.closePane(paneId)
-  if (remaining?.session) apply({ [remaining.id]: remaining.session }, remaining.id)
+  if (remaining?.session) apply({ [remaining.id]: remaining.session }, remaining.id, intent)
 }
 
 /**
@@ -175,13 +182,14 @@ export function closeWorkbenchPane(paneId: string): void {
  * follows the rail again.
  */
 export function watchSessionPanes(restoreWaitMs = RESTORE_WAIT_MS): () => void {
-  const settle = () => {
+  // What this does to the panes is the window's keeping, not the person's doing (`asWindow`).
+  const settle = () => asWindow(() => {
     const state = viewerStore.get()
     // A pane beside the focused one whose Session is gone (its Thread closed, archived or moved) goes with it, rather
     // than staying on screen to say so.
     const gone = state.panes.find((pane) => pane.id !== state.focusedPaneId && pane.session && isGone(pane.session))
     if (gone && state.panes.length > 1) {
-      closeWorkbenchPane(gone.id)
+      closeWorkbenchPane(gone.id, "restore")
       return
     }
     const focused = state.panes.find((pane) => pane.id === state.focusedPaneId)
@@ -192,7 +200,7 @@ export function watchSessionPanes(restoreWaitMs = RESTORE_WAIT_MS): () => void {
       pendingFrom = undefined
       viewer.bindPanes({ [focused.id]: undefined }, focused.id)
     }
-  }
+  })
   const stops = [viewerStore, threadsStore, acpStore, threadGroupsStore].map((store) => store.subscribe(settle))
   const stopLayout = keepPaneLayout(restoreWaitMs)
   return () => {
@@ -267,9 +275,12 @@ function keepPaneLayout(waitMs: number): () => void {
       save()
     }, waitMs)
   }
-  const restore = () => {
+  // The window putting back what it showed is its own doing (`asWindow`), so a conversation it holds for its listing
+  // (`open-when-listed.ts`) still opens. The focused Thread is read after a wait, past any scope, so it gives way to a
+  // held open instead, as to anything opened first: that open is what the focused pane shows next.
+  const restore = () => asWindow(() => {
     // Anything you open first wins over what the window showed before.
-    if (focused && (onScreenSession() || acpStore.get().activeKey || threadsStore.get().opening)) focused = undefined
+    if (focused && (onScreenSession() || acpStore.get().activeKey || threadsStore.get().opening || heldOpen())) focused = undefined
     if (resting && viewerStore.get().panes.length > 1) resting = undefined
     if (focused) {
       const state = arrived(focused)
@@ -291,7 +302,7 @@ function keepPaneLayout(waitMs: number): () => void {
       const added = viewer.openAgentPane(split === "right" ? (first ? "left" : "right") : first ? "up" : "down", session)
       if (added && only) apply({ [only.id]: undefined, [added]: session }, only.id)
     }
-  }
+  })
   // Recomputed only when what's on screen or the panes change, never per token.
   let seen = ""
   let seenViewer: ViewerState | undefined

@@ -756,7 +756,7 @@ export class HarnessProfiles {
         if (moved) await this.forgetAccount(scope)
         // With none, whether the harness has a sign-in here says what the person can do: sign in, or ask again.
         profile = last
-          ? { ...last, pending: false, configurationError: `${message} Showing the last discovered settings.` }
+          ? { ...last, pending: false, configurationError: `${sentence(message)} Showing the last discovered settings.` }
           : unavailableProviderProfile(loader, message, await this.host.accounts.signedIn(loader.provider).catch(() => false))
       }
       this.signInMoved.delete(loader.provider)
@@ -807,4 +807,10 @@ export class HarnessProfiles {
     request.catch(() => {})
     return request
   }
+}
+
+/** `message` as a sentence that another can follow: trimmed, and ended once. */
+function sentence(message: string): string {
+  const said = message.trim()
+  return /[.!?]["')]?$/.test(said) ? said : `${said}.`
 }

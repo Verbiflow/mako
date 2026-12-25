@@ -23,6 +23,7 @@ import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
+import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { deskOfFin, earlyStops, indexRow, placedFinProof } from "./lib/scorecard-fin.ts"
 import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
@@ -161,6 +162,7 @@ type Kind = (typeof KINDS)[number]
 // Each schema is made once here: one made in a function is made and compiled again on every call.
 const TextSchema = z.string()
 const CountSchema = z.number()
+const RestoredSchema = z.object({ ms: z.number(), held: z.boolean() })
 const RailOpenedSchema = z.object({ listedAt: z.number(), relisted: z.literal(true).optional(), failed: z.string().optional() })
 const MaybeCountSchema = z.number().optional()
 const FlagSchema = z.boolean()
@@ -392,7 +394,9 @@ async function device(): Promise<void> {
   const seen = new Map<string, number>()
   const rereads: Array<{ at: number; why: string; bytes: number }> = []
   let state: typeof import("../src/state/live-recovery.ts") | undefined
+  let deskBridge: ReturnType<typeof createMakoBridge> | undefined
   let acp: typeof import("../src/state/acp-state.ts") | undefined
+  let held: typeof import("../src/state/open-when-listed.ts") | undefined
   let listings: ReturnType<typeof listingTimes> | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
 
@@ -531,7 +535,7 @@ async function device(): Promise<void> {
       if (state) return true
       Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => setTimeout(run, 16) })
       const listeners = new Set<(event: HostEvent) => void>()
-      const bridge = createMakoBridge({
+      const bridge = deskBridge = createMakoBridge({
         async invoke<Result>(channel: string, ...callArgs: unknown[]) {
           const encoded = await invokeRuntimeEncoded(socket, client, channel, callArgs)
           if (channel === "mako:live-read" || channel === "mako:live-snapshot") {
@@ -553,6 +557,7 @@ async function device(): Promise<void> {
       Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: bridge } })
       state = await import("../src/state/live-recovery.ts")
       acp = await import("../src/state/acp-state.ts")
+      held = await import("../src/state/open-when-listed.ts")
       listings = listingTimes(acp.acpStore, now)
       projection = await import("../src/state/live-projection.ts")
       const desk = state
@@ -583,6 +588,21 @@ async function device(): Promise<void> {
       }, () => say({ ev: "events-ended", at: now() }), { history: true, live: WINDOW_LIVE_FORM })
       setInterval(scan, 50).unref()
       return true
+    },
+    /**
+     * The desk's start, as a window opening on the conversation the app last showed, made as its owner creates it
+     * (`restoreAtStart`). Its reads are counted apart from the rereads the scorecard compares across runs.
+     */
+    restore: async (args) => {
+      const conversation = TextSchema.parse(args.conversation)
+      followed.add(conversation)
+      if (!state || !acp || !held || !deskBridge) throw new Error("no desk")
+      const bridge = deskBridge
+      const from = rereads.length
+      const restored = await restoreAtStart({ boot: () => bridge.boot(), hydrateLiveSummaries: state.hydrateLiveSummaries, store: acp.acpStore, heldOpen: held.heldOpen }, conversation)
+      for (const read of rereads.slice(from)) read.why = `restore:${read.why}`
+      scan()
+      return { ms: restored.ms, held: restored.held }
     },
     /**
      * Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease; says what the
@@ -1331,6 +1351,11 @@ async function driver(): Promise<void> {
   // When the owner was asked to create each, by the driver's clock: how long the watcher's desk took to list it from
   // then is a person's wait.
   const created = new Map([[conversation, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] }))]])
+  // The watcher's desk starts on the conversation as its owner creates it, as a window opening on the one the app last
+  // showed: on a slow link it isn't listed there yet, and the start holds it for the listing.
+  const restoring = watcher.ask("restore", { conversation })
+  // Awaited once the owner's first turn is done; a run that stops before then says why it stopped, not this.
+  restoring.catch(() => {})
   await owner.ask("open", { conversation })
   // The owner's turn must reach the stand-in model: a harness that found a real sign-in stops the scorecard here.
   let heard = false
@@ -1361,6 +1386,8 @@ async function driver(): Promise<void> {
   await idle(owner, approvals)
   progress(`tools offered: ${JSON.stringify(await owner.ask("tools"))}`)
   if (process.env.SCORECARD_PROMPTS) await owner.ask("dumpPrompt", { path: process.env.SCORECARD_PROMPTS })
+  const restored = RestoredSchema.parse(await restoring)
+  progress(`the watcher's desk opened the conversation at its start, ${restored.held ? "held until it was listed" : "listed already"}, read ${Math.round(restored.ms)} ms later`)
   // The watcher opens both, as a desk opening them from its rail: each once it's listed, waited for once. One whose
   // read then fails is said as not opened, so what it then didn't draw isn't taken for drawn nothing.
   const unopened: Opened = { listedMs: NaN }

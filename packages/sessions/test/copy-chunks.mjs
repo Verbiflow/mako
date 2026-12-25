@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { placeCopy, writeCopy } from "../dist/copy-writes.js"
@@ -12,6 +12,7 @@ import { ReadingCopies } from "../dist/reading-copies.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { statRecord } from "../dist/record-files.js"
 import { Chunker } from "../dist/record-chunks.js"
+import { takingPath } from "../dist/record-intents.js"
 import { probeLock } from "../dist/record-locks.js"
 import { SCHEMA_VERSION } from "../dist/record-format.js"
 import { RecordStore } from "../dist/record-store.js"
@@ -887,11 +888,11 @@ test("a lock a crash left half taken on macOS is cleared once its process is gon
     const crashed = `${createHash("sha256").update("crashed").digest("hex").slice(0, 36)}`
     const taking = `${createHash("sha256").update("taking").digest("hex").slice(0, 36)}`
     await writeFile(join(owners, `${crashed}.lock`), "")
-    await writeFile(join(owners, `${crashed}.${exited}.taking`), "")
-    await writeFile(join(owners, `${taking}.${process.pid}.taking`), "")
+    await writeFile(takingPath(join(folder, "store"), crashed, exited), "")
+    await writeFile(takingPath(join(folder, "store"), taking), "")
     const done = await supersedeOutside(join(folder, "store"))
     assert.equal(done.stopped, null, "a taking file stops nothing")
-    assert.deepEqual((await readdir(owners)).sort(), [`${taking}.${process.pid}.taking`], "the crashed owner's lock and taking file cleared; a running process's taking file kept")
+    assert.deepEqual((await readdir(owners)).sort(), [basename(takingPath(join(folder, "store"), taking))], "the crashed owner's lock and taking file cleared; a running process's taking file kept")
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
