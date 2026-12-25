@@ -1208,6 +1208,100 @@ await test("what the person began before an ask, landing after it, leaves the as
   assert.deepEqual(wrong, [], "each lands as the window's once the person asked since")
 })
 
+await test("each action's late change lands as the origin it took as it began: an ask made meanwhile still opens", async () => {
+  const { openRunThread } = await import("../src/state/automations")
+  const { historyBrowser } = await import("../src/state/cloud-history")
+  const { submitTransfer } = await import("../src/state/live-transfers")
+  const here = (snapshot: LiveSnapshot): LiveSnapshot => ({ ...snapshot, elsewhere: undefined })
+  const showing = (id: string) => acpStore.get().activeKey === id
+  const viewed = (path: string) => [threadsStore.get().viewing?.ref.path, threadsStore.get().opening?.ref.path].includes(path)
+  // Each: the bridge call it awaits, held until the ask is made, and whether what it changes late still shows, as the
+  // window's (a late open that's only an open doesn't land at all).
+  const cases: { how: string; method?: "cloudHistory" | "liveTransfer" | "resolveContinuation" | "liveFork"; answer?: () => unknown; begin: () => Promise<unknown>; landed: () => boolean; lands: boolean; before?: () => Promise<void> }[] = []
+  {
+    const run = elsewhere(1101)
+    cases.push({ how: "a run's Thread", begin: () => openRunThread({ thread: { conversation: run.session.id } as never }), landed: () => showing(run.session.id), lands: false, before: async () => list(run) })
+  }
+  {
+    const ref = nativeThread(61)
+    const row = { id: "history-61", session: ref.sessionId!, harness: ref.harness, activity: 0, owner: "someone" }
+    cases.push({ how: "a Cloud history row", method: "cloudHistory", answer: () => ({ kind: "local", target: { kind: "native", ref } }), begin: () => historyBrowser.openLocal(row), landed: () => viewed(ref.path), lands: false })
+  }
+  {
+    const switched = elsewhere(1103)
+    const ref = nativeThread(63)
+    cases.push({
+      how: "a harness switch", method: "liveTransfer", answer: () => switched,
+      // The viewer still shows a Thread over the conversation being switched, which it leaves for the live one.
+      before: async () => {
+        list(switched)
+        acp.open(personNow(), switched.session.id)
+        await settled()
+        threadsStore.set({ viewing: { ref } as never })
+      },
+      begin: () => submitTransfer(personNow(), switched.session.id, { id: crypto.randomUUID(), provider: "codex", text: "", attachments: [] }),
+      landed: () => !viewed(ref.path), lands: true,
+    })
+  }
+  for (const [n, how] of [[1105, "an attached open"], [1107, "an attached reply"]] as const) {
+    const attached = here(elsewhere(n))
+    const ref = nativeThread(n - 1040)
+    cases.push({
+      how, method: "resolveContinuation", answer: () => ({ transport: "attached", conversationId: attached.session.id, snapshot: attached }),
+      begin: () => how === "an attached open" ? acp.openInteractive(personNow(), ref) : acp.resumeAndSend(personNow(), ref, "go on"),
+      landed: () => showing(attached.session.id), lands: true,
+    })
+  }
+  {
+    const captured = here(elsewhere(1109))
+    const fork = here(elsewhere(1110))
+    const ref = nativeThread(69)
+    cases.push({
+      how: "a fork at a message", method: "liveFork", answer: () => fork,
+      before: async () => void mock.method(getMako(), "liveCapture", async () => captured),
+      begin: () => threads.forkAt(personNow(), ref, { index: 0 }, "claude"),
+      landed: () => showing(fork.session.id), lands: true,
+    })
+  }
+  const wrong: string[] = []
+  for (const [i, { how, method, answer, begin, landed, lands, before }] of cases.entries()) {
+    const shownBefore = elsewhere(1121 + i)
+    list(shownBefore)
+    acp.open(personNow(), shownBefore.session.id)
+    await settled()
+    await before?.()
+    let release: (() => void) | undefined
+    const slow = method ? mock.method(getMako(), method, () => new Promise((resolve) => { release = () => resolve(answer?.()) })) : undefined
+    const asked = elsewhere(1141 + i)
+    try {
+      // The ask comes as the action awaits what it asked of the host, before what it began lands.
+      const began = begin().catch(() => undefined)
+      for (let n = 0; method && !release && n < 200; n++) await tick()
+      if (method && !release) throw new Error(`${how}: never asked the host (${method})`)
+      openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
+      release?.()
+      await began
+      await settled()
+      assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, `${how}: landing after the ask let it go`)
+      assert.equal(landed(), lands, lands ? `${how}: what it changes shows, as the window's` : `${how}: an open made after the ask doesn't land`)
+      list(asked)
+      await settled()
+      assert.ok(shown(asked.session.id), `${how}: the ask opens once listed`)
+    } catch (error) {
+      wrong.push(error instanceof Error ? error.message : String(error))
+    } finally {
+      slow?.mock.restore()
+    }
+  }
+  assert.deepEqual(wrong, [], "each lands as the origin it took as it began")
+  // With nothing asked meanwhile, a run's Thread opens as the person's.
+  const run = elsewhere(1161)
+  list(run)
+  await openRunThread({ thread: { conversation: run.session.id } as never })
+  await settled()
+  assert.ok(showing(run.session.id), "a run's Thread opens when nothing was asked meanwhile")
+})
+
 await test("a plan's build that sends once it's claimed, after an ask, leaves the ask standing", async () => {
   const { buildPlan } = await import("../src/state/plan-mode")
   const { proposedPlanBlock } = await import("@mako/sessions/content")
