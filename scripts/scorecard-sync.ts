@@ -25,7 +25,7 @@ import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/score
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
 import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { deskOfFin, earlyStops, fileServer, finCloud, indexRow, listenedHereToo, placedFinProof } from "./lib/scorecard-fin.ts"
+import { deskOfFin, earlyStops, fileServer, finCloud, finRefusal, indexRow, listenedHereToo, placedFinProof } from "./lib/scorecard-fin.ts"
 import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
@@ -145,8 +145,8 @@ if (values["stop-owner-early"] && (values.role === "device" || values.remote !==
   throw new Error("--stop-owner-early is a test's, for a driver with --owner local and no --remote")
 // The Fin's project is made on this computer, where its Apex runs and the owner's checkout has to be: the Fin can be
 // placed on another computer (`--remote`, the watcher there), its Apex can't be there.
-if (values.fin && values.owner !== "local")
-  throw new Error("--fin makes the Fin's project on this computer, where its Apex runs: run it with --owner local, and --remote naming the computer to place the Fin on")
+const finRefused = finRefusal({ fin: values.fin, owner: values.owner })
+if (finRefused) throw new Error(finRefused)
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
 // A silence that isn't a number of milliseconds would end the device at its first tick, or never (Infinity is one, and

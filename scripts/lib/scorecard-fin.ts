@@ -100,6 +100,13 @@ export async function deskOfFin(apex: string, child: string): Promise<JsonValue>
  * forwarded to there, which the device here reaches its own link at too (`listenedHereToo`); with both here, the
  * cloud's own.
  */
+/** Why a --fin run's options can't work, or nothing when they can: its Apex runs here, so its owner must too. */
+export function finRefusal(options: { fin: boolean; owner: string }): string | undefined {
+  if (options.fin && options.owner !== "local")
+    return "--fin makes the Fin's project on this computer, where its Apex runs: run it with --owner local, and --remote naming the computer to place the Fin on"
+  return undefined
+}
+
 export function finCloud(cloudUrl: string, remoteLinkPort: number | undefined): string {
   return remoteLinkPort === undefined ? cloudUrl : `http://127.0.0.1:${remoteLinkPort}`
 }

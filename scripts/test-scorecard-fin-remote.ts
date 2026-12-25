@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { cloneableRemote } from "@mako/host/contracts/place-checkout"
-import { cloneable, fileServer, finCloud, listenedHereToo, type Forwarded } from "./lib/scorecard-fin.ts"
+import { cloneable, fileServer, finCloud, finRefusal, listenedHereToo, type Forwarded } from "./lib/scorecard-fin.ts"
 import { forwardPort } from "./lib/scorecard-sweep.ts"
 
 // `--fin` with the watcher on another computer (`--remote`): the Fin it places there is the case that matters, a Fin placed on a
@@ -135,11 +135,22 @@ try {
 }
 
 // What still can't work is refused before anything starts, saying what to run instead; the watcher on another computer
-// isn't.
-const run = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--fin", ...args], { encoding: "utf8", timeout: 60_000, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" } })
-const ownerThere = run("--owner", "remote", "--remote", "someone@example.invalid")
-assert.ok(ownerThere.status !== 0 && ownerThere.stderr.includes("--fin makes the Fin's project on this computer, where its Apex runs: run it with --owner local, and --remote naming the computer to place the Fin on"), `--fin with its Apex on another computer is refused: ${ownerThere.stderr.slice(-1_000)}`)
-const watcherThere = run("--owner", "local", "--remote", "someone@example.invalid")
-assert.ok(!watcherThere.stderr.includes("--fin makes the Fin's project") && !watcherThere.stderr.includes("--fin runs both devices on this computer"), `--fin with the watcher on another computer isn't: ${watcherThere.stderr.slice(-1_000)}`)
+// isn't. The options are checked as the driver checks them, without starting one.
+const refusal = "--fin makes the Fin's project on this computer, where its Apex runs: run it with --owner local, and --remote naming the computer to place the Fin on"
+assert.equal(finRefusal({ fin: true, owner: "remote" }), refusal, "--fin with its Apex on another computer is refused")
+assert.equal(finRefusal({ fin: true, owner: "local" }), undefined, "--fin with the watcher on another computer isn't")
+assert.equal(finRefusal({ fin: false, owner: "remote" }), undefined, "nor is a run without --fin")
+// The driver refuses it before anything starts: with an `ssh` here that notes any call, none is made.
+const stands = mkdtempSync(join(tmpdir(), "scorecard-fin-ssh-"))
+try {
+  writeFileSync(join(stands, "ssh"), `#!/bin/sh\necho "$@" >> "${join(stands, "called")}"\nexit 255\n`, { mode: 0o755 })
+  const refused = spawnSync(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--fin", "--owner", "remote", "--remote", "someone@example.invalid"], {
+    encoding: "utf8", timeout: 60_000, env: { ...process.env, PATH: `${stands}:${process.env.PATH ?? ""}`, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" },
+  })
+  assert.ok(refused.status !== 0 && refused.stderr.includes(refusal), `the driver refuses it: ${refused.stderr.slice(-1_000)}`)
+  assert.ok(!existsSync(join(stands, "called")), "before any ssh")
+} finally {
+  rmSync(stands, { recursive: true, force: true })
+}
 assert.ok(!existsSync(above), "its folder is gone")
 console.log("scorecard fin remote: the watcher on another computer is told the cloud at its link's port there, a port free on both, and clones the Fin's project from the address it's served at; only its Apex there is refused")
