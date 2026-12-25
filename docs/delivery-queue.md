@@ -182,8 +182,9 @@ it didn't raise, and a question's answer goes as the request of the question's i
 watcher's host with its operation id and sent again as that same operation each time something says its owner may be
 back: this computer's own link to the gateway opening again or a wake (every owner), or, for that owner alone, a
 direct route to it opening or closing (an answer then goes over a direct route that opened as an operation of its
-own, since an operation keeps to the path it first took, and its owner settles it by its own id whichever path gets
-there), the account saying it woke (`device-quiet` with no `since`), its own events
+own, since an operation keeps to the path it first took; its owner takes it once whichever path gets there, and
+refuses the second when it took the first, as an approval already answered or an ask no longer open, so after a try
+that may have landed that refusal is said as perhaps taken, and the window reads it back), the account saying it woke (`device-quiet` with no `since`), its own events
 arriving, or a check of it answering, and a cloud Thread's machine once it answers. Nothing on the watcher polls while an
 answer waits. A device whose link blips for less than the account's quiet threshold is never said quiet, so never
 said awake, and one whose agent waits for this very answer sends no events, so the gateway covers that case: it keeps a
@@ -204,16 +205,24 @@ back. The same answer given again while one is held (another window, a reload) j
 before anything reached it refuses the answer as it refuses any change there, unless an earlier try may have reached
 it.
 
-An answer on its way is kept on disk from its first try until its owner settles it, it's taken back or it's let go
-(`KeptAnswers`, `cloud/kept-answers.json`), so a host that stops (the person quits Mako, it updates, or it crashes)
-doesn't lose it: as the host starts, its windows list it as waiting at once, and once the account's list is read it
-goes again as the same gateway operation, under the same correlation ID, which its owner settles once by the answer's
-own id. One whose Thread isn't listed here any more, runs elsewhere now, or was given under another account or device
-is let go, said as that. A stop waits for the file to be written. Each answer costs one durable rewrite of that file as
-it starts and one as it ends, about 700 bytes on disk while it's on its way (26 bytes with none), and the same in
-memory. A message needs none of this: its sender's outbox keeps it and follows it by its receipt. Before, an answer
-waiting hours for an asleep device lived only in the host's memory: quitting dropped it, and the card asked again on
-the device that gave it as though the person never had.
+An answer on its way is kept on disk from when it's first held until it ends here (`KeptAnswers`,
+`cloud/kept-answers.json`), so a host that stops (the person quits Mako, it updates, or it crashes) doesn't lose it:
+as the host starts, its windows list it as waiting at once, and once the account's list is read it goes again as the
+same gateway operation, under the same correlation ID, which its owner settles once by the answer's own id. Its fate
+has one owner at a time: what the host that stopped left until it's held again, then `HeldWrites`. Taken back before
+it's held again, even while it's on its way to being held, it never goes. The host that stopped tried it, so it's said
+as perhaps taken when it's taken back or let go, and the window reads it back. One whose Thread isn't listed here any
+more, runs elsewhere now, or was given under another account or device is let go, said as that, and so is one that
+isn't a call this host makes (`channel` one held on loss, `args` as that call reads them): the file is the person's
+own, but it's never trusted to send anything else. The same answer given again while one is held joins it and keeps
+its operation. A stop waits for the file to be written. Each answer costs one durable rewrite of that file as it's held
+and one as it ends, a few hundred bytes plus the person's words, kept once, on disk while it's on its way (26 bytes
+with none), and the same in memory; an answer that would take the file past 1 MiB (`KEPT_BYTES`) isn't kept, and goes
+with the host if it stops. A window that gives an answer leaves it in the profile's storage until it says how it
+ended, so a window that starts after the app did takes it up and says so, even when the host lets it go as it starts.
+A message needs none of this: its sender's outbox keeps it and follows it by its receipt. Before, an answer waiting
+hours for an asleep device lived only in the host's memory: quitting dropped it, and the card asked again on the
+device that gave it as though the person never had.
 
 The host tells its windows which answers it's sending, and how each ended (`held-writes`, `contracts/held-writes.ts`;
 a window reads the list with `mako:held-writes` as it starts and after a reconnect). Every window's card says

@@ -13,7 +13,14 @@ import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/ho
  * first went to (`SendAgain`, `mako:live-resend`), never as itself: a repeat of one could reach an owner without the
  * first's receipt, a restored or restarted one, and be taken twice.
  */
-export const heldOnLoss: ReadonlySet<string> = new Set(["mako:live-permission"])
+export const HELD_ON_LOSS = ["mako:live-permission"] as const
+export const heldOnLoss: ReadonlySet<string> = new Set(HELD_ON_LOSS)
+
+export type HeldOnLossChannel = (typeof HELD_ON_LOSS)[number]
+
+export function isHeldOnLoss(channel: string): channel is HeldOnLossChannel {
+  return heldOnLoss.has(channel)
+}
 
 type HeldLog = (message: string, fields: Record<string, string | number>) => void
 
@@ -35,13 +42,33 @@ type Stopped = { outcome: "cancelled" | "dropped"; reason: string }
 /** Why what's held for a conversation is let go here: no longer listed, moved to another owner, or under another account. */
 export type DropWhy = "unlisted" | "moved" | "account"
 
-/** How a held write goes: a message's way to go again once lost. */
+/**
+ * How a held write goes: a message's way to go again once lost; for an answer a host that stopped tried, that try's
+ * loss (`lost`), so it's held as perhaps taken from the start; and what's done as it's first held here (`began`) and as
+ * it ends here (`ended`, not as this host stops), which keeps an answer on disk meanwhile. A write made again that
+ * joins the one held changes none of these.
+ */
 export type HeldHow<T> = {
   again?: SendAgain<T>
+  lost?: RuntimeDisconnectedError
+  began?: () => void
+  ended?: () => void
+}
+
+/**
+ * A refusal its owner gave an answer's try sent as a new operation (over a direct route that opened) after an earlier
+ * try may have reached it: the owner may have refused it for having taken that one (an approval already answered, an
+ * ask no longer open), so it ends as unconfirmed, and the window reads it back.
+ */
+export class RefusedAfterLossError extends Error {
+  constructor(reason: string) {
+    super(`${reason} It may have reached its device before the link dropped.`)
+  }
 }
 
 type Held<T> = {
   of: HeldFor
+  how: HeldHow<T>
   /** A message's way to go again once lost; an answer goes again as itself. */
   again?: SendAgain<T>
   /** The loss that may have reached the owner, once one did: from then on it's said as perhaps taken. */
@@ -108,17 +135,18 @@ export class HeldWrites<T> {
    * write on its way) keeps it until `back` is next called for its owner, and it goes again; the owner's answer, a value
    * or a refusal, settles it. An owner the cloud found off before anything reached it refuses it as that, as any call
    * to a device that's off is, unless an earlier try may have reached it: then it waits for the owner too. `send` is
-   * one operation: every call of it carries the same id. `key` names what it sends.
+   * one operation, mostly: every call of it carries the same id, and it's told whether an earlier try may have reached
+   * the owner. `key` names what it sends.
    *
    * With `again` (a message or steer), a loss known to precede its owner fails at once, as it would unheld: its sender's
    * outbox sends it again in order. One that may have reached the owner is held, and `again` goes in its place.
    */
-  deliver(key: string, of: HeldFor, send: () => Promise<T>, how: HeldHow<T> = {}): Promise<T> {
+  deliver(key: string, of: HeldFor, send: (uncertain: boolean) => Promise<T>, how: HeldHow<T> = {}): Promise<T> {
     return this.#join(key, of, send, how, undefined)
   }
 
   /** `lost`: the loss of the one this was made again after, which it keeps: a message lost once never goes as itself. */
-  #join(key: string, of: HeldFor, send: () => Promise<T>, how: HeldHow<T>, lost: RuntimeDisconnectedError | undefined): Promise<T> {
+  #join(key: string, of: HeldFor, send: (uncertain: boolean) => Promise<T>, how: HeldHow<T>, lost: RuntimeDisconnectedError | undefined): Promise<T> {
     const joined = this.#held.get(key)
     // Taken back while a try was on its way, and made again: it goes once that try ends, as its answer if it landed.
     // It doesn't keep the first's place among its conversation's writes: the person made it again after the writes
@@ -132,8 +160,9 @@ export class HeldWrites<T> {
     }
     if (joined) return joined.delivered
     const { again } = how
-    const carried = again && lost
-    const held: Held<T> = { of, ...again && { again }, ...carried && { lost: carried }, listed: !again || !!carried }
+    const carried = how.lost ?? (again && lost)
+    const held: Held<T> = { of, how, ...again && { again }, ...carried && { lost: carried }, listed: !again || !!carried }
+    how.began?.()
     const delivered = this.#settle(key, held, send)
     this.#held.set(key, { held, delivered })
     if (held.listed) this.#changed(this.held())
@@ -141,7 +170,7 @@ export class HeldWrites<T> {
   }
 
   /** Delivers it, and tells the windows how it ended. */
-  async #settle(key: string, held: Held<T>, send: () => Promise<T>): Promise<T> {
+  async #settle(key: string, held: Held<T>, send: (uncertain: boolean) => Promise<T>): Promise<T> {
     try {
       const value = await this.#deliver(held, send)
       this.#end(key, held, { outcome: "taken" })
@@ -152,12 +181,12 @@ export class HeldWrites<T> {
       // A host that stops says nothing: its windows read what's held again as it's back. One stopped here says so, as
       // perhaps taken where a try may have reached its owner; a refusal its owner gave meanwhile is said as that.
       const stopped = held.stopped && error === held.stoppedWith ? { ...held.stopped, ...held.lost && { perhapsTaken: true as const } } : undefined
-      this.#end(key, held, stopped ?? (this.#closed ? undefined : error === held.lost ? { outcome: "unconfirmed", reason } : { outcome: "refused", reason }))
+      this.#end(key, held, stopped ?? (this.#closed ? undefined : error === held.lost || error instanceof RefusedAfterLossError ? { outcome: "unconfirmed", reason } : { outcome: "refused", reason }))
       throw error
     }
   }
 
-  async #deliver(held: Held<T>, send: () => Promise<T>): Promise<T> {
+  async #deliver(held: Held<T>, send: (uncertain: boolean) => Promise<T>): Promise<T> {
     for (let tries = 0; ; tries++) {
       // Armed before the try: an owner that comes back while it fails still has it sent again.
       const back = new Promise<boolean>((resolve) => (held.wake = resolve))
@@ -199,8 +228,8 @@ export class HeldWrites<T> {
   }
 
   /** One try: the write itself, or a lost message through its owner's check. */
-  #try(held: Held<T>, send: () => Promise<T>, tries: number): Promise<T> {
-    return held.lost && held.again ? this.#again(held.again, held.lost, tries) : send()
+  #try(held: Held<T>, send: (uncertain: boolean) => Promise<T>, tries: number): Promise<T> {
+    return held.lost && held.again ? this.#again(held.again, held.lost, tries) : send(!!held.lost)
   }
 
   /** Whether a write of `held`'s conversation made before it is still on its way or held. */
@@ -247,6 +276,8 @@ export class HeldWrites<T> {
   #end(key: string, held: Held<T>, ended: HeldWriteOutcome | undefined): void {
     if (this.#held.get(key)?.held !== held) return
     this.#held.delete(key)
+    // A host that stops keeps it, to send again as it starts.
+    if (!this.#closed) held.how.ended?.()
     this.#tried(held)
     // One held only behind it goes now, however it ended.
     const conversation = held.of.conversationId
