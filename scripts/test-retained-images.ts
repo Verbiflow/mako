@@ -251,8 +251,9 @@ try {
       ownLink.close()
     } }
   }
+  const forms: readonly LiveForm[] = [WHOLE_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, BASE_PATCH_LIVE_FORM]
   const rereadsByForm: Partial<Record<LiveForm, number>> = {}
-  for (const form of [WHOLE_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, BASE_PATCH_LIVE_FORM]) {
+  for (const form of forms) {
     const sent = await publishing(form)
     try {
       sent.own.watch(sent.ownLink, [id], undefined, { [id]: form })
@@ -281,7 +282,7 @@ try {
   // The gateway watched none of it while the direct watcher did, then watches it again, saying it relayed up to an
   // update from before (a host that started again, a conversation published again): it's never sent what only the
   // direct watcher was, the file among it, but told to read the conversation again.
-  for (const form of [WHOLE_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, BASE_PATCH_LIVE_FORM]) {
+  for (const form of forms) {
     const sent = await publishing(WHOLE_LIVE_FORM)
     try {
       sent.own.watch(sent.ownLink, [], {})
