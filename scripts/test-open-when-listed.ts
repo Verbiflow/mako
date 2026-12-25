@@ -1354,7 +1354,7 @@ async function planBuild(n: number) {
 
 await test("a plan built in a new session, its cancel answered after the person opened another Thread, goes beside its own Thread and leaves theirs on screen", async () => {
   const { pendingPlan, setPendingPlan } = await import("../src/state/plan-choice")
-  const { newTabSettingsTarget } = await import("../src/state/composer-settings")
+  const { currentSettingsTarget, newTabSettingsTarget } = await import("../src/state/composer-settings")
   const { openSessionTab } = await import("../src/state/thread-sessions")
   const build = await planBuild(2013)
   const planOn = { kind: "mode", mode: "plan" } as const
@@ -1373,7 +1373,9 @@ await test("a plan built in a new session, its cancel answered after the person 
     openSessionTab({ kind: "draft", id: "kept", draft })
     await settled()
     assert.equal(threadGroupsStore.get().open, build.a.threadId, "the kept tab opens later")
-    assert.equal(pendingPlan(newTabSettingsTarget(draft.harness ?? "")), undefined, "out of plan mode")
+    const target = currentSettingsTarget()
+    assert.equal(target.harness, build.a.session.harness, "on the plan's agent")
+    assert.equal(pendingPlan(target), undefined, "out of plan mode")
   } finally {
     build.done()
   }
@@ -1401,6 +1403,23 @@ await test("a plan built in a new session, the person still on its Thread as the
     build.built()
     assert.equal(threadGroupsStore.get().open, build.a.threadId, "the new tab is on screen")
     assert.ok(build.focused(), "with its composer focused")
+  } finally {
+    build.done()
+  }
+})
+
+await test("a plan built in a new session, the person moving the screen without an open during the cancel, as a shared link does, keeps what they moved to", async () => {
+  const build = await planBuild(2043)
+  try {
+    // Settings › Account › Shared links activates directly (account-section.tsx): no explicit open moves the intent.
+    await build.build(async () => {
+      acp.activate(build.b.session.id)
+      await settled()
+    })
+    assert.equal(acpStore.get().activeKey, build.b.session.id, "the conversation the person moved to stays on screen")
+    build.built()
+    assert.notEqual(threadGroupsStore.get().open, build.a.threadId, "the new tab waits without taking the screen")
+    assert.equal(build.focused(), false, "nor the keyboard")
   } finally {
     build.done()
   }
