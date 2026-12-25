@@ -123,6 +123,8 @@ if (values["fail-stop"] && (values.role === "device" ? values.listen !== undefin
   throw new Error("--fail-stop is a test's, for a device on this computer or a driver with --owner local and no --remote")
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
+// A silence that isn't a number of milliseconds would end the device at its first tick, or never.
+if (values["driver-silence"] !== undefined && !(Number(values["driver-silence"]) > 0)) throw new Error(`--driver-silence is milliseconds, not ${JSON.stringify(values["driver-silence"])}`)
 
 const now = () => performance.timeOrigin + performance.now()
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -760,7 +762,7 @@ async function device(): Promise<void> {
   })
   process.stderr.write(`its folder is ${root}\n`)
   // A driver that has sent nothing for this long is gone though its channel never closed (a dropped link): it pings.
-  const silenceMs = values["driver-silence"] ? Number(values["driver-silence"]) : DRIVER_SILENCE_MS
+  const silenceMs = values["driver-silence"] === undefined ? DRIVER_SILENCE_MS : Number(values["driver-silence"])
   const silence = watchSilence(silenceMs, () => {
     process.stderr.write(`its driver has sent nothing for ${silenceMs / 1000} s; stopping\n`)
     end(DRIVER_GONE)
