@@ -1282,7 +1282,7 @@ test("an answer held for a device goes again once the device's lines come throug
   await soon("tried", () => calls.includes("host.live-permission"))
   await outlastRepeats(t)
   t.mock.timers.reset()
-  const waiting = async () => (await router.heldAnswers()).some((held) => held.waiting)
+  const waiting = async () => (await router.heldWrites()).some((held) => held.waiting)
   for (let turn = 0; turn < 300 && !(await waiting()); turn++) await new Promise((resolve) => setTimeout(resolve, 10))
   assert.ok(await waiting(), "held")
   // The Studio is reachable again. Its direct route drops, and the gateway picks up where it left off, bringing lines 3
@@ -1292,8 +1292,8 @@ test("an answer held for a device goes again once the device's lines come throug
   await until("picked up from the direct route", () => tails === 1 && revisions().includes(4))
   await until("taken", () => taken === 1)
   // Its reply on its way back, the hold ends a moment after the owner took it.
-  for (let turn = 0; turn < 300 && (await router.heldAnswers()).length; turn++) await new Promise((resolve) => setTimeout(resolve, 10))
-  assert.deepEqual(await router.heldAnswers(), [])
+  for (let turn = 0; turn < 300 && (await router.heldWrites()).length; turn++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual(await router.heldWrites(), [])
   assert.equal(taken, 1)
 })
 
