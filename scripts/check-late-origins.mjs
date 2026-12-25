@@ -190,7 +190,10 @@ function read(path, text, files) {
       if (state.late) {
         if (!marked(node, fn, source)) late.push({ line: at(node), call: callee, target: node.expression, in: where, direct: taking || writesScreen(node, source) })
       } else {
-        for (const record of own) taking ? (record.takes = true) : record.calls.push(node.expression)
+        for (const record of own) {
+          if (taking) record.takes = true
+          else record.calls.push(node.expression)
+        }
       }
       // A function handed by name to a callback that runs later is called late.
       const name = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : node.expression.getText(source)

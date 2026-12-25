@@ -1517,7 +1517,7 @@ await test("a project made on a slow host, after the person opened another, leav
 await test("a failed run's Show, pressed before an ask, opens Automations as the press: the ask still opens", async () => {
   const { noteAutomationRun } = await import("../src/state/automations")
   let press: (() => void) | undefined
-  const said = mock.method(toast, "error", (_title: unknown, options?: { action?: { onClick?: () => void } }) => {
+  const said = mock.method(toast, "error", (_title: string, options?: { action?: { onClick?: () => void } }) => {
     press = options?.action?.onClick
     return "fixture"
   })
