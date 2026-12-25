@@ -24,7 +24,7 @@ import { settleMessage } from "@/state/message-outbox"
 import { listedDraftKey } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
 import { openListed, openWhenListed } from "@/state/open-when-listed"
-import { asWindow } from "@/state/screen-origin"
+import { asWindow, personNow, type Origin } from "@/state/screen-origin"
 import type { LiveListing } from "@mako/host/contracts/host-events-boot"
 import { isHostReconnectingError, PEER_REFUSALS, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
@@ -1309,13 +1309,15 @@ export function listLive(summaries: LiveListing[], ownerBack = false): void {
   openListed()
 }
 
-/** A conversation this window restores or was asked to open, opened as the window's start opens one it lists. */
-function openRestored(id: string): void {
+/** A conversation this window restores, opened as `by`, the restore's origin, as the window's start opens one it lists. */
+function openRestored(id: string, by: Origin): void {
   const held = acpStore.get().conversations[id]
   if (!held) return
-  acpStore.set({ activeKey: id })
-  threadsStore.set({ composerHarness: held.harness })
-  refreshOnOpen(id)
+  by.apply(() => {
+    acpStore.set({ activeKey: id })
+    threadsStore.set({ composerHarness: held.harness })
+    refreshOnOpen(id)
+  })
 }
 
 function samePeer(held: LiveAcpConversation, summary: LiveSummary): boolean {
@@ -1373,6 +1375,8 @@ export function hydrateLiveSummaries(
     // The selected conversation may belong to another host and therefore be
     // absent from this host's boot list. Its persisted route can restore it.
     const key = selection.key
+    // The restore notes the person's intent as it begins: it gives way to whatever they open while it's read.
+    const by = personNow()
     asWindow(() => acpStore.set({ activeKey: key }))
     void hydrateLive(key, false, false, false, "open").then(() => {
       if (acpStore.get().activeKey !== key) return
@@ -1382,7 +1386,7 @@ export function hydrateLiveSummaries(
         // Another device's conversation this host doesn't list yet, on a slow link seconds after its owner did: the
         // listing that names it opens it.
         asWindow(() => acpStore.set({ activeKey: null }))
-        openWhenListed(key, "reload", openRestored)
+        openWhenListed(by, key, "reload", openRestored)
       }
     })
     return
@@ -1398,7 +1402,7 @@ export function hydrateLiveSummaries(
   // A first start whose last conversation this host doesn't list yet shows what it lists meanwhile, and that one once
   // it's listed.
   if (!chosen && !requested && shownLast && shownLast !== "new" && !summaries.some((summary) => summary.session.id === shownLast))
-    openWhenListed(shownLast, "launch", openRestored)
+    openWhenListed(personNow(), shownLast, "launch", openRestored)
 }
 
 /** Where a listing comes from: the host's first, one after it reconnected, a change, or a naming (`ownerBack`). */

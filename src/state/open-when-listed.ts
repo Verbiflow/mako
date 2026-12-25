@@ -1,6 +1,5 @@
 import { acpStore } from "@/state/acp-state"
-import { inboxView } from "@/state/inbox-view"
-import { onWindowChange, personNow, windowChanging, type Origin } from "@/state/screen-origin"
+import { onWindowChange, windowChanging, type Origin } from "@/state/screen-origin"
 import { threadsStore } from "@/state/thread-store"
 import { viewerStore } from "@/state/viewer"
 
@@ -69,13 +68,13 @@ function hold(ask: HeldOpen): void {
 
 /**
  * Opens `id` with `open` if this window lists it; else holds it until it's listed (`openListed`), handing `open` the
- * ask's origin. `by`: the person's intent, when the ask claimed it before something it awaited; by default a person's
- * ask claims it now, and a restore only notes it, so it doesn't count as the person's open.
+ * ask's origin, `ask`. A person's ask claims their intent as it's made (`inboxView.pendingOpen`); a restore only notes it
+ * (`personNow`), so it doesn't count as the person's open and gives way to whatever they open after. Either is taken
+ * where the ask began, before anything it awaited.
  */
-export function openWhenListed(id: string, cause: ListedOpenCause, open: (id: string, by: Origin) => void, by?: Origin): void {
+export function openWhenListed(ask: Origin, id: string, cause: ListedOpenCause, open: (id: string, by: Origin) => void): void {
   const restoring = restores.has(cause)
   if (restoring && held && !restores.has(held.cause) && held.by.mine()) return
-  const ask = by ?? (restoring ? personNow() : inboxView.pendingOpen())
   letGo()
   if (acpStore.get().conversations[id]) {
     if (ask.mine()) open(id, ask)

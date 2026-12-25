@@ -24,7 +24,7 @@ export async function openNotificationSubject(subject: NotificationSubject): Pro
       // slow link) opens once the listing names it, and one it never lists leaves the person where they were.
       const by = inboxView.pendingOpen()
       const { acp } = await import("@/state/acp")
-      openWhenListed(target.key, "notification", (key, held) => acp.open(held, key), by)
+      openWhenListed(by, target.key, "notification", (key, held) => acp.open(held, key))
       return
     }
     case "tab": {

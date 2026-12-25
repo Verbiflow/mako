@@ -700,7 +700,7 @@ function followEdits(git: GitStatus) {
  * only once the account's word reaches this host, seconds later on a slow link.
  */
 function openConversationFromMenuBar(id: string): void {
-  openWhenListed(id, "menu-bar", (key, by) => acp.open(by, key))
+  openWhenListed(inboxView.pendingOpen(), id, "menu-bar", (key, by) => acp.open(by, key))
 }
 
 function applyToActive(event: HostEvent) {
