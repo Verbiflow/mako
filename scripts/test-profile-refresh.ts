@@ -181,3 +181,19 @@ console.log("Profile refresh: a failed discovery retries with backoff until it a
   assert.equal(providerStore.get().contexts[key]?.configurationError, undefined)
 }
 console.log("Profile refresh: an account switch keeps the old list, marked stale, until the new one lands")
+
+// A host that kept the last discovered settings already says so: the desk shows its words once, not with its own
+// "Showing the last reported settings." after them.
+{
+  const key = providerProfileKey("kept", "/work")
+  const kept: HarnessProfile = { ...profile, id: "kept", models: [{ id: "kept-model", label: "Kept model", options: [] }], settings: { model: "kept-model" } }
+  const good = providers.load("kept", true, "/work")
+  requests.at(-1)!.resolve(kept)
+  await good
+  const failedRefresh = providers.load("kept", true, "/work")
+  requests.at(-1)!.resolve({ ...kept, configurationError: "Claude Code is unavailable. Showing the last discovered settings." })
+  await failedRefresh
+  assert.equal(providerStore.get().contexts[key]?.configurationError, "Claude Code is unavailable. Showing the last discovered settings.", "the host's notice is shown as it said it")
+  assert.equal(providerStore.get().contexts[key]?.settings?.model, "kept-model", "with the settings it kept")
+}
+console.log("Profile refresh: settings the host kept are shown with its notice alone")
