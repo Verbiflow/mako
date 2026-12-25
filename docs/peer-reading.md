@@ -862,9 +862,13 @@ said what it watches, which it does only when a watcher comes or goes or the lin
 
 Nothing of a conversation this host doesn't publish goes to the gateway or to the device's direct
 watchers, whenever it stopped being published: not a batch, a move's step, a running call's steps, an
-app's hint, or what a new link sends again. Each of these is sent to the gateway only through the one
-check of whether it watches the conversation and this host publishes it at that moment (`#watched`), and
-to direct watchers only while this host publishes it (`#directWatching`). Before, only batches were
+app's hint, what a new link sends again, or what a direct watcher resuming is sent of what it missed.
+Each of these is sent to the gateway only through the one check of whether it watches the conversation
+and this host publishes it at that moment (`#watched`). To direct watchers, batches and a move's steps
+stop at the same check of publication in `SessionPublisher.event`; a running call's steps and an app's
+hints go only while this host publishes it (`#directWatching`); and a watcher resuming is sent nothing
+kept of a conversation unpublished now, but told to read it again, which asks whether it's published, as
+a direct tail through the gateway (`mako:direct-tail`) is. Before, only batches were
 checked: a conversation unpublished between the gateway's watches still sent it the rest, and its direct
 watchers, devices of the same account, still heard its calls' steps and its app's hints. An update that
 isn't sent is still numbered. A conversation that missed a batch while unpublished, between the gateway's
