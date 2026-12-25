@@ -1488,7 +1488,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     fin: localFin,
     access: deps.peerHistory,
     shown: deps.shownFile,
-    toolImage: (id, path) => live.toolImage(id, path, history.imageRow(id, path)),
+    toolImage: (id, path) => live.retainedToolImage(id, path, history.imageRow(id, path)),
     snapshot: id => live.historySnapshot(id),
     data: thread => deps.workspaces.threadData?.path(thread),
     scratch: thread => deps.workspaces.scratch?.path(thread),

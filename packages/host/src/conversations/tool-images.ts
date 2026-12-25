@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
-import { readFileSync, statSync } from "node:fs"
-import { readFile } from "node:fs/promises"
+import { closeSync, fstatSync, openSync, readFileSync, statSync, type Stats } from "node:fs"
+import { open } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -41,10 +41,26 @@ export function* toolImages(entry: Entry) {
 }
 
 /**
- * A desktop preview can use the journal file only for the same call, attachment slot and bytes, and only where the file
- * is here: a journal moved or restored without its assets keeps the record's inline copy.
+ * The record's copy each retained file was found to hold the bytes of, by the block's attachment it stands in for:
+ * where the record holds the copy, and the copy's length and ends. Each merge reads the record afresh, so this is
+ * what lets an image's hash be taken once, and not again at each refresh. A record a harness appends to keeps what
+ * it wrote where it wrote it; a copy read from elsewhere, or that differs at either end or in length, is hashed again.
  */
-export function retainedPreview(entry: Entry, block: Entry | undefined): Entry {
+const verifiedCopies = new WeakMap<AttachmentContent, string>()
+
+/** Where the record holds this copy of an image, and what it is at a glance; none for an item the record doesn't place. */
+function copyPlace(entry: Entry, data: string, recordFile: string | undefined): string | undefined {
+  const { record } = entry
+  if (!record?.ranges?.length && !record?.rows?.length) return
+  return JSON.stringify([record.file ?? recordFile, record.ranges, record.rows, data.length, data.slice(0, 64), data.slice(-64)])
+}
+
+/**
+ * A desktop preview can use the journal file only for the same call, attachment slot and bytes, and only where the file
+ * is here: a journal moved or restored without its assets keeps the record's inline copy. `recordFile` is the record
+ * the entry was read from, which names where its copy is (`verifiedCopies`).
+ */
+export function retainedPreview(entry: Entry, block: Entry | undefined, recordFile?: string): Entry {
   if (entry.type !== "tool" || entry.status !== "completed" || entry.unfinished || !entry.attachments?.length ||
       block?.type !== "tool" || block.status !== "completed" || block.unfinished || !entry.id || entry.id !== block.id ||
       entry.attachments.length !== block.attachments?.length) return entry
@@ -53,10 +69,14 @@ export function retainedPreview(entry: Entry, block: Entry | undefined): Entry {
   const attachments = entry.attachments.map((attachment, index) => {
     const { source, mimeType } = attachment
     if (source.kind !== "inline" || source.data.length > Math.ceil(INLINE_OUTPUT_BYTES / 3) * 4) return attachment
-    const kept = retained[index]
+    const kept = retained[index]!
     const image = retainedImage(kept)
-    if (!image || image.mimeType !== mimeType || createHash("sha256").update(source.data, "base64").digest("hex") !== image.digest)
-      return attachment
+    if (!image || image.mimeType !== mimeType) return attachment
+    const place = copyPlace(entry, source.data, recordFile)
+    if (place === undefined || verifiedCopies.get(kept) !== place) {
+      if (createHash("sha256").update(source.data, "base64").digest("hex") !== image.digest) return attachment
+      if (place !== undefined) verifiedCopies.set(kept, place)
+    }
     // The name says the bytes' hash; the size says the file is here and whole, as the record's copy is.
     if (statSync(image.path, { throwIfNoEntry: false })?.size !== Buffer.byteLength(source.data, "base64")) return attachment
     changed = true
@@ -66,23 +86,39 @@ export function retainedPreview(entry: Entry, block: Entry | undefined): Entry {
 }
 
 /**
- * The images `retainedPreview` took from `block` into `entry`: each slot, and the file it reads. Only the block's own
- * retained file, named by its bytes' hash, is ever read for a reader.
+ * The images `retainedPreview` took from `block` into `entry`: each slot, the block's attachment it took, and the file
+ * it reads. Only the block's own retained file, named by its bytes' hash, is ever read for a reader.
  */
-function retainedSlots(entry: Entry, block: Entry | undefined): { index: number; path: string; digest: string }[] {
+function retainedSlots(entry: Entry, block: Entry | undefined): { index: number; kept: AttachmentContent; path: string; digest: string }[] {
   if (entry.type !== "tool" || !entry.attachments?.length || block?.type !== "tool" || !entry.id || entry.id !== block.id ||
       entry.attachments.length !== block.attachments?.length) return []
   const retained = block.attachments
   return entry.attachments.flatMap((attachment, index) => {
     const image = retainedImage(attachment)
-    const kept = retained[index]!.source
-    return image && kept.kind === "file" && kept.path === image.path ? [{ index, path: image.path, digest: image.digest }] : []
+    const kept = retained[index]!
+    return image && kept.source.kind === "file" && kept.source.path === image.path ? [{ index, kept, path: image.path, digest: image.digest }] : []
   })
 }
 
+/**
+ * Each retained file as it was when its bytes were last found to be what it is named by, by the block's attachment
+ * that names it. The store writes a file once and never in place, so a file that is still that one is read without
+ * being hashed again at each page a reader is served.
+ */
+const verifiedFiles = new WeakMap<AttachmentContent, string>()
+
+function fileIdentity({ dev, ino, size, mtimeMs }: Stats) {
+  return `${dev}:${ino}:${size}:${mtimeMs}`
+}
+
 /** `bytes` as an inline source, when they are what the file is named by; else none, and the file reference stays. */
-function inlineSource(bytes: Buffer | undefined, digest: string) {
-  if (!bytes || bytes.length > INLINE_OUTPUT_BYTES || createHash("sha256").update(bytes).digest("hex") !== digest) return
+function inlineSource(kept: AttachmentContent, bytes: Buffer, stats: Stats, digest: string) {
+  if (bytes.length > INLINE_OUTPUT_BYTES) return
+  const identity = fileIdentity(stats)
+  if (verifiedFiles.get(kept) !== identity) {
+    if (createHash("sha256").update(bytes).digest("hex") !== digest) return
+    verifiedFiles.set(kept, identity)
+  }
   return { kind: "inline" as const, data: bytes.toString("base64") }
 }
 
@@ -94,11 +130,34 @@ function withSources(entry: Entry, sources: ReadonlyMap<number, AttachmentConten
   }) }
 }
 
-function readOrNone(path: string): Buffer | undefined {
+/** A retained file's bytes inline, read with what the file is as they are read; none when it can't be read or isn't them. */
+function readInline(kept: AttachmentContent, path: string, digest: string) {
+  let fd: number
   try {
-    return readFileSync(path)
+    fd = openSync(path, "r")
   } catch {
-    return undefined
+    return
+  }
+  try {
+    const stats = fstatSync(fd)
+    return stats.size > INLINE_OUTPUT_BYTES ? undefined : inlineSource(kept, readFileSync(fd), stats, digest)
+  } catch {
+    return
+  } finally {
+    closeSync(fd)
+  }
+}
+
+async function readInlineAsync(kept: AttachmentContent, path: string, digest: string) {
+  const file = await open(path, "r").catch(() => undefined)
+  if (!file) return
+  try {
+    const stats = await file.stat()
+    return stats.size > INLINE_OUTPUT_BYTES ? undefined : inlineSource(kept, await file.readFile(), stats, digest)
+  } catch {
+    return
+  } finally {
+    await file.close()
   }
 }
 
@@ -109,8 +168,8 @@ function readOrNone(path: string): Buffer | undefined {
  */
 export function inlinedPreview(entry: Entry, block: Entry | undefined): Entry {
   const sources = new Map<number, AttachmentContent["source"]>()
-  for (const { index, path, digest } of retainedSlots(entry, block)) {
-    const source = inlineSource(readOrNone(path), digest)
+  for (const { index, kept, path, digest } of retainedSlots(entry, block)) {
+    const source = readInline(kept, path, digest)
     if (source) sources.set(index, source)
   }
   return withSources(entry, sources)
@@ -119,10 +178,31 @@ export function inlinedPreview(entry: Entry, block: Entry | undefined): Entry {
 /** `inlinedPreview`, its files read one at a time off the loop: a whole history's images, for one reader. */
 export async function readInlinedPreview(entry: Entry, block: Entry | undefined): Promise<Entry> {
   const sources = new Map<number, AttachmentContent["source"]>()
-  for (const { index, path, digest } of retainedSlots(entry, block)) {
-    const source = inlineSource(await readFile(path).catch(() => undefined), digest)
+  for (const { index, kept, path, digest } of retainedSlots(entry, block)) {
+    const source = await readInlineAsync(kept, path, digest)
     if (source) sources.set(index, source)
   }
+  return withSources(entry, sources)
+}
+
+/** Whether `entry` holds a file the merge took in place of the record's inline copy of an image (`retainedPreview`). */
+export function holdsRetainedFile(entry: Entry): boolean {
+  return entry.type === "tool" && Boolean(entry.attachments?.some((attachment) => retainedImage(attachment)))
+}
+
+/**
+ * `entry` as its record holds it, for the journal's own copy of a history: each retained file the merge put in place
+ * of the record's inline copy given back inline, read from the file and checked against the hash it is named by. A
+ * journal restored without its assets then still holds every image. A file that can't be read stays as it is.
+ */
+export function recordCopy(entry: Entry): Entry {
+  if (entry.type !== "tool" || !entry.attachments?.length) return entry
+  const sources = new Map<number, AttachmentContent["source"]>()
+  entry.attachments.forEach((attachment, index) => {
+    const image = retainedImage(attachment)
+    const source = image && readInline(attachment, image.path, image.digest)
+    if (source) sources.set(index, source)
+  })
   return withSources(entry, sources)
 }
 

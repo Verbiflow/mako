@@ -696,9 +696,9 @@ export class LiveHistoryReader {
     // An image the merge took from a live row opens as the page showed it, read again from the record or not: the
     // retained file, or inline for a reader that reads no file here.
     const row = base && value ? coveredAttachments(base)?.get(base.start + index) : undefined
-    if (value && row !== undefined) {
+    if (base && value && row !== undefined) {
       const block = blocksOf(view).at(row)
-      value = readsNoFile() ? inlinedPreview(value, block) : retainedPreview(value, block)
+      value = readsNoFile() ? inlinedPreview(value, block) : retainedPreview(value, block, base.ref.path)
     }
     return value?.type === "tool" ? { ...value, historyVersion: version } : value
   }

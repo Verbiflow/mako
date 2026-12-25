@@ -92,6 +92,8 @@ export interface LiveHistoryWindow {
   ranges?: true
   blockStart: number
   blockEnd: number
+  /** The turns that begin among the blocks from where the base covers them to `blockStart`. This build's desk numbers
+   * nothing by it (an item is named by its stamp, `Entry.block`); a desk from before does, so it is still counted. */
   turnStart: number
   /** Requests whose user turn is retained before `blockStart`, whether the
    * native base now shows it or its page is not loaded. They are on screen

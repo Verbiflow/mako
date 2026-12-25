@@ -813,20 +813,29 @@ run before and after the read.
 Once the native record covers live blocks, the merge puts the journal's image in place of the
 record's inline copy of the same bytes (`mergedBaseSteps`, `retainedPreview`). The completed call
 ID, attachment position, MIME type and content hash must agree, and the file must be here at the
-record's size: a journal moved or restored without its assets keeps the record's copy. It does this once, so every reading
+record's size: a journal moved or restored without its assets keeps the record's copy. A journal
+that keeps its own copy of the history writes each such call to its rows as the record holds it,
+read back from the file (`recordCopy`), so its copy stays whole wherever its assets go; read in, the
+call takes the file again, its row isn't written again for that, and it isn't paged from that row. It does this once, so every reading
 of the history holds one source for an image: a batch, a page another of the person's devices reads,
 and this computer's windows. Memory holds no base64 the journal keeps as a file. The native record
 and its full detail stay intact. The merge keeps the matched row of every such call with the
 in-memory history: a watcher that drew an image from a batch and never paged it loads it from that row.
+Once the owner has let the conversation go from memory, such a load reads it in again to find the row
+(`retainedToolImage`), however old the row is. Each image is hashed once: the call's live attachment remembers
+where the record holds the copy that matched, with its length and ends, so a merge of the record read again
+finds it there, and a reread file that is still the one checked is served without hashing it again.
 A caller through the gateway that is none of the person's devices (a shared page's viewer, a machine)
 reads no file here, so its pages and whole snapshots carry the record's bytes back inline, read from
 the journal's file and checked against its hash (`inlinedPreview`). Only the file the merged live
 block holds is read; one that reads otherwise stays a reference. A whole snapshot, published or not,
-reads its files one at a time off the loop (`readInlinedBase`). The gateway relays a batch's line
-to every watcher of the conversation alike, so the page a batch carries there holds the record's
-bytes too (`SessionPublisher`, `inlinedBase`); one whose images come to more than a line holds says
-to read the conversation again, page by page. Direct routes carry the file: their watchers are the
-person's own devices.
+reads its files one at a time off the loop (`readInlinedBase`), and so does the whole earlier history
+(`mako:live-earlier`). The gateway relays a batch's line to every watcher of the conversation alike: the
+person's other devices, which read the file, and a shared page's viewer or a machine, which can't. No
+one copy of a page that holds such an image suits both, so the gateway's line says the history changed
+instead (`SessionPublisher`, `holdsRetainedImage`), and each watcher reads the page again with the
+source its kind reads. That costs those watchers a page read for each batch whose page holds a
+covered image. Direct routes carry the file: their watchers are the person's own devices.
 
 For older journals the owner remembers up to 512 block positions from the pages it served.
 Each read checks the current row again. Without a position it checks only the last 80 blocks,

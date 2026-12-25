@@ -3,7 +3,7 @@ import type { RemoteAppHint } from "../contracts/remote-app.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { LISTED_ASK_OPTIONS, LISTED_LINEAGE, LISTED_PER_FRAME, LISTED_PER_OWNER, ReportedSessionSchema, rowsForLink, sameApex, sameHead, type ListedAsking, type ListedHead, type ListedMove, type ListedSession, type ListedState, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
 import type { ArchiveSession } from "@mako/protocol/session-history"
-import type { ThreadPage, ThreadRef } from "@mako/sessions"
+import type { ThreadRef } from "@mako/sessions"
 import { listedUnderApex } from "../contracts/agents.js"
 import { finAskWaiting } from "../contracts/children.js"
 import type { FinAsk, NativeAgent } from "../contracts/native-agents.js"
@@ -15,9 +15,10 @@ import { nativeStartedAt } from "../contracts/worked-at.js"
 import { leadSession, threadName } from "../contracts/thread-names.js"
 import type { ExternalThreadActivity } from "../contracts/host-events-boot.js"
 import type { CompactLiveBatch, LiveBatch, LiveSummary } from "../contracts/live-conversations.js"
+import { holdsRetainedImage } from "./stream-merging.js"
 import type { SessionExecution } from "../contracts/thread-execution.js"
 import { SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId, type ThreadPlacement } from "../contracts/thread-identity.js"
-import { COMPACT_LIVE_FORM, COMPACT_LIVE_VERSION, EPHEMERAL_LIVE_VERSION, MAX_EVENT_BYTES, Payload, SESSIONS_VERSION, WHOLE_LIVE_FORM, type LiveForm, type RuntimeLink, type ServedRuntime } from "@mako/protocol"
+import { COMPACT_LIVE_FORM, COMPACT_LIVE_VERSION, EPHEMERAL_LIVE_VERSION, Payload, SESSIONS_VERSION, WHOLE_LIVE_FORM, type LiveForm, type RuntimeLink, type ServedRuntime } from "@mako/protocol"
 import type { HostWork } from "../base/event-loop.js"
 import type { Foreground } from "../base/foreground.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
@@ -1025,7 +1026,6 @@ export class SessionPublisher {
   readonly #appsFollowing: (() => ReadonlySet<string> | undefined) | undefined
   readonly #threadPassing: ((event: RuntimeEvent) => void) | undefined
   readonly #publication?: () => SessionPublication
-  readonly #filesInline?: (id: string, base: ThreadPage, most: number) => ThreadPage | undefined
   readonly #enrollment?: () => string | undefined
   #listedFor?: string
   readonly #rows: () => readonly ReportedSession[] | undefined
@@ -1121,12 +1121,6 @@ export class SessionPublisher {
      */
     threadPassing?: (event: RuntimeEvent) => void
     publication?: () => SessionPublication
-    /**
-     * `base`, the page a batch of conversation `id` carries, with each image the merge took from this computer's
-     * retained files given back inline (`inlinedBase`): undefined past `most` bytes of them, or where the conversation
-     * holds another page by now.
-     */
-    filesInline?: (id: string, base: ThreadPage, most: number) => ThreadPage | undefined
     enrollment?: () => string | undefined
     /** This desktop's applied account listing, already held by the router. */
     behind?: (row: ReportedSession) => boolean | undefined
@@ -1175,7 +1169,6 @@ export class SessionPublisher {
     this.#appsFollowing = options.appsFollowing
     this.#threadPassing = options.threadPassing
     this.#publication = options.publication
-    this.#filesInline = options.filesInline
     this.#enrollment = options.enrollment
     this.#behind = options.behind
     this.#held = options.held
@@ -1831,18 +1824,16 @@ export class SessionPublisher {
   }
 
   /**
-   * A batch's page as the gateway relays it to every watcher alike, a shared page's viewer and a machine among them,
-   * which read no file of this computer: the record's image bytes where the merge put this computer's retained files
-   * (`inlinedBase`). A page whose images come to more than a line holds says to read the conversation again, page by
-   * page, as a page too long to go does. Undefined where the batch goes as it is. Direct watchers are the person's own
-   * devices, which read the files.
+   * A batch as the gateway relays it to every watcher alike: the person's devices, which read this computer's files,
+   * and a shared page's viewer or a machine, which read none. A page holding an image the merge took from a retained
+   * file suits only one of them, so it goes as the notice that the history changed, and each reads it again, page by
+   * page, with the source its kind reads (`LiveHistoryReader`). Undefined where the batch goes as it is. Direct watchers
+   * are the person's own devices, which read the files.
    */
   #relayedPage(batch: LiveBatch, compact: CompactLiveBatch | undefined): { batch: LiveBatch; compact?: CompactLiveBatch } | undefined {
     const base = batch.base
-    if (!base || !this.#filesInline || !this.#watching?.conversations.has(batch.id)) return
-    const inlined = this.#filesInline(batch.id, base, MAX_EVENT_BYTES)
-    if (inlined === base) return
-    const page = inlined ? { base: inlined } : { base: undefined, historyChanged: true }
+    if (!base || !this.#watching?.conversations.has(batch.id) || !holdsRetainedImage(base)) return
+    const page = { base: undefined, historyChanged: true }
     return { batch: { ...batch, ...page }, ...(compact && { compact: { ...compact, ...page } }) }
   }
 

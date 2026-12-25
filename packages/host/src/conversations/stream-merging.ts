@@ -4,7 +4,7 @@ import type { ThreadPage } from "@mako/sessions"
 import type { LiveRequest } from "../contracts/live-conversations.js"
 import { mergeStreamSteps, recordSpanSteps, type StreamMerge } from "@mako/sessions/stream-merge"
 import { atOnce, type Steps } from "@mako/sessions/slices"
-import { inlinedPreview, readInlinedPreview, retainedPreview, toolImages } from "./tool-images.js"
+import { readInlinedPreview, retainedPreview, toolImages } from "./tool-images.js"
 
 export const IMAGE_ROWS = 512
 // Each merge gets its own reference. Reusing or paging the entries leaves these coordinates intact. One is kept for
@@ -26,28 +26,22 @@ export function retainedRow(base: ThreadPage, path: string): number | undefined 
 }
 
 /**
- * `base` as a reader that reads no file of this computer is shown it (a shared page's viewer, a machine): each image
- * the merge took from a live row (`retainedPreview`) back inline, as the record holds it. `at` reads a live row.
- * Undefined once the images given back come to more than `most` bytes, which no line that carries a page holds: its
- * reader reads the conversation again instead, page by page.
+ * Whether `base` holds an image the merge took from a live row (`retainedPreview`): this computer's file, which the
+ * person's devices read and a reader that reads no file here is given inline, so no one copy of the page suits both.
  */
-export function inlinedBase(base: ThreadPage, at: (row: number) => Entry | undefined, most: number): ThreadPage | undefined {
-  let entries: Entry[] | undefined
-  let added = 0
-  for (const [index, row] of attachmentRows.get(base.ref) ?? []) {
+export function holdsRetainedImage(base: ThreadPage): boolean {
+  for (const [index] of attachmentRows.get(base.ref) ?? []) {
     const entry = base.entries[index - base.start]
-    const inlined = entry && inlinedPreview(entry, at(row))
-    if (!inlined || inlined === entry) continue
-    if ((added += inlinedBytes(inlined) - inlinedBytes(entry)) > most) return undefined
-    entries ??= [...base.entries]
-    entries[index - base.start] = inlined
+    if (entry && !toolImages(entry).next().done) return true
   }
-  return entries ? { ...base, entries } : base
+  return false
 }
 
 /**
- * `inlinedBase` for a whole snapshot, which carries every image of its history: each file read off the loop, one at a
- * time, so the loop is never held for all of them and no more than one file's bytes are read but not yet given back.
+ * `base` for a whole snapshot read by a reader that reads no file of this computer (a shared page's viewer, a
+ * machine): each image the merge took from a live row back inline, as the record holds it. `at` reads a live row. Each
+ * file is read off the loop, one at a time, so the loop is never held for all of them and no more than one file's bytes
+ * are read but not yet given back.
  */
 export async function readInlinedBase(base: ThreadPage, at: (row: number) => Entry | undefined): Promise<ThreadPage> {
   let entries: Entry[] | undefined
@@ -59,11 +53,6 @@ export async function readInlinedBase(base: ThreadPage, at: (row: number) => Ent
     entries[index - base.start] = inlined
   }
   return entries ? { ...base, entries } : base
-}
-
-function inlinedBytes(entry: Entry): number {
-  if (entry.type !== "tool") return 0
-  return (entry.attachments ?? []).reduce((sum, { source }) => sum + (source.kind === "inline" ? source.data.length : 0), 0)
 }
 
 interface MergedBase {
@@ -153,11 +142,11 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
       let entry = merged
       if (entry.type === "tool" && block?.type === "tool" && block.attachments?.length) {
         rows.set(base.start + from + index, row!)
-        entry = retainedPreview(entry, block)
+        entry = retainedPreview(entry, block, base.ref.path)
       }
       if (place === undefined && reply === undefined) return unplaced(entry)
       // A call is named by its live id too, where the record's differs.
-      const liveId = entry.type === "tool" && block?.type === "tool" && row === place && block.id !== entry.id ? block.id : undefined
+      const liveId = entry.type === "tool" && block?.type === "tool" && block.id !== entry.id ? block.id : undefined
       if (entry.block === place && replyOf(entry) === reply && (entry.type !== "tool" || entry.liveId === liveId)) return entry
       const next = { ...unplaced(entry) }
       if (place !== undefined) next.block = place

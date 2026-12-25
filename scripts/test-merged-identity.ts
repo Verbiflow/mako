@@ -294,6 +294,59 @@ const holding = (messages: ChatMessage[], text: string) => messages.find((messag
   const drawn = (base: ThreadPage) => names(projectLive({ blocks: turns, base, baseCoveredBlocks: turns.length, session }).messages)
   assert.deepEqual(drawn(later.base), drawn({ ...whole.base, entries: whole.base.entries.slice(10), start: 10, hasEarlier: true }), "a reader of the page names its items as a reader of the whole")
 }
+{
+  // The same, with a setup warning in the first turn that only the stream shows (Codex's record keeps none): a page
+  // beginning after it holds none of it, and reading the pages before it in draws it once, where the whole draws it.
+  // The record says the same words again in the page's first turn, which the page begins inside of: that is no copy
+  // of the first turn's warning, though an alignment of the page from its start finds as many items alike either way.
+  const turns: Entry[] = [], kept: Entry[] = []
+  let frame = 0
+  for (let n = 0; n < 6; n++) {
+    turns.push({ type: "user", requestId: `w${n}`, text: `Ask ${n}`, stream: turnFrames(frame++) })
+    if (n === 0) turns.push({ type: "event", label: "MCP server failed", detail: "docs: exited 1", setup: true, stream: turnFrames(frame++) })
+    turns.push({ type: "tool", id: `c${n}`, name: "exec_command", status: "completed", input: `ls ${n}`, output: "ok", stream: turnFrames(frame++) },
+      { type: "text", id: `m${n}`, text: `Done ${n}.`, stream: turnFrames(frame++) })
+    kept.push({ type: "user", id: `@u${n}`, text: `Ask ${n}`, record: { ranges: [[30 * n, 30 * n + 10]] } },
+      { type: "tool", id: `c${n}`, name: "exec_command", status: "completed", input: `ls ${n}`, output: "ok", record: { ranges: [[30 * n + 10, 30 * n + 20]] } })
+    if (n === 3) kept.push({ type: "event", id: "@again", label: "MCP server failed", detail: "docs: exited 1", record: { ranges: [[30 * n + 20, 30 * n + 22]] } })
+    kept.push({ type: "text", id: `@t${n}`, text: `Done ${n}.`, record: { ranges: [[30 * n + 22, 30 * n + 30]] } })
+  }
+  const whole = mergedBase({ ...page, entries: kept, total: kept.length }, turns, turns.length, 0)
+  const later = mergedBase({ ...page, entries: kept.slice(10), start: 10, total: kept.length, hasEarlier: true }, turns, turns.length, 0)
+  assert.equal(later.base.entries.find((entry) => entry.id === "@again")?.block, undefined, "the later turn's warning stands for no live block")
+  const warnings = (entries: readonly Entry[]) => entries.filter((entry) => entry.type === "event" && entry.setup).length
+  assert.equal(warnings(whole.base.entries), 1, "the whole holds the stream's warning")
+  assert.equal(warnings(later.base.entries), 0, "a later page holds none of the turn before it")
+  const wholeTail = whole.base.entries.filter((entry) => !(entry.type === "event" && entry.setup)).slice(10)
+  assert.deepEqual(later.base.entries.map((entry) => entry.block), wholeTail.map((entry) => entry.block), "and is stamped as the whole is")
+  const drawn = (base: ThreadPage) => names(projectLive({ blocks: turns, base, baseCoveredBlocks: turns.length, session }).messages)
+  const firstPage = whole.base.entries.slice(0, whole.base.entries.length - later.base.entries.length)
+  const readIn = { ...whole.base, entries: [...firstPage, ...later.base.entries] }
+  assert.deepEqual(drawn(readIn), drawn(whole.base), "with the pages before it read in, it draws as the whole: the warning once")
+}
+{
+  // A later page of a long conversation: the stream's thousands of items before what it holds don't keep it from
+  // aligning, and it is stamped as the whole is. Every prompt says the same, as the first block does: the page's first
+  // prompt is the page's turn's, not the first turn's, though the page's first item and the stream's are alike.
+  const turns: Entry[] = [], kept: Entry[] = []
+  let frame = 0
+  for (let n = 0; n < 900; n++) {
+    turns.push({ type: "user", requestId: `l${n}`, text: "Go on", stream: turnFrames(frame++) },
+      { type: "tool", id: `lc${n}`, name: "exec_command", status: "completed", input: `ls ${n}`, output: "ok", stream: turnFrames(frame++) },
+      { type: "text", id: `lm${n}`, text: `Done ${n}.`, stream: turnFrames(frame++) })
+    kept.push({ type: "user", id: `@lu${n}`, text: "Go on", record: { ranges: [[30 * n, 30 * n + 10]] } },
+      { type: "tool", id: `lc${n}`, name: "exec_command", status: "completed", input: `ls ${n}`, output: "ok", record: { ranges: [[30 * n + 10, 30 * n + 20]] } },
+      { type: "text", id: `@lt${n}`, text: `Done ${n}.`, record: { ranges: [[30 * n + 20, 30 * n + 30]] } })
+  }
+  // The record ends with what only it holds, so the page and the stream end otherwise.
+  kept.push({ type: "event", id: "@lend", label: "Context compacted", record: { ranges: [[27_000, 27_010]] } })
+  const start = kept.length - 13
+  const whole = mergedBase({ ...page, entries: kept, total: kept.length }, turns, turns.length, 0)
+  const later = mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: true }, turns, turns.length, 0)
+  assert.ok(later.merge && !later.merge.unaligned, "a later page of a long conversation aligns")
+  assert.deepEqual(later.base.entries.map((entry) => entry.block), whole.base.entries.slice(start).map((entry) => entry.block), "and is stamped as the whole is")
+  assert.ok(later.base.entries.slice(0, -1).every((entry) => entry.block !== undefined), "each item the stream said names its block")
+}
 
 // The stamp crosses builds either way, as the journal, the daemon's copies and the wire carry entries: a build from
 // before reads a stamped entry and drops the field it doesn't know, and this one reads an entry with none.
