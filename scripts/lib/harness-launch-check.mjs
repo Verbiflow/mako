@@ -60,6 +60,8 @@ const nameOf = (command) => harnessList().commandName(command)
 const named = (name) => harnessList().harnessNamed(name)
 /** The harness a program by another's name starts given these arguments (`cursor agent`), or undefined. */
 const launchedBy = (name, args) => harnessList().harnessLaunchedBy(name, args)
+/** The same by its file, or the file a link to it names (`cur agent`). */
+const launchedByFile = (path, args) => harnessList().harnessLaunchedByFile(path, args)
 /** The harness a file is: by its real file's name, install or script, else its own name (`harnessOfFile`). */
 const ofFile = (path) => harnessList().harnessOfFile(path)
 /**
@@ -199,7 +201,7 @@ export function check(command, args, env, cwd) {
   const script = standIn(path)
   if (script === null) return
   // By the file it runs: a version's file (`claude/versions/2.1.354`), or a link of any name to a harness's.
-  const harness = script ?? (path ? ofFile(path) : undefined) ?? byName ?? (runsOnNode(path ?? command) ? nodeHarness(args, cwd) : undefined)
+  const harness = script ?? (path ? ofFile(path) ?? launchedByFile(path, args) : undefined) ?? byName ?? (runsOnNode(path ?? command) ? nodeHarness(args, cwd) : undefined)
   if (harness) hold(harness, command, args, env, cwd)
 }
 
