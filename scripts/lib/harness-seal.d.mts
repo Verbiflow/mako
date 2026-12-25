@@ -23,3 +23,4 @@ export function sealFor(env?: NodeJS.ProcessEnv): Seal
 export function activeSeal(): Seal | undefined
 export function sealRefusal(env: NodeJS.ProcessEnv, seal?: Seal): string | undefined
 export function sealSummary(seal?: Seal): string
+export function harnessCommands(): Set<string>

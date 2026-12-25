@@ -22,7 +22,7 @@ import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { harnessList, harnessModelEndpoint } from "./harness-declarations.mjs"
-import { activeSeal, sealChild, sealRefusal, withoutNpmGuard } from "./harness-seal.mjs"
+import { activeSeal, harnessCommands, sealChild, sealRefusal, withoutNpmGuard } from "./harness-seal.mjs"
 import { assertRealModels } from "./real-models.mjs"
 
 /** What seals a host: `packages/host/src/harnesses/sealed-launch.ts` reads the same name. */
@@ -69,7 +69,7 @@ const ofFile = (path) => harnessList().harnessOfFile(path)
  * Every name a harness's command goes by, each once (two harnesses' installers may name one alike: `agent`), and each
  * program that starts one given its first argument (`cursor`), whose shim holds only that.
  */
-const harnessNames = () => [...new Set(harnessList().HARNESSES.flatMap(({ runsAs }) => [...runsAs.executables, ...(runsAs.launchers ?? []).map(({ program }) => program)]))]
+const harnessNames = () => [...harnessCommands()]
 
 /** The harness a script is when Node runs it, by its path, or undefined. */
 function scriptOf(path) {
@@ -195,6 +195,10 @@ function refuse(what, sends) {
 /** Refuses starting `command` when it's a harness whose model isn't a stand-in, or that runs in the person's home. */
 export function check(command, args, env, cwd) {
   if (!command) return
+  // A command by a name no harness goes by (git, npm), and not Node, Electron or a path, needs nothing of the host's
+  // build: a job that hasn't built it still starts one. The names are the seal's copy of the host's (`commands`).
+  const plain = basename(command).replace(/\.(?:exe|cmd|bat|ps1|com)$/i, "").toLowerCase()
+  if (!harnessCommands().has(plain) && plain !== "node" && plain !== "electron" && !/[\\/]/.test(command)) return
   const name = nameOf(command)
   const byName = named(name) ?? launchedBy(name, args)
   // Only a harness's name, Node, or a path is worth reading the disk for.

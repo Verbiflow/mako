@@ -81,6 +81,7 @@ export function sealDeclarations() {
     accountVariables: HARNESSES.map(({ provider, runsAs }) => ({ harness: provider, source: runsAs.accountVariables.source, flags: runsAs.accountVariables.flags })),
     runtimeVariables: [...MAKO_RUNTIME_ENV],
     inertScripts: inertScripts(),
+    commands: [...new Set(HARNESSES.flatMap(({ runsAs }) => [...runsAs.executables, ...(runsAs.launchers ?? []).map(({ program }) => program)]))].sort(),
   }
 }
 

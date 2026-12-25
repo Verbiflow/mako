@@ -9,12 +9,13 @@ import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { SEAL_FILE, STARTS_THE_APP, inertScript, sealDeclarations } from "./generate-harness-seal.ts"
 import { HARNESS_FOLDERS } from "./lib/sealed-profile.ts"
 import { HARNESSES } from "@mako/host/harnesses/harness-list"
 import { packageTestReach } from "./lib/package-test-graph.mjs"
 import { NOT_TESTS, firstImportsGuard, startsAProcess, workflowEntries } from "./lib/workflow-entries.mjs"
-import { MARKER_VARIABLE, allowed, installTop, sealAt, sealChild, sealRefusal } from "./lib/harness-seal.mjs"
+import { MARKER_VARIABLE, allowed, inertHere, installTop, sealAt, sealChild, sealRefusal } from "./lib/harness-seal.mjs"
 import { z } from "zod"
 
 /** What the npm probe prints: its seal marker, home and NODE_OPTIONS, and what the Node it starts said. */
@@ -122,6 +123,39 @@ const lastLine = (output: string) => JSON.parse(output.trim().split("\n").at(-1)
   const sealedApps = Object.entries(scripts).filter(([name, command]) => STARTS_THE_APP.test(command) && !inert.includes(name)).map(([name]) => name)
   assert.deepEqual(sealedApps, [], "every script that starts the person's app, packages or releases it is inert")
   for (const name of ["dev", "web", "dev:hot", "dev:host", "dev:desk", "desktop"]) assert.ok(inert.includes(name), `${name} is inert`)
+  // A dependency's own install script (esbuild's, as `npm ci` runs it) is no test of this repository's, and runs before
+  // the host is built; inside a sealed tree (a test's scratch install of a harness) it stays sealed.
+  const dependency = { npm_lifecycle_event: "postinstall", npm_package_name: "esbuild", npm_package_json: join(import.meta.dirname, "..", "node_modules", "esbuild", "package.json") }
+  assert.equal(inertHere(dependency), true, "a dependency's install script is inert")
+  assert.equal(inertHere({ ...dependency, [MARKER_VARIABLE]: process.env[MARKER_VARIABLE] }), false, "and sealed inside a sealed tree")
+  assert.equal(inertHere({ npm_lifecycle_event: "test:credential-seal", npm_package_name: "mako", npm_package_json: join(import.meta.dirname, "..", "package.json") }), false, "the repository's own scripts go by what they run")
+}
+
+// A job that hasn't built the host (public-text, a dependency's install) still starts what isn't a harness: the guard
+// knows a harness's command names from the seal's declarations, and loads the host's list only for one of them, Node,
+// Electron or a path. A harness's name with no list to check it against is refused, never let through. The guard's own
+// files, copied to a folder with no node_modules above it, are a checkout whose host isn't built; the only `claude` on
+// its PATH is a stand-in.
+{
+  const bare = realpathSync(mkdtempSync(join(tmpdir(), "mako-no-build-")))
+  try {
+    mkdirSync(join(bare, "scripts", "lib"), { recursive: true })
+    for (const name of readdirSync(join(import.meta.dirname, "lib")).filter((each) => /\.(?:mjs|json)$/.test(each))) writeFileSync(join(bare, "scripts", "lib", name), readFileSync(join(import.meta.dirname, "lib", name)))
+    mkdirSync(join(bare, "bin"))
+    writeFileSync(join(bare, "bin", "claude"), "#!/bin/sh\necho stand-in reached\n", { mode: 0o755 })
+    // Only the copy's guard: this test's own guard passes itself on in NODE_OPTIONS, and its host is built.
+    const guard = pathToFileURL(join(bare, "scripts", "lib", "harness-launch-guard.mjs")).href
+    const run = (command: string, args: string[]) => spawnSync("env", ["-u", "NODE_OPTIONS", process.execPath, "--import", guard, "-e", `process.stdout.write(String(require("node:child_process").execFileSync(${JSON.stringify(command)}, ${JSON.stringify(args)})))`], { cwd: bare, encoding: "utf8", env: { ...process.env, PATH: `${join(bare, "bin")}:/usr/bin:/bin` } })
+    const git = run("git", ["--version"])
+    assert.equal(git.status, 0, `git starts with no host build: ${git.stderr}`)
+    const claude = run("claude", ["-p", "hi"])
+    assert.notEqual(claude.status, 0, `a harness's name with no host build is refused: ${claude.stdout} ${claude.stderr}`)
+    assert.ok(!claude.stdout.includes("stand-in reached"), "and nothing by its name starts")
+    assert.match(claude.stderr, /build it first/, "for want of the host's list")
+  } finally {
+    rmSync(bare, { recursive: true, force: true })
+  }
+  assert.deepEqual(sealDeclarations().commands, [...new Set(HARNESSES.flatMap(({ runsAs }) => [...runsAs.executables, ...(runsAs.launchers ?? []).map(({ program }) => program)]))].sort(), "the declared command names are every harness's")
 }
 
 // Entry points through npm (proof 12): the root .npmrc loads the guard into what npm starts, by its package name. A

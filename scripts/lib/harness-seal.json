@@ -253,5 +253,18 @@
     "@mako/web-client": [
       "build"
     ]
-  }
+  },
+  "commands": [
+    "agent",
+    "agy",
+    "antigravity",
+    "claude",
+    "codex",
+    "cursor",
+    "cursor-agent",
+    "devin",
+    "grok",
+    "opencode",
+    "opencode2"
+  ]
 }

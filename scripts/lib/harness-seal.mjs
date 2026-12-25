@@ -373,14 +373,19 @@ export const withoutNpmGuard = (options = "") => options.replace(NPM_GUARD, "$1"
 
 /**
  * Whether this process starts no test, so the guard stays out of it: npm runs it for a script that builds, lints,
- * installs or starts the person's own app (`inertScripts`, decided by what each script runs), and no sealed tree is
- * above it. An unknown script is a test's. Inside a sealed tree a build stays sealed, as a test may run one.
+ * installs or starts the person's own app (`inertScripts`, decided by what each script runs), or a dependency's own
+ * (esbuild's install script, as `npm ci` runs it before the host is built), and no sealed tree is above it. An
+ * unknown script of this repository's is a test's. Inside a sealed tree either stays sealed, as a test may run one.
  */
 export function inertHere(env = process.env) {
   const event = env.npm_lifecycle_event
   if (!event || sealAt(env[MARKER_VARIABLE])) return false
+  if (/[\\/]node_modules[\\/]/.test(env.npm_package_json ?? "")) return true
   return declarations().inertScripts?.[env.npm_package_name ?? ""]?.includes(event) ?? false
 }
+
+/** Every command a harness goes by, or a launcher that starts one (`cursor`), as the host's list declares them. */
+export const harnessCommands = () => new Set(declarations().commands ?? [])
 
 let active
 /** Seals this process: a child of the sealed tree its marker names, else the top of a new one. */

@@ -191,9 +191,10 @@ can't send to one, however it was started. So the launch guard (below) also seal
   launch's home (Claude's sign-in scope, `from` its config folder), `file`s left missing or removed when they name one
   outside a test's folders (`GROK_AUTH_PATH`, `OPENCODE_DB` read from its data folder, the AWS and Google credential
   files), and `value`s every launch gets: `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, `AWS_EC2_METADATA_DISABLED=true`,
-  `GCE_METADATA_HOST=127.0.0.1:9`, `CURSOR_API_KEY_FILE=/dev/null`. `npm run generate:host-inputs` writes them, and
-  each package's inert scripts, to `scripts/lib/harness-seal.json`, which CI's gate checks is current: the seal needs
-  no host build.
+  `GCE_METADATA_HOST=127.0.0.1:9`, `CURSOR_API_KEY_FILE=/dev/null`. `npm run generate:host-inputs` writes them,
+  each package's inert scripts and every command a harness goes by to `scripts/lib/harness-seal.json`, which CI's gate
+  checks is current: the seal needs no host build, and a guarded process in a job that hasn't built it still starts
+  `git` or `npm`. A harness's name there is refused for want of the host's list, never let through.
 - **Passes.** A script that pushes or fetches on purpose keeps `GH_TOKEN`, `GITHUB_TOKEN` and `SSH_AUTH_SOCK` for its
   whole tree, by its file's name (`scripts/lib/seal-passes.mjs`); never a harness's or model provider's variable.
 - **A summary.** CI's gate and suite shards print what the seal did, by name: the sealed home, what the top took out,
@@ -210,7 +211,9 @@ held by `npm run test:credential-seal`:
   package's scripts are classed by what each step runs (`scripts/generate-harness-seal.ts`), a nested `npm run`
   deciding for itself, and an unknown script is a test's. An inert process takes the `.npmrc`'s entry out of its
   `NODE_OPTIONS`, so a Node its app starts in a folder outside this checkout starts. Inside a sealed tree a build stays
-  sealed. A script that starts the person's app, packages or releases it must be inert, and the suite says so.
+  sealed. A dependency's own script (esbuild's install, as `npm ci` runs it before anything is built) is inert too,
+  outside a sealed tree. A script that starts the person's app, packages or releases it must be inert, and the suite
+  says so.
 - **npm replaces `NODE_OPTIONS`.** A step that needs a Node option sets `npm_config_node_options` beside the guard
   (`release.yml`'s lint heap), and no workflow sets `NODE_OPTIONS` around npm.
 - **CI's direct entries.** What a workflow starts with Node and no npm (`node scripts/ci-gate.mjs`) is past the
