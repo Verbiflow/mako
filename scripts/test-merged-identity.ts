@@ -291,6 +291,24 @@ const holding = (messages: ChatMessage[], text: string) => messages.find((messag
   assert.ok(later.base.entries.slice(0, -1).every((entry) => entry.block !== undefined), "each item the stream said names its block")
 }
 
+{
+  // A later page of a conversation of 180,000 blocks aligns, and at the cost of the page: before, its alignment made a
+  // step for each of the stream's items before it, and spread them into another list past what a call takes.
+  const turns: Entry[] = [], kept: Entry[] = []
+  for (let n = 0; n < 60_000; n++) {
+    turns.push({ type: "user", requestId: `h${n}`, text: `Ask ${n}`, stream: turnFrames(3 * n) },
+      { type: "tool", id: `hc${n}`, name: "exec_command", status: "completed", input: "ls", output: "ok", stream: turnFrames(3 * n + 1) },
+      { type: "text", id: `hm${n}`, text: `Done ${n}.`, stream: turnFrames(3 * n + 2) })
+    kept.push({ type: "user", id: `@hu${n}`, text: `Ask ${n}`, record: { ranges: [[30 * n, 30 * n + 10]] } },
+      { type: "tool", id: `hc${n}`, name: "exec_command", status: "completed", input: "ls", output: "ok", record: { ranges: [[30 * n + 10, 30 * n + 20]] } },
+      { type: "text", id: `@ht${n}`, text: `Done ${n}.`, record: { ranges: [[30 * n + 20, 30 * n + 30]] } })
+  }
+  const start = kept.length - 200
+  const later = mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: true }, turns, turns.length, 0)
+  assert.ok(later.merge && !later.merge.unaligned, "a later page of 180,000 blocks aligns")
+  assert.deepEqual(later.base.entries.map((entry) => entry.block), kept.slice(start).map((_, index) => start + index), "each item named by its block")
+}
+
 // The stamp crosses builds either way, as the journal, the daemon's copies and the wire carry entries: a build from
 // before reads a stamped entry and drops the field it doesn't know, and this one reads an entry with none.
 const stamped = merged.base.entries.find((entry) => entry.type === "text")!
