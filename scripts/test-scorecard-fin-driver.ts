@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { spawn, spawnSync } from "node:child_process"
+import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { once } from "node:events"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
@@ -29,6 +29,18 @@ const alive = (pid: number) => {
     return false
   }
 }
+// A test's deadline, not the driver's: a run that never ends fails here rather than holding this open. Each run's own
+// waits are shorter, so this is for one that hangs between them.
+let running: ChildProcess | undefined
+setTimeout(() => {
+  console.error("scorecard fin driver: still running after 8 minutes, so a run in it never ended")
+  try {
+    if (running?.pid) process.kill(-running.pid, "SIGKILL")
+  } catch {
+    // Gone already.
+  }
+  process.exit(1)
+}, 480_000).unref()
 // Electron installs itself on its first `require` in a fresh node_modules, which the devices would race.
 createRequire(import.meta.url)("electron")
 
@@ -64,6 +76,7 @@ const naming = () => spawnSync("ps", ["-axww", "-o", "pid=,args="], { encoding: 
 const driver = spawn(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--owner", "local", "--root", data, "--host-folder", host, "--fin", "--stop-owner-early", "--fail-stop"], {
   stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" },
 })
+running = driver
 let said = ""
 driver.stderr.on("data", (chunk: Buffer) => void (said += chunk.toString()))
 const exited = once(driver, "exit")
@@ -105,4 +118,27 @@ try {
   for (const folder of folders()) if (folder.startsWith(join(tmpdir(), "mako-host-"))) rmSync(folder, { recursive: true, force: true })
   rmSync(base, { recursive: true, force: true })
 }
-console.log("scorecard fin driver: a device the run stops partway isn't lost, its one stop's answer is what the cleanup counts, and the Fin's checkout goes after the devices")
+// An owner whose device starts no host fails the run, saying why, rather than leave `--stop-owner-early` waiting for
+// one: here its start is refused before its host (its `--words` isn't a number, which only the device's start reads).
+const refusedRoot = mkdtempSync(join(tmpdir(), "scorecard-fin-driver-refused-"))
+const refused = spawn(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--owner", "local", "--root", refusedRoot, "--host-folder", host, "--fin", "--stop-owner-early", "--words", "nope"], {
+  stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" },
+})
+running = refused
+let told = ""
+refused.stderr.on("data", (chunk: Buffer) => void (told += chunk.toString()))
+try {
+  const [code] = await Promise.race([once(refused, "exit"), sleep(60_000).then(() => [undefined])])
+  assert.equal(code, 1, `the run fails once the owner's start does: ${told.slice(-3_000)}`)
+  assert.match(told, /the owner's device started no host: /, "saying the owner started no host, and why")
+  assert.doesNotMatch(told, /^\[owner\] its host is /m, "no host was started")
+  assert.deepEqual(readdirSync(refusedRoot), [], "and the run's folders went with it")
+} finally {
+  try {
+    if (refused.exitCode === null && refused.signalCode === null) process.kill(-(refused.pid ?? 0), "SIGKILL")
+  } catch {
+    // Gone already.
+  }
+  rmSync(refusedRoot, { recursive: true, force: true })
+}
+console.log("scorecard fin driver: a device the run stops partway isn't lost, its one stop's answer is what the cleanup counts, the Fin's checkout goes after the devices, and an owner that starts no host fails the run")
