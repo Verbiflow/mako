@@ -23,6 +23,7 @@ import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promise
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { Agent as HttpsAgent } from "node:https"
 import { connect, createServer as createTcpServer, Socket } from "node:net"
+import { createServer as createTlsServer } from "node:tls"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -67,7 +68,7 @@ import { DirectWatchers, type DirectSink } from "@mako/host/transport/direct-ser
 import { unreservedNumbers } from "@mako/host/base/update-numbers"
 import { DIRECT_KEPT, KeptUpdates } from "@mako/host/transport/kept-updates"
 import { DirectTailSchema } from "@mako/host/contracts/direct-routes"
-import { certificateFingerprint } from "@mako/host/transport/direct-cert"
+import { certificateFingerprint, makeDirectCertificate } from "@mako/host/transport/direct-cert"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, noticeIdOf, type TreeEdge } from "@mako/protocol/tree-notices"
 import { QuietNoteSchema, type QuietNote } from "@mako/protocol/handoff"
 import { MOVE_REASON_MAX, MoveHandOverRequestSchema, MoveRefuseRequestSchema } from "@mako/protocol/moves"
@@ -995,6 +996,51 @@ test("an answer's body is timed by its progress: its headers by their deadline, 
   // No headers: the headers' deadline ends it as before, with its own error.
   chunks.push("stall")
   await assert.rejects(read(200), { name: "TimeoutError" })
+})
+
+test("a call on a new connection seconds from the cloud waits for its handshakes before its answer's deadline starts", { timeout: 60_000 }, async () => {
+  // The fake cloud over TLS, behind a proxy holding every byte 5.5 s each way: a new connection's TLS handshake takes
+  // 11 s and its answer comes 11 s after the request goes out. One 15 s deadline from the call's start, and undici's
+  // own 10 s for the handshake, failed every such call before it went out.
+  const cloud = await fakeCloud()
+  const { key, cert } = makeDirectCertificate("localhost")
+  const front = createTlsServer({ key, cert }, (clear) => {
+    const far = connect(Number(new URL(cloud.url).port), "127.0.0.1")
+    clear.pipe(far).pipe(clear)
+    for (const socket of [clear, far]) socket.on("error", () => { clear.destroy(); far.destroy() })
+  })
+  front.listen(0, "127.0.0.1")
+  await once(front, "listening")
+  let delayMs = 0
+  const pairs = new Set<Socket>()
+  const proxy = createTcpServer((near) => {
+    // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
+    const far = connect((front.address() as AddressInfo).port, "127.0.0.1")
+    pairs.add(near)
+    const held = delayMs
+    near.on("data", (chunk) => setTimeout(() => far.destroyed || far.write(chunk), held))
+    far.on("data", (chunk) => setTimeout(() => near.destroyed || near.write(chunk), held))
+    const end = () => { pairs.delete(near); near.destroy(); far.destroy() }
+    for (const socket of [near, far]) { socket.on("close", end); socket.on("error", end) }
+  })
+  proxy.listen(0, "127.0.0.1")
+  await once(proxy, "listening")
+  after(() => { for (const socket of pairs) socket.destroy(); proxy.close(); front.close() })
+  // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
+  const mac = desktop({ url: `https://localhost:${(proxy.address() as AddressInfo).port}`, cloudCertificate: cert, links: false })
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1) ?? "")
+  await mac.until((state) => state.status === "signed-in", "signed in")
+  await mac.accounts.sessionListings()
+
+  // The path turns slow, and the kept connection goes: the next call opens a new one through it.
+  delayMs = 5_500
+  for (const socket of pairs) socket.destroy()
+  const started = performance.now()
+  const listing = await mac.accounts.sessionListings()
+  const ms = performance.now() - started
+  assert.equal(listing.seq, 0)
+  assert.ok(ms > 21_000, `the list took ${Math.round(ms)} ms: two round trips of handshake, one of request`)
 })
 
 test("a call that fails says whether it ever left this Mac, and on which connection", async () => {

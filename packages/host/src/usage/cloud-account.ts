@@ -101,6 +101,7 @@ import {
   portTunnelPath,
   measuresPath,
   standsAt,
+  connectingWithin,
 } from "@mako/protocol"
 import {
   CloudBrowserSessionSchema,
@@ -154,6 +155,7 @@ import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type Cloud
 import { localWords } from "@mako/protocol/computer-words"
 import { DIRECT_LIVE_FORM, directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { Agent as HttpsAgent } from "node:https"
+import { rootCertificates } from "node:tls"
 import type WebSocketClient from "ws"
 import { askDirectRoutes } from "../contracts/direct-routes.js"
 import { GitHubCloudAccountAnswerSchema, GitHubDevicePollSchema, GitHubDeviceStartSchema, type GitHubCloudAccount, type GitHubDisconnect, type GitHubDisconnectResult, type GitHubDevicePoll, type GitHubDeviceStart } from "../contracts/github-sign-in.js"
@@ -163,8 +165,15 @@ const PullsPageSchema = z.lazy(() => z.object({ pulls: z.array(z.unknown()) }).l
 
 /** How long a browser sign-in may take; the cloud's sign-in request lasts as long. */
 const SIGN_IN_MS = 10 * 60_000
-/** How long a call waits for the cloud's answer to begin: its status and headers. */
+/**
+ * How long a call waits for the cloud's answer to begin (its status and headers) once it went out on a connection.
+ * Before that it waits as long as a new connection's handshakes take on the path (`connectingWithin`), never less than
+ * this. One deadline from the call's start failed every call that needed a new connection seconds from the cloud: at
+ * 3 s each way TCP and TLS take 12 s, and the answer comes 6 s later.
+ */
 const REQUEST_MS = 15_000
+/** The longest a new connection's handshakes are given, past undici's own 10 s, which a 12 s handshake outlasts. */
+const CONNECT_MOST_MS = connectingWithin(undefined)
 /**
  * How long an answer's body may go without a byte arriving. A body that keeps arriving is read to its end however long
  * it takes, so the account's list of a few hundred Threads reads on a slow link (64 kbit/s, or seconds each way) where
@@ -194,8 +203,11 @@ function finLimitsRefreshAt(status: CloudFinStatus, now: number): number {
 }
 /** The slowest upload a move waits for before giving up: 100 KB a second. */
 const UPLOAD_BYTES_PER_MS = 100
-/** A call to the cloud: JSON in and out, never redirected, bounded in time. */
-type CloudRequest = { method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body?: string | Readable | ReadableStream<Uint8Array>; duplex?: "half"; redirect: "error"; signal: AbortSignal }
+/**
+ * A call to the cloud: JSON in and out, never redirected, bounded in time. `answerMs`: how long its answer may take to
+ * begin once it went out on a connection.
+ */
+type CloudRequest = { method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body?: string | Readable | ReadableStream<Uint8Array>; duplex?: "half"; redirect: "error"; answerMs: number }
 
 /**
  * A file's bytes as a request's body, such as a move's checkpoint: read afresh for each attempt, its length given.
@@ -452,6 +464,8 @@ export type CloudAccountOptions = {
   lending?: { advertisement(): Advertisement | undefined; frames: NonNullable<RuntimeOptions["lending"]>; enrolled(): void }
   /** A connection down this long shows as offline; a shorter blip isn't shown. For tests. */
   offlineAfterMs?: number
+  /** A certificate the cloud's HTTPS is trusted with besides the system's roots: a test's cloud over TLS. */
+  cloudCertificate?: string
   /**
    * False for a command that signs in, reads or signs out and exits (`mako-host join`): no link to the account or as
    * its runtime opens, so it never stands beside a host's own.
@@ -778,7 +792,7 @@ export class CloudAccounts {
           app_version: device.appVersion.slice(0, 40),
         }).toString(),
         redirect: "error",
-        signal: AbortSignal.timeout(REQUEST_MS),
+        answerMs: REQUEST_MS,
       })
       if (!asked.ok) throw new CloudAccountError(await oauthProblem(asked, "The Mako cloud didn't give a sign-in code."))
       const grant = DeviceAuthorizationSchema.parse(await asked.json())
@@ -802,7 +816,7 @@ export class CloudAccounts {
           headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
           body: new URLSearchParams({ grant_type: DEVICE_CODE_GRANT, device_code: grant.device_code, client_id: DEVICE_CLIENT }).toString(),
           redirect: "error",
-          signal: AbortSignal.timeout(REQUEST_MS),
+          answerMs: REQUEST_MS,
         }).catch((error: Error) => {
           // The network, or the cloud not answering: the code still stands, so the next poll asks again.
           this.#options.log?.("cloud sign-in code not checked; asking again", { error: errorMessage({ error }) })
@@ -2421,7 +2435,7 @@ export class CloudAccounts {
         method: "POST",
         headers: { authorization: `Bearer ${record.credential}`, accept: "application/json" },
         redirect: "error",
-        signal: AbortSignal.timeout(REQUEST_MS),
+        answerMs: REQUEST_MS,
       })
       if (refreshed.status === 401) return await done()
       if (!refreshed.ok) throw new CloudAccountError(await problemOf(refreshed, "The Mako cloud didn't answer."))
@@ -2430,7 +2444,7 @@ export class CloudAccounts {
         method: "DELETE",
         headers: { authorization: `Bearer ${connection.token}`, accept: "application/json" },
         redirect: "error",
-        signal: AbortSignal.timeout(REQUEST_MS),
+        answerMs: REQUEST_MS,
       })
       if (removed.ok || removed.status === 401 || removed.status === 404) return await done()
       throw new CloudAccountError(await problemOf(removed, "The Mako cloud didn't answer."))
@@ -2577,7 +2591,7 @@ export class CloudAccounts {
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({ code, codeVerifier: verifier }),
       redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_MS),
+      answerMs: REQUEST_MS,
     })
     if (!response.ok) throw new CloudAccountError(await problemOf(response, "Mako couldn't finish signing in. Try again."))
     this.#tokenAnswered(asked)
@@ -2900,7 +2914,7 @@ export class CloudAccounts {
       method: "POST",
       headers: { authorization: `Bearer ${stored.credential}`, accept: "application/json" },
       redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_MS),
+      answerMs: REQUEST_MS,
     })
     if (response.status === 401) {
       const reused = /used somewhere else/.test(await problemOf(response, ""))
@@ -2959,7 +2973,7 @@ export class CloudAccounts {
       method,
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
       redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_MS),
+      answerMs: REQUEST_MS,
     }
     // This build reads a borrower in no project (a cloud Thread in no repository): the broker leaves none out of its answers.
     if (path.startsWith("/v1/borrow/")) init.headers[PROJECTLESS_READER.header] = PROJECTLESS_READER.value
@@ -2970,7 +2984,7 @@ export class CloudAccounts {
       if (body.span) Object.assign(init.headers, body.span.headers)
       init.body = body.span ? fileSpan(body.file, body.span.start, body.bytes) : body.sent ? Readable.from(countedFile(body.file, body.sent)) : createReadStream(body.file)
       init.duplex = "half"
-      init.signal = AbortSignal.timeout(REQUEST_MS + Math.ceil(body.bytes / UPLOAD_BYTES_PER_MS))
+      init.answerMs = REQUEST_MS + Math.ceil(body.bytes / UPLOAD_BYTES_PER_MS)
     } else if (body !== undefined) {
       init.headers["content-type"] = "application/json"
       init.body = JSON.stringify(body)
@@ -2997,6 +3011,16 @@ export class CloudAccounts {
   }
 
   /**
+   * The HTTP client's connections to the cloud: given as long as the slowest path's handshakes take, since a call's own
+   * deadline (`#fetch`) times them by the path's round trip; and trusting the cloud's certificate where its options name
+   * one besides the system's (a test's cloud over TLS).
+   */
+  #agentOptions(): { connect: { timeout: number; ca?: string[] } } {
+    const trust = this.#options.cloudCertificate
+    return { connect: { timeout: CONNECT_MOST_MS, ...(trust && { ca: [...rootCertificates, trust] }) } }
+  }
+
+  /**
    * Every call to the cloud: sent under a fresh correlation ID, and reported when it ends. `expected`: the answers its
    * caller asked for (a checkpoint the cloud doesn't have yet, a move nobody answered yet), reported as ok with their status.
    */
@@ -3017,6 +3041,14 @@ export class CloudAccounts {
       }
     }
     const trace = this.#traces.follow(correlationId)
+    // Until it goes out, it waits as long as a new connection's handshakes take on this path; once out, `answerMs`.
+    const answering = new AbortController()
+    const giveUp = (ms: number) => setTimeout(() => answering.abort(new DOMException("The Mako cloud didn't answer in time.", "TimeoutError")), ms)
+    let deadline = giveUp(Math.max(init.answerMs, connectingWithin(this.dialRoundTrip())))
+    trace.onSent = () => {
+      clearTimeout(deadline)
+      deadline = giveUp(init.answerMs)
+    }
     let response: CloudResponse
     let fresh: Agent | undefined
     let admitting = false
@@ -3028,14 +3060,15 @@ export class CloudAccounts {
       // links themselves. Isolate this one refresh without interrupting any call already in flight.
       if (route === "devices.token" && this.#freshRefresh) {
         this.#freshRefresh = false
-        fresh = new Agent()
+        fresh = new Agent(this.#agentOptions())
       }
-      const dispatcher = fresh ?? (this.#pool ??= new Agent())
+      const dispatcher = fresh ?? (this.#pool ??= new Agent(this.#agentOptions()))
       // Authentication and local validation are complete. A dropped admission may have allocated a machine.
       admitting = finAdmission(route)
-      // `init.signal` bounds the wait for the answer's headers; its body is read for as long as it keeps arriving.
-      response = await timedByProgress((signal) => fetchWith(url, { ...init, signal: stoppingSignal(signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
-        headersBy: init.signal,
+      // `answering` bounds the wait for the answer's headers; its body is read for as long as it keeps arriving.
+      const { answerMs: _answerMs, ...request } = init
+      response = await timedByProgress((signal) => fetchWith(url, { ...request, signal: stoppingSignal(signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
+        headersBy: answering.signal,
         stallMs: ANSWER_STALL_MS,
         rebuild: (body, from) => new Response(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
         stalled: ({ received, elapsedMs, stallMs }) => {
@@ -3051,6 +3084,8 @@ export class CloudAccounts {
       if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`)
       throw error
     } finally {
+      clearTimeout(deadline)
+      trace.onSent = undefined
       void fresh?.close().catch(() => undefined)
       trace.end()
     }
