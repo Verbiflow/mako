@@ -19,6 +19,7 @@ import {
   PONG,
   PROTOCOL_VERSION,
   Payload,
+  RouteMovedError,
   WHOLE_LIVE_FORM,
   decodeGatewayClientFrame,
   encodeClientFrame,
@@ -34,9 +35,10 @@ import {
 } from "@mako/protocol"
 import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } from "@mako/protocol/connection-token"
 import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
-import { readStreamNotice } from "@mako/protocol/live-tail"
+import { LINGER_MS, StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
-import { DirectWatchers } from "@mako/host/transport/direct-server"
+import { DIRECT_TAIL_BYTES, DirectWatchers } from "@mako/host/transport/direct-server"
+import { directTailAnswer } from "@mako/host/usage/cloud-account-methods"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
 import { gatewayHostCalls } from "@mako/host/transport/gateway-client"
 import { OperationLog } from "@mako/host/transport/operation-log"
@@ -388,6 +390,89 @@ test("a watcher back after its link dropped picks up the compact updates it miss
   watchers.close()
 })
 
+test("a watcher that left for the gateway is told what the direct route sent after its place there, while the route keeps it", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const [head] = watchers.watch("c", "mac", 0)
+  assert.ok(head?.type === "event")
+  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
+  const place = head.event.seq + 1
+  // Its link dropped: it went on through the gateway, and the conversation went on here, kept for its linger.
+  watchers.unwatch("c", "mac")
+  watchers.live("c", "whole 2", { n: 2, compact: "compact 2", rostered: "rostered 2" })
+  watchers.live("c", "whole 3", { n: 3, compact: "compact 3" })
+  assert.deepEqual(watchers.tail("c", place, DIRECT_LIVE_FORM), { head: place + 2, lines: ["rostered 2", "compact 3"] }, "what it missed, in the forms they went in")
+  assert.deepEqual(watchers.tail("c", place + 2, DIRECT_LIVE_FORM), { head: place + 2, lines: [] }, "nothing, where it heard the last")
+  assert.equal(watchers.tail("c", place, WHOLE_LIVE_FORM), undefined, "nothing for a reader of a form they're not in")
+  assert.equal(watchers.tail("c", Date.now(), DIRECT_LIVE_FORM), undefined, "nothing for a number of the gateway's")
+  assert.equal(watchers.tail("other", place, DIRECT_LIVE_FORM), undefined, "nothing for a conversation not watched here")
+  t.mock.timers.tick(LINGER_MS)
+  assert.equal(watchers.tail("c", place, DIRECT_LIVE_FORM), undefined, "nothing once its linger ran out")
+  watchers.close()
+})
+
+test("a device logs each direct watcher joining, with its place and what it was told, leaving, and its linger's end", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const said: string[] = []
+  const stop = followHostLog((line) => {
+    const fields = line.fields
+    if (line.scope === "direct" && fields?.stage === "watch") said.push([fields.outcome, fields.reason, fields.after, fields.updates, fields.watchers].filter((each) => each !== undefined).join(" "))
+  })
+  const trace = process.env.MAKO_GATEWAY_TRACE
+  // Unfolded, as a run whose logs are kept says them.
+  process.env.MAKO_GATEWAY_TRACE = "1"
+  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  if (trace === undefined) delete process.env.MAKO_GATEWAY_TRACE
+  else process.env.MAKO_GATEWAY_TRACE = trace
+  const [head] = watchers.watch("c", "mac", 0)
+  assert.ok(head?.type === "event")
+  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
+  watchers.unwatch("c", "mac")
+  watchers.live("c", "whole 2", { n: 2, compact: "compact 2" })
+  watchers.watch("c", "mac", head.event.seq + 1)
+  watchers.unwatch("c", "mac")
+  t.mock.timers.tick(LINGER_MS)
+  watchers.watch("c", "mac", head.event.seq + 2)
+  stop()
+  watchers.close()
+  assert.deepEqual(said, ["opened", "joined new 0 0 1", "left 0", "joined resumed " + (head.event.seq + 1) + " 1 1", "left 0", "closed", "opened", "joined reread " + (head.event.seq + 2) + " 0 1"])
+})
+
+test("a direct tail too large for one gateway message is read again instead, by its bytes as they go", () => {
+  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const told = (line: string) => {
+    const conversation = randomUUID()
+    const [head] = watchers.watch(conversation, "mac", 0)
+    assert.ok(head?.type === "event")
+    watchers.live(conversation, line, { n: 1 })
+    return watchers.tail(conversation, head.event.seq, DIRECT_LIVE_FORM)
+  }
+  // Its quotes are escaped twice on the way, in the call's answer and the frame around it: 200,000 of them weigh 400 KB
+  // escaped once, and 800 KB there.
+  assert.equal(told(`{"quoted":"${"\"".repeat(200_000)}"}`), undefined, "over the bound as escaped twice: read again")
+  // A character outside ASCII is one unit and three bytes: 300,000 of them weigh 900 KB.
+  assert.equal(told(`{"text":"${"中".repeat(300_000)}"}`), undefined, "over the bound in bytes: read again")
+  assert.deepEqual(told("small")?.lines, ["small"], "under it: told")
+  assert.ok(400_000 < DIRECT_TAIL_BYTES && DIRECT_TAIL_BYTES < 800_000)
+  watchers.close()
+})
+
+test("a device tells what its direct route sent only of a conversation it still publishes", () => {
+  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const [head] = watchers.watch("c", "mac", 0)
+  assert.ok(head?.type === "event")
+  watchers.live("c", "one", { n: 1 })
+  const published = new Set(["c"])
+  const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined, publication: () => ({ conversations: published, sessions: new Set(), threads: new Set(), natives: new Map(), review: false }) })
+  const direct = { tail: (conversation: string, after: number, reads: LiveForm) => watchers.tail(conversation, after, reads) }
+  assert.deepEqual(directTailAnswer(direct, publisher, "c", head.event.seq, DIRECT_LIVE_FORM), { head: head.event.seq + 1, lines: ["one"] })
+  // Archived, or no longer shared, while its tail lingers.
+  published.delete("c")
+  assert.equal(directTailAnswer(direct, publisher, "c", head.event.seq, DIRECT_LIVE_FORM), null)
+  publisher.close()
+  watchers.close()
+})
+
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
   const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
@@ -406,7 +491,7 @@ test("the Session publisher sends a conversation watched only directly to its di
 function standInGateway(routes: () => DirectRoutes | { runtimeId: string; routes: Array<{ kind: string; url: string }> }) {
   const calls: string[] = []
   const subscribed: string[] = []
-  const streams = new Set<Inbox<EventFrame>>()
+  const streams: Array<Inbox<EventFrame>> = []
   const session: ClientSessionOverSockets = {
     async call(operation) {
       calls.push(operation.op)
@@ -416,7 +501,7 @@ function standInGateway(routes: () => DirectRoutes | { runtimeId: string; routes
     subscribe(request): Subscription {
       subscribed.push(request.stream)
       const inbox = new Inbox<EventFrame>()
-      streams.add(inbox)
+      streams.push(inbox)
       return { next: (ms) => inbox.next(ms), close: () => inbox.close() }
     },
     watch: () => { throw new Error("no media here") },
@@ -426,8 +511,232 @@ function standInGateway(routes: () => DirectRoutes | { runtimeId: string; routes
     wake: () => undefined,
     probe: () => undefined,
   }
-  return { session, calls, subscribed }
+  return { session, calls, subscribed, streams }
 }
+
+for (const gatewayAnswers of [false, true]) test(`a direct connection that ends young ${gatewayAnswers ? "while the gateway answers is the route's failure, and backs off" : "with the gateway, in a cut or a stall of the network both go over, is tried again at its step"}`, bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  const sockets: WebSocket[] = []
+  const asked: number[] = []
+  const routed = directRoutedSession({ ...gateway.session, heard: async (answerMs) => {
+    asked.push(answerMs)
+    return gatewayAnswers
+  } }, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => {
+      const socket = connect(route, clientsPath, token(phone))
+      sockets.push(socket)
+      return socket
+    },
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [100, 20_000],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  for (let cut = 1; cut <= 3; cut++) {
+    await until(() => routed.routeOf(runtimeId)?.via === "direct", `the direct route taken before cut ${cut}`)
+    for (const socket of sockets.splice(0)) socket.terminate()
+    await until(() => routed.routeOf(runtimeId)?.via === "gateway", `on the gateway after cut ${cut}`)
+    if (gatewayAnswers && cut === 2) break
+  }
+  const route = routed.routeOf(runtimeId)
+  assert.ok(route?.via === "gateway")
+  if (gatewayAnswers) {
+    assert.equal(route.failures, 2, "each counted")
+    assert.ok(route.retryAt! - Date.now() > 10_000, "and the route backs off")
+  } else {
+    assert.equal(route.failures, 0, "none counted against the route")
+    await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back at its first step")
+  }
+  assert.equal(asked.length, gatewayAnswers ? 2 : 3, "the gateway asked whether it's alive after each")
+  routed.close()
+})
+
+test("a direct connection that ends young is the route's failure when the gateway is heard only after its retry was made", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  const sockets: WebSocket[] = []
+  let answered = 0
+  // A slow link: the gateway's answer comes after the first step's wait has run out and the route was tried again.
+  const routed = directRoutedSession({ ...gateway.session, heard: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    answered += 1
+    return true
+  } }, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => {
+      const socket = connect(route, clientsPath, token(phone))
+      sockets.push(socket)
+      return socket
+    },
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [100, 20_000],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  for (let cut = 1; cut <= 3; cut++) {
+    await until(() => routed.routeOf(runtimeId)?.via === "direct" && answered === cut - 1, `the direct route taken, and the last cut judged, before cut ${cut}`)
+    for (const socket of sockets.splice(0)) socket.terminate()
+    await until(() => routed.routeOf(runtimeId)?.via === "gateway", `on the gateway after cut ${cut}`)
+  }
+  const route = routed.routeOf(runtimeId)
+  assert.ok(route?.via === "gateway")
+  assert.equal(route.failures, 2, "the two judged late, counted")
+  assert.ok(route.retryAt! - Date.now() > 10_000, "and the route backs off rather than being tried every step")
+  routed.close()
+})
+
+test("a direct connection that ends young again before the last end was judged is counted once, by the later verdict", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  const sockets: WebSocket[] = []
+  let answered = 0
+  // The gateway is heard, but only after the route was back and dropped again: the first verdict is the second's to give.
+  const routed = directRoutedSession({ ...gateway.session, heard: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    answered += 1
+    return true
+  } }, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => {
+      const socket = connect(route, clientsPath, token(phone))
+      sockets.push(socket)
+      return socket
+    },
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [50, 20_000],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  const cut = async (what: string) => {
+    await until(() => routed.routeOf(runtimeId)?.via === "direct", `the direct route taken before ${what}`)
+    for (const socket of sockets.splice(0)) socket.terminate()
+    await until(() => routed.routeOf(runtimeId)?.via === "gateway", `on the gateway after ${what}`)
+  }
+  const first = Date.now()
+  await cut("the first cut")
+  await cut("the second cut")
+  assert.ok(Date.now() - first < 800, "cut again before the first was judged")
+  await until(() => answered === 2, "both judged")
+  // A third young end retries at the step the failures counted say: one failure, the first step.
+  await cut("the third cut")
+  const route = routed.routeOf(runtimeId)
+  assert.ok(route?.via === "gateway")
+  assert.equal(route.failures, 1, "the two young ends counted once")
+  assert.ok(route.retryAt! - Date.now() < 5_000, "tried again at the first step, not backed off past it")
+  routed.close()
+})
+
+for (const gatewayAnswers of [false, true]) test(`a lookup of a device's routes that couldn't be made, not one of a device that has none, ${gatewayAnswers ? "counts against the route where the gateway answers, and backs off" : "waits, with nothing scheduled or counted while the gateway isn't heard, and asks again when it is"}`, bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  let lookups = 0
+  let down = true
+  const asked: number[] = []
+  const listeners = new Set<() => void>()
+  const routed = directRoutedSession({ ...gateway.session,
+    heard: async (answerMs) => {
+      asked.push(answerMs)
+      return gatewayAnswers
+    },
+    onHeard: (heard) => {
+      listeners.add(heard)
+      return () => void listeners.delete(heard)
+    },
+  }, {
+    // Unanswered while the network is down: neither the gateway nor the device answered.
+    learn: async () => {
+      lookups += 1
+      if (down) throw new Error("the lookup went unanswered")
+      return host.routes()
+    },
+    usable: (route) => route.cert !== undefined,
+    open: (route) => connect(route, clientsPath, token(phone)),
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [100, 20_000],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  if (gatewayAnswers) {
+    await until(() => {
+      const route = routed.routeOf(runtimeId)
+      return route?.via === "gateway" && route.failures === 2
+    }, "two lookups counted")
+    const route = routed.routeOf(runtimeId)
+    assert.ok(route?.via === "gateway" && route.why === "unreachable")
+    assert.ok(route.retryAt! - Date.now() > 10_000, "and the route backs off")
+    assert.equal(lookups, 2)
+    assert.equal(listeners.size, 0, "nothing waits on the gateway, which answers")
+  } else {
+    await until(() => listeners.size === 1, "waiting to hear the gateway again")
+    // Many retry steps go by: a timer would have asked again in each.
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const route = routed.routeOf(runtimeId)
+    assert.ok(route?.via === "gateway" && route.why === "unreachable")
+    assert.equal(route.failures, 0, "nothing counted against the route")
+    assert.equal(route.retryAt, undefined, "nothing scheduled")
+    assert.equal(lookups, 1, "nothing asked while the gateway isn't heard")
+    assert.equal(asked.length, 1, "the gateway asked once whether it's alive")
+    // The network comes back: the gateway is heard, and the routes are asked for at once.
+    down = false
+    for (const heard of listeners) heard()
+    await until(() => routed.routeOf(runtimeId)?.via === "direct", "the routes asked for again and the direct one taken")
+    assert.equal(lookups, 2)
+    assert.equal(listeners.size, 0)
+  }
+  routed.close()
+})
+
+test("a follower back on the direct route from the gateway resumes from its place there, rather than reading again", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  const sockets: WebSocket[] = []
+  const routed = directRoutedSession(gateway.session, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => {
+      const socket = connect(route, clientsPath, token(phone))
+      sockets.push(socket)
+      return socket
+    },
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [1_500],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route taken")
+  const conversation = randomUUID()
+  const stream = sessionStream(runtimeId, conversation)
+  // A follower as a host's is: its cursor says where to resume, and on which route.
+  const cursor = new StreamCursor("live")
+  const follow = () => routed.subscribe({ stream, after: cursor.resumeAfter() }, cursor.places())
+  const heard = async (subscription: ReturnType<typeof follow>) => {
+    const frame = await subscription.next(3_000)
+    return { verdict: cursor.heard({ seq: frame.seq, text: frame.event.text }).kind, text: frame.event.text }
+  }
+  let subscription = follow()
+  assert.equal((await heard(subscription)).verdict, "notice")
+  sink!.live(conversation, "{\"revision\":1}", { n: 201 })
+  assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":1}" })
+  // The direct connection drops (a network blip): the follower follows on the gateway, which numbers the stream its own
+  // way and can't place a direct number, so it reads again there, then hears the next update through it.
+  for (const socket of sockets) socket.terminate()
+  await assert.rejects(subscription.next(3_000), RouteMovedError, "its stream moved to the gateway with the route: no failure")
+  await until(() => routed.routeOf(runtimeId)?.via === "gateway", "on the gateway")
+  subscription = follow()
+  const onGateway = gateway.streams.at(-1)!
+  onGateway.push({ v: PROTOCOL_VERSION, stream, seq: 5_000, at: new Date().toISOString(), event: Payload.encoded(streamNoticeText({ streamNotice: "reread", head: 5_000 })) })
+  assert.equal((await heard(subscription)).verdict, "reread")
+  // The owner sends each update to its direct watchers too while their stream lingers, and the gateway relays it.
+  sink!.live(conversation, "{\"revision\":2}", { n: 202 })
+  onGateway.push({ v: PROTOCOL_VERSION, stream, seq: 5_001, at: new Date().toISOString(), event: Payload.encoded("{\"revision\":2}") })
+  assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":2}" })
+  sink!.live(conversation, "{\"revision\":3}", { n: 203 })
+  // The direct route comes back: the follower moves onto it and resumes from its place there, hearing what came since,
+  // the update it heard on the gateway among it (a host drops that by its revision), with nothing read again.
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back", 8_000)
+  await assert.rejects(subscription.next(3_000), RouteMovedError, "the gateway's subscription ends so the follower moves")
+  subscription = follow()
+  assert.equal((await heard(subscription)).verdict, "notice", "the direct route's head, not the notice to read again")
+  assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":2}" })
+  assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":3}" })
+  subscription.close()
+  routed.close()
+})
 
 test("a client reaches the device directly, falls back to the gateway when it stops, and comes back when it starts", bounded, async () => {
   const gateway = standInGateway(() => host.routes())
@@ -468,7 +777,7 @@ test("a client reaches the device directly, falls back to the gateway when it st
   assert.equal((await subscription.next(2_000)).event.text, "{\"word\":1}")
   // The device stops listening: its stream ends, the follower follows again through the gateway, and calls go there.
   await within(host.stop("a network change"), "the device's listener stopping")
-  await assert.rejects(subscription.next(3_000))
+  await assert.rejects(subscription.next(3_000), RouteMovedError, "its stream moved to the gateway with the route: no failure")
   await until(() => routed.routeOf(runtimeId)?.via === "gateway", "back on the gateway")
   subscription = routed.subscribe({ stream, after: head.seq })
   assert.deepEqual(gateway.subscribed, [stream])
@@ -478,7 +787,7 @@ test("a client reaches the device directly, falls back to the gateway when it st
   // The device listens again, on the same port: the route comes back by itself, and the follower is moved onto it.
   await within(host.start({ runtimeId, account }), "the device listening again")
   await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back", 8_000)
-  await assert.rejects(subscription.next(3_000), "the gateway's subscription ends so the follower moves")
+  await assert.rejects(subscription.next(3_000), RouteMovedError, "the gateway's subscription ends so the follower moves")
   subscription = routed.subscribe({ stream, after: head.seq })
   const back = await subscription.next(2_000)
   assert.equal(readStreamNotice(back.event.text)?.streamNotice, "reread", "a number from before reads the conversation again")
@@ -602,7 +911,7 @@ test("a client's direct connection to a removed device ends at once, and it's ne
   const before = host.reading().server?.connections ?? 0
   routed.removed(runtimeId)
   assert.deepEqual(routed.routeOf(runtimeId), { via: "gateway", why: "removed", failures: 0 })
-  await assert.rejects(subscription.next(2_000), "its direct stream ends, so the follower follows again through the gateway")
+  await assert.rejects(subscription.next(2_000), RouteMovedError, "its direct stream ends, so the follower follows again through the gateway")
   await until(() => (host.reading().server?.connections ?? 0) < before, "the direct connection closed")
   // Past every retry it would have made, it's still reached only through the gateway, which refuses a removed device.
   await new Promise((resolve) => setTimeout(resolve, 400))

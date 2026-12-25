@@ -178,7 +178,14 @@ is open on it:
   line says who ended it (`by=device` with its `reason`, such as `too-slow` with
   the `buffered` bytes, or `by=client` with the code it closed with) and how long
   it lasted (`ageMs`), so a link dropping every few minutes can be told apart
-  from a client leaving.
+  from a client leaving. Each watcher of a conversation says when it joins
+  (`outcome=joined`, with its place `after`, the stream's `head` and what it
+  was told: `new`, `resumed` with its `updates`, or `reread`) and when it
+  leaves (`outcome=left`), and the conversation says when its linger ends
+  (`outcome=closed`). That puts a reread after a route move in order with the
+  watcher's own log. These fold to one line a minute each, like the device's
+  other call lines; `MAKO_GATEWAY_TRACE=1` says every one, as the sync
+  scorecard's `--keep` does.
 - **Compressed when offered.** The listener accepts `permessage-deflate` when a
   client offers it in its handshake, as a host's client and every browser do,
   with 8 KiB windows (about 100 KB of zlib state a connection) and messages
@@ -323,6 +330,21 @@ session. The person never sees which way a call went.
      Silence still triggers failover at the original liveness deadline,
      even if the socket close event arrives late.
    - A route that held for 30 s resets the backoff.
+   - A connection that ends sooner counts against its route only where the
+     gateway's connections answer a ping right after it (the route failed on
+     its own). Where none answers, the network both go over was cut or
+     stalled, which says nothing of the route: it's tried again at the step it
+     was on, rather than backing off further with each disturbance.
+   - A device that says it has no route is asked again after 10 min
+     (`DIRECT_RELEARN_MS`). A lookup that went unanswered (the gateway or the
+     device didn't answer, as through a stall, or the device is off) says
+     nothing of its routes. Where the gateway is heard right after it, the
+     device or its link didn't answer: it counts against the route and is
+     tried again on the backoff. Where it isn't, this computer's network is
+     down or stalled: nothing is counted or scheduled, and the lookup is made
+     again as soon as the gateway is heard again (`onHeard`), so a network
+     that stays down costs no tries. Only a build from before direct routes,
+     which refuses the lookup, has none.
    - A returning route competes under the same conditions as on first contact.
 
 When the gateway confirms a device call never reached its owner, a desktop
@@ -371,9 +393,55 @@ replace the current one. The regular check still covers a failed reconnect.
 
 Each conversation's live stream numbers its updates on the direct listener
 from `DIRECT_SEQ_BASE` (2^52), far above any gateway number, which counts from
-the clock. A follower that moves between the two subscribes with a number the
-other side never gave. It gets a reread and reads the conversation again,
-once. It never skips an update or applies one twice. On the device, the
+the clock. A follower keeps its place on each route (`StreamCursor.places`):
+one that moves to the other route resumes from its place there, where that
+route still keeps what came after. It never skips an update, and one it heard
+on both routes reaches its windows once, by its revision.
+
+- Back on the direct route from the gateway, it hears from the device's tail,
+  which lingers `LINGER_MS` (30 s) after its last direct watcher left. While no
+  one watches, the tail keeps updates in the form the last watcher read: only a
+  watcher coming back from its place reads them, and one that can't is told to
+  read again.
+- Dropped to the gateway with no place there that the gateway still keeps, a
+  host asks the device, through the gateway, what its direct watchers were sent
+  after the last it heard (`mako:direct-tail`, `askDirectTail`), and relays that
+  before the gateway's own updates. The gateway watches the conversation before
+  it says it can't resume, and the ask follows on its link to the device, so
+  the two miss nothing between them.
+  The device answers only for a conversation it still publishes, and only
+  with a tail that fits one gateway message with room to spare
+  (`DIRECT_TAIL_BYTES`, 768 KiB of UTF-8 as encoded).
+- Where neither route keeps what it missed (the tail's linger ran out, the
+  tail is too large, or the device is a build from before the call), it reads
+  the conversation again, once. So a move onto the direct route resumes only
+  within the 30 s linger: a follower that first subscribed through the
+  gateway, or one away longer, reads it again there. One numbering by the
+  owner's update number removes that at the cause.
+
+What a device's agent does on its screen (a control activity) has no
+revision, so it's ordered by when it happened, by the device's clock. The
+direct route's tail can arrive after the gateway brought a newer activity: an
+activity older than the last one shown isn't shown, so the preview never steps
+back. The end of the preview shown goes through even stamped before what it
+ended, as after the device's clock stepped back. A preview source that ended
+never comes back (the next preview has a new id), so what's heard of one after
+its end, its end again among it, is a repeat and isn't shown; the last few
+ended sources are remembered for each conversation. An older preview's end,
+and one from a device build whose previews have no ids, is ordered by its time
+like any activity, so it never takes down the preview shown. This holds only
+for a device's conversations, the ones two routes carry. A cloud Thread's
+conversation comes as one log on one route, and the machine that writes it can
+be replaced by one whose clock is behind, so its activity shows as it comes. A
+known limit: if a device's own clock steps back (an NTP correction), its
+activity stays hidden until its clock reaches the last time shown, the
+conversation moves to another device or the cloud or is forgotten here, or this
+host restarts. A move between its routes doesn't reset it. Ordering by the
+owner's update number, which never steps back, instead of its clock removes
+that.
+
+One numbering across both routes is the end state: the gateway would resume a
+direct place itself, and `mako:direct-tail` would go. On the device, the
 Session publisher sends a watched conversation's updates to its gateway
 watchers, its direct watchers, or both (`SessionPublisher.direct`).
 A host says the live form it reads on its direct connection (`DIRECT_LIVE_FORM`,

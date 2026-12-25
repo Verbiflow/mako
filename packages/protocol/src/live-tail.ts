@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { type EventFrame, nextStep } from "./events.js"
 import { type LiveForm, WHOLE_LIVE_FORM, readsLiveForm } from "./live-form.js"
+import { routeOf, type StreamPlaces } from "./direct-routes.js"
 
 /**
  * A watched conversation's live stream (`session:<runtime>:<conversation>`), numbered and briefly kept by the gateway, so
@@ -218,6 +219,8 @@ export type CursorVerdict =
 export class StreamCursor {
   #numbered: boolean
   #last: number | undefined
+  /** The last number applied from each route, `#last` among them. */
+  #places: StreamPlaces = {}
   /**
    * A gap was found and the stream asked for again: updates of the old subscription still on their way are dropped
    * until what was asked for begins (the notice of a live stream, the next number of a log), since it brings them.
@@ -226,7 +229,7 @@ export class StreamCursor {
 
   constructor(kind: "log" | "live", last?: number) {
     this.#numbered = kind === "log"
-    this.#last = last
+    if (last !== undefined) this.#at(last)
   }
 
   /** The last number applied, if any. */
@@ -244,30 +247,47 @@ export class StreamCursor {
     return this.#numbered && this.#last !== undefined ? this.#last : 0
   }
 
+  /** Its place on each route, to resume the other route from (`resumeOn`). */
+  places(): StreamPlaces {
+    return { ...this.#places }
+  }
+
+  /**
+   * What another route sent was had through this one, up to `seq` there (a device's direct tail, asked for through the
+   * gateway): its place on that route, to resume from when it goes back. The route it's on keeps its own.
+   */
+  caughtUp(seq: number): void {
+    const route = routeOf(seq)
+    if (this.#last !== undefined && route !== routeOf(this.#last)) this.#places[route] = Math.max(seq, this.#places[route] ?? 0)
+  }
+
   heard(frame: Pick<EventFrame, "seq" | "ephemeral"> & { text: string }): CursorVerdict {
     if (frame.ephemeral) return { kind: "ephemeral" }
     const notice = readStreamNotice(frame.text)
     if (notice) {
       const resuming = this.#numbered && this.#last !== undefined
+      // Opened on the other route: resumed from its place there, which the route answered `head` to.
+      const moved = resuming && routeOf(notice.head) !== routeOf(this.#last!)
+      const place = moved ? this.#places[routeOf(notice.head)] : this.#last
       this.#numbered = true
       this.#awaiting = false
-      if (notice.streamNotice === "reread" || (resuming && notice.head < this.#last!)) {
-        this.#last = notice.head
+      if (notice.streamNotice === "reread" || (resuming && (place === undefined || notice.head < place))) {
+        this.#at(notice.head)
         return { kind: "reread" }
       }
       // A new watcher starts at the head; one resuming keeps its place, and what it missed follows.
-      if (!resuming) this.#last = notice.head
+      this.#at(resuming ? place! : notice.head)
       return { kind: "notice" }
     }
     if (!this.#numbered) return { kind: "apply" }
     if (this.#last === undefined) {
-      this.#last = frame.seq
+      this.#at(frame.seq)
       return { kind: "apply" }
     }
     const step = nextStep(this.#last, frame)
     if (step.kind === "apply") {
       this.#awaiting = false
-      this.#last = frame.seq
+      this.#at(frame.seq)
       return step
     }
     if (step.kind === "duplicate" || this.#awaiting) return { kind: "duplicate" }
@@ -277,8 +297,15 @@ export class StreamCursor {
 
   /** After a snapshot read the stream again from scratch: whatever it numbered before no longer counts. */
   restart(head?: number): void {
-    this.#last = head
+    this.#last = undefined
+    this.#places = {}
+    if (head !== undefined) this.#at(head)
     this.#awaiting = false
+  }
+
+  #at(seq: number): void {
+    this.#last = seq
+    this.#places[routeOf(seq)] = seq
   }
 }
 

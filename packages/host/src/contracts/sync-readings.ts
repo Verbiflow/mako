@@ -10,7 +10,7 @@ import { localWords } from "@mako/protocol/computer-words"
  */
 
 /** Why a followed stream was followed again. */
-type FollowAgainReason = "closed" | "silent" | "gap" | "failed"
+type FollowAgainReason = "closed" | "silent" | "gap" | "failed" | "moved"
 
 export type Spread = { samples: number; p50?: number; p95?: number }
 
@@ -245,7 +245,7 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 const times = (count: number) => (count === 1 ? "once" : count === 2 ? "twice" : `${count} times`)
 const spreadText = (what: string, spread: Spread) =>
   spread.p50 === undefined ? undefined : `${what} in ${spread.p50} ms typically, ${spread.p95} ms at worst`
-const REASON_TEXT = { closed: "link dropped", silent: "went silent", gap: "skipped an update", failed: "couldn't follow" } as const satisfies Record<FollowAgainReason, string>
+const REASON_TEXT = { closed: "link dropped", silent: "went silent", gap: "skipped an update", failed: "couldn't follow", moved: "moved route" } as const satisfies Record<FollowAgainReason, string>
 
 /** One followed stream in a line Diagnostics shows: how fast it arrives, and what it took to keep it whole. */
 export function describeFollow(follow: FollowReading): string {

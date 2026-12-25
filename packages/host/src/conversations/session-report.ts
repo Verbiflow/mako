@@ -1622,6 +1622,11 @@ export class SessionPublisher {
     this.#direct = sink
   }
 
+  /** Whether `conversation` may be read elsewhere now: published from here, where this host publishes. */
+  published(conversation: string): boolean {
+    return !this.#publication || this.#publication().conversations.has(conversation)
+  }
+
   /** Whether anyone elsewhere watches `conversation`: through the gateway, or directly. */
   #watchedAnywhere(conversation: string): boolean {
     return this.#watching?.conversations.has(conversation) === true || this.#direct?.watches(conversation) === true

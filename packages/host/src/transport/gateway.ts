@@ -182,7 +182,7 @@ export function gatewayEventLine(channel: RuntimeEventChannel, sent: RuntimeEven
   // A batch heard in the compact form only has no whole line: a reader of the whole form reads its conversation again.
   const whole = payloadFor(event, WHOLE_LIVE_FORM) !== undefined
   const text = runtimeEventLine(channel, event).slice(0, -1)
-  if (whole && fits(text, maxBytes)) return { fit: "whole", text }
+  if (whole && fitsBytes(text, maxBytes)) return { fit: "whole", text }
   const notice = historyChangedNotice(event)
   if (!notice) return { fit: "too-large", type: runtimeEventRouting(event).type, bytes: Buffer.byteLength(text) }
   return { fit: "reread", text: runtimeEventLine(channel, notice).slice(0, -1) }
@@ -195,7 +195,7 @@ export function gatewayEventLine(channel: RuntimeEventChannel, sent: RuntimeEven
 export function gatewayCompactLine(sent: RuntimeEvent, maxBytes = MAX_EVENT_BYTES): string | undefined {
   const event = forOtherDevices(sent)
   const text = event.compact ?? (event.form === COMPACT_LIVE_FORM ? event.payload : undefined)
-  return text !== undefined && fits(text, maxBytes) ? text : undefined
+  return text !== undefined && fitsBytes(text, maxBytes) ? text : undefined
 }
 
 /** An update's lines in the forms past 1 it has: compact, its roster as what changed, and its history page as what changed too. */
@@ -215,8 +215,8 @@ export function liveLines(sent: RuntimeEvent, reads: LiveForm = LIVE_FORM, maxBy
   const patched = readsLiveForm(reads, BASE_PATCH_LIVE_FORM) ? olderReadable(sent.patched) : undefined
   return {
     ...(compact !== undefined && { compact }),
-    ...(rostered !== undefined && fits(rostered, maxBytes) && { rostered }),
-    ...(patched !== undefined && fits(patched, maxBytes) && { patched }),
+    ...(rostered !== undefined && fitsBytes(rostered, maxBytes) && { rostered }),
+    ...(patched !== undefined && fitsBytes(patched, maxBytes) && { patched }),
   }
 }
 
@@ -239,6 +239,6 @@ function forOtherDevices(event: RuntimeEvent): RuntimeEvent {
 }
 
 /** Whether `text` is within `maxBytes` in UTF-8. A character is at most three bytes: most lines are measured without encoding them. */
-function fits(text: string, maxBytes: number): boolean {
+export function fitsBytes(text: string, maxBytes: number): boolean {
   return text.length * 3 <= maxBytes || Buffer.byteLength(text) <= maxBytes
 }
