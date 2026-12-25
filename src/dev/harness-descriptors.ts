@@ -752,8 +752,9 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         "via": "`task` tool calls and the subagent runs they start."
       },
       "backgroundStop": {
-        "state": "default",
-        "reason": "The local SDK disposes the shells a run started when the run ends, and a run stays running while a subagent it started works, so neither outlives its turn, and Stop ends the run."
+        "state": "absent",
+        "by": "mako",
+        "reason": "Cursor's SDK keeps a shell it moved to the background running past its run, until the agent closes, and reports no list of them, so Mako shows none and offers no Stop for them between turns. Stop during a turn ends them: once a shell or subagent has run, the SDK child closes the agent and resumes it in the same process. Closing the child, which an idle one does after two minutes, ends them too."
       },
       "contextBreakdown": {
         "state": "implemented",

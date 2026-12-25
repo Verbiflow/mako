@@ -137,13 +137,29 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
   // Each image the stream retained as a file stands in for the record's copy of the same bytes, once, here: every
   // reading of the base, a batch's, a page's, this computer's windows' and the person's other devices', holds one
   // source for it, and memory holds no base64 the journal has as a file.
+  // The live call each covered call id was, for a call of the record's the merge left unpaired (a later page pairs
+  // nothing before what it holds that differs): its image is the same call's, whose bytes `retainedPreview` checks, so
+  // it's taken from the file however the merge paired the call, and the whole and its pages hold one source for it.
+  let calls: Map<string, number> | undefined
+  const callRow = (id: string) => {
+    if (!calls) {
+      calls = new Map()
+      for (let at = 0; at < covered; at++) {
+        const block = blocks[at]!
+        if (block.type === "tool" && block.attachments?.length && !calls.has(block.id)) calls.set(block.id, at)
+      }
+    }
+    return calls.get(id)
+  }
   const merge = yield* mergeStreamSteps(entries.slice(from), blocks.slice(0, covered), streamDifferences(base.ref.harness), cutOff,
     (merged, index, { row, place, reply }) => {
       const block = row === undefined ? undefined : blocks[row]!
       let entry = merged
-      if (entry.type === "tool" && block?.type === "tool" && block.attachments?.length) {
-        rows.set(base.start + from + index, row!)
-        entry = retainedPreview(entry, block, base.ref.path)
+      const imageRow = row ?? (entry.type === "tool" && entry.attachments?.length ? callRow(entry.id) : undefined)
+      const imageBlock = imageRow === undefined ? undefined : blocks[imageRow]!
+      if (entry.type === "tool" && imageBlock?.type === "tool" && imageBlock.attachments?.length) {
+        rows.set(base.start + from + index, imageRow!)
+        entry = retainedPreview(entry, imageBlock, base.ref.path)
       }
       if (place === undefined && reply === undefined) return unplaced(entry)
       // A call is named by its live id too, where the record's differs.

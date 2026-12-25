@@ -414,6 +414,14 @@ try {
     "a shared page's viewer reading the image again is given the file's bytes without their hash taken again")
   console.log("PASS: each covered image is hashed once, not at each merge or page")
 
+  // The record says the words after the call otherwise than the stream did: a later page beginning at the call pairs
+  // nothing before the words that differ, and holds the image as the whole does, from the same call's live block.
+  const reworded = record.map((entry) => entry.type === "text" && entry.id === "@180" ? { ...entry, text: "Done image, and more." } : entry)
+  const rewordedPage = (start: number): ThreadPage => ({ ...page(), entries: reworded.slice(start), start, hasEarlier: start > 0 })
+  for (const start of [0, 1])
+    assert.deepEqual(image(mergedBase(rewordedPage(start), blocks, covered, 0).base.entries), fromBatch, `words said otherwise after the call: a page from ${start} holds the retained file`)
+  console.log("PASS: a later page that leaves the call unpaired holds the retained file as the whole does")
+
   // A view that holds the call as a preview reads it again from the record when its row opens: the record's inline
   // copy, which still opens as the page showed it, and still named by the live block it merged with (its place, and
   // its live id where the record names the call otherwise).
