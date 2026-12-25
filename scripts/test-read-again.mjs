@@ -636,12 +636,35 @@ async function check() {
     await until(`window.__views > ${asked} && Boolean(${mend})`, "tried again and stalled again, still offering it")
     assert.equal(await evaluate(held), 0, "nothing held while it can't be read")
     await evaluate("window.longScene.heal(), true")
+    const pressed = await views()
     await evaluate(`${mend}.querySelector('button').click(), true`)
     await until(`${held}.then((count) => count > 0)`, "the view read once the list was read again")
     await until(`!${mend} && !${viewWaiting}`, "nothing said once read")
-    await wait(1_000)
+    await wait(1_500)
+    assert.equal(await views() - pressed, 1, "the press reads the view once: the naming it brings reads nothing more")
     await capture("view-after-stalled-repair")
     console.log("A view waiting on a repair that stalled offers to try again, which reads the list again, then reads")
+  }
+
+  // A drawn Thread whose repair stalls says so over what it draws, and offers to try again. Once the list can be read,
+  // the press reads the view once, which brings the Thread to where its stream is.
+  {
+    await drawnWaits()
+    const mend = `[...document.querySelectorAll('[data-mend]')].find((node) => ${stalledWords}.test(node.innerText))`
+    await evaluate("window.longScene.stall(), true")
+    await until(`Boolean(${mend})`, "the drawn Thread says its repair stalled")
+    assert.ok(await evaluate(`${held}.then((count) => count > 0)`), "still drawn")
+    await capture("drawn-view-repair-stalled")
+    await evaluate("window.longScene.heal(), true")
+    const through = await evaluate("window.longScene.gap()")
+    await evaluate(countViews)
+    await evaluate(`${mend}.querySelector('button').click(), true`)
+    await until(`!${mend}`, "the drawn Thread read once the list was read again")
+    await until(`${revision}.then((at) => at === ${through})`, "where its stream is")
+    await wait(1_500)
+    assert.equal(await views(), 1, "the press reads the view once")
+    await capture("drawn-view-after-stalled-repair")
+    console.log("A drawn Thread whose repair stalled says so over it, and a press once the list can be read reads its view once")
   }
 
   // A turn the window let go of, read again as the reader scrolls back down to it during a repair.
