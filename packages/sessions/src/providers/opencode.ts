@@ -126,6 +126,8 @@ export class OpenCodeProvider implements SessionProvider {
   private held = new Map<string, { database: DatabaseSync; identity: string }>()
   /** By database, each session `statShared` last stamped: the gate it was stamped at, and the stamp. */
   private shared = new Map<string, Map<string, { identity: string; gate: string; file: NativeFile }>>()
+  /** How many times `releaseShared` has run: a look that began before a release keeps no stamps. */
+  private releases = 0
 
   private readonly stores: NativeStores
 
@@ -229,6 +231,7 @@ export class OpenCodeProvider implements SessionProvider {
 
   /** Nothing watches the store any more: its sessions' stamps aren't kept for a look that won't come. */
   releaseShared(files: string[]): void {
+    this.releases++
     for (const file of files) this.shared.delete(file)
   }
 
@@ -250,6 +253,7 @@ export class OpenCodeProvider implements SessionProvider {
       groups.set(key, group)
     }
     const found = new Map<string, NativeFile>()
+    const releases = this.releases
     for (const { database: file, table, ids } of groups.values()) {
       const opened = await this.connection(file)
       if (!opened) return null
@@ -280,7 +284,9 @@ export class OpenCodeProvider implements SessionProvider {
           const gate = gates?.get(row.id)
           if (gate !== undefined) next.set(path, { identity, gate, file: stamped })
         }
-        this.shared.set(file, next)
+        // A release while this look awaited its stat lets go of what it found, since nothing may watch the store any
+        // more. Any store's release counts: a look that crosses one keeps nothing new, and the next look stamps again.
+        if (this.releases === releases) this.shared.set(file, next)
       } catch {
         this.shared.delete(file)
         this.drop(file)

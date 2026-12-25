@@ -523,7 +523,14 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
 
     // Watched again from nothing (every watch of the store stopped): its first write is told.
     assert.equal(catalog["sharedStores"].size, 0, `${world.name}: a store nobody watches is let go`)
-    if (provider["shared"]) assert.equal(provider["shared"].size, 0, `${world.name}: nor its stamps kept`)
+    if (provider["shared"]) {
+      assert.equal(provider["shared"].size, 0, `${world.name}: nor its stamps kept`)
+      // Let go while a look awaits its stat: the look keeps none of what it read.
+      const inFlight = provider.statShared([pathOf(1)])
+      provider.releaseShared(provider.observationPaths(pathOf(1)))
+      await inFlight
+      assert.equal(provider["shared"].size, 0, `${world.name}: nor the stamps of a look in flight when it was let go`)
+    }
     runs = [watch(1)]
     await delay(100)
     await toldOf(runs[0], () => world.write(1), "a write after the store was watched again")
