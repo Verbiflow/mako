@@ -274,14 +274,17 @@ export function InlineFilePreview({
             {formatBytes(file.size)}
           </span>
         ) : null}
-        <button
-          type="button"
-          className="pressable p-1 text-faint hover:bg-fill-hover"
-          aria-label={`Refresh ${name}`}
-          onClick={() => setAttempt(attempt + 1)}
-        >
-          <RotateCwIcon className="size-3.5" />
-        </button>
+        {/* While it waits for the account's list it asks again by itself: pressing would only be refused again. */}
+        {waiting ? null : (
+          <button
+            type="button"
+            className="pressable p-1 text-faint hover:bg-fill-hover"
+            aria-label={`Refresh ${name}`}
+            onClick={() => setAttempt(attempt + 1)}
+          >
+            <RotateCwIcon className="size-3.5" />
+          </button>
+        )}
         {resolvedFile?.previewUrl ? (
           <a className="pressable px-2 py-1 text-label text-muted-foreground hover:bg-fill-hover" href={resolvedFile.previewUrl} target="_blank" rel="noreferrer">Open original</a>
         ) : (
