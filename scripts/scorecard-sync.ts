@@ -1413,7 +1413,7 @@ async function driver(): Promise<void> {
     // The watcher on another computer clones the Fin's project from here, at an address that names it on both.
     let served: string | undefined
     if (values.remote) {
-      const files = fileServer(finRoot)
+      const files = fileServer(join(finRoot, "fin-origin.git"))
       cleanups.push(async () => {
         files.close()
       })

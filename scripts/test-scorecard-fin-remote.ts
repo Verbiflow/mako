@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -72,7 +72,7 @@ const root = join(above, "served")
 try {
   // A file beside the folder served, which a path climbing out of it would reach.
   writeFileSync(join(above, "beside"), "not the project's")
-  const files = fileServer(root)
+  const files = fileServer(join(root, "fin-origin.git"))
   let served = 0
   for (let tries = 0; !served && tries < 5; tries++) {
     const port = 49_000 + Math.floor(Math.random() * 900)
@@ -92,8 +92,10 @@ try {
   })
   assert.equal(cloned, 0, "and Git clones it from there")
   assert.equal(readFileSync(join(clone, "README.md"), "utf8"), "A project a placed Fin clones.\n", "whole")
-  const outside = await fetch(`${address}/..%2fbeside`)
-  assert.equal(outside.status, 404, "nothing outside its folder is served")
+  // The bare repository alone: not the owner's checkout beside it, nothing a path climbs to, nor a link out of it.
+  symlinkSync(join(above, "beside"), join(root, "fin-origin.git", "linked"))
+  for (const path of ["/..%2fbeside", "/fin-origin.git/..%2f..%2fbeside", "/fin-project/README.md", "/fin-project/.git/config", "/fin-origin.git/linked"])
+    assert.equal((await fetch(`${address}${path}`)).status, 404, `${path} isn't served`)
   // A path that can't be read as one is a bad request, answered: not a throw that would end the run on either computer.
   for (const malformed of ["/%ff", "/%00"]) assert.equal((await fetch(`${address}${malformed}`)).status, 400, `${malformed} is a bad request`)
   // A file it can stat and not read (as one gone between the two) ends that answer, not the server.

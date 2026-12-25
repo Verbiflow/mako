@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { createReadStream, mkdirSync, statSync, writeFileSync } from "node:fs"
+import { createReadStream, mkdirSync, realpathSync, statSync, writeFileSync, type Stats } from "node:fs"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { DatabaseSync } from "node:sqlite"
-import { join, relative, resolve, sep } from "node:path"
+import { basename, join, relative, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
@@ -131,6 +131,16 @@ export function listenedHereToo(port: number, opened: Forwarded, listening: Prom
   } } }
 }
 
+/** A file's stat and its real path, or none where there's no such file. */
+function where(path: string): { file: Stats; real: string } | undefined {
+  try {
+    const file = statSync(path, { throwIfNoEntry: false })
+    return file && { file, real: realpathSync(path) }
+  } catch {
+    return undefined
+  }
+}
+
 /** A read-only server of a folder's files, which Git's dumb HTTP clones a bare repository from. */
 export interface FileServer {
   listen: (port: number) => Promise<void>
@@ -138,24 +148,30 @@ export interface FileServer {
 }
 
 /**
- * Serves `root`'s files over HTTP on 127.0.0.1, to read: a bare repository in it, its server info written
- * (`cloneable`), clones from `http://127.0.0.1:<port>/<its name>`. Nothing outside `root` is served.
+ * Serves `folder`'s files over HTTP on 127.0.0.1, to read, at `/<its name>/…`: a bare repository, its server info
+ * written (`cloneable`), clones from `http://127.0.0.1:<port>/<its name>`. Nothing outside it is served, nor anything
+ * reached through a link inside it.
  */
-export function fileServer(root: string): FileServer {
+export function fileServer(folder: string): FileServer {
   const servers: Server[] = []
   const handle = (request: IncomingMessage, response: ServerResponse) => {
     // A path that can't be read as one (`%ff` isn't text, `%00` no file name) is a bad request: thrown here, it would
     // end the run's process on either computer.
-    let path: string
-    let file: ReturnType<typeof statSync> | false
+    let named: string[]
     try {
-      path = resolve(root, `.${decodeURIComponent(new URL(request.url ?? "/", "http://127.0.0.1").pathname)}`)
-      const inside = relative(root, path)
-      file = !inside.startsWith("..") && !inside.startsWith(sep) && request.method === "GET" && statSync(path, { throwIfNoEntry: false })
+      named = decodeURIComponent(new URL(request.url ?? "/", "http://127.0.0.1").pathname).split("/").slice(1)
+      if (named.some((part) => part.includes("\0"))) throw new Error("no file's name has a NUL in it")
     } catch {
       return void response.writeHead(400).end()
     }
-    if (!file || !file.isFile()) return void response.writeHead(404).end()
+    const [first, ...rest] = named
+    const path = resolve(folder, ...rest)
+    const inside = relative(folder, path)
+    const at = first === basename(folder) && request.method === "GET" && !inside.startsWith("..") && !inside.startsWith(sep) ? where(path) : undefined
+    // Where it is, read through no link: a file whose real place isn't the one it's named at went through one.
+    const real = at && where(folder)?.real
+    const file = at && real !== undefined && relative(real, at.real) === inside ? at.file : undefined
+    if (!file?.isFile()) return void response.writeHead(404).end()
     response.writeHead(200, { "content-length": file.size })
     // A file gone between its stat and its read ends this answer, not the process.
     createReadStream(path).on("error", () => response.destroy()).pipe(response)
