@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { syncBuiltinESMExports } from "node:module"
 import { basename, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { serveRuntime, sessionStream, WHOLE_LIVE_FORM, type Subscription } from "@mako/protocol"
+import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, LINK_VERSION, ROSTER_LIVE_FORM, serveRuntime, sessionStream, WHOLE_LIVE_FORM, type LiveForm, type Subscription } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { ThreadPage } from "@mako/sessions"
 import type { AttachmentContent } from "@mako/sessions"
@@ -13,7 +13,8 @@ import { EntrySchema, type Entry, type RecordRef } from "@mako/sessions/entries"
 import { z } from "zod"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
 import { withHostClient } from "@mako/host/base/host-client"
-import type { LiveBatch, LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { basePatchedLiveBatch, type CompactLiveBatch, type LiveBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { PAGE_ITEMS } from "@mako/host/contracts/history-pages"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
@@ -77,6 +78,9 @@ journal.commit({
 journal.close()
 
 const batches: LiveBatch[] = []
+/** A conversation's batch as its host emits it, in each form it has. */
+type BatchEvent = Extract<HostEvent, { type: "live-batch" }>
+const emitted: BatchEvent[] = []
 // The owner's batches go out as its host sends them (`SessionPublisher`): through the gateway, which relays one line to
 // every watcher alike, the person's devices and a shared page's viewer among them, and over direct routes to the
 // person's own devices.
@@ -84,7 +88,10 @@ let publisher: SessionPublisher | undefined
 const owner = new LiveConversations({
   root, appPath: root, driver: () => undefined,
   emit: (event) => {
-    if (event.type === "live-batch") batches.push(event.batch)
+    if (event.type === "live-batch") {
+      batches.push(event.batch)
+      emitted.push(event)
+    }
     publisher?.own(event)
   },
   history: async (at) => (at === path ? page() : null),
@@ -200,6 +207,97 @@ try {
   assert.deepEqual(await read(share), { page: "left out", opened: shown(inline) }, "and a shared page's viewer with the record's bytes")
   assert.deepEqual(image(heard(directLines.findLast((line) => line.includes('"base"'))!).base?.entries), fromBatch, "a direct watcher is carried the file")
   console.log("PASS: a gateway watcher reads a covered image again with its own source, and a direct watcher is carried the file")
+
+  // In every live form. A publisher of its own is sent the owner's batches: the one that carried the merged page, one
+  // whose page changed after the image (its patch carries none of it), and one whose page went too large to go whole
+  // and changed from the image on (its patch carries it). The gateway's watchers, whatever form they read, are carried
+  // no file; a reader of page patches hears the one that holds no image as it is, so it reads nothing again for a
+  // change the image isn't in. The direct watcher, one of the person's devices, is carried the file in each form.
+  const imageEvent = emitted.findLast((event) => event.batch.base)
+  assert.ok(imageEvent?.compact?.base, "the owner emitted the merged page in the compact form too")
+  const imagePage = imageEvent.compact.base
+  const at = imagePage.entries.findIndex((entry) => entry.id === "call_img")
+  const patchedFrom = (held: number, changed?: true): CompactLiveBatch => {
+    const heldPage = { ...imagePage, entries: imagePage.entries.slice(0, held) }
+    const patched = changed
+      ? basePatchedLiveBatch({ ...imageEvent.compact!, base: undefined, historyChanged: true }, heldPage, { page: imagePage, carried: { most: Infinity, carries: () => true } })
+      : basePatchedLiveBatch(imageEvent.compact!, heldPage)
+    assert.ok(patched?.basePatch, "a page patch is made")
+    return patched
+  }
+  const afterImage: BatchEvent = { type: "live-batch", batch: imageEvent.batch, compact: imageEvent.compact, patched: patchedFrom(imagePage.entries.length - 1) }
+  const tooLarge: BatchEvent = { type: "live-batch", batch: { ...imageEvent.batch, base: undefined, historyChanged: true },
+    compact: { ...imageEvent.compact, base: undefined, historyChanged: true }, patched: patchedFrom(at, true) }
+  const holdsFile = (line: string) => line.includes('"kind":"file"')
+  /** Whether `line` is the notice to read the conversation again: a batch that carries no page and no patch. */
+  const notice = (line: string) => {
+    const batch = heard(line)
+    return batch.historyChanged === true && batch.base === undefined && !line.includes('"basePatch"')
+  }
+  /** A publisher of the owner's batches, sending to the gateway on a link of its own and to one direct watcher reading `directForm`. */
+  const publishing = async (directForm: LiveForm) => {
+    const own = new SessionPublisher({ rows: () => [], now: () => 10_000, schedule: () => {} })
+    const toGateway: string[] = []
+    const toDirect: string[] = []
+    const ownLink = await gateway.connectRuntime()
+    own.linked({ link: ownLink, served: { version: LINK_VERSION, live: (_, payload) => toGateway.push(payload.text) > 0, ephemeral: () => true, sessions: () => true } })
+    const watchers = new DirectWatchers<string>("direct-forms", (_watcher, frame) => void (frame.type === "event" && toDirect.push(frame.event.event.text)),
+      () => ({ form: directForm, numbered: false }), () => 1_000)
+    watchers.watch(id, "watcher", 0)
+    own.direct(watchers)
+    return { own, ownLink, toGateway, toDirect, close: () => {
+      watchers.close()
+      own.close()
+      ownLink.close()
+    } }
+  }
+  const rereadsByForm: Partial<Record<LiveForm, number>> = {}
+  for (const form of [WHOLE_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, BASE_PATCH_LIVE_FORM]) {
+    const sent = await publishing(form)
+    try {
+      sent.own.watch(sent.ownLink, [id], undefined, { [id]: form })
+      sent.own.own(imageEvent)
+      assert.deepEqual(sent.toGateway.map((line) => ({ file: holdsFile(line), notice: notice(line) })), [{ file: false, notice: true }], `form ${form}: the gateway's watchers are told to read the page again`)
+      assert.ok(sent.toDirect.some(holdsFile), `form ${form}: the direct watcher is carried the file`)
+      const changes = 5
+      for (let change = 0; change < changes; change += 1) sent.own.own(afterImage)
+      const later = sent.toGateway.slice(1)
+      assert.equal(later.length, changes)
+      assert.ok(!later.some(holdsFile), `form ${form}: a page change after the image carries no file to the gateway's watchers`)
+      rereadsByForm[form] = later.filter(notice).length
+      sent.toDirect.length = 0
+      sent.toGateway.length = 0
+      sent.own.own(tooLarge)
+      assert.deepEqual(sent.toGateway.map((line) => ({ file: holdsFile(line), notice: notice(line) })), [{ file: false, notice: true }], `form ${form}: a patch that carries the image goes to the gateway's watchers as the notice`)
+      if (form === BASE_PATCH_LIVE_FORM) assert.ok(sent.toDirect.some(holdsFile), "and to a direct watcher of patches, with the file")
+    } finally {
+      sent.close()
+    }
+  }
+  assert.deepEqual(rereadsByForm, { [WHOLE_LIVE_FORM]: 5, [COMPACT_LIVE_FORM]: 5, [ROSTER_LIVE_FORM]: 5, [BASE_PATCH_LIVE_FORM]: 0 },
+    "a reader of page patches reads the history again for no change the image isn't in; a reader of whole pages, for each")
+  console.log(`PASS: in every live form the gateway's watchers are carried no file, and a page change after the image reads nothing again for a reader of patches (rereads by form ${JSON.stringify(rereadsByForm)})`)
+
+  // The gateway watched none of it while the direct watcher did, then watches it again, saying it relayed up to an
+  // update from before (a host that started again, a conversation published again): it's never sent what only the
+  // direct watcher was, the file among it, but told to read the conversation again.
+  for (const form of [WHOLE_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, BASE_PATCH_LIVE_FORM]) {
+    const sent = await publishing(WHOLE_LIVE_FORM)
+    try {
+      sent.own.watch(sent.ownLink, [], {})
+      sent.own.own(imageEvent)
+      sent.own.own(afterImage)
+      assert.ok(sent.toDirect.some(holdsFile), "the direct watcher is carried the file")
+      assert.deepEqual(sent.toGateway, [], "while the gateway watches nothing")
+      sent.own.watch(sent.ownLink, [id], { [id]: 1 }, { [id]: form })
+      assert.ok(sent.toGateway.length > 0, `form ${form}: the gateway is sent what it missed`)
+      assert.ok(!sent.toGateway.some(holdsFile), `form ${form}: and no file the direct watcher was sent`)
+      assert.ok(sent.toGateway.every(notice), `form ${form}: but the notice to read the conversation again`)
+    } finally {
+      sent.close()
+    }
+  }
+  console.log("PASS: a gateway that watches again from an older update is never resent what only the direct watcher was sent")
 
   // Its whole snapshot, read through the host's own method, as the gateway calls it for a viewer, a machine or another
   // device: inline for those that read no file here, published or not, and the file for the person's devices.
