@@ -1194,6 +1194,37 @@ test("a refused answer the call drops unread lets its connection go: one whose t
   assert.ok(closed.admission - answeredAt < 5_000, `let go ${Math.round(closed.admission - answeredAt)} ms after it was answered`)
 })
 
+test("the product's slowest-read rule cuts a body trickling a byte at a time at its ceiling", { timeout: 20_000 }, async () => {
+  // ANSWER_STALL_MS and ANSWER_SLOWEST as the product's calls use them, scaled through `answerScale` to a twentieth:
+  // a byte every 14 s becomes one every 700 ms, inside the stall's 750 ms, and the minute's grace 3 s. Without the
+  // rule the body is read whole, 14 s later.
+  const scale = 0.05
+  let sent = 0
+  const cloud = await fakeCloud({
+    listing: async (response) => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"seq":7,"sessions":[],"pad":"`)
+      for (let at = 0; at < 20 && !response.destroyed; at += 1) {
+        await sleep(14_000 * scale)
+        if (!response.destroyed) response.write("x")
+        sent += 1
+      }
+      if (!response.destroyed) response.end(`"}`)
+    },
+  })
+  const answers: DiagnosticEvents["cloud.answer"][] = []
+  const lines: Array<Record<string, string | number | boolean>> = []
+  const mac = await signedIn(cloud, { answerScale: scale, onAnswer: (body) => void answers.push(body), log: (message, fields) => message === "cloud request" && fields?.route === "sessions.list" && void lines.push(fields) })
+  const started = performance.now()
+  const failed = await mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  const ms = performance.now() - started
+  assert.equal(failed?.message, "The Mako cloud's answer stopped arriving.")
+  assert.ok(ms >= 2_900 && ms < 4_500, `cut ${Math.round(ms)} ms after it was asked: at the grace, with a byte's time to spare`)
+  assert.ok(sent < 8, `${sent} bytes came before it was cut`)
+  assert.deepEqual(answers.map((answer) => [answer.outcome, answer.stall]), [["stalled", "slow"]])
+  assert.equal(lines.find((line) => line.stage === "body")?.stall, "slow", "the line says a trickle, not a silence")
+})
+
 test("a call on a new connection seconds from the cloud waits for its handshakes before its answer's deadline starts; a measure they outlast is dropped", { timeout: 90_000 }, async () => {
   // The fake cloud over TLS 1.2, behind a proxy holding every byte 4 s each way: a new connection's two round trips of
   // handshake take 16 s, as TCP's and TLS 1.3's do on a real path (a proxy delaying bytes can't charge for TCP's), and

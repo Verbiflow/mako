@@ -477,6 +477,11 @@ export type CloudAccountOptions = {
   onRequest?: (call: DiagnosticEvents["cloud.request"]) => void
   /** An answer's body that stalled or broke off, after its call was reported (`onRequest`). */
   onAnswer?: (body: DiagnosticEvents["cloud.answer"]) => void
+  /**
+   * How much faster than the product's own a test's answers' bodies are timed (their stall, and the slowest they're read
+   * at): the same clocks, scaled, so a test proves them without waiting a minute. 1 outside tests.
+   */
+  answerScale?: number
   /** With the cloud entitlement, this Mac is reachable from the cloud as a runtime, `d-<device>`. */
   runtime?: CloudRuntime
   /** Where its runtime's API run logs outlive the link and the process (`RuntimeOutbox`); without it, nothing does. */
@@ -3128,10 +3133,11 @@ export class CloudAccounts {
         if (said) this.#options.log?.("cloud request", { route, stage: "body", outcome, body: end.how, ...(end.how === "stalled" && { stall: end.stall }), status,
           elapsedMs: ms, bodyMs: end.elapsedMs, receivedBytes: end.received, ...(id && { correlationId: id }), repeats: said.repeats })
       }
+      const scale = this.#options.answerScale ?? 1
       response = await timedByProgress((signal) => fetchWith(url, { ...init, signal: stoppingSignal(signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
         headersBy: answering.signal,
-        stallMs: ANSWER_STALL_MS,
-        slowest: ANSWER_SLOWEST,
+        stallMs: ANSWER_STALL_MS * scale,
+        slowest: { graceMs: ANSWER_SLOWEST.graceMs * scale, bytesPerSecond: ANSWER_SLOWEST.bytesPerSecond / scale },
         rebuild: (body, from) => {
           status = from.status
           return new Response(body, { status: from.status, statusText: from.statusText, headers: from.headers })
