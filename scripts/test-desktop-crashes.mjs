@@ -22,8 +22,10 @@ await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-crash-f
 const hungHostApart = { name: "hung-host apart", setup: (built) => built.onResolve({ filter: /^\.\/hung-host\.js$/ }, () => ({ path: "./hung-host.js", external: true })) }
 await build({ entryPoints: ["scripts/desktop-crash-check.ts"], bundle: true, platform: "node", format: "esm", packages: "external", outfile: join(root, "check.mjs"), plugins: [hungHostApart] })
 // Under another name till the check puts it in place: its first Restart meets it missing, as when the app's files change
-// under a running Mako.
-await build({ entryPoints: ["electron/hung-host.ts"], bundle: true, platform: "node", format: "esm", packages: "external", outfile: join(root, "hung-host.staged.js") })
+// under a running Mako. Once placed, it loads only when the fixture lets it, so the check can lose the host while
+// Restart's step is under way.
+await build({ entryPoints: ["electron/hung-host.ts"], bundle: true, platform: "node", format: "esm", packages: "external", outfile: join(root, "hung-host.staged.js"),
+  banner: { js: "await fetch(`${process.env.VITE_DEV_SERVER_URL}/step-held`);" } })
 const dataRoot = join(root, "profile")
 const location = runtimeLocation(dataRoot)
 await mkdir(location.directory, { recursive: true, mode: 0o700 })
@@ -42,6 +44,10 @@ const startHost = () => startWebHost(location.socket, async (channel) => {
 }, async () => new Response(null, { status: 404 }), undefined, {
   protocol: 1, instanceId: randomUUID(), pid: process.pid, version: "fixture", methods: ["mako:boot"],
 }, undefined, undefined, (request, response) => desktop.attach(request, response))
+/** Restart's step, held at its module's load till the check lets it go: undefined once it may go. */
+let stepHeld
+/** Whether the step is waiting on the fixture now. */
+let stepWaiting = false
 /** The live video session the check had this desktop open. */
 const video = randomUUID()
 let host = await startHost()
@@ -78,7 +84,18 @@ const page = createServer((request, response) => {
       response.end("hang-boot")
     } else if (request.method === "POST" && request.url === "/place-hung-host") {
       await rename(join(root, "hung-host.staged.js"), join(root, "hung-host.js"))
+      let release
+      stepHeld = { promise: new Promise((resolve) => { release = resolve }), release }
       response.end("placed")
+    } else if (request.url === "/step-held") {
+      stepWaiting = Boolean(stepHeld)
+      await stepHeld?.promise
+      stepWaiting = false
+      response.end("go")
+    } else if (request.method === "POST" && request.url === "/release-step") {
+      stepHeld?.release()
+      stepHeld = undefined
+      response.end("released")
     } else if (request.method === "POST" && request.url === "/answer-boot") {
       bootHangs = false
       response.end("answer-boot")
@@ -94,7 +111,7 @@ const page = createServer((request, response) => {
       const asked = desktop.ask("live-video-frame", { session: video, data: Buffer.from("not a picture").toString("base64"), sequence: 1, capturedAt: Date.now() })
       response.end(await within(3_000, asked.then(() => "taken", (error) => error.message)) ?? "no answer")
     } else if (request.url === "/status") {
-      response.end(JSON.stringify({ clients: host.clients(), windows: host.windows(), forwarded, desktop: { pages: desktop.answers("desk-page-create"), video: desktop.answers("live-video-open") } }))
+      response.end(JSON.stringify({ clients: host.clients(), windows: host.windows(), forwarded, stepWaiting, desktop: { pages: desktop.answers("desk-page-create"), video: desktop.answers("live-video-open") } }))
     } else if (servesBootingDesk) response.end(`<!doctype html><title>Loading</title><script>
       window.heard = [];
       window.kept = [];

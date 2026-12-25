@@ -118,7 +118,7 @@ async function check() {
     assert.equal(response.status, 200, await response.clone().text())
     return response.text()
   }
-  const status = async () => z.object({ clients: z.array(z.string()), windows: z.array(z.string()), forwarded: z.array(z.string()), desktop: z.object({ pages: z.boolean(), video: z.boolean() }) }).parse(
+  const status = async () => z.object({ clients: z.array(z.string()), windows: z.array(z.string()), forwarded: z.array(z.string()), stepWaiting: z.boolean(), desktop: z.object({ pages: z.boolean(), video: z.boolean() }) }).parse(
     await (await fetch(`${process.env.VITE_DEV_SERVER_URL}/status`)).json()
   )
   try {
@@ -266,7 +266,17 @@ async function check() {
     assert.notEqual(restarting, failed, "with a request of its own")
     await control("/hang-boot")
     await listen(late)
+    // Every window has saved and Restart's step is under way: a host lost now isn't tried while Mako closes, and once
+    // the refused relaunch undoes the close, the windows try it again.
+    await until(async () => (await status()).stepWaiting, "Restart's step is under way")
+    await control("/offline")
+    await delay(1_000)
+    await control("/online")
+    await delay(1_000)
+    assert.deepEqual((await status()).windows, [], "no window tries its host while Mako closes")
+    await control("/release-step")
     await until(() => refused(2), "the next Restart works as far as its relaunch")
+    await until(async () => (await status()).windows.length > 0, "a window whose host was lost while Mako closed tries it again", 10_000)
     await control("/answer-boot")
     assert.deepEqual(restarted.slice(3), ["restart found its host", "relaunch", "a close of Mako's couldn't end it"], "and relaunches only once it has looked into the host")
     assert.match(await readFile(desktopLog, "utf8"), /restart found its host[^\n]*answering/, "and left one that answers")
