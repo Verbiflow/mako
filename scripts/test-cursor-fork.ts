@@ -16,6 +16,9 @@ import { z } from "zod"
 import type { CursorSdkLiveClient } from "@mako/host/harnesses/cursor/sdk/driver"
 import { admitted } from "./fixtures/admitted-start.ts"
 import { shellApiKey } from "./lib/real-models.mjs"
+import { pointNowhere } from "./scripted-harness-env.ts"
+
+const FIXTURE_KEY = "key_fixture_0123456789abcdef"
 
 /**
  * A Cursor fork at a run is a native fork: a new SDK agent whose store is a
@@ -44,7 +47,8 @@ function spawnChild(cwd: string, apiKey: string, events: (event: SdkEvent) => vo
   return new CursorSdkClient({
     owner: randomUUID(),
     cwd,
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, CURSOR_API_KEY: apiKey },
+    // A fixture key's child sends nothing, and is pointed nowhere so the launch guard can tell.
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, CURSOR_API_KEY: apiKey, ...apiKey === FIXTURE_KEY && pointNowhere("cursor").env },
     entry: child,
     execPath: process.execPath,
     onEvent: events,
@@ -134,7 +138,7 @@ async function fixtureFork() {
 
   const before = { store: hash(sourceStore), wal: hash(`${sourceStore}-wal`), index: indexRows(stateRoot, source) }
   const open = async (fork: string, runId: string) => {
-    const client = spawnChild(cwd, "key_fixture_0123456789abcdef")
+    const client = spawnChild(cwd, FIXTURE_KEY)
     try {
       await client.hello()
       return await client.request("open", { cwd, stateRoot, strictStores: false, agentId: fork, create: false, name: "Fixture fork", forkFrom: { agentId: source, runId } })

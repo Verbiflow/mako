@@ -32,7 +32,8 @@ import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { admitted } from "./fixtures/admitted-start.ts"
 import { sealedDrivers } from "./fixtures/sealed-drivers.ts"
 import { sandboxed, type Sandbox } from "./harness-sandbox.ts"
-import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
+import { pointAt, pointNowhere, SCRIPTED_GETS } from "./scripted-harness-env.ts"
+import { pointHomeNowhere } from "./lib/stand-in-configs.mjs"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 import { registeredHarnessIds } from "./registered-harnesses.ts"
@@ -239,12 +240,21 @@ function harnesses(): string[] {
   return ids
 }
 
+/**
+ * The variables that point `provider` nowhere: each stand-in sends nothing, and says so to the sealed host. Codex reads
+ * its endpoint only from its config, so it gets a config folder in the stand-in's `dir`.
+ */
+function nowhere(provider: string, dir: string): NodeJS.ProcessEnv {
+  if (provider === "devin") return { DEVIN_API_URL: pointNowhere("devin").env.DEVIN_API_URL }
+  return provider === "codex" ? { CODEX_HOME: join(dir, "home", ".codex"), ...pointHomeNowhere(join(dir, "home")) } : pointNowhere(provider).env
+}
+
 /** Runs `work` with `provider`'s registered driver pointed at a stand-in that behaves as `behavior`. */
 async function withStandIn(provider: string, behavior: string, work: (made: { dir: string; pids: string; env: NodeJS.ProcessEnv }) => Promise<void>): Promise<void> {
   const made = await peer(provider, behavior)
   // Mako's own copies of the harnesses (`MAKO_HARNESS_BUILDS`, set in a shell Mako opened) come before `PATH`, so a
   // stand-in found there would lose to the real harness, on this shell's home.
-  const overrides = { ...await conformance(provider).standIn(made.dir, made.env), MAKO_HARNESS_BUILDS: undefined }
+  const overrides = { ...nowhere(provider, made.dir), ...await conformance(provider).standIn(made.dir, made.env), MAKO_HARNESS_BUILDS: undefined }
   const env = Object.fromEntries(Object.entries({ ...process.env, ...overrides }).filter(([, value]) => value !== undefined))
   await withProcessEnv(overrides, () => work({ dir: made.dir, pids: made.pids, env }))
 }
@@ -387,7 +397,7 @@ async function cost(): Promise<void> {
     mcpSnapshot: async () => ({ cwd: dir, generatedAt: Date.now(), servers: [], providers: [] }),
   }, { env }))).then(() => undefined, (error) => { throw new Error(`${provider}: ${error instanceof Error ? error.message : String(error)}`) })
   const path = `${grok.dir}${process.env.PATH ? `:${process.env.PATH}` : ""}`
-  await withProcessEnv({ CODEX_EXECUTABLE: codexBin, PATH: path }, async () => {
+  await withProcessEnv({ ...nowhere("codex", codex.dir), ...nowhere("grok", grok.dir), CODEX_EXECUTABLE: codexBin, PATH: path }, async () => {
   const pending = [
     startOne("codex", codexId, codex.dir, { ...process.env, CODEX_EXECUTABLE: codexBin }),
     startOne("grok", grokId, grok.dir, { ...process.env, PATH: path }),

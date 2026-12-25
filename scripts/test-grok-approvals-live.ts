@@ -20,6 +20,7 @@ import { acpReadable, acpWritable } from "@mako/host/harnesses/acp-stream"
 import { approvalAnswerDigest } from "@mako/host/harnesses/approval-evidence"
 import { GrokApprovalObserver, grokPermissionFile } from "@mako/host/harnesses/grok/approval-observer"
 import { removeScratch } from "./lib/scratch-processes.mjs"
+import { pointNowhere } from "./lib/stand-in-configs.mjs"
 
 const installed = (() => {
   try { execFileSync("grok", ["--version"], { stdio: "ignore" }); return true } catch { return false }
@@ -60,7 +61,7 @@ else {
   try {
     const port = z.object({ port: z.number() }).parse(models.address()).port
     writeFileSync(join(home, ".grok", "config.toml"), `[models]\ndefault = "double"\n\n[model.double]\nmodel = "double"\nbase_url = "http://127.0.0.1:${port}/v1"\nname = "Double"\napi_key = "double-key"\napi_backend = "chat_completions"\ncontext_window = 128000\n`)
-    const env = { PATH: process.env.PATH, HOME: home, GROK_HOME: join(home, ".grok"), GROK_TELEMETRY_ENABLED: "0", GROK_DISABLE_AUTOUPDATER: "1" }
+    const env = { PATH: process.env.PATH, HOME: home, GROK_HOME: join(home, ".grok"), ...pointNowhere("grok").env, GROK_TELEMETRY_ENABLED: "0", GROK_DISABLE_AUTOUPDATER: "1" }
     const published: NativeApprovalDecision[] = []
     const observer = new GrokApprovalObserver({ root: join(root, "evidence"), file: await grokPermissionFile(join(home, ".grok"), project), previous: [], publish: (decision) => published.push(decision) })
     let answer = "allow-once"

@@ -32,6 +32,7 @@ import { acpClientCapabilities } from "@mako/host/harnesses/acp-source"
 import { createGrokAcpSource } from "@mako/host/harnesses/grok/acp"
 import { grokNotification } from "@mako/host/harnesses/grok/notifications"
 import { removeScratch } from "./lib/scratch-processes.mjs"
+import { pointNowhere } from "./lib/stand-in-configs.mjs"
 
 const source = createGrokAcpSource()
 const goals = source.goals
@@ -167,7 +168,7 @@ async function grokSession(root: string, after: Cleanup[], apex: boolean) {
   const port = z.object({ port: z.number() }).parse(models.address()).port
   writeFileSync(join(home, ".grok", "config.toml"), `[models]\ndefault = "double"\n\n[model.double]\nmodel = "double"\nbase_url = "http://127.0.0.1:${port}/v1"\nname = "Double"\napi_key = "double-key"\napi_backend = "chat_completions"\ncontext_window = 128000\n`)
   const env: NodeJS.ProcessEnv = {
-    PATH: process.env.PATH, HOME: home, GROK_HOME: join(home, ".grok"), GROK_TELEMETRY_ENABLED: "0",
+    PATH: process.env.PATH, HOME: home, GROK_HOME: join(home, ".grok"), ...pointNowhere("grok").env, GROK_TELEMETRY_ENABLED: "0",
     GROK_GOAL_PLANNER: "0", GROK_GOAL_USE_CURRENT_MODEL_ONLY: "1",
   }
   const launch = await source.launch({ appPath: "/app", execPath: process.execPath, cwd: project, env, access: "ask", nativeSpawnsOff: apex })

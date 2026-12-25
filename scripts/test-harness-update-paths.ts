@@ -16,6 +16,7 @@ import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/
 import { pinnedInstall, RuntimeUpdates } from "@mako/host/harnesses/runtime-updates"
 import { antigravityInstall } from "@mako/host/harnesses/antigravity/install"
 import type { ProviderUpdateSource, RuntimeUpdateSource } from "@mako/host/harnesses/update-source"
+import { pointHomeNowhere } from "./lib/stand-in-configs.mjs"
 
 /** The vendor's feed, never asked in a test: it names nothing newer than any build here. */
 const noNewerRelease = async () => "0.0.0"
@@ -73,6 +74,8 @@ try {
     try {
       // npm's own config names another tree than the node Mako's Codex runs under, as this Mac's `.npmrc` did.
       await writeFile(join(home, ".npmrc"), `prefix=${elsewhere}\n`)
+      // The fixture Codex prints its version and sends nothing; pointed nowhere, so the launch guard can tell.
+      pointHomeNowhere(home)
       const scratchNpm: NodeJS.ProcessEnv = {
         HOME: home,
         npm_config_userconfig: join(home, ".npmrc"),

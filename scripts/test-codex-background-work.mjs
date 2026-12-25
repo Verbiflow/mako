@@ -8,6 +8,8 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import { admitted } from "./fixtures/admitted-start.ts"
+import { withoutAccounts } from "./lib/account-variables.mjs"
+import { pointHomeNowhere } from "./lib/stand-in-configs.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 if (!process.versions.electron) {
@@ -16,7 +18,9 @@ if (!process.versions.electron) {
   const executable = join(root, "codex")
   await writeFile(executable, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec "${process.execPath}" "${resolve("scripts/fixtures/codex-background-app-server.mjs")}" "$@"\n`)
   await chmod(executable, 0o755)
-  const env = { ...process.env, MAKO_CODEX_BACKGROUND_ROOT: root, MAKO_REPO: resolve("."), CODEX_EXECUTABLE: executable }
+  // A home of its own, whose Codex config points nowhere: the fixture app-server sends nothing, and the sealed host
+  // starts Codex only on a model on this computer.
+  const env = { ...withoutAccounts(process.env), HOME: root, ...pointHomeNowhere(root), MAKO_CODEX_BACKGROUND_ROOT: root, MAKO_REPO: resolve("."), CODEX_EXECUTABLE: executable }
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(resolve("node_modules/.bin/electron"), [root], { stdio: "inherit", env })
   const deadline = setTimeout(() => child.kill("SIGTERM"), 60_000)

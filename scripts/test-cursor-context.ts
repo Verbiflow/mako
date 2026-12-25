@@ -17,6 +17,7 @@ import type { CursorSdkSpawnOptions } from "@mako/host/harnesses/cursor/sdk/auth
 import type { ProviderStartOptions } from "@mako/host/harnesses/live-driver"
 import { admitted } from "./fixtures/admitted-start.ts"
 import { shellApiKey } from "./lib/real-models.mjs"
+import { pointNowhere } from "./scripted-harness-env.ts"
 
 type Answers = { [M in SdkMethod]?: () => SdkResult<M> }
 
@@ -160,7 +161,8 @@ async function childOpens(fixture: Fixture) {
     const client = new CursorSdkClient({
       owner: randomUUID(),
       cwd: fixture.cwd,
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, CURSOR_API_KEY: "key_fixture_0123456789abcdef" },
+      // It opens stores and sends nothing; pointed nowhere so the launch guard can tell.
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, CURSOR_API_KEY: "key_fixture_0123456789abcdef", ...pointNowhere("cursor").env },
       entry: child,
       execPath: process.execPath,
       onEvent: (event) => {

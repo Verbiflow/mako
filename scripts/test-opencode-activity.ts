@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import { openCodeProcessProbeFor } from "@mako/host/harnesses/opencode/process-probe"
 import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
+import { pointNowhere } from "./scripted-harness-env.ts"
 
 const root = await mkdtemp(join(tmpdir(), "mako-opencode-activity-"))
 let mode = "active"
@@ -68,7 +69,8 @@ try {
     await copyFile("/bin/sleep", command)
     const database = join(root, "native.db")
     await writeFile(database, "")
-    const unregistered = spawn(command, ["300"], { stdio: "ignore" })
+    // `sleep` by OpenCode's name, pointed nowhere so the launch guard can tell it sends nothing.
+    const unregistered = spawn(command, ["300"], { stdio: "ignore", env: { ...process.env, ...pointNowhere("opencode").env } })
     try {
       await new Promise<void>((resolve, reject) => { unregistered.once("spawn", resolve); unregistered.once("error", reject) })
       // This process stands in for an unregistered stdio server, as `processes` names it, and lsof says what it holds.

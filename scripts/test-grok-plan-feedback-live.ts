@@ -20,6 +20,7 @@ import type { JsonObject } from "@mako/host/contracts/json"
 import { acpClientCapabilities } from "@mako/host/harnesses/acp-source"
 import { createGrokAcpSource } from "@mako/host/harnesses/grok/acp"
 import { removeScratch } from "./lib/scratch-processes.mjs"
+import { pointNowhere } from "./lib/stand-in-configs.mjs"
 
 const grokAcpSource = createGrokAcpSource()
 
@@ -109,7 +110,7 @@ else {
     after.push(() => models.close())
     const port = z.object({ port: z.number() }).parse(models.address()).port
     writeFileSync(join(home, ".grok", "config.toml"), `[models]\ndefault = "double"\n\n[model.double]\nmodel = "double"\nbase_url = "http://127.0.0.1:${port}/v1"\nname = "Double"\napi_key = "double-key"\napi_backend = "chat_completions"\ncontext_window = 128000\n`)
-    const env = { PATH: process.env.PATH, HOME: home, GROK_HOME: join(home, ".grok"), GROK_TELEMETRY_ENABLED: "0", GROK_DISABLE_AUTOUPDATER: "1" }
+    const env = { PATH: process.env.PATH, HOME: home, GROK_HOME: join(home, ".grok"), ...pointNowhere("grok").env, GROK_TELEMETRY_ENABLED: "0", GROK_DISABLE_AUTOUPDATER: "1" }
     const launch = await grokAcpSource.launch({ appPath: "/app", execPath: process.execPath, cwd: project, env, access: "ask" })
     assert.ok(launch)
 
