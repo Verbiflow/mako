@@ -286,7 +286,10 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.equal(stored.size, 1, "left unsaid in the profile's storage")
   hostHeld = []
   const before = toast.getHistory().length
-  const started = await import("../src/state/live-approvals.ts?window=started")
+  // A window that starts loads the module anew; the query makes this load another instance of it.
+  const specifier: string = "../src/state/live-approvals.ts?window=started"
+  // SAFETY: the same module as above, loaded again.
+  const started = await import(specifier) as typeof import("../src/state/live-approvals")
   await started.readHeldAnswers()
   await settle()
   const said = toast.getHistory().slice(before).map((each) => "title" in each ? each.title : undefined)
