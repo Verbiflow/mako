@@ -891,7 +891,8 @@ means the connection answered (`CloudLink`'s `#arrivedSince`, `socket-arrivals.t
 decided at its deadline, as before, however busy the threadpool is. Bytes that arrive and are never delivered (a
 threadpool stuck for good) keep the link only until nothing has been delivered for a minute, the bound every link
 has. The connection is found through the HTTP client's documented diagnostics channels (`undici:client:connected`,
-`undici:websocket:open`), joined by the connection's local end. Where that end is shared or unknown, as a proxied
+`undici:websocket:open`), joined by the connection's local end, by one `SocketArrivals` per host that its account's
+links share. A cloud machine's runtime link isn't given one and judges by messages. Where that end is shared or unknown, as a proxied
 `wss://` link's tunnel and the TLS connection inside it share one, the link judges by messages alone. It says so once
 per connection (`cloud <link>: connected`, with `arrivals: unseen` and the negotiated `extensions`) and on each
 replacement (`arrivals`). A watched update and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.

@@ -14,7 +14,7 @@ import { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
 import { PING, PONG, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS } from "@mako/protocol"
 import { CloudLink, type CloudLinkOptions } from "../packages/host/src/usage/cloud-link.ts"
-import { bytesArrived } from "../packages/host/src/usage/socket-arrivals.ts"
+import { SocketArrivals } from "../packages/host/src/usage/socket-arrivals.ts"
 
 // Long enough that a runner stalled for a second can't make a link look silent, or an answer late.
 const SILENT_MS = 3_000
@@ -716,6 +716,8 @@ async function heldPeer(): Promise<void> {
   }
   const [listening] = await once(peer, "message")
   const { port } = PeerListeningSchema.parse(listening)
+  /** What reaches each link's connection, shared by every link here as a host's links share one. */
+  const arrivals = new SocketArrivals()
   /** Holds this process's loop, as a busy turn of the desk's does: nothing here runs, the peer goes on. */
   const hold = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
   /**
@@ -752,7 +754,7 @@ async function heldPeer(): Promise<void> {
     const lines: Line[] = []
     const link = new CloudLink({
       name: "held", url: new URL(`http://127.0.0.1:${port}/`), token: async () => "token", refused() {}, removed() {}, onState() {},
-      signedIn: () => true, waiting: () => waiting, attach: () => { attached += 1; return { close() {} } },
+      signedIn: () => true, waiting: () => waiting, arrivals, attach: () => { attached += 1; return { close() {} } },
       log: (message, fields = {}) => lines.push({ message, fields, at: Date.now() }),
     })
     await answering(true)
@@ -825,7 +827,7 @@ async function heldPeer(): Promise<void> {
       mock.timers.enable({ apis: ["Date", "setTimeout"] })
       const link = new CloudLink({
         name: "held", url: new URL(`http://127.0.0.1:${port}/`), token: async () => "token", refused() {}, removed() {}, onState() {},
-        signedIn: () => true, attach: (opened) => { attached += 1; socket = opened; return { close() {} } },
+        signedIn: () => true, arrivals, attach: (opened) => { attached += 1; socket = opened; return { close() {} } },
         log: (message, fields = {}) => lines.push({ message, fields, at: Date.now() }),
       })
       /** Real I/O goes on under the mock clock: turns of the loop until `done`, within a hang guard on the real one. */
@@ -840,10 +842,10 @@ async function heldPeer(): Promise<void> {
         await until(() => attached === 1, "the link opened")
         const openedAt = Date.now()
         takePool()
-        const before = bytesArrived(socket!)
+        const before = arrivals.bytesArrived(socket!)
         assert.notEqual(before, undefined, "what reaches its connection is seen")
         link.probeIfSilent(0, ANSWER_MS)
-        await until(() => (bytesArrived(socket!) ?? 0) > before!, "the answer reached the connection")
+        await until(() => (arrivals.bytesArrived(socket!) ?? 0) > before!, "the answer reached the connection")
         mock.timers.tick(ANSWER_MS + (link.roundTrip() ?? 0) + 1)
         await until(() => lines.some((line) => line.message === "cloud held: answered before this host read it; kept"), "an answer not yet delivered keeps it")
         const gone = () => lines.find((line) => line.message === "cloud held: nothing heard for a minute; reconnecting")
@@ -864,6 +866,7 @@ async function heldPeer(): Promise<void> {
   } finally {
     if (opening.length) await freePool()
     rmSync(folder, { recursive: true })
+    arrivals.close()
     peer.kill()
   }
 }

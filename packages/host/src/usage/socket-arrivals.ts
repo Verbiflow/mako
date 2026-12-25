@@ -1,4 +1,4 @@
-import { subscribe } from "node:diagnostics_channel"
+import { subscribe, unsubscribe, type ChannelListener } from "node:diagnostics_channel"
 import { Socket } from "node:net"
 import { z } from "zod"
 
@@ -14,58 +14,67 @@ import { z } from "zod"
  * is joined only to the one live connection at that end: none, or more than one (a proxy's tunnel and the connection
  * inside it share an end), leaves it unjoined, and its link judges by messages, as it always did. Nothing here holds
  * a connection or a WebSocket alive: connections are held weakly until they close, WebSockets only as keys.
+ * `CloudAccounts` makes one for the host's links, so its listeners are one pair per host, never one per link.
  */
 
-/** Each live connection the HTTP client opened, by its local end, until it closes. */
-const connections = new Map<string, Set<WeakRef<Socket>>>()
-/** Each WebSocket's own connection, where it's known for certain. */
-const joined = new WeakMap<WebSocket, Socket>()
-let listening = false
+/** What reaches each of this host's WebSocket connections: made once per host, by what opens its cloud links. */
+export class SocketArrivals {
+  /** Each live connection the HTTP client opened, by its local end, until it closes. */
+  readonly #connections = new Map<string, Set<WeakRef<Socket>>>()
+  /** Each WebSocket's own connection, where it's known for certain. */
+  readonly #joined = new WeakMap<WebSocket, Socket>()
+  readonly #listeners: Array<[string, ChannelListener]>
 
-/**
- * Listens on the HTTP client's channels, once for this process: called before a WebSocket is opened, so the connection
- * it opens on is seen. The channels are the process's and others may listen too; these listeners stay.
- */
-export function watchArrivals(): void {
-  if (listening) return
-  listening = true
-  subscribe("undici:client:connected", (message) => {
-    const parsed = ConnectedSchema.safeParse(message)
-    if (parsed.success) connected(parsed.data.socket)
-  })
-  subscribe("undici:websocket:open", (message) => {
-    const parsed = OpenedSchema.safeParse(message)
-    if (parsed.success) opened(parsed.data.websocket, endOf(parsed.data.address))
-  })
-}
-
-/** The bytes that have reached `socket`'s own connection so far, or undefined where that can't be seen. */
-export function bytesArrived(socket: WebSocket): number | undefined {
-  const connection = joined.get(socket)
-  return connection && !connection.destroyed ? connection.bytesRead : undefined
-}
-
-function connected(socket: Socket): void {
-  const end = localEnd(socket)
-  if (end === undefined) return
-  const ref = new WeakRef(socket)
-  const at = connections.get(end) ?? new Set()
-  at.add(ref)
-  connections.set(end, at)
-  socket.once("close", () => {
-    at.delete(ref)
-    if (at.size === 0 && connections.get(end) === at) connections.delete(end)
-  })
-}
-
-function opened(websocket: WebSocket, end: string): void {
-  const live = new Set<Socket>()
-  for (const ref of connections.get(end) ?? []) {
-    const socket = ref.deref()
-    if (socket && !socket.destroyed && localEnd(socket) === end) live.add(socket)
+  /**
+   * Listens on the HTTP client's channels from now on, so every connection a WebSocket opens later is seen. The
+   * channels are the process's and others may listen too: `close` takes off only these listeners.
+   */
+  constructor() {
+    this.#listeners = [
+      ["undici:client:connected", (message) => {
+        const parsed = ConnectedSchema.safeParse(message)
+        if (parsed.success) this.#connected(parsed.data.socket)
+      }],
+      ["undici:websocket:open", (message) => {
+        const parsed = OpenedSchema.safeParse(message)
+        if (parsed.success) this.#opened(parsed.data.websocket, endOf(parsed.data.address))
+      }],
+    ]
+    for (const [name, listener] of this.#listeners) subscribe(name, listener)
   }
-  const [only] = live
-  if (live.size === 1 && only) joined.set(websocket, only)
+
+  /** The bytes that have reached `socket`'s own connection so far, or undefined where that can't be seen. */
+  bytesArrived(socket: WebSocket): number | undefined {
+    const connection = this.#joined.get(socket)
+    return connection && !connection.destroyed ? connection.bytesRead : undefined
+  }
+
+  close(): void {
+    for (const [name, listener] of this.#listeners) unsubscribe(name, listener)
+  }
+
+  #connected(socket: Socket): void {
+    const end = localEnd(socket)
+    if (end === undefined) return
+    const ref = new WeakRef(socket)
+    const at = this.#connections.get(end) ?? new Set()
+    at.add(ref)
+    this.#connections.set(end, at)
+    socket.once("close", () => {
+      at.delete(ref)
+      if (at.size === 0 && this.#connections.get(end) === at) this.#connections.delete(end)
+    })
+  }
+
+  #opened(websocket: WebSocket, end: string): void {
+    const live = new Set<Socket>()
+    for (const ref of this.#connections.get(end) ?? []) {
+      const socket = ref.deref()
+      if (socket && !socket.destroyed && localEnd(socket) === end) live.add(socket)
+    }
+    const [only] = live
+    if (live.size === 1 && only) this.#joined.set(websocket, only)
+  }
 }
 
 function localEnd(socket: Socket): string | undefined {
@@ -78,7 +87,7 @@ function endOf({ family, address, port }: z.infer<typeof AddressSchema>): string
 }
 
 /** A TCP connection's end; a pipe's is a path, and isn't one. */
-const AddressSchema = z.object({ address: z.string(), family: z.string(), port: z.number() })
-const ConnectedSchema = z.object({ socket: z.instanceof(Socket) })
+const AddressSchema = z.lazy(() => z.object({ address: z.string(), family: z.string(), port: z.number() }))
+const ConnectedSchema = z.lazy(() => z.object({ socket: z.instanceof(Socket) }))
 /** The WebSocket is this runtime's own; one from anywhere else isn't joined, and its link judges by messages. */
-const OpenedSchema = z.object({ address: AddressSchema, websocket: z.instanceof(WebSocket) })
+const OpenedSchema = z.lazy(() => z.object({ address: AddressSchema, websocket: z.instanceof(WebSocket) }))

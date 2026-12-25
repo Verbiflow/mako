@@ -1,5 +1,5 @@
 import { answerTime, CLOSE_CODES, sendPing, subprotocols, type AnswerTime } from "@mako/protocol"
-import { bytesArrived, watchArrivals } from "./socket-arrivals.js"
+import type { SocketArrivals } from "./socket-arrivals.js"
 
 /**
  * One live connection from this Mac to the Mako cloud, kept open for as long as it's wanted: opened with the
@@ -46,6 +46,11 @@ export type CloudLinkOptions = {
   log?: (message: string, fields?: Record<string, string | number | boolean>) => void
   /** A connection down this long is reported offline; anything shorter isn't shown. */
   offlineAfterMs?: number
+  /**
+   * What reaches each connection below its messages, for the host's links to share (`SocketArrivals`). Without it, a
+   * probe is answered by messages alone.
+   */
+  arrivals?: Pick<SocketArrivals, "bytesArrived">
   /** Current account ownership work, not an idle subscription. `checkWaiting` notices changes at once. */
   waiting?: () => boolean
 }
@@ -152,7 +157,7 @@ export class CloudLink {
     if (!open.waiting && !open.probe) {
       // Only a frame after this ping counts, even if both arrived in the same millisecond.
       const received = open.received
-      const arrived = bytesArrived(open.socket)
+      const arrived = this.#arrived(open)
       const answerMs = open.answer.within(WAITING_ANSWER_MS)
       const deadline = this.#afterIO(answerMs, () => {
         if (open !== this.#open || open.waiting !== deadline) return
@@ -232,7 +237,7 @@ export class CloudLink {
       const probeMs = open.answer.within(RESUME_PROBE_MS)
       // What was measured before the pause may describe a path it no longer takes: its answer measures it afresh.
       open.answer.restart()
-      const arrived = bytesArrived(open.socket)
+      const arrived = this.#arrived(open)
       this.#ping(open)
       this.#openSpare(waking)
       this.#afterIO(probeMs, () => {
@@ -337,7 +342,7 @@ export class CloudLink {
     if (open.probe || this.#waking) return
     const asked = Date.now()
     const answerMs = open.answer.within(slackMs)
-    const arrived = bytesArrived(open.socket)
+    const arrived = this.#arrived(open)
     const deadline = this.#afterIO(answerMs, () => {
       if (open !== this.#open || open.probe !== deadline) return
       const fields = { answerMs, elapsedMs: Date.now() - asked, ...silentMs !== undefined && { silentMs } }
@@ -364,13 +369,18 @@ export class CloudLink {
   }
 
   /**
-   * Whether bytes reached `open`'s connection since it had `before` (`bytesArrived`): an answer, as any frame after a
+   * Whether bytes reached `open`'s connection since it had `before` (`#arrived`): an answer, as any frame after a
    * ping is, though this process hasn't delivered it yet. A frame can wait long after its bytes came in, behind a hold
    * of this process's loop or its threadpool (the cloud's frames are inflated there). Read after an I/O turn
    * (`#afterIO`), so what came in during a hold has been read off the connection. None, where they can't be seen.
    */
   #arrivedSince(open: Open, before: number | undefined): boolean {
-    return before !== undefined && (bytesArrived(open.socket) ?? before) > before
+    return before !== undefined && (this.#arrived(open) ?? before) > before
+  }
+
+  /** The bytes that have reached `open`'s connection so far, where they can be seen. */
+  #arrived(open: Open): number | undefined {
+    return this.#options.arrivals?.bytesArrived(open.socket)
   }
 
   /** A ping on `open`, counted so its answer measures the connection's round trip. */
@@ -420,7 +430,6 @@ export class CloudLink {
   #dial(token: string): Open {
     const url = new URL(this.#options.url)
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-    watchArrivals()
     const socket = new WebSocket(url, subprotocols(token))
     const open: Open = { socket, token, opened: false, openedAt: 0, lastHeard: Date.now(), detach: undefined, received: 0, answer: answerTime(socket) }
     open.answer.dialed()
@@ -459,9 +468,9 @@ export class CloudLink {
     this.#keepAlive(open)
     open.detach = this.#options.attach(open.socket, (ending) => this.#ended(open, ending))
     // Once per connection, what was negotiated and whether what reaches it can be seen. Its open's channel message, which
-    // joins it (`watchArrivals`), comes just after the event this runs in.
+    // joins it (`SocketArrivals`), comes just after the event this runs in.
     queueMicrotask(() => {
-      if (open === this.#open) this.#options.log?.(`cloud ${this.#options.name}: connected`, { extensions: open.socket.extensions || "none", arrivals: bytesArrived(open.socket) === undefined ? "unseen" : "seen" })
+      if (open === this.#open) this.#options.log?.(`cloud ${this.#options.name}: connected`, { extensions: open.socket.extensions || "none", arrivals: this.#arrived(open) === undefined ? "unseen" : "seen" })
     })
     this.#reached(true)
     this.checkWaiting()
