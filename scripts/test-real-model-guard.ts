@@ -899,6 +899,7 @@ const WORKER_REPORT = z.object({
   afterThrow: z.string(),
   child: z.string(),
   badEnv: z.string(),
+  functionEnv: z.string(),
   raced: z.array(z.number()),
   afterRace: z.string(),
   unsetAfter: z.string().nullable(),
@@ -1002,6 +1003,7 @@ try {
       "    report.afterThrow = process.env.NODE_OPTIONS",
       "    report.child = require('node:child_process').execFileSync(process.execPath, ['-p', 'process.env.NODE_OPTIONS'], { encoding: 'utf8' }).trim()",
       "    report.badEnv = code(() => new Worker('', { eval: true, env: 'not-an-environment' }))",
+      "    report.functionEnv = code(() => new Worker('', { eval: true, env: () => ({}) }))",
       `    const racing = new Promise((done, fail) => { const worker = new Worker(${JSON.stringify(racer)}, { eval: true, env: SHARE_ENV, execArgv: [] }); worker.once('message', done); worker.once('error', fail) })`,
       "    return Promise.all([Promise.all(Array.from({ length: 30 }, () => ask({}))).then((all) => all.filter((each) => each.guarded).length), racing])",
       "  })",
@@ -1029,12 +1031,14 @@ try {
     const asNodeOption = /[ "]/.test(workerGuard) ? `"${workerGuard.replace(/[\\"]/g, "\\$&")}"` : workerGuard
     assert.equal(flaggedRun.after, `${flaggedRun.before} ${asNodeOption}`, "this process's NODE_OPTIONS take the guard once a worker given them is made")
     assert.deepEqual([flaggedRun.thrown, flaggedRun.afterThrow], ["ERR_WORKER_INVALID_EXEC_ARGV", flaggedRun.after], "a worker Node refuses leaves them as they were")
+    // The race lost the guard only now and then under the old swap of NODE_OPTIONS and back; `after` above, which the
+    // swap left as `before`, is what holds the add-only write.
     assert.deepEqual(flaggedRun.raced, [30, 30], "every worker two threads sharing the environment make at once loads the guard")
     assert.equal(flaggedRun.afterRace, flaggedRun.after, "and the guard stays in them once, whoever wrote it")
     assert.equal(flaggedRun.unsetAfter, asNodeOption, "a process with no NODE_OPTIONS gets the guard alone, never the word undefined")
     assert.ok(/^--import=/.test(flaggedRun.unsetChild) && !flaggedRun.unsetChild.includes("--require=") && flaggedRun.child.endsWith(` ${flaggedRun.unsetChild}`), `and a child of it, whose NODE_OPTIONS start with the worker's guard, gets the guard a process loads alone: ${flaggedRun.unsetChild}`)
     assert.ok(flaggedRun.child.includes("--import=") && !flaggedRun.child.includes("--require="), `a child takes the guard as a process does, not a worker's: ${flaggedRun.child}`)
-    assert.equal(flaggedRun.badEnv, "ERR_INVALID_ARG_TYPE", "an environment that isn't one is Node's to refuse")
+    assert.deepEqual([flaggedRun.badEnv, flaggedRun.functionEnv], ["ERR_INVALID_ARG_TYPE", "ERR_INVALID_ARG_TYPE"], "an environment that isn't one, a string or a function, is Node's to refuse")
     refusedThrough("a worker thread in a Node child run with V8 and process-wide flags", zen, process.execPath, [...flags, "-e", inWorker(byPath)], { ...options, env: { ...options.env, NODE_OPTIONS: "--v8-pool-size=4" } })
     // The bindings Node's own spawns go through, reached directly, from a process and from a worker thread: each launch
     // is checked, and its child sealed whatever environment it's given.
