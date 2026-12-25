@@ -62,8 +62,9 @@ function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "re
   if (out && !out.size) readsOut.delete(id)
   readsSettled()
   if (!snapshot) return "take"
-  // Of a conversation its host stopped listing here while it was out: nothing the window holds, nor brings back.
-  if (read.unlisted) return "past"
+  // Of a conversation its host stopped listing here, or the person closed, while it was out: nothing the window holds,
+  // nor brings back.
+  if (read.unlisted || read.closed) return "past"
   // Behind a batch of its own start the stream sent while it was out: older, so a window that holds it keeps only its
   // view, and one that doesn't never takes it. Unless every batch after it, through the newest heard, waits on it
   // here: taken, it replays them (`takeSnapshot`), which brings it to where the stream is, as reading again would.

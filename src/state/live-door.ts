@@ -8,9 +8,10 @@
 /**
  * A read of a conversation's snapshot while it's out: the newest revision this window has taken of it since it was
  * asked, whether anything came for it on the stream meanwhile (`moved`), the newest batch that came (`heard`), and
- * whether its host has since stopped listing it here (`unlisted`), after which its answer speaks for nothing held.
+ * whether its host has since stopped listing it here (`unlisted`) or the person closed it (`closed`, `closeLive`), after
+ * either of which its answer speaks for nothing held.
  */
-export type ReadOut = { revision: number; epoch?: string; moved?: true; heard?: { epoch: string; revision: number }; unlisted?: true }
+export type ReadOut = { revision: number; epoch?: string; moved?: true; heard?: { epoch: string; revision: number }; unlisted?: true; closed?: true }
 
 /**
  * The reads out of each conversation (`readBackLive`, `hydrateLive`): each answer older than what this window took of
@@ -126,11 +127,22 @@ export function receiveLiveList<T>(ids: readonly string[], take: () => T): T {
 }
 
 /**
- * The window lets a conversation go on its own (the person closed it): no word of its host's, so it goes on no read's
- * record, but it changes the conversation's state, and only here or through the door (`receiveLive`) does anything.
+ * The window lets a conversation go on its own (the person closed it, `closeLive`, or it drops what it held): no word of
+ * its host's, so it goes on no read's record, but it changes the conversation's state, and only here or through the
+ * door (`receiveLive`) does anything.
  */
 export function letGoLive<T>(id: string, take: () => T): T {
   return receiveLive(id, { from: "answer" }, take)
+}
+
+/**
+ * The person closes conversation `id`: the window lets it go (`letGoLive`), and every read of it still out is closed,
+ * so its answer, however late, speaks for nothing held. Closing is no word of its host's to the window, so nothing
+ * else on a read's record says it: taken, an answer brought the closed conversation back, its asks with it.
+ */
+export function closeLive<T>(id: string, take: () => T): T {
+  for (const read of readsOut.get(id) ?? []) read.closed = true
+  return letGoLive(id, take)
 }
 
 /**

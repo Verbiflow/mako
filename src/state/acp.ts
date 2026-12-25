@@ -31,7 +31,7 @@ import { submitTransfer } from "@/state/live-transfers"
 import { performLiveAction } from "@/state/live-actions"
 import { HARNESS_TURN } from "@mako/host/contracts/live-actions"
 import { hydrateLive, readContinuation, readLive, readLives, refreshOnOpen } from "@/state/live-recovery"
-import { letGoLive } from "@/state/live-door"
+import { closeLive } from "@/state/live-door"
 import { listedDraftKey } from "@/state/drafts"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type {
@@ -946,7 +946,7 @@ export const acp = {
       setThreadRunning(active.threadPath, false)
       setThreadAttention(active.threadPath, null)
     }
-    letGoLive(active.key, () => removeAcpConversation(active.key))
+    closeLive(active.key, () => removeAcpConversation(active.key))
     return true
   },
 }
