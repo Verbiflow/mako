@@ -19,7 +19,7 @@ import { createHash } from "node:crypto"
 import { accessSync, chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { basename, delimiter, dirname, join, resolve, sep } from "node:path"
+import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { harnessList, harnessModelEndpoint } from "./harness-declarations.mjs"
 import { assertRealModels } from "./real-models.mjs"
@@ -28,7 +28,9 @@ import { assertRealModels } from "./real-models.mjs"
 export const SEALED_VARIABLE = "MAKO_SEALED"
 const HARMLESS = new Set(["--version", "-v", "-V", "version", "--help", "-h", "help"])
 const onWindows = process.platform === "win32"
-const GUARD = pathToFileURL(join(import.meta.dirname, "harness-launch-guard.mjs")).href
+/** The guard's file: a worker thread loads it with `--require`, as `--import` runs on a process's main thread alone. */
+export const GUARD_FILE = join(import.meta.dirname, "harness-launch-guard.mjs")
+const GUARD = pathToFileURL(GUARD_FILE).href
 const SHIM = join(import.meta.dirname, "harness-shim.mjs")
 const SHIMS_PREFIX = "mako-harness-shims-"
 
@@ -59,16 +61,24 @@ const nameOf = (command) => harnessList().commandName(command)
 const named = (name) => harnessList().harnessNamed(name)
 /** The harness a file is: by its real file's name, install or script, else its own name (`harnessOfFile`). */
 const ofFile = (path) => harnessList().harnessOfFile(path)
-/** Every name a harness's command goes by. */
-const harnessNames = () => harnessList().HARNESSES.flatMap(({ runsAs }) => runsAs.executables)
+/** Every name a harness's command goes by, each once: two harnesses' installers may name one alike (`agent`). */
+const harnessNames = () => [...new Set(harnessList().HARNESSES.flatMap(({ runsAs }) => runsAs.executables))]
 
 /** The harness a script is when Node runs it, by its path, or undefined. */
 function scriptOf(path) {
   return harnessList().HARNESSES.find(({ runsAs }) => runsAs.scripts?.test(path))?.provider
 }
 
-/** The variable a launch's PATH is under (`Path` on Windows, often). */
-const pathKey = (env) => Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "PATH"
+/** The variable a launch's PATH is under: `PATH`, or on Windows, where case doesn't count, the first of it (`Path`, often). */
+const pathKey = (env) => (onWindows ? Object.keys(env).find((name) => name.toUpperCase() === "PATH") : undefined) ?? "PATH"
+/**
+ * Every variable a launch's PATH may be under: `PATH`, and on Windows each case of it, as an environment built from
+ * `process.env` (`Path`) and a `PATH` of its own holds both. Node keeps one of them for the child, so each is sealed.
+ */
+const pathKeys = (env) => {
+  const keys = onWindows ? Object.keys(env).filter((name) => name.toUpperCase() === "PATH") : env.PATH === undefined ? [] : ["PATH"]
+  return keys.length ? keys : [pathKey(env)]
+}
 
 /** The file `command` runs, found on the launch's own PATH as Node finds one, or undefined. */
 function located(command, env, cwd) {
@@ -153,9 +163,10 @@ function hold(harness, command, args, env, cwd) {
   // Each word on one line and short: inline code (Mako's ConPTY bridge) is many lines.
   const word = (each) => { const flat = each.replace(/\s+/g, " ").trim(); return flat.length > 40 ? `${flat.slice(0, 40)}…` : flat }
   const shown = `${harness} (${[basename(command), ...args.slice(0, 2)].map(word).join(" ")}${args.length > 2 ? " …" : ""})`
-  const { onUsersFolders, launchHome } = homes()
+  const { onUsersFolders, launchHome, inUsersHome } = homes()
   const own = onUsersFolders(harness, env)
-  if (own) refuse(`starting ${shown} ${own.replace("the user's", "the person's")}, where a model on this computer may be a proxy to their account`, "prompts on their own sign-ins and settings")
+  // What a test does about it first: a home of its own, which names the harness's folders.
+  if (own) refuse(`starting ${shown} ${own.replace("the user's", "the person's")}${inUsersHome(env) ? ", where a model on this computer may be a proxy to their account" : ""}; give it a home of its own that names its folders (sandboxed in scripts/harness-sandbox.ts makes one)`, "prompts on their own sign-ins and settings")
   const endpoint = harnessModelEndpoint(harness)
   const place = endpoint ? endpoint.read({ env, cwd, home: launchHome(env), args }) : { at: `${harness}'s own default`, here: false }
   if (!place.here) refuse(`starting ${shown} with no stand-in for its model (pointNowhere or pointAt in scripts/scripted-harness-env.ts sets one)`, `prompts to ${place.at}, which isn't on this computer`)
@@ -199,16 +210,17 @@ export function checkThisProcess() {
 
 /**
  * What holds a harness's script this process loads in itself, however it comes to (`node -e 'require(".../cli.js")'`,
- * a loader script that imports it), as it loads: the guard calls it for every module (`harness-launch-guard.mjs`).
+ * a loader script that imports it), as it loads: the guard calls it with every module's URL or file
+ * (`harness-launch-guard.mjs`).
  * The list is read once, first, so no module it loads is checked against a list half loaded. Undefined when the host
  * isn't built: a launch this process makes says so.
  */
 export function loadCheck() {
   let harnesses
   try { harnesses = harnessList().HARNESSES } catch { return undefined }
-  return (url) => {
-    if (!url.startsWith("file:")) return
-    const path = fileURLToPath(url)
+  return (module) => {
+    if (!module.startsWith("file:") && !isAbsolute(module)) return
+    const path = module.startsWith("file:") ? fileURLToPath(module) : module
     const harness = harnesses.find(({ runsAs }) => runsAs.scripts?.test(path))?.provider
     if (harness) hold(harness, process.execPath, process.argv.slice(2), process.env, process.cwd())
   }
@@ -387,7 +399,7 @@ export function shimLaunch(name, args, env = process.env, cwd = process.cwd()) {
   process.exit(127)
 }
 
-/** `NODE_OPTIONS` with this guard in it. */
+/** `NODE_OPTIONS` with this guard in it; each worker thread the process starts loads it too (`harness-launch-guard.mjs`). */
 function withGuard(options = "") {
   return options.includes(GUARD) ? options : `${options} --import=${GUARD.includes(" ") ? JSON.stringify(GUARD) : GUARD}`.trim()
 }
@@ -409,11 +421,12 @@ const searchedWithoutPath = () => onWindows
  */
 export function sealed(env) {
   const next = { ...env, [SEALED_VARIABLE]: "1", NODE_OPTIONS: withGuard(env.NODE_OPTIONS) }
-  const key = pathKey(env)
   const { folder } = shimFolder()
   // One folder of shims, first: a parent's (or another checkout's) is taken out, so no shim runs another.
-  const given = env[key]?.split(delimiter) ?? searchedWithoutPath()
-  next[key] = [folder, ...given.filter((each) => each && !isShims(each))].join(delimiter)
+  for (const key of pathKeys(env)) {
+    const given = env[key]?.split(delimiter) ?? searchedWithoutPath()
+    next[key] = [folder, ...given.filter((each) => each && !isShims(each))].join(delimiter)
+  }
   if (onWindows) return next
   const zsh = join(folder, "zsh")
   const bash = join(folder, "bash-env")

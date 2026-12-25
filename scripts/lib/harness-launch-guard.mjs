@@ -21,12 +21,18 @@
  */
 import cp from "node:child_process"
 import module, { syncBuiltinESMExports } from "node:module"
-import { check, checkThisProcess, loadCheck, sealed, SEALED_VARIABLE } from "./harness-launch-check.mjs"
+import workers from "node:worker_threads"
+import { check, checkThisProcess, GUARD_FILE, loadCheck, sealed, SEALED_VARIABLE } from "./harness-launch-check.mjs"
 import { realModelsAllowed } from "./real-models.mjs"
 
 export { SEALED_VARIABLE }
 
 const INSTALLED = Symbol.for("mako.harnessLaunchGuard")
+
+/** A launch's environment from the `NAME=value` pairs Node hands its spawn. */
+const environmentOf = (pairs) => Object.fromEntries((pairs ?? []).map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]))
+/** The pairs for `env`, sealed. */
+const sealedPairs = (env) => Object.entries(sealed(env)).map(([name, value]) => `${name}=${value}`)
 
 /** The arguments of a `spawnSync`-like call, whichever were left out. */
 function normalized(args, options) {
@@ -38,16 +44,46 @@ if (!globalThis[INSTALLED] && !realModelsAllowed()) {
   // A host this process builds in itself is sealed too: `HarnessAccounts` reads it when it's made.
   process.env[SEALED_VARIABLE] = "1"
   checkThisProcess()
-  // A harness's script loaded in this process (`require`, `import`, a loader that imports it) is held as it loads.
+  // A harness's script loaded in this process (`require`, `import`, a loader that imports it) is held as it loads:
+  // Node's own loader calls the hook; a CommonJS module another loader compiles (tsx) still comes through `_compile`.
   const checkLoad = loadCheck()
-  if (checkLoad) module.registerHooks?.({ load(url, context, nextLoad) { checkLoad(url); return nextLoad(url, context) } })
+  if (checkLoad) {
+    module.registerHooks?.({ load(url, context, nextLoad) { checkLoad(url); return nextLoad(url, context) } })
+    const compile = module.prototype._compile
+    module.prototype._compile = function guardedCompile(content, filename, ...rest) {
+      checkLoad(filename)
+      return compile.call(this, content, filename, ...rest)
+    }
+  }
+  // A worker thread is a process of its own to the guard: it loads it first (`--require`, as `--import` runs on the main
+  // thread alone), however this process came to load it.
+  const preload = `--require=${GUARD_FILE}`
+  workers.Worker = class GuardedWorker extends workers.Worker {
+    constructor(filename, options = {}) {
+      const execArgv = options.execArgv ?? process.execArgv
+      super(filename, { ...options, execArgv: execArgv.includes(preload) ? execArgv : [...execArgv, preload] })
+    }
+  }
   const original = cp.ChildProcess.prototype.spawn
   cp.ChildProcess.prototype.spawn = function guardedSpawn(options) {
-    const env = Object.fromEntries((options.envPairs ?? []).map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]))
+    const env = environmentOf(options.envPairs)
     check(options.file, (options.args ?? []).slice(1).map(String), env, options.cwd)
     // Every child, not only a Node one: a shell or a wrapper may start Node or a harness, and a host anywhere below stays sealed.
-    options.envPairs = Object.entries(sealed(env)).map(([name, value]) => `${name}=${value}`)
+    options.envPairs = sealedPairs(env)
     return original.call(this, options)
+  }
+  // The binding a synchronous spawn goes through, reached directly (`process.binding("spawn_sync")`).
+  const binding = process.binding
+  if (typeof binding === "function") {
+    process.binding = function guardedBinding(name) {
+      const found = binding.call(this, name)
+      if (name !== "spawn_sync") return found
+      return { ...found, spawn(options) {
+        const env = environmentOf(options.envPairs)
+        check(options.file, (options.args ?? []).slice(1).map(String), env, options.cwd)
+        return found.spawn({ ...options, envPairs: sealedPairs(env) })
+      } }
+    }
   }
   const guarded = (run, shell) => function guardedSync(file, maybeArgs, maybeOptions) {
     const { args, options } = shell ? { args: [], options: maybeArgs ?? {} } : normalized(maybeArgs, maybeOptions)
