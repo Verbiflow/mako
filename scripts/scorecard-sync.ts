@@ -107,12 +107,15 @@ const { values } = parseArgs({
     "host-folder": { type: "string" },
     /** A test's: a device's owner start waits, once its stand-in model is up, until the device's stop begins. */
     "hold-start": { type: "boolean", default: false },
+    /** A test's: the milliseconds of its driver's silence a device on this computer takes for its going (`DRIVER_SILENCE_MS`). */
+    "driver-silence": { type: "string" },
   },
 })
 // The test's options only where a test needs them: never for a run that reaches another computer.
 if (values["host-folder"] && (values.role === "device" ? values.listen !== undefined : values.remote !== undefined || values.owner !== "local"))
   throw new Error("--host-folder is a test's, for a device on this computer or a driver with --owner local and no --remote")
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
+if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
 
 const now = () => performance.timeOrigin + performance.now()
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -737,8 +740,9 @@ async function device(): Promise<void> {
   })
   process.stderr.write(`its folder is ${root}\n`)
   // A driver that has sent nothing for this long is gone though its channel never closed (a dropped link): it pings.
-  const silence = watchSilence(DRIVER_SILENCE_MS, () => {
-    process.stderr.write(`its driver has sent nothing for ${DRIVER_SILENCE_MS / 1000} s; stopping\n`)
+  const silenceMs = values["driver-silence"] ? Number(values["driver-silence"]) : DRIVER_SILENCE_MS
+  const silence = watchSilence(silenceMs, () => {
+    process.stderr.write(`its driver has sent nothing for ${silenceMs / 1000} s; stopping\n`)
     end(DRIVER_GONE)
   })
   say({ ev: "ready", at: now(), platform: process.platform })
