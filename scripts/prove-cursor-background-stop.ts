@@ -4,7 +4,8 @@
 // Mako's SDK child closes the agent on Stop and resumes it (`stopShells` in cursor/sdk/child.ts). This runs the
 // child as Mako's driver does, from a private bundle, in a sandbox home, through the Cursor CLI's sign-in, and reads
 // the processes under the child after each step. Its model answers for real, which spends usage: the default is
-// the cheapest model Cursor offers by Mako's list prices.
+// the cheapest model Cursor offers by Mako's list prices. Between turns it Stops the child directly: the desk offers no
+// Stop then, since Cursor's roster doesn't show these shells (`backgroundStop` is `unobserved` for that).
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"

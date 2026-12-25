@@ -112,8 +112,10 @@ export function cursorLiveDeclared(dependencies: Pick<CursorSdkDriverDependencie
     // run, in the agent's own list, until the agent closes (a local run's
     // `agentClosed`); 1.0.31 to 1.6.0 disposed it as the run ended. Checked
     // live on 1.7.0, 2026-12-25 (`scripts/prove-cursor-background-stop.ts`):
-    // a backgrounded `sleep` outlived its turn, and Stop between turns ended it.
-    backgroundStop: { kind: "ends-on-stop", how: "Stop cancels the running run, which ends the subagents it started, and once a shell has run, the SDK child closes the agent, which ends each shell the SDK kept in the background past its run, and resumes it from its store in the same process, with or without a running turn. Closing the child, and its exit, end them too." },
+    // a backgrounded `sleep` outlived its turn, and Stop, during a turn and
+    // between turns, ended it. Unobserved because Mako's roster doesn't show
+    // those shells yet, so between turns the desk offers no Stop for them.
+    backgroundStop: { kind: "unobserved", reason: "Cursor's SDK keeps a shell it moved to the background running past its run, until the agent closes, and reports no list of them, so Mako shows none and offers no Stop for them between turns. Stop during a turn ends them: once a shell or subagent has run, the SDK child closes the agent and resumes it in the same process. Closing the child, which an idle one does after two minutes, ends them too." },
     idleWindow: {
       ms: 2 * 60_000,
       evidence: "Measured 2026-11-19 (scripts/bench-cursor-idle.ts, SDK 1.4.0 and 1.4.1 alike): Mako's child rests at 182-201 MB after twelve turns of local reads and shell output (113 MB of results), and a new child opens the same agent to ready in 0.25-0.36 s at 142-146 MB, which typing in the composer hides (prewarm); production's working Cursor Fins hold 211 MB (fin-cost.json p75). Ten minutes kept that memory eight minutes longer to save a third of a second.",

@@ -120,11 +120,14 @@ Grok's its `background_tasks` list, Devin's its backgrounded exec calls and
 OpenCode's its shells. A driver that can stop one entry alone declares
 `stopNativeAgent` (`mako:live-stop-agent`); Stop ends all of it as each
 `backgroundStop` says. Cursor's SDK 1.7.0 keeps a shell it moved to the
-background running past its run, until the agent closes, so on Stop, with
-or without a running turn, Mako's SDK child closes the agent once a shell
-has run and resumes it in the same process (`stopShells`;
-`scripts/prove-cursor-background-stop.ts` checks it live); Cursor's
-subagents still end with their run, which its driver settles itself. On a
+background running past its run, until the agent closes, so on Stop Mako's
+SDK child closes the agent once a shell or subagent has run and resumes it
+in the same process (`stopShells`; `scripts/prove-cursor-background-stop.ts`
+checks it live). Cursor reports no list of those shells, so its roster
+shows none and the desk offers no Stop for them between turns; an idle
+child's close ends them. Cursor declares that `unobserved` until the roster
+shows them. Its subagents still end with their run, which its driver
+settles itself. On a
 harness whose `backgroundStop` is `ends-with-turn` (none since then) the
 host ends what the roster still shows at work when its turn ends, as the
 turn ended (stopped, failed, or unknown for a turn that finished), and
