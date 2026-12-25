@@ -634,10 +634,11 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
   const since = readsSince()
   const read = readGoesOut(id)
   // A saved reading page gives us something to draw while the owner answers. Leave the
-  // stream cursor, pending messages and hydration state alone until the live snapshot.
+  // stream cursor, pending messages and hydration state alone until the live snapshot. One the person closed the
+  // Session during is no picture of it held again, and nothing would clear it (`finally` settles nothing then).
   const preview = (page: LiveSnapshot) => {
     const current = acpStore.get().conversations[id]
-    if (read.unlisted || hydration.superseded || current?.kind !== "live" || current.readRefusal) return false
+    if (read.unlisted || read.closed || hydration.superseded || current?.kind !== "live" || current.readRefusal) return false
     if (!current.hydrated && !read.moved)
       receiveLive(id, { from: "answer" }, () => replaceAcpConversation(id, {
         ...current, base: page.base, blocks: page.blocks, copy: page.copy,
