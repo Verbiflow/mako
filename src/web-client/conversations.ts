@@ -124,6 +124,8 @@ export class WebConversations {
   readonly #files = new Map<string, { at: number; origin: Promise<string> }>()
   /** The owner streams followed, by stream: one follow per stream, however many of its conversations are open. */
   readonly #follows = new Map<string, Follow>()
+  /** The conversations open on screen or read for a card (`open`, `peek`), each by how many hold it: listed and read once. */
+  readonly #held = new Map<string, number>()
   /** Follows waiting out a backoff before they follow again: a return cuts the wait short. */
   readonly #waits = new Set<() => void>()
   /** The conversations of Macs that are off, read from their copies in the account. */
@@ -500,8 +502,9 @@ export class WebConversations {
   open(session: WebSession): () => void {
     const conversation = session.row.conversation
     threadsStore.set({ descriptors: webHarnessDescriptors() })
-    listLive([session.summary])
-    const stop = this.#follow(session.owner, conversation)
+    // One its Needs you card reads already holds what its stream said: listed again, it'd go back to its row's word.
+    if (!this.#held.has(conversation)) listLive([session.summary])
+    const stop = this.#hold(session.owner, conversation)
     // What this page kept of it paints at once; the read that catches it up says "Syncing…" while it runs.
     acp.activate(conversation, false)
     this.#sync(conversation, false)
@@ -522,12 +525,31 @@ export class WebConversations {
    */
   peek(session: WebSession): () => void {
     const conversation = session.row.conversation
+    // Open on screen already (a phone's list stays under its open Thread), or read for another card: its stream and
+    // the read that opened it hold it. Listed again, its asks would go and its model with them, the row carrying
+    // neither, until a read of its owner answered: never, while its Mac sleeps.
+    if (this.#held.has(conversation)) return this.#hold(session.owner, conversation)
     threadsStore.set({ descriptors: webHarnessDescriptors() })
     listLive([session.summary])
-    const stop = this.#follow(session.owner, conversation)
+    const stop = this.#hold(session.owner, conversation)
     const held = acpStore.get().conversations[conversation]
     if (held?.kind !== "live" || !held.hydrated) this.#sync(conversation, true)
     return stop
+  }
+
+  /** Follows a conversation's owner for a Session open on screen or a card that reads it (`#held`). Returns how to let it go. */
+  #hold(owner: ListedOwner, conversation: string): () => void {
+    const stop = this.#follow(owner, conversation)
+    this.#held.set(conversation, (this.#held.get(conversation) ?? 0) + 1)
+    let letGo = false
+    return () => {
+      if (letGo) return
+      letGo = true
+      stop()
+      const holds = (this.#held.get(conversation) ?? 1) - 1
+      if (holds > 0) this.#held.set(conversation, holds)
+      else this.#held.delete(conversation)
+    }
   }
 
   /**
