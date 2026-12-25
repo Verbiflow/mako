@@ -1235,6 +1235,40 @@ test("a sent message says how its delivery stands, and never Delivered on a gues
   assert.deepEqual(["running", "behind", "answered", "on-its-way", "lost", "waking", "unknown"].map(said), ["Delivered", "Queued", undefined, "Sending…", "Not confirmed", "Waking…", undefined])
 })
 
+test("a Session open on the phone keeps its approval when the list's Needs you card reads it too, its Mac silent", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  // The Mac asleep: its stream says nothing more and no call to it is answered.
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const asking = row(71, { thread: uuid(710), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "working", activityAt: at(71) })
+  const waiting = { ...asking, state: "waiting" as const, waitingOn: "Approve: node test/payments.mjs", activityAt: at(72) }
+  const list = (entry: ListedSession) => ({ rows: [entry], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] })
+  const sessionOf = (entry: ListedSession) => foldThreads(list(entry)).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => asking })
+  const close = web.open(sessionOf(asking))
+  try {
+    // What the open Thread holds once its owner answered: the Session at work, its model, and the approval it asks.
+    const opened = sessionOf(asking).summary
+    const permission = { id: "allow-payments", sessionId: opened.session.id, title: "node test/payments.mjs --repeat 20", options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }] }
+    applyLiveSnapshot({ ...opened, session: { ...opened.session, connection: "connected", status: "running", settings: { model: "scripted-model" } }, revision: 2, base: null, permissions: [permission], requests: [], blocks: [] })
+    const held = () => {
+      const conversation = acpStore.get().conversations[asking.conversation]
+      assert.equal(conversation?.kind, "live")
+      return conversation.kind === "live" ? conversation : undefined
+    }
+    assert.equal(held()?.permission?.id, permission.id)
+    // The list under the open Thread now says it waits on the person: its Needs you card reads it, as it reads any it shows.
+    const stop = web.peek(sessionOf(waiting))
+    assert.equal(held()?.permission?.id, permission.id, "the approval the open Thread shows stays on screen")
+    assert.equal(held()?.session.settings?.model, "scripted-model", "its model stays the one its owner said")
+    assert.equal(held()?.hydrated, true, "what its owner's stream said isn't put back to the row's word, to read again from a Mac that's silent")
+    stop()
+  } finally {
+    close()
+    gateway.close()
+  }
+})
+
 test("the web bridge preserves both hold outcomes and typing cannot wake the held Thread again", async t => {
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
   const held = row(504, {})
