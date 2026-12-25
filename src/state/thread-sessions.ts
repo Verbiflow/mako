@@ -492,7 +492,8 @@ export function openSessionTab(tab: SessionTab, intent: "person" | "restore" = "
   const { ref, presence } = tab
   const owns = presence && ref && (presence.threadPath === ref.path || presence.nativePaths?.includes(ref.path))
   if (ref && (!presence || owns)) {
-    if (intent === "restore") void threadViewingActions.view(ref)
+    // The window's own: what it shows when the read lands is the window's too, so an ask made meanwhile stands.
+    if (intent === "restore") void threadViewingActions.view(ref, "conversation", true)
     else void threads.view(ref)
   } else if (presence) {
     if (intent === "restore") acp.activate(presence.key)

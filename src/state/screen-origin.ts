@@ -20,7 +20,11 @@ export interface WindowChangeWatch {
 
 const watches = new Set<WindowChangeWatch>()
 
-/** Runs `change` as the window's own. Nests: only the outermost call starts and ends it for those watching. */
+/**
+ * Runs `change` as the window's own. Nests: only the outermost call starts and ends it for those watching. It's for a
+ * change made in one go: the scope ends at the callback's return, so a change that lands after an await is made by
+ * `landing`.
+ */
 export function asWindow<T>(change: () => T): T {
   if (depth === 0) for (const watch of watches) watch.starting()
   depth += 1
@@ -45,4 +49,12 @@ export function windowChanging(): boolean {
 export function onWindowChange(watch: WindowChangeWatch): () => void {
   watches.add(watch)
   return () => void watches.delete(watch)
+}
+
+/**
+ * How a change that lands after an await is made: as it began while `mine` says nothing was opened since; else as the
+ * window's finishing it, so the newer ask that overtook it (one held for its listing) still stands and opens.
+ */
+export function landing(mine: () => boolean): <T>(change: () => T) => T {
+  return (change) => (mine() ? change() : asWindow(change))
 }

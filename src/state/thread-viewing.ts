@@ -26,7 +26,8 @@ import { historyTurns, releaseEntries } from "@/state/transcript-residency"
 import { entriesToMessages } from "@/lib/entry-messages"
 import { toExchanges } from "@/lib/exchanges"
 import { foldTools } from "@/lib/tools"
-import { asWindow } from "@/state/screen-origin"
+import { asWindow, landing } from "@/state/screen-origin"
+import { inboxView } from "@/state/inbox-view"
 import { nativeHistoryRevision } from "@mako/host/contracts/native-history"
 
 /** The composer harness to give back when the viewer closes. */
@@ -611,14 +612,20 @@ export function followMovedThread(from: string, to: ThreadRef): void {
       if (opening?.ref.path === from) threadsStore.set({ opening: { ...opening, ref: to } })
     })
     void recoverThreadReader(to.path)
-  } else if (opening?.ref.path === from) void threadViewingActions.view(to)
+  } else if (opening?.ref.path === from) void threadViewingActions.view(to, "conversation", true)
 }
 
 export const threadViewingActions = {
-  /** Open a foreign session read-only, translated to the canonical shape. */
-  async view(ref: ThreadRef, mode: "conversation" | "native" = "conversation") {
+  /**
+   * Open a foreign session read-only, translated to the canonical shape. What it shows lands after reads, seconds on a
+   * slow link: once something else was opened meanwhile (an ask held for its listing), it lands as the window's doing
+   * (`landing`), so that ask still opens. `window`: the window opens it itself (a Thread followed where it moved).
+   */
+  async view(ref: ThreadRef, mode: "conversation" | "native" = "conversation", window = false) {
     if (!hasBridge()) return
     if (retireInternalReview(ref, true)) return
+    const mine = inboxView.unmoved()
+    const land = landing(() => !window && mine())
     nativeSessionRefs.observe(ref)
     const version = nativeSessionRefs.version(ref.path)
     const generation = ++viewingGeneration
@@ -630,15 +637,15 @@ export const threadViewingActions = {
     // a reply goes.
     // One this window already holds is opened as it holds it, and its own read brings it current (`activate`): its
     // owner, asked as well, answered with the whole conversation a second time, parsed and projected under the open.
-    const activated = mode === "conversation" && acp.openThread(ref)
+    const activated = mode === "conversation" && land(() => acp.openThread(ref))
     const adopted = mode === "conversation" && !activated ? adoptOwner(ref, generation) : null
-    if (!activated) acp.deactivate()
+    if (!activated) land(() => acp.deactivate())
     const liveHarness = activated
       ? (activeAcp(acpStore.get())?.harness ?? ref.harness)
       : ref.harness
-    openThreadTab(ref.path)
+    land(() => openThreadTab(ref.path))
     if (activated) {
-      leaveViewerForLive(liveHarness)
+      land(() => leaveViewerForLive(liveHarness))
       return
     }
     if (harnessBeforeViewing === null)
@@ -650,7 +657,7 @@ export const threadViewingActions = {
     // A row another host's conversation owns opens straight into it. Read
     // first, its saved transcript painted only to be replaced by the live one.
     if (adopted && ref.ownedElsewhere) {
-      threadsStore.set({ viewing: null, opening: { kind: "loading", ref }, run: null })
+      land(() => threadsStore.set({ viewing: null, opening: { kind: "loading", ref }, run: null }))
       const patience = new Promise<"waited">((resolve) => setTimeout(resolve, OWNER_PATIENCE_MS, "waited"))
       const owned = await Promise.race([adopted, patience])
       if (owned === true || generation !== viewingGeneration) return
@@ -662,13 +669,13 @@ export const threadViewingActions = {
       if (harnessBeforeViewing === null) {
         harnessBeforeViewing = threadsStore.get().composerHarness
       }
-      threadsStore.set({
+      land(() => threadsStore.set({
         viewing: cached,
         opening: { kind: "loading", ref },
 
         run: null,
         composerHarness: liveHarness,
-      })
+      }))
       void getMako()
         .threadRun(ref.path)
         .then((run) => {
@@ -688,10 +695,10 @@ export const threadViewingActions = {
           if (!fresh) throw new Error("This session could not be read")
           const replaced = fresh
           if (threadsStore.get().viewing?.ref.path === ref.path) {
-            threadsStore.set({
+            land(() => threadsStore.set({
               viewing: replaced,
               opening: null,
-            })
+            }))
             void getMako().followThread(
               ref.path,
               replaced.checkpoint ?? replaced.ref.bytes ?? 0
@@ -715,12 +722,12 @@ export const threadViewingActions = {
         })
       return
     }
-    threadsStore.set({
+    land(() => threadsStore.set({
       viewing: null,
       opening: { kind: "loading", ref },
 
       run: null,
-    })
+    }))
     // A large record's newest exchanges paint from its tail while the full
     // page is read; whichever lands second never overwrites the full page.
     void getMako()
@@ -735,10 +742,10 @@ export const threadViewingActions = {
         )
           return
         if (retireInternalReview(preview.ref) || nativeSessionRefs.version(ref.path) !== version || !nativeSessionRefs.readable(preview.ref)) return
-        threadsStore.set({
+        land(() => threadsStore.set({
           viewing: { ...viewedPage(preview), preview: true },
           composerHarness: liveHarness,
-        })
+        }))
       })
       .catch(() => {})
     try {
@@ -757,13 +764,13 @@ export const threadViewingActions = {
       if (harnessBeforeViewing === null) {
         harnessBeforeViewing = threadsStore.get().composerHarness
       }
-      threadsStore.set({
+      land(() => threadsStore.set({
         viewing: thread,
         opening: null,
 
         run,
         composerHarness: liveHarness,
-      })
+      }))
       // Live from here: the agent writing this session — in whatever app —
       // keeps appending, and those entries belong on screen.
       void getMako().followThread(

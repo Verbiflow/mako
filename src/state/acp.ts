@@ -1,6 +1,7 @@
 import { stopLive, stopTask } from "./live-stop"
 import { answerLiveApproval } from "./live-approvals"
 import { inboxView } from "@/state/inbox-view"
+import { landing } from "@/state/screen-origin"
 import { personActed } from "@/state/open-when-listed"
 import type { WorktreeStart } from "@mako/host/contracts/thread-worktrees"
 import type { TurnFileWriters, TurnUndoPreview, TurnUndoResult, TurnUndoScope } from "@mako/host/contracts/turn-review"
@@ -733,7 +734,7 @@ export const acp = {
     if (!point) return undefined
     // The person's open, from the click: a conversation held for its listing doesn't take the screen while the fork is
     // made (`open-when-listed.ts`).
-    if (open) inboxView.pendingOpen()
+    const mine = open ? inboxView.pendingOpen() : undefined
     try {
       const fork = crypto.randomUUID()
       const snapshot = await readLive(fork, () => getMako().liveFork(current.key, {
@@ -742,7 +743,8 @@ export const acp = {
         point,
         thread,
       }))
-      if (open) acp.activate(snapshot.session.id)
+      // Landing late, it checks the open it began as: one asked meanwhile still stands (`landing`).
+      if (mine) landing(mine)(() => acp.activate(snapshot.session.id))
       return snapshot.session.id
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
@@ -811,11 +813,11 @@ export const acp = {
   async rewind(sourceId: string, input: RewindInput): Promise<void> {
     // The person's open, from the click, as a fork's: a conversation held for its listing doesn't take the screen while
     // the rewind is made, which on a slow link is seconds.
-    inboxView.pendingOpen()
+    const mine = inboxView.pendingOpen()
     // Its answer is the fork the rewind makes (`input.id`), which the read is of.
     const snapshot = await readLive(input.id, () => getMako().liveRewind(sourceId, input))
     if (activeLiveAcp(acpStore.get())?.key === sourceId)
-      acp.activate(snapshot.session.id)
+      landing(mine)(() => acp.activate(snapshot.session.id))
   },
 
   /** What fills a live conversation's context, for a harness that itemizes it; null otherwise. */
