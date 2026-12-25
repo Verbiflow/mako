@@ -4,8 +4,11 @@
  * (`@mako/host/base/sync-areas`), which writes the outcome's log line in the same call (`docs/tracing.md`).
  */
 
-/** The one action that fixes a failing area, where it doesn't fix itself. */
-export type SyncAreaFix = "update"
+/**
+ * The one action that fixes a failing area, where it doesn't fix itself. `update`: another build reads what this one
+ * can't. `read-again`: nothing will read it again but a change, or the person now.
+ */
+export type SyncAreaFix = "update" | "read-again"
 
 /** Where an area stands now, from its latest outcome: what a person reads first. */
 type SyncAreaState = "ok" | "pending" | "held" | "failing" | "idle"

@@ -146,7 +146,7 @@ import { z } from "zod"
 import { archivedByKeys, liveArchiveKeys } from "../contracts/thread-lifecycle.js"
 import { defaultHarness, harnessOrder } from "../contracts/harness-defaults.js"
 
-export { CloudConversations, folderRepository } from "./cloud-conversations.js"
+export { CloudConversations, declareThreadListMethods, folderRepository } from "./cloud-conversations.js"
 export { cloudFinLimits, memoryKept } from "./fin-capacity.js"
 export { deviceCallArgs, placeLink } from "./place-link.js"
 export { RuleProposals } from "./rule-proposals.js"

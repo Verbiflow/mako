@@ -417,23 +417,32 @@ in memory. It requires zero owner calls and zero repeated copy reads across 128 
 A desktop follows another device's conversation once the account's list names it. On a slow link that list reaches
 it seconds after the owner reported the conversation, so a read made before then goes to this host, which has none,
 and the desk reads it again when it's listed only if it's still the one on screen. A read of the list that fails is
-read again on a sign that what it lacked may be back, never on a timer (`#cure` in `cloud-conversations.ts`,
+read again on a sign that what it lacked may be back, never on a timer of its own (`#cure` in `cloud-conversations.ts`,
 `usage/cloud-failure.ts`). There are three signs:
 - the cloud answering the account's link's heartbeat, for no answer or a busy cloud;
-- the cloud answering another of this Mac's calls begun after the read failed;
+- the cloud answering another of this Mac's calls begun after the read it's heard against began: one heard while a read
+  is out must have begun after that read did, and the read's own devices call beside the list never counts;
 - the account relaying a change on its stream.
 
 Each gives one read for each way the list fails in a row. A read a sign gave that fails the same way says the sign
-wasn't what it lacked, so a cloud that answers everything but the list is read a few times, not on every answer. The
-cloud answering again, after another call of its own went unanswered or failed, gives each sign its read back. Failing
-another way starts a new run with its own reads. A change reads the list too, whatever the kind: a new link, a wake, the
-network changing, a gap, another account or a relist. A read the heartbeat alone repeated would go every 5 s while this
-Mac's ownership waits, and one on every answer would go as often as the host calls the cloud.
+wasn't what it lacked, so a cloud that answers everything but the list is read a few times, not on every answer. Only
+when the list's last read failed while the cloud failed other calls the same way (no answer, busy, or its server
+failing) does the cloud answering again give each sign its read back, once. A refusal, an answer this build can't read,
+or a list that failed while the rest answered is the list's own, so another route failing and answering again, as a
+polled one may every 45 s, never reads it. A busy cloud that says when to ask again (`Retry-After`) is read again then:
+its own time, not a guess. Failing another way starts a new run with its own reads, and another account's list starts
+afresh. A change reads the list too, whatever the kind: a new link, a wake, the network changing, a gap, another
+account or a relist. A read the heartbeat alone repeated would go every 5 s while this Mac's ownership waits, and one on
+every answer would go as often as the host calls the cloud.
 
 Meanwhile the `thread-list` sync area stands as failing, in words for each kind. Reads that fail the same way again
 write no line: Diagnostics counts them. There's a line when it starts failing, each time how it fails changes, and when
-it's read whole again, saying how many reads failed (`docs/tracing.md`). An answer this build can't read is fixed only
-by a newer Mako, and Diagnostics offers the update. A snapshot older than a gap's repair isn't the list read whole, so
+it's read whole again, saying how many reads failed (`docs/tracing.md`). While a sign may still come, the words say what
+reads it; once every sign has had its read, they say the cloud answers the rest but not the list, and Diagnostics offers
+Read the list again, its one fix, rather than promise a read that won't come. An answer this build can't read is fixed
+only by another build: Diagnostics offers Restart to update when one is ready, a check where none is known yet and what
+it found, and nothing on a build that's already the newest or doesn't update. Signed out, the list waits on a sign-in.
+A snapshot older than a gap's repair isn't the list read whole, so
 the area stands as it did until a later link brings the missing range. The list's calls are reads, so one that a kept
 HTTP connection lost is first sent once more on a new connection (`docs/cloud-experience.md`, section 4).
 

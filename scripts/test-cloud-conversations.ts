@@ -5431,17 +5431,19 @@ test("a list read that keeps failing is read again only on what can cure it, and
 })
 
 test("a list read that failed is read once the cloud answers again, for every kind, and never in a loop", async () => {
+  // `down`: how the cloud fails another call the same way it fails the list, where it can. A refusal, or an answer this
+  // build can't read, is the list's own: another call's recovery says nothing of it.
   const kinds = [
-    { name: "no answer", kind: "unreachable", fails: () => new Error("fetch failed"), pong: 1 },
+    { name: "no answer", kind: "unreachable", fails: () => new Error("fetch failed"), pong: 1, down: { outcome: "unreachable", ms: 15_000 } },
     // The slow link: the link's small frames get through, but the list's answer takes longer than a call waits.
-    { name: "the slow link", kind: "unreachable", fails: () => new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable"), pong: 1 },
-    { name: "busy", kind: "busy", fails: () => new CloudAccountError("The Mako cloud is busy just now.", "busy"), pong: 1 },
-    { name: "a server's failure", kind: "failed", fails: () => new CloudAccountError("The Mako cloud couldn't do that just now.", "failed"), pong: 0 },
-    { name: "a refusal", kind: "refused", fails: () => new CloudAccountError("Not this account's.", "refused"), pong: 0 },
-    { name: "an answer this build can't read", kind: "unreadable", fails: () => new CloudAccountError("This version of Mako can't read the Mako cloud's answer.", "unreadable"), pong: 0 },
+    { name: "the slow link", kind: "unreachable", fails: () => new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable"), pong: 1, down: { outcome: "unreachable", ms: 15_000 } },
+    { name: "busy", kind: "busy", fails: () => new CloudAccountError("The Mako cloud is busy just now.", "busy"), pong: 1, down: { outcome: "failed", status: 503, ms: 0 } },
+    { name: "a server's failure", kind: "failed", fails: () => new CloudAccountError("The Mako cloud couldn't do that just now.", "failed"), pong: 0, down: { outcome: "failed", status: 500, ms: 0 } },
+    { name: "a refusal", kind: "refused", fails: () => new CloudAccountError("Not this account's.", "refused"), pong: 0, down: undefined },
+    { name: "an answer this build can't read", kind: "unreadable", fails: () => new CloudAccountError("This version of Mako can't read the Mako cloud's answer.", "unreadable"), pong: 0, down: undefined },
   ] as const
   const flush = () => new Promise((resolve) => setImmediate(resolve))
-  for (const { name, fails, pong } of kinds) {
+  for (const { name, kind, fails, pong, down } of kinds) {
     const machine = await cloudMachine()
     const myDevice = await machine.account.deviceId()
     const studio = "3b7d9f1a-2c4e-4a6b-8d0f-1e3a5c7e9b2d"
@@ -5473,7 +5475,7 @@ test("a list read that failed is read once the cloud answers again, for every ki
       for (let round = 0; round < 200; round++) {
         answered?.()
         if (round % 10 === 0) tell?.({ seq: seq++, event: { type: "device-quiet", deviceId: studio, since: "2026-12-24T09:00:00.000Z" } })
-        if (answering && round % 20 === 0) requested?.({ route: "devices.list", outcome: "ok", status: 200, ms: 0 })
+        if (answering && round % 20 === 0) requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
         await flush()
       }
       await new Promise((resolve) => setTimeout(resolve, 30))
@@ -5489,23 +5491,296 @@ test("a list read that failed is read once the cloud answers again, for every ki
       assert.equal(reads, signs, `${name}: read once for each sign while it fails (${reads})`)
       await quietSpell()
       assert.equal(reads, signs, `${name}: not read again on the same signs: no loop`)
-      assert.equal(area()?.state, "failing")
+      assert.deepEqual({ state: area()?.state, fix: area()?.failing?.fix }, { state: "failing", fix: kind === "unreadable" ? "update" : "read-again" },
+        `${name}: with no sign left, the area offers the one fix`)
       assert.equal(shown(), false)
-      // The cloud goes unanswered on another call, then answers again: what it lacked may be back, so it's read.
-      requested?.({ route: "devices.list", outcome: "unreachable", ms: 15_000 })
+      // Another route failing and answering again, as one polled every 45 s may, says nothing of a list that failed while
+      // the rest answered: however often it flaps, nothing reads the list.
+      for (let flap = 0; flap < 20; flap++) {
+        requested?.({ route: "recipes.read", outcome: "failed", status: 500, ms: 0 })
+        requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+      }
       await quietSpell(false)
-      assert.equal(reads, signs, `${name}: the cloud not answering is no cure`)
-      failing = false
-      requested?.({ route: "devices.list", outcome: "ok", status: 200, ms: 0 })
-      await until(`${name}: the list read once the cloud answers again`, () => shown() && area()?.state === "ok")
-      assert.equal(reads, signs + 1, `${name}: read once, as the cloud answered`)
+      assert.equal(reads, signs, `${name}: an unrelated route's flaps read nothing`)
+      if (down) {
+        // The cloud fails another call the way it fails the list, and the list's next read fails while it does: the
+        // cloud answering again is the list's cure too, once.
+        requested?.({ route: "recipes.read", ...down })
+        tell?.("linked")
+        await until(`${name}: the new link's read`, () => reads === signs + 1)
+        await quietSpell(false)
+        assert.equal(reads, signs + 1, `${name}: the cloud still down is no cure`)
+        failing = false
+        requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+        await until(`${name}: the list read once the cloud answers again`, () => shown() && area()?.state === "ok")
+        assert.equal(reads, signs + 2, `${name}: read once, as the cloud answered`)
+      } else {
+        // A refusal or an answer this build can't read: another call failing and answering again re-arms nothing.
+        requested?.({ route: "recipes.read", outcome: "unreachable", ms: 15_000 })
+        requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+        await quietSpell(false)
+        assert.equal(reads, signs, `${name}: the cloud's recovery is no cure for the list's own failure`)
+        failing = false
+        await router.relist()
+        assert.ok(shown() && area()?.state === "ok", `${name}: the person reading it again reads it`)
+        assert.equal(reads, signs + 1)
+      }
+      const read = reads
       await quietSpell()
-      assert.equal(reads, signs + 1, `${name}: nothing read on what it hears once it's read whole`)
+      assert.equal(reads, read, `${name}: nothing read on what it hears once it's read whole`)
       await router.dispose()
       assert.ok(stoppedRequests, `${name}: a closed router stops hearing the cloud's calls`)
     } finally {
       stopKeeping()
     }
+  }
+})
+
+test("only a call that fails the way the list did counts as the cloud down: another kind, or a refusal, re-arms nothing", async () => {
+  // M10, M11: a 5xx counts as down for a list that failed so, and another call's refusal never does.
+  const cases = [
+    { name: "a server's failure, then its recovery", list: "failed", fail: { outcome: "failed", status: 500, ms: 0 }, again: true },
+    { name: "no answer, for a server's failure", list: "failed", fail: { outcome: "unreachable", ms: 15_000 }, again: false },
+    { name: "a refusal, for a server's failure", list: "failed", fail: { outcome: "refused", status: 403, ms: 0 }, again: false },
+    { name: "a refusal, for a refused list", list: "refused", fail: { outcome: "refused", status: 403, ms: 0 }, again: false },
+  ] as const
+  for (const { name, list, fail, again } of cases) {
+    const machine = await cloudMachine()
+    const myDevice = await machine.account.deviceId()
+    let reads = 0
+    machine.account.sessionListings = async () => {
+      reads += 1
+      throw new CloudAccountError("The Mako cloud couldn't do that just now.", list)
+    }
+    machine.account.devices = async () => ({ devices: [], current: myDevice! })
+    let tell: ((heard: AccountListNotice) => void) | undefined
+    let requested: ((call: CloudCall) => void) | undefined
+    machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
+    machine.account.onAccountAnswered = () => () => {}
+    machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
+    const { router } = conversations(machine.account, join(testScratch("mako-list-down-"), "conversations.json"))
+    await router.start()
+    await until(`${name}: the first read`, () => reads === 1)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    // Spend the answer and the word: two reads.
+    requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+    await until(`${name}: the answer's read`, () => reads === 2)
+    tell?.({ seq: 2, event: { type: "device-quiet", deviceId: "3b7d9f1a-2c4e-4a6b-8d0f-1e3a5c7e9b2d", since: "2026-12-24T09:00:00.000Z" } })
+    await until(`${name}: the word's read`, () => reads === 3)
+    // Another call fails, and the list's next read fails while it does.
+    requested?.({ route: "recipes.read", ...fail })
+    tell?.("linked")
+    await until(`${name}: the new link's read`, () => reads === 4)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(reads, again ? 5 : 4, `${name}: ${again ? "read again as the cloud answered" : "nothing read"}`)
+    // Once re-armed, the cloud answering again without failing in between doesn't re-arm it again (M12).
+    requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(reads, again ? 5 : 4, `${name}: no read on an answer that follows an answer`)
+    await router.dispose()
+  }
+})
+
+test("the read's own devices call answering as the list fails spends no sign", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  let requested: ((call: CloudCall) => void) | undefined
+  machine.account.sessionListings = async () => {
+    reads += 1
+    // The devices' read beside the list's answers first, as it did on a slow link, then the list fails.
+    requested?.({ route: "devices.list", outcome: "ok", status: 200, ms: 0 })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    throw new Error("fetch failed")
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let answered: (() => void) | undefined
+  machine.account.onThreadListings = () => () => {}
+  machine.account.onAccountAnswered = (listener) => ((answered = listener), () => {})
+  machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
+  const { router } = conversations(machine.account, join(testScratch("mako-list-own-call-"), "conversations.json"))
+  await router.start()
+  await until("the first read", () => reads === 1)
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(reads, 1, "its own devices call is no sign")
+  answered?.()
+  await until("the pong's read", () => reads === 2)
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(reads, 2, "one pong, one read: the read's devices call answering didn't read it back to back")
+  // A call of another route begun after the read failed is the cloud answering: its sign wasn't spent.
+  requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+  await until("the answer's read", () => reads === 3)
+  await router.dispose()
+})
+
+test("a call heard while a read is out counts only if it began after that read did", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  let release: (() => void) | undefined
+  machine.account.sessionListings = async () => {
+    reads += 1
+    // The new link's read hangs until the test lets it fail.
+    if (reads === 2) await new Promise<void>((resolve) => { release = resolve })
+    throw new CloudAccountError("The Mako cloud couldn't do that just now.", "failed")
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let tell: ((heard: AccountListNotice) => void) | undefined
+  let requested: ((call: CloudCall) => void) | undefined
+  machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
+  machine.account.onAccountAnswered = () => () => {}
+  machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
+  const { router } = conversations(machine.account, join(testScratch("mako-list-mid-read-"), "conversations.json"))
+  await router.start()
+  await until("the first read", () => reads === 1)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  tell?.("linked")
+  await until("the new link's read under way", () => release !== undefined)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  // Begun a minute ago, before this read: it answers as the read is out, and says nothing the read won't.
+  requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 60_000 })
+  release?.()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(reads, 2, "a call begun before the read is no sign of it")
+  // Begun after a read under way began: news, tried once that read fails.
+  release = undefined
+  reads = 1
+  tell?.("linked")
+  await until("another read under way", () => release !== undefined)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+  release?.()
+  await until("the answer's read after it", () => reads === 3)
+  await router.dispose()
+})
+
+test("a busy cloud's Retry-After reads the list again then, and a list no sign is left for says so and offers its fix", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  const answers: Array<Error | SessionListings> = [
+    new CloudAccountError("The Mako cloud is busy just now.", "busy", 40), // the first read: ask again in 40 ms
+    new CloudAccountError("The Mako cloud is busy just now.", "busy"), // the Retry-After's read: no time given
+    new CloudAccountError("The Mako cloud is busy just now.", "busy"), // the pong's
+    new CloudAccountError("The Mako cloud is busy just now.", "busy"), // the answer's
+    new CloudAccountError("The Mako cloud is busy just now.", "busy"), // the word's
+    { sessions: [], seq: 1 }, // read again by the person
+  ]
+  machine.account.sessionListings = async () => {
+    const answer = answers[Math.min(reads++, answers.length - 1)]
+    if (answer instanceof Error) throw answer
+    return answer
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let tell: ((heard: AccountListNotice) => void) | undefined
+  let answered: (() => void) | undefined
+  let requested: ((call: CloudCall) => void) | undefined
+  machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
+  machine.account.onAccountAnswered = (listener) => ((answered = listener), () => {})
+  machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
+  const readings = new SyncRecorder()
+  const areas = new SyncAreas()
+  const stopKeeping = areas.follow()
+  followThreadList(readings)
+  const area = () => areas.readings().areas.find((each) => each.area === "thread-list")
+  const failed = (count: number) => area()?.failing?.count === count
+  try {
+    const { router } = conversations(machine.account, join(testScratch("mako-list-retry-after-"), "conversations.json"), undefined, undefined, readings)
+    await router.start()
+    await until("the first read failed", () => failed(1))
+    assert.match(area()?.failing?.said ?? "", /asked to be asked again/, "the area says the cloud's own time")
+    assert.equal(area()?.failing?.fix, undefined, "and offers nothing: it reads itself")
+    await until("read again at the cloud's time, with no sign", () => failed(2))
+    // Each sign spends its one read.
+    answered?.()
+    await until("the pong's read failed", () => failed(3))
+    assert.equal(area()?.failing?.fix, undefined, "a sign still to come: nothing to press")
+    requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+    await until("the answer's read failed", () => failed(4))
+    tell?.({ seq: 2, event: { type: "device-quiet", deviceId: "3b7d9f1a-2c4e-4a6b-8d0f-1e3a5c7e9b2d", since: "2026-12-24T09:00:00.000Z" } })
+    await until("the word's read failed", () => failed(5))
+    assert.equal(reads, 5)
+    assert.deepEqual({ fix: area()?.failing?.fix, said: area()?.failing?.said }, {
+      fix: "read-again", said: "The Mako cloud is still too busy to list your other devices' Threads, though it answers other calls.",
+    }, "it says what's true, and offers the one fix, never a re-read that won't come")
+    await router.relist()
+    assert.equal(area()?.state, "ok", "the person's read reads it")
+    await router.dispose()
+  } finally {
+    stopKeeping()
+  }
+})
+
+test("another account's list starts afresh: the old account's spent signs and failures go with it", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  machine.account.sessionListings = async () => {
+    reads += 1
+    throw new Error("fetch failed")
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let tell: ((heard: AccountListNotice | "account-changed") => void) | undefined
+  let answered: (() => void) | undefined
+  let requested: ((call: CloudCall) => void) | undefined
+  machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
+  machine.account.onAccountAnswered = (listener) => ((answered = listener), () => {})
+  machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
+  const heard: ListRead[] = []
+  const readings = new SyncRecorder()
+  readings.listFollowed((event) => { if ("read" in event) heard.push(event.read) })
+  const { router } = conversations(machine.account, join(testScratch("mako-list-switch-"), "conversations.json"), undefined, undefined, readings)
+  await router.start()
+  await until("the first read", () => reads === 1)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  answered?.()
+  await until("the pong's read", () => reads === 2)
+  requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+  await until("the answer's read", () => reads === 3)
+  tell?.({ seq: 2, event: { type: "device-quiet", deviceId: "3b7d9f1a-2c4e-4a6b-8d0f-1e3a5c7e9b2d", since: "2026-12-24T09:00:00.000Z" } })
+  await until("the word's read", () => reads === 4)
+  machine.account.id = async () => "another"
+  tell?.("account-changed")
+  await until("the new account's read", () => reads === 5)
+  const first = heard.at(-1)
+  assert.ok(first && "failed" in first && first.reads === 1, "the new account's failures are counted from one")
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  answered?.()
+  await until("the new account's pong read", () => reads === 6)
+  requested?.({ route: "recipes.read", outcome: "ok", status: 200, ms: 0 })
+  await until("the new account's answer read", () => reads === 7)
+  await router.dispose()
+})
+
+test("signed out, a list that was failing waits on a sign-in instead", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  machine.account.sessionListings = async () => {
+    reads += 1
+    throw new Error("fetch failed")
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let tell: ((heard: AccountListNotice | "account-changed") => void) | undefined
+  machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
+  const readings = new SyncRecorder()
+  const areas = new SyncAreas()
+  const stopKeeping = areas.follow()
+  followThreadList(readings)
+  const area = () => areas.readings().areas.find((each) => each.area === "thread-list")
+  try {
+    const { router } = conversations(machine.account, join(testScratch("mako-list-signed-out-failing-"), "conversations.json"), undefined, undefined, readings)
+    await router.start()
+    await until("the failing read", () => area()?.state === "failing")
+    machine.account.id = async () => undefined
+    tell?.("account-changed")
+    await until("signed out", () => area()?.state === "held")
+    assert.equal(area()?.held?.reason, "a sign-in", "it waits on a sign-in, not on the cloud")
+    await router.dispose()
+  } finally {
+    stopKeeping()
   }
 })
 

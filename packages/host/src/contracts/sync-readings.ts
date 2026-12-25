@@ -145,11 +145,14 @@ export class FollowRecorder {
 
 /**
  * How a read of the account's whole list ended. A failure says its kind (`CloudFailure`), the reads that failed in a
- * row and for how long; a success after failures says how many there were.
+ * row and for how long, and what reads it again: the cloud's own time to ask again (`retryMs`), else whether a sign that
+ * may cure it is still to come (`signsLeft`); with neither, only a change or the person reads it again. A success after
+ * failures says how many there were. `signedOut`: there's no account to read it for now.
  */
 export type ListRead =
-  | { failed: string; error: string; reads: number; failingMs: number }
+  | { failed: string; error: string; reads: number; failingMs: number; signsLeft: boolean; retryMs?: number }
   | { ok: true; failedReads?: number; failingMs?: number }
+  | { signedOut: true }
 
 /** What the recorder hears of the account's list (`SyncRecorder.listFollowed`). */
 export type ListFollowed = { seq: number } | { gap: { after: number; seq: number; why: string } } | { read: ListRead }
