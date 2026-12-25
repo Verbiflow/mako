@@ -29,7 +29,7 @@ import { LIVE_FRAME_MS, type LiveDriverEvent } from "@mako/host/contracts/live-c
 import { LONG_ANSWER_CHARS, LONG_ANSWER_FLUSH_MS } from "@mako/host/conversations/answer-pace"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
-import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
+import type { GoalsCapability, ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { preparePrompt, TurnInProgressError } from "@mako/host/harnesses/prompt-dispatch"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
@@ -86,7 +86,7 @@ function deferred<Value>() {
   return { promise, resolve, reject }
 }
 
-function fixture(options: { autoContinueDelayMs?: number } = {}) {
+function fixture(options: { autoContinueDelayMs?: number; goals?: GoalsCapability } = {}) {
   /** A conversation Mako couldn't save is tried again this soon (`SAVE_AGAIN_MS`). */
   const saveAgainMs = 20
   const root = mkdtempSync(join(tmpdir(), "mako-live-test-"))
@@ -113,6 +113,7 @@ function fixture(options: { autoContinueDelayMs?: number } = {}) {
   const preparing = { on: false }
   const driver: ProviderLiveDriver = {
     ...fixtureCapabilities,
+    ...options.goals && { goals: options.goals },
     resume: fixtureResume(),
     provider: "test-provider",
     available: () => true,
@@ -2953,6 +2954,40 @@ async function autoContinuedTurnOnTestClock() {
     assert.equal(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, undefined)
     await sleep(60)
     assert.equal(f.owner.snapshot(f.id)!.requests.length, 1, "Stop declined the continuation")
+    assert.deepEqual(f.sent, ["first"])
+  } finally {
+    await f.cleanup()
+  }
+
+  // Stop in the window while the harness's goal is active pauses the goal first, which takes a call to the harness: the
+  // Stop is the person's answer from the moment they press it, so the window ending during the pause sends nothing.
+  const pausing = deferred<void>()
+  const paused = deferred<void>()
+  f = fixture({ autoContinueDelayMs: 20, goals: {
+    kind: "native", via: "a goal the harness keeps", budget: "harness",
+    send: (command) => ({ via: "call", run: async () => {
+      if (command.kind !== "pause") return
+      pausing.resolve()
+      await paused.promise
+    } }),
+  } })
+  try {
+    await f.owner.start("test-provider", "/tmp", { conversationId: f.id })
+    f.started.resolve(f.state)
+    await tick()
+    await f.owner.goal(f.id, { kind: "set", objective: "Finish the parser" })
+    f.owner.observe({ type: "live-goal", id: f.id, goal: { objective: "Finish the parser", status: "active" } })
+    f.owner.submit(f.id, randomUUID(), "first")
+    await tick()
+    await dropTurn(f, 0)
+    assert.ok(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, "the window is open")
+    const stopping = f.owner.cancelCurrent(f.id, null)
+    assert.equal(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, undefined, "Stop clears the stamp at once")
+    await pausing.promise
+    await sleep(60)
+    paused.resolve()
+    assert.equal(await stopping, true)
+    assert.equal(f.owner.snapshot(f.id)!.requests.length, 1, "the window ending while the goal paused sent nothing")
     assert.deepEqual(f.sent, ["first"])
   } finally {
     await f.cleanup()
