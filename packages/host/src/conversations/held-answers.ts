@@ -37,15 +37,6 @@ type Stopped = { outcome: "cancelled" | "dropped"; reason: string }
  */
 export type HeldHow = { uncertain?: boolean; began?: () => void; ended?: () => void }
 
-/**
- * A refusal its owner gave a try sent as a new operation (over a direct route that opened) after an earlier try may
- * have reached it: the owner may have refused it for having taken that one (an approval already answered, an ask no
- * longer open), so it's said as perhaps taken, and read back.
- */
-export class RefusedAfterLossError extends Error {
-  readonly unconfirmed = true
-}
-
 type Held = {
   of: HeldFor
   /** Whether a try may have reached the owner. */
@@ -90,10 +81,9 @@ export class HeldAnswers<T> {
    * answer on its way) keeps it until `back` is next called for its owner, and it goes again; the owner's answer, a
    * value or a refusal, settles it. An owner the cloud found off before anything reached it refuses it as that, as any
    * call to a device that's off is, unless an earlier try may have reached it: then it waits for the owner too. `send`
-   * is one operation, mostly: every call of it carries the same id, and it's told whether an earlier try may have
-   * reached the owner. `key` names what it sends.
+   * is one operation, mostly: every call of it carries the same id. `key` names what it sends.
    */
-  deliver(key: string, of: HeldFor, send: (uncertain: boolean) => Promise<T>, how: HeldHow = {}): Promise<T> {
+  deliver(key: string, of: HeldFor, send: () => Promise<T>, how: HeldHow = {}): Promise<T> {
     const joined = this.#held.get(key)
     // Taken back while a try was on its way, and given again: it goes once that try ends, as its answer if it landed.
     if (joined?.held.stopped) return joined.delivered.catch(() => this.deliver(key, of, send, how))
@@ -107,27 +97,28 @@ export class HeldAnswers<T> {
   }
 
   /** Delivers it, and tells the windows how it ended. */
-  async #settle(key: string, held: Held, send: (uncertain: boolean) => Promise<T>): Promise<T> {
+  async #settle(key: string, held: Held, send: () => Promise<T>): Promise<T> {
     try {
       const value = await this.#deliver(held, send)
       this.#end(key, held, { outcome: "taken" })
       return value
     } catch (error) {
-      // A host that stops says nothing: its windows read what's held again as it's back. One stopped here says so, as
-      // perhaps taken where a try may have reached its owner; a refusal its owner gave meanwhile is said as that.
-      const stopped = held.stopped && error === held.stoppedWith ? { ...held.stopped, ...held.uncertain && { unconfirmed: true as const } } : undefined
-      const unconfirmed = error instanceof RefusedAfterLossError && { unconfirmed: true as const }
-      this.#end(key, held, this.#closed ? undefined : stopped ?? { outcome: "refused", reason: error instanceof Error ? error.message : String(error), ...unconfirmed })
+      // A host that stops says nothing: its windows read what's held again as it's back. One stopped here, or refused by
+      // its owner, says so, as perhaps taken where a try may have reached it: the owner may refuse a repeat for having
+      // taken the first (an approval already answered, a host that restarted and didn't raise it, an ask no longer open).
+      const unconfirmed = held.uncertain && { unconfirmed: true as const }
+      const stopped = held.stopped && error === held.stoppedWith ? held.stopped : undefined
+      this.#end(key, held, this.#closed ? undefined : { ...stopped ?? { outcome: "refused", reason: error instanceof Error ? error.message : String(error) }, ...unconfirmed })
       throw error
     }
   }
 
-  async #deliver(held: Held, send: (uncertain: boolean) => Promise<T>): Promise<T> {
+  async #deliver(held: Held, send: () => Promise<T>): Promise<T> {
     for (let tries = 0; ; tries++) {
       // Armed before the try: an owner that comes back while it fails still has it sent again.
       const back = new Promise<boolean>((resolve) => (held.wake = resolve))
       try {
-        const value = await send(held.uncertain)
+        const value = await send()
         if (tries) this.#log("a held answer was taken", { stage: "send", outcome: "applied", held: tries })
         return value
       } catch (error) {
@@ -164,8 +155,11 @@ export class HeldAnswers<T> {
     this.#changed(this.held(), { conversationId: held.of.conversationId, requestId: held.of.requestId, ...ended })
   }
 
-  /** The person took back their answer to `answer.requestId` before it reached its device: it isn't sent again. */
-  cancel(answer: AnswerOf): boolean {
+  /**
+   * The person took back their answer to `answer.requestId` before it reached its device: it isn't sent again. Settles
+   * once one that waited has ended here, so what `ended` does (forgetting it on disk) has begun.
+   */
+  cancel(answer: AnswerOf): Promise<void> {
     return this.#stop((of) => of.conversationId === answer.conversationId && of.requestId === answer.requestId,
       { outcome: "cancelled", reason: "You took your answer back before it was sent." })
   }
@@ -175,22 +169,24 @@ export class HeldAnswers<T> {
    * moved to another device or cloud Thread, or kept under an account this Mac no longer uses.
    */
   drop(conversations: ReadonlySet<string> | "all", reason: string): void {
-    this.#stop((of) => conversations === "all" || conversations.has(of.conversationId), { outcome: "dropped", reason })
+    void this.#stop((of) => conversations === "all" || conversations.has(of.conversationId), { outcome: "dropped", reason })
   }
 
-  #stop(which: (of: HeldFor) => boolean, why: Stopped): boolean {
-    let stopped = false
+  /** Settles once each that waited has ended; one on its way ends with its try. */
+  #stop(which: (of: HeldFor) => boolean, why: Stopped): Promise<void> {
+    const ending: Promise<T>[] = []
     let onItsWay = false
-    for (const { held } of this.#held.values()) {
+    for (const { held, delivered } of this.#held.values()) {
       if (held.stopped || !which(held.of)) continue
       held.stopped = why
-      stopped = true
       // Waiting, it ends now; on its way, it ends with that try's answer, and every window hears it's no longer waiting.
-      if (held.waiting) held.wake?.(false)
-      else onItsWay = true
+      if (held.waiting) {
+        held.wake?.(false)
+        ending.push(delivered)
+      } else onItsWay = true
     }
     if (onItsWay) this.#changed(this.held())
-    return stopped
+    return Promise.allSettled(ending).then(() => undefined)
   }
 
   /**

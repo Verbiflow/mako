@@ -37,6 +37,7 @@ import { stageBytes } from "@mako/host/workspaces/staging"
 import { localStageRead, openStaged } from "@mako/host/base/staged-attachments"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
 import { KEPT_BYTES, KeptAnswers } from "@mako/host/conversations/kept-answers"
+import { HeldAnswers } from "@mako/host/conversations/held-answers"
 import { bindAttachments } from "@mako/host/conversations/prompt-chips"
 import { CopyHistory, copySnapshot } from "@mako/host/contracts/copy-history"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
@@ -3132,7 +3133,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
   account.devices = async () => ({ devices: [{ id: deviceId, name: "Studio" }, ...elsewhere ? [{ id: otherId, name: "Laptop" }] : []], current: (await account.deviceId())! })
   let notify: ((change: AccountListHeard | "account-changed" | "linked") => void) | undefined
   account.onThreadListings = (listener) => ((notify = listener), () => {})
-  const control = { holdRefusal: false, holdProof: false, unknown: false, online: false, wrongId: false, loseReply: false, linkDown: false, ownerStalls: false, refuseAgain: false }
+  const control = { holdRefusal: false, holdProof: false, unknown: false, online: false, wrongId: false, loseReply: false, linkDown: false, ownerStalls: false, refuseAgain: false, unapplied: false }
   const history = new LiveHistoryReader()
   const ownerCalls: string[] = []
   /** The answers the owner took, as a harness's approval takes one: each approval once, and one that's gone refused. */
@@ -3190,6 +3191,8 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
         gatewayIds.push(operation.id)
         // This Mac's own link is down: nothing reaches the gateway.
         if (control.linkDown) throw new Error("The link closed")
+        // The gateway's own link to the owner is closed, and it says it didn't deliver it.
+        if (control.unapplied) return { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: problem("unavailable", "Unavailable", operation.correlationId, "not-applied", { status: 503 }) }
         if (control.online && control.loseReply) {
           // The owner took it, and the link went down before its answer came back.
           await client.call(operation)
@@ -3595,6 +3598,85 @@ test("a kept answer that isn't a call this host makes is let go at start, not se
   assert.deepEqual(await keptSoon(peer, 0), [], "no longer kept")
 })
 
+// A kept file whose parts disagree, damaged or not this host's, is let go: never sent where its checks didn't look, nor
+// under an id a take-back meanwhile can't find (review-f5-delta2's F1: P1 applied an answer taken back, P2 sent one to
+// another Thread).
+for (const damage of ["its correlation id isn't one", "its first argument names another conversation", "it shares its correlation id"] as const)
+  test(`a kept answer is let go at start, not sent, when ${damage}`, async (t) => {
+    const peer = await peerRoutes("lan")
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    peer.control.linkDown = true
+    const given = ["approval", "approval-2"].map((requestId) =>
+      peer.router.route("mako:live-permission", [peer.first.conversation, requestId, { kind: "choice", optionId: "allow" }]))
+    for (const sent of given) sent.catch(() => undefined)
+    await soon("tried", () => peer.gatewayCalls.length > 1)
+    await outlastRepeats(t)
+    t.mock.timers.reset()
+    await keptSoon(peer, 2)
+    const stopping = peer.restart(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      const file = join(dirname(peer.file), "kept-answers.json")
+      // SAFETY: the host that stopped wrote this file as KeptAnswers' schema says.
+      const kept = JSON.parse(await readFile(file, "utf8")) as { answers: { args: unknown[]; correlationId: string }[] }
+      const [one, two] = kept.answers
+      if (damage === "its correlation id isn't one") one.correlationId = "not-a-uuid"
+      else if (damage === "its first argument names another conversation") one.args = [peer.second.conversation, ...one.args.slice(1)]
+      else two.correlationId = one.correlationId
+      await writeFile(file, JSON.stringify(kept))
+    })
+    for (const sent of given) await assert.rejects(sent)
+    peer.control.linkDown = false
+    peer.control.online = true
+    const started = await stopping
+    await until("the other sent", () => peer.answers.length > 0 || damage === "it shares its correlation id")
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const one = damage === "it shares its correlation id" ? "approval-2" : "approval"
+    assert.ok(!peer.answers.includes(one), `the damaged one isn't sent: ${JSON.stringify(peer.answers)}`)
+    assert.equal(peer.ownerCalls.filter((channel) => channel === "mako:live-permission").length, peer.answers.length, "nor sent anywhere else")
+    assert.ok(!(await started.router.heldAnswers()).some((held) => held.requestId === one), "nor listed as on its way")
+    assert.ok(!(await keptSoon(peer, 1)).some((kept) => kept.args[1] === one), "and no longer kept")
+  })
+
+test("an answer taken back is off the disk as the take-back returns, so a host that crashes then doesn't send it again", async (t) => {
+  const peer = await peerRoutes("lan")
+  const { answer, sent } = await heldThroughRepeats(peer, t)
+  assert.equal((await keptSoon(peer, 1)).length, 1)
+  await peer.router.heldAnswers(answer)
+  assert.deepEqual(await peer.kept(), [], "no longer on disk when the window hears it's taken back")
+  await assert.rejects(sent)
+})
+
+test("an answer a try may have landed for, refused by its owner, is said as perhaps taken, whatever path it went", async () => {
+  const told: unknown[] = []
+  const held = new HeldAnswers<EncodedValue>(() => {}, (_held, ended) => void (ended && told.push(ended)))
+  const refuse = async (): Promise<EncodedValue> => { throw new Error("That approval is no longer pending on this connection") }
+  const of = { conversationId: "conversation", requestId: "approval" }
+  await assert.rejects(held.deliver("tried", { ...of, owner: "d-owner" }, refuse, { uncertain: true }))
+  await assert.rejects(held.deliver("fresh", { ...of, owner: "d-owner", requestId: "fresh" }, refuse))
+  assert.deepEqual(told, [
+    { ...of, outcome: "refused", reason: "That approval is no longer pending on this connection", unconfirmed: true },
+    { ...of, requestId: "fresh", outcome: "refused", reason: "That approval is no longer pending on this connection" },
+  ], "read back after a try that may have landed; refused as that when none can have")
+})
+
+test("an answer none of whose tries reached its owner, refused over a direct route that opened, is said as refused", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.unapplied = true
+  const sent = peer.router.route("mako:live-permission", [peer.first.conversation, "gone", { kind: "choice", optionId: "allow" }])
+  sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  // A direct route opens while its first try still repeats over the gateway, which says it didn't deliver it: the next try,
+  // once it's held, goes over the route as an operation of its own, and the owner refuses it.
+  await peer.connect()
+  await outlastRepeats(t)
+  t.mock.timers.reset()
+  await assert.rejects(sent, /no longer pending/)
+  const ended = heldTold(peer.events).find((told) => told.ended)?.ended
+  assert.ok(ended && ended.outcome === "refused" && !ended.unconfirmed, `said ${JSON.stringify(ended)}: refused, as nothing reached it before`)
+  assert.equal(peer.direct.length, 1, "over the direct route")
+})
+
 test("the kept answers' file holds each answer's words once and never grows past its bound", async () => {
   const file = join(scratch, randomUUID(), "kept-answers.json")
   const kept = new KeptAnswers(file, () => {})
@@ -3607,6 +3689,19 @@ test("the kept answers' file holds each answer's words once and never grows past
   await kept.keep(answer("large", "y".repeat(KEPT_BYTES)))
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")).answers.map((held: { args: unknown[] }) => held.args[1]), ["first"], "one past the bound isn't kept")
   assert.ok((await readFile(file)).byteLength <= KEPT_BYTES)
+  // Counted in the bytes the file takes (review-f5-delta2's F2: CJK words took the file to 1,200,335 B).
+  await kept.keep(answer("wide", "語".repeat(400_000)))
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).answers.map((held: { args: unknown[] }) => held.args[1]), ["first"], "three bytes a character: past the bound")
+  const room = Math.floor((KEPT_BYTES - (await readFile(file)).byteLength - 400) / 3)
+  await kept.keep(answer("fits", "語".repeat(room)))
+  await kept.keep(answer("one more", "語".repeat(200)))
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).answers.map((held: { args: unknown[] }) => held.args[1]), ["first", "fits"], "up to the bound and no further")
+  assert.ok((await readFile(file)).byteLength <= KEPT_BYTES, `${(await readFile(file)).byteLength} B`)
+  // A file larger than this host keeps isn't one of its own, and isn't read.
+  const large = join(scratch, randomUUID(), "kept-answers.json")
+  await mkdir(dirname(large), { recursive: true })
+  await writeFile(large, JSON.stringify({ version: 1, answers: [answer("foreign", "z".repeat(KEPT_BYTES))] }))
+  assert.deepEqual(await new KeptAnswers(large, () => {}).left(), [], "not sent again")
 })
 
 /** What the host told its windows of the answers it's sending (`held-answers`). */

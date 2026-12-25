@@ -55,7 +55,7 @@ import { OperationLog, gatewayHostCalls, type GatewayHostCallsOptions } from "..
 import { safeCorrelation, sampledTrace } from "../contracts/correlation.js"
 import { hostOperationName, hostOperations } from "../contracts/host-operations.js"
 import { sendWithRepeats } from "../contracts/gateway-host-calls.js"
-import { HeldAnswers, type HeldOnLossChannel, isHeldOnLoss, RefusedAfterLossError } from "./held-answers.js"
+import { HeldAnswers, type HeldOnLossChannel, isHeldOnLoss } from "./held-answers.js"
 import { answerKey, KeptAnswers, type KeptAnswer } from "./kept-answers.js"
 import type { AnswerOf, HeldAnswer, HeldAnswerEnd } from "../contracts/held-answers.js"
 import type { CloudAccount, CloudThreadMaking } from "../usage/index.js"
@@ -302,16 +302,6 @@ const StoredSchema = z.lazy(() => z.object({
 const FIN_ROUTES = "fin-routes.json"
 /** The answers on their way to another device or cloud Thread (`KeptAnswers`). */
 const KEPT_ANSWERS = "kept-answers.json"
-
-/** A refusal of `sent`, an answer's try as a new operation after one that may have landed, said as perhaps taken. */
-async function refusedAfterLoss(sent: Promise<EncodedValue>, signal: AbortSignal | undefined): Promise<EncodedValue> {
-  try {
-    return await sent
-  } catch (error) {
-    if (error instanceof RuntimeDisconnectedError || signal?.aborted) throw error
-    throw new RefusedAfterLossError(error instanceof Error ? error.message : String(error))
-  }
-}
 
 
 const ControlActivityEventSchema = z.lazy(() => z.object({ type: z.literal("control-activity"), activity: ControlActivitySchema }))
@@ -757,11 +747,18 @@ export class CloudConversations {
     this.#options = options
     this.#kept = new KeptAnswers(join(dirname(options.file), KEPT_ANSWERS), (message, fields) => hostWarn("cloud-conversations", message, fields))
     void this.#kept.left().then((left) => {
+      const ids = new Set<string>()
       for (const answer of left) {
         const key = answerKey(answer.owner, answer.channel, answer.args)
-        // Sent again as the call it was, so read as one: a file that says otherwise is let go, not sent.
-        if (this.#inputs.of(answer.channel).safeParse(answer.args).success) this.#left.set(key, answer)
-        else {
+        // Sent again as the call it was, so read as one, to the conversation it names (its first argument picks where
+        // it goes, and is what's checked as it goes) and under its own id (what a take-back meanwhile is found by). A
+        // file that says otherwise was damaged or isn't this host's: it's let go, not sent.
+        const { correlationId } = answer
+        if (this.#inputs.of(answer.channel).safeParse(answer.args).success && answer.args[0] === answer.conversationId &&
+            safeCorrelation(correlationId) === correlationId && !ids.has(correlationId)) {
+          ids.add(correlationId)
+          this.#left.set(key, answer)
+        } else {
           hostWarn("cloud-conversations", "an answer kept on disk isn't a call this host makes, so it isn't sent again", { stage: "restore", outcome: "dropped" })
           void this.#kept.forget(key)
         }
@@ -3117,9 +3114,14 @@ export class CloudConversations {
    */
   async heldAnswers(cancel?: AnswerOf): Promise<HeldAnswer[]> {
     await this.#kept.left()
-    if (cancel) this.#answers.cancel(cancel)
-    const left = cancel && [...this.#left].find(([, answer]) => answer.conversationId === cancel.conversationId && String(answer.args[1]) === cancel.requestId)
-    if (left) this.#letGo(...left, { outcome: "cancelled", reason: "You took your answer back before it was sent again." })
+    if (cancel) {
+      const ended = this.#answers.cancel(cancel)
+      const left = [...this.#left].find(([, answer]) => answer.conversationId === cancel.conversationId && String(answer.args[1]) === cancel.requestId)
+      if (left) this.#letGo(...left, { outcome: "cancelled", reason: "You took your answer back before it was sent again." })
+      // Off the disk before the window hears it's taken back, so a host that crashes now doesn't send it as it starts.
+      await ended
+      await this.#kept.written()
+    }
     return this.#heldAnswers()
   }
 
@@ -3177,7 +3179,7 @@ export class CloudConversations {
    * the host starts (`#sendKept`). What a host that stopped was sending goes on only while it's still left to send, and
    * is held from then on as perhaps taken already.
    */
-  #deliverAnswer(owner: string, args: readonly unknown[], how: { channel: HeldOnLossChannel; key: string; operationId: string; conversationId: string; correlationId: string; deviceId: string }, send: (uncertain: boolean) => Promise<EncodedValue>): Promise<EncodedValue> {
+  #deliverAnswer(owner: string, args: readonly unknown[], how: { channel: HeldOnLossChannel; key: string; operationId: string; conversationId: string; correlationId: string; deviceId: string }, send: () => Promise<EncodedValue>): Promise<EncodedValue> {
     const { channel, key, operationId, conversationId, correlationId } = how
     const resent = this.#resending.get(correlationId)
     if (resent && this.#left.get(resent.key) !== resent.answer) return Promise.reject(new Error("This answer was taken back or let go before it was sent again."))
@@ -3839,23 +3841,20 @@ export class CloudConversations {
       // A held write goes again as the same operation: its tries are numbered on from its first, up to the 8 an
       // operation's envelope counts (the gateway knows a repeat by its id; the number is for the logs).
       let tries = 0
-      let switched = false
-      const repeat = (uncertain = false) => {
+      const repeat = () => {
         // A direct route to its device opened since an answer first went: its next try goes over it, as an operation of
         // its own, since one keeps to the path it first took (`directRoutedSession`). Its owner takes it once whichever
-        // path gets there: an approval keeps one answer by its digest, a question's goes as its request.
+        // path gets there: an approval keeps one answer by its digest, a question's goes as its request. It refuses the
+        // second when it took the first, which `HeldAnswers` says as perhaps taken after a try that may have landed.
         if (answer && !direct && this.#overDirect(how.runtime)) {
-          direct = switched = true
+          direct = true
           tries = 0
           send = gateway.call(channel, outgoing, correlationId)
         }
-        const sent = sendWithRepeats(channel, (_attempt, deadline) => {
+        return sendWithRepeats(channel, (_attempt, deadline) => {
           current()
           return send(Math.min(++tries, 8), signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline)
         }, { ...how, threadId, correlationId, log: this.#routes })
-        // But it refuses the second when it took the first (an approval already answered, an ask no longer open): after
-        // a try that may have landed, the new operation's refusal is said as perhaps taken, and read back.
-        return !switched || !uncertain ? sent : refusedAfterLoss(sent, signal)
       }
       const owner = how.runtime ?? threadId
       const value = answer
