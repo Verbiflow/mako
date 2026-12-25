@@ -1267,6 +1267,66 @@ await test("an open or a covering pane the window makes keeps a held ask, which 
   assert.deepEqual(wrong, [], "each was the window's, so the ask still opens")
 })
 
+await test("a plan built in a new session, its cancel answered after an ask, leaves the ask standing", async () => {
+  const { buildPlanInNewSession } = await import("../src/state/plan-mode")
+  const { proposedPlanBlock } = await import("@mako/sessions/content")
+  const source = elsewhere(2011)
+  list(source)
+  acp.open(source.session.id)
+  await settled()
+  const live = acpStore.get().conversations[source.session.id]
+  assert.ok(live?.kind === "live")
+  acpStore.set({ conversations: { ...acpStore.get().conversations, [source.session.id]: { ...live, session: { ...live.session, status: "running" } } } })
+  let release: () => void = () => {}
+  const slow = mock.method(acp, "cancel", () => new Promise<boolean>((resolve) => { release = () => resolve(true) }))
+  const plan = proposedPlanBlock("plan-2011", "Do the thing.")
+  assert.ok(plan)
+  const asked = elsewhere(2012)
+  try {
+    const building = buildPlanInNewSession({ liveId: source.session.id }, plan).catch((error: Error) => error.message)
+    await settled()
+    assert.equal(slow.mock.callCount(), 1, "its running turn was stopped first")
+    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    release()
+    const outcome = await building
+    await settled()
+    assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, `the new session, shown after the ask, let it go (${String(outcome)})`)
+    list(asked)
+    await settled()
+    assert.ok(shown(asked.session.id), "the ask opens once listed")
+  } finally {
+    slow.mock.restore()
+  }
+})
+
+await test("an automation made from a Thread, its draft answered after an ask, leaves the ask standing", async () => {
+  const { automationFromThread } = await import("../src/state/automations-view")
+  const source = elsewhere(2021)
+  list(source)
+  acp.open(source.session.id)
+  await settled()
+  const draft = getMako().draftAutomation.bind(getMako())
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const slow = mock.method(getMako(), "draftAutomation", async (id: string) => (await gate, draft(id)))
+  const asked = elsewhere(2022)
+  try {
+    const making = automationFromThread(source.session.id, "Scorecard")
+    await settled()
+    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    release()
+    await making
+    await settled()
+    assert.equal(inboxViewStore.get().automations, true, "its editor opened")
+    assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "the editor, opened after the ask, let it go")
+    list(asked)
+    await settled()
+    assert.ok(shown(asked.session.id), "the ask opens once listed")
+  } finally {
+    slow.mock.restore()
+  }
+})
+
 await test("the menu bar opens its conversation once it's listed, past 8 s", async () => {
   // The menu bar names a conversation the window doesn't list for longer than the 8 s it used to wait.
   let receive: (event: HostEvent) => void = () => {}

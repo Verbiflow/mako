@@ -241,7 +241,8 @@ is an internal review taken off screen, a Thread followed where its record moved
 store batch can tell of a change late, so the watch looks again as each of the window's changes starts and ends: what
 moved before one began is still the person's. An `asWindow` scope ends when its callback returns, so a change that
 lands after an await (a Thread's page or its owner named, a fork, a rewind, a capture, a transfer, a reply that reopens
-its conversation, a tab closed, a plan's build) checks the intent it began under as it lands (`landing`, and
+its conversation, a tab closed, a plan's build in its conversation or a new session, an automation made from a
+Thread) checks the intent it began under as it lands (`landing`, and
 `landsLater` for an action that captures it as it starts): if something was asked since, such as an ask held for its
 listing, it lands as the window's doing, shown while that ask waits, and the ask still opens once listed. A send made
 that way is the window's too, and lets no ask go, and so is an action begun inside it (the resume a reply goes on to,

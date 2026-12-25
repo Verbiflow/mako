@@ -522,12 +522,15 @@ export function recordSentPlanBuilds(text: string, plans: readonly ProposedPlan[
  */
 export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPlan): Promise<void> {
   assertBuildable(plan)
+  // Stopping a running turn takes seconds on a slow link: the new session shows as the window's once something was
+  // asked since, such as an ask held for its listing, which still opens.
+  const land = landsLater()
   const conversation = sourceConversation(acpStore.get(), source)
   if (conversation?.kind === "live" && (conversation.session.status === "running" || conversation.permission)) {
     if (acpStore.get().activeKey !== conversation.key) acp.activate(conversation.key, false)
     await acp.cancel()
   }
-  if (!newSessionInThread())
+  if (!land(() => newSessionInThread()))
     throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
   const draft = openSessionDraft(threadGroupsStore.get())
   const key = sessionDraftKey(draft)
