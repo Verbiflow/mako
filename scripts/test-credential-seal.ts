@@ -15,6 +15,13 @@ import { HARNESSES } from "@mako/host/harnesses/harness-list"
 import { packageTestReach } from "./lib/package-test-graph.mjs"
 import { NOT_TESTS, firstImportsGuard, startsAProcess, workflowEntries } from "./lib/workflow-entries.mjs"
 import { MARKER_VARIABLE, allowed, installTop, sealAt, sealChild, sealRefusal } from "./lib/harness-seal.mjs"
+import { z } from "zod"
+
+/** What the npm probe prints: its seal marker, home and NODE_OPTIONS, and what the Node it starts said. */
+const Probe = z.object({ marker: z.string().nullable(), home: z.string(), options: z.string(), child: z.string() })
+/** What the B1 driver prints for each line: the stand-in it reached (its name, home, what it found and the key it saw), if any. */
+const Reached = z.object({ line: z.string(), status: z.number().nullable(), reached: z.object({ who: z.string(), home: z.string(), found: z.string(), key: z.string() }).nullable(), stderr: z.string() })
+const lastLine = (output: string) => JSON.parse(output.trim().split("\n").at(-1) ?? "null")
 
 // The declarations the seal reads are each harness's own, and current.
 {
@@ -72,7 +79,7 @@ import { MARKER_VARIABLE, allowed, installTop, sealAt, sealChild, sealRefusal } 
     const account = join(box, ".mako", "accounts", "claude", "work")
     assert.equal(launch({ ...env, HOME: box, CLAUDE_CONFIG_DIR: account }).CLAUDE_SECURESTORAGE_CONFIG_DIR, account, "an account's own config folder scopes its sign-in")
     assert.equal(launch({ ...env, CLAUDE_CONFIG_DIR: join(seal.home, "accounts", "work") }).CLAUDE_SECURESTORAGE_CONFIG_DIR, join(seal.home, "accounts", "work"), "in the sealed home too")
-    const unscoped = { ...env, HOME: box }
+    const unscoped: NodeJS.ProcessEnv = { ...env, HOME: box }
     delete unscoped.CLAUDE_SECURESTORAGE_CONFIG_DIR
     assert.equal(launch(unscoped).CLAUDE_SECURESTORAGE_CONFIG_DIR, join(box, ".claude"), "missing, it is the home's own")
     // A missing folder stays missing, so its default follows the launch's home; one naming P's is derived again.
@@ -110,7 +117,7 @@ import { MARKER_VARIABLE, allowed, installTop, sealAt, sealChild, sealRefusal } 
 {
   for (const command of ["npm run web", "npm run build:electron && node electron/start.mjs --web", "node scripts/dev-host.mjs", "tsgo -b && node scripts/build-preload.mjs", "npm run build && npm run test:renderer-assets && node scripts/package-mac.mjs"]) assert.ok(inertScript(command), `inert: ${command}`)
   for (const command of ["node scripts/test-x.mjs", "npm run build && node scripts/test-x.mjs", "tsx scripts/prove-y.ts", "npx tsx scripts/test-x.ts", "build/make-icns x", "npm exec tsx scripts/x.ts"]) assert.ok(!inertScript(command), `a test's: ${command}`)
-  const { scripts } = JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8")) as { scripts: Record<string, string> }
+  const { scripts } = z.object({ scripts: z.record(z.string(), z.string()) }).parse(JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8")))
   const inert = sealDeclarations().inertScripts["mako"] ?? []
   const sealedApps = Object.entries(scripts).filter(([name, command]) => STARTS_THE_APP.test(command) && !inert.includes(name)).map(([name]) => name)
   assert.deepEqual(sealedApps, [], "every script that starts the person's app, packages or releases it is inert")
@@ -142,7 +149,7 @@ if (process.platform !== "win32") {
     const npm = (...args: string[]) => {
       const ran = spawnSync("env", ["-u", MARKER_VARIABLE, "-u", "NODE_OPTIONS", "-u", "npm_lifecycle_event", "-u", "npm_package_name", "npm", ...args], { cwd: work, encoding: "utf8" })
       assert.equal(ran.status, 0, `npm ${args.join(" ")}: ${ran.stderr}`)
-      return JSON.parse(ran.stdout.trim().split("\n").at(-1)!) as { marker: string | null; home: string; options: string; child: string }
+      return Probe.parse(lastLine(ran.stdout))
     }
     const test = npm("run", "-s", "test:probe")
     assert.ok(test.marker && test.marker !== process.env[MARKER_VARIABLE], "a test's script is the top of a sealed tree of its own")
@@ -158,7 +165,7 @@ if (process.platform !== "win32") {
     // From inside this sealed tree, the same script stays sealed: a test that runs a build keeps it in its home.
     const within = spawnSync("npm", ["run", "-s", "dev"], { cwd: work, encoding: "utf8" })
     assert.equal(within.status, 0, within.stderr)
-    const inside = JSON.parse(within.stdout.trim().split("\n").at(-1)!) as { marker: string; options: string }
+    const inside = Probe.parse(lastLine(within.stdout))
     assert.equal(inside.marker, process.env[MARKER_VARIABLE], "inside a sealed tree, an inert script stays in it")
     assert.ok(inside.options.includes("harness-launch-guard.mjs"), "and its guard installed, passing itself on by its file")
     console.log("npm seals a test's script and npm exec, and leaves the dev app, through its nested script, unsealed and startable anywhere")
@@ -250,7 +257,7 @@ if (process.platform !== "win32") {
     const driver = join(import.meta.dirname, "fixtures", "seal-lines.mjs")
     const ran = spawnSync("env", ["-i", ...Object.entries(env).map(([name, value]) => `${name}=${value}`), process.execPath, driver, person, ...cases.map(({ line }) => JSON.stringify(line))], { encoding: "utf8" })
     assert.equal(ran.status, 0, ran.stderr)
-    const results = ran.stdout.trim().split("\n").map((line) => JSON.parse(line) as { line: string; status: number; reached: { who: string; home: string; found: string; key: string } | null; stderr: string })
+    const results = ran.stdout.trim().split("\n").map((line) => Reached.parse(JSON.parse(line)))
     assert.equal(results.length, cases.length)
     for (const [index, { reaches, key }] of cases.entries()) {
       const { line, status, reached, stderr } = results[index]!

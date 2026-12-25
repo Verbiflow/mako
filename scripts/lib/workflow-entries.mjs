@@ -7,8 +7,16 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { parse } from "yaml"
+import { z } from "zod"
 
 const ROOT = join(import.meta.dirname, "..", "..")
+
+/** The steps of a workflow's jobs or a composite action: the only places a `run:` command goes. */
+const Steps = z.array(z.object({ run: z.string().optional() })).default([])
+const Commands = z.union([
+  z.object({ jobs: z.record(z.string(), z.object({ steps: Steps })) }).transform(({ jobs }) => Object.values(jobs).flatMap(({ steps }) => steps)),
+  z.object({ runs: z.object({ steps: Steps }) }).transform(({ runs }) => runs.steps),
+])
 
 /** Every `run:` line of every workflow and composite action, with the file it's in. */
 function runLines() {
@@ -17,19 +25,14 @@ function runLines() {
     ...readdirSync(join(ROOT, ".github", "actions")).map((name) => join(".github", "actions", name, "action.yml")),
   ]
   const lines = []
-  const visit = (node, file) => {
-    if (Array.isArray(node)) for (const each of node) visit(each, file)
-    else if (node && typeof node === "object")
-      for (const [key, value] of Object.entries(node)) {
-        // A line continued with `\` (or PowerShell's backtick) is one command.
-        if (key === "run" && typeof value === "string") for (const line of value.replace(/[\\`]\r?\n/g, " ").split("\n")) lines.push({ file, line: line.trim(), block: value })
-        else visit(value, file)
-      }
-  }
   for (const file of files) {
     let text
     try { text = readFileSync(join(ROOT, file), "utf8") } catch { continue }
-    visit(parse(text), file)
+    for (const { run } of Commands.parse(parse(text))) {
+      if (run === undefined) continue
+      // A line continued with `\` (or PowerShell's backtick) is one command.
+      for (const line of run.replace(/[\\`]\r?\n/g, " ").split("\n")) lines.push({ file, line: line.trim(), block: run })
+    }
   }
   return lines
 }

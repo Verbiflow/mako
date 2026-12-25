@@ -7,6 +7,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
+import { z } from "zod"
 
 const ROOT = join(import.meta.dirname, "..", "..")
 
@@ -25,13 +26,19 @@ export const OUT_OF_REACH = [
   "scripts/lib/packaged-app.mjs",
 ]
 
+/** A package's name and exports, each export a path or the conditions it names one under. */
+const Manifest = z.object({
+  name: z.string(),
+  exports: z.record(z.string(), z.union([z.string(), z.object({ default: z.string().optional(), import: z.string().optional() }).transform((each) => each.default ?? each.import)])).default({}),
+})
+
 /** Each workspace package's exports, as the source files they're built from: `@mako/host/harnesses/x` to its `.ts`. */
 function packageSources() {
   const packages = new Map()
   for (const folder of readdirSync(join(ROOT, "packages"))) {
     let manifest
-    try { manifest = JSON.parse(readFileSync(join(ROOT, "packages", folder, "package.json"), "utf8")) } catch { continue }
-    packages.set(manifest.name, { folder: join("packages", folder), exports: manifest.exports ?? {} })
+    try { manifest = Manifest.parse(JSON.parse(readFileSync(join(ROOT, "packages", folder, "package.json"), "utf8"))) } catch { continue }
+    packages.set(manifest.name, { folder: join("packages", folder), exports: manifest.exports })
   }
   return packages
 }
@@ -49,9 +56,8 @@ function exported(packages, specifier) {
   const found = packages.get(name)
   if (!found) return undefined
   const subpath = `.${specifier.slice(name.length)}`
-  for (const [pattern, target] of Object.entries(found.exports)) {
-    const built = typeof target === "string" ? target : target?.default ?? target?.import
-    if (typeof built !== "string") continue
+  for (const [pattern, built] of Object.entries(found.exports)) {
+    if (built === undefined) continue
     const star = pattern.indexOf("*")
     let matched
     if (star < 0 && pattern === subpath) matched = built

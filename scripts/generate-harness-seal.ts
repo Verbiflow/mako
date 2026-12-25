@@ -57,16 +57,16 @@ function inertStep(step: string): boolean {
 export const inertScript = (command: string): boolean => command.split(/&&|\|\||;|\|/).every(inertStep)
 
 /** Each package's inert scripts by name, which the guard reads from `npm_package_name` and `npm_lifecycle_event`. */
-export function inertScripts(): Record<string, string[]> {
+export function inertScripts() {
   const manifests = [join(ROOT, "package.json"), ...readdirSync(join(ROOT, "packages")).map((folder) => join(ROOT, "packages", folder, "package.json"))]
-  const inert: Record<string, string[]> = {}
+  const inert = new Map<string, string[]>()
   for (const file of manifests) {
     let manifest
     try { manifest = Manifest.parse(JSON.parse(readFileSync(file, "utf8"))) } catch { continue }
     const names = Object.entries(manifest.scripts).filter(([, command]) => inertScript(command)).map(([name]) => name).sort()
-    if (names.length) inert[manifest.name] = names
+    if (names.length) inert.set(manifest.name, names)
   }
-  return inert
+  return Object.fromEntries(inert)
 }
 
 export function sealDeclarations() {
