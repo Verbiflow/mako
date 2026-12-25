@@ -5,10 +5,10 @@ import { z } from "zod"
 
 /**
  * An answer to another device's or cloud Thread's approval or question, as this host was sending it: what it called
- * (`channel`, `args`), as which operation (`operationId`, logged under `correlationId`), to which runtime or cloud Thread (`owner`), for which
- * account and device. `key` is what `HeldAnswers` names it by.
+ * (`channel`, `args`), as which operation (`operationId`, logged under `correlationId`), to which runtime or cloud
+ * Thread (`owner`), for which account and device. `key` is what `HeldAnswers` names it by.
  */
-const KeptAnswerSchema = z.object({
+const KeptAnswerSchema = z.lazy(() => z.object({
   key: z.string(),
   owner: z.string(),
   account: z.string(),
@@ -18,11 +18,11 @@ const KeptAnswerSchema = z.object({
   args: z.array(z.unknown()),
   correlationId: z.string(),
   operationId: z.string(),
-})
+}))
 
 export type KeptAnswer = z.infer<typeof KeptAnswerSchema>
 
-const KeptFileSchema = z.object({ version: z.literal(1), answers: z.array(KeptAnswerSchema) })
+const KeptFileSchema = z.lazy(() => z.object({ version: z.literal(1), answers: z.array(KeptAnswerSchema) }))
 
 type KeptLog = (message: string, fields: Record<string, string | number>) => void
 
