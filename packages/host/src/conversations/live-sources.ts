@@ -1386,14 +1386,11 @@ function heldByBase(resident: Resident): number | undefined {
   const differences = streamDifferences(base.ref.harness).filter((difference) => difference.holds !== "stream")
   const merge = mergeStream(record, stream, differences)
   if (merge.unaligned) return undefined
-  // Held up to the first block past the count that pairs with nothing, with another entry, or out of order.
+  // Held up to the first block past the count that pairs with nothing, with another entry, or out of order: an
+  // opening notice the record lacks is one.
   let held = blocks.length
   for (const mismatch of merge.mismatches)
     if (mismatch.kind !== "record-only" && mismatch.at + mismatch.stream.length > covered - from) held = Math.min(held, from + mismatch.at)
-  for (let index = covered; index < held; index++) {
-    const block = blocks[index]!
-    if (block.type === "event" && block.setup === true) held = index
-  }
   return held > covered ? held : undefined
 }
 
