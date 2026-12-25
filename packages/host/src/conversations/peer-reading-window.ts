@@ -367,6 +367,11 @@ export class PeerReadingWindow {
     this.#schedule()
   }
 
+  /** Whether reads from `device` wait for a sign it's back, the last one having failed as its link dropped. */
+  paused(device: string): boolean {
+    return this.#paused.has(device)
+  }
+
   /** A new link or a repaired gap retries interrupted work, without rereading every completed Session. */
   reconnect(device?: string): void {
     this.diagnostics.transition("reconnect")
