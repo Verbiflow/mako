@@ -104,8 +104,10 @@ interface OpenAgent {
    */
   reported: { root?: string; used?: number; size?: number; windows?: string[] }
   /**
-   * A shell ran on this handle, so one may still be running in the background: SDK 1.7.0 keeps a shell it moved
-   * there past its run, until the agent closes (`agentClosed`). Stop closes and reopens the agent then (`stopShells`).
+   * A shell may still be running in the background: a shell or a subagent ran on this handle, and SDK 1.7.0 keeps a
+   * shell it moved there past its run, until the agent closes (`agentClosed`), whichever session of the run started
+   * it. A subagent's calls reach the child only as deltas, so its `task` call counts. Stop closes and reopens the
+   * agent then (`stopShells`).
    */
   shells?: boolean
 }
@@ -683,7 +685,7 @@ async function pump(open: OpenAgent, turn: string, run: Run, calls: RunCallLog, 
     for await (const message of run.stream()) {
       if (message.type === "tool_call") {
         calls.record(message)
-        if (message.name === "shell") open.shells = true
+        if (message.name === "shell" || message.name === "task") open.shells = true
         if (message.status !== "running") {
           unended.delete(message.call_id)
           if (cursorCallErrored(message.status, ResultStatusSchema.parse(message.result).status)) passed.add(message.call_id)
@@ -915,11 +917,13 @@ async function send(params: SendParams): Promise<SdkResult<"send">> {
     })
     if (cancelWhileSending) {
       await run.cancel().catch((cause) => log("warn", `could not stop a run Stop asked for while it started: ${cursorSdkWireError(cause).message}`))
-      // Taken now, so a message sent once Stop answered waits for it; Stop has answered, so a reopen that fails ends
-      // this process, which ends the shells with it.
-      void stopShells(open, finished).catch((cause: unknown) => fatal("reopen", cause))
+      stopShellsLate(open, finished)
     }
     return { runId: run.id }
+  } catch (cause) {
+    // A Stop that came while this run failed to start still ends what earlier runs left in the background.
+    if (cancelWhileSending) stopShellsLate(open)
+    throw cause
   } finally {
     sending = undefined
     cancelWhileSending = false
@@ -1018,6 +1022,8 @@ function stopShells(open: OpenAgent, settled?: Promise<void>): Promise<void> {
   if (!open.shells || agent !== open || closing) return reopening ?? Promise.resolve()
   open.shells = false
   const reopened = Promise.all([reopening, settled]).then(async () => {
+    // A close that came while this waited ends the shells itself, and disposes the store a resume would read.
+    if (closing || agent !== open) return
     log("info", "closing the agent to end its background shells")
     open.handle.close()
     const handle = await Agent.resume(open.agentId, handleOptions(open))
@@ -1029,6 +1035,14 @@ function stopShells(open: OpenAgent, settled?: Promise<void>): Promise<void> {
   // A failed reopen ends this process (`cancel` and `send` see to it), so what waits on it goes on regardless.
   reopening = reopened.catch(() => undefined)
   return reopened
+}
+
+/**
+ * `stopShells` for a Stop that has already answered (one that came while a send started): taken at once, so a message
+ * sent after the Stop waits for it, and a reopen that fails ends this process, which ends the shells with it.
+ */
+function stopShellsLate(open: OpenAgent, settled?: Promise<void>): void {
+  void stopShells(open, settled).catch((cause: unknown) => fatal("reopen", cause))
 }
 
 async function cancel(): Promise<SdkResult<"cancel">> {
