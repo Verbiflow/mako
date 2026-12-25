@@ -155,6 +155,9 @@ assert.deepEqual(await client.page(thread.ref.path), page)
 assert.deepEqual(pageOptions, { toolOutputChars: undefined, maxChars: undefined, preview: undefined })
 await client.page(thread.ref.path, undefined, undefined, { stale: true })
 assert.deepEqual(pageOptions, { toolOutputChars: undefined, maxChars: undefined, preview: undefined, stale: true }, "a stale page crosses the wire")
+// A page as Mako had captured the session by a time (`historyAsOf`): without it the daemon serves the current page.
+await client.page(thread.ref.path, undefined, undefined, { asOf: 1_796_119_200_000 })
+assert.deepEqual(pageOptions, { toolOutputChars: undefined, maxChars: undefined, preview: undefined, asOf: 1_796_119_200_000 }, "an as-of page crosses the wire")
 // A viewer page names how much tool output it wants; the option and the
 // entry id cross the wire, and the entry comes back schema-checked.
 await client.page(thread.ref.path, 40, 20, { toolOutputChars: 4_096, maxChars: 65_536, preview: true })
