@@ -262,7 +262,7 @@ try {
     })
     recorder.listRead({ failed: "refused", error: "Not this account's.", reads: 2, failingMs: 0, signsLeft: false })
     assert.deepEqual({ fix: threadList()?.failing?.fix, said: threadList()?.failing?.said }, {
-      fix: undefined, said: "The Mako cloud refused to list your other devices' Threads. Mako reads the list again when it changes, or when this Mac links to the cloud again.",
+      fix: undefined, said: "The Mako cloud refused to list your other devices' Threads. Mako reads the list again when it changes, or when Mako links to the cloud again.",
     })
     recorder.listRead({ failed: "unreadable", error: "This version of Mako can't read the Mako cloud's answer.", reads: 2, failingMs: 0, signsLeft: true })
     assert.equal(threadList()?.failing?.fix, "update", "an answer this build can't read is fixed by another build")
