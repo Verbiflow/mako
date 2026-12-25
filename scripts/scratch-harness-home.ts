@@ -443,6 +443,17 @@ export function enterScratchHome(root: string, options: ScratchHomeOptions = {})
 const WRITES_UNDER = [...PROFILE_VARIABLES, ...HARNESS_FOLDERS, "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "npm_config_prefix", "NPM_CONFIG_PREFIX"] as const
 
 /**
+ * `env` without the folders under a home that a harness or an installer writes in (a harness's own, XDG's, npm's): the
+ * shell's are the person's, so an environment given a home of its own takes none of them. Its profile's variables are
+ * the caller's to give, and refused when they're the person's.
+ */
+export function withoutHomeFolders(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const profile = new Set<string>(PROFILE_VARIABLES)
+  const dropped = new Set<string>(WRITES_UNDER)
+  return Object.fromEntries(Object.entries(env).filter(([name]) => profile.has(name) || !dropped.has(name)))
+}
+
+/**
  * Refuses an environment an installer or a harness could write the person's
  * own homes from: none given (the process's own, with their `HOME`), a `HOME`
  * that is theirs or holds theirs, or a harness's own folder outside the

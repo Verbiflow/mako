@@ -7,7 +7,7 @@ import WebSocket from "ws"
 import { clientRoot, runtimeLocation } from "@mako/host/transport/service"
 import { probeRuntime } from "@mako/host/transport/connection"
 import { threadDebugPort } from "../thread-debug-port.mjs"
-import { assertScratchEnvironment, harnessPath, scratchHostHome } from "../scratch-harness-home.ts"
+import { assertScratchEnvironment, harnessPath, scratchHostHome, withoutHomeFolders } from "../scratch-harness-home.ts"
 import { withoutAccounts } from "./account-variables.mjs"
 import { realModelsAllowed } from "./real-models.mjs"
 
@@ -69,8 +69,9 @@ export class PackagedApp {
     // Its sessions stay between a stop and the next start; its sign-ins and keychain go at each stop.
     if (this.extraEnv.HOME === undefined) this.scratch = scratchHostHome(this.root, { keep: true })
     // A home of its own is no one's sign-in: none of this shell's keys or tokens goes with it, as a host would take one
-    // for an account (CURSOR_API_KEY as Cursor's, GEMINI_API_KEY as Antigravity's).
-    const base = this.scratch?.env ?? withoutAccounts(process.env)
+    // for an account (CURSOR_API_KEY as Cursor's, GEMINI_API_KEY as Antigravity's), nor its folders under the person's
+    // home (XDG_CONFIG_HOME, a harness's own), which a desktop shell sets.
+    const base = this.scratch?.env ?? withoutHomeFolders(withoutAccounts(process.env))
     const env = {
       ...Object.fromEntries(Object.entries(base).filter(([key]) => !key.startsWith("MAKO_"))),
       MAKO_DATA_ROOT: this.profile,
