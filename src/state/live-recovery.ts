@@ -689,7 +689,10 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       // host names the conversation, or reaches a host again or changes account (`whenReadAgain`), not on each batch.
       if (unrepairedRead(description)) {
         console.warn(`A conversation's view waits for the account's list ${JSON.stringify({ id, why, error: description })}`)
-        waitForNaming(id, askedAt)
+        // Named since it went out (a read sent while this window waited, which the naming left be): the naming it would
+        // wait for has come, so it's read again once this read settles, as one superseded is.
+        if (readAgainCount(id) !== askedAt) hydration.superseded = true
+        else waitForNaming(id, askedAt)
         return false
       }
       const refusal = peerReadRefusal(description)

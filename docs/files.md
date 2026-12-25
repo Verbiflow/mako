@@ -205,7 +205,10 @@ never refused it, or an account change, which the host forgets refusals at, coun
 every conversation, so nothing waits on a naming that won't come. A read that
 joins one already in flight is asked again past the naming that read began before
 (`readBeganAt`), not the one it joined after: the refusal it shares came after it. A refusal that
-arrives after the window was told is asked again all the same. Nothing asks on a timer, and a link
+arrives after the window was told is asked again all the same. A view's read sent while the window
+waits for its naming (Try again) is the one that naming asks for, as the host answers it once repaired,
+so the naming leaves it be and the view is read once; a later naming while it's out (an owner back
+again) reads it again, and so does a refusal of it heard after the naming. Nothing asks on a timer, and a link
 that keeps dropping refuses again until a read of the list completes, then asks once more. The
 host logs that a read waits on the list once for each read of the list it waits on, and that the
 repair stalled once for each time it does. A conversation closed while it waits stops waiting: the
