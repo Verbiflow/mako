@@ -95,7 +95,7 @@
    "name": "write",
    "kind": "write",
    "title": "write",
-   "input": "/tmp/mako-pair/home/.grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a26c50-7b78-7da3-b610-1fa43902e6df/plan.md (63 characters)"
+   "input": "/tmp/mako-pair/home/.grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a2acd0-5f9d-7a92-b190-654042b69291/plan.md (63 characters)"
   },
   {
    "v": 1,
@@ -126,8 +126,8 @@
    "tool": "call_2",
    "name": "write",
    "kind": "write",
-   "title": "Write `/tmp/mako-pair/home/.grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a26c50-7b78-7da3-b610-1fa43902e6df/plan.md`",
-   "input": "/tmp/mako-pair/home/.grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a26c50-7b78-7da3-b610-1fa43902e6df/plan.md (63 characters)",
+   "title": "Write `/tmp/mako-pair/home/.grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a2acd0-5f9d-7a92-b190-654042b69291/plan.md`",
+   "input": "/tmp/mako-pair/home/.grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a2acd0-5f9d-7a92-b190-654042b69291/plan.md (63 characters)",
    "outcome": "completed"
   },
   {

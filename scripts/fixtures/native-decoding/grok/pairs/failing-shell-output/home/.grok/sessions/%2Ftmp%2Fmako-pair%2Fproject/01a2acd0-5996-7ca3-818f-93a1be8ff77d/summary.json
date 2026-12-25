@@ -1,0 +1,24 @@
+{
+  "info": {
+    "id": "01a2acd0-5996-7ca3-818f-93a1be8ff77d",
+    "cwd": "/tmp/mako-pair/project"
+  },
+  "agent_id": "ag1.2078c23117dc46b993f663b03eb3b3a2",
+  "attempt_id": "at1.ceb734e615ca442bbfbeea92941dce60",
+  "session_summary": "Notes",
+  "created_at": "2026-12-25T10:47:45.304546259Z",
+  "updated_at": "2026-12-25T10:47:45.375441237Z",
+  "num_messages": 6,
+  "num_chat_messages": 7,
+  "current_model_id": "grok-4.6",
+  "next_trace_turn": 1,
+  "chat_format_version": 1,
+  "request_id": "b8140846-9f28-4675-bbf4-e963cfb85dda",
+  "grok_home": "/tmp/mako-pair/home/.grok",
+  "last_active_at": "2026-12-25T10:47:45.374107775Z",
+  "generated_title": "Notes",
+  "agent_name": "grok-build-plan",
+  "sandbox_profile": "off",
+  "last_turn_summary": "Notes",
+  "last_turn_summary_prompt_id": "b8140846-9f28-4675-bbf4-e963cfb85dda"
+}

@@ -10,7 +10,7 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
  */
 export const GROK_VERSIONS: HarnessVersions = {
   oldest: "0.2.97",
-  tested: "1.0.112",
+  tested: "1.0.116",
   interchangeable: {
     from: "0.2.97",
     through: "1.0.112",
