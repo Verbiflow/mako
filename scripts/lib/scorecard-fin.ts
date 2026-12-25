@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { createReadStream, mkdirSync, realpathSync, statSync, writeFileSync, type Stats } from "node:fs"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
@@ -111,13 +111,40 @@ export interface Forwarded {
   ended: Promise<string>
 }
 
+/** A process listening on a TCP port here, and the address it listens at. */
+export interface ListenerHere {
+  pid: number
+  address: string
+}
+
+/**
+ * What listens on TCP `port` on this computer, at any address (`lsof`), or none when that can't be told. A listen on
+ * 127.0.0.1 succeeds beside one on every address (0.0.0.0, [::]), so a listen alone doesn't say a port is free.
+ */
+export function listenersHere(port: number): ListenerHere[] | undefined {
+  const listed = spawnSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-F", "pn"], { encoding: "utf8", timeout: 10_000 })
+  // lsof exits 1 when nothing matches.
+  if (listed.error || (listed.status !== 0 && listed.status !== 1)) return undefined
+  const found: ListenerHere[] = []
+  let pid = 0
+  for (const line of listed.stdout.split("\n")) {
+    if (line.startsWith("p")) pid = Number(line.slice(1))
+    else if (line.startsWith("n")) found.push({ pid, address: line.slice(1) })
+  }
+  return found
+}
+
 /**
  * A tunnel that has the other computer listen on a port, and this computer on the same one (`listening`), so an address
- * there names what it does here: what `--fin`'s one cloud address and the Fin's project need. A port taken here is
- * given up for another as one taken there is (`forwardPort`, `PortTaken`), and giving it up stops listening here too.
+ * there names what it does here: what `--fin`'s one cloud address and the Fin's project need. A port taken here, by a
+ * listen that fails or by another process's listener at any address (`held`), is given up for another as one taken
+ * there is (`forwardPort`, `PortTaken`), and giving it up stops listening here too.
  */
-export function listenedHereToo(port: number, opened: Forwarded, listening: Promise<unknown>, close: () => void): Forwarded {
-  const here = listening.then(() => undefined, (error: Error) => {
+export function listenedHereToo(port: number, opened: Forwarded, listening: Promise<unknown>, close: () => void, held: (port: number) => ListenerHere[] | undefined = listenersHere): Forwarded {
+  const here = listening.then(() => {
+    const others = held(port)?.filter((listener) => listener.pid !== process.pid)
+    if (others?.length) throw new PortTaken(`port ${port} is taken on this computer: ${others.map((listener) => `process ${listener.pid} listens at ${listener.address}`).join(", ")}`)
+  }, (error: Error) => {
     throw new PortTaken(`port ${port} is taken on this computer: ${error.message}`)
   })
   // Both settle before `up` does, so a tunnel that fails first leaves no listener unawaited.

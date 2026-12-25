@@ -64,6 +64,30 @@ assert.ok(said.some((line) => line.includes(`port ${takenPort} is taken on this 
 assert.ok(listeners.has(freePort), "this computer listens on the port the other one does")
 for (const server of listeners.values()) server.close()
 taken.close()
+listeners.clear()
+
+// One held by another process on all of this computer's addresses, where a listen on 127.0.0.1 alone still succeeds: a
+// port the person's own service has, which the run would shadow for loopback clients, is given up too.
+const holder = spawn(process.execPath, ["-e", 'const s = require("node:net").createServer().listen(0, "0.0.0.0", () => console.log(s.address().port))'], { stdio: ["ignore", "pipe", "inherit"] })
+try {
+  const heldPort = Number(await new Promise<string>((resolve) => holder.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString().trim()))))
+  const { server: spare, port: sparePort } = await listening()
+  await new Promise<void>((resolve) => spare.close(() => resolve()))
+  const lowest = Math.min(heldPort, sparePort)
+  const order = [heldPort, sparePort]
+  const elsewhere: string[] = []
+  const shadowed = await forwardPort<Forwarded>({
+    taken: new Set(), range: { from: lowest, span: Math.abs(heldPort - sparePort) + 1 }, random: () => (order.shift() === lowest ? 0 : 0.999_999),
+    open: (port) => listenedHereToo(port, { up: Promise.resolve(), ended: new Promise(() => undefined), child: { kill: () => true } }, listenHere(port), () => listeners.get(port)?.close()),
+    owners: async () => ({ known: true, owners: [1] }),
+    say: (line) => void elsewhere.push(line),
+  })
+  assert.equal(shadowed.port, sparePort, `a port another process holds here on every address is given up: ${elsewhere.join("; ")}`)
+  assert.ok(elsewhere.some((line) => line.includes(`port ${heldPort} is taken on this computer`) && line.includes(String(holder.pid))), `naming what holds it: ${elsewhere.join("; ")}`)
+} finally {
+  holder.kill()
+  for (const server of listeners.values()) server.close()
+}
 
 // The Fin's project: cloneable from another computer by Mako's rule, which a folder here isn't, and cloned from the
 // address it's served at.
