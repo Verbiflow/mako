@@ -6,10 +6,10 @@ import { join } from "node:path"
 import { after, test } from "node:test"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { AdmissionRefusedError } from "@mako/host/contracts/host-connection"
-import { takeResent } from "@mako/host/contracts/live-resend"
+import type { JsonValue } from "@mako/host/contracts/json"
+import { takeResent, type ResentArgument } from "@mako/host/contracts/live-resend"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
-import { runtimeArgs } from "@mako/host/contracts/runtime"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { assessProviderResume } from "@mako/host/harnesses/provider-recovery"
@@ -115,9 +115,12 @@ test("a resend refused for a message or a steer its owner took is unproven; for 
   const refusing = async (): Promise<undefined> => {
     throw new AdmissionRefusedError("A rewind is under way.")
   }
-  const resent = (channel: string, args: unknown[]) =>
-    takeResent(owner.epoch, conversation, owner.epoch, runtimeArgs(args), refusing, (requestId) => owner.took(conversation, requestId))
-  assert.deepEqual(await resent("mako:live-prompt", [conversation, message, "the first message"]), { kind: "unproven" })
-  assert.deepEqual(await resent("mako:live-action", [conversation, { ...steer, requestId: never }]), { kind: "unproven" }, "the steer held under its own id")
-  assert.deepEqual(await resent("mako:live-prompt", [conversation, never, "never sent"]), { kind: "refused", reason: "A rewind is under way." })
+  // The first call's arguments as a resend carries them (`runtimeArgs`), each one given.
+  const resent = (args: JsonValue[]) => {
+    const carried: ResentArgument[] = args.map((value) => ({ kind: "value", value }))
+    return takeResent(owner.epoch, conversation, owner.epoch, carried, refusing, (requestId) => owner.took(conversation, requestId))
+  }
+  assert.deepEqual(await resent([conversation, message, "the first message"]), { kind: "unproven" }, "the message")
+  assert.deepEqual(await resent([conversation, { ...steer, requestId: never }]), { kind: "unproven" }, "the steer held under its own id")
+  assert.deepEqual(await resent([conversation, never, "never sent"]), { kind: "refused", reason: "A rewind is under way." })
 })
