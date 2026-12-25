@@ -2948,6 +2948,7 @@ async function autoContinuedTurnOnTestClock() {
     f.owner.submit(f.id, randomUUID(), "first")
     await tick()
     await dropTurn(f, 0)
+    const cancels = f.cancels()
     const stopping = f.owner.cancelCurrent(f.id, null)
     mock.timers.tick(60)
     assert.equal(await stopping, true)
@@ -2955,6 +2956,7 @@ async function autoContinuedTurnOnTestClock() {
     await sleep(60)
     assert.equal(f.owner.snapshot(f.id)!.requests.length, 1, "Stop declined the continuation")
     assert.deepEqual(f.sent, ["first"])
+    assert.equal(f.cancels(), cancels, "and sent the idle harness no cancel")
   } finally {
     await f.cleanup()
   }
@@ -2977,11 +2979,17 @@ async function autoContinuedTurnOnTestClock() {
     await tick()
     await f.owner.goal(f.id, { kind: "set", objective: "Finish the parser" })
     f.owner.observe({ type: "live-goal", id: f.id, goal: { objective: "Finish the parser", status: "active" } })
-    f.owner.submit(f.id, randomUUID(), "first")
+    const first = randomUUID()
+    f.owner.submit(f.id, first, "first")
     await tick()
     await dropTurn(f, 0)
     assert.ok(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, "the window is open")
+    const cancels = f.cancels()
     const stopping = f.owner.cancelCurrent(f.id, null)
+    // Watchers are told as Stop is pressed, before the goal pauses: they say "continuing automatically" no more.
+    const told = f.events.flatMap((event) => event.type === "live-batch" ? [...event.batch.requests ?? [], ...event.batch.requestChanges ?? []] : [])
+      .findLast((request) => request.id === first)
+    assert.ok(told?.interruption && told.interruption.autoContinue === undefined, "watchers are told the Stop as it is pressed")
     assert.equal(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, undefined, "Stop clears the stamp at once")
     await pausing.promise
     await sleep(60)
@@ -2989,6 +2997,7 @@ async function autoContinuedTurnOnTestClock() {
     assert.equal(await stopping, true)
     assert.equal(f.owner.snapshot(f.id)!.requests.length, 1, "the window ending while the goal paused sent nothing")
     assert.deepEqual(f.sent, ["first"])
+    assert.equal(f.cancels(), cancels, "and sent the idle harness no cancel")
   } finally {
     await f.cleanup()
   }
