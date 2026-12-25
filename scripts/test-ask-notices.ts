@@ -29,7 +29,7 @@ import { toast } from "sonner"
  * hears them. `SEEDS=<n>` runs more than CI's 300; a failure names its seed and step, and `SEED=<seed>` runs that one.
  */
 /** The window's bridge: each read of a Session waits in the run's queue to be answered, late and in any order. */
-let readSnapshot: (id: string) => Promise<LiveSnapshot> = async () => { throw new Error("no run") }
+let readSnapshot: (id: string) => Promise<LiveSnapshot | null> = async () => { throw new Error("no run") }
 /** How the bridge goes on with a Thread opened by its path (`readContinuation`), answered when a case says. */
 let resolveContinuation: (path: string) => Promise<ContinuationResolution> = async () => { throw new Error("no run") }
 Object.defineProperty(globalThis, "window", { value: { mako: { liveSnapshot: (id: string) => readSnapshot(id), resolveContinuation: (path: string) => resolveContinuation(path), livePermission: async () => {}, answerAgentAsk: async () => {}, liveClose: async () => {} } }, configurable: true })
@@ -68,7 +68,7 @@ Object.assign(globalThis, {
   cancelAnimationFrame: clock.clear,
 })
 const { acpStore } = await import("../src/state/acp-state")
-const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, readContinuation, readLive, readLives, recaptureLive, unlistLive, unloadLive } = await import("../src/state/live-recovery")
+const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, readContinuation, readLive, readLives, recaptureLive, refreshOnOpen, unlistLive, unloadLive } = await import("../src/state/live-recovery")
 const { installNotificationEnvironment, notificationsStore, reconcileVisible, subjectId } = await import("../src/state/notifications")
 const { applyThreadGroupChange } = await import("../src/state/thread-groups")
 const { applyThreadActivity } = await import("../src/state/threads")
@@ -526,7 +526,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
   const approval = { id: "approve", observationId: "o", sessionId: "s", title: "Run", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] } as never
   const state = (key: string, epoch: string, revision: number, agents: NativeAgent[], permissions: never[] = []): LiveSnapshot => ({ session: { id: key, harness: "codex", cwd: "/fixture", title: "Restarted", status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] }, threadId: thread, sessionId: session, epoch, revision, createdAt: 1, blocks: [], requests: [], permissions, base: null, nativeAgents: { agents, limited: false } })
   /** The bridge's reads in turn: each waits to be answered, and says how many were asked. */
-  const bridgeReads: ((snapshot: LiveSnapshot) => void)[] = []
+  const bridgeReads: ((snapshot: LiveSnapshot | null) => void)[] = []
   readSnapshot = () => new Promise((answer) => bridgeReads.push(answer))
   const unseen = () => notificationsStore.get().items.filter((item) => !item.seen).length
   /** The approval a Session shows, if any. */
@@ -799,6 +799,123 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     assert.equal(approvalShown(key), "approve", "with its ask")
     assert.equal(bridgeReads.length, 0, "and nothing more is read")
     acpStore.set({ activeKey: null })
+  }
+
+  /** Lets what answered settle, and what waits on a backoff go out. */
+  const settled = async () => {
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    await clock.advance(8_000)
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+  }
+
+  // The same open, the closed read answering first: its end leaves the open's read the one in flight, so a later
+  // caller (another open, a return to the Thread) shares it rather than read the Session again.
+  {
+    const key = "reopened-read-shared", epoch = "g1.sharedopen.a"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    const closedRead = hydrateLive(key)
+    await turn()
+    assert.ok(acp.close(), "the person closes the Session")
+    const opening = acp.openRelated(key)
+    await turn()
+    assert.equal(bridgeReads.length, 2, "the open reads the Session itself")
+    bridgeReads.shift()!(state(key, epoch, 4, [fin], [approval]))
+    assert.equal(await closedRead, false, "the closed read's answer isn't taken")
+    await turn()
+    const again = hydrateLive(key)
+    refreshOnOpen(key)
+    await turn()
+    assert.equal(bridgeReads.length, 1, "a later caller shares the open's read")
+    bridgeReads.shift()!(state(key, epoch, 5, [fin], [approval]))
+    await opening
+    await again
+    await settled()
+    assert.equal(acpStore.get().conversations[key]?.revision, 5, "the open's read is taken")
+    assert.equal(approvalShown(key), "approve", "with its ask")
+    assert.equal(bridgeReads.length, 0, "and nothing more is read")
+    acpStore.set({ activeKey: null })
+  }
+
+  // The same open, a batch with an ask arriving while both reads are out, so it waits on the open's read; then the
+  // closed read answers first, with nothing or with less than the window held. That answer speaks for nothing, so the
+  // batch still waits, goes on after the open's answer, and the Session opens with its ask.
+  for (const late of ["nothing", "older"] as const) {
+    const key = `reopened-batch-waits-${late}`, epoch = "g1.waitopen.a"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    const closedRead = hydrateLive(key)
+    await turn()
+    assert.ok(acp.close(), "the person closes the Session")
+    const opening = acp.openRelated(key)
+    await turn()
+    assert.equal(bridgeReads.length, 2, "the open reads the Session itself")
+    applyLiveBatch({ id: key, revision: 5, epoch, updates: [], permissions: [approval] })
+    await turn()
+    bridgeReads.shift()!(late === "nothing" ? null : state(key, epoch, 2, [fin]))
+    assert.equal(await closedRead, false, `${late}: the closed read's answer isn't taken`)
+    await turn()
+    bridgeReads.shift()!(state(key, epoch, 4, [fin]))
+    await opening
+    await settled()
+    await answerEach(() => state(key, epoch, 5, [fin], [approval]))
+    assert.equal(acpStore.get().activeKey, key, `${late}: the Session opens`)
+    assert.equal(acpStore.get().conversations[key]?.revision, 5, `${late}: at the batch that waited on the open's read`)
+    assert.equal(approvalShown(key), "approve", `${late}: with its ask`)
+    acpStore.set({ activeKey: null })
+  }
+
+  // The person closes a Session during a read and its host lists it again: the closed read is no read of the listed
+  // Session in flight. A batch for it merges on the listed row, as one does when no read was out at the close, rather
+  // than read it whole and hold it off screen.
+  {
+    const key = "closed-read-listed-batch", epoch = "g1.listedbatch.a"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    const closedRead = hydrateLive(key)
+    await turn()
+    assert.ok(acp.close(), "the person closes the Session")
+    listLive([{ session: state(key, epoch, 6, [fin]).session, epoch, revision: 6, createdAt: 1 }])
+    applyLiveBatch({ id: key, revision: 7, epoch, updates: [], permissions: [approval] })
+    await turn()
+    assert.equal(acpStore.get().conversations[key]?.revision, 7, "the batch merges on the listed row")
+    assert.equal(bridgeReads.length, 1, "and reads nothing more")
+    bridgeReads.shift()!(state(key, epoch, 4, [fin]))
+    assert.equal(await closedRead, false, "the closed read's answer isn't taken")
+    await settled()
+    assert.equal(bridgeReads.length, 0, "nor does its end")
+    const listed = acpStore.get().conversations[key]
+    assert.equal(listed?.kind === "live" && listed.hydrated, false, "the listed Session stays listed")
+  }
+
+  // The person closes a Session during a read and its host lists it again; a read back then answers a start the window
+  // can't place, so the window asks the host afresh. The closed read is no read in flight to wait for, so that read
+  // goes out, and once.
+  {
+    const key = "closed-read-reads-afresh", epoch = "g1.afreshroot.a"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    const closedRead = hydrateLive(key)
+    await turn()
+    assert.ok(acp.close(), "the person closes the Session")
+    listLive([{ session: state(key, epoch, 6, [fin]).session, epoch, revision: 6, createdAt: 1 }])
+    const back = readBackLive(key)
+    await turn()
+    assert.equal(bridgeReads.length, 2, "the read back goes out beside the closed read")
+    bridgeReads.splice(1, 1)[0]!(state(key, "LegacyAfresh1", 9, [fin]))
+    await back
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    bridgeReads.shift()!(state(key, epoch, 4, [fin]))
+    assert.equal(await closedRead, false, "the closed read's answer isn't taken")
+    await settled()
+    assert.equal(bridgeReads.length, 1, "the window reads the host afresh")
+    bridgeReads.shift()!(state(key, epoch, 6, [fin]))
+    await settled()
+    assert.equal(bridgeReads.length, 0, "once")
   }
 
   // The read the person closed a Session during fails late: there's nothing to refresh, so nothing says it couldn't be.
