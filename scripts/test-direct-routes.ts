@@ -686,6 +686,37 @@ for (const watched of ["only directly", "directly and through the gateway, publi
   rig.publisher.close()
 })
 
+test("a gap while a conversation wasn't published here is read again once, though a new link's watchers are told to before its next batch", () => {
+  const rig = publishedRig(true)
+  rig.publisher.watch(rig.link, ["c"])
+  rig.batch()
+  rig.published.delete("c")
+  rig.batch()
+  rig.published.add("c")
+  // Kept after the gap, which lets go of what came before it: a link that relayed nothing reads the conversation again.
+  rig.step()
+  // SAFETY: a link the publisher only tells apart from another, never sends on.
+  const next = {} as never
+  rig.serve(next)
+  rig.sent.length = 0
+  rig.publisher.watch(next, ["c"], { c: 0 })
+  rig.batch()
+  assert.deepEqual(batchesOf(rig.sent), [{ type: "live-batch", revision: 1, reread: true }, { type: "live-batch", revision: 3 }], "the new link's notice is the one reread; its next batch goes as it is")
+  rig.publisher.close()
+})
+
+test("a move's step alone missed while a conversation wasn't published here needs no reread: its next batch goes as it is", () => {
+  const rig = publishedRig(true)
+  rig.publisher.watch(rig.link, ["c"])
+  rig.batch()
+  rig.published.delete("c")
+  rig.step()
+  rig.published.add("c")
+  rig.batch()
+  assert.deepEqual(batchesOf(rig.sent), [{ type: "live-batch", revision: 1 }, { type: "live-batch", revision: 2 }], "no batch was missed")
+  rig.publisher.close()
+})
+
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
   const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })

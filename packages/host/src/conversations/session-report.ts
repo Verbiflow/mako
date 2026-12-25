@@ -1032,7 +1032,7 @@ export class SessionPublisher {
   /** What the gateway said is watched (`GatewayWatch`). */
   #watching: GatewayWatch | undefined
   /**
-   * Conversations the gateway watches whose watchers missed updates while this host didn't publish them, or that a new
+   * Conversations the gateway watches whose watchers missed a batch while this host didn't publish them, or that a new
    * link couldn't send them: the next batch goes to them as the notice to read the conversation again
    * (`#admitPublished`, `event`, `#resend`).
    */
@@ -1745,9 +1745,10 @@ export class SessionPublisher {
     for (const [conversation, last] of Object.entries(said.after)) {
       const kept = this.#watching.conversations.has(conversation) ? this.#kept.after(conversation, last) : undefined
       if (!kept) continue
-      // Watched, but not published here now: none of it goes, and its watchers read it again once it is.
+      // Watched, but not published here now: none of it goes, and its watchers read it again once it is if a batch went
+      // by meanwhile, kept or given up. Where only steps went by there's nothing to read again, as below.
       if (!this.#watched(conversation)) {
-        if (kept.missed.length) this.#rereadOwed.add(conversation)
+        if (kept.batch !== undefined) this.#rereadOwed.add(conversation)
         continue
       }
       // Kept still, past what the gateway relayed: a direct watcher further back is resumed from it.
@@ -1765,6 +1766,8 @@ export class SessionPublisher {
         const line = notice && gatewayEventLine("event", notice)
         if (line && line.fit !== "too-large") {
           current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
+          // The notice is to read it as it is now, so a reread owed for a batch skipped before it is paid with it too.
+          this.#rereadOwed.delete(conversation)
           this.#notices += 1
           hostLog("sync", "a watched conversation missed more than was kept on a new link; its watchers read it again", { conversation, missed: missed.length })
           continue
@@ -1838,10 +1841,11 @@ export class SessionPublisher {
     if (this.#passed(conversation)) return
     // A direct watch or a subscription from before an account change is not a history grant: nothing of a conversation
     // not published here goes, a batch, a move's step or any other (nor a call's steps or an app's hint:
-    // `#directWatching`, `#watched`). It's numbered all the same, and the gateway's watchers, which missed it, read the
-    // conversation again at its next batch once it's published again.
+    // `#directWatching`, `#watched`). It's numbered all the same, and the gateway's watchers, which missed a batch, read
+    // the conversation again at its next one once it's published again. A missed step alone needs no reread, as on a
+    // new link (`#resend`): a move's next step says where it stands.
     if (!this.published(conversation)) {
-      if (this.#watching?.conversations.has(conversation) === true) this.#rereadOwed.add(conversation)
+      if (event.type === "live-batch" && this.#watching?.conversations.has(conversation) === true) this.#rereadOwed.add(conversation)
       return this.#kept.skip(conversation)
     }
     const line = gatewayEventLine(channel, event)
