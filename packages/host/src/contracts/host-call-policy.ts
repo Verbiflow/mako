@@ -251,6 +251,8 @@ const reads = [
   /** Answers from memory: where this device listens directly, and what it carries there. */
   "mako:direct-routes",
   "mako:direct-routes-reading",
+  /** Answers from memory: what a conversation's direct watchers were sent, from the tail its direct route keeps. */
+  "mako:direct-tail",
   /** Reads this Mac's idle time and banner settings; tells the account nothing. */
   "mako:notice-route",
   /**

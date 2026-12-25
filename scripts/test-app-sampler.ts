@@ -210,7 +210,7 @@ try {
   }
   assert.deepEqual(await demand({ generation: 1, visible: true }), { kind: "unavailable" }, "RPC without a window stream owns nothing")
   let ready = false
-  stops.push(subscribeRuntime(socket, client, (packet) => { if (packet.channel === "ready") ready = true }, () => {}))
+  stops.push(subscribeRuntime(socket, client, (packet) => { if (packet.channel === "ready") ready = true }, () => {}, { role: "window" }))
   await waitFor(() => ready)
   await bind()
   assert.deepEqual(await demand({ generation: 1, visible: true }), { kind: "following" })
@@ -223,13 +223,27 @@ try {
   await assert.rejects(demand({ generation: Number.MAX_SAFE_INTEGER + 1, visible: true }))
   const observer = randomUUID()
   ready = false
-  stops.push(subscribeRuntime(socket, observer, (packet) => { if (packet.channel === "ready") ready = true }, () => {}, { observer: true }))
+  stops.push(subscribeRuntime(socket, observer, (packet) => { if (packet.channel === "ready") ready = true }, () => {}, { role: "observer" }))
   await waitFor(() => ready)
   assert.deepEqual(await invokeRuntime(socket, observer, "mako:thread-app-demand", []), { kind: "unavailable" }, "an observer cannot bind demand")
   assert.deepEqual(await invokeRuntime(socket, observer, "mako:thread-app-demand", [{ connection, generation: 1, visible: true }]), { kind: "unavailable" }, "an observer cannot sustain sampling")
-  const retired = connection
+  // A follower (a script, the CLI: no role) is followed, but it draws nothing, so it owns no window's demand.
+  const follower = randomUUID()
+  ready = false
+  stops.push(subscribeRuntime(socket, follower, (packet) => { if (packet.channel === "ready") ready = true }, () => {}))
+  await waitFor(() => ready)
+  assert.deepEqual(await invokeRuntime(socket, follower, "mako:thread-app-demand", []), { kind: "unavailable" }, "a follower cannot bind demand")
+  assert.deepEqual(await invokeRuntime(socket, follower, "mako:thread-app-demand", [{ connection, generation: 1, visible: true }]), { kind: "unavailable" }, "a follower cannot sustain sampling")
+  stops.pop()!()
+  // A follower under the window's own client ID (its page's script following the host) doesn't retire the window's binding.
   ready = false
   stops.push(subscribeRuntime(socket, client, (packet) => { if (packet.channel === "ready") ready = true }, () => {}))
+  await waitFor(() => ready)
+  assert.deepEqual(await demand({ generation: 4, visible: true }), { kind: "following" }, "the window keeps its demand beside a follower of its own ID")
+  stops.pop()!()
+  const retired = connection
+  ready = false
+  stops.push(subscribeRuntime(socket, client, (packet) => { if (packet.channel === "ready") ready = true }, () => {}, { role: "window" }))
   await waitFor(() => ready)
   assert.notEqual(await bind(), retired, "reload gets a new incarnation even with the same window ID")
   assert.deepEqual(await demand({ generation: 0, visible: true }), { kind: "following" }, "a reloaded page may restart its counter")
