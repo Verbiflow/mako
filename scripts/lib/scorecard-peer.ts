@@ -36,6 +36,24 @@ export function boundedCall<T>(calling: Promise<T>, ms: number): Promise<T> {
   const late = new Promise<never>((_resolve, reject) => void (timer = setTimeout(() => reject(new HostCallTimeoutError(true)), ms)))
   return Promise.race([calling, late]).finally(() => clearTimeout(timer))
 }
+/**
+ * What a connection to `socket` meets now, within `ms`, what's left of a host's stop (at most a second): the code a
+ * refused one fails with (ENOENT, ECONNREFUSED), or that something takes it. With nothing left it has one short look,
+ * as a refused connection answers at once. A test opens a connection of its own that never answers (`open`).
+ */
+export function connectFailure(socket: string, ms: number, open: (socket: string) => Socket = connect): Promise<string> {
+  return new Promise((resolve) => {
+    const probe = open(socket)
+    const met = (what: string) => {
+      clearTimeout(timer)
+      probe.destroy()
+      resolve(what)
+    }
+    const waited = Math.min(1_000, Math.max(100, ms))
+    const timer = setTimeout(() => met(waited < 1_000 ? "no answer to a connection before the stop's time ran out" : "no answer to a connection in 1 s"), waited)
+    probe.once("connect", () => met("something takes connections there now, but didn't take the call's")).once("error", (error: NodeJS.ErrnoException) => met(error.code ?? error.message))
+  })
+}
 /** How long a device's stop gives its folders once its host has stopped: for what that started to end, and each look. */
 export const FOLDERS_MS = 20_000
 /**

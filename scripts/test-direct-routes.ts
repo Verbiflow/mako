@@ -459,8 +459,11 @@ test("a watcher that left for the gateway is told what the direct route sent aft
   const [head] = watchers.watch("c", "mac", 0)
   assert.ok(head?.type === "event")
   const place = DIRECT_SEQ_BASE + live("c", "whole 1", { compact: "compact 1" })
+  const held = () => ({ watched: watchers.readings().watched, watching: watchers.readings().watching })
+  assert.deepEqual(held(), { watched: 1, watching: 1 })
   // Its link dropped: it went on through the gateway, and the conversation went on here, kept for its linger.
   watchers.unwatch("c", "mac")
+  assert.deepEqual(held(), { watched: 1, watching: 0 }, "kept, but no watcher has it")
   live("c", "whole 2", { compact: "compact 2", rostered: "rostered 2" })
   live("c", "whole 3", { compact: "compact 3" })
   assert.deepEqual(watchers.tail("c", place, DIRECT_LIVE_FORM), { head: place + 2, lines: ["rostered 2", "compact 3"] }, "what it missed, in the newest forms it reads")

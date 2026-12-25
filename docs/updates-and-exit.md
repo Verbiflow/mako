@@ -175,7 +175,7 @@ steering and device follow whenever the app is closed):
 - **The menu** (`electron/menu-bar-menu.ts`, its words tested in `scripts/test-menu-bar.ts`) reads the host's
   lifecycle every 3 seconds and again as it opens: a line saying what Mako is doing, each agent at work by name with
   the system's status dot (green working, yellow needs you) and its state, a Fin with the Thread that started it
-  (clicking one opens its Thread, `app-open-conversation`), then Open Mako, Restart Mako and Quit Mako Completely.
+  (clicking one opens its Thread, `app-open-conversation`, once the window lists it), then Open Mako, Restart Mako and Quit Mako Completely.
   With agents at work Restart waits for them; Option as the menu opens offers Restart Mako Now, which cuts their turns
   for the next start to continue. A pending restart, install or quit says so with its Cancel.
 - **Quit** (⌘Q, `application.request("quit")`) does what Settings › General › When I quit says: Keep in menu bar,

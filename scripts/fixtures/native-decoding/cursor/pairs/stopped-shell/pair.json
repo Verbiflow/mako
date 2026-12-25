@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.6.0"
+    "version": "1.7.0"
   },
   "about": "Run `tail -f notes.md` in the shell. A long shell command the person stops while it runs.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-5ae91aeb84f89108ed9e3ac87bdabc49d8cf7dd54c4aa40559bf2a9d55790b0f/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-b472f968ec4bfae9c40f695b80c99a58e1f3fb109909561513ca00cce9ede108/store.db",
       "known": [
         {
           "side": "+",

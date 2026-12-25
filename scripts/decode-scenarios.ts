@@ -961,6 +961,7 @@ export function script(scenario: Scenario, tools: ToolVocabulary, project: strin
     woken = answer[0]
     return { ...turn, steps: [...turn.steps.slice(0, at), { ...turn.steps[at], subagent: { ...waited, background: true as const } }, { text: "Started one subagent; its report comes back when it finishes." }] }
   })
+  const owed = woken
   const parent = steps("", "call_", turns.flatMap((turn) => turn.steps.flatMap(expand).map((step) => ({ ...step, turn }))))
   const prompts = turns.map((turn) => quoted(turn.prompt))
   /** The subagent whose request `heard` is: one that carries its task's prompt and none of the turns'. */
@@ -982,6 +983,7 @@ export function script(scenario: Scenario, tools: ToolVocabulary, project: strin
       return Boolean(turn) && parent.list.slice(parent.next).some((step) => step.turn === turn)
     },
     unfinished: () => children.flatMap(({ steps: child }) => child.next < child.list.length ? [`${child.label.trim()} (took ${child.next} of ${child.list.length})`] : []),
+    woke: () => owed !== undefined && woken === undefined,
     reply: (heard) => {
       const child = childOf(heard)
       const at = child?.steps ?? parent
@@ -1024,4 +1026,6 @@ export interface Script {
   waits: (heard: string) => boolean
   /** Each subagent whose requests didn't take all its steps: one the harness never started, or stopped early. */
   unfinished: () => string[]
+  /** The turn the harness runs on its own (`woken`) took its step: its events may still be on their way. */
+  woke: () => boolean
 }

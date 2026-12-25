@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
-import { connect, createServer, type Server } from "node:net"
+import { rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { connect, createServer, Socket, type Server } from "node:net"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import { HostCallTimeoutError } from "@mako/host/contracts/host-connection"
-import { accepted, boundedCall, connected, peer, spawned, watchSilence } from "./lib/scorecard-peer.ts"
+import { accepted, boundedCall, connected, connectFailure, peer, spawned, watchSilence } from "./lib/scorecard-peer.ts"
 
 // The scorecard driver's side of a device and the device's side of its port (scripts/scorecard-sync.ts).
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -121,4 +124,22 @@ refuseLater(new Error("its connection failed after its bound"))
 assert.equal(await boundedCall(Promise.resolve("answered"), 100), "answered", "while one answered within it is its answer")
 await sleep(150)
 
-console.log("scorecard peer: a device's asks are refused once it has ended; it's pinged while idle; one never ready, or a port that never says its run, is given up on without a word to it; a device takes only its own run's driver; it counts as silence only time it ran through; a call to its host fails at its bound, connected or not")
+// Why a host's stop call found no connection is looked at within what's left of the stop's 30 s. With nothing left it
+// still has one short look, which a missing socket answers at once, rather than a millisecond and a connection that
+// got no answer in 0.0 s.
+const absent = join(tmpdir(), `scorecard-peer-${process.pid}.sock`)
+assert.equal(await connectFailure(absent, 0), "ENOENT", "a look with no time left still says what a connection met")
+assert.equal(await connectFailure(absent, -250), "ENOENT", "as does one past the time")
+assert.equal(await connectFailure(absent, 1_000), "ENOENT", "and one with time")
+// A connection that never answers, as one on a host too busy to take it: its look ends with the time left, or a second.
+const unanswered = () => new Socket()
+assert.equal(await connectFailure(absent, 0, unanswered), "no answer to a connection before the stop's time ran out", "a look that outlasts the time left says the time ran out")
+assert.equal(await connectFailure(absent, 500, unanswered), "no answer to a connection before the stop's time ran out", "as does one given less than a second")
+assert.equal(await connectFailure(absent, 5_000, unanswered), "no answer to a connection in 1 s", "while one with more is given a second")
+const taker = createServer((socket) => socket.destroy())
+await new Promise<void>((resolve) => taker.listen(absent, resolve))
+assert.equal(await connectFailure(absent, 1_000), "something takes connections there now, but didn't take the call's", "or that something takes it now")
+taker.close()
+rmSync(absent, { force: true })
+
+console.log("scorecard peer: a device's asks are refused once it has ended; it's pinged while idle; one never ready, or a port that never says its run, is given up on without a word to it; a device takes only its own run's driver; it counts as silence only time it ran through; a call to its host fails at its bound, connected or not, and why it found no connection is looked at only in the time left")
