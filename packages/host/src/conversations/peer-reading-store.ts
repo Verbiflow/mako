@@ -2,7 +2,7 @@ import { assetDigest, PEER_IMAGE } from "../contracts/retained-image.js"
 import { imageReference } from "./tool-images.js"
 import { journalId } from "../contracts/placed-view.js"
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs"
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -114,6 +114,7 @@ const KNOWN = "reason IN ('sharing','placement')"
 const HELD_ROWS = "json_group_array(json_array(id, account, device, reason))"
 const FROM_ROWS = "SELECT value->>0, value->>1, value->>2, value->>3 FROM json_each(?)"
 const HeldRows = z.lazy(() => z.object({ rows: z.string(), bad: z.int() }))
+const HeldColumns = z.lazy(() => z.object({ columns: z.int(), known: z.int() }))
 /** SQLite's result code on an error, the only part of one that's logged: its message might include conversation text. */
 export const SqliteCode = z.lazy(() => z.object({ errcode: z.int() }).transform(({ errcode }) => errcode))
 /** A file system error's code (`EBUSY`, `EPERM`): what's logged of one, never its message or path. */
@@ -154,6 +155,25 @@ function remakeHeld(path: string, drop = "[]"): void {
     db.prepare(`INSERT OR REPLACE INTO held ${FROM_ROWS}`).run(rows)
   } finally { db.close() }
   renameSync(next, path)
+}
+
+/**
+ * What the file system says of a held file at `path` SQLite couldn't read: `directory`, never a file; `denied`, one
+ * this user may not read and write and can't change (another user's); `fixed`, one it couldn't that is this user's, so
+ * its mode now lets it (on Windows that clears the read-only attribute); nothing, when its mode isn't why.
+ */
+function heldAccess(path: string): "directory" | "denied" | "fixed" | undefined {
+  try {
+    if (statSync(path).isDirectory()) return "directory"
+    accessSync(path, constants.R_OK | constants.W_OK)
+    return undefined
+  } catch (error) {
+    if (!["EACCES", "EPERM"].includes(FileCode.safeParse(error).data ?? "")) return undefined
+  }
+  try {
+    chmodSync(path, 0o600)
+    return "fixed"
+  } catch { return "denied" }
 }
 
 function hold(path: string, id: string, account: string, device: string, reason: PeerRefusal): boolean {
@@ -403,17 +423,27 @@ export class PeerReadingStore {
    */
   /**
    * Reads the refusals kept beside the store (`holdRefusal`) into `temp.held`, which every read leaves out, saying
-   * whether it could. One it couldn't read may have named any copy. A damaged file (SQLite's 11 or 26, or a row this
-   * build can't read) stays so, and its copies are let go of (`#letGoOfAll`); any other error (another host holding
-   * it past `HELD_WAIT_MS`, an I/O error, no memory, a file it can't open) may pass, so the file is kept and this
-   * launch reads no copy.
+   * whether it could. One it couldn't read may have named any copy. A file no launch will read is damaged, and its
+   * copies are let go of (`#letGoOfAll`), after which it goes: SQLite's 11 or 26, a row that isn't four strings, a
+   * table without this build's four columns (a later build's), a directory at its path, or a file another user's mode
+   * keeps from this one. A mode of this user's that keeps it from reading or writing it is changed, and it's read
+   * again. Any other error (another host holding it past `HELD_WAIT_MS`, an I/O error, no memory) may pass, so the
+   * file is kept and this launch reads no copy.
    */
-  #readHeld(): "read" | "damaged" | "unread" {
+  #readHeld(again = false): "read" | "damaged" | "unread" {
     if (!this.#held || !existsSync(this.#held)) return "read"
     try {
       const db = openHeld(this.#held)
       try {
-        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='held'").get()) return "read"
+        const { columns, known } = HeldColumns.parse(db.prepare(`SELECT count(*) AS columns,
+          count(*) FILTER (WHERE name IN ('id', 'account', 'device', 'reason')) AS known FROM pragma_table_info('held')`).get())
+        if (!columns) return "read"
+        if (known < 4) {
+          hostWarn("peer-reading", "Could not read the owners' refusals kept beside the local reading cache.", {
+            correlationId: null, op: "peer-reading", stage: "held", outcome: "failed", why: "schema", code: null,
+          })
+          return "damaged"
+        }
         // A row that isn't four strings is damage; JSON can't hold a blob, so only the others go into the array.
         const { rows, bad } = HeldRows.parse(db.prepare(`WITH rows AS (SELECT *,
             typeof(id)||typeof(account)||typeof(device)||typeof(reason) = 'texttexttexttext' AS text FROM held)
@@ -429,11 +459,15 @@ export class PeerReadingStore {
       } finally { db.close() }
     } catch (error) {
       const code = SqliteCode.safeParse(error).data ?? null
+      const access = heldAccess(this.#held)
+      if (access === "fixed" && !again) return this.#readHeld(true)
       const failure = StoreRefusal.safeParse(error).data
-      const damaged = code !== null && [11, 26].includes(code & 255)
+      const unreadable = access === "directory" || access === "denied"
+      const damaged = unreadable || (code !== null && [11, 26].includes(code & 255))
       // Never log a database error that might include conversation text.
-      ;(failure?.outcome === "held" ? hostLog : hostWarn)("peer-reading", "Could not read the owners' refusals kept beside the local reading cache.", {
-        correlationId: null, op: "peer-reading", stage: "held", outcome: failure?.outcome ?? "failed", why: failure?.why ?? "fault", code,
+      ;(failure?.outcome === "held" && !unreadable ? hostLog : hostWarn)("peer-reading", "Could not read the owners' refusals kept beside the local reading cache.", {
+        correlationId: null, op: "peer-reading", stage: "held", outcome: unreadable ? "failed" : failure?.outcome ?? "failed",
+        why: unreadable ? access : failure?.why ?? "fault", code,
       })
       return damaged ? "damaged" : "unread"
     }
@@ -511,8 +545,9 @@ export class PeerReadingStore {
       return false
     }
     // Every copy is let go of already, so a file that can't go yet (another program has it open, as Windows refuses)
-    // names nothing this launch reads: the next open finds it again, and lets go of what was saved since.
-    try { if (this.#held) for (const each of [this.#held, `${this.#held}-journal`]) rmSync(each, { force: true }) }
+    // names nothing this launch reads: the next open finds it again, and lets go of what was saved since. A directory
+    // at its path goes with what's in it: the path is this store's own.
+    try { if (this.#held) for (const each of [this.#held, `${this.#held}-journal`]) rmSync(each, { force: true, recursive: true }) }
     catch (error) {
       hostWarn("peer-reading", "Could not remove the damaged refusals beside the local reading cache.", {
         correlationId: null, op: "peer-reading", stage: "held", outcome: "failed", code: FileCode.safeParse(error).data ?? null,

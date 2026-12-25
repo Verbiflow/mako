@@ -892,13 +892,16 @@ and the file is capped at 1 MiB, thousands of refusals. A statement on it waits 
 another host's: theirs is one row or one batch, committed in milliseconds, and a holder that's stuck
 stops the host for that long, not seconds.
 
-A held file that's damaged (SQLite says it's malformed or not a database, or a row isn't four strings)
-may have named any copy and won't mend, so that open lets go of every saved copy (it's only a cache)
-and then the file; a store that can't let them go yet reads none of them that launch, and one whose
-file can't be removed yet (Windows refuses while another program has it open) lets go of them again at
-the next open. A held file that can't be read for now (another host holds it past those 100 ms, an I/O
-error, no memory, a file that can't be opened) is kept, and that launch reads no saved copy, since any
-could be refused; the next launch that reads it serves the rest. None of these closes the cache or
+A held file no launch will read may have named any copy and won't mend, so that open lets go of every
+saved copy (it's only a cache) and then the file: SQLite says it's malformed or not a database, a row
+isn't four strings, its table lacks this build's four columns (a later build renamed one), a directory
+sits at its path, or another user's mode keeps this one from reading or writing it. One this user's own
+mode keeps it from (a restore or a sudo run can leave it so) has its mode changed, and is read. A store
+that can't let the copies go yet reads none of them that launch, and one whose file can't be removed
+yet (Windows refuses while another program has it open) lets go of them again at the next open. A held
+file that can't be read for now (another host holds it past those 100 ms, an I/O error, no memory) is
+kept, and that launch reads no saved copy, since any could be refused; the next launch that reads it
+serves the rest. None of these closes the cache or
 drops the desktop's reading. A held file this desktop can't write, in a folder it can (a restore or a
 sudo run can leave one read-only), is written again beside itself and renamed over it, so new holds
 are still kept and recorded ones still go.

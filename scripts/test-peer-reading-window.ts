@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
-import fs, { chmodSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs"
+import fs, { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -1293,6 +1293,92 @@ for (const errcode of [5, 10, 7]) test(`a held file SQLite can't read for now ($
   again.update(other)
   assert.equal(await capture(again, row), null, "the refused copy still isn't read")
   assert.ok(await capture(again, other), "the next launch that reads it serves the rest")
+})
+
+/** Saves `row`'s copy in the store in `path` again, as a launch that read it would. */
+function saveAgain(path: string, row: ListedSession) {
+  const store = new PeerReadingStore(path)
+  store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now())
+  store.close()
+}
+
+/**
+ * A held file no launch will read: it lets every copy go and goes, so the launch after reads what was saved since,
+ * rather than every launch reading no copy.
+ */
+async function lettingGoOf(t: TestContext, path: string, row: ListedSession, other: ListedSession, why: string, code: number | null) {
+  const options = { authorized: () => true, read: async () => undefined }
+  const file = join(path, "peer-refusals-held.db")
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, options)
+  cache.update(row)
+  cache.update(other)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await capture(cache, other), null, "it may have named any copy")
+  assert.deepEqual(unread.map(({ level, why, code }) => ({ level, why, code })), [{ level: "warn", why, code }])
+  assert.ok(!existsSync(file), "and it goes")
+  cache.close()
+  saveAgain(path, other)
+  const again = open(t, path, options)
+  again.update(other)
+  assert.ok(await capture(again, other), "the next launch reads what was saved since")
+  assert.equal(unread.length, 1)
+}
+
+test("a held file this user's mode keeps it from reading is made readable, and read", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o000)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  cache.update(other)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(cache.refusal(row), "sharing", "its refusal is recorded")
+  assert.ok(await capture(cache, other), "and the other copy served")
+  assert.deepEqual(heldBeside(t, path), new Map())
+  assert.deepEqual(unread, [])
+})
+
+test("a held file another user's mode keeps this one from reading lets every copy go, and goes", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o000)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  try {
+    readFileSync(file)
+    t.skip("this user reads a file whatever its mode (root, or Windows)")
+    return
+  } catch {}
+  // This user may not change another user's mode.
+  const chmod = fs.chmodSync
+  t.mock.method(fs, "chmodSync", (target: fs.PathLike, mode: fs.Mode) => {
+    if (target === file) throw Object.assign(new Error("not the owner"), { code: "EPERM" })
+    chmod(target, mode)
+  })
+  syncBuiltinESMExports()
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  await lettingGoOf(t, path, row, other, "denied", 14)
+})
+
+test("a directory where the held file goes lets every copy go, and goes", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  mkdirSync(file)
+  writeFileSync(join(file, "inside"), "")
+  await lettingGoOf(t, path, row, other, "directory", 14)
+})
+
+test("a held file without this build's columns (a later build's) lets every copy go, and goes", async t => {
+  const { path, row, other } = oneCopy(t)
+  const held = new DatabaseSync(join(path, "peer-refusals-held.db"))
+  held.exec("CREATE TABLE held (id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, refusal TEXT NOT NULL) WITHOUT ROWID")
+  held.prepare("INSERT INTO held VALUES (?, 'a', 'd', 'sharing')").run(readingId(row))
+  held.close()
+  await lettingGoOf(t, path, row, other, "schema", null)
 })
 
 test("a damaged held file that can't be removed yet still lets every copy go, and keeps the desktop's reading", async t => {
