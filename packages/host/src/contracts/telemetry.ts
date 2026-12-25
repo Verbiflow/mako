@@ -100,10 +100,18 @@ export interface DiagnosticEvents {
   /** Where a harness's live stream and its record disagreed beyond what its vocabulary declares, by version; never the entries. */
   "stream.mismatch": { harness: string; version?: string; kind: "stream-only" | "record-only" | "changed" | "order"; type: string; count: number }
   /**
-   * One call to the Mako cloud and how it went: `refused` is a 4xx, `failed` a 5xx, `unreachable` no answer.
-   * `correlationId` is a random ID sent with the call, which names the same call in the cloud's logs and traces.
+   * One call to the Mako cloud and how it went, as its answer began: `refused` is a 4xx, `failed` a 5xx, `unreachable`
+   * no answer. `correlationId` is a random ID sent with the call, which names the same call in the cloud's logs and
+   * traces.
    */
   "cloud.request": { route: CloudRoute; outcome: "ok" | "refused" | "failed" | "unreachable"; status?: number; ms: number; correlationId: string }
+  /**
+   * An answer's body that didn't come whole, under its call's `correlationId`: `stalled`, it stopped arriving (`stall`
+   * `silent`, nothing came for a while; `slow`, it came slower than the slowest a body is read at); `failed`, it broke
+   * off. Its call was reported as its answer began (`cloud.request`, by its status), since a caller that reads only the
+   * status never reads the body; `ms` counts from the call's start, `receivedBytes` what of the body arrived.
+   */
+  "cloud.answer": { route: CloudRoute; outcome: "stalled" | "failed"; stall?: "silent" | "slow"; status: number; receivedBytes: number; ms: number; correlationId: string }
   /**
    * A traced update from another device (its owner traces one in 25, and every one that starts or ends a turn, asks or
    * answers), heard here `heardMs` after its owner emitted it, by the two clocks. `prompt`: it carried a message the
