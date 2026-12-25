@@ -545,35 +545,36 @@ export function readCursorSdkAgentStamps(stores: NativeStores, indexPath: string
 }
 
 /**
- * The asked agents' index facts with how far each one's runs have streamed, read by key in one query: what a write to
- * index.db is checked against before it tells a run watching one of them. Unlike `readCursorSdkAgentStamps`, streamed
- * events count, as they're the entries a run reads; each run's newest is found through `run_events`' key.
+ * The asked agents' index facts with each of their runs, and how far each run has streamed, read by key: what a write
+ * to index.db is checked against before it tells a run watching one of them. Unlike `readCursorSdkAgentStamps`, a run's
+ * every column and its streamed events count, as the fold reads them and they're the entries a run reads; each run's
+ * newest event is found through `run_events`' key, and a run with none is told apart from one whose first is at 0.
  */
 export function readCursorSdkAgentMoves(stores: NativeStores, indexPath: string, agentIds: string[]): Map<string, CursorSdkAgentStamp> | null {
   const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return null
   try {
     const tables = new Set(database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('runs', 'run_events')").all().map((row) => stringValue(row["name"])))
-    const runs = tables.has("runs")
-    const events = runs && tables.has("run_events")
-    const rows = database
-      .prepare(
-        `SELECT a.*,
-                ${runs ? "(SELECT COUNT(*) FROM runs r WHERE r.agent_id = a.agent_id)" : "0"} AS mako_runs,
-                ${runs ? "(SELECT MAX(r.updated_at) FROM runs r WHERE r.agent_id = a.agent_id)" : "NULL"} AS mako_run_updated,
-                ${events ? "(SELECT COALESCE(SUM((SELECT MAX(e.seq) FROM run_events e WHERE e.run_id = r.run_id)), 0) FROM runs r WHERE r.agent_id = a.agent_id)" : "0"} AS mako_events
-         FROM agents a WHERE a.agent_id IN (SELECT value FROM json_each(?))`
-      )
-      .all(JSON.stringify(agentIds))
+    const asked = JSON.stringify(agentIds)
+    const runs = new Map<string, Record<string, SQLOutputValue>[]>()
+    if (tables.has("runs")) {
+      const newest = tables.has("run_events") ? "(SELECT MAX(e.seq) FROM run_events e WHERE e.run_id = r.run_id)" : "NULL"
+      for (const row of database.prepare(`SELECT r.*, ${newest} AS mako_newest_event FROM runs r WHERE r.agent_id IN (SELECT value FROM json_each(?)) ORDER BY r.run_id`).all(asked)) {
+        const agentId = stringValue(row["agent_id"])
+        if (agentId) runs.set(agentId, [...(runs.get(agentId) ?? []), row])
+      }
+    }
     const moves = new Map<string, CursorSdkAgentStamp>()
-    for (const row of rows) {
+    for (const row of database.prepare("SELECT * FROM agents WHERE agent_id IN (SELECT value FROM json_each(?))").all(asked)) {
       const agentId = stringValue(row["agent_id"])
       if (!agentId) continue
-      const facts = Object.keys(row).sort().map((key) => [key, row[key]])
+      const own = runs.get(agentId) ?? []
+      const facts = [row, ...own].map((fields) => Object.keys(fields).sort().map((key) => [key, fields[key]]))
       const revision = createHash("sha256").update(JSON.stringify(facts)).digest("hex").slice(0, 16)
       const updatedMs = Math.max(
         0,
-        ...[stringValue(row["updated_at"]), stringValue(row["mako_run_updated"])]
+        ...[row, ...own]
+          .map((fields) => stringValue(fields["updated_at"]))
           .map((value) => (value ? Date.parse(value) : NaN))
           .filter((value) => Number.isFinite(value))
       )
