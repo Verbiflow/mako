@@ -188,6 +188,11 @@ export async function readBackLive(id: string): Promise<LiveSnapshot | null> {
 const failures = createStore({ byId: new Map<string, { description: string; transient: boolean }>() })
 export const useLiveFailures = createHook(failures)
 
+/** What the desk says of a conversation whose read failed, outside React (the scorecard's desk reads it). */
+export function liveFailure(id: string): string | undefined {
+  return failures.get().byId.get(id)?.description
+}
+
 export function retryLiveRead(id: string): void {
   if (failures.get().byId.get(id)?.transient) void hydrateLive(id, false, false, false, "retry")
 }

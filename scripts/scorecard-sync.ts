@@ -18,7 +18,8 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
-import { listingTimes, railOpen } from "./lib/scorecard-rail-open.ts"
+import { listedAfter, listingTimes, openedFor, railOpen, untilSubscribed } from "./lib/scorecard-rail-open.ts"
+import { sessionStream } from "@mako/protocol"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -55,8 +56,12 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * cloud, how much of it was a batch's whole history page, its host's calls through the cloud, and its desk's rereads.
  *
  * The watcher opens the owner's conversations as from its rail: each once its desk lists it, which on a slow link is
- * seconds after the owner created it. The report says how long that took (`opens`), a wait a person has before the row
- * is there to click, and a conversation whose read then failed shows as not opened rather than as drawing nothing.
+ * seconds after the owner created it. The report says how long that took from when the owner was asked to create it
+ * (`opens`, its latest listing if it was dropped and listed again, ± the clocks' bound), a wait a person has before the
+ * row is there to click. A conversation whose read then failed shows as not opened rather than as drawing nothing; one
+ * whose read gave nothing without failing (held, joined, older than what the stream drew) is no failure. Measuring
+ * starts once the cloud has heard the watcher's host follow both, so the first item's lag isn't its subscription's
+ * (over `--direct` the follow goes to the owner's own listener, which the driver can't read: its leg is the route's).
  *
  * Before it measures anything the owner's first turn must reach the stand-in model, or the run stops: a harness that
  * found a real sign-in would answer it instead.
@@ -102,7 +107,7 @@ type Kind = (typeof KINDS)[number]
 // Each schema is made once here: one made in a function is made and compiled again on every call.
 const TextSchema = z.string()
 const CountSchema = z.number()
-const RailOpenedSchema = z.object({ listedAt: z.number(), opened: z.boolean() })
+const RailOpenedSchema = z.object({ listedAt: z.number(), failed: z.string().optional() })
 const MaybeCountSchema = z.number().optional()
 const FlagSchema = z.boolean()
 const JsonSchema = z.json()
@@ -387,9 +392,9 @@ async function device(): Promise<void> {
       return true
     },
     /**
-     * Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease; says whether
-     * its read succeeded. With `rail`, as from its rail (`railOpen`): once the desk lists it, which for another
-     * device's conversation on a slow link is seconds after its owner created it, with when that was.
+     * Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease; says what the
+     * desk said if its read failed. With `rail`, as from its rail (`railOpen`): once the desk lists it, which for
+     * another device's conversation on a slow link is seconds after its owner created it, with when that was.
      */
     open: async (args) => {
       const conversation = TextSchema.parse(args.conversation)
@@ -397,6 +402,7 @@ async function device(): Promise<void> {
       if (!state || !acp || !listings) throw new Error("no desk")
       const desk = state
       const store = acp.acpStore
+      // What the desk says of a read that failed; a read that gave nothing without failing says nothing.
       const show = async (id: string) => {
         store.set({ activeKey: id })
         const opened = await desk.hydrateLive(id, false, false, true, "open")
@@ -404,11 +410,10 @@ async function device(): Promise<void> {
         lease()
         setInterval(lease, 20_000).unref()
         scan()
-        return opened
+        return opened ? undefined : desk.liveFailure(id)
       }
-      if (args.rail !== true) return show(conversation)
-      const { listedAt, opened } = await railOpen(store, listings, conversation, show)
-      return { listedAt, opened }
+      if (args.rail !== true) return (await show(conversation)) ?? null
+      return { ...await railOpen(store, listings, conversation, show, 60_000, TextSchema.parse(args.name)) }
     },
     /** What the desk draws of each item family now, for comparing two devices' desks. */
     items: async (args) => {
@@ -714,8 +719,22 @@ async function align(it: Peer): Promise<void> {
   it.bound = best.rtt / 2
 }
 
+/** How a rail open of one conversation went: how long after it was asked for it was listed, and its read's failure. */
+interface Opened {
+  listedMs: number
+  failed?: string
+}
+
+/** What the driver set going, undone in reverse as it ends or fails: the devices stopped, tunnels, tasks, links, the cloud. */
+const undo: Array<() => Promise<void> | void> = []
+
+async function undoAll(): Promise<void> {
+  for (const step of undo.splice(0).reverse()) await Promise.resolve().then(step).catch((error: Error) => progress(error.message))
+}
+
 async function driver(): Promise<void> {
   const cloud = await fakeCloud()
+  undo.push(() => cloud.close())
   const cloudPort = Number(new URL(cloud.url).port)
   await cloud.account()
   const tsx = join(process.cwd(), "node_modules", ".bin", "tsx")
@@ -726,6 +745,10 @@ async function driver(): Promise<void> {
   const watcherLink = link("watcher", cloudPort, Number(values["cloud-delay"]))
   const ownerPort = await ownerLink.listen()
   const watcherPort = await watcherLink.listen()
+  undo.push(() => {
+    ownerLink.close()
+    watcherLink.close()
+  })
 
   /** A device on this computer, or over SSH with a reverse tunnel to its link on the same port number there. */
   const tunnels: ChildProcess[] = []
@@ -736,6 +759,10 @@ async function driver(): Promise<void> {
     child.stdout.on("data", (chunk: Buffer) => void (text += chunk))
     child.stderr.on("data", (chunk: Buffer) => void (text += chunk))
     child.once("exit", (code) => (code === 0 ? resolve(text) : reject(new Error(`ssh ${args.join(" ")}: ${code} ${text}`))))
+  })
+  undo.push(async () => {
+    for (const tunnel of tunnels) tunnel.kill()
+    for (const task of tasks) await ssh(`schtasks /Delete /F /TN ${task}`, "&", "del", `${TextSchema.parse(values["remote-dir"])}\\..\\${task}.cmd`).catch((error: Error) => progress(error.message))
   })
   /**
    * A device on this computer, or on the remote one. There a Windows host's pipe admits only its owner's logon, which
@@ -764,8 +791,18 @@ async function driver(): Promise<void> {
       }
     }
   }
+  // A stopped device is given a moment to end its host before its tunnel goes.
+  undo.push(async () => {
+    await sleep(2_000)
+  })
   const owner = await start("owner", ownerRemote, ownerPort)
+  undo.push(async () => {
+    await owner.ask("stop").catch(() => undefined)
+  })
   const watcher = await start("watcher", !ownerRemote && Boolean(values.remote), watcherPort)
+  undo.push(async () => {
+    await watcher.ask("stop").catch(() => undefined)
+  })
   await Promise.all([align(owner), align(watcher)])
   progress(`owner ${owner.platform} offset ${owner.offset.toFixed(1)} ±${owner.bound.toFixed(1)} ms; watcher ${watcher.platform} offset ${watcher.offset.toFixed(1)} ±${watcher.bound.toFixed(1)} ms`)
 
@@ -778,9 +815,11 @@ async function driver(): Promise<void> {
     if (ownerRemote) {
       tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${carried}:127.0.0.1:${directPort}`, TextSchema.parse(values.remote)], { stdio: "ignore" }))
       directLink = link("direct", carried)
+      undo.push(() => directLink?.close())
       await directLink.listen(directPort)
     } else {
       directLink = link("direct", directPort)
+      undo.push(() => directLink?.close())
       await directLink.listen(carried)
       tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-R", `${directPort}:127.0.0.1:${carried}`, TextSchema.parse(values.remote)], { stdio: "ignore" }))
     }
@@ -807,9 +846,10 @@ async function driver(): Promise<void> {
     }
     throw new Error(`${it.name}: ${id} never settled`)
   }
-  await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
-  // When the owner created each, by the driver's clock: how long the watcher's desk took to list it is a person's wait.
+  // When the owner was asked to create each, by the driver's clock: how long the watcher's desk took to list it from
+  // then is a person's wait.
   const created = new Map([[conversation, now()]])
+  await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
   await owner.ask("open", { conversation })
   // The owner's turn must reach the stand-in model: a harness that found a real sign-in stops the scorecard here.
   let heard = false
@@ -821,22 +861,31 @@ async function driver(): Promise<void> {
     await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
   }
-  await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: approvals, modeId: "access:ask", title: "Scorecard approvals", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
   created.set(approvals, now())
+  await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: approvals, modeId: "access:ask", title: "Scorecard approvals", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
   await owner.ask("open", { conversation: approvals })
   await idle(owner, approvals)
   progress(`tools offered: ${JSON.stringify(await owner.ask("tools"))}`)
   if (process.env.SCORECARD_PROMPTS) await owner.ask("dumpPrompt", { path: process.env.SCORECARD_PROMPTS })
   // The watcher opens both, as a desk opening them from its rail: each once it's listed, waited for once. One whose
   // read then fails is said as not opened, so what it then didn't draw isn't taken for drawn nothing.
-  const opens = { main: { listedMs: NaN, opened: false }, approvals: { listedMs: NaN, opened: false } }
+  const unopened: Opened = { listedMs: NaN }
+  const opens = { main: unopened, approvals: unopened }
   for (const [name, id] of [["main", conversation], ["approvals", approvals]] as const) {
-    const { listedAt, opened } = RailOpenedSchema.parse(await watcher.ask("open", { conversation: id, rail: true }))
-    opens[name] = { listedMs: Math.round(listedAt - watcher.offset - (created.get(id) ?? NaN)), opened }
-    progress(`the watcher's desk listed ${name} ${opens[name].listedMs} ms after its owner created it${opened ? "" : "; its read then failed, so it isn't open"}`)
+    // The device answers with the stack; its first line is the failure.
+    const asked = await watcher.ask("open", { conversation: id, rail: true, name }).catch((error: Error) => {
+      throw new Error(error.message.split("\n")[0])
+    })
+    const { listedAt, failed } = RailOpenedSchema.parse(asked)
+    opens[name] = { listedMs: listedAfter(listedAt, watcher.offset, created.get(id) ?? NaN), ...failed !== undefined && { failed } }
+    progress(`the watcher's desk listed ${name} ${opens[name].listedMs} ±${watcher.bound.toFixed(0)} ms after its owner was asked to create it${failed === undefined ? "" : `; its read then failed (${failed}), so it isn't open`}`)
   }
-  const notOpened = (kind: Kind) => !opens[kind === "approval" ? "approvals" : "main"].opened
-  await sleep(2_000)
+  // Each read starts the watcher's host following the owner's stream of it: once the cloud hears that, each of the
+  // owner's events reaches the watcher, so the first item measured isn't waiting on its subscription. Over a direct
+  // route the follow goes to the owner's own listener, which the driver can't read; its one leg is the direct route's.
+  if (!values.direct) await Promise.all(([["main", conversation], ["approvals", approvals]] as const).map(([name, id]) =>
+    untilSubscribed(cloud, watcherHost.deviceId, [sessionStream(`d-${ownerHost.deviceId}`, id)], 60_000, `${name} (${id})`)))
+  const notOpened = (kind: Kind) => opens[openedFor(kind)].failed !== undefined
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
   type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
@@ -991,7 +1040,7 @@ async function driver(): Promise<void> {
   })
   const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |", "|---|---|---|---|---|---|---|---|",
     ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`),
-    "", `listed by the watcher's desk after its owner created it: main ${opens.main.listedMs} ms, approvals ${opens.approvals.listedMs} ms`].join("\n")
+    "", `listed by the watcher's desk after its owner was asked to create it (±${watcher.bound.toFixed(0)} ms): main ${opens.main.listedMs} ms, approvals ${opens.approvals.listedMs} ms`].join("\n")
   const report = {
     ...head,
     card,
@@ -1007,16 +1056,12 @@ async function driver(): Promise<void> {
   }
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}\n`)
   if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
-  await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
-  await sleep(2_000)
-  for (const tunnel of tunnels) tunnel.kill()
-  for (const task of tasks) await ssh(`schtasks /Delete /F /TN ${task}`, "&", "del", `${TextSchema.parse(values["remote-dir"])}\\..\\${task}.cmd`).catch((error: Error) => progress(error.message))
-  ownerLink.close()
-  watcherLink.close()
-  directLink?.close()
-  await cloud.close()
+  await undoAll()
   process.exit(0)
 }
 
 if (values.role === "device") await device()
-else await driver()
+else await driver().catch(async (error: Error) => {
+  await undoAll()
+  throw error
+})
