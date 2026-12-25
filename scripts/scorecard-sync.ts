@@ -1077,10 +1077,11 @@ async function driver(): Promise<void> {
     if (values.keep || ![...it.folders].some((folder) => existsSync(folder))) return
     // A device here killed outright stopped nothing: its host goes through its own stop, by signal, as the device's
     // would have, and then its folders, once nothing it started is left to write into them (`outlasting`), as with any
-    // folder of a device. One whose stop was done has stopped its host itself, whose process id may since be another's.
+    // folder of a device. One whose stop was done has stopped its host itself, whose process id may since be another's;
+    // one whose stop failed may have stopped it first, or not.
     if (!outcome?.done)
       for (const pid of it.hosts) {
-        progress(`the ${name} device ended without stopping its host ${pid}: stopping it here`)
+        progress(outcome ? `the ${name} device's stop failed: stopping its host ${pid} here, should it still be there` : `the ${name} device ended without stopping its host ${pid}: stopping it here`)
         if (!(await endHost(pid))) leftBehind(`the ${name} device's host ${pid} didn't end`)
       }
     await removeUnnamed({

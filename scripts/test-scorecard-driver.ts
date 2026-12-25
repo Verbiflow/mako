@@ -44,8 +44,10 @@ createRequire(import.meta.url)("electron")
  * - "killed": the owner's device is killed outright. Both hosts stay until a SIGTERM. The watcher's is slow: it says it
  *   started, listens only 25 s into its device's stop (`listen`, once the device says its stop has begun), and never
  *   answers, so the stop's calls have only the 5 s left of its 30.
+ * - "failed": Ctrl-C, and both hosts quit when asked, but each device's stop then fails (`--fail-stop`), as one whose
+ *   lease or folders failed would: the run takes it that its host may still be there.
  */
-type End = "quit" | "stay" | "killed"
+type End = "quit" | "stay" | "killed" | "failed"
 /** What a stand-in host was given (a direct route: the port its owner says, `MAKO_DIRECT_SAID_PORT`, and its own) and its device. */
 const GivenSchema = z.object({ routes: z.string().nullable(), said: z.string().nullable(), lan: z.number().nullable(), device: z.number() })
 
@@ -92,7 +94,7 @@ const server = require("node:http").createServer((request, response) => {
       const left = require("node:child_process").spawn("/bin/sh", ["-c", 'while [ ! -e "$1" ]; do sleep 0.1; done', process.env.MAKO_DATA_ROOT, join(hosts, "release")], { detached: true, stdio: "ignore" })
       writeFileSync(join(hosts, "left"), String(left.pid))
     }
-    if (end === "quit" || owner) setTimeout(() => process.exit(0), 50)
+    if (end === "quit" || end === "failed" || owner) setTimeout(() => process.exit(0), 50)
   })
 })
 if (end === "quit" && owner) {
@@ -115,11 +117,12 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
   const signal = (file: string) => writeFileSync(join(hosts, file), "")
   /** What on this computer names the test's folder: the run's processes, while any is left. */
   const naming = () => spawnSync("ps", ["-axww", "-o", "pid=,args="], { encoding: "utf8" }).stdout.split("\n").filter((row) => row.includes(base) && !row.includes("ps -axww"))
-  const what = { quit: "hosts that quit when asked", stay: "hosts that stay", killed: "a device killed outright" }[end]
+  const what = { quit: "hosts that quit when asked", stay: "hosts that stay", killed: "a device killed outright", failed: "devices whose stops fail" }[end]
   // Every run's route is direct, which gives the owner's host a direct port: in the "quit" run with the owner saying
   // another port than its own (`--disturb-direct`).
   const route = end === "quit" ? ["--direct", "--disturb-direct"] : ["--direct"]
-  const driver = spawn(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--owner", "local", "--root", join(base, "data"), "--host-folder", host, ...route], {
+  const failing = end === "failed" ? ["--fail-stop"] : []
+  const driver = spawn(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--owner", "local", "--root", join(base, "data"), "--host-folder", host, ...route, ...failing], {
     stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" },
   })
   let said = ""
@@ -181,6 +184,9 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
     const removed = [...said.matchAll(/^removed the (\w+) device's folder (.+), which it left$/gm)].map((match) => `${match[1]} ${match[2]}`).sort()
     /** The hosts the run stopped itself, because their devices ended without stopping them. */
     const ended = [...said.matchAll(/^the (\w+) device ended without stopping its host (\d+): stopping it here$/gm)].map((match) => `${match[1]} ${match[2]}`)
+    /** The hosts the run stopped itself, should they still be there, because their devices' stops failed. */
+    const failedStops = [...said.matchAll(/^the (\w+) device's stop failed: stopping its host (\d+) here, should it still be there$/gm)].map((match) => `${match[1]} ${match[2]}`)
+    const allFolders = [...said.matchAll(/^\[(\w+)\] its folder is (.+)$/gm)].map((match) => `${match[1]} ${match[2]}`).sort()
     const ownerFolders = [...said.matchAll(/^\[owner\] its folder is (.+)$/gm)].map((match) => `owner ${match[1]}`).sort()
     const fast = (line: string) => /stopped in [0-9.]+ s$/.test(line) && Number(/in ([0-9.]+) s/.exec(line)?.[1]) < 15
     if (end === "quit") {
@@ -197,6 +203,14 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       assert.deepEqual(couldnt, [`the watcher device: host ${watcherHost} didn't stop; killing it, which can leave what it started`, `the owner device: its folder ${ownerFolder} stays: sh ${left} outlived its host and still name it`], `with what it couldn't undo counted (${what}): ${said.slice(-3_000)}`)
       assert.equal(stops.filter(fast).length, 1, `the owner's host stops as asked (${what}): ${stops.join("; ")}`)
       assert.deepEqual(removed, [`owner ${ownerFolder}`], `and the run removed the folder the owner left (${what})`)
+    } else if (end === "failed") {
+      // Each device stopped its host and then failed, and said so: the run counts that, stops each host itself should it
+      // still be there (each has gone), and removes the folders each device left.
+      const failure = "its stop failed: it was told to fail (--fail-stop)"
+      assert.deepEqual(couldnt, [`the watcher device: ${failure}`, `the owner device: ${failure}`], `with each failure counted once (${what}): ${said.slice(-3_000)}`)
+      assert.equal(stops.filter(fast).length, 2, `each host stops as asked, within seconds (${what}): ${stops.join("; ")}`)
+      assert.deepEqual(failedStops, [`watcher ${watcherHost}`, `owner ${ownerHost}`], `the run stops each host itself, should it still be there (${what})`)
+      assert.deepEqual(removed, allFolders, `and removes the folders each left (${what})`)
     } else {
       // The watcher's host stops once signalled, at its 30 s: its second call had only what was left of them. The owner's
       // device stopped nothing: the run stops its host, through
@@ -207,6 +221,7 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       assert.deepEqual(removed, ownerFolders, `and removed the owner's folders (${what})`)
     }
     if (end !== "killed") assert.deepEqual(ended, [], `a device that stopped stopped its own host (${what})`)
+    if (end !== "failed") assert.deepEqual(failedStops, [], `no device's stop failed (${what})`)
     assert.deepEqual(started().filter(alive), [], `its hosts ended (${what})`)
     assert.deepEqual(kept.filter((folder) => existsSync(folder)), [], `its folders removed, its hosts' too (${what})`)
     assert.deepEqual(readdirSync(join(base, "data")), [], `nothing left where its devices' data went (${what})`)
@@ -229,15 +244,16 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
   }
 }
 
-// The run whose hosts stay alongside the two others, one after the other: the first whose hosts quit as asked, the
-// stop a real host takes, then the one with a device killed outright. Each run's own cleanup is done before a failure
-// ends the test.
+// The run whose hosts stay alongside the others, one after another: the first whose hosts quit as asked, the stop a
+// real host takes, then the one whose devices' stops fail, then the one with a device killed outright. Each run's own
+// cleanup is done before a failure ends the test.
+const next = (before: Promise<unknown>, end: End) => before.then(() => run(end), () => run(end))
 const quitting = run("quit")
-const killing = quitting.then(() => run("killed"), () => run("killed"))
-const results = await Promise.allSettled([quitting, run("stay"), killing])
+const failing = next(quitting, "failed")
+const results = await Promise.allSettled([quitting, run("stay"), failing, next(failing, "killed")])
 const failed = results.flatMap((each) => (each.status === "rejected" ? [each.reason] : []))
 if (failed.length) throw failed.length === 1 ? failed[0] : new AggregateError(failed, `${failed.length} runs failed`)
-const [quit, stay, killed] = results.map((each) => (each.status === "fulfilled" ? each.value : { took: 0, stops: [] }))
-assert.ok(quit && stay && killed)
+const [quit, stay, failedStop, killed] = results.map((each) => (each.status === "fulfilled" ? each.value : { took: 0, stops: [] }))
+assert.ok(quit && stay && failedStop && killed)
 assert.ok(quit.took < 15_000, `a run whose hosts quit undoes itself in seconds: ${quit.took} ms (${quit.stops.join("; ")})`)
-process.stdout.write(`scorecard driver: a run ended partway undoes what it started, and counts what its devices couldn't (${(quit.took / 1000).toFixed(1)} s with hosts that quit, ${(stay.took / 1000).toFixed(1)} s with hosts that stay, ${(killed.took / 1000).toFixed(1)} s with a device killed)\n`)
+process.stdout.write(`scorecard driver: a run ended partway undoes what it started, and counts what its devices couldn't (${(quit.took / 1000).toFixed(1)} s with hosts that quit, ${(stay.took / 1000).toFixed(1)} s with hosts that stay, ${(failedStop.took / 1000).toFixed(1)} s with stops that fail, ${(killed.took / 1000).toFixed(1)} s with a device killed)\n`)
