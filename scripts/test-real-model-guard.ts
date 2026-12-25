@@ -488,12 +488,13 @@ const LAUNCHERS = [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.launc
  * line alone, never its arguments as one (`su -c`, a shell given a script).
  */
 type Runner = { values?: readonly string[]; lines?: readonly string[]; positional?: number; lineFlag?: string; linesOnly?: boolean; assignments?: boolean }
+const SU: Runner = { values: ["-s", "--shell", "-g", "--group", "-G", "--supp-group", "-w", "--whitelist-environment"], lines: ["-c", "--command"], linesOnly: true }
 const POSIX_SHELL: Runner = { values: ["-o", "+o", "-O", "+O", "--rcfile", "--init-file", "--emulate"], lineFlag: "c", linesOnly: true }
-const RUNNERS: Record<string, Runner> = {
+const RUNNERS = new Map(Object.entries({
   ...Object.fromEntries(["sh", "bash", "zsh", "dash", "ksh", "mksh", "yash", "tcsh", "csh"].map((shell) => [shell, POSIX_SHELL])),
   fish: { lines: ["-c", "--command", "-C", "--init-command"], linesOnly: true },
   nu: { lines: ["-c", "--commands"], linesOnly: true },
-  su: { values: ["-s", "--shell", "-g", "--group", "-G", "--supp-group", "-w", "--whitelist-environment"], lines: ["-c", "--command"], linesOnly: true },
+  su: SU,
   exec: { values: ["-a"] },
   command: {},
   builtin: {},
@@ -527,7 +528,7 @@ const RUNNERS: Record<string, Runner> = {
   flock: { values: ["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"], lines: ["-c", "--command"], positional: 1 },
   screen: { values: ["-S", "-c", "-e", "-h", "-p", "-s", "-T", "-t", "-X"] },
   parallel: { values: ["-j", "--jobs", "-S", "--sshlogin", "-N", "-n", "--max-args", "-a", "--arg-file", "-I", "--colsep", "-C", "--delay", "--timeout", "--joblog", "--results", "--tmpdir", "-L", "--max-lines"] },
-}
+} satisfies Record<string, Runner>))
 /** runuser runs a command line as su does, or with `-u` the command that follows, as sudo does. */
 const RUNUSER_AS_SUDO: Runner = { values: ["-u", "--user", "-g", "--group", "-G", "--supp-group"] }
 /** tmux's commands that start a shell command from their last arguments, and the options of theirs that take a value. */
@@ -579,7 +580,9 @@ function looksUp(words: Word[]): boolean {
   return false
 }
 /** What `runner` runs among `args`: the command that follows its options, and the command lines its options hold. */
-function ranBy(runner: Runner, args: Word[]): { command: Word[]; lines: Source[] } {
+/** The command a runner starts and the command lines it runs. */
+type Ran = { command: Word[]; lines: Source[] }
+function ranBy(runner: Runner, args: Word[]): Ran {
   const lines: Source[] = []
   let positional = runner.positional ?? 0
   let wantsLine = false
@@ -640,15 +643,15 @@ function readCommand(words: Word[], code: boolean, found: Found[]): void {
     if (command[0] && /\s/.test(command[0].text)) readLine(command[0], false, found)
     else if (command.length) readCommand(command, false, found)
   }
-  const runner = RUNNERS[name]
+  const runner = RUNNERS.get(name)
   const flag = (word: Word | undefined, pattern: RegExp) => word !== undefined && pattern.test(word.text)
   if (runner) {
     const { command, lines } = ranBy(runner, args)
-    const end = name === "parallel" ? command.findIndex((word) => /^:::/.test(word.text)) : -1
+    const end = name === "parallel" ? command.findIndex((word) => word.text.startsWith(":::")) : -1
     runs(end === -1 ? command : command.slice(0, end), lines)
   } else if (name === "runuser") {
     const asSudo = args.some((arg) => /^(?:-u|--user)(?:=|$)/.test(arg.text))
-    const { command, lines } = ranBy(asSudo ? RUNUSER_AS_SUDO : RUNNERS["su"]!, args)
+    const { command, lines } = ranBy(asSudo ? RUNUSER_AS_SUDO : SU, args)
     runs(command, lines)
   } else if ((name === "npm" && flag(args[0], /^(?:exec|x)$/)) || (name === "pnpm" && flag(args[0], /^exec$/))) {
     const { command, lines } = ranBy({ lines: ["-c", "--call"] }, args.slice(1))
@@ -1399,7 +1402,7 @@ try {
     assert.deepEqual(flaggedRun.raced, [30, 30], "every worker two threads sharing the environment make at once loads the guard")
     assert.equal(flaggedRun.afterRace, flaggedRun.after, "and the guard stays in them once, whoever wrote it")
     assert.equal(flaggedRun.unsetAfter, asNodeOption, "a process with no NODE_OPTIONS gets the guard alone, never the word undefined")
-    assert.ok(/^--import=/.test(flaggedRun.unsetChild) && !flaggedRun.unsetChild.includes("--require=") && flaggedRun.child.endsWith(` ${flaggedRun.unsetChild}`), `and a child of it, whose NODE_OPTIONS start with the worker's guard, gets the guard a process loads alone: ${flaggedRun.unsetChild}`)
+    assert.ok(flaggedRun.unsetChild.startsWith("--import=") && !flaggedRun.unsetChild.includes("--require=") && flaggedRun.child.endsWith(` ${flaggedRun.unsetChild}`), `and a child of it, whose NODE_OPTIONS start with the worker's guard, gets the guard a process loads alone: ${flaggedRun.unsetChild}`)
     assert.ok(flaggedRun.child.includes("--import=") && !flaggedRun.child.includes("--require="), `a child takes the guard as a process does, not a worker's: ${flaggedRun.child}`)
     assert.deepEqual([flaggedRun.badEnv, flaggedRun.functionEnv], ["ERR_INVALID_ARG_TYPE", "ERR_INVALID_ARG_TYPE"], "an environment that isn't one, a string or a function, is Node's to refuse")
     refusedThrough("a worker thread in a Node child run with V8 and process-wide flags", zen, process.execPath, [...flags, "-e", inWorker(byPath)], { ...options, env: { ...options.env, NODE_OPTIONS: "--v8-pool-size=4" } })
