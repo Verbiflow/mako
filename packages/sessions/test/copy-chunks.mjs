@@ -802,7 +802,7 @@ test("supersedeOutside stops at whichever step a host opens the store before: a 
   }
 })
 
-test("a push whose store can't hold its owner's lock pins nothing a sweep couldn't see", async () => {
+test("a push whose store can't hold its owner's lock still keeps what it carries from the store's own captures", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-no-lock-"))
   try {
     const remote = new Gated("account/devices/d1/copies")
@@ -815,11 +815,18 @@ test("a push whose store can't hold its owner's lock pins nothing a sweep couldn
     store.owner.locked = async () => false
     await copy.write(store, 3)
     const { push, door } = await heldPush(sync, remote)
-    assert.equal(store.pushing.size, 0, "no pin")
+    assert.equal(store.pushing.size, 1, "a pin all the same")
     await copy.write(store, 3)
-    assert.deepEqual(versionsHeld(store), [0, 2], "a capture meanwhile drops what the push carries, as before pins")
+    assert.deepEqual(versionsHeld(store), [0, 1, 2], "a capture meanwhile keeps what the push carries")
     door.go()
     assert.ok((await push).report, "the push goes through")
+    // The next push subtracts what the account took: it sends the new lines, not the copy again.
+    await copy.write(store, 3)
+    const before = remote.bytes
+    await sync.push(HARNESS, NATIVE)
+    const sent = remote.bytes - before
+    const whole = (await readFile(copy.file)).length
+    assert.ok(sent * 4 < whole, `the next push sent ${sent} bytes of a ${whole}-byte copy`)
     assert.deepEqual(await store.verify(), [])
     delete store.owner.locked
     await store.close()

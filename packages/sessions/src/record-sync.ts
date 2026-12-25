@@ -296,8 +296,8 @@ export class RecordSync {
 
   /**
    * `units`: the only units with anything to send (`RecordStore.changedUnits`); every unit of the session without it.
-   * `pin`: the push's own (`RecordStore.pushPin`), which keeps what its batches carry while it lasts; none where its
-   * store can't hold its owner's lock.
+   * `pin`: the push's own (`RecordStore.pushPin`), which keeps what its batches carry while it lasts; none in a store
+   * that keeps every version, or one this build only reads.
    */
   async #push(harness: string, nativeId: string, pin: PushPin | undefined, retry: boolean, units?: readonly number[]): Promise<SyncReport> {
     const started = performance.now()

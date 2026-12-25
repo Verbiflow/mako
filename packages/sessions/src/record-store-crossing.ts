@@ -552,14 +552,16 @@ export class RecordStoreCrossing extends RecordStoreCore {
    * this process's memory, so a newest-only store holds its owner's lock (`IntentOwner.locked`) before it pins
    * anything, until it closes: a sweep from another process (`records supersede`) finds the lock and leaves the store
    * alone (`heldByAnother`). A capture takes the same lock only once it stores a chunk, and one whose chunks are all
-   * held stores none, so the push takes it itself. None where the lock can't be held (no local sockets, or on Linux a
-   * name file that can't be made): a sweep couldn't see such a pin, and would drop what it keeps. Without one, a capture
-   * while the push waits may drop what it carries, and the next push sends those chunks again: bytes, never a version.
-   * None in a store this build only reads (`access`): it drops nothing, so there's nothing to keep a version from.
+   * held stores none, so the push takes it itself. Where the lock can't be held (no local sockets, or on Linux a name
+   * file that can't be made) the pin is still made: a sweep from outside can't see it, nor would it see the push
+   * without one, but it keeps what the push carries from this store's own captures meanwhile, which is the common
+   * case, and spares the next push sending those chunks again. None in a store this build only reads (`access`): it
+   * drops nothing, so there's nothing to keep a version from.
    */
   async pushPin(): Promise<PushPin | undefined> {
     if (!this.newestOnly || this.closed || this.access !== "write") return undefined
-    return (await this.owner.locked()) ? { carried: new Map() } : undefined
+    await this.owner.locked()
+    return { carried: new Map() }
   }
 
   /**
