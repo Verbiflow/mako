@@ -198,7 +198,8 @@ export class PlacedFins {
       }
     }
     const listed = await this.askPlace<Extract<AgentsListResult, { children: AgentStrip[] }>>(apex, edge, "mako:agents-list", cloud ? { ...input, ended: true } : input, "list")
-    if ("refused" in listed) return this.missedStanding(edge, listed.why)
+    // A fence closed its edge (`fencedOff`): there's nothing left there to confirm.
+    if ("refused" in listed) return listed.fence ? { unconfirmed: listed.why } : this.missedStanding(edge, listed.why)
     if (!Array.isArray(listed.children) || listed.children.some(strip => !strip?.child))
       return this.missedStanding(edge, "The owner returned no usable list.")
     if (cloud) {
@@ -229,7 +230,7 @@ export class PlacedFins {
       const store = this.store()
       const kept = store?.edges().of(edge.child)
       const current = kept?.placed
-      if (store && kept?.op === edge.op && kept.closedAt === undefined && current?.target.kind === "cloud" && current.target.thread === edge.placed.target.thread &&
+      if (store && kept?.op === edge.op && current?.target.kind === "cloud" && current.target.thread === edge.placed.target.thread &&
           current.epoch === edge.placed.epoch && current.said?.owner === edge.placed.said?.owner && current.said?.seq === edge.placed.said?.seq) {
         const epoch = current.epoch ?? 1
         this.unconfirmedCloud.set(edge.child, { epoch, why })
@@ -575,7 +576,7 @@ export class PlacedFins {
   /**
    * A return ended a Fin's cloud Thread for good: it went back to a device, or was archived (`finalReturnFence`).
    * The gateway refuses every call for it from then, so its edge closes here, saying why, and no relink asks that
-   * Thread again (`placedTargets`); its record with the account ends with it (`recordPlaced`). Left open, each
+   * Thread again (`placedTargets`); its record with the account ends with it. Left open, each
    * relink asked it again and the Fin read as unconfirmed for good. The refusal doesn't name the device a returned
    * Thread went to, so the edge can't follow it there.
    */
@@ -592,9 +593,8 @@ export class PlacedFins {
     this.unconfirmedCloud.delete(edge.child)
     hostLog("agents", "placed Fin closed: its cloud Thread ended there", { op: edge.op, child: edge.child, fence })
     this.rows.forget(shut.parent)
+    // As any placed Fin's edge that moves: its Apex's conversations hear it, its record with the account ends
+    // (`recordPlaced`), and the place it held at work goes to a start waiting for one.
     this.rows.childMoved(shut, false)
-    this.recordPlaced(edge.child)
-    // It held one of the cloud's places while it read as at work: a start waiting for one may go.
-    if (placed.working) void this.queue.drain()
   }
 }

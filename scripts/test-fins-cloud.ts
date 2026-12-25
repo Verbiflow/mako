@@ -18,6 +18,7 @@ import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { PlaceLink } from "@mako/host/conversations/agent-places"
 import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { hostReplyValue } from "@mako/host/contracts/host-operations"
+import type { TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import { STOP_AGAIN_MS, STOP_ANSWER_BY_MS, STOPS_JOB } from "@mako/host/conversations/away-stops"
 import type { CloudFins } from "@mako/host/conversations/agent-deps"
 import { type FinSourceStart, sealFinSource } from "@mako/host/conversations/fin-source"
@@ -341,6 +342,45 @@ try {
       console.log("fenced, kept stop: a stop kept for an unreachable machine went with the edge the fence closed, and was never sent again")
     } finally {
       HostJobs.prototype.every = every
+      await host.close()
+    }
+  }
+
+  // What follows a Fin's edge closing on the fence is what follows any placed Fin's edge moving (`FinRows.childMoved`):
+  // its record with the account ends, and its Apex's roster no longer reads it as at work.
+  {
+    const cloud = account()
+    const asks: TreeEdgeAsk[] = []
+    let fenced = false
+    const base = cloudHost([])
+    const away: PlaceLink = {
+      ...base,
+      call: async (target, channel, args, how) => {
+        if (channel !== "mako:agents-list" || !fenced) return base.call(target, channel, args, how)
+        return hostReplyValue({ v: PROTOCOL_VERSION, id: randomUUID(), ok: false, problem: problem("fenced", "This Thread is archived: restore it to work in it again", randomUUID(), "not-applied", { status: 409 }) })
+      },
+    }
+    const tree = { open: () => true, edge: async (ask: TreeEdgeAsk) => (asks.push(ask), { ok: true as const }), post: async () => ({ kind: "unserved" as const }) }
+    const host = new AgentsWorld({ root: join(root, "fenced-after"), script: () => "Noted.", noRoomWatch: true, away, remoteOf: async () => REMOTE, cloudFins: cloud.fins, tree })
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+    try {
+      const apex = await host.apex("claude")
+      const fin = started(await host.agents.start(apex.caller, { ...START, cwd: host.root }))
+      const edge = () => host.store.edges().of(fin.child!)!
+      for (let turn = 0; turn < 400 && !edge().placed?.recorded; turn += 1) await settle()
+      assert.ok(edge().placed?.recorded, "on record with the account while at work")
+      const reading = () => host.agents.roster(apex.conversation).find((entry) => entry.child?.thread === fin.child)?.child?.state?.kind
+      assert.equal(reading(), "working")
+      fenced = true
+      host.agents.knock()
+      for (let turn = 0; turn < 400 && edge().closedAt === undefined; turn += 1) await settle()
+      assert.ok(edge().closedAt, "the fence closes its edge")
+      for (let turn = 0; turn < 400 && edge().placed?.recorded; turn += 1) await settle()
+      assert.deepEqual(asks.filter((ask) => ask.ask === "end").map((ask) => ask.ask === "end" && ask.op), [edge().op], "its record with the account ends")
+      assert.equal(edge().placed?.recorded, undefined)
+      assert.notEqual(reading(), "working", "and its Apex's roster doesn't read it as at work")
+      console.log("fenced, after: its record with the account ended, and its Apex's roster no longer read it as at work")
+    } finally {
       await host.close()
     }
   }
