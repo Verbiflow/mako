@@ -271,6 +271,32 @@ async function through(what: string, id: string, act: () => void | Promise<void>
     assert.deepEqual(said.map((each) => "title" in each ? each.title : undefined), ["Your answer was already sent"], own ? "said once, in the window that gave it" : "said in the window that took it back")
     hostHeld = []
   }
+
+  // The app quits with an answer held and starts again, and its host lets the answer go as it starts: the window that
+  // starts takes up what the last one left unsaid, and says it wasn't sent (#3094's N5: only the host's log said it).
+  const stored = new Map<string, string>()
+  const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value),
+    removeItem: (key: string) => void stored.delete(key), key: (at: number) => [...stored.keys()][at] ?? null, get length() { return stored.size } }
+  Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true })
+  const quit = answerLiveApproval(id, "held", allow)
+  await settle()
+  heldAnswersChanged([held])
+  calls.at(-1)!.reject(new HostCallTimeoutError(true))
+  assert.equal(await quit, false)
+  assert.equal(stored.size, 1, "left unsaid in the profile's storage")
+  hostHeld = []
+  const before = toast.getHistory().length
+  const started = await import("../src/state/live-approvals.ts?window=started")
+  await started.readHeldAnswers()
+  await settle()
+  const said = toast.getHistory().slice(before).map((each) => "title" in each ? each.title : undefined)
+  assert.deepEqual(said, ["Your answer wasn't sent"], "said by the window that started")
+  assert.equal(stored.size, 0, "and taken out")
+  // The window from before, still open, doesn't say it again.
+  await readHeldAnswers()
+  await settle()
+  assert.equal(toast.getHistory().length, before + 1, "said once")
+  Reflect.deleteProperty(globalThis, "localStorage")
   legacy.liveSnapshot = reading
   legacy.livePermission = permission
   recovery.unlistLive([id])
