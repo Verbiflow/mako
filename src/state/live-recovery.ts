@@ -76,15 +76,6 @@ function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "re
   if (!read.moved && !snapshot.copy && acpStore.get().conversations[id]?.copy) return take
   const order = olderLiveVersion(snapshot, read)
   if (order === true) return "older"
-  // At the read's own record, nothing past it, of a start the stream left while it was out (`leftByStream`): taken, it
-  // would say its own start is current again, and a second answer of it would then drop every batch of the stream's
-  // start that waits as past, their asks never shown. The current host is read afresh instead. An answer past the
-  // record is its host's word still, even after a stray batch of a start the stream never says again, and a read with
-  // no record (a start's, a capture's) has nothing to stand at: both go to their caller's take.
-  if (olderLiveVersion(read, snapshot) === false && leftByStream(id, snapshot, heard)) {
-    if (acpStore.get().conversations[id]) readAfresh(id)
-    return "past"
-  }
   // A fresh read speaks for the current host only while nothing was taken since it was asked.
   if (order !== undefined || (fresh && !read.moved) || snapshot.epoch === currentStarts.get(id)) return take
   if (acpStore.get().conversations[id]) readAfresh(id)

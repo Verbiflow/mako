@@ -729,9 +729,9 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
   }
 
   // Two reads out of a Session when its host restarts on a data root whose record was lost, its generation begun again,
-  // and asks the person: answered late, both of the start before, neither is the current host's word. Taken, the
-  // first said that start was current again, and the second's take dropped every batch of the stream's start as past,
-  // its approval never shown and nothing read again. (Seed 237 of the generated runs.)
+  // and asks the person: answered late, both of the start before, each is taken, but neither says its start is current
+  // again. The first's take once did, and the second's then dropped every batch of the stream's start as past, its
+  // approval never shown and nothing read again. (Seed 237 of the generated runs.)
   {
     const key = "restarted-lost-root", held = "g3.heldroot.a", lost = "g1.lostroot.b"
     fresh()
@@ -781,8 +781,8 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
   }
 
   // The same restart while a failed read of the Session is on record (not a timeout): its batches start no read of
-  // their own then, and the answer refused takes nothing that would clear the failure, so only the fresh read it asks
-  // for brings the window to the stream's start.
+  // their own then. The answer of the start before is taken, which clears the failure, and the batches still waiting
+  // go on after it and read the restarted host, once.
   {
     const key = "failed-across-lost-root", held = "g2.failroot.a", lost = "g1.lostroot.e"
     fresh()
@@ -798,7 +798,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     await reading
     const reads = await answerEach(() => state(key, lost, 2, [fin], [approval]))
     assert.equal(acpStore.get().conversations[key]?.epoch, lost, `the stream's start is taken, read ${reads} times`)
-    assert.equal(reads, 1, "read afresh, once")
+    assert.equal(reads, 1, "read once")
     assert.equal(approvalShown(key), "approve", "and its approval is shown")
   }
 
@@ -821,6 +821,30 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     assert.deepEqual(taken, [`${asked}:1`], "the start's answer goes to its caller's take")
     await answerEach(() => state(key, lost, 1, [fin], [approval]))
     assert.equal(acpStore.get().conversations[key]?.epoch, lost, "and the stream's start is taken after it")
+    assert.equal(approvalShown(key), "approve", "with its approval")
+  }
+
+  // A read with a record and a caller's own take (a start's restore, `restorePendingStart`, reads the Session it
+  // holds) across the same restart, answered at the record: the answer still goes to that take, which adopts the start
+  // (its draft key, the follow-ups typed while it started), and the stream's start is read after it.
+  {
+    const key = "held-take-across-lost-root", held = "g3.takeroot.a", lost = "g1.lostroot.h"
+    fresh()
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    let answer: (snapshot: LiveSnapshot) => void = () => {}
+    const taken: string[] = []
+    const reading = readLive(key, () => new Promise<LiveSnapshot>((done) => { answer = done }), (snapshot) => {
+      taken.push(`${snapshot.epoch}:${snapshot.revision}`)
+      applyLiveSnapshot(snapshot)
+    })
+    await turn()
+    applyLiveBatch({ id: key, revision: 1, epoch: lost, updates: [], permissions: [approval] })
+    answer(state(key, held, 3, [fin]))
+    await reading
+    assert.deepEqual(taken, [`${held}:3`], "the answer goes to its caller's take")
+    const reads = await answerEach(() => state(key, lost, 1, [fin], [approval]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, lost, `and the stream's start is taken after it, read ${reads} times`)
+    assert.equal(reads, 1, "by the batch's own read")
     assert.equal(approvalShown(key), "approve", "with its approval")
   }
 
@@ -863,8 +887,9 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
   }
 
   // A stray batch of a start the window can't order while two reads of the Session are out, the host still the one it
-  // holds: the newer read's answer at its record is refused and the host read afresh, whose answer is taken and says
-  // the start held is current. The older read's answer of that start is then the stream's word again, and is taken
+  // holds: the batch's own read answers the start held, taken without saying it's current, so the stray batch still
+  // waits and reads once more. That read went out after the batch, so its answer says the start held is current, and
+  // the stray batch is past. The older read's answer of that start is then the stream's word again, and is taken
   // without another read.
   {
     const key = "stray-start-said", held = "g1.saidroot.a", stray = "LegacySaid01"
@@ -887,7 +912,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
       read(state(key, held, 3, [fin]))
       for (let wait = 0; wait < 6; wait += 1) await turn()
     }
-    assert.equal(reads, 2, "the batch's read, refused, then the fresh read")
+    assert.equal(reads, 2, "the batch's read, then one after it")
     bridgeReads.shift()!(state(key, held, 3, [fin]))
     await first
     for (let wait = 0; wait < 6; wait += 1) await turn()
