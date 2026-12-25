@@ -5715,6 +5715,36 @@ test("a busy cloud's Retry-After reads the list again then, and a list no sign i
   }
 })
 
+test("the list read's own devices call answering is no cloud answering again, so spent signs stay spent on a slow link", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  let requested: ((call: CloudCall) => void) | undefined
+  machine.account.sessionListings = async () => {
+    reads += 1
+    // The read's own devices call answers, small; another call on the same slow link goes unanswered, then the list does.
+    requested?.({ route: "devices.list", outcome: "ok", status: 200, ms: 0 })
+    requested?.({ route: "rules.read", outcome: "unreachable", ms: 15_000 })
+    await new Promise((resolve) => setTimeout(resolve, 2))
+    throw new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable")
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let answered: (() => void) | undefined
+  machine.account.onThreadListings = () => () => {}
+  machine.account.onAccountAnswered = (listener) => ((answered = listener), () => {})
+  machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
+  const { router } = conversations(machine.account, join(testScratch("mako-list-own-route-"), "conversations.json"))
+  await router.start()
+  await until("the first read", () => reads === 1)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  for (let pong = 0; pong < 10; pong++) {
+    answered?.()
+    await new Promise((resolve) => setTimeout(resolve, 15))
+  }
+  assert.equal(reads, 2, "the pong spends its one read; the read's own devices call gives it no other")
+  await router.dispose()
+})
+
 for (const [name, retryMs] of [["now", 0], ["in a day", 86_400_000]] as const)
   test(`a busy cloud that keeps saying to ask again ${name} has its time read once, never back to back`, async () => {
     const machine = await cloudMachine()

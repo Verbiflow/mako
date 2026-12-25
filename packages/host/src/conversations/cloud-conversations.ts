@@ -4237,19 +4237,19 @@ export class CloudConversations {
       if (down) return void (this.#cloudDown = down)
       if (call.outcome !== "ok") return
       const failed = this.#listFailure
+      // Only a call begun after the read it's heard against began, and none of that read's own, is news of the list: the
+      // devices' read beside the list answers as the list fails, and says nothing new.
+      const begun = performance.now() - call.ms
+      const news = failed !== undefined && (this.#listing ? begun > this.#readBegan && !LIST_READ_ROUTES.has(call.route) : begun >= failed.at)
       // The cloud answering again after the list's last read failed while it failed other calls the same way: what the
       // list lacked may be back, so each cure has its read again. A list that failed while the rest answered, or failed
       // another way, says nothing of it, so a route that keeps failing and answering never reads it again.
-      if (failed?.downWith && this.#cloudDown) {
+      if (news && failed.downWith && this.#cloudDown) {
         failed.tried.clear()
         failed.downWith = false
       }
       this.#cloudDown = undefined
-      if (!failed) return
-      // Only a call begun after the read it's heard against began, and none of that read's own: the devices' read beside
-      // the list answers as the list fails, and says nothing new.
-      const begun = performance.now() - call.ms
-      if (this.#listing ? begun > this.#readBegan && !LIST_READ_ROUTES.has(call.route) : begun >= failed.at) this.#cure("answer")
+      if (news) this.#cure("answer")
     })
     void this.#readList()
   }

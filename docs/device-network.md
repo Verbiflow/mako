@@ -427,7 +427,8 @@ read again on a sign that what it lacked may be back, never on a timer of its ow
 Each gives one read for each way the list fails in a row. A read a sign gave that fails the same way says the sign
 wasn't what it lacked, so a cloud that answers everything but the list is read a few times, not on every answer. Only
 when the list's last read failed while the cloud failed other calls the same way (no answer, busy, or its server
-failing) does the cloud answering again give each sign its read back, once. A refusal, an answer this build can't read,
+failing) does the cloud answering again give each sign its read back, once, and only a call begun after the list's
+read, none of that read's own, says it answers again. A refusal, an answer this build can't read,
 or a list that failed while the rest answered is the list's own, so another route failing and answering again, as a
 polled one may every 45 s, never reads it. A busy cloud that says when to ask again (`Retry-After`) is read again then:
 its own time, not a guess. That time is one more sign, spent like the others, so a cloud that keeps saying "now" is
