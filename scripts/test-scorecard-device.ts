@@ -75,6 +75,7 @@ try {
     [["--role", "device", "--driver-silence", "1000", "--listen", "1", "--run", "0a1b2c3d"], /--driver-silence is a test's/],
     [["--role", "device", "--driver-silence", "2m"], /--driver-silence is milliseconds, not "2m"/],
     [["--role", "device", "--driver-silence", "0"], /--driver-silence is milliseconds, not "0"/],
+    [["--role", "device", "--driver-silence", "Infinity"], /--driver-silence is milliseconds, not "Infinity"/],
   ] as const) {
     const refusal = spawnSync(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", ...args], { encoding: "utf8", timeout: 60_000, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" } })
     assert.ok(refusal.status !== 0 && refused.test(refusal.stderr), `refused: ${args.join(" ")}: ${refusal.status} ${refusal.stderr.slice(-300)}`)
