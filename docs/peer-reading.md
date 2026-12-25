@@ -873,10 +873,24 @@ on without it, and nothing is read from the saved copies. The listing's refusal 
 read, so a moment's hold on the withdrawals file leaves them off until the next listing instead.
 
 An owner's refusal that neither file takes, or that comes while the cache is closed, is kept beside
-them (`peer-refusals-held.json`, digests only, like a pending withdrawal), and the views are told at
-once. The next open records it before anything is read and then lets the file go; if it can't yet,
-that launch's cache stays closed, so the copy the owner refused is never read again. Only a folder
-this desktop can't write at all loses it, and that is logged.
+them in a database of its own (`peer-refusals-held.db`, digests only, like a pending withdrawal), and
+the views are told at once. A fault in the withdrawal itself (an error that isn't the file's state)
+fails closed the same way: the cache closes and the refusal is kept before the fault is thrown.
+Every open reads those refusals first and leaves their copies out of every read (`readable`), so
+honouring one needs no write: the cache opens and serves everything else, and the listing marks the
+copy refused. It then records each as any other and takes it from the file; one the store can't take
+yet (both files busy, read-only, damaged) stays held for a later open. A reason a later build added
+still hides its copy, and stays for the build that knows it. SQLite keeps each hold whole and
+durable (`synchronous=EXTRA`), two hosts on one folder add theirs in turn, and the file is capped at
+1 MiB, thousands of refusals. A file it can't read may have named any copy, so that open lets go of
+every saved copy (it's only a cache) and then the file; a store that can't let them go yet reads none
+of them that launch. Neither closes the cache or drops the desktop's reading.
+
+What still loses a refusal, each logged where it happens: a folder this desktop can't write at all,
+a full held file, a crash before the hold is written, and a rollback to a build before this one,
+which doesn't read the file. A held refusal also isn't tied to a store or a time: a copied or reset
+data folder still applies it, and one held and then lifted by the owner in the same launch is
+applied again at the next open until the owner's head confirms access. Both err toward hiding.
 
 The first open after an upgrade from a build that kept no owner's revision adds that column, and
 every read needs it, so a store that can't be written then (and any store that can't open) leaves
