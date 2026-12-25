@@ -712,6 +712,42 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     assert.ok(now === undefined || now.revision === 5, `the window holds nothing, or the stream's newest; it holds ${now?.revision} of ${now?.epoch}`)
   }
 
+  // Two reads out of a Session when its host restarts on a data root whose record was lost, its generation begun again,
+  // and asks the person: answered late, both of the start before, neither is the current host's word. Taken, the
+  // first said that start was current again, and the second's take dropped every batch of the stream's start as past,
+  // its approval never shown and nothing read again. (Seed 237 of the generated runs.)
+  {
+    const key = "restarted-lost-root", held = "g3.heldroot.a", lost = "g1.lostroot.b"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    const first = readBackLive(key)
+    const second = hydrateLive(key)
+    await turn()
+    applyLiveBatch({ id: key, revision: 2, epoch: lost, updates: [] })
+    applyLiveBatch({ id: key, revision: 3, epoch: lost, updates: [], permissions: [approval] })
+    bridgeReads.shift()!(state(key, held, 3, [fin]))
+    await first
+    bridgeReads.shift()!(state(key, held, 3, [fin]))
+    await second
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    let reads = 0
+    for (let quiet = 0; quiet < 2;) {
+      const read = bridgeReads.shift()
+      if (!read) {
+        quiet += 1
+        await clock.advance(8_000)
+        continue
+      }
+      reads += 1
+      read(state(key, lost, 3, [fin], [approval]))
+      for (let wait = 0; wait < 6; wait += 1) await turn()
+    }
+    assert.equal(acpStore.get().conversations[key]?.epoch, lost, `the stream's start is taken, read ${reads} times`)
+    assert.equal(approvalShown(key), "approve", "and its approval is shown")
+    acpStore.set({ activeKey: null })
+  }
+
   // A read out of a Session its host stops listing here: its answer, newer than anything the window took, speaks for a
   // Session no longer listed, and never brings it back with its ask.
   {
