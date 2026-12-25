@@ -945,6 +945,10 @@ test("the copies' store a newer build raised is neither swept nor repacked", asy
     copies.stop()
     assert.deepEqual(tried, { backlog: 0, repack: 0 }, "a store this build only reads is left as it is")
     assert.deepEqual(warned, [], "with nothing to say about it")
+    const raised = openStore(folder, "store", COPIES)
+    assert.equal(raised.access, "read")
+    assert.equal(await raised.pushPin(), undefined, "and a push of it pins nothing, with no lock to be seen by")
+    await raised.close()
   } finally {
     Object.assign(RecordStore.prototype, { supersedeBacklog, repack })
     await rm(folder, { recursive: true, force: true })

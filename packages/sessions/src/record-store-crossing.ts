@@ -555,10 +555,10 @@ export class RecordStoreCrossing extends RecordStoreCore {
    * held stores none, so the push takes it itself. None where the lock can't be held (no local sockets, or on Linux a
    * name file that can't be made): a sweep couldn't see such a pin, and would drop what it keeps. Without one, a capture
    * while the push waits may drop what it carries, and the next push sends those chunks again: bytes, never a version.
+   * None in a store this build only reads (`access`): it drops nothing, so there's nothing to keep a version from.
    */
   async pushPin(): Promise<PushPin | undefined> {
-    if (!this.newestOnly || this.closed) return undefined
-    if (this.access !== "write") return { carried: new Map() }
+    if (!this.newestOnly || this.closed || this.access !== "write") return undefined
     return (await this.owner.locked()) ? { carried: new Map() } : undefined
   }
 
