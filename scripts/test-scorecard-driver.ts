@@ -219,11 +219,13 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       assert.deepEqual(failedStops, [`watcher ${watcherHost}`, `owner ${ownerHost}`], `the run stops each host itself, should it still be there (${what})`)
       assert.deepEqual(removed, allFolders, `and removes the folders each left (${what})`)
     } else {
-      // The watcher's host stops once signalled, at its 30 s: its second call had only what was left of them. The owner's
-      // device stopped nothing: the run stops its host, through
-      // the host's own stop by signal, and removes its folders.
+      // The watcher's host stops once signalled, at its 30 s: its second call had only what was left of them, so it
+      // stops well before 35 s, where a call given a fixed 10 s would end. A SIGTERM's own stop takes what it takes on
+      // a busy computer, hence 4 s to spare. The owner's device stopped nothing: the run stops its host, through the
+      // host's own stop by signal, and removes its folders.
       assert.deepEqual(couldnt, [], `with nothing it couldn't undo (${what}): ${said.slice(-3_000)}`)
-      assert.ok(stops.some((line) => new RegExp(`^\\[watcher\\] host ${watcherHost} stopped in 30\\.\\d s \\(its quit call failed: it didn't answer in time\\)$`).test(line)), `the watcher's host, slow to answer, stops once signalled at 30 s (${what}): ${stops.join("; ")}`)
+      const slowStop = stops.map((line) => new RegExp(`^\\[watcher\\] host ${watcherHost} stopped in (\\d+\\.\\d) s \\(its quit call failed: it didn't answer in time\\)$`).exec(line)?.[1]).find(Boolean)
+      assert.ok(slowStop !== undefined && Number(slowStop) >= 30 && Number(slowStop) < 34, `the watcher's host, slow to answer, stops once signalled at 30 s (${what}): ${stops.join("; ")}`)
       assert.deepEqual(ended, [`owner ${ownerHost}`], `the run stopped the owner's host itself (${what})`)
       assert.deepEqual(removed, ownerFolders, `and removed the owner's folders (${what})`)
     }
