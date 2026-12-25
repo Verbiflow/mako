@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs"
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs"
 import { isAbsolute, relative, resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { pathToFileURL } from "node:url"
@@ -78,6 +78,89 @@ function connect(path: string, access: ReadOnlyAccess, options: ReadOnlyOpenOpti
   } catch (error) {
     database.close()
     throw error
+  }
+}
+
+/** How far past the indexed frames a pending commit is looked for; a longer one still counts as pending. */
+const PENDING_FRAMES = 4096
+
+/**
+ * A commit a writer has put in `-wal` that the wal-index in `-shm` doesn't hold yet, so no reader sees it yet. SQLite
+ * writes a commit's frames, syncs them when `synchronous` asks (FULL, or each commit with `fullfsync`), and only then
+ * indexes them; a look made on the write to `-wal` can come in between and read the store as it was. The index is
+ * updated through a shared mapping, which raises no file event, so the look that missed it is the last one unless the
+ * commit is followed until it's seen. Read here as SQLite reads it: the index header (two copies, equal unless being
+ * written), its frame count and salts, then each frame header past that count that carries the same salts, until a
+ * commit frame.
+ *
+ * A read of `-shm` with ReadFile isn't promised to agree with the mapping SQLite writes it through on Windows, so
+ * nothing read here is taken as "nothing pending" unless it's consistent: both header copies equal and the index built,
+ * its salts the WAL header's when it holds any frame, and no frame past it a commit with the WAL header's salts. A
+ * header half written, an index not built, one older than the WAL it's of, or a file that can't be read for any reason
+ * but its absence counts as pending, so a torn, stale or refused read costs checks, never a missed commit. A passing
+ * state costs one check more; one that stays (a file that's never readable, or a writer stopped mid-restart, below)
+ * is checked every `PENDING_CHECK_MAX_MS` (2 s, catalog.ts) until it reads otherwise or the store's watches end.
+ *
+ * Frames are matched to the WAL header's salts, not the index's. They are the same once the index holds a frame, but
+ * not while it holds none: a WAL made again after its last writer closed starts from an index recovery left with
+ * salts of zero, and its first writer picks new salts, writes them with the WAL header and the first commit's frames,
+ * and indexes them last. The other way an empty index's salts differ from the WAL header's is the moment a restart
+ * has set them and not yet written the header, when the old WAL's frames read as pending: one check more, or a
+ * check every 2 s until the next write if the writer stopped there.
+ *
+ * `files`: a store's watched files; each `-wal` among them is checked against its `-shm`. Returns a key naming the
+ * first pending commit found (where it is and its frame's checksum, so another commit in its place is another key),
+ * or null when none is or the files are missing.
+ */
+export function pendingCommit(files: readonly string[]): string | null {
+  for (const wal of files) {
+    if (!wal.endsWith("-wal")) continue
+    const pending = pendingCommitIn(wal.slice(0, -4))
+    if (pending) return `${wal}:${pending}`
+  }
+  return null
+}
+
+const WAL_HEADER = 32
+const FRAME_HEADER = 24
+
+function pendingCommitIn(database: string): string | null {
+  const read = (fd: number, length: number, position: number): Buffer => {
+    const buffer = Buffer.alloc(length)
+    return buffer.subarray(0, readSync(fd, buffer, 0, length, position))
+  }
+  let index: number | null = null
+  let log: number | null = null
+  try {
+    index = openSync(`${database}-shm`, "r")
+    log = openSync(`${database}-wal`, "r")
+    const header = read(log, WAL_HEADER, 0)
+    // An empty WAL holds nothing; one shorter than its header is being written.
+    if (header.length === 0) return null
+    if (header.length < WAL_HEADER) return "wal"
+    if ((header.readUInt32BE(0) & ~1) !== 0x377f0682) return null
+    const headers = read(index, 96, 0)
+    // A header half written or not built yet: what's being indexed isn't seen yet.
+    if (headers.length < 96 || headers[12] !== 1 || !headers.subarray(0, 48).equals(headers.subarray(48, 96))) return "index"
+    // In the machine's byte order: little-endian on every platform Mako runs on.
+    const indexed = headers.readUInt32LE(16)
+    const salts = header.subarray(16, 24)
+    // An index with frames indexed but salts other than its WAL's is older than it, a read of a stale view.
+    if (indexed > 0 && !headers.subarray(32, 40).equals(salts)) return "stale"
+    const frame = FRAME_HEADER + header.readUInt32BE(8)
+    for (let next = indexed; next < indexed + PENDING_FRAMES; next++) {
+      const at = read(log, FRAME_HEADER, WAL_HEADER + next * frame)
+      if (at.length < FRAME_HEADER || !at.subarray(8, 16).equals(salts)) return null
+      if (at.readUInt32BE(4) !== 0) return `${indexed}:${next}:${at.subarray(16, 24).toString("hex")}`
+    }
+    return `${indexed}:more`
+  } catch (error) {
+    // A missing file holds nothing; any other failure (a sharing violation on Windows, a busy file) leaves it unread.
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
+    return `unread:${error instanceof Error && "code" in error ? String(error.code) : "error"}`
+  } finally {
+    if (index !== null) closeSync(index)
+    if (log !== null) closeSync(log)
   }
 }
 

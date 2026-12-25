@@ -5,7 +5,7 @@ import type { Stats } from "node:fs"
 import { OPENCODE_ASSISTANT_CONTENT, OPENCODE_LEGACY_PARTS, OPENCODE_MESSAGES, OpenCodeSavedTokens, openCodeTokens } from "../harnesses/opencode.js"
 import { tokenSum } from "../harnesses/tokens.js"
 import { removeSessionRows } from "../sqlite-removal.js"
-import { openReadOnly, type NativeStores } from "../read-only-sqlite.js"
+import { openReadOnly, pendingCommit, type NativeStores } from "../read-only-sqlite.js"
 import { ownedRows, placeholders, type RecordRoot, type SessionRecords } from "../harness-records.js"
 import { statedVersion, type RecordWriterRule } from "../record-writers.js"
 import type { ChildTranscript } from "../children.js"
@@ -124,6 +124,10 @@ export class OpenCodeProvider implements SessionProvider {
   private readonly databases: string[]
   private snapshots = new Map<string, Snapshot>()
   private held = new Map<string, { database: DatabaseSync; identity: string }>()
+  /** By database, each session `statShared` last stamped: the gate it was stamped at, and the stamp. */
+  private shared = new Map<string, Map<string, { identity: string; gate: string; file: NativeFile }>>()
+  /** How many times `releaseShared` has run: a look that began before a release keeps no stamps. */
+  private releases = 0
 
   private readonly stores: NativeStores
 
@@ -220,6 +224,78 @@ export class OpenCodeProvider implements SessionProvider {
     }
   }
 
+  /** A commit its SQLite store hasn't indexed yet (`pendingShared`). */
+  pendingShared(files: string[]): string | null {
+    return pendingCommit(files)
+  }
+
+  /** Nothing watches the store any more: its sessions' stamps aren't kept for a look that won't come. */
+  releaseShared(files: string[]): void {
+    this.releases++
+    for (const file of files) this.shared.delete(file)
+  }
+
+  /**
+   * `stat` for several sessions at once, one query a database: the same session query, its sessions picked by key, so
+   * a write to one session is told only to the run watching it. That query reads every message of each session (its
+   * newest `time_updated`, which no index holds), so where the store keeps each session's event sequence it first
+   * reads a gate by key (`sessionGates`), and stamps again only the sessions whose gate moved.
+   */
+  async statShared(paths: string[]): Promise<Map<string, NativeFile> | null> {
+    const groups = new Map<string, { database: string; table: "session" | "session_v2"; ids: Map<string, string> }>()
+    for (const path of paths) {
+      const target = parseSessionPath(path, this.databasePaths())
+      if (!target) continue
+      const table = target.v2 ? "session_v2" : "session"
+      const key = `${target.database}\n${table}`
+      const group = groups.get(key) ?? { database: target.database, table, ids: new Map<string, string>() }
+      group.ids.set(target.id, path)
+      groups.set(key, group)
+    }
+    const found = new Map<string, NativeFile>()
+    const releases = this.releases
+    for (const { database: file, table, ids } of groups.values()) {
+      const opened = await this.connection(file)
+      if (!opened) return null
+      const { database, info } = opened
+      const identity = this.held.get(file)?.identity ?? ""
+      const kept = this.shared.get(file)
+      const next = new Map<string, { identity: string; gate: string; file: NativeFile }>()
+      try {
+        const kind = table === "session_v2" ? "current" : storeKind(database, file)
+        if (!kind) continue
+        const gates = kind === "current" && hasTable(database, "event_sequence") ? sessionGates(database, table, [...ids.keys()]) : null
+        const stale: string[] = []
+        for (const [id, path] of ids) {
+          const gate = gates?.get(id)
+          const last = kept?.get(path)
+          if (gate !== undefined && last?.identity === identity && last.gate === gate) {
+            found.set(path, last.file)
+            next.set(path, last)
+          } else stale.push(id)
+        }
+        for (const row of stale.length > 0 ? sessionRowsOf(database, kind, stale, table) : []) {
+          const path = ids.get(row.id)
+          if (!path) continue
+          // The newest write the stamp takes in, a message's as much as the row's: `revisionOf` keeps it in thousands.
+          const stamped = { path, bytes: row.revision, mtimeMs: Math.max(row.updatedAt ?? 0, Math.floor(row.revision / 1000)), revision: rowState(row), storeBytes: info.size }
+          found.set(path, stamped)
+          // The gate read before the stamp: a write between the two moves the gate again, so it's stamped again.
+          const gate = gates?.get(row.id)
+          if (gate !== undefined) next.set(path, { identity, gate, file: stamped })
+        }
+        // A release while this look awaited its stat lets go of what it found, since nothing may watch the store any
+        // more. Any store's release counts: a look that crosses one keeps nothing new, and the next look stamps again.
+        if (this.releases === releases) this.shared.set(file, next)
+      } catch {
+        this.shared.delete(file)
+        this.drop(file)
+        return null
+      }
+    }
+    return found
+  }
+
   /**
    * The connection to the database at `path` that every read here shares:
    * held until the file is replaced or a strict snapshot of it goes stale,
@@ -239,6 +315,7 @@ export class OpenCodeProvider implements SessionProvider {
   }
 
   private drop(path: string): void {
+    this.shared.delete(path)
     this.held.get(path)?.database.close()
     this.held.delete(path)
   }
@@ -246,6 +323,7 @@ export class OpenCodeProvider implements SessionProvider {
   close(): void {
     for (const { database } of this.held.values()) database.close()
     this.held.clear()
+    this.shared.clear()
   }
 
   async peek(file: NativeFile): Promise<ThreadRef | null> {
@@ -522,9 +600,42 @@ function sessionRows(
 ): SessionRow[] {
   const other = sessionTable === "session" ? "session_v2" : "session"
   const rows = database
-    .prepare(sessionQuery(kind, false, sessionTable, hasColumn(database, sessionTable, "revert"), hasTable(database, other) ? other : undefined))
+    .prepare(sessionQuery(kind, "all", sessionTable, hasColumn(database, sessionTable, "revert"), hasTable(database, other) ? other : undefined))
     .all(limit)
   return rows
+    .map(parseSessionRow)
+    .filter((row): row is SessionRow => row !== null)
+}
+
+/**
+ * A gate on each session's stamp, read by key: its row's own columns, its event sequence and its newest message's
+ * sequence number. OpenCode writes a session's messages and row only from the projector of one of its events, in the
+ * transaction that moves the session's `event_sequence` row (`commitDurableEvent`), so a stamp can't move while its
+ * gate stays. The newest sequence number, read through `session_message(session_id, seq)`, moves with a message added
+ * or taken off the end whichever way it was written.
+ */
+function sessionGates(database: DatabaseSync, sessionTable: string, ids: string[]): Map<string, string> {
+  const gates = new Map<string, string>()
+  const rows = database
+    .prepare(
+      `SELECT s.id AS id, s.time_updated AS updated, s.title AS title, s.directory AS directory, s.time_archived AS archived,
+              (SELECT e.seq FROM event_sequence e WHERE e.aggregate_id = s.id) AS events,
+              (SELECT MAX(m.seq) FROM session_message m WHERE m.session_id = s.id) AS newest
+       FROM ${sessionTable} s WHERE s.id IN (SELECT value FROM json_each(?))`
+    )
+    .all(JSON.stringify(ids))
+  for (const row of rows) {
+    const id = stringValue(row.id)
+    if (id) gates.set(id, JSON.stringify([row.updated, row.title, row.directory, row.archived, row.events, row.newest]))
+  }
+  return gates
+}
+
+/** The sessions of `ids` in the store, by the query `sessionRow` reads one with. */
+function sessionRowsOf(database: DatabaseSync, kind: StoreKind, ids: string[], sessionTable: string): SessionRow[] {
+  return database
+    .prepare(sessionQuery(kind, "some", sessionTable, hasColumn(database, sessionTable, "revert")))
+    .all(JSON.stringify(ids))
     .map(parseSessionRow)
     .filter((row): row is SessionRow => row !== null)
 }
@@ -536,7 +647,7 @@ function sessionRow(
   sessionTable = "session"
 ): SessionRow | null {
   const stored = database
-    .prepare(sessionQuery(kind, true, sessionTable, hasColumn(database, sessionTable, "revert")))
+    .prepare(sessionQuery(kind, "one", sessionTable, hasColumn(database, sessionTable, "revert")))
     .get(id)
   return stored ? parseSessionRow(stored) : null
 }
@@ -549,11 +660,13 @@ function sessionRow(
  * whole in `session`. A store OpenCode 2 created has no `session` table at
  * all. `shadow` is the other generation's table, when the store has both.
  * `staged` says the table has a `revert` column, which stores from before
- * `/undo` lack.
+ * `/undo` lack. `pick` reads one session by id, the sessions a JSON array of
+ * ids names (by the table's key, child sessions included), or every top-level
+ * session, newest first.
  */
 function sessionQuery(
   kind: StoreKind,
-  one: boolean,
+  pick: "one" | "some" | "all",
   sessionTable: string,
   staged: boolean,
   shadow?: "session" | "session_v2"
@@ -570,14 +683,18 @@ function sessionQuery(
   const model = kind === "current" ? ", s.model AS model" : ""
   // Equal times keep the v1 copy, which a migration wrote whole.
   const newer = shadow === "session" ? ">=" : ">"
-  const where = one
+  const where = pick === "one"
     ? "s.id = ?"
-    : shadow
+    : pick === "some"
+      ? "s.id IN (SELECT value FROM json_each(?))"
+      : shadow
       ? `s.parent_id IS NULL AND NOT EXISTS (SELECT 1 FROM ${shadow} other WHERE other.id = s.id AND other.time_updated ${newer} s.time_updated)`
       : "s.parent_id IS NULL"
-  const suffix = one
+  const suffix = pick === "one"
     ? "LIMIT 1"
-    : "ORDER BY s.time_updated DESC, s.id DESC LIMIT ?"
+    : pick === "some"
+      ? ""
+      : "ORDER BY s.time_updated DESC, s.id DESC LIMIT ?"
   return `SELECT s.id AS id, s.directory AS directory, s.title AS title,
                  s.time_created AS time_created, s.time_updated AS time_updated,
                  s.time_archived AS time_archived, ${staged ? "s.revert" : "NULL"} AS revert, p.worktree AS project_worktree,

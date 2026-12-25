@@ -35,7 +35,7 @@ import { devinCliDirectory } from "./devin-location.js"
 import { createHash } from "node:crypto"
 import { readFile, stat } from "node:fs/promises"
 import { removeSessionRows } from "../sqlite-removal.js"
-import type { NativeStores } from "../read-only-sqlite.js"
+import { pendingCommit, type NativeStores } from "../read-only-sqlite.js"
 import { ownedRows, type RecordRoot, type SessionRecords } from "../harness-records.js"
 import type { ChildTranscript } from "../children.js"
 import { DevinChildLinks, devinChildPath } from "./devin-cli-children.js"
@@ -225,10 +225,7 @@ export class DevinCliProvider implements SessionProvider {
     try {
       const stored = db
         .prepare(
-          `SELECT s.id AS id, s.last_activity_at AS activity,
-                  COALESCE(s.main_chain_id, -1) AS top,
-                  s.title AS title, s.working_directory AS cwd
-           FROM sessions s WHERE s.hidden = 0`
+          `${SESSION_STAMP} WHERE s.hidden = 0`
         )
         .all()
       const rows = stored
@@ -259,16 +256,46 @@ export class DevinCliProvider implements SessionProvider {
     try {
       const stored = db
         .prepare(
-          `SELECT s.id AS id, s.last_activity_at AS activity,
-                  COALESCE(s.main_chain_id, -1) AS top,
-                  s.title AS title, s.working_directory AS cwd
-           FROM sessions s WHERE s.id = ? AND s.hidden = 0`
+          `${SESSION_STAMP} WHERE s.id = ? AND s.hidden = 0`
         )
         .get(id)
       const row = stored && parseDiscoveryRow(stored)
       if (!row) return null
       const locked = await lockedSessionIds(this.lockPath(), [row.id])
       return this.fileOf(row, info.mtimeMs, info.size, locked.has(row.id))
+    } catch {
+      this.resetConnection()
+      return null
+    }
+  }
+
+  /** A commit its SQLite store hasn't indexed yet (`pendingShared`). */
+  pendingShared(files: string[]): string | null {
+    return pendingCommit(files)
+  }
+
+  /**
+   * `stat` for several sessions at once, in one query by the table's key, so a write to one session is told only to
+   * the run watching it. Without the lock look: a lock taken or let go writes no entry.
+   */
+  async statShared(paths: string[]): Promise<Map<string, NativeFile> | null> {
+    const ids = new Map<string, string>()
+    for (const path of paths) {
+      const id = idOf(path)
+      if (id && !devinChildPath(path)) ids.set(id, path)
+    }
+    const info = await stat(this.dbPath()).catch(() => null)
+    const db = info && (await this.connection())
+    if (!info || !db) return null
+    try {
+      const found = new Map<string, NativeFile>()
+      const rows = db.prepare(`${SESSION_STAMP} WHERE s.id IN (SELECT value FROM json_each(?)) AND s.hidden = 0`).all(JSON.stringify([...ids.keys()]))
+      for (const stored of rows) {
+        const row = parseDiscoveryRow(stored)
+        const path = row && ids.get(row.id)
+        if (row && path) found.set(path, this.fileOf(row, info.mtimeMs, info.size, false))
+      }
+      return found
     } catch {
       this.resetConnection()
       return null
@@ -1112,6 +1139,11 @@ function parseSubagentCompletion(text: string): {
 function unchangedUpdate(nextByte: number): SessionUpdate {
   return { entries: [], nextByte, replace: false }
 }
+
+/** What a session's stamp is made of: its row's activity, newest node, name and folder. */
+const SESSION_STAMP = `SELECT s.id AS id, s.last_activity_at AS activity, COALESCE(s.main_chain_id, -1) AS top,
+       s.title AS title, s.working_directory AS cwd
+  FROM sessions s`
 
 function parseDiscoveryRow(fields: SqliteFields): DiscoveryRow | null {
   if (!isStringValue(fields.id) || !fields.id) return null

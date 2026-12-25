@@ -490,7 +490,50 @@ the provider's `entryPaths`: a watch of each file, which hears a write to one
 held open on every platform, nothing decoded and nothing looked at between
 writes; not a database every Session shares that holds none of its entries,
 like Codex's names), so each write reaches its tail read within
-`READ_EVERY_MS`. Its row, capture and push keep the pace of a Session nobody
+`READ_EVERY_MS`. A store every Session of a harness shares (OpenCode's,
+Devin's CLI's and Cursor's desktop chats' databases, and the index every
+Cursor SDK agent streams its runs into) changes whichever Session writes,
+so a write to one of those files (the provider's `sharedPaths`) is checked
+first: the watched Sessions' stamps are read in one query by key (its
+`statShared`, over the columns its `stat` reads; for an SDK agent its row,
+the whole rows of its latest and active runs with their newest streamed
+events, and its run count, as the SDK writes an older run again only to
+patch a finished run's usage, as read in @cursor/sdk 1.6.0's writers and
+to be read again when it moves), only when a write is heard,
+and only the runs whose stamp moved are told. A look is a query on the
+daemon's thread: the next starts `WRITE_TELL_MS` after one ends, or
+`SLOW_LOOK_PACE_MS` after one slower than `SLOW_LOOK_MS`. OpenCode's stamp
+reads every message of a session for its newest time, which no index holds,
+so where the store keeps each session's event sequence (every message write
+is a projector's, in the transaction that moves it) that row, the session's
+own row and its newest message number are read first, and only sessions
+whose gate moved are stamped again. A look starts on the loop's next turn,
+never in the watch's own callback: macOS watches a file again only once that
+callback returns, so a write made while it ran would go unheard. Before its
+query a look asks the provider for a commit on disk its readers can't see
+yet (`pendingShared`; a SQLite store answers with `pendingCommit`): SQLite
+writes a commit's frames to `-wal`, syncs them when `synchronous` is FULL,
+and only then indexes them in `-shm` through a shared mapping, which raises
+no file event, so a look between the two reads the store as it was and
+nothing would wake another. One that is pending is followed by that check
+alone, a few small reads and no query, `WRITE_TELL_MS` after the look and
+twice as long each time up to `PENDING_CHECK_MAX_MS`, until its answer
+changes (the commit is seen, the store moved past it, or it's gone), and
+then the store is looked at; following ends with the store's watches. A
+commit's key is where it is and its frame's checksum, so another written
+in its place is followed from the start. One a writer left when it stopped
+part way may never be seen, as Mako's own connection keeps the index and the
+next writer writes over it: held for 10 minutes that is about 300 checks and
+one look. Only a consistent index counts as settled (both header copies
+equal and built, its salts its WAL's, nothing past it a commit), so a torn
+or stale read of `-shm` costs a check more, never a missed commit
+(`packages/sessions/test/pending-commit.mjs`). A Session with
+nothing to compare (just watched, unstamped, its store unreadable or replaced
+on disk) is told, and so is one whose stamp is as late as the look, which a
+later write in the same millisecond could share
+(`packages/sessions/test/shared-store-moves.mjs`). Before, each write told
+every run watching one of the store's Sessions, and each read its tail for
+nothing. Its row, capture and push keep the pace of a Session nobody
 reads (`WRITE_PACE_MS`); before the watch, on macOS a file its harness holds
 open (Codex's rollout) was seen only then, and a Codex run's steps showed up
 to 15 s late (`test-followed-run-writes.ts`). The watch ends with the run:

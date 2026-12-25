@@ -94,6 +94,36 @@ export interface SessionProvider {
   stat?(path: string): Promise<NativeFile | null>
 
   /**
+   * `stat` for several sessions of one store many sessions share (`rescanRoot`), read in one query over the same
+   * columns: what a write to that store is checked against before it tells the agent runs watching its sessions
+   * (`watchWrites`), so a write to one session tells only that session's run. The query looks the asked sessions up by
+   * key, so its cost is set by the sessions asked about, not by how many the store holds. A session missing from the answer is told, and
+   * null (the store can't be read just now) tells every run watching it. Each answer's `mtimeMs` is the time of the
+   * newest write its stamp takes in: one as late as the look may be shared by a later write, so it's told again.
+   * Unset: every write to the store tells them all.
+   */
+  statShared?(paths: string[]): Promise<Map<string, NativeFile> | null>
+
+  /**
+   * Which of a session's watched files (`entryPaths`) every session of its store writes too: a write to one of them is
+   * checked with `statShared`, and a write to the session's others tells its run at once. Defaults to all of them where
+   * `rescanRoot` says the session's store is shared, and to none elsewhere.
+   */
+  sharedPaths?(path: string): string[]
+
+  /**
+   * A write to a shared store's files (`sharedPaths`) its readers can't see yet, as a key naming it, or null: a commit
+   * the store has on disk but not yet where a reader looks. Checked before `statShared`'s query, and then again, cheaply
+   * and less often each time, until its answer changes, when the store is looked at: the write that makes it seen may
+   * raise no file event. A key names one commit, so another in its place is a change. A SQLite store answers with
+   * `pendingCommit`. Unset: a write is taken as seen once its file event comes.
+   */
+  pendingShared?(files: string[]): string | null
+
+  /** Nothing watches the shared store kept in `files` any more: let go of what `statShared` keeps for it. */
+  releaseShared?(files: string[]): void
+
+  /**
    * A write under the root may not be the session file itself — Grok keeps
    * `summary.json` beside `updates.jsonl`. Return the native file the catalog
    * should refresh, or null to ignore the event. Unset means the watched path

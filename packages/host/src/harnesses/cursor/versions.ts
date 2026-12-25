@@ -16,6 +16,11 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
  * ones later builds dropped, and 9 of the 11 pairs with the build made after
  * did; the rule is cautious about the other two (1.0.34 with 10.01, 1.0.37
  * with 10.14).
+ *
+ * Moving the SDK (here, in both package.json files and the lockfile) means reading its agent store's writers again:
+ * the sessions catalog's look at a shared `index.db` (`readCursorSdkAgentMoves`) stamps only an agent's row and its
+ * latest and active runs, because 1.6.0 writes an older run only to patch a finished run's usage or to put a whole
+ * record back. An SDK that writes older runs another way would leave a watching run untold of that write.
  */
 export const CURSOR_VERSIONS: HarnessVersions = {
   tested: "1.6.0",

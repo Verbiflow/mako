@@ -545,6 +545,62 @@ export function readCursorSdkAgentStamps(stores: NativeStores, indexPath: string
 }
 
 /**
+ * The asked agents' index facts, read by key: what a write to index.db is checked against before it tells a run
+ * watching one of them. Each agent's row; the whole row of its latest run (by turn) and of its active run, with how far
+ * each has streamed, found through `run_events`' key, a run with none told apart from one whose first is at 0; and how
+ * many runs it has, counted on the `(agent_id, turn_number)` index. The SDK writes an older run again only to patch a
+ * finished run's usage or when a whole record is put back, neither of which a run's entries hold: read from the writers
+ * of `@cursor/sdk` 1.6.0, the version package.json pins (`CURSOR_VERSIONS` records it as tested), and to be read
+ * again when it moves. So a look reads two runs an agent at any turn, and only the count grows with its runs, cheaply
+ * on the index: 0.4 ms a look for 10 agents of 10 runs and 1.6 ms of 1,000, where reading every run was 1.3 ms and
+ * 178 ms.
+ */
+export function readCursorSdkAgentMoves(stores: NativeStores, indexPath: string, agentIds: string[]): Map<string, CursorSdkAgentStamp> | null {
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
+  if (!database) return null
+  try {
+    const tables = new Set(database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('runs', 'run_events')").all().map((row) => stringValue(row["name"])))
+    const asked = JSON.stringify(agentIds)
+    const runs = new Map<string, Record<string, SQLOutputValue>[]>()
+    if (tables.has("runs")) {
+      const newest = tables.has("run_events") ? "(SELECT MAX(e.seq) FROM run_events e WHERE e.run_id = r.run_id)" : "NULL"
+      const hasActive = database.prepare("SELECT 1 FROM pragma_table_info('agents') WHERE name = 'active_run_id'").get() !== undefined
+      const active = hasActive ? "UNION SELECT a.active_run_id FROM agents a WHERE a.agent_id IN (SELECT value FROM json_each(?2))" : ""
+      const sql = `SELECT r.*, ${newest} AS mako_newest_event, (SELECT COUNT(*) FROM runs c WHERE c.agent_id = r.agent_id) AS mako_runs
+        FROM runs r WHERE r.run_id IN (
+          SELECT (SELECT l.run_id FROM runs l WHERE l.agent_id = j.value ORDER BY l.turn_number DESC LIMIT 1) FROM json_each(?1) j
+          ${active})
+        ORDER BY r.run_id`
+      for (const row of database.prepare(sql).all(asked, asked)) {
+        const agentId = stringValue(row["agent_id"])
+        if (agentId) runs.set(agentId, [...(runs.get(agentId) ?? []), row])
+      }
+    }
+    const moves = new Map<string, CursorSdkAgentStamp>()
+    for (const row of database.prepare("SELECT * FROM agents WHERE agent_id IN (SELECT value FROM json_each(?))").all(asked)) {
+      const agentId = stringValue(row["agent_id"])
+      if (!agentId) continue
+      const own = runs.get(agentId) ?? []
+      const facts = [row, ...own].map((fields) => Object.keys(fields).sort().map((key) => [key, fields[key]]))
+      const revision = createHash("sha256").update(JSON.stringify(facts)).digest("hex").slice(0, 16)
+      const updatedMs = Math.max(
+        0,
+        ...[row, ...own]
+          .map((fields) => stringValue(fields["updated_at"]))
+          .map((value) => (value ? Date.parse(value) : NaN))
+          .filter((value) => Number.isFinite(value))
+      )
+      moves.set(agentId, { revision, updatedMs })
+    }
+    return moves
+  } catch {
+    return null
+  } finally {
+    database.close()
+  }
+}
+
+/**
  * The agent whose index row moved most recently. A write to `index.db` is
  * the SDK recording a checkpoint or a run transition for exactly one agent,
  * and this is the cheapest honest guess at which one.

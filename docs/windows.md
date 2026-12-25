@@ -188,9 +188,16 @@ change time comes from the same clock and an in-place rewrite keeps its inode, s
 that write at its next one. A run watches only the files its entries are written to (`entryPaths`): Codex's state
 database, where every Codex thread's name is kept, changes about ten times a turn, and each change told every watched
 Codex run to read its tail. A harness that keeps every session's entries in one database (OpenCode, Devin CLI, Cursor's
-desktop store and its SDK index) can't be narrowed that way: each of its runs is still told at every session's write
-there. `packages/sessions/test/held-writes.mjs` feeds the catalog the sequences a Windows watch and a macOS watch
-report, `packages/sessions/test/write-watches.mjs` drives the watch through replaced, missing and failed files, and
+desktop store and its SDK index) can't be narrowed that way, so a write to one of those files is checked first: the
+watched sessions' stamps are read in one query by key (`statShared`) and only the runs whose stamp moved are told
+(`docs/providers.md`, `packages/sessions/test/shared-store-moves.mjs`). Before that query a look reads SQLite's index
+header in `-shm` with ReadFile, for a commit written but not yet indexed. SQLite writes that header through a mapped
+view, and Windows doesn't promise a ReadFile of the file agrees with the view, so a read that isn't consistent (the two
+header copies differing, the index not built, salts other than the WAL's, a WAL shorter than its header) counts as a
+commit pending: it's checked again, less often each time, until the read changes, then looked at. A torn read costs a
+check more, never a missed write (`packages/sessions/test/pending-commit.mjs`); it's not yet been run on Windows.
+`packages/sessions/test/held-writes.mjs` feeds the catalog the sequences a Windows watch and a macOS watch report,
+`packages/sessions/test/write-watches.mjs` drives the watch through replaced, missing and failed files, and
 `scripts/test-followed-run-writes.ts` drives a run's watch end to end.
 
 ## Joining an account from Windows
