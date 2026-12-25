@@ -41,8 +41,12 @@ const starts = startsFile(scratch)
 Object.assign(env, recordProcessStarts(starts))
 // The person's own sessions, open while this runs, are looked at for as long as they are: a host in their home isn't idle.
 // Its local folder, where it publishes its pipe, is that home's, as the launch guard's seal derives it for a launch
-// given a home of its own.
-if (windows) Object.assign(env, { USERPROFILE: scratch, LOCALAPPDATA: join(scratch, "AppData", "Local") })
+// given a home of its own. This process's client reads the pipe's secret from its own local folder, so it looks there too.
+if (windows) {
+  const local = join(scratch, "AppData", "Local")
+  Object.assign(env, { USERPROFILE: scratch, LOCALAPPDATA: local })
+  process.env.LOCALAPPDATA = local
+}
 // Windows draws a pipe for each start and publishes it; elsewhere the socket is named here, in a folder of its own.
 if (!windows) Object.assign(env, { HOME: scratch, MAKO_WEB_SOCKET: join(scratch, "run", "h.sock") })
 /** The harnesses the host finds, which it must leave alone while idle. */
