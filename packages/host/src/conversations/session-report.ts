@@ -1621,7 +1621,9 @@ export class SessionPublisher {
     sink?.from({
       head: (conversation) => this.#kept.head(conversation),
       open: (conversation) => this.#kept.open(conversation),
-      since: (conversation, after, reads) => this.#kept.since(conversation, after, reads),
+      // A watcher resuming a conversation this host doesn't publish now is sent none of what was kept of it: it reads the
+      // conversation again, and that read asks whether it's published, as the gateway's resend and a direct tail do.
+      since: (conversation, after, reads) => this.published(conversation) ? this.#kept.since(conversation, after, reads) : undefined,
       unwatched: (conversation) => this.#keepFor(conversation),
     })
     // Direct routes stopped (or another listener took over): what was numbered and kept only for their watchers goes.

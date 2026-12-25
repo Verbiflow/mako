@@ -744,6 +744,26 @@ test("a gap while a conversation wasn't published here is read again once, thoug
   rig.publisher.close()
 })
 
+test("a direct watcher back on a conversation unpublished while it was away is sent none of what it missed, only to read it again", () => {
+  const rig = publishedRig(true)
+  const seqs: number[] = []
+  const watchers = new DirectWatchers<string>("rt", (_watcher, frame) => void (frame.type === "event" && seqs.push(frame.event.seq)), () => ({ form: WHOLE_LIVE_FORM, numbered: true }), () => 1_000)
+  rig.publisher.direct(watchers)
+  watchers.watch("c", "mac", 0)
+  rig.batch()
+  const last = seqs.at(-1)!
+  // Its connection dropped: the conversation lingers for it, and what goes by is kept for its resume.
+  watchers.unwatch("c", "mac")
+  rig.batch()
+  rig.batch()
+  rig.published.delete("c")
+  const [notice, ...missed] = watchers.watch("c", "mac", last)
+  assert.deepEqual(missed, [], "none of what was kept goes")
+  assert.equal(notice?.type === "event" && readStreamNotice(notice.event.event.text)?.streamNotice, "reread", "it reads the conversation again, which asks whether it's published")
+  watchers.close()
+  rig.publisher.close()
+})
+
 test("a move's step alone missed while a conversation wasn't published here needs no reread: its next batch goes as it is", () => {
   const rig = publishedRig(true)
   rig.publisher.watch(rig.link, ["c"])
