@@ -71,7 +71,7 @@ import { wokeAfterRest, type WokeAfterRest } from "@/lib/woke-after-rest"
 import { keptEntries } from "@/lib/kept-entries"
 import { RowHeights, estimateRow, sameFacts, type KeptRow, type RowFacts } from "@/lib/row-heights"
 import { whenIdle } from "@/lib/idle"
-import { readAgainCount, readBeganAt, useReadAgain, whenReadAgain } from "@/state/transcript-owner"
+import { firstRefusalSince, readAgainCount, readBeganAt, useReadAgain, whenReadAgain } from "@/state/transcript-owner"
 import { unrepairedRead } from "@mako/host/contracts/live-conversations"
 
 /** Room to show the jump button, independent of the pixel rounding at the actual end. */
@@ -582,12 +582,6 @@ function HistoryEdge({
   )
 }
 
-/**
- * For each conversation, the count (`readAgainCount`) its released turns' last refused load was logged at: every turn
- * mounted is refused at once while the host can't confirm the conversation, so the log says it once per naming.
- */
-const refusalsSaid = new Map<string | undefined, number>()
-
 function ReleasedExchange({ id, label, height, viewport, liveId, load }: {
   id: string; label: string; height: number; viewport: HTMLDivElement | null; liveId?: string; load: () => Promise<void>
 }) {
@@ -615,8 +609,8 @@ function ReleasedExchange({ id, label, height, viewport, liveId, load }: {
         return
       }
       setAgain(askedAt)
-      if (refusalsSaid.get(liveId) === askedAt) return
-      refusalsSaid.set(liveId, askedAt)
+      // Every turn mounted is refused at once while the host can't confirm the conversation: said once per naming.
+      if (!firstRefusalSince(liveId, askedAt)) return
       console.warn(`Earlier turns wait for the account's list ${JSON.stringify({ id: liveId, error: message })}`)
     })
   }, [load, liveId])

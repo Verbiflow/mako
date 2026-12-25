@@ -91,6 +91,22 @@ export function readAgainCount(liveId?: string): number {
  */
 export const CATCHING_UP = "This computer is catching up with the account. This loads once it has."
 
+/** For each conversation, the count (`readAgainCount`) a refusal of it was last said at (`firstRefusalSince`). */
+const refusalsSaid = new Map<string | undefined, number>()
+
+/**
+ * Whether a refusal of a read of conversation `liveId` that began at count `askedAt` is the first said since then:
+ * what a log of refusals that arrive together (every turn mounted, refused at once) says once per naming, and again
+ * after the next.
+ */
+export function firstRefusalSince(liveId: string | undefined, askedAt: number): boolean {
+  if (refusalsSaid.get(liveId) === askedAt) return false
+  refusalsSaid.delete(liveId)
+  refusalsSaid.set(liveId, askedAt)
+  while (refusalsSaid.size > 2_000) refusalsSaid.delete(refusalsSaid.keys().next().value)
+  return true
+}
+
 /** The count each read in flight began at (`readBegins`), for whoever shares it. */
 const begun = new WeakMap<Promise<unknown>, number>()
 
