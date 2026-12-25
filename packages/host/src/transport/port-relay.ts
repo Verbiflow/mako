@@ -1,5 +1,5 @@
 import type { RawData, WebSocket } from "ws"
-import { hostFetch } from "../base/host-fetch.js"
+import { stoppingSignal } from "../base/host-stopping.js"
 import {
   decodePortSocketMessage,
   encodePortHead,
@@ -157,7 +157,8 @@ export class PortRelay implements PortHandler {
           return sender.end(problem("not-found", "No Thread's app serves that port here", correlationId, "not-applied", { status: 404 }))
         const init: RequestInit = { method: request.method, headers, redirect: "manual", signal: serving.abort.signal }
         if (request.body !== undefined) init.body = Buffer.from(request.body, "base64")
-        response = await hostFetch(`http://127.0.0.1:${request.to.port}${request.path}`, init)
+        // On this computer, where hostFetch's sealed check never applies.
+        response = await fetch(`http://127.0.0.1:${request.to.port}${request.path}`, { ...init, signal: stoppingSignal(serving.abort.signal) })
       }
     } catch (error) {
       if (serving.abort.signal.aborted) return
