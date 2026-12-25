@@ -441,7 +441,7 @@ await test("a pane the person opens beside, with one pane, is their open from th
   acp.open(personNow(), first.session.id)
   await settled()
   openWhenListed(own.session.id, "menu-bar", (key, by) => acp.open(by, key))
-  const before = inboxView.unmoved()
+  const before = personNow()
   const tab = tabFor({ thread: beside.threadId!, tab: beside.sessionId! })
   assert.ok(tab && openInPane(personNow(), tab, beside.threadId!, "right"), "opened beside")
   assert.equal(before.mine(), false, "it claims the person's open")
@@ -608,7 +608,7 @@ await test("the window closing a gone pane beside, while the focused pane still 
   await settled()
   const asked = elsewhere(912)
   openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
-  const before = inboxView.unmoved()
+  const before = personNow()
   const groups = threadGroupsStore.get()
   const loaded = threadsStore.get().loaded
   threadsStore.set({ loaded: true })

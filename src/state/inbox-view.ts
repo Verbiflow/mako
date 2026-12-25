@@ -1,4 +1,4 @@
-import { claimOpen, moveIntent, personNow, type Origin } from "@/state/screen-origin"
+import { claimOpen, moveIntent, type Origin } from "@/state/screen-origin"
 import { createHook, createStore } from "@/state/store"
 
 /**
@@ -33,8 +33,6 @@ export const inboxView = {
   },
   beginOpen,
   pendingOpen,
-  /** The person's as of now, claiming nothing: what the window does on its own at a start, which no open of theirs made. */
-  unmoved: personNow,
   toggle: () => {
     moveIntent()
     inboxViewStore.set({ open: !inboxViewStore.get().open, automations: false, pulls: false })

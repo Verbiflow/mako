@@ -1,6 +1,6 @@
 import { acpStore } from "@/state/acp-state"
 import { inboxView } from "@/state/inbox-view"
-import { apply, onWindowChange, windowChanging, type Origin } from "@/state/screen-origin"
+import { onWindowChange, personNow, windowChanging, type Origin } from "@/state/screen-origin"
 import { threadsStore } from "@/state/thread-store"
 import { viewerStore } from "@/state/viewer"
 
@@ -75,7 +75,7 @@ function hold(ask: HeldOpen): void {
 export function openWhenListed(id: string, cause: ListedOpenCause, open: (id: string, by: Origin) => void, by?: Origin): void {
   const restoring = restores.has(cause)
   if (restoring && held && !restores.has(held.cause) && held.by.mine()) return
-  const ask = by ?? (restoring ? inboxView.unmoved() : inboxView.pendingOpen())
+  const ask = by ?? (restoring ? personNow() : inboxView.pendingOpen())
   letGo()
   if (acpStore.get().conversations[id]) {
     if (ask.mine()) open(id, ask)
@@ -89,7 +89,7 @@ export function openWhenListed(id: string, cause: ListedOpenCause, open: (id: st
  * is the window's, as an older action of theirs lands after the ask (`Origin`): the newer ask still stands.
  */
 export function personActed(by: Origin): void {
-  apply(by, () => {
+  by.apply(() => {
     if (held && !windowChanging()) letGo()
   })
 }

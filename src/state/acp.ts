@@ -1,7 +1,7 @@
 import { stopLive, stopTask } from "./live-stop"
 import { answerLiveApproval } from "./live-approvals"
 import { inboxView } from "@/state/inbox-view"
-import { apply, personNow, type Origin } from "@/state/screen-origin"
+import { personNow, type Origin } from "@/state/screen-origin"
 import { personActed } from "@/state/open-when-listed"
 import type { WorktreeStart } from "@mako/host/contracts/thread-worktrees"
 import type { TurnFileWriters, TurnUndoPreview, TurnUndoResult, TurnUndoScope } from "@mako/host/contracts/turn-review"
@@ -267,7 +267,7 @@ export const acp = {
   /** The person's explicit open; activation by recovery or an operation's completion is not navigation. */
   open(by: Origin, key: string, refresh = true): boolean {
     if (!acpStore.get().conversations[key]) return false
-    return apply(by, () => {
+    return by.apply(() => {
       inboxView.close()
       return acp.activate(by, key, refresh)
     })
@@ -276,7 +276,7 @@ export const acp = {
   activate(by: Origin, key: string, refresh = true): boolean {
     const conversation = acpStore.get().conversations[key]
     if (!conversation) return false
-    return apply(by, () => activateNow(key, conversation, refresh))
+    return by.apply(() => activateNow(key, conversation, refresh))
   },
   activateThread(by: Origin, ref: ThreadRef | { path: string }): boolean {
     const conversation = acpForThread(acpStore.get(), ref)
@@ -295,7 +295,7 @@ export const acp = {
   },
 
   deactivate(by: Origin): void {
-    apply(by, () => acpStore.set({ activeKey: null }))
+    by.apply(() => acpStore.set({ activeKey: null }))
   },
 
   bindThreads(refs: ThreadRef[]): void {

@@ -17,7 +17,7 @@ import { apexesStore, useApexes } from "@/state/apexes"
 import { shallowEqual } from "@/state/store"
 import { tabsStore } from "@/state/tabs"
 import { personActed } from "@/state/open-when-listed"
-import { apply, personNow, WINDOW, type Origin } from "@/state/screen-origin"
+import { personNow, WINDOW, type Origin } from "@/state/screen-origin"
 import { toast } from "sonner"
 import {
   discardSessionDraft,
@@ -453,7 +453,7 @@ export function useMinute(): number {
 }
 
 function showDraft(by: Origin, draft: SessionDraft): void {
-  apply(by, () => {
+  by.apply(() => {
     const harness = draft.harness ?? threadsStore.get().composerHarness
     acp.deactivate(by)
     threads.closeViewer(by)
@@ -488,7 +488,7 @@ export function noteOpenedByScreen(session: string | undefined): void {
  */
 export function openSessionTab(by: Origin, tab: SessionTab): void {
   const restoring = by === WINDOW
-  apply(by, () => {
+  by.apply(() => {
     if (!restoring) inboxView.close()
     openedByScreen = undefined
     const here = currentOnScreen()
@@ -516,7 +516,7 @@ export function openSessionTab(by: Origin, tab: SessionTab): void {
  * empty Session a start that failed left. Nothing is created until the first message is sent.
  */
 export function newSessionInThread(by: Origin): boolean {
-  return apply(by, () => newSessionNow(by))
+  return by.apply(() => newSessionNow(by))
 }
 
 function newSessionNow(by: Origin): boolean {

@@ -15,7 +15,7 @@ import {
 } from "@/state/thread-queue"
 import { threadsStore } from "@/state/thread-store"
 import { personActed } from "@/state/open-when-listed"
-import { apply, type Origin } from "@/state/screen-origin"
+import { type Origin } from "@/state/screen-origin"
 import { toast } from "sonner"
 
 
@@ -135,7 +135,7 @@ export const threadContinuationActions = {
       const snapshot = await readLive(captured, () => getMako().liveCapture(captured, ref.path), (taken) => applyLiveSnapshot(taken, null))
       // The message goes as the capture lands: the person's send while they opened nothing since, else the window's
       // finishing it, so an ask held meanwhile still stands.
-      return apply(by, () => {
+      return by.apply(() => {
         acp.activate(by, snapshot.session.id)
         return snapshot.session.harness === harness
           ? acp.send(by, prompt, attachments)
