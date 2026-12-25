@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import type { ThreadPage } from "@mako/sessions"
 import { z } from "zod"
-import { EntrySchema, isReplyEntry, type Entry, type RecordRef } from "@mako/sessions/entries"
+import { EntrySchema, isReplyEntry, type Entry, type EntryOf, type RecordRef } from "@mako/sessions/entries"
 import { mergedBase } from "@mako/host/conversations/stream-merging"
 import { HistoryVersions, historyCapture } from "@mako/host/contracts/history-pages"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
@@ -550,19 +550,118 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
   assert.deepEqual(later.map((entry) => entry.block), [...record.slice(start).map((_, index) => start + index), calls + 1], "the page names its calls, and holds the cut one")
 }
 {
+  // A turn cut off under a call, which every page reads as the whole record does, whether its record kept the call (the
+  // host lost the call's result, as on a dropped connection, while the harness ran it to its end and recorded it) or
+  // never did (the process running it died). The call ran before the turn stopped, so the whole holds it before the
+  // record's stop marker either way, after the last record item alike with what streamed before it: a page beginning
+  // after that item, which can't tell whether the record kept the call before it, holds none of it, and one beginning
+  // at or before it holds it there. A note only the record holds that came before that item stays before the call.
+  const cutCall = (status: "failed" | "completed"): EntryOf<"tool"> => ({ type: "tool", id: "x", name: "exec_command", status, input: "ls",
+    ...status === "completed" ? { output: "ok" } : { unfinished: true as const } })
+  /** A cut-off turn as each side holds it. */
+  interface CutShape { name: string; stream: Entry[]; record: Entry[] }
+  const shapes: CutShape[] = [
+    { name: "the record kept the call", stream: [{ type: "user", requestId: "q", text: "Q" }, cutCall("failed")],
+      record: [{ type: "user", id: "@q", text: "Q" }, cutCall("completed"), { type: "event", id: "@stop", label: "Interrupted" }] },
+    { name: "the record lacks the call", stream: [{ type: "user", requestId: "q", text: "Q" }, cutCall("failed")],
+      record: [{ type: "user", id: "@q", text: "Q" }, { type: "event", id: "@stop", label: "Interrupted" }] },
+    { name: "the record lacks the words before the call too", stream: [{ type: "user", requestId: "q", text: "Q" }, { type: "text", id: "s1", text: "Looking." }, cutCall("failed")],
+      record: [{ type: "user", id: "@q", text: "Q" }, { type: "event", id: "@stop", label: "Interrupted" }] },
+    { name: "a note the record alone holds came before the words before the call", stream: [{ type: "user", requestId: "q", text: "Q" }, { type: "text", id: "s1", text: "Looking." }, cutCall("failed")],
+      record: [{ type: "user", id: "@q", text: "Q" }, { type: "thinking", id: "@note", text: "Weighing it." }, { type: "text", id: "@t", text: "Looking." }, { type: "event", id: "@stop", label: "Interrupted" }] },
+  ]
+  const harnesses = ["codex", "claude", "devin", "grok", "opencode", "cursor", "antigravity"]
+  const wrong: string[] = []
+  for (const harnessName of harnesses) for (const shape of shapes) {
+    const stream = shape.stream.map((entry, n) => ({ ...entry, stream: turnFrames(n) }))
+    const kept = shape.record.map((entry, n) => ({ ...entry, record: recordAt(n) }))
+    const at = (start: number) => mergedBase({ ...page, ref: { ...page.ref, harness: harnessName }, entries: kept.slice(start), start, total: kept.length, hasEarlier: start > 0 },
+      stream, stream.length, 0).base.entries
+    const shown = (entries: readonly Entry[]) => entries.map((entry) => `${entry.id ?? entry.type}=${entry.block ?? "-"}`).join(" ")
+    const whole = at(0)
+    const what = `${harnessName}, ${shape.name}`
+    const call = whole.findIndex((entry) => entry.type === "tool")
+    if (whole.filter((entry) => entry.type === "tool").length > 1) wrong.push(`${what}: the whole holds the call twice: ${shown(whole)}`)
+    if (call >= 0 && call > whole.findIndex((entry) => entry.id === "@stop")) wrong.push(`${what}: the whole holds the call after the stop: ${shown(whole)}`)
+    const note = whole.findIndex((entry) => entry.id === "@note")
+    if (note >= 0 && call >= 0 && note > call) wrong.push(`${what}: the whole holds the note after the call: ${shown(whole)}`)
+    // A page leaves unnamed what it can't tell the whole names (a run only the record holds that may begin before it).
+    const ids = (entries: readonly Entry[]) => entries.map((entry) => entry.id ?? entry.type).join(" ")
+    const blocks = new Map(whole.map((entry) => [entry.id ?? entry.type, entry.block]))
+    for (let start = 1; start < kept.length; start++) {
+      const page = at(start)
+      const read = [...whole.slice(0, whole.findIndex((entry) => entry.id === kept[start]!.id)), ...page]
+      if (ids(read) !== ids(whole)) wrong.push(`${what}: the page from ${start} after the whole's entries before it reads ${shown(read)}, the whole ${shown(whole)}`)
+      for (const entry of page) if (entry.block !== undefined && blocks.get(entry.id ?? entry.type) !== entry.block)
+        wrong.push(`${what}: the page from ${start} names ${entry.id ?? entry.type} by block ${entry.block}, the whole by ${blocks.get(entry.id ?? entry.type) ?? "none"}`)
+    }
+  }
+  assert.deepEqual(wrong, [], "every page of a turn cut off under a call reads as the whole")
+}
+{
+  // Thinking a model streamed empty twice, each block by its own id, before its words; the record keeps one. The first
+  // opened the reply live, and the record's keeps that name.
+  const stream: Entry[] = [{ type: "user", requestId: "q", text: "Q", stream: turnFrames(0) }, { type: "thinking", id: "a", text: "", stream: turnFrames(1) },
+    { type: "thinking", id: "b", text: "", stream: turnFrames(2) }, { type: "text", id: "c", text: "ok", stream: turnFrames(3) }]
+  const kept: Entry[] = [{ type: "user", id: "@q", text: "Q", record: recordAt(0) }, { type: "thinking", id: "@e", text: "", record: recordAt(1) }, { type: "text", id: "@w", text: "ok", record: recordAt(2) }]
+  const claude = { status: "ready" as const, harness: "claude" }
+  const merged = mergedBase({ ...page, ref: { ...page.ref, harness: "claude" }, entries: kept, total: kept.length }, stream, stream.length, 0)
+  assert.deepEqual(projectLive({ blocks: stream, base: merged.base, baseCoveredBlocks: stream.length, session: claude }).messages.map((message) => message.id),
+    projectLive({ blocks: stream, base: null, session: claude }).messages.map((message) => message.id), "the record's empty thinking opens the reply under the first one's live name")
+}
+{
+  // The record's own marker worded as a setup notice, and its own retry notice worded as Mako's retry marker: neither is
+  // the other side of what only the stream ever says, so a page beginning after them names what it holds as the whole.
+  const stream: Entry[] = [{ type: "user", requestId: "q", text: "Q" }, { type: "event", label: "MCP server failed", detail: "docs", setup: true },
+    { type: "tool", id: "x", name: "shell", status: "completed", input: "ls", output: "ok" }, { type: "event", label: "Retrying", retries: { count: 1, outcome: "recovered" } },
+    { type: "event", label: "MCP server failed", detail: "docs", setup: true }, { type: "event", label: "Warning" }].map((entry, n): Entry => ({ ...entry, stream: turnFrames(n) }))
+  const kept: Entry[] = [{ type: "user", id: "@0", text: "Q" }, { type: "event", id: "@1", label: "MCP server failed", detail: "docs" },
+    { type: "tool", id: "x", name: "shell", status: "completed", input: "ls", output: "ok" }, { type: "event", id: "@3", label: "Retrying" },
+    { type: "thinking", id: "@4", text: "thought" }].map((entry, n): Entry => ({ ...entry, record: recordAt(n) }))
+  const at = (start: number) => mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: start > 0 }, stream, stream.length, 0).base.entries
+  const whole = at(0)
+  const blocks = new Map(whole.flatMap((entry) => entry.id === undefined ? [] : [[entry.id, entry.block] as const]))
+  assert.equal(whole.find((entry) => entry.id === "@1")?.block, undefined, "the record's marker stands for no setup notice")
+  assert.equal(whole.filter((entry) => entry.type === "event" && entry.setup).length, 2, "and both notices are the stream's")
+  for (let start = 1; start < kept.length; start++)
+    for (const entry of at(start)) if (entry.id !== undefined && entry.block !== undefined) assert.equal(entry.block, blocks.get(entry.id), `a page from ${start} names ${entry.id} as the whole`)
+}
+{
+  // A long turn cut off under a call, which a later page begins inside, past where its alignment reaches back to: read
+  // from the turn's prompt (`reachedFrom`), the page knows the turn it ends, and holds the call where the whole does,
+  // before the record's stop marker.
+  const calls = 2_100
+  const call = (n: number): Entry => ({ type: "tool", id: `sc${n}`, name: "exec_command", status: "completed", input: "ls", output: "ok" })
+  const stream: Entry[] = [{ type: "user", requestId: "s0", text: "Ask", stream: turnFrames(0) }]
+  const kept: Entry[] = [{ type: "user", id: "@su0", text: "Ask", record: recordAt(0) }]
+  for (let n = 0; n < calls; n++) {
+    stream.push({ ...call(n), stream: turnFrames(n + 1) })
+    kept.push({ ...call(n), record: recordAt(n + 1) })
+  }
+  stream.push({ type: "tool", id: "cut", name: "exec_command", status: "failed", input: "sleep", unfinished: true, stream: turnFrames(calls + 1) })
+  kept.push({ type: "event", id: "@stop", label: "Interrupted", record: recordAt(calls + 1) })
+  const merged = (start: number) => mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: start > 0 }, stream, stream.length, 0).base.entries
+  const tail = (entries: readonly Entry[]) => entries.slice(-3).map((entry) => `${entry.id}=${entry.block ?? "-"}`)
+  assert.deepEqual(tail(merged(0)), [`sc${calls - 1}=${calls}`, `cut=${calls + 1}`, "@stop=-"], "the whole holds the call before the stop")
+  assert.deepEqual(tail(merged(calls - 50)), tail(merged(0)), "and so does a page beginning inside the turn")
+}
+{
   // Pages read in every order, under each harness's declared differences, against the whole record: random turns whose
   // record keeps fewer copies of what streamed, changes its words, adds thinking and markers, and lacks what the
-  // harness declares only its stream holds or a turn cut off under it, prompts saying the same again. However a page
-  // begins, and whichever pages a desk read before it, the desk holds no name twice, and every name a page gives is the
-  // whole's or the page's own (`native-…`): no item of a page stands for a block the whole record names otherwise.
+  // harness declares only its stream holds or a turn cut off under it, prompts saying the same again; turns a provider
+  // began, steers, empty thinking streamed more than once, a record's own marker worded as a setup notice, and a call
+  // cut off whose result the host lost while its harness ran it to its end and recorded it. However a page begins, and
+  // whichever pages a desk read before it, the desk holds no name twice, and every name a page gives is the whole's or
+  // the page's own (`native-…`): no item of a page stands for a block the whole record names otherwise. And a desk that
+  // read a page and the pages before it holds every call the whole does, once each, in its order.
   // What each harness declares its record never keeps: the labels of events only its stream holds, whether retries are
   // among them, whether its record marks a stop, and what of a turn cut off its record lacks.
   interface Declared { only: string[]; retries: boolean; stop: boolean; cut: Entry["type"][]; failed: boolean }
   const declares = {
     codex: { only: ["Warning"], retries: true, stop: true, cut: ["tool"], failed: false },
-    claude: { only: ["Warning", "Notice", "Rate limited"], retries: true, stop: true, cut: ["tool", "text"], failed: false },
-    devin: { only: [], retries: true, stop: false, cut: ["tool", "text", "user"], failed: true },
-    grok: { only: [], retries: true, stop: true, cut: ["tool", "text"], failed: false },
+    claude: { only: ["Warning", "Notice", "Rate limited"], retries: true, stop: true, cut: ["tool", "text", "thinking"], failed: false },
+    devin: { only: [], retries: true, stop: false, cut: ["tool", "text", "thinking", "user"], failed: true },
+    grok: { only: [], retries: true, stop: true, cut: ["tool", "text", "thinking"], failed: false },
     opencode: { only: [], retries: true, stop: true, cut: [], failed: false },
     cursor: { only: [], retries: false, stop: true, cut: [], failed: false },
     antigravity: { only: [], retries: false, stop: false, cut: [], failed: false },
@@ -584,6 +683,7 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
     assert.equal(new Set(ids).size, ids.length, `${what}: no message named twice (${ids.join(" ")})`)
     assert.equal(new Set(calls).size, calls.length, `${what}: no call named twice`)
   }
+  const callsOf = (entries: readonly Entry[]) => entries.flatMap((entry) => entry.type === "tool" ? [entry.id] : []).join(" ")
   let pages = 0
   for (const [name, declared] of Object.entries<Declared>(declares)) for (let trial = 0; trial < TRIALS; trial++) {
     const stream: Entry[] = [], kept: Entry[] = []
@@ -600,15 +700,22 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
       }
       const cut = declared.cut.length > 0 && random() < 0.12
       if (cut) cutOff.add(`q${turn}`)
-      streamed({ type: "user", requestId: `q${turn}`, text: ask })
-      recorded({ type: "user", id: `@u${turn}`, text: ask })
+      // A turn the provider began, which both sides hold, or one the person asked for.
+      if (turn > 0 && random() < 0.08) {
+        const reason = `Continuing ${below(2)}`
+        streamed({ type: "provider-turn", reason })
+        recorded({ type: "provider-turn", id: `@p${turn}`, reason })
+      } else {
+        streamed({ type: "user", requestId: `q${turn}`, text: ask })
+        recorded({ type: "user", id: `@u${turn}`, text: ask })
+      }
       for (let item = 0, items = 1 + below(6); item < items; item++) {
         const kind = random()
         if (kind < 0.25) {
           const words = `Done ${below(3)}.`
-          // Thinking that streamed empty, which the record keeps or not.
+          // Thinking that streamed empty, once or more (each its own block, by its own id), which the record keeps or not.
           if (random() < 0.1) {
-            streamed({ type: "thinking", text: "" })
+            for (let copy = 0, copies = 1 + below(3); copy < copies; copy++) streamed({ type: "thinking", id: `z${block}`, text: "" })
             if (random() < 0.5) recorded({ type: "thinking", id: `@z${kept.length}`, text: "" })
           }
           streamed({ type: "text", id: `s${block}`, text: words })
@@ -621,7 +728,14 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
           // What the harness declares only its stream holds.
           const only = [...declared.only.map((label) => ({ label })), { label: "MCP server failed", detail: "docs", setup: true as const },
             ...declared.retries ? [{ label: "Retrying", retries: { count: 1, outcome: "recovered" as const } }] : []]
-          streamed({ type: "event", ...only[below(only.length)]! })
+          const said = only[below(only.length)]!
+          streamed({ type: "event", ...said })
+          // The record's own marker, worded as the setup notice only the stream ever says.
+          if ("setup" in said && random() < 0.4) recorded({ type: "event", id: `@n${kept.length}`, label: said.label, detail: said.detail })
+        } else if (kind < 0.62) {
+          // A steer, which both sides hold where it was sent.
+          streamed({ type: "user", requestId: `v${turn}.${item}`, text: `Also ${below(2)}`, steeringFor: `q${turn}` })
+          recorded({ type: "user", id: `@v${kept.length}`, text: `Also ${below(2)}`, steeringFor: `@u${turn}` })
         } else if (kind < 0.78) {
           const label = random() < 0.5 ? "Note" : "MCP server failed"
           for (let copy = 0, copies = 1 + below(3); copy < copies; copy++) streamed({ type: "event", label, detail: "same" })
@@ -629,10 +743,18 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
         } else if (kind < 0.92) recorded({ type: "thinking", id: `@k${kept.length}`, text: `Thought ${below(2)}` })
         else if (declared.stop) recorded({ type: "event", id: `@s${kept.length}`, label: "Interrupted" })
       }
-      // Cut off under a call that never returned: the record keeps neither it nor, where declared, the words before it.
+      // Cut off under a call that never returned: the record keeps neither it nor, where declared, the words and thinking
+      // before it. Or the host lost the call's result while the harness ran it to its end: the record keeps the call,
+      // and what the harness went on to say, which the stream never heard.
       if (cut) {
+        if (declared.cut.includes("thinking")) streamed({ type: "thinking", text: "Weighing" })
         if (declared.cut.includes("text")) streamed({ type: "text", id: `s${block}`, text: "Looking" })
-        streamed({ type: "tool", id: `cut${turn}`, name: "exec_command", status: "in_progress", input: "sleep", unfinished: true })
+        streamed({ type: "tool", id: `cut${turn}`, name: "exec_command", status: "failed", input: "sleep", unfinished: true })
+        if (random() < 0.4) {
+          recorded({ type: "tool", id: `cut${turn}`, name: "exec_command", status: "completed", input: "sleep", output: "ok" })
+          if (random() < 0.5) recorded({ type: "text", id: `@t${kept.length}`, text: "It finished." })
+        }
+        if (declared.stop && random() < 0.5) recorded({ type: "event", id: `@s${kept.length}`, label: "Interrupted" })
       }
     }
     const merged = (start: number) => mergedBase({ ...page, ref: { ...page.ref, harness: name }, entries: kept.slice(start), start, total: kept.length, hasEarlier: start > 0 },
@@ -657,7 +779,7 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
       checked(what, read[start]!, stream, name, stamps)
       // Each prompt here is said alike on both sides, so a page's prompts pair back to one its stream's never does (a
       // turn cut off under Devin), and from the first after it the page reads as the whole does.
-      const prompts = kept.flatMap((entry, index) => index >= start && entry.type === "user" ? [index] : [])
+      const prompts = kept.flatMap((entry, index) => index >= start && ((entry.type === "user" && !entry.steeringFor) || entry.type === "provider-turn") ? [index] : [])
       const unpaired = prompts.findLastIndex((index) => declared.cut.includes("user") && cutOff.has(`q${kept[index]!.id!.slice(2)}`))
       const prompt = prompts[unpaired + 1] ?? -1
       if (prompt >= 0) assert.deepEqual(from(read[start]!, prompt).map((entry) => [entry.id, entry.block]), from(whole.base.entries, prompt).map((entry) => [entry.id, entry.block]),
@@ -665,9 +787,12 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
       const earlier = below(start)
       const then = [...upTo(read[earlier]!, start), ...read[start]!]
       checked(`${what} then from ${earlier}`, then, stream, name, stamps)
+      if (!earlier) assert.equal(callsOf(then), callsOf(whole.base.entries), `${what} then from 0: every call the whole holds, once, in its order`)
       if (!earlier) continue
       const earliest = below(earlier)
-      checked(`${what}, ${earlier} and ${earliest}`, [...upTo(read[earliest]!, earlier), ...from(then, earlier)], stream, name, stamps)
+      const all = [...upTo(read[earliest]!, earlier), ...from(then, earlier)]
+      checked(`${what}, ${earlier} and ${earliest}`, all, stream, name, stamps)
+      if (!earliest) assert.equal(callsOf(all), callsOf(whole.base.entries), `${what}, ${earlier} and 0: every call the whole holds, once, in its order`)
     }
   }
   assert.ok(pages > 2000, "the pages read")

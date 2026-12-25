@@ -209,20 +209,41 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
   const from = suffix ? reachedFrom(stream, left.length + MAX_STREAM_DIFFERENCES + 2) : 0
   const cut = cutOffEntries(stream, cutOff, from)
   const right = yield* units(stream, from)
-  // A prompt of a request Mako's log cut off, which its harness declares its record never keeps, is no record prompt's
-  // other side, however its words read: a retry saying the same is the request the record holds (Devin 3000.12.17's
-  // failed turn, then the same message sent again).
-  const unkept = (b: number) => {
-    const unit = right[b]!
-    return unit.type === "user" && cut.has(unit.from) && declared(differences, "stream-only", stream[unit.from]!, true)
+  // What its harness declares its record never keeps, whatever the turn (a setup notice, Mako's retry marker): no record
+  // entry of its own is its other side, however alike their words read, or a page could pair it with a record entry
+  // the whole pairs with another stream unit, or none. Only what a merge supplied before is, which says what it is as
+  // the stream's does (`setup`, `retries`), so a merge of what a merge gave is the same merge.
+  const alwaysStreamOnly = new Uint8Array(right.length)
+  for (let b = 0; b < right.length; b++) {
+    if (b % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
+    if (declared(differences, "stream-only", stream[right[b]!.from]!)) alwaysStreamOnly[b] = 1
   }
-  const same = (a: number, b: number) => !unkept(b) && sameUnit(record, left[a]!, stream, right[b]!)
+  const suppliedBefore = new Uint8Array(left.length)
+  for (let a = 0; a < left.length; a++) {
+    if (a % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
+    if (declared(differences, "stream-only", record[left[a]!.from]!)) suppliedBefore[a] = 1
+  }
+  // A prompt of a request Mako's log cut off before its model said anything, which its harness declares its record
+  // never keeps, is no record prompt's other side, however its words read: a retry saying the same is the request the
+  // record holds (Devin 3000.12.17's failed turn, then the same message sent again). A turn cut off once its model had
+  // answered (a call it made, cut off under it) had its prompt kept, as the record keeps the turn's other prompts.
+  const unkeptPrompts = new Uint8Array(right.length)
+  for (let b = 0; b < right.length; b++) {
+    if (b % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
+    const entry = stream[right[b]!.from]!
+    if (entry.type !== "user" || entry.requestId === undefined || cutOff?.has(entry.requestId) !== true || !declared(differences, "stream-only", entry, true)) continue
+    let answered = false
+    for (let after = b + 1; after < right.length && !opensTurn(stream[right[after]!.from]!) && !answered; after++) answered = !alwaysStreamOnly[after]
+    if (!answered) unkeptPrompts[b] = 1
+  }
+  const unkept = (b: number) => unkeptPrompts[b] === 1
+  const same = (a: number, b: number) => alwaysStreamOnly[b] === suppliedBefore[a] && !unkept(b) && sameUnit(record, left[a]!, stream, right[b]!)
   // What the record never holds: what its harness declares it never keeps, and a call a turn was cut off under, which
   // never returned; not the rest of what a cut-off turn streamed, which its record may hold. A page walks over it, and
   // no turn of the record's begins with it (`turnAligned`).
   const never = (b: number) => {
     const entry = stream[right[b]!.from]!
-    return declared(differences, "stream-only", entry) || (entry.type === "tool" && entry.unfinished === true && declared(differences, "stream-only", entry, cut.has(right[b]!.from)))
+    return alwaysStreamOnly[b] === 1 || (entry.type === "tool" && entry.unfinished === true && declared(differences, "stream-only", entry, cut.has(right[b]!.from)))
   }
   const aligned = yield* turnAligned(record, left, stream, right, same, unkept, suffix, never)
   const steps = aligned?.steps ?? null
@@ -280,7 +301,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     while (end < steps.length && steps[end]!.kind !== "same") end++
     const streams: number[] = []
     for (const step of steps.slice(start, end))
-      if (step.kind === "stream" && !taken.has(step.stream) && !unkept(step.stream) && !declared(differences, "stream-only", stream[right[step.stream]!.from]!)) streams.push(step.stream)
+      if (step.kind === "stream" && !taken.has(step.stream) && !unkept(step.stream) && !alwaysStreamOnly[step.stream]) streams.push(step.stream)
     for (const step of steps.slice(start, end)) {
       if (step.kind !== "record" || partner.has(step.record)) continue
       const unit = left[step.record]!
@@ -291,6 +312,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     }
     start = end
   }
+  const anchored = yield* cutAnchors(steps, aligned?.leadTurn, record, left, stream, right, cut, differences, taken, alwaysStreamOnly, unkept)
   const entries: Entry[] = []
   const mismatches: StreamMismatch[] = []
   let supplied = 0
@@ -350,22 +372,54 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     const opens = words(b) && loose !== undefined && !doubted && isReplyEntry(entries[loose]!)
     settle(opens ? place : undefined)
     // The record's own wordless entry ending this pair (empty thinking it kept, which rides with the item before it)
-    // takes the place of the stream's that ends it, when the reply it opens goes on in the record's next entry: as the
-    // stream's opened that reply live.
+    // takes the place of the first of the wordless blocks the stream's ends with, when the reply it opens goes on in the
+    // record's next entry: that one opened the reply live, however many empty ones a model streamed after it (each its
+    // own block, by its own id). None of those is a place the words after them take.
     const pair = mergedPair(record, a, stream, b)
-    const kept = pair.length > 1 && b.to - b.from > 1 && drawsNothing(pair.at(-1)!) && drawsNothing(stream[b.to - 1]!) &&
+    let kept = pair.length > 1 && b.to - b.from > 1 && drawsNothing(pair.at(-1)!) && drawsNothing(stream[b.to - 1]!) &&
       opensFor(pair.at(-1)!, record[a.to]) ? b.to - 1 : undefined
-    if (kept !== undefined) wordlessPlaced.add(kept)
-    pair.forEach((entry, index) => merged(entry, index === pair.length - 1 && kept !== undefined ? { row: kept, place: kept }
-      : { row: b.from, ...index === 0 && !opens && !doubted && { place } }))
+    if (kept !== undefined) {
+      while (kept - 1 > b.from && drawsNothing(stream[kept - 1]!)) kept--
+      for (let at = kept; at < b.to; at++) wordlessPlaced.add(at)
+    }
+    pair.forEach((entry, index) => {
+      merged(entry, index === pair.length - 1 && kept !== undefined ? { row: kept, place: kept } : { row: b.from, ...index === 0 && !opens && !doubted && { place } })
+      after(a.from + index)
+    })
+  }
+  // What only the stream holds, supplied where it streamed: each entry of it but the wordless after its first.
+  const supply = (b: Unit) => {
+    settle()
+    for (let index = b.from; index < b.to; index++) {
+      const entry = stream[index]!
+      if (index > b.from && drawsNothing(entry)) continue
+      merged(entry, { row: index, place: index })
+      supplied++
+    }
+  }
+  // The run where the two differ being given: its stream units, from `next` on still to go.
+  let run: number[] = []
+  let next = 0
+  const flushTo = (at: number) => {
+    while (next <= at) fromStream(run[next++]!)
+  }
+  // After a record entry, the calls a turn was cut off under that ran after what it says (`cutAnchors`), with what
+  // streamed before them.
+  const after = (index: number) => {
+    if (!anchored.anchor.size) return
+    for (const b of anchored.unwalked.get(index) ?? []) supply(right[b]!)
+    for (let at = next; at < run.length; at++) if (anchored.anchor.get(run[at]!) === index) flushTo(at)
   }
   const fromRecord = (index: number) => {
     const a = left[index]!
     const pair = partner.get(index)
     if (!pair) {
       note("record-only", a, undefined)
-      loose ??= entries.length
-      for (let index = a.from; index < a.to; index++) merged(record[index]!, {})
+      for (let at = a.from; at < a.to; at++) {
+        loose ??= entries.length
+        merged(record[at]!, {})
+        after(at)
+      }
       return
     }
     const b = right[pair.stream]!
@@ -375,18 +429,9 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
   const fromStream = (index: number) => {
     const b = right[index]!
     streamAt = b.to
-    if (taken.has(index)) return
-    if (declared(differences, "stream-only", stream[b.from]!, cut.has(b.from))) {
-      settle()
-      let kept = 0
-      for (let index = b.from; index < b.to; index++) {
-        const entry = stream[index]!
-        if (index > b.from && drawsNothing(entry)) continue
-        merged(entry, { row: index, place: index })
-        kept++
-      }
-      supplied += kept
-    } else note("stream-only", undefined, b)
+    if (taken.has(index) || anchored.dropped.has(index)) return
+    if (declared(differences, "stream-only", stream[b.from]!, cut.has(b.from))) supply(b)
+    else note("stream-only", undefined, b)
   }
   for (let start = 0; start < steps.length; ) {
     if (++items % ITEMS_PER_STEP === 0) yield
@@ -398,25 +443,35 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
       start++
       continue
     }
-    // In a run where the two differ, the record's items keep their order,
-    // and what only the stream holds goes before the first of them whose
-    // stream partner streamed after it.
+    // In a run where the two differ, the record's items keep their order, and what only the stream holds goes before the
+    // first of them whose stream partner streamed after it, or that came after a call cut off under the turn, which ran
+    // before it (`cutAnchors`), with what streamed before that call.
     let end = start
     while (end < steps.length && steps[end]!.kind !== "same") end++
-    const streamed: number[] = []
+    run = []
+    next = 0
     for (let at = start; at < end; at++) {
       const item = steps[at]!
-      if (item.kind === "stream") streamed.push(item.stream)
+      if (item.kind === "stream") run.push(item.stream)
     }
-    let next = 0
     for (let at = start; at < end; at++) {
       const item = steps[at]!
       if (item.kind !== "record") continue
       const pair = partner.get(item.record)
-      if (pair) while (next < streamed.length && streamed[next]! < pair.stream) fromStream(streamed[next++]!)
+      if (pair) while (next < run.length && run[next]! < pair.stream) fromStream(run[next++]!)
+      if (anchored.anchor.size) {
+        let last = -1
+        for (let unit = next; unit < run.length; unit++) {
+          const anchor = anchored.anchor.get(run[unit]!)
+          if (anchor !== undefined && anchor < left[item.record]!.from) last = unit
+        }
+        flushTo(last)
+      }
       fromRecord(item.record)
     }
-    while (next < streamed.length) fromStream(streamed[next++]!)
+    while (next < run.length) fromStream(run[next++]!)
+    run = []
+    next = 0
     start = end
   }
   settle()
@@ -497,6 +552,146 @@ function* replyOpeners(entries: readonly Entry[]): Steps<(number | undefined)[]>
     if (endsReply(entry)) ended = true
   }
   return opened
+}
+
+/**
+ * Where the calls a turn was cut off under go (`cutAnchors`): after which record entry each goes (`anchor`, of a call
+ * the alignment gave a place; `unwalked`, by entry, of one a later page's walk never reached), and those none of goes.
+ */
+interface CutPlaces {
+  anchor: Map<number, number>
+  unwalked: Map<number, number[]>
+  dropped: Set<number>
+}
+
+/**
+ * Where each call goes that a turn was cut off under, which its record may lack: after the last record entry of its
+ * turn that says what streamed before it (the same words, call, marker or prompt), with what only the stream holds
+ * that streamed before the call. It ran before the turn stopped, so it goes before the record's stop marker, and before
+ * whatever the record alone holds after that entry (the words a harness went on to write once the host had lost what
+ * it streamed); what the record holds before it stays before it.
+ *
+ * That's a place a later page can tell as the whole record does, as it's read of each record entry alone and the
+ * turn's stream, and a page holds the turn's end: a page holding that entry holds the call after it, and one beginning
+ * after it holds none of it, which the pages before hold. Where the record kept the call (the host lost its result
+ * while its harness ran it to its end and recorded it), it kept it after what streamed before it, so a page holding that
+ * entry holds the record's copy too, and no other, as the whole pairs them. A call of a turn whose prompt the record's
+ * doesn't pair with goes where a run where the two differ puts it.
+ */
+function* cutAnchors(steps: readonly Step[], leadTurn: LeadTurn | undefined, record: readonly Entry[], left: readonly Unit[],
+  stream: readonly Entry[], right: readonly Unit[], cut: ReadonlySet<number>, differences: readonly StreamDifference[],
+  taken: ReadonlySet<number>, alwaysStreamOnly: Uint8Array, unkept: (b: number) => boolean): Steps<CutPlaces> {
+  const places: CutPlaces = { anchor: new Map(), unwalked: new Map(), dropped: new Set() }
+  const walked = new Set<number>()
+  const cutCall = (b: number) => {
+    const entry = stream[right[b]!.from]!
+    return entry.type === "tool" && entry.unfinished === true && cut.has(right[b]!.from) && declared(differences, "stream-only", entry, true)
+  }
+  // Each turn's record units and stream units, from the prompt both pair; a later page's first, the end of `leadTurn`,
+  // unless its prompt is one its record never keeps, as no record turn pairs with it on the whole either.
+  const paired = new Set<number>()
+  const turns: CutTurn[] = []
+  let turn: CutTurn | undefined
+  if (leadTurn && !unkept(leadTurn.prompt)) {
+    turn = { prompt: leadTurn.prompt, records: [], streams: [], lead: true }
+    for (let b = leadTurn.prompt + 1; b < leadTurn.end; b++) turn.streams.push(b)
+    turns.push(turn)
+  }
+  let items = 0
+  for (const step of steps) {
+    if (++items % ITEMS_PER_STEP === 0) yield
+    if (step.kind !== "record") walked.add(step.stream)
+    if (step.kind === "same") {
+      paired.add(step.stream)
+      if (opensTurn(record[left[step.record]!.from]!) && opensTurn(stream[right[step.stream]!.from]!)) {
+        turn = { prompt: step.stream, records: [step.record], streams: [], lead: false }
+        turns.push(turn)
+        continue
+      }
+    }
+    if (!turn) continue
+    if (step.kind !== "stream") turn.records.push(step.record)
+    if (step.kind !== "record" && !turn.lead) turn.streams.push(step.stream)
+  }
+  for (const { prompt, records, streams, lead } of turns) for (const b of streams) {
+    if (!cutCall(b) || taken.has(b) || paired.has(b)) continue
+    // Of this turn only: a turn after the prompt's, which the record's doesn't pair with, goes as it did.
+    let opener = b - 1
+    while (opener > prompt && !opensTurn(stream[right[opener]!.from]!)) opener--
+    if (opener !== prompt) continue
+    const said = streamedBefore(stream, right, prompt, b, alwaysStreamOnly)
+    const call = stream[right[b]!.from]!
+    let anchor: number | undefined
+    let kept = false
+    for (let at = records.length - 1; at >= 0 && !kept && anchor === undefined; at--) {
+      const unit = left[records[at]!]!
+      for (let index = unit.to - 1; index >= unit.from && !kept && anchor === undefined; index--) {
+        if (++items % ITEMS_PER_STEP === 0) yield
+        const entry = record[index]!
+        // The record's copy of it, which the merge left with another: it holds it, so none goes.
+        if (entry.type === "tool" && call.type === "tool" && sameCall(entry.id, call.id)) kept = true
+        else if (said(entry)) anchor = index
+      }
+    }
+    if (kept || (anchor === undefined && lead)) places.dropped.add(b)
+    else if (anchor !== undefined && walked.has(b)) places.anchor.set(b, anchor)
+    else if (anchor !== undefined) places.unwalked.set(anchor, [...places.unwalked.get(anchor) ?? [], b])
+  }
+  return places
+}
+
+/** A turn's units as `cutAnchors` reads them: from the stream's prompt, or a later page's first items (`lead`). */
+interface CutTurn {
+  prompt: number
+  records: number[]
+  streams: number[]
+  lead: boolean
+}
+
+/**
+ * Whether a record entry says what the stream's units `[from, to)` said, read of the entry alone: words among theirs (a
+ * harness splits a reply otherwise), the same call, marker, provider turn or prompt. What only the stream ever says,
+ * and a wordless entry, say nothing.
+ */
+function streamedBefore(stream: readonly Entry[], right: readonly Unit[], from: number, to: number, alwaysStreamOnly: Uint8Array): (entry: Entry) => boolean {
+  let text = ""
+  let thinking = ""
+  const calls: string[] = []
+  const said = new Set<string>()
+  for (let b = from; b < to; b++) {
+    if (alwaysStreamOnly[b]) continue
+    for (let index = right[b]!.from; index < right[b]!.to; index++) {
+      const entry = stream[index]!
+      if (entry.type === "text") text += spaceless(entry.text)
+      else if (entry.type === "thinking") thinking += spaceless(entry.text)
+      else if (entry.type === "tool") calls.push(entry.id)
+      else if (entry.type === "event") said.add(`event\0${entry.label}\0${entry.detail ?? ""}`)
+      else if (entry.type === "provider-turn") said.add(`provider-turn\0${collapsed(entry.reason)}`)
+      else if (entry.type === "user") said.add(`user\0${spaceless(entry.text)}`)
+    }
+  }
+  return (entry) => {
+    switch (entry.type) {
+      case "text": {
+        const words = spaceless(entry.text)
+        return words !== "" && text.includes(words)
+      }
+      case "thinking": {
+        const words = spaceless(entry.text)
+        return words !== "" && thinking.includes(words)
+      }
+      case "tool":
+        return calls.some((id) => sameCall(entry.id, id))
+      case "event":
+        return said.has(`event\0${entry.label}\0${entry.detail ?? ""}`)
+      case "provider-turn":
+        return said.has(`provider-turn\0${collapsed(entry.reason)}`)
+      case "user":
+        return said.has(`user\0${spaceless(entry.text)}`)
+      default:
+        return false
+    }
+  }
 }
 
 /**
@@ -790,7 +985,7 @@ function* alignedFromEnd(n: number, m: number, same: (a: number, b: number) => b
  */
 function* turnAligned(record: readonly Entry[], left: readonly Unit[], stream: readonly Entry[], right: readonly Unit[],
   same: (a: number, b: number) => boolean, unkept: (b: number) => boolean, open: boolean,
-  streamOnly: (b: number) => boolean): Steps<{ steps: Step[]; lead: number } | null> {
+  streamOnly: (b: number) => boolean): Steps<TurnSteps | null> {
   const opens = (b: number) => opensTurn(stream[right[b]!.from]!)
   const prompts: number[] = []
   const asked: number[] = []
@@ -817,6 +1012,7 @@ function* turnAligned(record: readonly Entry[], left: readonly Unit[], stream: r
   }
   const steps: Step[] = []
   let lead = 0
+  let leadTurn: LeadTurn | undefined
   let differences = 0
   let a = 0
   let b = 0
@@ -824,7 +1020,9 @@ function* turnAligned(record: readonly Entry[], left: readonly Unit[], stream: r
     const [toA, toB] = anchors[index] ?? [left.length, right.length]
     if (index === 0 && open) {
       lead = toA
-      for (const step of yield* leadSteps(left, right, toA, anchors.length || !prompts.length ? toB : 0, same, streamOnly, opens, unkept)) steps.push(step)
+      const walked = yield* leadSteps(left, right, toA, anchors.length || !prompts.length ? toB : 0, same, streamOnly, opens, unkept)
+      for (const step of walked.steps) steps.push(step)
+      leadTurn = walked.turn
     } else {
       const between = yield* alignedFromEnd(toA - a, toB - b, (x, y) => same(a + x, b + y))
       if (!between) return null
@@ -839,7 +1037,26 @@ function* turnAligned(record: readonly Entry[], left: readonly Unit[], stream: r
     a = toA + 1
     b = toB + 1
   }
-  return { steps, lead }
+  return { steps, lead, ...leadTurn && { leadTurn } }
+}
+
+/** `turnAligned`'s steps; on a later page, its `lead` units before its first prompt, which end the stream's `leadTurn`. */
+interface TurnSteps {
+  steps: Step[]
+  lead: number
+  leadTurn?: LeadTurn
+}
+
+/** The stream turn a later page's first items end (`leadSteps`): its prompt's unit, and the unit after its last. */
+interface LeadTurn {
+  prompt: number
+  end: number
+}
+
+/** A later page's steps for its first items (`leadSteps`), and the stream turn they end, where one does. */
+interface LeadWalk {
+  steps: Step[]
+  turn?: LeadTurn
 }
 
 /**
@@ -854,7 +1071,7 @@ function* turnAligned(record: readonly Entry[], left: readonly Unit[], stream: r
  * other side of the stream's items further back, and only a page that held them could say which.
  */
 function* leadSteps(left: readonly Unit[], right: readonly Unit[], lead: number, end: number,
-  same: (a: number, b: number) => boolean, streamOnly: (b: number) => boolean, opens: (b: number) => boolean, unkept: (b: number) => boolean): Steps<Step[]> {
+  same: (a: number, b: number) => boolean, streamOnly: (b: number) => boolean, opens: (b: number) => boolean, unkept: (b: number) => boolean): Steps<LeadWalk> {
   const next = end
   for (;;) {
     let start = end - 1
@@ -871,12 +1088,21 @@ function* leadSteps(left: readonly Unit[], right: readonly Unit[], lead: number,
   // it passes, as the whole record's alignment does.
   const kinds = new Map<string, number>()
   let first = 0
+  let opened = false
   for (let b = end - 1; b >= 0; b--) {
     kinds.set(right[b]!.type, (kinds.get(right[b]!.type) ?? 0) + 1)
     if (opens(b) && !streamOnly(b)) {
       first = b
+      opened = true
       break
     }
+  }
+  // A call a turn was cut off under is one its record may still keep (the host lost its result, the harness didn't):
+  // where one of the page's items is it, it's no item only the stream holds, and pairs as the whole record pairs it.
+  const held = (b: number) => {
+    if (right[b]!.type !== "tool") return false
+    for (let x = 0; x < lead; x++) if (same(x, b)) return true
+    return false
   }
   const passed = (b: number) => kinds.set(right[b]!.type, kinds.get(right[b]!.type)! - 1)
   const back: Step[] = []
@@ -888,7 +1114,7 @@ function* leadSteps(left: readonly Unit[], right: readonly Unit[], lead: number,
     if (same(x, y)) {
       back.push({ kind: "same", record: x--, stream: y })
       passed(y--)
-    } else if (streamOnly(y)) {
+    } else if (streamOnly(y) && !held(y)) {
       back.push({ kind: "stream", stream: y })
       passed(y--)
     } else if (!kinds.get(left[x]!.type)) back.push({ kind: "record", record: x-- })
@@ -902,7 +1128,7 @@ function* leadSteps(left: readonly Unit[], right: readonly Unit[], lead: number,
   for (let unit = 0; unit <= x; unit++) steps.push({ kind: "record", record: unit })
   for (let at = back.length - 1; at >= 0; at--) steps.push(back[at]!)
   if (lead) for (let unit = end; unit < next; unit++) steps.push({ kind: "stream", stream: unit })
-  return steps
+  return { steps, ...opened && { turn: { prompt: first, end } } }
 }
 
 /**
