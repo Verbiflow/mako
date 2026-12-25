@@ -991,8 +991,10 @@ export class LiveSources {
     // frame while a covered call streamed never landed. An update the harness sent meanwhile waits for its batch in
     // `updates`, not yet in the snapshot's blocks: one that adds a block, which the record may already hold, would land
     // it after a base that holds it too, so it is a change, as a flushed one is (`addsBlocks`). A completion or a
-    // recovery is of every block it read, so it holds them all.
-    const unmoved = () => (resident.snapshot === before || (!completing && movedUnder(before, resident.snapshot, covered))) &&
+    // recovery is of every block it read, so it holds them all. Blocks may move only under the count the read began
+    // with: one the stale-base read covers past it (`staleBase`) was never covered, so a frame that swapped it is a change.
+    const counted = covered
+    const unmoved = () => (resident.snapshot === before || (!completing && movedUnder(before, resident.snapshot, counted))) &&
       !addsBlocks(resident.snapshot.blocks, resident.updates)
     const work = (async (): Promise<LiveSnapshot> => {
       try {
