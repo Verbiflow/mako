@@ -1514,6 +1514,29 @@ await test("a failed run's Show, pressed before an ask, opens Automations as the
   }
 })
 
+await test("a window following its Session onto a branch, after an ask, follows as its own: the ask still opens", async () => {
+  const { workspaceMoved } = await import("../src/state/workspace-moves")
+  const from = elsewhere(1241)
+  list(from)
+  acp.open(personNow(), from.session.id)
+  await settled()
+  const to = elsewhere(1242)
+  const read = mock.method(getMako(), "liveSnapshot", async (id: string) => (id === to.session.id ? to : null))
+  try {
+    const ask = elsewhere(1243)
+    openWhenListed(ask.session.id, "menu-bar", (key, by) => acp.open(by, key))
+    await workspaceMoved({ type: "workspace-moved", from: from.session.id, to: to.session.id, changed: 0, told: false, branch: "mako/thread" })
+    await settled()
+    assert.equal(acpStore.get().activeKey, to.session.id, "the window follows its Session")
+    assert.deepEqual(heldOpen(), { id: ask.session.id, cause: "menu-bar" }, "as its own, so the ask still stands")
+    list(ask)
+    await settled()
+    assert.ok(shown(ask.session.id), "and opens once listed")
+  } finally {
+    read.mock.restore()
+  }
+})
+
 await test("a message sent to an Apex, taken after an ask, opens the Apex as the window's and leaves the ask standing", async () => {
   const { sendToApex } = await import("../src/state/apex-fins")
   const apex = elsewhere(2031)
