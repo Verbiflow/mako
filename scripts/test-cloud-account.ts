@@ -3522,6 +3522,52 @@ test("every listener of the account's calls hears each call, until it stops list
   assert.deepEqual(heard, ["second ok"], "one that stopped hears nothing more")
 })
 
+test("every listener of the account's answers hears each body that broke off, and so does its diagnostics, until it stops listening", async () => {
+  // The fan-out the list hears a stalled or broken answer through (`onCloudAnswer`), beside the host's own `cloud.answer`.
+  const cloud = await fakeCloud({
+    listing: async (response) => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"seq":7,"sessions":[],"pad":"`)
+      // The answer began, and its connection then broke off mid-body.
+      await sleep(50)
+      response.destroy()
+    },
+  })
+  delete process.env.MAKO_CLOUD_URL
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  const opened: string[] = []
+  const unused = async (): Promise<never> => {
+    throw new Error("Not used by the account")
+  }
+  const machine: Machine = { kind: "present", offer: unused, reveal: unused, open: unused, openUrl: async (url) => void opened.push(url), chooseFolder: unused, defaultBrowser: unused, thumbnail: unused }
+  const recorded: DiagnosticEvents["cloud.answer"][] = []
+  const account = declareCloudAccountMethods(methods, {
+    environment: { dataRoot: join(scratch, randomUUID()), version: "0.4.0", build: { makoCloud: cloud.url } },
+    secrets: { secrets: secrets(), adoptLegacy: () => {} },
+    machine,
+    emit: () => {},
+    fixture: false,
+    jobs: new HostJobs(),
+    answer: (body) => void recorded.push(body),
+  })
+  after(() => account.stop())
+  await methods.invoke("mako:cloud-sign-in", [])
+  await cloud.approve(opened[0] ?? "")
+  const heard: string[] = []
+  const stopFirst = account.onCloudAnswer?.((body) => void heard.push(`first ${body.route} ${body.outcome}`))
+  account.onCloudAnswer?.((body) => void heard.push(`second ${body.route} ${body.outcome}`))
+  const broken = () => account.sessionListings?.().then(() => "read", () => "failed")
+  assert.equal(await broken(), "failed")
+  await waitFor(() => heard.length === 2, "both listeners hearing the broken body")
+  assert.deepEqual(heard, ["first sessions.list failed", "second sessions.list failed"])
+  assert.deepEqual(recorded.map((body) => `${body.route} ${body.outcome}`), ["sessions.list failed"], "the host's own diagnostics heard it too")
+  stopFirst?.()
+  heard.length = 0
+  assert.equal(await broken(), "failed")
+  await waitFor(() => recorded.length === 2, "the second broken body recorded")
+  assert.deepEqual(heard, ["second sessions.list failed"], "one that stopped hears nothing more")
+})
+
 test("another device removed from the account loses its direct connections to this Mac at once", async () => {
   const cloud = await fakeCloud()
   delete process.env.MAKO_CLOUD_URL
