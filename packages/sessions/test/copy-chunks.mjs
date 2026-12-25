@@ -855,6 +855,23 @@ test("a store whose close fails still lets go of its owner's lock", async () => 
   }
 })
 
+test("a lock file a crashed host left neither stops supersedeOutside before its sweep nor in a turn", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-stale-"))
+  try {
+    const copy = new Copy(folder)
+    await keptEvery(folder, copy, new MemoryRemote("account/devices/d1/copies"), 40, 0)
+    // The lock file of an owner whose process ended without letting go: nothing holds it.
+    await mkdir(join(folder, "store", "owners"), { recursive: true })
+    await writeFile(join(folder, "store", "owners", `${createHash("sha256").update("crashed").digest("hex").slice(0, 36)}.lock`), "")
+    const done = await supersedeOutside(join(folder, "store"))
+    assert.equal(done.stopped, null, "not stopped by a lock its owner left")
+    assert.equal(done.swept?.versions, 38, "every superseded version dropped")
+    assert.ok(done.repack?.ran, "and the store repacked")
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
 test("records supersede refuses a store a running host holds, and drops nothing a push of its carries", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-refused-"))
   const supersede = () => recordsSupersede(join(folder, "store"))
