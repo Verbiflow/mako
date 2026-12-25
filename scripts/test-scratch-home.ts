@@ -1,10 +1,10 @@
 import { withoutAccounts } from "./lib/account-variables.mjs"
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
-import { homedir, tmpdir, userInfo } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { createInterface } from "node:readline"
 import { pathToFileURL } from "node:url"
@@ -121,9 +121,14 @@ try {
     assert.ok(path.indexOf(join(person, ".local", "bin")) > path.indexOf((saved["PATH"] ?? "").split(":")[0]!), "the person's CLIs come after this PATH")
     assert.ok(path.includes(join(person, ".grok", "bin")) && path.includes(join(person, ".opencode", "bin")), "every folder a host finds a harness CLI in is on PATH")
 
-    // A host's or an app's home, from what the person is signed in with: on macOS a keychain of its own, and theirs untouched.
+    // A host's or an app's home, from what the person is signed in with: on macOS a keychain of its own, and the
+    // caller's untouched. The caller's is the one this test's children get: under the seal the sealed home's, which may
+    // have no default yet (a failure, compared as it is), and the person's otherwise.
     const keychains = () => process.platform === "darwin"
-      ? execFileSync("/usr/bin/security", ["list-keychains", "-d", "user"], { encoding: "utf8", env: { ...saved, HOME: userInfo().homedir } }) + execFileSync("/usr/bin/security", ["default-keychain", "-d", "user"], { encoding: "utf8", env: { ...saved, HOME: userInfo().homedir } })
+      ? ["list-keychains", "default-keychain"].map((command) => {
+        const ran = spawnSync("/usr/bin/security", [command, "-d", "user"], { encoding: "utf8", env: saved })
+        return `${ran.status} ${ran.stdout} ${ran.stderr}`
+      }).join("\n")
       : ""
     const theirs = keychains()
     const host = scratchHostHome(join(root, "host"))
@@ -135,7 +140,7 @@ try {
       const keychain = join(host.home, "Library", "Keychains", "scratch.keychain-db")
       assert.ok(existsSync(keychain), "the home has a keychain of its own")
       assert.match(execFileSync("/usr/bin/security", ["default-keychain", "-d", "user"], { encoding: "utf8", env: { ...saved, HOME: host.home } }), new RegExp(keychain.replaceAll(".", "\\.")), "it's the home's default keychain")
-      assert.equal(keychains(), theirs, "the person's keychain search list and default are as they were")
+      assert.equal(keychains(), theirs, "the caller's keychain search list and default are as they were")
     }
 
     // A packaged app runs as `root/home`; a caller's own HOME is taken, never the person's.

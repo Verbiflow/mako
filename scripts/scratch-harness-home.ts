@@ -9,6 +9,7 @@ import { z } from "zod"
 import { executableCandidates } from "@mako/host/base/executable"
 import { CURSOR_CLI_KEYCHAIN_ACCOUNT, CURSOR_CLI_KEYCHAIN_SERVICE } from "@mako/host/harnesses/cursor/sdk/cli-keychain"
 import { withoutAccounts } from "./lib/account-variables.mjs"
+import { realPath, sealFor } from "./lib/harness-seal.mjs"
 import { assertRealModels } from "./lib/real-models.mjs"
 import { removeScratchSync } from "./lib/scratch-processes.mjs"
 import { HARNESS_FOLDERS, PROFILE_VARIABLES, SYSTEM_PROFILE, inside, profileEnv } from "./lib/sealed-profile.ts"
@@ -140,13 +141,20 @@ export function isPersonsHome(folder: string): boolean {
   return canonical(folder) === canonical(userInfo().homedir)
 }
 
+/** Whose sign-ins a run takes by default: its `HOME`'s, unless that's the sealed home, which is no one's. */
+function signInsHome(): string {
+  const sealed = sealFor(process.env).home
+  return sealed && realPath(homedir()) === realPath(sealed) ? userInfo().homedir : homedir()
+}
+
 /**
  * The person's sign-ins, read once; nothing here writes anywhere. A harness given them sends to the person's accounts,
  * so reading their own home's takes the real-model opt-in (`lib/real-models.mjs`): every scratch home and packaged app
  * signed in as them comes through here. A test's stand-in person, with a home and HOME of its own, needs none. With
- * no folder given it reads the person's own, whatever `HOME` says: a sealed test's is a home of its own.
+ * no folder given it reads `HOME`'s, or the person's own when `HOME` is the sealed home, which stands for no one: a
+ * sealed run that asks for the person's sign-ins is refused, rather than given none.
  */
-export function readPersonSignIns(real = userInfo().homedir): PersonSignIns {
+export function readPersonSignIns(real = signInsHome()): PersonSignIns {
   // Their keychain is read under this process's HOME whatever `real` is, so a stand-in person needs a HOME of its own too.
   const theirs = isPersonsHome(real) || isPersonsHome(homedir())
   if (theirs) assertRealModels("a run signed in as the person", "prompts to the person's own harness accounts")
