@@ -860,14 +860,18 @@ numbered notice to read the conversation again, as they were sent nothing meanwh
 numbering doesn't show it (`#admitPublished`). Before, it stayed silent to them until the gateway next
 said what it watches, which it does only when a watcher comes or goes or the link changes.
 
-Nothing of a conversation this host doesn't publish goes to the gateway, whenever it stopped being
-published: not a batch, a move's step, a running call's steps, an app's hint, or what a new link sends
-again. Each of these is sent only through the one check of whether the gateway watches the conversation
-and this host publishes it at that moment (`#watched`). Before, only batches were checked: a conversation
-unpublished between the gateway's watches still sent it the rest. An update that isn't sent is still
-numbered, and a conversation unpublished and published again between the gateway's watches sends its next
-batch as the notice to read it again (`#rereadOwed`). Before, its watchers missed the batches in between,
-and nothing told them. A conversation published after its last batch waits for its next one.
+Nothing of a conversation this host doesn't publish goes to the gateway or to the device's direct
+watchers, whenever it stopped being published: not a batch, a move's step, a running call's steps, an
+app's hint, or what a new link sends again. Each of these is sent to the gateway only through the one
+check of whether it watches the conversation and this host publishes it at that moment (`#watched`), and
+to direct watchers only while this host publishes it (`#directWatching`). Before, only batches were
+checked: a conversation unpublished between the gateway's watches still sent it the rest, and its direct
+watchers, devices of the same account, still heard its calls' steps and its app's hints. An update that
+isn't sent is still numbered. A conversation that missed a batch while unpublished, between the gateway's
+watches or across a new link, sends its next batch as the notice to read it again (`#rereadOwed`), once:
+a new link's notice settles it too. One that missed only a move's step doesn't, as a new link sends no
+notice for steps alone: the move's next step says where it stands. Before, its watchers missed the batches
+in between, and nothing told them. A conversation published after its last batch waits for its next one.
 
 For older journals the owner remembers up to 512 block positions from the pages it served.
 Each read checks the current row again. Without a position it checks only the last 80 blocks,

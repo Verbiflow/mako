@@ -625,6 +625,8 @@ function publishedRig(publishedAtStart: boolean) {
 /** The batches of what a route was sent. */
 const batchesOf = (heard: readonly GatewayHeard[]) => heard.filter((each) => each.type === "live-batch")
 
+// Unpublished since the gateway said it's watched: it was never watched, so this passes without the event gate, and
+// guards the publication read in `#watched` and in `#admitPublished`, whose loss would let the withheld conversation in.
 for (const since of ["the gateway said it's watched", "it was published while watched", "the gateway said it's watched, published then"]) test(`nothing of a conversation not published here goes to the gateway, unpublished since ${since}: no batch, step or app hint`, () => {
   const rig = publishedRig(since === "the gateway said it's watched, published then")
   rig.publisher.watch(rig.link, ["c"])
@@ -686,6 +688,43 @@ for (const watched of ["only directly", "directly and through the gateway, publi
   rig.publisher.close()
 })
 
+test("a new link sends nothing of a conversation unpublished after the gateway said what it relayed on it, and its watchers read it again once it's published", () => {
+  const rig = publishedRig(true)
+  rig.publisher.watch(rig.link, ["c"])
+  rig.batch()
+  rig.batch()
+  // The gateway says what it relayed on a link not served here yet; the conversation is unpublished before it is.
+  // SAFETY: a link the publisher only tells apart from another, never sends on.
+  const next = {} as never
+  rig.publisher.watch(next, ["c"], { c: 0 })
+  rig.published.delete("c")
+  rig.sent.length = 0
+  rig.serve(next)
+  assert.deepEqual(rig.sent, [], "nothing kept goes again while it isn't published")
+  rig.published.add("c")
+  rig.batch()
+  rig.batch()
+  assert.deepEqual(batchesOf(rig.sent), [{ type: "live-batch", revision: 3, reread: true }, { type: "live-batch", revision: 4 }], "published again: read again once, at its next batch")
+  rig.publisher.close()
+})
+
+test("a move's step made while a conversation isn't published here never goes, not on a new link once it's published again", () => {
+  const rig = publishedRig(true)
+  rig.publisher.watch(rig.link, ["c"])
+  rig.batch()
+  rig.published.delete("c")
+  rig.step()
+  rig.published.add("c")
+  // SAFETY: a link the publisher only tells apart from another, never sends on.
+  const next = {} as never
+  rig.serve(next)
+  rig.sent.length = 0
+  rig.publisher.watch(next, ["c"], { c: 0 })
+  assert.deepEqual(batchesOf(rig.sent), [{ type: "live-batch", revision: 1 }], "the batch the gateway didn't relay goes again")
+  assert.ok(!rig.sent.some((heard) => heard.type === "thread-move-step"), "the step made unpublished doesn't")
+  rig.publisher.close()
+})
+
 test("a gap while a conversation wasn't published here is read again once, though a new link's watchers are told to before its next batch", () => {
   const rig = publishedRig(true)
   rig.publisher.watch(rig.link, ["c"])
@@ -714,6 +753,20 @@ test("a move's step alone missed while a conversation wasn't published here need
   rig.published.add("c")
   rig.batch()
   assert.deepEqual(batchesOf(rig.sent), [{ type: "live-batch", revision: 1 }, { type: "live-batch", revision: 2 }], "no batch was missed")
+  rig.publisher.close()
+})
+
+test("a conversation owed a reread the gateway stops naming owes its watchers nothing once it names it again", () => {
+  const rig = publishedRig(true)
+  rig.publisher.watch(rig.link, ["c"])
+  rig.batch()
+  rig.published.delete("c")
+  rig.batch()
+  rig.publisher.watch(rig.link, [])
+  rig.published.add("c")
+  rig.publisher.watch(rig.link, ["c"])
+  rig.batch()
+  assert.deepEqual(batchesOf(rig.sent), [{ type: "live-batch", revision: 1 }, { type: "live-batch", revision: 3 }], "watched afresh: its watchers read it from the start")
   rig.publisher.close()
 })
 
