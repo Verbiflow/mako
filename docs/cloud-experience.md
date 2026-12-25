@@ -261,7 +261,7 @@ none in time (a timeout here, or a 408, 504, 522 or 524 there); `busy` when the 
 this build can't read. HTTP alone would call that last one a success, so it gets its own `cloud request` line at
 `stage: answer`. Each kind has its own words when the cloud's answer gives none, so a server's failure isn't called a
 refusal. A busy answer's `Retry-After` is kept with it, for a caller that waits on it. An answer whose headers came but
-whose body didn't arrive whole in time says that, apart from no answer at all. A sign-out or a switch of account under a
+whose body then stopped arriving is `unreachable` too, with words that say how far it got. A sign-out or a switch of account under a
 call, or before it, is no failure of the cloud's (`SignedOut`), and isn't reported as a call that failed. A caller
 decides by the kind when asking again can help (`docs/device-network.md`).
 

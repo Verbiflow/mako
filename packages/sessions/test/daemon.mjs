@@ -62,6 +62,7 @@ const page = {
 let deliverEntries
 let reloadFollow
 let pageOptions
+let pageAt
 let entryAt
 const catalog = {
   count: 0,
@@ -82,8 +83,9 @@ const catalog = {
     await new Promise((resolve) => setTimeout(resolve, 150))
     return thread
   },
-  page: async (_path, _before, _limit, options) => {
+  page: async (_path, before, limit, options) => {
     pageOptions = options
+    pageAt = { before, limit }
     return page
   },
   entry: async (_path, id) => {
@@ -155,6 +157,21 @@ assert.deepEqual(await client.page(thread.ref.path), page)
 assert.deepEqual(pageOptions, { toolOutputChars: undefined, maxChars: undefined, preview: undefined })
 await client.page(thread.ref.path, undefined, undefined, { stale: true })
 assert.deepEqual(pageOptions, { toolOutputChars: undefined, maxChars: undefined, preview: undefined, stale: true }, "a stale page crosses the wire")
+// A page as Mako had captured the session by a time (`historyAsOf`, a capture's `Date.now()`), newest and earlier, as
+// `captureNativeHistory` reads it back: without the time the daemon serves the current page.
+{
+  const asOf = 1_796_119_200_123
+  await client.page(thread.ref.path, undefined, undefined, { asOf })
+  assert.deepEqual(pageOptions, { toolOutputChars: undefined, maxChars: undefined, preview: undefined, asOf }, "an as-of page crosses the wire, to the millisecond")
+  await client.page(thread.ref.path, 40, 20, { asOf })
+  assert.deepEqual([pageAt, pageOptions.asOf], [{ before: 40, limit: 20 }, asOf], "and an earlier page of it")
+  // A time the daemon can't read is refused, never read as the current page; a request with none is the current one.
+  const asked = (asOf) => `{"id":8,"op":"page","path":"/a","asOf":${asOf}}`
+  for (const unread of ['"1796119200123"', "null", "true", "1e400", "-5"])
+    assert.equal(parseDaemonRequest(asked(unread)), null, `an asOf of ${unread} is refused`)
+  assert.equal(parseDaemonRequest(asked("0"))?.asOf, 0, "the epoch is a time")
+  assert.equal(parseDaemonRequest('{"id":8,"op":"page","path":"/a"}')?.asOf, undefined, "no asOf is the current page")
+}
 // A viewer page names how much tool output it wants; the option and the
 // entry id cross the wire, and the entry comes back schema-checked.
 await client.page(thread.ref.path, 40, 20, { toolOutputChars: 4_096, maxChars: 65_536, preview: true })

@@ -26,6 +26,7 @@ import { AdmissionRefusedError, CloudRecoveryError, OwnerUnavailableError } from
 import { isRecoveryProblem } from "../contracts/host-operations.js"
 import { stoppingSignal } from "../base/host-stopping.js"
 import { fileSpan } from "../base/file-span.js"
+import { timedByProgress } from "../base/answer-progress.js"
 import { X509Certificate, createHash, randomBytes, randomUUID } from "node:crypto"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -163,7 +164,14 @@ const PullsPageSchema = z.lazy(() => z.object({ pulls: z.array(z.unknown()) }).l
 
 /** How long a browser sign-in may take; the cloud's sign-in request lasts as long. */
 const SIGN_IN_MS = 10 * 60_000
+/** How long a call waits for the cloud's answer to begin: its status and headers. */
 const REQUEST_MS = 15_000
+/**
+ * How long an answer's body may go without a byte arriving. A body that keeps arriving is read to its end however long
+ * it takes, so the account's list of a few hundred Threads reads on a slow link (64 kbit/s, or seconds each way) where
+ * one deadline over headers and body failed it every time.
+ */
+const ANSWER_STALL_MS = 15_000
 const NETWORK_BURST_MS = 200
 /** Freshness for background refreshes; the last account reading survives this deadline. */
 export const CLOUD_FIN_LIMITS_MS = 30_000
@@ -3008,14 +3016,8 @@ export class CloudAccounts {
    * the request line alone would say it went well.
    */
   async #answer<T>(route: CloudRoute, response: CloudResponse, schema: z.ZodType<T>): Promise<T> {
-    // The body is read under the request's own time. One that runs out of it was answered, too slowly to arrive whole.
-    let text: string
-    try {
-      text = await response.text()
-    } catch (error) {
-      if (!(error instanceof Error && error.name === "TimeoutError")) throw error
-      throw new CloudAccountError(`The Mako cloud answered, but its answer didn't arrive whole within ${Math.round((this.#options.requestMs ?? REQUEST_MS) / 1000)} seconds.`, "unreachable")
-    }
+    // The body is read for as long as it keeps arriving (`#fetch`); one that stops fails with its own words.
+    const text = await response.text()
     let document: unknown
     try {
       document = JSON.parse(text)
@@ -3051,6 +3053,8 @@ export class CloudAccounts {
       }
     }
     const { reads, ...request } = init
+    // The request's own deadline, or the host stopping, bounds the wait for the answer's headers; its body is read for
+    // as long as it keeps arriving.
     const signal = stoppingSignal(request.signal)
     // A read can go twice (RFC 9110, section 9.2.2). One that went out on a kept connection and heard nothing before it
     // closed goes once more, on a new connection, as browsers do: the cloud most likely closed it as the read arrived.
@@ -3061,7 +3065,7 @@ export class CloudAccounts {
       let fresh: Agent | undefined
       let admitting = false
       try {
-        const { Agent, fetch: fetchWith } = await heavy.undici.load("a cloud request")
+        const { Agent, fetch: fetchWith, Response } = await heavy.undici.load("a cloud request")
         if (this.#closed) throw new CloudAccountError("The account connection is closed.")
         this.#checkEnrollment(scope)
         // A refused dial after a switch needs a token. An idle HTTP socket can be as stranded as the
@@ -3073,7 +3077,17 @@ export class CloudAccounts {
         const dispatcher = fresh ?? (this.#pool ??= new Agent())
         // Authentication and local validation are complete. A dropped admission may have allocated a machine.
         admitting = finAdmission(route)
-        response = await fetchWith(url, { ...request, signal, headers: { ...request.headers, [CORRELATION_HEADER]: correlationId }, dispatcher })
+        response = await timedByProgress((cut) => fetchWith(url, { ...request, signal: cut, headers: { ...request.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
+          headersBy: signal,
+          stallMs: ANSWER_STALL_MS,
+          rebuild: (body, from) => new Response(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
+          stalled: ({ received, elapsedMs, stallMs }) => {
+            const id = safeCorrelation(correlationId)
+            this.#options.log?.("cloud answer stalled", { route, receivedBytes: received, elapsedMs, ...(id && { correlationId: id }) })
+            // The cloud answered and then went quiet: as unreachable as no answer, not a refusal.
+            return new CloudAccountError(`The Mako cloud's answer stopped arriving: nothing for ${stallMs / 1000} seconds after ${received} bytes.`, "unreachable")
+          },
+        })
       } catch (error) {
         if (reads && !again && trace.unansweredOnKept && !signal.aborted && !this.#closed) {
           this.#options.log?.("cloud request", { route, stage: "http", outcome: "retry", reason: "kept-connection-closed", reached: trace.describe(),

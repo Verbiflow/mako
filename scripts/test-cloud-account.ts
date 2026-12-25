@@ -15,11 +15,12 @@ import { PROJECTLESS_READER } from "@mako/protocol/borrow"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { monitorNetwork } from "@mako/host/base/network-watch"
+import { timedByProgress } from "@mako/host/base/answer-progress"
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto"
 import { once } from "node:events"
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs"
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
-import { createServer, type IncomingMessage } from "node:http"
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { Agent as HttpsAgent } from "node:https"
 import { connect, createServer as createTcpServer, Socket } from "node:net"
 import type { AddressInfo } from "node:net"
@@ -29,7 +30,7 @@ import { after } from "node:test"
 import { test } from "./lib/test-share.ts"
 import diagnosticsChannel from "node:diagnostics_channel"
 import { setTimeout as delay } from "node:timers/promises"
-import { Pool, fetch as undiciFetch } from "undici"
+import { Pool, Response as UndiciResponse, fetch as undiciFetch } from "undici"
 import WebSocket, { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
 import {
@@ -116,12 +117,14 @@ const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.jso
 
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
 
-/** How the fake cloud answers the list: `headers` beside it, and a body held back `bodyHoldMs` after its headers. */
-type ListAnswer = { status: number; body: string; holdMs?: number; bodyHoldMs?: number; headers?: Record<string, string> }
+/** How the fake cloud answers the list: `headers` beside it, all of it held back `holdMs`. */
+type ListAnswer = { status: number; body: string; holdMs?: number; headers?: Record<string, string> }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply }: {
+async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing }: {
   preferences?: (device: string) => Promise<number>
+  /** Answers each `GET /v1/sessions` itself (its `nth` from 0), as a slow path delivers it; an empty list at once without. */
+  listing?: (response: ServerResponse, nth: number) => Promise<void>
   withdrawal?: () => Promise<number>
   variableReply?: (device: string) => Promise<number>
   runtimeEnrolled?: Promise<void>
@@ -210,6 +213,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     for await (const chunk of request) text += chunk
     return JSON.parse(text)
   }
+  let listings = 0
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://cloud")
     calls.push(`${request.method} ${url.pathname}`)
@@ -330,14 +334,10 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
       return send(pathAnswer.status, pathAnswer.body)
     }
     if (url.pathname === "/v1/sessions" && request.method === "GET") {
+      if (listing) return listing(response, listings++)
       const answer = listAnswer
       if (!answer) return send(200, JSON.stringify({ sessions: [], seq: 0 }))
       if (answer.holdMs) return void setTimeout(() => send(answer.status, answer.body), answer.holdMs).unref()
-      // Headers at once, the body's rest only after `bodyHoldMs`: an answer that comes, too slowly to arrive whole.
-      if (answer.bodyHoldMs) {
-        response.writeHead(answer.status, { "content-type": "application/json", ...answer.headers }).write(answer.body.slice(0, 1))
-        return void setTimeout(() => response.end(answer.body.slice(1)), answer.bodyHoldMs).unref()
-      }
       if (answer.headers) return void response.writeHead(answer.status, { "content-type": "application/json", ...answer.headers }).end(answer.body)
       return send(answer.status, answer.body)
     }
@@ -877,11 +877,6 @@ test("a list read that fails says how: no answer in time, busy, refused, the clo
     // An answer slower than a call waits is no answer: what the slow link's read turns into.
     cloud.answerListings({ status: 200, body: JSON.stringify({ sessions: [], seq: 1 }), holdMs: 1_000 })
     assert.equal(await listed(), "unreachable")
-    // An answer that comes but doesn't arrive whole in time says so, apart from no answer at all.
-    cloud.answerListings({ status: 200, body: JSON.stringify({ sessions: [], seq: 1 }), bodyHoldMs: 1_000 })
-    const slow = await failed()
-    assert.equal(slow && cloudFailure({ error: slow }), "unreachable")
-    assert.match(slow?.message ?? "", /^The Mako cloud answered, but its answer didn't arrive whole within \d+ seconds\.$/)
     // A busy cloud's own time to ask again is kept, in seconds or as a date; none for any other kind.
     const retry = async () => {
       const error = await failed()
@@ -1164,6 +1159,103 @@ test("after a sleep, a call to the cloud never waits on a pooled connection the 
   // nothing came back.
   const stranded = logged.find((fields) => fields.outcome === "retry")
   assert.match(String(stranded?.reached), /^went out after \d+ ms on a connection kept from \d+ calls \(open \d+ ms, quiet \d+ ms since its last answer\); no answer in \d+ ms$/, JSON.stringify(stranded))
+})
+
+test("the account's list is read to its end however long it takes while it keeps arriving, and fails once it stops", { timeout: 40_000 }, async () => {
+  // As on a 64 kbit/s link: a list a few hundred rows long arrives over 18 s, longer than a call waits for its answer
+  // to begin (15 s). Beside it, a list whose bytes stop partway. One deadline over headers and body failed the first.
+  const sent = { moving: 0, stalled: 0 }
+  const cloud = await fakeCloud({
+    listing: async (response, nth) => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"seq":7,"sessions":[],"archived":[],"pad":"`)
+      if (nth === 1) {
+        response.write("x".repeat(1_000))
+        sent.stalled = 1_000
+        return
+      }
+      for (let at = 0; at < 36; at += 1) {
+        await sleep(500)
+        response.write("x".repeat(1_000))
+        sent.moving += 1_000
+      }
+      response.end(`"}`)
+    },
+  })
+  const mac = await signedIn(cloud)
+  const started = performance.now()
+  const moving = mac.accounts.sessionListings().then((listing) => ({ listing, ms: performance.now() - started }))
+  await waitFor(() => sent.moving > 0, "the first list's bytes")
+  const stalledAt = performance.now()
+  const stalled = mac.accounts.sessionListings().then(() => ({ ms: -1 }), (error: Error) => ({ error, ms: performance.now() - stalledAt }))
+  const slow = await moving
+  assert.equal(slow.listing.seq, 7)
+  assert.equal(sent.moving, 36_000)
+  assert.ok(slow.ms > 17_000, `the list took ${Math.round(slow.ms)} ms, longer than 15 s`)
+  const stop = await stalled
+  assert.ok("error" in stop, "a list whose bytes stopped fails")
+  assert.match(stop.error.message, /stopped arriving: nothing for 15 seconds after \d+ bytes/)
+  // An answer that went quiet is as unreachable as none: the list re-reads it when the cloud comes back.
+  assert.equal(cloudFailure({ error: stop.error }), "unreachable")
+  assert.ok(stop.ms < 18_000, `it failed ${Math.round(stop.ms)} ms after it was asked, soon after its bytes stopped`)
+})
+
+test("an answer's body is timed by its progress: its headers by their deadline, a stall promptly, a slow reader never", async () => {
+  const stallMs = 300
+  const chunks: Array<{ wait: number; bytes: number } | "stall"> = []
+  const server = createServer(async (_request, response) => {
+    const plan = chunks.splice(0)
+    if (plan[0] === "stall" && plan.length === 1) return // never answers: the headers' deadline ends it
+    response.writeHead(200, { "content-type": "application/octet-stream" })
+    for (const step of plan) {
+      if (step === "stall") return
+      await sleep(step.wait)
+      response.write(Buffer.alloc(step.bytes, 1))
+    }
+    response.end()
+  })
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  after(() => { server.closeAllConnections(); server.close() })
+  // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const pool = new Pool(url)
+  after(() => pool.close())
+  const read = (headersMs: number) => timedByProgress((signal) => undiciFetch(url, { signal, dispatcher: pool }), {
+    headersBy: AbortSignal.timeout(headersMs),
+    stallMs,
+    rebuild: (body, from) => new UndiciResponse(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
+    stalled: ({ received }) => new Error(`stalled after ${received} bytes`),
+  })
+  const bytesOf = async (response: Awaited<ReturnType<typeof read>>) => (await response.arrayBuffer()).byteLength
+
+  // Moving: twelve chunks 150 ms apart take 1.8 s, six times the stall deadline and longer than the headers' 1 s.
+  chunks.push(...Array.from({ length: 12 }, () => ({ wait: 150, bytes: 512 })))
+  const moving = await read(1_000)
+  assert.equal(moving.status, 200)
+  assert.equal(await bytesOf(moving), 12 * 512)
+
+  // Stalled: two chunks, then nothing; it fails a stall's time after the last.
+  chunks.push({ wait: 0, bytes: 100 }, { wait: 50, bytes: 100 }, "stall")
+  const stalled = await read(1_000)
+  const asked = performance.now()
+  await assert.rejects(bytesOf(stalled), /stalled after 200 bytes/)
+  const failedIn = performance.now() - asked
+  assert.ok(failedIn >= stallMs && failedIn < stallMs + 400, `it failed ${Math.round(failedIn)} ms in`)
+
+  // A reader that waits longer than the stall deadline between reads while the bytes are already here isn't failed.
+  chunks.push({ wait: 0, bytes: 64 }, { wait: 0, bytes: 64 })
+  const patient = await read(1_000)
+  const reader = patient.body!.getReader()
+  const first = await reader.read()
+  let total = first.value?.byteLength ?? 0
+  await sleep(stallMs * 3)
+  for (let next = await reader.read(); !next.done; next = await reader.read()) total += next.value.byteLength
+  assert.equal(total, 128)
+
+  // No headers: the headers' deadline ends it as before, with its own error.
+  chunks.push("stall")
+  await assert.rejects(read(200), { name: "TimeoutError" })
 })
 
 test("a call that fails says whether it ever left this Mac, and on which connection", async () => {

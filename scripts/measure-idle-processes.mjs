@@ -127,7 +127,7 @@ try {
     const type = packet.type ?? (packet.payload ? JSON.parse(packet.payload).type : undefined)
     if (type) types.push(type)
     if (type === "git" || type === "files") heard?.(type)
-  }, () => undefined)
+  }, () => undefined, { role: "window" })
   report.firstUse.openTabMs = await timed(() => call("mako:open-tab", [{ cwd: project }]))
   report.firstUse.gitStatusMs = { helperStarted: await timed(() => call("mako:git-status", [])), next: await timed(() => call("mako:git-status", [])) }
   // A file changed in the project just opened, until the window hears of it (its Git status said again); then once more.
