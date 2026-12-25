@@ -179,7 +179,8 @@ It holds a launch in two places (`scripts/lib/harness-launch-check.mjs`):
   where an environment may hold its PATH as both `Path` and `PATH` and Node keeps one, each is sealed. A harness's
   name is any its installers give it: `agent` is Cursor's and Grok's both, and the file it links to says whose. A
   program that starts a harness given its first argument is held then alone (`runsAs.launchers`): Cursor's installer
-  puts a `cursor` on the PATH that runs its agent for `cursor agent`, and given anything else it's the editor's.
+  puts a `cursor` on the PATH that runs its agent for `cursor agent`, and given anything else it's the editor's. A
+  path to a link of another name to it (`cur agent`) is held by the file the link names.
 - **Shell startup files.** A shell's startup files can put other folders before the shims: the person's `~/.zshrc`
   and `~/.zprofile` put the folders their harnesses install in first (`~/.local/bin`, `~/.opencode/bin`, `~/.grok/bin`,
   nvm's), a login shell's `path_helper` puts `/usr/local/bin` first, where npm and Homebrew on Intel put CLIs, and
@@ -225,7 +226,9 @@ A host anywhere below is still sealed.
 - A program that isn't Node starting a harness by its full path, or a harness's script run on bun or deno: the shims
   only see a name, and holding a path means holding the program, which only an OS sandbox could.
 - A hard link or a copy of a harness's file under another name, outside its install's folder: a file is known by its
-  real path and name, and knowing one by its contents would mean reading every program a script starts.
+  real path and name, and knowing one by its contents would mean reading every program a script starts. Nor a
+  symbolic link of another name started by that name from a shell, which no shim has; nor `cursor` given a flag
+  before `agent`, or Cursor's editor run on its own `cli.js agent`, which take a call no script here makes.
 - On Windows, a native program that starts a harness's `.exe` by name: Windows finds an `.exe` before a batch file,
   and as with a full path, only an OS sandbox could hold it.
 - In a guarded Node process: a static `import` of a harness's script in a script whose first import is the guard

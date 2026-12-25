@@ -1029,6 +1029,16 @@ try {
     assert.throws(() => execFileSync(join(shelf, onWindows ? "cursor.exe" : "cursor"), ["agent", "-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal("cursor"), "and by its path, which no shim sees")
     assert.throws(() => execSync("cursor agent -p hi", { ...options, stdio: "pipe" }), launchRefusal("cursor"), "and in a shell's line, through its shim")
     execFileSync("cursor", [...lead, "--list-extensions"], { ...options, stdio: "pipe" })
+    // A link of another name to Cursor's launcher is it too, by the file the link names.
+    if (!onWindows) {
+      const launcher = join(own, "cursor-install", "cursor")
+      mkdirSync(dirname(launcher))
+      copyFileSync(trueBinary, launcher)
+      symlinkSync(launcher, join(own, "cur"))
+      assert.throws(() => execFileSync(join(own, "cur"), ["agent", "-p", "hi"], { ...options, stdio: "pipe" }), launchRefusal("cursor"), "cursor agent through a link of another name")
+      execFileSync(join(own, "cur"), ["--list-extensions"], { ...options, stdio: "pipe" })
+      assert.throws(() => assertSealedSpawn(join(own, "cur"), ["agent", "-p", "hi"], options.env, sandbox.project), /A sealed host \(MAKO_SEALED=1\) starts cursor only/, "and in a sealed host")
+    }
     byNameInShell("cursor", [...lead, "."], options)
     refusedThrough("Node behind a shell", zen, onWindows ? process.env["ComSpec"] ?? "cmd.exe" : "/bin/sh", onWindows ? ["/d", "/s", "/c", `"${process.execPath}" -e "${nodeChild}"`] : ["-c", `"${process.execPath}" -e "${nodeChild}"`], options)
     const optedIn = spawnSync(process.execPath, ["--import", pathToFileURL(join(scripts, LAUNCH_GUARD)).href, "-e", nodeChild], { ...options, env: { ...options.env, [REAL_MODELS_VARIABLE]: "1" }, encoding: "utf8" })
