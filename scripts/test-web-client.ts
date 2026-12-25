@@ -1269,6 +1269,25 @@ test("a Session open on the phone keeps its approval when the list's Needs you c
   }
 })
 
+test("a Session a move's card follows is still listed for its Needs you card, which reads what it asks", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const waiting = row(73, { thread: uuid(730), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "waiting", waitingOn: "Approve: node test/payments.mjs", activityAt: at(73) })
+  const session = foldThreads({ rows: [waiting], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => waiting })
+  // A move's card follows only its steps: nothing of the Session is listed or read for it.
+  const steps = web.followSteps(session)
+  const stop = web.peek(session)
+  try {
+    assert.equal(acpStore.get().conversations[waiting.conversation]?.kind, "live", "the card's Session is listed, to be read for what it asks")
+  } finally {
+    stop()
+    steps()
+    gateway.close()
+  }
+})
+
 test("a Session its Needs you card reads keeps its approval as it's opened from the card, its Mac silent", async (t) => {
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
   t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
