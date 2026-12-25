@@ -962,10 +962,15 @@ const SHELL_SOURCES = [
   ["package.json", readFileSync(join(root, "package.json"), "utf8")] as const,
 ]
 const SHOWS_EACH_FORM = "scripts/test-real-model-guard.ts"
+/** Scripts that run these forms on purpose, each with why nothing real is reached. */
+const RUNS_FORMS_ON_STAND_INS = {
+  "scripts/test-credential-seal.ts": "runs review-3100m's lines in a fixture person's home whose harnesses are stand-ins, under the seal; sends nothing",
+} satisfies Record<string, string>
 let shownForms = 0
 for (const [where, text] of SHELL_SOURCES) {
   const hits = unheldShellsIn(where, text)
   if (where === SHOWS_EACH_FORM) shownForms = hits.length
+  else if (where in RUNS_FORMS_ON_STAND_INS) assert.ok(hits.length > 0, `${where} still runs the forms its exemption is for`)
   else faults.push(...hits.map((hit) => `${where}:${hit}; start it by name with the shims first, in zsh, sh or bash (not interactive), or in PowerShell with -NoProfile`))
 }
 assert.ok(shownForms > 0, "this file, which runs each form on stand-ins, is read and found")

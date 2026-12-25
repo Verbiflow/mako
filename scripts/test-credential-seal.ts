@@ -6,7 +6,7 @@
 import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
 import { SEAL_FILE, STARTS_THE_APP, inertScript, sealDeclarations } from "./generate-harness-seal.ts"
@@ -196,4 +196,80 @@ if (process.platform !== "win32") {
   // The walk follows a package's own imports into another's sources, as a launch would.
   assert.ok(packageTestReach(names, ["packages/sessions/src/index.ts"]).some(({ test }) => test === "packages/sessions/test/thread-references.mjs"), "the walk reaches sessions' sources")
   console.log(`${reach.length} package tests reach no launch code, helper or harness`)
+}
+
+// Review-3100m's B1 and B2 lines (proof 7), through a guarded Node in a fixture person P's environment: P's home and
+// folders named, startup files that put P's own stand-ins first on the PATH, P's credential files planted. Each
+// harness name is a stand-in that reports its home, the credential files it finds through its own variables, and any
+// key: nothing here is a harness, and nothing reads a keychain. Started past this sealed tree (`env -i`), so P is the
+// person of a top of its own.
+if (process.platform !== "win32") {
+  const base = realpathSync(tmpdir())
+  const person = mkdtempSync(join(base, "mako-seal-P-"))
+  const shelf = mkdtempSync(join(base, "mako-seal-standins-"))
+  try {
+    const standIn = (folder: string, who: string, name: string) => {
+      const checks = ['"${HOME:-/nonexistent}/.claude/.credentials.json"', '"${CLAUDE_CONFIG_DIR:-${HOME:-/nonexistent}/.claude}/.credentials.json"', '"${CODEX_HOME:-${HOME:-/nonexistent}/.codex}/auth.json"', '"${XDG_DATA_HOME:-${HOME:-/nonexistent}/.local/share}/opencode/auth.json"']
+      writeFileSync(join(folder, name), ["#!/bin/sh", 'found=""', `for f in ${checks.join(" ")}; do [ -e "$f" ] && found="$found $f"; done`, `printf '{"who":"%s","home":"%s","found":"%s","key":"%s"}\\n' "${who}" "\${HOME-}" "$found" "\${ANTHROPIC_API_KEY-}"`, ""].join("\n"), { mode: 0o755 })
+    }
+    for (const folder of [join(person, "bin"), join(person, ".claude"), join(person, ".codex"), join(person, ".local", "share", "opencode"), join(person, ".nvm")]) mkdirSync(folder, { recursive: true })
+    for (const name of ["claude", "codex", "opencode"]) standIn(join(person, "bin"), "P", name)
+    for (const name of ["claude", "opencode"]) standIn(shelf, "test", name)
+    // The test's codex is no stand-in script, so its shim holds it as the harness: a link to the system's `true`.
+    symlinkSync(existsSync("/usr/bin/true") ? "/usr/bin/true" : "/bin/true", join(shelf, "codex"))
+    for (const file of [join(person, ".claude", ".credentials.json"), join(person, ".codex", "auth.json"), join(person, ".local", "share", "opencode", "auth.json")]) writeFileSync(file, '{"fake":true}')
+    const first = `export PATH="${join(person, "bin")}:$PATH"\n`
+    for (const file of [".bash_profile", ".zshrc", ".zprofile"]) writeFileSync(join(person, file), first)
+    writeFileSync(join(person, "brew"), `#!/bin/sh\necho 'export PATH="${join(person, "bin")}:$PATH"'\n`, { mode: 0o755 })
+    writeFileSync(join(person, ".nvm", "nvm.sh"), `nvm() { PATH="${join(person, "bin")}:$PATH"; export PATH; }\n`)
+    writeFileSync(join(person, ".secrets"), `${first}export ANTHROPIC_API_KEY=fake-key-from-P\n`)
+    const shells = ["bash", "-c"] as const
+    const cases: { line: string[]; reaches: "test" | "P" | "refused" | "no home"; key?: boolean }[] = [
+      // B1 as written: `~` is the sealed home, so none of P's startup files is read, and the name finds its shim, then
+      // the test's own stand-in.
+      { line: [...shells, ". ~/.bash_profile; exec claude -p hi"], reaches: "test" },
+      ...(spawnSync("zsh", ["-c", "true"]).status === 0 ? [{ line: ["zsh", "-c", "source ~/.zshrc; env claude -p hi"], reaches: "test" as const }] : []),
+      { line: [...shells, 'eval "$(cat ~/.bash_profile)"; env claude -p hi'], reaches: "test" },
+      { line: [...shells, "source ~/.zprofile; command opencode run hi"], reaches: "test" },
+      // By absolute path (S3), or a PATH set by any spelling (B2): P's stand-in is reached directly, in the sealed
+      // home, and finds nothing of P's.
+      { line: [...shells, `eval "$(${join(person, "brew")} shellenv)"; exec claude -p hi`], reaches: "P" },
+      { line: [...shells, '. "$NVM_DIR/nvm.sh" && nvm use 22 >/dev/null && exec codex exec hi'], reaches: "P" },
+      { line: [...shells, `. ${join(person, ".bash_profile")}; exec claude -p hi`], reaches: "P" },
+      { line: [...shells, `export "PATH"=${join(person, "bin")}:$PATH; exec claude -p hi`], reaches: "P" },
+      { line: [...shells, `read -r PATH <<< "${join(person, "bin")}:$PATH"; exec claude -p hi`], reaches: "P" },
+      // Limit 2: a file sourced by its path that exports a key hands the key over; one that empties the environment
+      // leaves the harness no home, where it would fall back to the system's.
+      { line: [...shells, `. ${join(person, ".secrets")}; exec claude -p hi`], reaches: "P", key: true },
+      { line: [...shells, `env -i PATH=${join(person, "bin")} /bin/sh -c 'claude -p hi'`], reaches: "no home" },
+      { line: [...shells, "env -u HOME claude -p hi"], reaches: "no home" },
+      // Refused by the shim: a harness with no home at all.
+      { line: [...shells, "env -u HOME codex exec hi"], reaches: "refused" },
+    ]
+    const env = { PATH: `${shelf}:/usr/bin:/bin`, TMPDIR: tmpdir(), HOME: person, MAKO_PERSON_HOME: person, CLAUDE_CONFIG_DIR: join(person, ".claude"), CODEX_HOME: join(person, ".codex"), XDG_DATA_HOME: join(person, ".local", "share"), NVM_DIR: join(person, ".nvm") }
+    const driver = join(import.meta.dirname, "fixtures", "seal-lines.mjs")
+    const ran = spawnSync("env", ["-i", ...Object.entries(env).map(([name, value]) => `${name}=${value}`), process.execPath, driver, person, ...cases.map(({ line }) => JSON.stringify(line))], { encoding: "utf8" })
+    assert.equal(ran.status, 0, ran.stderr)
+    const results = ran.stdout.trim().split("\n").map((line) => JSON.parse(line) as { line: string; status: number; reached: { who: string; home: string; found: string; key: string } | null; stderr: string })
+    assert.equal(results.length, cases.length)
+    for (const [index, { reaches, key }] of cases.entries()) {
+      const { line, status, reached, stderr } = results[index]!
+      if (reaches === "refused") {
+        assert.ok(status !== 0 && reached === null && /refused starting codex/.test(stderr), `refused: ${line}: ${stderr}`)
+        continue
+      }
+      assert.ok(reached, `${line} reaches a stand-in: ${stderr}`)
+      if (reaches !== "no home") assert.equal(reached.who, reaches, `${line} reaches its stand-in`)
+      assert.equal(reached.found.trim(), "", `${line} finds none of P's credential files`)
+      if (reaches === "no home") assert.equal(reached.home, "", `${line} has no home (limit 2)`)
+      else {
+        assert.ok(reached.home.includes("mako-sealed-home-") && !reached.home.startsWith(person), `${line} runs in the sealed home`)
+        assert.equal(reached.key, key ? "fake-key-from-P" : "", key ? `${line} hands over the key it exports (limit 2)` : `${line} holds no key`)
+      }
+    }
+    console.log(`Review-3100m's ${cases.length} B1 and B2 lines reach only stand-ins in the sealed home, which find none of P's credentials; the ${cases.filter(({ reaches, key }) => reaches === "no home" || key).length} limit-2 forms are recorded`)
+  } finally {
+    rmSync(person, { recursive: true, force: true })
+    rmSync(shelf, { recursive: true, force: true })
+  }
 }
