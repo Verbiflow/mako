@@ -902,9 +902,10 @@ yet (Windows refuses while another program has it open) lets go of them again at
 file that can't be read for now (another host holds it past those 100 ms, an I/O error, no memory) is
 kept, and that launch reads no saved copy, since any could be refused; the next launch that reads it
 serves the rest. None of these closes the cache or
-drops the desktop's reading. A held file this desktop can't write, in a folder it can (a restore or a
-sudo run can leave one read-only), is written again beside itself and renamed over it, so new holds
-are still kept and recorded ones still go.
+drops the desktop's reading. A held file this desktop can't write (a restore or a sudo run can leave one
+read-only) has its mode changed, which on Windows clears the read-only attribute a rename over it would
+be refused for; one whose mode it can't change (another user's), in a folder it can write, is written
+again beside itself and renamed over it. Either way new holds are still kept and recorded ones still go.
 
 What still loses a refusal: a folder this desktop can't write at all and a full held file, each logged
 where it happens, and a crash before the hold is written and a rollback to a build before this one,

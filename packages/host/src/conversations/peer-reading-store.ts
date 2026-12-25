@@ -176,6 +176,22 @@ function heldAccess(path: string): "directory" | "denied" | "fixed" | undefined 
   } catch { return "denied" }
 }
 
+/**
+ * Makes the held file at `path`, which SQLite found read-only, one this desktop can write, saying whether that took
+ * the holds in `drop` from it too: its mode, where it's this user's (on Windows that clears the read-only attribute,
+ * over which a rename is refused), else written again beside itself (`remakeHeld`), for another user's file in a
+ * folder this one can write.
+ */
+function writableHeld(path: string, drop = "[]"): boolean {
+  try {
+    chmodSync(path, 0o600)
+    return false
+  } catch {
+    remakeHeld(path, drop)
+    return true
+  }
+}
+
 function hold(path: string, id: string, account: string, device: string, reason: PeerRefusal): boolean {
   const db = openHeld(path)
   try {
@@ -189,7 +205,7 @@ function hold(path: string, id: string, account: string, device: string, reason:
 /**
  * Keeps an owner's refusal of `key` beside the store in `folder` for its next open, saying whether it wasn't kept already.
  * For when neither of the store's files can take it, or the cache is closed: nothing reads the copy this launch, and
- * no later open reads it. A held file this desktop can't write is written again first (`remakeHeld`).
+ * no later open reads it. A held file this desktop can't write is made writable first (`writableHeld`).
  */
 export function holdRefusal(folder: string, key: PeerReadingKey, reason: PeerRefusal): boolean {
   const path = join(folder, HELD_REFUSALS)
@@ -197,7 +213,7 @@ export function holdRefusal(folder: string, key: PeerReadingKey, reason: PeerRef
   try { return hold(path, ...row) }
   catch (error) {
     if (!ReadOnlyFile.safeParse(error).success) throw error
-    remakeHeld(path)
+    writableHeld(path)
     return hold(path, ...row)
   }
 }
@@ -511,14 +527,17 @@ export class PeerReadingStore {
    */
   #dropHeld(pairs: string): void {
     if (!this.#held) return
+    const held = this.#held
+    const drop = () => {
+      const db = openHeld(held)
+      try { db.prepare("DELETE FROM held WHERE (id, reason) IN (SELECT value->>0, value->>1 FROM json_each(?))").run(pairs) }
+      finally { db.close() }
+    }
     try {
-      try {
-        const db = openHeld(this.#held)
-        try { db.prepare("DELETE FROM held WHERE (id, reason) IN (SELECT value->>0, value->>1 FROM json_each(?))").run(pairs) }
-        finally { db.close() }
-      } catch (error) {
+      try { drop() }
+      catch (error) {
         if (!ReadOnlyFile.safeParse(error).success) throw error
-        remakeHeld(this.#held, pairs)
+        if (!writableHeld(held, pairs)) drop()
       }
     } catch (error) {
       hostLog("peer-reading", "Left recorded refusals beside the local reading cache for the next open.", {

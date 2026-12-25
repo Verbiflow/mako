@@ -1451,6 +1451,52 @@ test("a held file this desktop can't write, in a folder it can, still keeps new 
   assert.deepEqual(left, [])
 })
 
+/**
+ * Holds `row` beside the store in `path`, makes the held file read-only, holds `other` too, and opens the store: both
+ * are kept, recorded and taken from the file, with nothing left for the next open.
+ */
+async function readOnlyHeld(t: TestContext, path: string, row: ListedSession, other: ListedSession) {
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o444)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  assert.ok(holdRefusal(path, other, "placement"), "a new refusal is kept")
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"], [readingId(other), "placement"]]))
+  chmodSync(file, 0o444)
+  const left = linesFrom(t, "Left recorded refusals")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  assert.deepEqual([cache.refusal(row), cache.refusal(other)], ["sharing", "placement"])
+  assert.deepEqual(heldBeside(t, path), new Map(), "recorded, they're taken from it")
+  assert.deepEqual(left, [])
+}
+
+test("a read-only held file over which a rename is refused (as Windows refuses one) still keeps and lets go of refusals", async t => {
+  const { path, row, other } = oneCopy(t)
+  // Windows refuses to replace a file whose read-only attribute is set.
+  const rename = fs.renameSync
+  t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    try { if (existsSync(to)) fs.accessSync(to, fs.constants.W_OK) }
+    catch { throw Object.assign(new Error("operation not permitted"), { code: "EPERM" }) }
+    rename(from, to)
+  })
+  syncBuiltinESMExports()
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  await readOnlyHeld(t, path, row, other)
+})
+
+test("a read-only held file whose mode this user can't change (another user's) is written again beside itself", { skip: process.platform === "win32" && "Windows refuses a rename over a read-only file" }, async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  const chmod = fs.chmodSync
+  t.mock.method(fs, "chmodSync", (target: fs.PathLike, mode: fs.Mode) => {
+    if (target === file && mode === 0o600) throw Object.assign(new Error("not the owner"), { code: "EPERM" })
+    chmod(target, mode)
+  })
+  syncBuiltinESMExports()
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  await readOnlyHeld(t, path, row, other)
+})
+
 test("a hold another host makes again while this open records the first stays for the next", async t => {
   const { path, row } = oneCopy(t)
   holdRefusal(path, row, "sharing")
