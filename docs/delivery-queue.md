@@ -218,7 +218,9 @@ else came. Before that, the answer failed as "is off", and the person answered a
 needs a gateway that says so; an older one says it only for a device it called quiet. The account may say it more
 than once for one link (once for each refusal), so it starts this Mac's reads of the device again only when this Mac
 had it away: held quiet, found off here, or its reads paused as its link dropped. A read on its way to a device that's
-up is left alone: the gateway has no way to stop it there, so cut off here it would only run there twice. A word heard
+up is left alone: the gateway has no way to stop it there, so cut off here it would only run there twice. One that
+then fails as the link before it dropped is read again at once, not paused for a word that came already: the two
+come by different paths, in either order, and nothing else may come to start it. A word heard
 before the list is read (as the host starts, or after another account signed in, which lets every held write go) has
 nothing to send: nothing is held for a device until then, and a refusal after it gets its own word.
 
