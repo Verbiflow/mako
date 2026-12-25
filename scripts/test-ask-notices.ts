@@ -7,6 +7,7 @@ import { NativeAgentSchema, type NativeAgent } from "@mako/host/contracts/native
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 import type { ContinuationResolution } from "@mako/host/contracts/thread-continuation"
+import type { LiveHistoryChunk, LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { toast } from "sonner"
 
 /**
@@ -32,7 +33,10 @@ import { toast } from "sonner"
 let readSnapshot: (id: string) => Promise<LiveSnapshot | null> = async () => { throw new Error("no run") }
 /** How the bridge goes on with a Thread opened by its path (`readContinuation`), answered when a case says. */
 let resolveContinuation: (path: string) => Promise<ContinuationResolution> = async () => { throw new Error("no run") }
-Object.defineProperty(globalThis, "window", { value: { mako: { liveSnapshot: (id: string) => readSnapshot(id), resolveContinuation: (path: string) => resolveContinuation(path), livePermission: async () => {}, answerAgentAsk: async () => {}, liveClose: async () => {} } }, configurable: true })
+const bridgeMethods = { liveSnapshot: (id: string) => readSnapshot(id), resolveContinuation: (path: string) => resolveContinuation(path), livePermission: async () => {}, answerAgentAsk: async () => {}, liveClose: async () => {} }
+/** The bridge, which a case gives the paged read a window opens a Session elsewhere by (`liveRead`) while it uses it. */
+const bridge: typeof bridgeMethods & { liveRead?: (id: string, part: LiveHistoryRead) => Promise<LiveHistoryChunk> } = bridgeMethods
+Object.defineProperty(globalThis, "window", { value: { mako: bridge }, configurable: true })
 /**
  * The renderer's timers on a clock the run moves (a read's backoff, an animation frame), not the wall's: a step
  * moves it a frame, and the end of a run moves it as far as the last backoff asks. On real time every run waited out
@@ -943,6 +947,51 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     bridgeReads.shift()!(state(key, epoch, 6, [fin]))
     await settled()
     assert.equal(bridgeReads.length, 0, "once")
+  }
+
+  // A Session another device runs, opened, the page this device kept of it drawn while the read that opens it is out.
+  // The person closes it during that read, opens it again by a link (`openRelated`), whose read is taken at the
+  // revision the closed read was asked at, so nothing moves the closed read on, and moves on, so it's let go of to its
+  // listed row. That read's kept page, answering last, is no picture of the Session now, so it isn't drawn on the row,
+  // nor marked as a preview that nothing would clear.
+  {
+    const key = "closed-read-preview", epoch = "g1.previewroot.a"
+    const listed: LiveSummary = { session: state(key, epoch, 3, [fin]).session, threadId: thread, sessionId: session, epoch, revision: 3, createdAt: 1, elsewhere: "another Mac" }
+    const pages: ((page: LiveSnapshot) => void)[] = []
+    bridge.liveRead = () => new Promise((answer) => pages.push((page) => {
+      const data = JSON.stringify(page)
+      answer({ record: randomUUID(), offset: 0, data, next: null, total: data.length })
+    }))
+    const page = (revision: number, text: string): LiveSnapshot => ({ ...state(key, epoch, revision, [fin]), blocks: [{ type: "user", text }] })
+    fresh()
+    listLive([listed])
+    acpStore.set({ activeKey: key })
+    const closedRead = hydrateLive(key, false, false, true, "open")
+    await turn()
+    assert.equal(pages.length, 1, "the open reads the Session")
+    assert.ok(acp.close(), "the person closes the Session")
+    const opening = acp.openRelated(key)
+    await turn()
+    assert.equal(pages.length, 2, "the open by a link reads it itself")
+    pages.splice(1, 1)[0]!(page(3, "Read once open again"))
+    await opening
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    assert.equal(acpStore.get().conversations[key]?.revision, 3, "its read is taken")
+    acpStore.set({ activeKey: null })
+    assert.ok(unloadLive(key), "and the Session is let go of to its listed row")
+    pages.shift()!({ ...page(3, "Kept before the close"), copy: { at: 1, preview: true, recovering: true } })
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    for (let next = pages.shift(); next; next = pages.shift()) {
+      next(page(3, "Read once open again"))
+      for (let wait = 0; wait < 6; wait += 1) await turn()
+    }
+    assert.equal(await closedRead, false, "the closed read's answer isn't taken")
+    await settled()
+    const row = acpStore.get().conversations[key]
+    assert.deepEqual(row?.kind === "live" && row.blocks, [], "the closed read's kept page isn't drawn on the row")
+    assert.equal(row?.kind === "live" && row.copy, undefined, "nor marked as a preview")
+    assert.equal(pages.length, 0, "and nothing more is read")
+    delete bridge.liveRead
   }
 
   // The read the person closed a Session during fails late: there's nothing to refresh, so nothing says it couldn't be.
