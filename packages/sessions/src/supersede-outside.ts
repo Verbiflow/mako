@@ -47,3 +47,14 @@ export async function supersedeOutside(folder: string, options: { vacuum?: boole
   }
   return report
 }
+
+/**
+ * What stopped `supersedeOutside`, and the one thing that lets it run. A lock the kernel can't be asked about
+ * (`unknown`) is, on macOS, a lock file this account can't open; on Linux, a process that can't make a local socket.
+ */
+export function stoppedText(lock: OwnerLock, platform: NodeJS.Platform = process.platform): string {
+  if (lock.standing === "held") return `A running Mako has this store open (${lock.path}): a push of its may carry a version this would drop. Quit Mako and run this again`
+  return platform === "darwin"
+    ? `Nothing dropped: this account can't open ${lock.path} to ask whether a Mako holds it. Run this as the account that runs Mako`
+    : `Nothing dropped: this process can't make a local socket to ask whether a Mako holds ${lock.path}, as under a sandbox. Run this outside it`
+}

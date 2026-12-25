@@ -161,19 +161,14 @@ if (command === "supersede") {
     process.exit(0)
   }
   // A running host keeps what its pushes carry only in its own memory: nothing here drops while one holds the store.
-  const { supersedeOutside } = await import("../packages/sessions/src/supersede-outside.ts")
+  const { stoppedText, supersedeOutside } = await import("../packages/sessions/src/supersede-outside.ts")
   const done = await supersedeOutside(copies, { vacuum: flag("--vacuum") })
   if (done.swept) console.log(`${done.swept.versions} superseded versions of ${done.swept.units} units dropped in ${done.swept.ms} ms${done.swept.stopped ? ", then stopped" : ""}`)
   if (done.repack && !done.repack.ran) console.log("Another repack holds the store's repack lock: the chunks wait for the next")
   else if (done.repack) console.log(`${done.repack.dropped} chunks dropped (${size(done.repack.droppedBytes)}), ${done.repack.copied} copied (${size(done.repack.copiedBytes)}), ${done.repack.packsRemoved} packs removed; packs ${size(done.repack.packBytesBefore)} → ${size(done.repack.packBytesAfter)} in ${done.repack.ms} ms`)
   if (done.vacuum) console.log(`Index ${size(done.vacuum.before)} → ${size(done.vacuum.after)}`)
   if (done.stopped) {
-    console.error(done.stopped.standing === "held"
-      ? `A running Mako has this store open (${done.stopped.path}): a push of its may carry a version this would drop. Quit Mako and run this again`
-      // `unknown`: on macOS the lock file can't be opened by this account; on Linux this process can't make a local socket.
-      : process.platform === "darwin"
-        ? `Nothing dropped: this account can't open ${done.stopped.path} to ask whether a Mako holds it. Run this as the account that runs Mako`
-        : `Nothing dropped: this process can't make a local socket to ask whether a Mako holds ${done.stopped.path}, as under a sandbox. Run this outside it`)
+    console.error(stoppedText(done.stopped))
     process.exit(1)
   }
   process.exit(0)

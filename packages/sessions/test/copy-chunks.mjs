@@ -17,7 +17,7 @@ import { SCHEMA_VERSION } from "../dist/record-format.js"
 import { RecordStore } from "../dist/record-store.js"
 import { ChunkListIndex } from "../dist/record-store-core.js"
 import { RecordSync } from "../dist/record-sync.js"
-import { supersedeOutside } from "../dist/supersede-outside.js"
+import { stoppedText, supersedeOutside } from "../dist/supersede-outside.js"
 import { writeStoreFormat } from "../dist/store-format.js"
 import { MemoryRemote } from "./memory-remote.mjs"
 
@@ -870,6 +870,13 @@ test("a lock file a crashed host left neither stops supersedeOutside before its 
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
+})
+
+test("what stopped records supersede is said with the one thing that lets it run", () => {
+  const path = "/Users/someone/.mako/records/copies/store/owners/a.lock"
+  assert.match(stoppedText({ path, standing: "held" }, "darwin"), /^A running Mako has this store open .*Quit Mako and run this again$/)
+  assert.match(stoppedText({ path, standing: "unknown" }, "darwin"), /^Nothing dropped: this account can't open .*Run this as the account that runs Mako$/)
+  assert.match(stoppedText({ path, standing: "unknown" }, "linux"), /^Nothing dropped: this process can't make a local socket .*Run this outside it$/)
 })
 
 test("records supersede refuses a store a running host holds, and drops nothing a push of its carries", async () => {
