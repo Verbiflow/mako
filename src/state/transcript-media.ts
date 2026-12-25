@@ -2,7 +2,7 @@ import { assetDigest, PEER_IMAGE } from "@mako/host/contracts/retained-image"
 import type { FileContents } from "@/lib/types"
 import type { FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
 import { getMako } from "@/lib/bridge"
-import { peerFile, transcriptOwner } from "./transcript-owner"
+import { peerFile, readBegins, transcriptOwner } from "./transcript-owner"
 import { acpStore } from "@/state/acp-state"
 import { hostConnectionStore } from "@/state/host-connection"
 
@@ -147,7 +147,7 @@ export function readTranscriptFile(read: TranscriptFileRead, options: { fresh?: 
     if (text <= TEXT_KEPT_CHARS && reading.get(key) === asked && key === keyOf(read)) keep(key, { file, at: Date.now(), revision, chars: text })
     return file
   })
-  reading.set(key, asked)
+  reading.set(key, readBegins(read.liveId, asked))
   const done = () => {
     if (reading.get(key) === asked) reading.delete(key)
   }

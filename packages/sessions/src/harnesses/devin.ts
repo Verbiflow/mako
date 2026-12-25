@@ -14,9 +14,9 @@ export const DEVIN_VOCABULARY = defineVocabulary({
   harness: "devin",
   readers: ["providers/devin-local", "providers/devin-cli"],
   checked: {
-    version: "3000.17.20",
-    on: "2026-12-16",
-    against: "Devin's CLI store and IDE journal through audit:tools as of 2026-10-08, and 31 fresh 3000.17.20 CLI and journal pairs and the same tool definitions in all five modes as 3000.17.16 through harness:native-tools (no tool removed since 3000.10.23; grep reworded in 3000.12.17, read's image_size added in 3000.12.28, none changed in 3000.12.43 or 3000.12.57, read_page_content added in 3000.13.4, none changed in 3000.14.30821, add_workspace_directory added in 3000.16.11 to Accept edits, Smart and Bypass, none changed in 3000.16.16, exec's description reworded in 3000.17.16 with its parameters unchanged; Ask mode offers the MCP tools; Smart mode, recorded since 3000.12.17, offers Bypass's)",
+    version: "3000.18.13",
+    on: "2026-12-25",
+    against: "Devin's CLI store and IDE journal through audit:tools as of 2026-10-08, and 31 fresh 3000.18.13 CLI and journal pairs and its tool definitions in all five modes through harness:native-tools (no tool removed since 3000.10.23; grep reworded in 3000.12.17, read's image_size added in 3000.12.28, none changed in 3000.12.43 or 3000.12.57, read_page_content added in 3000.13.4, none changed in 3000.14.30821, add_workspace_directory added in 3000.16.11 to Accept edits, Smart and Bypass, none changed in 3000.16.16, exec's description reworded in 3000.17.16 with its parameters unchanged, and 3000.18.13 on macOS adds computer to Accept edits, Smart and Bypass, the others as on 3000.17.20 and on Linux none changed; Ask mode offers the MCP tools; Smart mode, recorded since 3000.12.17, offers Bypass's)",
   },
   mcp: ["s.t"],
   tools: {
@@ -56,12 +56,14 @@ export const DEVIN_VOCABULARY = defineVocabulary({
     request_scope: { kind: "other", label: "Request access" },
     // 3000.16.11: adds a folder outside the project to the session's workspace (`path`), offered wherever edits are.
     add_workspace_directory: { kind: "other", label: "Add workspace folder" },
+    // 3000.18.13, on macOS only: drives the Mac's apps (clicks, typing, reading an app's interface), offered wherever edits are.
+    computer: { kind: "computer", label: "Computer use" },
   },
   concepts: {
     checked: {
-      version: "3000.17.20",
-      on: "2026-12-16",
-      against: "the 3000.17.20 binary through harness:self-report (every declared name, and every skill and MCP place listed), and the docs devin 3000.10.23 ships (extensibility, subagents, permissions, mcp) and devin skills paths as read on 2026-10-06",
+      version: "3000.18.13",
+      on: "2026-12-25",
+      against: "the 3000.18.13 binary through harness:self-report (every declared name, and every skill and MCP place listed), and the docs devin 3000.10.23 ships (extensibility, subagents, permissions, mcp) and devin skills paths as read on 2026-10-06",
     },
     instructions: {
       files: ["AGENTS.md", "agents.md", "AGENTS.local.md", "AGENT.md", ".windsurfrules", "CLAUDE.md"],

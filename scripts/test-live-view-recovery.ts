@@ -12,6 +12,7 @@ import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { Entry, RecordRef } from "@mako/sessions/entries"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
+import { PEER_REFUSALS } from "@mako/host/contracts/host-connection"
 
 Object.defineProperty(globalThis, "window", { value: {}, configurable: true })
 Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeout(run, 16), cancelAnimationFrame: clearTimeout })
@@ -22,7 +23,7 @@ const { acpStore } = await import("../src/state/acp-state")
 const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
-const { applyLiveSnapshot, applyLiveBatch, hydrateLive, loadEarlierLive, listLive, hydrateLiveSummaries, refreshReconnectedOwner, unlistLive, refreshAfterGap, retryLiveRead } = await import("../src/state/live-recovery")
+const { applyLiveSnapshot, applyLiveBatch, hydrateLive, loadEarlierLive, listLive, hydrateLiveSummaries, refreshReconnectedOwner, unlistLive, refreshAfterGap, retryLiveRead, liveFailure } = await import("../src/state/live-recovery")
 const { loadLiveHistoryDetail } = await import("../src/state/live-history")
 const { stagePrompt, removePendingPrompt } = await import("../src/state/acp-pending")
 const { queuedPrompts } = await import("../src/state/prompt-delivery")
@@ -836,5 +837,33 @@ const window = (id: string) => {
     mock.restoreAll()
   }
   console.log("PASS: a watcher that missed the record's batch catches up to the owner's copy, by the next batch or a gap on its link")
+}
+{
+  // What the desk says of a read that failed or was refused (`liveFailure`, which the scorecard reads): a failure's
+  // words, a refusal's own, and nothing for a read that read.
+  const failing = conversation(61, 1)
+  const failingId = failing.session.id
+  listLive([failing])
+  mock.method(getMako(), "liveRead", async () => {
+    throw new Error("The owner's disk is full")
+  })
+  assert.equal(await hydrateLive(failingId), false)
+  assert.equal(liveFailure(failingId), "The owner's disk is full")
+  const owner = { ...conversation(62, 1), elsewhere: "Studio", threadId: auditId(561), sessionId: auditId(562) }
+  const id = owner.session.id
+  listLive([owner])
+  mock.method(getMako(), "liveRead", async () => {
+    throw new Error(PEER_REFUSALS.sharing)
+  })
+  assert.equal(await hydrateLive(id), false)
+  assert.equal(liveFailure(id), PEER_REFUSALS.sharing, "a refusal records no failure of its own, and is said all the same")
+  const read = conversation(63, 1)
+  const reader = new LiveHistoryReader()
+  mock.method(getMako(), "liveRead", (asked: string, input: LiveHistoryRead) => reader.read(asked, input, async () => read))
+  listLive([read])
+  assert.ok(await hydrateLive(read.session.id))
+  assert.equal(liveFailure(read.session.id), undefined)
+  unlistLive([failingId, id, read.session.id])
+  console.log("PASS: a failed read says its words, a refused one its refusal's, and one that read says nothing")
 }
 process.exit(0)

@@ -94,6 +94,11 @@ export class OwnerCheck {
     return this.#generation
   }
 
+  /** The latest away's number, which a read of the list begun from now answers for (`asking`), without asking. */
+  generation(): number {
+    return this.#generation
+  }
+
   /** Whether a read begun at `generation` is older than the latest away's end, and another must follow it. */
   behind(generation: number): boolean {
     return generation < this.#generation
