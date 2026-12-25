@@ -1269,6 +1269,32 @@ test("a Session open on the phone keeps its approval when the list's Needs you c
   }
 })
 
+test("a Session its Needs you card reads keeps its approval as it's opened from the card, its Mac silent", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const waiting = row(72, { thread: uuid(720), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "waiting", waitingOn: "Approve: node test/payments.mjs", activityAt: at(72) })
+  const session = foldThreads({ rows: [waiting], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => waiting })
+  const stop = web.peek(session)
+  let close: (() => void) | undefined
+  try {
+    // What the card holds once its owner answered: the approval it shows, answered in place.
+    const permission = { id: "allow-payments", sessionId: session.summary.session.id, title: "node test/payments.mjs --repeat 20", options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }] }
+    applyLiveSnapshot({ ...session.summary, session: { ...session.summary.session, connection: "connected", status: "running", settings: { model: "scripted-model" } }, revision: 2, base: null, permissions: [permission], requests: [], blocks: [] })
+    // The person opens its Thread from the card.
+    close = web.open(session)
+    const held = acpStore.get().conversations[waiting.conversation]
+    assert.equal(held?.kind === "live" && held.permission?.id, permission.id, "the approval the card showed is on the opened Thread at once")
+    assert.equal(held?.kind === "live" && held.session.settings?.model, "scripted-model")
+    assert.equal(acpStore.get().activeKey, waiting.conversation, "it's the open conversation")
+  } finally {
+    close?.()
+    stop()
+    gateway.close()
+  }
+})
+
 test("the web bridge preserves both hold outcomes and typing cannot wake the held Thread again", async t => {
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
   const held = row(504, {})
