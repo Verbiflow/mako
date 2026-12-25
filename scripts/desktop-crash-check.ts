@@ -270,10 +270,10 @@ async function check() {
     // the refused relaunch undoes the close, the windows try it again.
     await until(async () => (await status()).stepWaiting, "Restart's step is under way")
     await control("/offline")
-    await delay(1_000)
     await control("/online")
-    await delay(1_000)
-    assert.deepEqual((await status()).windows, [], "no window tries its host while Mako closes")
+    // Try now takes the place of any try a window has scheduled and settles when it does: a signal, not a wait.
+    for (const each of [window, late]) await each.webContents.executeJavaScript("window.mako.reconnectHost().then(() => true)")
+    assert.deepEqual((await status()).windows, [], "no window tries its host while Mako closes, not even on Try now")
     await control("/release-step")
     await until(() => refused(2), "the next Restart works as far as its relaunch")
     await until(async () => (await status()).windows.length > 0, "a window whose host was lost while Mako closed tries it again", 10_000)
