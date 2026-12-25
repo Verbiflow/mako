@@ -452,7 +452,7 @@ export function useMinute(): number {
   return now
 }
 
-function showDraft(by: Origin, draft: SessionDraft): void {
+export function showDraft(by: Origin, draft: SessionDraft): void {
   by.apply(() => {
     const harness = draft.harness ?? threadsStore.get().composerHarness
     acp.deactivate(by)

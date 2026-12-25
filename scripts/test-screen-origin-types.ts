@@ -12,11 +12,15 @@ type Viewer = typeof import("@/state/viewer").viewer
 type Threads = typeof import("@/state/threads").threads
 type Viewing = typeof import("@/state/thread-viewing").threadViewingActions
 type Continuation = typeof import("@/state/thread-continuation").threadContinuationActions
+type Actions = typeof import("@/state/session").actions
 
-/** True only when `F` takes a required `Origin` first. */
+/** True when `T` is `any`, which would take an origin and anything else alike. */
+type IsAny<T> = 0 extends 1 & T ? true : false
+
+/** True only when `F` takes a required `Origin` first: not optional, not `any`. */
 type OriginFirst<F> = F extends (...args: infer A) => void
   ? A extends [infer First, ...unknown[]]
-    ? [First] extends [Origin] ? ([Origin] extends [First] ? true : false) : false
+    ? IsAny<First> extends true ? false : [First] extends [Origin] ? ([Origin] extends [First] ? true : false) : false
     : false
   : false
 
@@ -51,6 +55,23 @@ const screen: All<{
   closeWorkbenchPane: typeof import("@/state/session-panes").closeWorkbenchPane
   openConversation: typeof import("@/state/window-open").openConversation
   openAutomations: typeof import("@/state/automations-view").openAutomations
+  showAutomation: typeof import("@/state/automations-view").showAutomation
+  showDraft: typeof import("@/state/thread-sessions").showDraft
+  openWhenListed: typeof import("@/state/open-when-listed").openWhenListed
+  openTab: Actions["openTab"]
+  newConversationIn: Actions["newConversationIn"]
+  newSession: Actions["newSession"]
+  startHere: Actions["startHere"]
+  projectHere: Actions["projectHere"]
+  pickWorkspace: Actions["pickWorkspace"]
+  resumeProjectDraft: Actions["resumeProjectDraft"]
+  reconnect: Actions["reconnect"]
+  openProject: typeof import("@/state/open-project").openProject
+  startClone: typeof import("@/state/open-project").startClone
+  createProject: typeof import("@/state/open-project").createProject
+  startNewThread: typeof import("@/state/new-thread-start").startNewThread
+  startReview: typeof import("@/state/reviews").startReview
+  recoverFresh: Acp["recoverFresh"]
   submitTransfer: typeof import("@/state/live-transfers").submitTransfer
   viewerOpen: Viewer["open"]
   viewerOpenDiff: Viewer["openDiff"]
@@ -81,6 +102,9 @@ const acts: All<{
   moveAndSend: Continuation["moveAndSend"]
   forkAt: Continuation["forkAt"]
   continueWith: Continuation["continueWith"]
+  sendToApex: typeof import("@/state/apex-fins").sendToApex
+  sendGoalLine: typeof import("@/state/goal-commands").sendGoalLine
+  continueOnHarness: typeof import("@/web-client/harness-switch").continueOnHarness
 }> = true
 
 declare const acp: Acp
@@ -92,6 +116,9 @@ export function unmarked(): void {
   acp.open("conversation")
   // @ts-expect-error so does the viewer's
   viewer.showAgent()
+  // @ts-expect-error one that takes anything as its origin doesn't say where it came from
+  const loose: All<{ open: (by: any, key: string) => boolean }> = true
+  void loose
   // @ts-expect-error an origin is made only by `WINDOW`, `personNow` or `claimOpen`, never by its shape
   const forged: Origin = { mine: () => true, apply: (change: () => void) => change() }
   void forged
