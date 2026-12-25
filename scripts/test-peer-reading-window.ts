@@ -1175,7 +1175,8 @@ test("a held file with a row this build can't read is damaged: every copy is let
   const file = join(path, "peer-refusals-held.db")
   holdRefusal(path, row, "sharing")
   const db = new DatabaseSync(file)
-  db.prepare("INSERT INTO held VALUES (?, x'00', 'device', 'sharing')").run(readingId(listed()))
+  // A blob that isn't JSONB, which SQLite's JSON functions refuse.
+  db.prepare("INSERT INTO held VALUES (?, x'ff', 'device', 'sharing')").run(readingId(listed()))
   db.close()
   const unread = linesFrom(t, "Could not read the owners' refusals")
   const cache = open(t, path, { authorized: () => true, read: async () => undefined })
