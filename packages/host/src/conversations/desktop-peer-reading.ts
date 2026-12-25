@@ -381,10 +381,12 @@ export class DesktopPeerReading {
 
   refused(row: PeerReadingRow, client: string, reason: PeerRefusal): void {
     if (this.current(row.conversation) !== row || !this.authorized(row)) return
-    this.#window.refused(row, reason)
-    // A repeated refusal has no listing event but still fences an older foreground answer.
-    if (this.current(row.conversation) === row) this.#closeViews(row.conversation)
-    this.#remember(row.conversation, client, "recovering")
+    try { this.#window.refused(row, reason) }
+    finally {
+      // A repeated refusal has no listing event but still fences an older foreground answer, whatever the store did.
+      if (this.current(row.conversation) === row) this.#closeViews(row.conversation)
+      this.#remember(row.conversation, client, "recovering")
+    }
   }
 
   #closeViews(id: string): void {

@@ -1189,6 +1189,8 @@ for (const stage of ["revoke", "remove", "confirm", "retire"] as const) test(`a 
   const { path, row } = oneCopy(t)
   const cache = open(t, path, { authorized: () => true, read: async () => undefined })
   cache.update(row)
+  // A confirmation with no refusal to lift writes nothing.
+  if (stage === "confirm") cache.refused(row, "sharing")
   const disabled = linesFrom(t, "Disabled the local reading cache")
   const release = holdBoth(t, path)
   if (stage === "revoke") cache.revoke(row.device)
@@ -1281,7 +1283,7 @@ for (const errcode of [15, 7]) test(`a refusal the store's file refuses with SQL
   assert.equal(cache.refusal(row), "sharing")
 })
 
-test("a fault in a refusal's withdrawal keeps the refusal and closes the cache before it's thrown", async t => {
+test("a fault in a refusal's withdrawal keeps the refusal, closes the cache and is logged where it happens", async t => {
   const { path, row } = oneCopy(t)
   const options = { authorized: () => true, read: async () => undefined }
   const cache = open(t, path, options)
@@ -1292,8 +1294,11 @@ test("a fault in a refusal's withdrawal keeps the refusal and closes the cache b
     if (sql === "UPDATE copies SET retired=1 WHERE id=?") throw Object.assign(new Error("aborted"), { code: "ERR_SQLITE_ERROR", errcode: 4 })
     return prepare.call(this, sql)
   })
-  assert.throws(() => cache.refused(row, "sharing"), { errcode: 4 })
+  const disabled = linesFrom(t, "Disabled the local reading cache")
+  // The owner's refusal comes as a read's answer: what went wrong in the store is never that read's to throw.
+  cache.refused(row, "sharing")
   t.mock.restoreAll()
+  assert.deepEqual(disabled.map(({ level, stage, why, code }) => ({ level, stage, why, code })), [{ level: "warn", stage: "refuse", why: "fault", code: 4 }])
   assert.equal(await capture(cache, row), null, "the copy isn't read")
   assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"]]))
   const again = open(t, path, options)

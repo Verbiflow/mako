@@ -8,7 +8,7 @@ import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryCh
 import { maskReadingEntries, peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow, type PeerView } from "./peer-reading-page.js"
 import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn, type TurnDecision } from "./peer-reading-diagnostics.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
-import { PeerReadingStore, copyListed, holdRefusal, StoreRefusal, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
+import { PeerReadingStore, copyListed, holdRefusal, SqliteCode, StoreRefusal, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
 
 export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
 
@@ -432,13 +432,14 @@ export class PeerReadingWindow {
   refused(key: PeerReadingKey, reason: PeerRefusal): void {
     if (!this.#options.authorized(key) || (!this.#closed && key.account !== this.#account)) return
     let refused = false
-    let fault: unknown
     if (!this.#closed) {
       try { refused = this.#stored("refuse", () => this.#store.refuse(key, reason), false) }
       catch (error) {
-        // A fault in the withdrawal fails closed too: the copy must not open again, so the cache closes, and the fault
-        // is thrown once the refusal is kept.
-        fault = error
+        // A fault in the withdrawal fails closed too: the copy must not open again, so the cache closes, the refusal is
+        // kept beside it, and the fault is logged here rather than thrown into whichever read the owner refused.
+        hostWarn("peer-reading", "Disabled the local reading cache: a refusal's withdrawal failed.", {
+          correlationId: null, op: "peer-reading", stage: "refuse", outcome: "failed", why: "fault", code: SqliteCode.safeParse(error).data ?? null,
+        })
         this.close()
       }
     }
@@ -446,7 +447,6 @@ export class PeerReadingWindow {
     // views are told now.
     if (this.#closed) {
       if (this.#hold(key, reason)) this.#options.accessChanged?.(key, reason)
-      if (fault !== undefined) throw fault
       return
     }
     if (refused) this.#options.accessChanged?.(key, reason)
