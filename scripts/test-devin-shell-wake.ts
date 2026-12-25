@@ -1,14 +1,13 @@
 import assert from "node:assert/strict"
-import type { SessionNotification } from "@agentclientprotocol/sdk"
+import type { SessionNotification, ToolCallUpdate } from "@agentclientprotocol/sdk"
 import { devinProviderTurns } from "@mako/host/harnesses/devin/provider-turns"
 
 // Devin 3000.18.13 runs a turn of its own when a shell it moved to the background exits
 // (`harness:decode-pairs devin steered-shell`): the shell's call completes with `terminal_exit`, and that
 // announces the turn, named for the command. A foreground call's completion announces nothing.
 const observer = devinProviderTurns()
-const update = (toolCallId: string, fields: Record<string, unknown>): SessionNotification =>
-  // SAFETY: the shape Devin sends, as the steered-shell pair records it.
-  ({ sessionId: "s", update: { sessionUpdate: "tool_call_update", toolCallId, ...fields } }) as SessionNotification
+const update = (toolCallId: string, fields: Omit<ToolCallUpdate, "toolCallId">): SessionNotification =>
+  ({ sessionId: "s", update: { sessionUpdate: "tool_call_update", toolCallId, ...fields } })
 
 assert.equal(observer.updateCause?.(update("call_1", { status: "in_progress", _meta: { "cognition.ai/inferenceToolName": "exec" } })), undefined)
 assert.equal(observer.updateCause?.(update("call_1", {

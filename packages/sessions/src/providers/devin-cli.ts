@@ -1121,8 +1121,10 @@ function parseBackgroundShellExit(text: string): { id: string; exitCode: number 
 }
 
 /** The command an exec call ran, when its input names one. */
+const ShellInput = z.lazy(() => z.object({ command: z.string() }))
+
 function commandOf(input: JsonValue | undefined): string | undefined {
-  return input && typeof input === "object" && !Array.isArray(input) && typeof input.command === "string" ? input.command : undefined
+  return ShellInput.safeParse(input).data?.command
 }
 
 function parseSubagentCompletion(text: string): {

@@ -1000,9 +1000,9 @@ const DEVIN_TOOLS: ToolVocabulary = {
  * turn goes on; when it exits, Devin tells its model so ("Background shell ... exited with code 0. Read its output if
  * you have not yet.") in a turn of its own.
  */
-const DEVIN_WAKES: Partial<Record<string, Step>> = {
-  "steered-shell": { text: "The background sleep exited cleanly." },
-}
+const DEVIN_WAKES = new Map<string, Step>([
+  ["steered-shell", { text: "The background sleep exited cleanly." }],
+])
 
 /**
  * Devin over ACP, as Mako's ACP source launches it, in Mako's default mode,
@@ -1032,7 +1032,7 @@ const devin: Recorder = {
   async record(sandbox, scenario) {
     const config = sandbox.env.XDG_CONFIG_HOME
     if (!config) throw new Error("The sandbox has no config home")
-    const steps = script({ ...scenario, woken: scenario.woken ?? DEVIN_WAKES[scenario.name] }, DEVIN_TOOLS, sandbox.project)
+    const steps = script({ ...scenario, woken: scenario.woken ?? DEVIN_WAKES.get(scenario.name) }, DEVIN_TOOLS, sandbox.project)
     const model = await scriptedWindsurf({ reply: steps.reply, waits: steps.waits })
     // Devin checks its update manifest at startup unless told not to, as Mako's host image tells it.
     await mkdir(join(config, "devin"), { recursive: true })
