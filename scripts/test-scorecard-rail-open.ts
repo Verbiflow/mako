@@ -217,6 +217,20 @@ test("an owner that answered and then hung with a round trip and more left is na
     /^Error: the owner's host didn't say what it knew watched over the direct route \(server\.watching\): no answer within 85 ms$/)
 })
 
+test("an owner whose last ask fails at the deadline, rather than going unanswered, keeps its own words", async () => {
+  // It answered, then its next ask failed as the deadline came: that's the failure to report, not a wait that ran out.
+  const time = clock()
+  let asks = 0
+  const fails = async () => {
+    asks += 1
+    if (asks === 1) return 1
+    time.at.now = 100
+    throw new Error("the owner's host closed its channel")
+  }
+  await assert.rejects(untilWatched({ route: "direct", reading: "server.watching", read: fails }, 2, 100, "main and approvals", time, 10),
+    /^Error: the owner's host didn't say what it knew watched over the direct route \(server\.watching\): the owner's host closed its channel$/)
+})
+
 test("the owner's count is read from the cloud's word through the cloud, and from its own listener's watchers over a direct route", async () => {
   const asked: string[] = []
   const readings = new Map<string, JsonValue>([
