@@ -4294,6 +4294,23 @@ test("the kept answers' file holds each answer's words once and never grows past
   assert.deepEqual(await new KeptAnswers(large, () => {}).left(), [], "not sent again")
 })
 
+test("the kept answers' bound counts the file's wrapper and the comma between two answers, to the byte", async () => {
+  const file = join(scratch, randomUUID(), "kept-answers.json")
+  const kept = new KeptAnswers(file, () => {})
+  const ids = { correlationId: randomUUID(), operationId: randomUUID() }
+  const answer = (requestId: string, feedback: string) => ({ owner: "d-owner", account: "account", device: "device", conversationId: "conversation",
+    channel: "mako:live-permission" as const, args: ["conversation", requestId, { kind: "choice", optionId: "allow", feedback }], ...ids })
+  await kept.keep(answer("first", "x".repeat(1000)))
+  const first = (await readFile(file)).byteLength
+  // The second answer's own bytes, its words aside; with the comma before it, the file is then exactly the bound.
+  const bare = Buffer.byteLength(JSON.stringify(answer("second", "")))
+  const fill = KEPT_BYTES - first - 1 - bare
+  await kept.keep(answer("second", "y".repeat(fill + 1)))
+  assert.equal((await readFile(file)).byteLength, first, "a byte past the bound isn't kept")
+  await kept.keep(answer("second", "y".repeat(fill)))
+  assert.equal((await readFile(file)).byteLength, KEPT_BYTES, "kept up to the bound's last byte")
+})
+
 /** What the host told its windows of the answers it's sending (`held-answers`). */
 function heldTold(events: RuntimeEvent[]) {
   return events.filter((event) => event.type === "held-answers").map((event) =>
