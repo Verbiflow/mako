@@ -62,7 +62,8 @@ export function listingTimes(store: ListingStore, now: () => number): ListingTim
 
 /** A deadline in words: milliseconds below a second, so a short one doesn't read "0 s". */
 export function within(ms: number): string {
-  return ms < 1_000 ? `${ms} ms` : `${Math.round(ms / 1_000)} s`
+  const whole = Math.round(ms)
+  return whole < 1_000 ? `${whole} ms` : `${Math.round(whole / 1_000)} s`
 }
 
 /**

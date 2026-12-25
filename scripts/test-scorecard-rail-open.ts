@@ -263,6 +263,8 @@ test("a time from a re-listing says so; a first listing doesn't", () => {
 test("a deadline reads in milliseconds below a second", () => {
   assert.equal(within(50), "50 ms")
   assert.equal(within(999), "999 ms")
+  assert.equal(within(23.4567), "23 ms", "a deadline's time left, fractional on the driver's clock, reads whole")
+  assert.equal(within(999.6), "1 s", "rounded before its unit is chosen")
   assert.equal(within(1_000), "1 s", "a second exactly reads in seconds")
   assert.equal(within(60_000), "60 s")
 })
