@@ -29,7 +29,15 @@ const waitFor = async (check: () => boolean, message: string) => {
 }
 
 /** What a scenario does to the record before the merge after turn `turn`, and whether the catalog vouches for any of it. */
-interface Change { turn: number; change(entries: Entry[]): Entry[]; vouches: boolean }
+interface Change {
+  turn: number
+  change(entries: Entry[]): Entry[]
+  vouches: boolean
+  /** The record changes again under the merge, as it reads back a page before its newest. */
+  whilePaging?(entries: Entry[]): Entry[]
+  /** A turn, by its request's index, that is cut off before the merge (its blocks then stand as the stream said them). */
+  cutOff?: number
+}
 
 /**
  * The harness's record, decoded as a catalog would: each change is a decode of its own, which vouches for the entries
@@ -114,11 +122,17 @@ async function run(named: boolean, turns: number, changes: readonly Change[] = [
       permission: async () => {}, cancel: async () => {}, close: async () => {}, setMode: async () => {},
     }
     let pages = 0
+    let underRead: ((entries: Entry[]) => Entry[]) | undefined
     const host = new LiveConversations({
       appPath: root, root: join(root, "journals"), driver: () => driver, emit: () => {},
       checkpoint: async () => `checkpoint-${turn}`,
       history: async (path, before) => {
         pages++
+        const moving = before === undefined ? undefined : underRead
+        if (moving) {
+          underRead = undefined
+          record.set(moving(record.entries), false)
+        }
         return record.page(path, before)
       },
       ...named && {
@@ -143,11 +157,21 @@ async function run(named: boolean, turns: number, changes: readonly Change[] = [
         const requests = host.snapshot(conversation)?.requests.length ?? 0
         host.submit(conversation, `00000000-0000-4000-8000-${String(asked).padStart(12, "0")}`, `Question ${asked}`)
         await waitFor(() => host.snapshot(conversation)?.requests[requests]?.status === "completed", `turn ${asked} did not complete`)
-        for (const change of changes) if (change.turn === asked) record.set(change.change(record.entries), change.vouches)
+        for (const change of changes) {
+          if (change.turn !== asked) continue
+          record.set(change.change(record.entries), change.vouches)
+          underRead = change.whilePaging
+          const cut = change.cutOff
+          const resident = cut === undefined ? undefined : host["records"].get(conversation)
+          if (resident) resident.snapshot = { ...resident.snapshot,
+            requests: resident.snapshot.requests.map((request, index) => index === cut ? { ...request, status: "interrupted" } : request) }
+        }
         pages = 0
         await host.windowSnapshot(conversation)
         const snapshot = host.snapshot(conversation)!
-        assert.equal(snapshot.baseCoveredBlocks, snapshot.blocks.length, `turn ${asked}: the merge covers every block`)
+        // A record that moved under the read is merged at the next turn's, whichever way it's read.
+        if (!changes.some((change) => change.turn === asked && change.whilePaging))
+          assert.equal(snapshot.baseCoveredBlocks, snapshot.blocks.length, `turn ${asked}: the merge covers every block`)
         bases.push(JSON.parse(JSON.stringify(snapshot.base).replaceAll(root, "<root>")))
         read.push(pages)
       }
@@ -188,8 +212,28 @@ const rewritten = await same("rewritten", 30, [{
 }])
 assert.ok(rewritten.tail[25]! > 2 && rewritten.tail[25]! < rewritten.whole[25]!, `a change ten turns back reads back to the prompt before it (${rewritten.tail[25]} of ${rewritten.whole[25]} pages)`)
 
+// The same entry saying something else, as a harness that rewrote it would decode it.
+function retold(entry: Entry, text: string): Entry {
+  if (entry.type !== "user" && entry.type !== "text") throw new Error(`a ${entry.type} entry has no text to retell`)
+  return { ...entry, text }
+}
+
+// The record moves under the merge as it reads back to the prompt before a change: an entry comes in at its front (a
+// decoder's checkpoint that moved). The pages it read no longer join, so it leaves the merge to the next turn's, as a
+// whole read does, and never splices pages of two decodes.
+const moved = await same("moved", 25, [{
+  turn: 20, vouches: true, change: (entries) => entries.map((entry, at) => at === entries.length - 31 ? retold(entry, "rewritten") : entry),
+  whilePaging: (entries) => [{ type: "text", id: "moved-in", text: "Moved in" }, ...entries],
+}])
+assert.ok(moved.tail[20]! > 1, "the merge read back past its newest page before the record moved")
+
+// A turn cut off after it was merged merges as the stream said it: what the base made of it before no longer stands,
+// so the merge reads the whole record again, as a whole read does.
+const cut = await same("cut off", 25, [{ turn: 20, vouches: true, change: (entries) => entries, cutOff: 10 }])
+assert.equal(cut.tail[20], cut.whole[20], "a turn cut off since the last merge reads the whole record")
+
 // A change in the very first turn leaves no prompt before it to begin at: the merge reads the whole record.
-const first = await same("first turn", 25, [{ turn: 20, vouches: true, change: (entries) => [{ ...entries[0]!, text: "Question 0, edited" } as Entry, ...entries.slice(1)] }])
+const first = await same("first turn", 25, [{ turn: 20, vouches: true, change: (entries) => [retold(entries[0]!, "Question 0, edited"), ...entries.slice(1)] }])
 assert.equal(first.tail[20], first.whole[20], "with no prompt before the change, the whole record is read")
 
 // A fork's record merges with the history it went on from, so each of its merges reads its record whole.
