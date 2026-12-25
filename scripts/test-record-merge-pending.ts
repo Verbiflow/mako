@@ -405,7 +405,8 @@ for (const when of ["before", "during"] as const) {
   // A call the record holds, after a block no record holds: a merge of the whole record would hold the call while it
   // stands past the count too, after that block, so it would show twice. Said in the same batch (P1c), or once the
   // record held it (P6c), it is shown once.
-  for (const [label, after] of [["a note Mako gave", resetNote], ["a person's message to a Fin", direct]] as const) {
+  const unheldBefore: [label: string, after: LiveUpdate][] = [["a note Mako gave", resetNote], ["a person's message to a Fin", direct]]
+  for (const [label, after] of unheldBefore) {
     const recorded = (entries: Entry[]) => lateCall.recorded(answerReplaced.recorded(entries))
     const batch = await sent({ ...answerReplaced, updates: [...answerReplaced.updates, after, ...lateCall.updates], recorded, is: lateCall.is, afterwards: [laterNote] }, when)
     assert.ok(batch.settled.shown === 1 && batch.afterwards?.shown === 1,
