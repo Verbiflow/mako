@@ -1,5 +1,5 @@
-import { withoutAccounts } from "./lib/account-variables.mjs"
 import "./lib/scratch-git.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { execFileSync, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdir, readdir, rm, utimes, writeFile } from "node:fs/promises"

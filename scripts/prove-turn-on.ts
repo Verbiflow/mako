@@ -1,6 +1,6 @@
 import "./lib/harness-launch-guard.mjs"
-import { withoutAccounts } from "./lib/account-variables.mjs"
 import "./lib/scratch-git.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { execFileSync, spawn } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdir, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises"

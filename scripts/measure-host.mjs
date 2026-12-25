@@ -1,6 +1,6 @@
-import { withoutAccounts } from "./lib/account-variables.mjs"
 import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
