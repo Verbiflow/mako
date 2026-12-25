@@ -1604,7 +1604,9 @@ gives both, and the report names the reading it waited on (`watchedBy`). The
 driver reads these over its own channel to the owner, which the cloud's delay
 doesn't slow, each ask bounded by the minute's time left. A direct route that
 never wins (it must beat the cloud, so never with `--cloud-delay 0`) fails the
-run saying so. `--direct` measures
+run saying so, even when its last ask starts with less than a round trip left and
+runs out at the deadline: the owner answered before, so it's the wait that ran
+out. Only an owner that never answered is said as one. `--direct` measures
 over a direct route, with `--cloud-delay` putting the cloud as far off as a real
 one. Its cloud keeps each device's records apart as the account does, and the
 report says, for the owner and the watcher each, what their pushes of originals
