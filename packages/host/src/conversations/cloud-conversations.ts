@@ -720,6 +720,7 @@ export class CloudConversations {
   readonly #heldCures = new Set<ListCure>()
   #unanswered: (() => void) | undefined
   #unrequested: (() => void) | undefined
+  #unstalled: (() => void) | undefined
   #repairThrough = 0
   #completeListing = false
   #recent?: RecentProjects
@@ -2640,6 +2641,7 @@ export class CloudConversations {
     this.#unlisten?.()
     this.#unanswered?.()
     this.#unrequested?.()
+    this.#unstalled?.()
     for (const resume of this.#pauses) resume()
     const held = this.#saving !== undefined
     clearTimeout(this.#saving)
@@ -4262,6 +4264,11 @@ export class CloudConversations {
       }
       this.#cloudDown = undefined
       if (news) this.#cure("answer")
+    })
+    // A call heard answering as its answer began whose body then stalled or broke off: the cloud went quiet under it, as
+    // unreachable as no answer, so the call that answers after it is the cloud back. The list's own say nothing of the rest.
+    this.#unstalled = account.onCloudAnswer?.((body) => {
+      if (!LIST_READ_ROUTES.has(body.route)) this.#cloudDown = "unreachable"
     })
     void this.#readList()
   }

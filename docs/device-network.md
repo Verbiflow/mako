@@ -435,7 +435,9 @@ call is still in. That's a known choice with one cost: the token refresh (`devic
 outage that begins once the token is stale shows only as its failures and marks nothing, and the cloud answering again
 gives no sign back. The list is still read on the next sign, and once none is left Diagnostics offers Read the list
 again. An on-demand devices read outside a list read isn't a sign either; any other call answering is, and so is the pong
-for a list that went unanswered or found the cloud busy. A refusal, an answer this build can't read,
+for a list that went unanswered or found the cloud busy. A call heard answering as its answer began whose body then
+stalled or broke off (`cloud.answer`) marks the cloud unreachable, as no answer does, so the call that answers after it
+gives the signs back to a list that failed with it; the list's own calls stalling say nothing of the rest. A refusal, an answer this build can't read,
 or a list that failed while the rest answered is the list's own, so another route failing and answering again, as a
 polled one may every 45 s, never reads it. A busy cloud that says when to ask again (`Retry-After`) is read again then:
 its own time, not a guess. That time is one more sign, spent like the others, so a cloud that keeps saying "now" is
