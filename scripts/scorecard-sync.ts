@@ -109,11 +109,18 @@ const { values } = parseArgs({
     "hold-start": { type: "boolean", default: false },
     /** A test's: the milliseconds of its driver's silence a device on this computer takes for its going (`DRIVER_SILENCE_MS`). */
     "driver-silence": { type: "string" },
+    /**
+     * A test's: a device's stop fails once it has stopped its host, as one whose lease or folders failed would; a
+     * driver whose devices are all here hands it on.
+     */
+    "fail-stop": { type: "boolean", default: false },
   },
 })
 // The test's options only where a test needs them: never for a run that reaches another computer.
 if (values["host-folder"] && (values.role === "device" ? values.listen !== undefined : values.remote !== undefined || values.owner !== "local"))
   throw new Error("--host-folder is a test's, for a device on this computer or a driver with --owner local and no --remote")
+if (values["fail-stop"] && (values.role === "device" ? values.listen !== undefined : values.remote !== undefined || values.owner !== "local"))
+  throw new Error("--fail-stop is a test's, for a device on this computer or a driver with --owner local and no --remote")
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
 
@@ -692,6 +699,7 @@ async function device(): Promise<void> {
     quit: async () => {
       await quitHost({ child, location: hostLocation, listening, client, stays })
       await release?.()
+      if (values["fail-stop"]) throw new Error("it was told to fail (--fail-stop)")
     },
     keep: Boolean(values.keep), removeFolders, exists: existsSync, contents: (path) => readdirSync(path, { recursive: true }).map(String), stays, sleep, now: Date.now,
   }))
@@ -1104,7 +1112,7 @@ async function driver(): Promise<void> {
     // Node itself rather than the tsx CLI, which relays only some signals and kills a child slow to take one: a device
     // has to get Ctrl-C and stop its host before it ends.
     if (!remote) {
-      const channel = spawned(process.execPath, ["--import", "tsx", ...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : []), ...(values["host-folder"] ? ["--host-folder", values["host-folder"]] : [])], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" })
+      const channel = spawned(process.execPath, ["--import", "tsx", ...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : []), ...(values["host-folder"] ? ["--host-folder", values["host-folder"]] : []), ...(values["fail-stop"] ? ["--fail-stop"] : [])], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" })
       const reachBy = Date.now() + 120_000
       const reaching = peer(name, channel, { readyWithinMs: reachBy - Date.now() })
       cleanups.push(async () => {

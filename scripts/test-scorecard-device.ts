@@ -69,6 +69,9 @@ try {
     [["--hold-start"], /--hold-start is a test's/],
     [["--role", "device", "--hold-start", "--listen", "1", "--run", "0a1b2c3d"], /--hold-start is a test's/],
     [["--driver-silence", "1000"], /--driver-silence is a test's/],
+    [["--fail-stop", "--remote", "pc.invalid"], /--fail-stop is a test's/],
+    [["--fail-stop", "--owner", "remote"], /--fail-stop is a test's/],
+    [["--role", "device", "--fail-stop", "--listen", "1", "--run", "0a1b2c3d"], /--fail-stop is a test's/],
     [["--role", "device", "--driver-silence", "1000", "--listen", "1", "--run", "0a1b2c3d"], /--driver-silence is a test's/],
   ] as const) {
     const refusal = spawnSync(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", ...args], { encoding: "utf8", timeout: 60_000, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" } })
