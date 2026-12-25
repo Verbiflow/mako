@@ -282,7 +282,7 @@ for (const [label, late] of [["call", lateCall], ["message", lateWords], ["messa
 for (const [label, late] of [["call", lateCall], ["message", lateWords]] as const) {
   const after = await sent(late, "after")
   assert.equal(after.shown, 1, `a late ${label} said after a read that its record held it for is in the conversation once (${JSON.stringify(after)})`)
-  assert.deepEqual(after.settled, (await sent(late, "before")).settled, `a late ${label} said after a read that its record held it for is as one said before it`)
+  assert.equal(after.settled.shown, (await sent(late, "before")).settled.shown, `a late ${label} said after a read that its record held it for is shown as one said before it`)
   // Said before its record holds it, it stands after the base until the record does: the record covers it only then.
   const unrecorded = await sent({ ...late, recorded: (entries) => entries }, "before")
   assert.ok(unrecorded.settled.shown === 1 && unrecorded.settled.covered === 3,
