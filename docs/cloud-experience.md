@@ -260,7 +260,7 @@ none in time (a timeout here, or a 408, 504, 522 or 524 there); `busy` when the 
 503); `failed` for any other 5xx, the cloud's own failure; `refused` for any other 4xx; and `unreadable` for an answer
 this build can't read. HTTP alone would call that last one a success, so it gets its own `cloud request` line at
 `stage: answer`. Each kind has its own words when the cloud's answer gives none, so a server's failure isn't called a
-refusal. A busy answer's `Retry-After` is kept with it, for a caller that waits on it, read only as HTTP writes one (seconds or a date); any other value, or a wait longer than a timer holds, is none. An answer whose headers came but
+refusal. A busy answer's `Retry-After` is kept with it, for a caller that waits on it, read only as HTTP writes one (seconds or a date); any other value is none. How long a wait to hold to is the caller's to say. An answer whose headers came but
 whose body then stopped arriving is `unreachable` too, with words that say how far it got. A sign-out or a switch of account under a
 call, or before it, is no failure of the cloud's (`SignedOut`), and isn't reported as a call that failed. A caller
 decides by the kind when asking again can help (`docs/device-network.md`).

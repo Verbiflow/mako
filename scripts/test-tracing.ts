@@ -246,12 +246,6 @@ try {
     recorder.listRead({ failed: "busy", error: "busy", reads: 2, failingMs: 0, signsLeft: true, retryMs: 30_000 })
     assert.deepEqual({ fix: threadList()?.failing?.fix, said: threadList()?.failing?.said },
       { fix: undefined, said: "The Mako cloud is busy, so your other devices' Threads aren't listed yet. It asked to be asked again later, and Mako reads the list then." })
-    // Its time is all that's left: the person needn't wait for it.
-    recorder.listRead({ failed: "busy", error: "busy", reads: 3, failingMs: 0, signsLeft: false, retryMs: 3_600_000 })
-    assert.deepEqual({ fix: threadList()?.failing?.fix, said: threadList()?.failing?.said }, {
-      fix: "read-again",
-      said: "The Mako cloud is still too busy to list your other devices' Threads, though it answers other calls. It asked to be asked again later, and Mako reads the list then.",
-    })
     // A wait under a second is said no differently: there's no time in the words to round.
     recorder.listRead({ failed: "busy", error: "busy", reads: 4, failingMs: 0, signsLeft: true, retryMs: 300 })
     assert.match(threadList()?.failing?.said ?? "", /asked to be asked again later, and Mako reads the list then\.$/)

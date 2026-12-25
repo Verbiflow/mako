@@ -599,6 +599,16 @@ function listCures(kind: CloudFailure): readonly ListCure[] {
   return kind === "busy" ? ["pong", "answer", "word", "after"] : kind === "unreachable" ? ["pong", "answer", "word"] : ["answer", "word"]
 }
 
+/**
+ * The longest wait for a busy cloud's own time to ask again (Retry-After) the list holds to, and so the line for what its
+ * row offers. Within it the row says Mako reads the list then and offers nothing: it fixes itself soon, and a read now
+ * would ask a busy cloud inside the wait it asked for. Past it the time is taken as none, so the row is a busy list's
+ * like any other and offers Read the list again once no other sign is left: no one sits watching a row for an hour.
+ * Ten minutes is past a busy server's usual Retry-After (seconds to a few minutes) and about as long as someone looking
+ * at Diagnostics waits before reaching for a button.
+ */
+const LONGEST_LIST_WAIT_MS = 10 * 60_000
+
 /** How the list's reads fail in a row (`CloudConversations.#listFailure`). */
 interface ListFailure {
   kind: CloudFailure
@@ -607,7 +617,8 @@ interface ListFailure {
   tried: Set<ListCure>
   at: number
   downWith: boolean
-  retry?: NodeJS.Timeout
+  /** The read the cloud's time promised, and that time: kept by each failure of the run until it comes. */
+  wait?: { timer: NodeJS.Timeout; ms: number }
 }
 
 /** The calls a read of the list makes beside the list's own: their answers are that read's, and say nothing after it. */
@@ -2611,7 +2622,7 @@ export class CloudConversations {
    */
   dispose(): Promise<void> {
     this.#closed = true
-    clearTimeout(this.#listFailure?.retry)
+    clearTimeout(this.#listFailure?.wait?.timer)
     this.#suspendProjects()
     this.#recent = undefined
     this.#intake.dispose()
@@ -4404,26 +4415,31 @@ export class CloudConversations {
    */
   #listFailed(kind: CloudFailure, words: string, retryMs?: number): void {
     const last = this.#listFailure
-    clearTimeout(last?.retry)
-    const tried = last?.kind === kind ? last.tried : new Set<ListCure>()
+    const run = last?.kind === kind ? last : undefined
+    const tried = run?.tried ?? new Set<ListCure>()
     const failed: ListFailure = { kind, since: last?.since ?? Date.now(), reads: (last?.reads ?? 0) + 1, tried, at: performance.now(),
       downWith: this.#cloudDown === kind }
     // Its time is a sign like the others: a read it gave that fails busy again, saying a time again, doesn't wait on that
-    // one, so a cloud that keeps saying "now" is read once more, not back to back.
-    const waits = retryMs !== undefined && listCures(kind).includes("after") && !tried.has("after") && !this.#closed
-    if (waits) {
-      failed.retry = setTimeout(() => this.#cure("after"), retryMs)
-      failed.retry.unref()
-    }
+    // one, so a cloud that keeps saying "now" is read once more, not back to back. A time past the list's longest wait is
+    // none (`LONGEST_LIST_WAIT_MS`).
+    const time = retryMs !== undefined && retryMs <= LONGEST_LIST_WAIT_MS && listCures(kind).includes("after") && !tried.has("after") && !this.#closed
+      ? retryMs : undefined
+    if (time !== undefined || !run) clearTimeout(last?.wait?.timer)
+    // The cloud's newest time moves the read it promised; a failure that names none, as a read the person asked for that
+    // was busy again, leaves it standing. Only another run, or the list read, takes it back.
+    if (time !== undefined) {
+      failed.wait = { timer: setTimeout(() => this.#cure("after"), time), ms: time }
+      failed.wait.timer.unref()
+    } else if (run?.wait && !tried.has("after")) failed.wait = run.wait
     this.#listFailure = failed
-    // What else can read it again: once nothing but a long wait is left, the person can read it now.
-    const signsLeft = listCures(kind).some((sign) => sign !== "after" && !tried.has(sign))
-    this.#options.readings?.listRead({ failed: kind, error: words, reads: failed.reads, failingMs: Date.now() - failed.since, signsLeft, ...waits && { retryMs } })
+    const signsLeft = listCures(kind).some((sign) => !tried.has(sign) && (sign !== "after" || failed.wait !== undefined))
+    this.#options.readings?.listRead({ failed: kind, error: words, reads: failed.reads, failingMs: Date.now() - failed.since, signsLeft,
+      ...failed.wait && { retryMs: failed.wait.ms } })
   }
 
   /** The list stands read, or for no account: no failure, no sign held, and no read the cloud's time asked for. */
   #clearListFailure(): void {
-    clearTimeout(this.#listFailure?.retry)
+    clearTimeout(this.#listFailure?.wait?.timer)
     this.#listFailure = undefined
     this.#heldCures.clear()
     this.#cloudDown = undefined

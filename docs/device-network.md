@@ -435,7 +435,10 @@ call is still in. A refusal, an answer this build can't read,
 or a list that failed while the rest answered is the list's own, so another route failing and answering again, as a
 polled one may every 45 s, never reads it. A busy cloud that says when to ask again (`Retry-After`) is read again then:
 its own time, not a guess. That time is one more sign, spent like the others, so a cloud that keeps saying "now" is
-read once more, not back to back; and once only a long wait is left, the person can read it now. Failing another way starts a new run with its own reads, and another account's list starts
+read once more, not back to back. It holds to a wait of ten minutes at most (`LONGEST_LIST_WAIT_MS`): within them the
+row offers nothing, since the list reads itself soon and a read now would ask a busy cloud inside the wait it asked
+for; a longer time is taken as none. A read sooner (the person's, or another sign's) that is busy again and names no
+time leaves the promised read standing. Failing another way starts a new run with its own reads, and another account's list starts
 afresh. A change reads the list too, whatever the kind: a new link, a wake, the network changing, a gap, another
 account or a relist. A read the heartbeat alone repeated would go every 5 s while this Mac's ownership waits, and one on
 every answer would go as often as the host calls the cloud.
