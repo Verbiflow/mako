@@ -1,6 +1,6 @@
 import type { Json } from "@mako/protocol"
 import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
-import { hostWarn } from "../base/host-log.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
 import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import { peerReadRefusal, type PeerRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { HISTORY_READ_EXPIRED } from "../contracts/history-pages.js"
@@ -8,7 +8,7 @@ import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryCh
 import { maskReadingEntries, peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow, type PeerView } from "./peer-reading-page.js"
 import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn, type TurnDecision } from "./peer-reading-diagnostics.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
-import { PeerReadingStore, ReadingBusy, copyListed, StoreRefusal, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
+import { PeerReadingStore, copyListed, holdRefusal, StoreRefusal, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
 
 export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
 
@@ -182,16 +182,32 @@ export class PeerReadingWindow {
   #timer?: ReturnType<typeof setTimeout>
   #due = Infinity
 
+  /**
+   * A store that can't open (the first open after an upgrade needs to write it, or a refusal kept beside it can't be
+   * recorded yet) leaves the window closed from the start, reading nothing this launch, rather than failing: the
+   * desktop's own membership and grant stay with it.
+   */
   constructor(options: PeerReadingOptions) {
     this.#options = options
-    this.#store = new PeerReadingStore(options.folder)
+    try { this.#store = new PeerReadingStore(options.folder) }
+    catch (error) {
+      const parsed = StoreRefusal.safeParse(error)
+      if (!parsed.success) throw error
+      const failure = parsed.data
+      const log = failure.outcome === "held" ? hostLog : hostWarn
+      // Never log a database error that might include conversation text.
+      log("peer-reading", `Could not open the local reading cache: its store is ${failure.why}.`, {
+        correlationId: null, op: "peer-reading", stage: "open", outcome: failure.outcome, code: failure.code, why: failure.why,
+      })
+      this.#store = new PeerReadingStore()
+      this.close()
+    }
   }
 
   /** Undefined means confirmed sign-out. A network outage never changes the account. */
   account(account: string | undefined): void {
     if (this.#closed || (account && account === this.#account)) return
     this.#clear()
-    // Set once the store withdrew the other accounts' copies, so a withdrawal it couldn't make is asked again.
     this.#stored("account", () => this.#store.account(account), undefined)
     if (this.#closed) return
     this.#account = account
@@ -402,8 +418,9 @@ export class PeerReadingWindow {
     }
   }
 
+  /** Only the listing's marks read these: a file another connection holds a moment leaves them off until the next. */
   refusals(ids: readonly string[]): Map<string, PeerRefusal> {
-    return this.#closed ? new Map() : this.#stored("refusals", () => this.#store.refusals(ids), new Map())
+    return this.#closed ? new Map() : this.#stored("refusals", () => this.#store.refusals(ids), new Map(), true)
   }
 
   refusal(key: PeerReadingKey) {
@@ -413,9 +430,14 @@ export class PeerReadingWindow {
   /** The owner refused this identity. Retire its bytes and pre-refusal reads, but let a new
    * grant for the same listing repopulate it on a later read or reconnect. */
   refused(key: PeerReadingKey, reason: PeerRefusal): void {
-    if (this.#closed || key.account !== this.#account || !this.#options.authorized(key)) return
-    const refused = this.#stored("refuse", () => this.#store.refuse(key, reason), false)
-    if (this.#closed) return
+    if (!this.#options.authorized(key) || (!this.#closed && key.account !== this.#account)) return
+    const refused = !this.#closed && this.#stored("refuse", () => this.#store.refuse(key, reason), false)
+    // Neither file took it, or the cache is closed: it's kept beside them, so the next launch withdraws the copy before
+    // it reads, and the views are told now.
+    if (this.#closed) {
+      if (this.#hold(key, reason)) this.#options.accessChanged?.(key, reason)
+      return
+    }
     if (refused) this.#options.accessChanged?.(key, reason)
     const job = this.#jobs.get(readingId(key))
     this.diagnostics.transition("refusal", job)
@@ -561,18 +583,30 @@ export class PeerReadingWindow {
    * a refusal) goes on as if there were none, and nothing is read from it again this launch. Anything but the store's
    * refusal is a fault here and thrown.
    */
-  #stored<Result>(stage: string, use: () => Result, fallback: Result): Result {
+  #stored<Result>(stage: string, use: () => Result, fallback: Result, whileHeld = false): Result {
     try { return use() }
     catch (error) {
       const parsed = StoreRefusal.safeParse(error)
       if (!parsed.success) throw error
       const failure = parsed.data
+      if (whileHeld && failure.outcome === "held") return fallback
       // Never log a database error that might include conversation text.
       hostWarn("peer-reading", `Disabled the local reading cache: its store is ${failure.why}.`, {
         correlationId: null, op: "peer-reading", stage, outcome: "failed", code: failure.code, why: failure.why,
       })
       this.close()
       return fallback
+    }
+  }
+
+  /** Keeps an owner's refusal for the next open (`holdRefusal`), saying whether it's new. */
+  #hold(key: PeerReadingKey, reason: PeerRefusal): boolean {
+    try { return holdRefusal(this.#options.folder, key, reason) }
+    catch {
+      hostWarn("peer-reading", "Could not keep an owner's refusal for the next launch.", {
+        correlationId: null, op: "peer-reading", stage: "refuse", outcome: "failed",
+      })
+      return true
     }
   }
 
@@ -636,7 +670,9 @@ export class PeerReadingWindow {
       this.#due = Infinity
       try { this.#tick() }
       catch (error) {
-        if (ReadingBusy.safeParse(error).success) {
+        // Another connection holding the file, or a file this desktop can't write to: the cache keeps serving what it
+        // holds, withdrawals go to the file beside it, and maintenance waits for the file.
+        if (StoreRefusal.safeParse(error).data?.outcome === "held") {
           this.diagnostics.transition("busy")
           // Only retry local maintenance. After a sustained lock, wait for new cache work.
           if (this.#blocked < 5) {
