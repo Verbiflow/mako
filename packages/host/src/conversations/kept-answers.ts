@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir, readFile, stat } from "node:fs/promises"
 import { dirname } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { z } from "zod"
@@ -7,8 +7,9 @@ import { HELD_ON_LOSS } from "./held-writes.js"
 /**
  * An answer to another device's or cloud Thread's approval or question, as this host was sending it: what it called
  * (`channel`, one held on loss, and `args`), as which operation (`operationId`, logged under `correlationId`), to which
- * runtime or cloud Thread (`owner`), for which account and device. What `HeldWrites` names it by is made from these
- * (`answerKey`), so the person's words are kept once.
+ * runtime or cloud Thread (`owner`), for which account and device, and for a Fin, where it's opened from (`fin`: its
+ * parent's conversation and its own Thread). What `HeldWrites` names it by is made from these (`answerKey`), so the
+ * person's words are kept once.
  */
 const KeptAnswerSchema = z.lazy(() => z.object({
   owner: z.string(),
@@ -19,6 +20,7 @@ const KeptAnswerSchema = z.lazy(() => z.object({
   args: z.array(z.unknown()),
   correlationId: z.string(),
   operationId: z.string(),
+  fin: z.object({ parent: z.string(), thread: z.string() }).optional(),
 }))
 
 export type KeptAnswer = z.infer<typeof KeptAnswerSchema>
@@ -33,6 +35,9 @@ export function answerKey(owner: string, channel: string, args: readonly unknown
  * stops. A question's answers and an approval's feedback are the person's own words, with no length of their own.
  */
 export const KEPT_BYTES = 1024 * 1024
+
+/** What the file holds besides its answers, in bytes: `{"version":1,"answers":[]}`, and a comma between each two. */
+const FILE_BYTES = 26
 
 const KeptFileSchema = z.lazy(() => z.object({ version: z.literal(1), answers: z.array(KeptAnswerSchema) }))
 
@@ -54,7 +59,7 @@ type KeptLog = (message: string, fields: Record<string, string | number>) => voi
 export class KeptAnswers {
   readonly #file: string
   readonly #log: KeptLog
-  /** By `answerKey`, each with its size as written. */
+  /** By `answerKey`, each with its size as written, in UTF-8 bytes. */
   readonly #kept = new Map<string, { answer: KeptAnswer; bytes: number }>()
   /** What the file held as this host started, read once. */
   readonly #loaded: Promise<KeptAnswer[]>
@@ -65,7 +70,7 @@ export class KeptAnswers {
     this.#log = log
     this.#loaded = this.#read()
     this.#writing = this.#loaded.then((answers) => {
-      for (const answer of answers) this.#kept.set(keyOf(answer), { answer, bytes: JSON.stringify(answer).length })
+      for (const answer of answers) this.#kept.set(keyOf(answer), { answer, bytes: Buffer.byteLength(JSON.stringify(answer)) })
     })
   }
 
@@ -89,13 +94,15 @@ export class KeptAnswers {
       const text = JSON.stringify(answer)
       const kept = this.#kept.get(key)
       if (kept && JSON.stringify(kept.answer) === text) return false
-      let bytes = text.length
-      for (const [other, { bytes: size }] of this.#kept) if (other !== key) bytes += size
-      if (bytes > KEPT_BYTES) {
-        this.#log("an answer on its way is too large to keep on disk; it'd go with this host if it stopped", { stage: "save", outcome: "skipped", bytes: text.length })
+      // Counted as the file is written, in UTF-8: the person's words may take up to four bytes a character.
+      const bytes = Buffer.byteLength(text)
+      let file = FILE_BYTES + bytes
+      for (const [other, { bytes: size }] of this.#kept) if (other !== key) file += size + 1
+      if (file > KEPT_BYTES) {
+        this.#log("an answer on its way is too large to keep on disk; it'd go with this host if it stopped", { stage: "save", outcome: "skipped", bytes })
         return false
       }
-      this.#kept.set(key, { answer, bytes: text.length })
+      this.#kept.set(key, { answer, bytes })
       return true
     })
   }
@@ -119,10 +126,18 @@ export class KeptAnswers {
   }
 
   async #read(): Promise<KeptAnswer[]> {
-    const text = await readFile(this.#file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    const unread = (error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") this.#log("the answers kept on disk couldn't be read", { stage: "restore", outcome: "failed" })
       return undefined
-    })
+    }
+    const size = await stat(this.#file).then((file) => file.size, unread)
+    if (size === undefined) return []
+    // This host never writes more, so a larger file isn't one it kept, and isn't read at all.
+    if (size > KEPT_BYTES) {
+      this.#log("the answers kept on disk are more than this host keeps, so none is sent again", { stage: "restore", outcome: "failed", bytes: size })
+      return []
+    }
+    const text = await readFile(this.#file, "utf8").catch(unread)
     if (text === undefined) return []
     try {
       return KeptFileSchema.parse(JSON.parse(text)).answers

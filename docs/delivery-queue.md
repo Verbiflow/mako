@@ -183,8 +183,8 @@ watcher's host with its operation id and sent again as that same operation each 
 back: this computer's own link to the gateway opening again or a wake (every owner), or, for that owner alone, a
 direct route to it opening or closing (an answer then goes over a direct route that opened as an operation of its
 own, since an operation keeps to the path it first took; its owner takes it once whichever path gets there, and
-refuses the second when it took the first, as an approval already answered or an ask no longer open, so after a try
-that may have landed that refusal is said as perhaps taken, and the window reads it back), the account saying it woke (`device-quiet` with no `since`), its own events
+refuses the second when it took the first, as an approval already answered or an ask no longer open), the account
+saying it woke (`device-quiet` with no `since`), its own events
 arriving, or a check of it answering, and a cloud Thread's machine once it answers. Nothing on the watcher polls while an
 answer waits. A device whose link blips for less than the account's quiet threshold is never said quiet, so never
 said awake, and one whose agent waits for this very answer sends no events, so the gateway covers that case: it keeps a
@@ -200,7 +200,9 @@ say nothing of it: before, every followed Thread's event sent every held answer 
 their owner slept. A repeat joins the first run while the owner keeps it (`CarriedOperations`, ten minutes
 after it settles); the owner's own receipt answers one after that. Nothing is timed or capped beyond the repeats any
 id-settled call makes (`sendWithRepeats`). The owner's answer settles it: taken, or refused when the approval ended or
-was answered differently. An approval answered elsewhere or gone ends this way too, at the owner's next sign of being
+was answered differently. A refusal after a try that may have landed, over whatever path, is said as perhaps taken,
+and the window reads it back: the owner may have refused it for having taken that try (an approval already answered,
+a host that restarted and didn't raise it, an ask no longer open). An approval answered elsewhere or gone ends this way too, at the owner's next sign of being
 back. The same answer given again while one is held (another window, a reload) joins it. An answer to a device that's
 off (asleep, or its app quit) waits the same way until the account says it woke (`device-quiet` with no `since`) or
 its own events come: an answer has no copy to go to, unlike a message, which waits in the account (`waitWhileOff`).
@@ -228,13 +230,22 @@ has one owner at a time: what the host that stopped left until it's held again, 
 it's held again, even while it's on its way to being held, it never goes. The host that stopped tried it, so it's said
 as perhaps taken when it's taken back or let go, and the window reads it back. One whose Thread isn't listed here any
 more, runs elsewhere now, or was given under another account or device is let go, said as that, and so is one that
-isn't a call this host makes (`channel` one held on loss, `args` as that call reads them): the file is the person's
-own, but it's never trusted to send anything else. The same answer given again while one is held joins it and keeps
-its operation. A stop waits for the file to be written. Each answer costs one durable rewrite of that file as it's held
+isn't a call this host makes (`channel` one held on loss, `args` as that call reads them), whose first argument names
+another conversation than the one its checks look at, or whose correlation ID isn't one or is another's (what a
+take-back while it's on its way is found by): the file is the person's own, but it's never trusted to send anything
+else. A Fin's conversation isn't kept here: the host knows it again only once something opens it through its parent,
+so an answer to a Fin is kept with where it's opened from (`fin`), and as the host starts it opens the Fin as a window
+would (through its device, or the routes it saved when that device is off) and sends it; one it can't open yet waits
+until something does, while its parent is listed. The same answer given again while one is held joins it and keeps
+its operation. A stop waits for the file to be written, and so does a take-back, before the window hears it: a host
+that crashes just after doesn't send it as it starts. Each answer costs one durable rewrite of that file as it's held
 and one as it ends, a few hundred bytes plus the person's words, kept once, on disk while it's on its way (26 bytes
-with none), and the same in memory; an answer that would take the file past 1 MiB (`KEPT_BYTES`) isn't kept, and goes
-with the host if it stops. A window that gives an answer leaves it in the profile's storage until it says how it
-ended, so a window that starts after the app did takes it up and says so, even when the host lets it go as it starts.
+with none), and the same in memory; an answer that would take the file past 1 MiB (`KEPT_BYTES`, in the UTF-8 bytes
+it's written in) isn't kept, and goes with the host if it stops, and a larger file isn't read. A window that gives an
+answer leaves it in the profile's storage, with when, until it says how it ended, so a window that starts after the
+app did takes it up and says so, even when the host lets it go as it starts. It's taken up only once it's older than a
+window's call can be out (45 seconds), and looked at again then if it's younger: before, a window that opened while
+another's answer was on its way took it up and said it wasn't sent.
 A message needs none of this: its sender's outbox keeps it and follows it by its receipt. Before, an answer waiting
 hours for an asleep device lived only in the host's memory: quitting dropped it, and the card asked again on the
 device that gave it as though the person never had.

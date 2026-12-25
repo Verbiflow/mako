@@ -277,6 +277,35 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value),
     removeItem: (key: string) => void stored.delete(key), key: (at: number) => [...stored.keys()][at] ?? null, get length() { return stored.size } }
   Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true })
+  /** A window that opens loads the module anew; the query makes this load another instance of it. */
+  const windowOf = async (name: string) => {
+    const specifier: string = `../src/state/live-approvals.ts?window=${name}`
+    // SAFETY: the same module as above, loaded again.
+    return await import(specifier) as typeof import("../src/state/live-approvals")
+  }
+  const titles = (from: number) => toast.getHistory().slice(from).map((each) => "title" in each ? each.title : undefined)
+  const realNow = Date.now
+  const clock = { ahead: 0 }
+  Date.now = () => realNow() + clock.ahead
+
+  // A window opens, or one reloads, while another window's answer is on its way and the host doesn't list it (a Thread
+  // on this Mac, or a remote one a moment before it's held): it isn't taken up, as that window says how it ends
+  // (review-f5-delta2's F3: the window that opened said "Your answer wasn't sent" while it was on its way).
+  const out = answerLiveApproval(id, "held", allow)
+  await settle()
+  assert.equal(stored.size, 1, "left in the profile's storage as it goes")
+  const beforeOpen = toast.getHistory().length
+  const opened = await windowOf("opened")
+  await opened.heldAnswersRead([])
+  await settle()
+  assert.deepEqual(titles(beforeOpen), [], "nothing said by the window that opened")
+  assert.equal(stored.size, 1, "nor taken up")
+  calls.at(-1)!.resolve()
+  assert.equal(await out, true, "the window that gave it says it was taken")
+  await settle()
+  assert.equal(stored.size, 0)
+  assert.deepEqual(titles(beforeOpen).filter((title) => title === "Your answer wasn't sent"), [], "and nobody says it wasn't sent")
+
   const quit = answerLiveApproval(id, "held", allow)
   await settle()
   heldAnswersChanged([held])
@@ -285,15 +314,18 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.equal(stored.size, 1, "left unsaid in the profile's storage")
   hostHeld = []
   const before = toast.getHistory().length
-  // A window that starts loads the module anew; the query makes this load another instance of it.
-  const specifier: string = "../src/state/live-approvals.ts?window=started"
-  // SAFETY: the same module as above, loaded again.
-  const started = await import(specifier) as typeof import("../src/state/live-approvals")
+  // The app starts again within seconds: the answer is younger than a call can be out, so it waits till it's older.
+  clock.ahead = 44_950
+  const started = await windowOf("started")
   await started.heldAnswersRead([])
   await settle()
-  const said = toast.getHistory().slice(before).map((each) => "title" in each ? each.title : undefined)
-  assert.deepEqual(said, ["Your answer wasn't sent"], "said by the window that started")
+  assert.deepEqual(titles(before), [], "not yet: a window's call could still be out for it")
+  clock.ahead = 46_000
+  for (let turn = 0; turn < 100 && stored.size; turn++) await new Promise((resolve) => setTimeout(resolve, 10))
+  await settle()
+  assert.deepEqual(titles(before), ["Your answer wasn't sent"], "said by the window that started, once it's older, with nothing else asking")
   assert.equal(stored.size, 0, "and taken out")
+  Date.now = realNow
   // The window from before, still open, doesn't say it again.
   await heldAnswersRead([])
   await settle()

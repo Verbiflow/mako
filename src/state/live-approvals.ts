@@ -32,15 +32,29 @@ const calls = new Map<string, Call>()
 const waited = new Map<string, string>()
 
 /**
- * Every answer a window gave and hasn't said the end of yet, in the profile's storage as well, by id to its
- * conversation: a window that starts after the app did (a quit, an update) takes up what the last one waited for, and
- * says how it ended, since the host that kept it may let it go as it starts. Whichever window says one takes it out.
+ * Every answer a window gave and hasn't said the end of yet, in the profile's storage as well, by id to when it was
+ * given and its conversation: a window that starts after the app did (a quit, an update) takes up what the last one
+ * waited for, and says how it ended, since the host that kept it may let it go as it starts. Whichever window says one
+ * takes it out.
  */
 const LEFT = "mako.answer-left."
 const leftKey = (requestId: string) => LEFT + encodeURIComponent(clientStorageScope()) + "." + requestId
 
+/**
+ * How long a window's own call can be out (the host connection's wait, 45 s): one given longer ago has no window's call
+ * out for it any more. Its window said its end, holds it for the host's word (the host lists it), or is gone.
+ */
+const CALL_MS = 45_000
+
 function leave(requestId: string, conversationId: string): void {
-  try { globalThis.localStorage?.setItem(leftKey(requestId), conversationId) } catch { /* This window still says it. */ }
+  try { globalThis.localStorage?.setItem(leftKey(requestId), `${Date.now()} ${conversationId}`) } catch { /* This window still says it. */ }
+}
+
+/** When an answer left in storage was given, and to which conversation (`leave`); nothing for what this build didn't write. */
+function leftOf(stored: string | null): { at: number; conversationId: string } | undefined {
+  const space = stored?.indexOf(" ") ?? -1
+  const at = stored && space > 0 ? Number(stored.slice(0, space)) : Number.NaN
+  return stored && Number.isSafeInteger(at) && space < stored.length - 1 ? { at, conversationId: stored.slice(space + 1) } : undefined
 }
 
 /** Whether this window says how `requestId`'s answer ended: no other window said it first. */
@@ -55,23 +69,33 @@ function claim(requestId: string): boolean {
   return true
 }
 
-/** What windows before this one left unsaid (`leave`), taken up once, as this window first reads what its host holds. */
-let tookUp = false
-function takeUpLeft(): void {
-  if (tookUp) return
-  tookUp = true
+/**
+ * What other windows left unsaid (`leave`), taken up as this window reads what its host holds: only answers given
+ * longer ago than a call can be out, so none is another open window's still on its way, which that window says. One
+ * given since is looked at again once it's that old (`sayLeft`): how long until then, if any is left.
+ */
+function takeUpLeft(): number | undefined {
+  let next: number | undefined
   try {
     const storage = globalThis.localStorage
     if (!storage) return
     const prefix = LEFT + encodeURIComponent(clientStorageScope()) + "."
     for (let at = 0; at < storage.length; at++) {
       const key = storage.key(at)
-      const conversationId = key?.startsWith(prefix) ? storage.getItem(key) : null
-      const requestId = key?.slice(prefix.length)
-      if (conversationId && requestId && !calls.has(requestId)) waited.set(requestId, conversationId)
+      if (!key?.startsWith(prefix)) continue
+      const requestId = key.slice(prefix.length)
+      const left = calls.has(requestId) || waited.has(requestId) ? undefined : leftOf(storage.getItem(key))
+      if (!left) continue
+      const wait = left.at + CALL_MS - Date.now()
+      if (wait <= 0) waited.set(requestId, left.conversationId)
+      else next = Math.min(next ?? wait, wait)
     }
   } catch { /* Nothing to take up. */ }
+  return next
 }
+
+/** The next look at what other windows left, while one given lately may yet be left with no window to say it. */
+let lookAgain: ReturnType<typeof setTimeout> | undefined
 
 /**
  * Answers the person took back in this window, by id to their conversation, while the host still has them. One whose
@@ -153,13 +177,22 @@ function hostEnded(ended: HeldWriteEnd): Promise<boolean> {
 }
 
 /**
- * What the host is sending, read as this window starts and after each reconnect. An answer this window stopped waiting
- * for that the host no longer has ended while nobody was listening (the host stopped, or settled it): read back, and
- * asked again if it's still asked.
+ * What the host is sending, read as this window starts, after each reconnect, and once an answer another window left
+ * is old enough to take up. An answer this window stopped waiting for that the host no longer has ended while nobody
+ * was listening (the host stopped, or settled it): read back, and asked again if it's still asked.
  */
 export async function heldAnswersRead(held: readonly HeldWrite[]): Promise<void> {
-  takeUpLeft()
   hostHolds(held)
+  await sayLeft()
+}
+
+/** What this window waited for, or took up from others, that its host no longer has, as the host's list last said. */
+async function sayLeft(): Promise<void> {
+  const next = takeUpLeft()
+  if (next !== undefined && lookAgain === undefined) lookAgain = setTimeout(() => {
+    lookAgain = undefined
+    void sayLeft()
+  }, next)
   for (const [requestId, conversation] of waited) {
     if (sendingStore.get().host.has(requestId)) continue
     waited.delete(requestId)
