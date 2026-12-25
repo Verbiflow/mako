@@ -1012,7 +1012,10 @@ export class LiveSources {
         if (recovering && (latest.preview || latest.unread?.length)) return this.access.stamp(resident.snapshot)
         if (staleBase) {
           const held = heldIn(latest.entries, before.blocks, covered, provider)
-          if (held === covered) return this.access.stamp(resident.snapshot)
+          // The merge holds the whole record. Past a block it doesn't hold, which stays past the count, an entry it
+          // holds would show twice: in the base, and past the count once the stream says it, as it did or will.
+          if (held === covered || (held < before.blocks.length && heldPast(latest.entries, before.blocks, covered, held, provider)))
+            return this.access.stamp(resident.snapshot)
           covered = held
         }
         const sameRevision = base && (resident.snapshot.baseCoveredBlocks ?? 0) === covered && latest.checkpoint !== undefined && latest.checkpoint === base.checkpoint &&
@@ -1416,22 +1419,10 @@ function recordable(uncovered: readonly Entry[], harness: string): boolean {
  * when none past it is held, or the blocks can't be aligned with the record's tail.
  */
 function heldIn(entries: readonly Entry[], blocks: readonly Entry[], covered: number, harness: string): number {
-  // From the last covered call, or the prompt: a text run after it folds into one unit on both sides, and only the
-  // turn's tail is aligned, however long the turn.
-  let from = covered - 1
-  while (from > 0 && blocks[from]!.type !== "tool" && blocks[from]!.type !== "user") from--
-  const anchor = blocks[from]!
-  let start = entries.length - 1
-  while (start >= 0 && !anchors(entries[start]!, anchor)) start--
-  if (start < 0) return covered
-  const record = entries.slice(start)
-  const stream = blocks.slice(from)
-  if (record.some((entry) => isPaged(entry)) || stream.some((block) => isPaged(block))) return covered
-  // What a harness declares only its stream keeps, a merge takes from the stream with no mismatch, though the record
-  // lacks it (a stopped turn's calls). Aligned without those declarations, every block the record lacks is a
-  // mismatch, so only blocks paired with a record entry are held.
-  const differences = streamDifferences(harness).filter((difference) => difference.holds !== "stream")
-  const merge = mergeStream(record, stream, differences)
+  const tail = turnTail(entries, blocks, covered)
+  if (!tail) return covered
+  const { from } = tail
+  const merge = mergeStream(tail.record, blocks.slice(from), recordedDifferences(harness))
   if (merge.unaligned) return covered
   // Held up to the first block past the count that pairs with nothing, with another entry, or out of order: an
   // opening notice the record lacks is one.
@@ -1439,6 +1430,44 @@ function heldIn(entries: readonly Entry[], blocks: readonly Entry[], covered: nu
   for (const mismatch of merge.mismatches)
     if (mismatch.kind !== "record-only" && mismatch.at + mismatch.stream.length > covered - from) held = Math.min(held, from + mismatch.at)
   return held
+}
+
+/**
+ * Whether `entries`, a record's, hold anything past the blocks `heldIn` found they hold, up to `held`: aligned with only
+ * those, every entry past them is one only the record holds, which its stream says later or never. True when they
+ * can't be aligned.
+ */
+function heldPast(entries: readonly Entry[], blocks: readonly Entry[], covered: number, held: number, harness: string): boolean {
+  const tail = turnTail(entries, blocks, covered)
+  if (!tail) return true
+  const merge = mergeStream(tail.record, blocks.slice(tail.from, held), recordedDifferences(harness))
+  return merge.unaligned === true || merge.mismatches.some((mismatch) => mismatch.kind === "record-only" && mismatch.at >= held - tail.from)
+}
+
+/**
+ * The record's tail and the blocks' from the last covered call, or the prompt: a text run after it folds into one unit
+ * on both sides, and only the turn's tail is aligned, however long the turn. Undefined when the record lacks that
+ * call or prompt, or either side holds a paged block.
+ */
+function turnTail(entries: readonly Entry[], blocks: readonly Entry[], covered: number): { from: number; record: readonly Entry[] } | undefined {
+  let from = covered - 1
+  while (from > 0 && blocks[from]!.type !== "tool" && blocks[from]!.type !== "user") from--
+  const anchor = blocks[from]!
+  let start = entries.length - 1
+  while (start >= 0 && !anchors(entries[start]!, anchor)) start--
+  if (start < 0) return undefined
+  const record = entries.slice(start)
+  if (record.some((entry) => isPaged(entry)) || blocks.slice(from).some((block) => isPaged(block))) return undefined
+  return { from, record }
+}
+
+/**
+ * What a harness declares only its stream keeps, a merge takes from the stream with no mismatch, though the record
+ * lacks it (a stopped turn's calls). Aligned without those declarations, every block the record lacks is a mismatch,
+ * so only blocks paired with a record entry are held.
+ */
+function recordedDifferences(harness: string) {
+  return streamDifferences(harness).filter((difference) => difference.holds !== "stream")
 }
 
 /** Whether a base `entry` is where the record holds `block`: the same call, or, for a prompt, the record's last one. */
