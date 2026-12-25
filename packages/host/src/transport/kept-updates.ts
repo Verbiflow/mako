@@ -13,8 +13,9 @@ import { historyChangedNotice } from "./gateway.js"
  * (`text` whole, else `compact` or `formed`). Its lines alone: the event would hold every other form it has (its batch's
  * history page among them) for as long as it's kept. `batch` when it's one of the conversation's batches, not a move's
  * step: a notice to read the conversation again is made from one. `direct` when what direct watchers were sent isn't
- * what the gateway's are (a page holding a retained image, `SessionPublisher.#relayedPage`): kept as they were sent it,
- * it's never sent to the gateway's watchers, which a link that missed it has read the conversation again instead.
+ * what the gateway's are (a page holding a retained image, `relayedPage` in `session-report.ts`): kept as they were
+ * sent it, it's never sent to the gateway's watchers, which a link that missed it has read the conversation again
+ * instead.
  */
 export type KeptUpdate = { n: number; text?: string; compact?: string; formed?: { line: string; form: LiveForm }; correlationId?: string; batch?: true; direct?: true }
 
