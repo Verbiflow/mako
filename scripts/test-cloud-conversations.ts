@@ -5774,6 +5774,82 @@ test("the cloud answering again gives the list's signs their reads back once for
   await router.dispose()
 })
 
+test("a list read whole forgets the cloud failing other calls before it, so a later failure of its own gives nothing back", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  let requested: ((call: CloudCall) => void) | undefined
+  machine.account.sessionListings = async () => {
+    reads += 1
+    // The first read is whole, though another call went unanswered while it was out; the rest fail the list's own way.
+    if (reads === 1) {
+      requested?.({ route: "rules.read", outcome: "unreachable", ms: 15_000 })
+      return { sessions: [], seq: 1 }
+    }
+    throw new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable")
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let tell: ((heard: AccountListNotice | "linked") => void) | undefined
+  let answered: (() => void) | undefined
+  machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
+  machine.account.onAccountAnswered = (listener) => ((answered = listener), () => {})
+  machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
+  const { router } = conversations(machine.account, join(testScratch("mako-list-down-forgotten-"), "conversations.json"))
+  await router.start()
+  await until("the whole read", () => reads === 1)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  tell?.("linked")
+  await until("the new link's read failed", () => reads === 2)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  answered?.()
+  await until("the pong's read failed", () => reads === 3)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
+  await until("the answer's read failed", () => reads === 4)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  answered?.()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(reads, 4, "the call that failed before the whole read is no outage the list failed in: the pong stays spent")
+  await router.dispose()
+})
+
+test("signed out, a failing list's run ends: signed in again, it starts afresh with every sign", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  machine.account.sessionListings = async () => {
+    reads += 1
+    throw new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable")
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let tell: ((heard: AccountListNotice | "linked") => void) | undefined
+  let answered: (() => void) | undefined
+  machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
+  machine.account.onAccountAnswered = (listener) => ((answered = listener), () => {})
+  machine.account.onCloudRequest = () => () => {}
+  const heard: ListRead[] = []
+  const readings = new SyncRecorder()
+  readings.listFollowed((event) => { if ("read" in event) heard.push(event.read) })
+  const { router } = conversations(machine.account, join(testScratch("mako-list-signed-out-run-"), "conversations.json"), undefined, undefined, readings)
+  await router.start()
+  await until("the first read failed", () => heard.length === 1)
+  answered?.()
+  await until("the pong's read failed", () => heard.length === 2)
+  const id = machine.account.id
+  machine.account.id = async () => undefined
+  tell?.("linked")
+  await until("signed out", () => heard.length === 3)
+  machine.account.id = id
+  tell?.("linked")
+  await until("signed in again, its read failed", () => heard.length === 4)
+  answered?.()
+  await until("the pong's read, its own again", () => heard.length === 5 && reads === 4)
+  assert.deepEqual(heard.map((read) => "failed" in read ? [read.failed, read.reads] : "signedOut" in read ? ["signed out"] : ["ok"]), [
+    ["unreachable", 1], ["unreachable", 2], ["signed out"], ["unreachable", 1], ["unreachable", 2],
+  ], "the run signed out in isn't the one signed back into")
+  await router.dispose()
+})
+
 for (const [name, retryMs] of [["now", 0], ["in a day", 86_400_000]] as const)
   test(`a busy cloud that keeps saying to ask again ${name} has its time read once, never back to back`, async () => {
     const machine = await cloudMachine()
