@@ -1341,8 +1341,9 @@ function isFork(snapshot: LiveSnapshot): boolean {
  * each of them from the record (`mergedBaseSteps`), so an update to a block it covers changes nothing it keeps: kept,
  * its base is the one a merge just before the update would have left, and the update lands behind it, as one sent
  * after the merge does. A block added is appended (`reduceLiveUpdates`), past what the merge covers, after a base that
- * may already hold it. A withdrawal only takes blocks away: what is left past the covered count was there before, the
- * opening notices no record holds. A call's update replaces its call in place, so a call streaming its output is
+ * may already hold it. A withdrawal only takes blocks away, and its batch takes what the merge covers down by the ones
+ * it withdrew under it (`withdrawnUnder`): what is left past the covered count was there before, the opening notices
+ * no record holds. A call's update replaces its call in place, so a call streaming its output is
  * answered without reducing; otherwise a copy is reduced, so the turn index the batch's own flush reuses stays.
  */
 function addsBlocks(blocks: readonly Entry[], updates: LiveBatch["updates"]): boolean {
