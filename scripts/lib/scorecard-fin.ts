@@ -168,7 +168,7 @@ export async function heldHere(port: number): Promise<string | undefined> {
  * `PortTaken`), and giving it up stops listening here too. One that can't be told to be free is given up the same way,
  * saying so.
  */
-export function listenedHereToo(port: number, opened: Forwarded, listen: () => Promise<unknown>, close: () => void): Forwarded {
+export function listenedHereToo(port: number, opened: Forwarded, listen: () => Promise<void>, close: () => void): Forwarded {
   const here = heldHere(port).then(async (held) => {
     if (held) throw new PortTaken(`port ${port} is taken on this computer: ${held}`)
     await listen().catch((error: Error) => {
@@ -230,7 +230,7 @@ export function linkThere(wiring: Wiring & { link: (name: string, upstreamPort: 
     })
   return wiring.forwardLink((linkPort) => {
     const opened = wiring.tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)
-    return hereAt ? listenedHereToo(linkPort, opened, () => hereAt.listen(linkPort), () => hereAt.close()) : opened
+    return hereAt ? listenedHereToo(linkPort, opened, async () => void (await hereAt.listen(linkPort)), () => hereAt.close()) : opened
   })
 }
 
