@@ -45,6 +45,10 @@ interface Late {
   split?: true
   /** Said by Mako during the read after `updates` (a note no record holds), and flushed before that read ends. */
   next?: LiveUpdate[]
+  /** The harness the conversation runs, whose declared stream differences the merge applies: a fixture one by default. */
+  harness?: string
+  /** The turn's call never returned its result, as in a turn that was stopped: the merge reads the turn as cut off. */
+  unfinished?: true
 }
 
 /** A call the turn didn't make: a block past what the merge covers. */
@@ -145,12 +149,18 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
   try {
     const id = randomUUID()
     const nativePath = join(root, "native-session")
+    const harness = late.harness ?? "test-provider"
     let entries: Entry[] = []
     let version = 0
-    const record = (next: Entry[]) => { entries = next; version++ }
+    // A record left as it was keeps its revision, so a refresh finds nothing new to merge.
+    const record = (next: Entry[]) => {
+      if (next === entries) return
+      entries = next
+      version++
+    }
     let emit: ((event: LiveDriverEvent) => void) | undefined
     const session = (bindingId: string, status: LiveSessionState["status"] = "ready", nativeRunId?: string): LiveSessionState => ({
-      id: bindingId, nativeId: "native-session", nativePath, harness: "test-provider", cwd: root,
+      id: bindingId, nativeId: "native-session", nativePath, harness, cwd: root,
       status, connection: "connected", modes: [], currentMode: null, configOptions: [], nativeRunId,
     })
     const driver: ProviderLiveDriver = {
@@ -164,7 +174,7 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
       planning: { via: "setting", option: "plan", proposal: "Injected driver fixture", feedback: { kind: "next-message", reason: "Injected driver fixture" } },
       backgroundStop: { kind: "ends-with-turn", evidence: "Injected driver fixture" },
       turnRecovery: { kind: "manual", reason: "Injected driver fixture" },
-      provider: "test-provider", available: () => true,
+      provider: harness, available: () => true,
       start: async (_cwd, options) => {
         emit = options.emit
         return session(options.conversationId)
@@ -179,7 +189,7 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
           return
         }
         emit?.({ type: "live-session", session: session(bindingId, "running", "run-0") })
-        emit?.({ type: "live-update", id: bindingId, update: { kind: "tool", id: "watch", title: "Watch", name: "Watch", status: "in_progress", output: "first line" } })
+        emit?.({ type: "live-update", id: bindingId, update: { kind: "tool", id: "watch", title: "Watch", name: "Watch", status: "in_progress", output: "first line", ...late.unfinished && { unfinished: true } } })
         if (late.split) {
           emit?.({ type: "live-update", id: bindingId, update: { kind: "text", id: "a0", text: "Answer" } })
           emit?.({ type: "live-update", id: bindingId, update: { kind: "text", id: "a0b", text: " 0" } })
@@ -202,13 +212,13 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
         await sending?.()
         const end = before ?? entries.length
         return {
-          ref: { harness: "test-provider", nativeId: "native-session", path, bytes: version },
+          ref: { harness, nativeId: "native-session", path, bytes: version },
           entries: entries.slice(0, end), start: 0, total: entries.length, hasEarlier: false, checkpoint: version, translator: "t-1",
         }
       },
     })
     try {
-      await host.start("test-provider", root, { conversationId: id })
+      await host.start(harness, root, { conversationId: id })
       host.submit(id, "00000000-0000-4000-8000-000000000000", "Question 0")
       await waitFor(() => host.snapshot(id)?.requests[0]?.status === "completed", "the turn did not complete")
       await host.windowSnapshot(id)
@@ -294,6 +304,13 @@ for (const [label, late] of [["call", lateCall], ["message", lateWords]] as cons
   const unrecorded = await sent({ ...late, recorded: (entries) => entries }, "before")
   assert.ok(unrecorded.settled.shown === 1 && unrecorded.settled.covered === 3,
     `a late ${label} its record doesn't hold yet stays in the conversation, past what the record covers (${JSON.stringify(unrecorded)})`)
+}
+// A harness that declares what its record lacks of a stopped turn: the merge takes such a call from the stream with no
+// mismatch, but the base doesn't hold it, so it isn't covered.
+for (const harness of ["claude", "codex", "grok", "devin"]) {
+  const stopped = await sent({ ...lateCall, recorded: (entries) => entries, harness, unfinished: true }, "before")
+  assert.ok(stopped.settled.shown === 1 && stopped.settled.covered === 3,
+    `a late call no record holds, after a stopped turn under ${harness}, stays in the conversation, past what the record covers (${JSON.stringify(stopped)})`)
 }
 // What the record holds is covered up to the first block it doesn't: a note no record holds stays past the count.
 for (const [label, late] of [["in the same batch", callThenNote], ["while a window reads the record", callThenNoteDuringRead]] as const) {
