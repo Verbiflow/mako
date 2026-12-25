@@ -949,9 +949,11 @@ export const acp = {
     if (current) await readLive(current.key, () => getMako().liveClearQueue(current.key))
   },
 
+  /** The person's Stop or close of the conversation on screen: their own move, so a held ask is let go. */
   close(): boolean {
     const active = activeAcp(acpStore.get())
     if (!active) return false
+    personActed()
     if (active.kind === "starting") {
       if (active.threadPath) setThreadRunning(active.threadPath, false)
       removeAcpConversation(active.key)
