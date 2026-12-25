@@ -11,7 +11,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { FileIcon } from "@/components/ui/file-icon"
 import { bindTheme, prefsStore } from "@/state/prefs"
 import { activeDocument, useViewer, viewer } from "@/state/viewer"
-import { personNow } from "@/state/screen-origin"
+import { WINDOW } from "@/state/screen-origin"
 import { FilesLayer } from "@/web-client/files-layer"
 import { openFiles } from "@/web-client/files-open"
 import type { FileFoldersOptions, FileGrepOptions } from "@mako/host/contracts/file-index"
@@ -96,9 +96,9 @@ function Phone() {
   )
 }
 
-// `?file=`: the file the viewer opens, as a click in the tree would.
+// `?file=`: the file the viewer opens, as a click in the tree would, made by the page as it starts.
 const opening = params.get("file")
-if (opening && params.get("form") !== "phone") void viewer.open(personNow(), opening)
+if (opening && params.get("form") !== "phone") void viewer.open(WINDOW, opening)
 
 if (params.get("form") === "phone") {
   await import("@/web-client/style.css")
