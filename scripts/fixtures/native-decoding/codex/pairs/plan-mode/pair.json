@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.178.0"
+    "version": "0.180.0"
   },
   "about": "Plan how to move the release to Monday. Read notes.md first; don't change any file. Propose the plan when it's ready. / Thanks. Without changing anything, tell me in one line what the plan's first step is. A plan-mode turn that reads a file and proposes a plan, approved where the harness asks, then a turn in the session's own mode.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/16/rollout-2026-12-16T02-21-48-01a27ca7-e69e-79f3-8e86-d846820e8f64.jsonl",
+      "path": ".codex/sessions/2026/12/25/rollout-2026-12-25T10-48-22-01a2acd0-e9df-74c1-ac7a-30146d43a881.jsonl",
       "known": []
     }
   ]

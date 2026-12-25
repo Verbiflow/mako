@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.178.0"
+    "version": "0.180.0"
   },
   "about": "What colour is the attached image? Don't run commands. A prompt that carries an image, answered without a tool.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/16/rollout-2026-12-16T02-22-22-01a27ca8-6da4-77a1-9fe5-1555a4dd307e.jsonl",
+      "path": ".codex/sessions/2026/12/25/rollout-2026-12-25T10-48-58-01a2acd1-786f-77e3-9acd-71c064023569.jsonl",
       "known": []
     }
   ]

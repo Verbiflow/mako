@@ -3,8 +3,8 @@
  "events": [
   {
    "v": 1,
-   "seq": 2,
-   "at": "2026-12-07T12:00:01.000Z",
+   "seq": 5,
+   "at": "2026-12-07T12:00:04.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.started",
@@ -12,8 +12,8 @@
   },
   {
    "v": 1,
-   "seq": 2,
-   "at": "2026-12-07T12:00:01.000Z",
+   "seq": 5,
+   "at": "2026-12-07T12:00:04.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",
@@ -21,12 +21,12 @@
   },
   {
    "v": 1,
-   "seq": 16,
-   "at": "2026-12-07T12:00:15.000Z",
+   "seq": 15,
+   "at": "2026-12-07T12:00:14.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "16.0",
+   "message": "15.0",
    "text": "Following "
   },
   {
@@ -36,7 +36,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "16.0",
+   "message": "15.0",
    "text": "notes.md."
   },
   {
@@ -84,7 +84,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.completed",
-   "message": "16.0",
+   "message": "15.0",
    "text": "Following notes.md."
   },
   {
