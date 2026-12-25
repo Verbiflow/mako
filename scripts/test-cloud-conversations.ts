@@ -5449,7 +5449,13 @@ test("a peer route cannot duplicate a queued prompt or redirect a send whose out
     assert.deepEqual(peer.direct, [], "a new route alone sends nothing")
     peer.refused.resolve()
     if (unknown) await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed)
-    else assert.ok((await settles("the answer's call ends", sent)).handled)
+    else {
+      // Sent again only after the relink's real wait (`RELINK_ASK_MS`): waited for in time, not turns.
+      let ended = false
+      void sent.finally(() => { ended = true }).catch(() => undefined)
+      await until("the prompt's call ends", () => ended)
+      assert.ok((await sent).handled)
+    }
     await new Promise<void>((resolve) => setImmediate(resolve))
     // Refused unapplied, it's sent once more, to the same owner, now back on the new route (`RELINK_MS`), and never
     // also queued; one whose outcome is unknown is neither sent again nor queued.
