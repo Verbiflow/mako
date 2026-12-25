@@ -1288,6 +1288,8 @@ test("an answer held for a device goes again once the device's lines come throug
   drop()
   await until("picked up from the direct route", () => tails === 1 && revisions().includes(4))
   await until("taken", () => taken === 1)
+  // Its reply on its way back, the hold ends a moment after the owner took it.
+  for (let turn = 0; turn < 300 && (await router.heldAnswers()).length; turn++) await new Promise((resolve) => setTimeout(resolve, 10))
   assert.deepEqual(await router.heldAnswers(), [])
   assert.equal(taken, 1)
 })
