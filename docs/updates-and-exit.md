@@ -58,8 +58,11 @@ Restart Mako on a window whose host stays lost (`mako:restart-client`) is that s
 client. Once every window has saved, it looks at the profile's host and ends one that answers nothing (`endHungHost`
 in `electron/hung-host.ts`, loaded only then, off the path to the first window), and the client opens again. A
 failure in that step is logged and the restart goes on, so the client comes back even when the host couldn't be
-ended. If the relaunch itself can't happen, the close is undone like any failed close: the windows stay usable, each
-says why, and Restart can be tried again.
+ended (a missing or broken module included). The relaunch waits for that step: a client that went first would meet
+the same hung host. If the relaunch itself can't happen, it's logged and the close is undone like any failed close:
+the windows stay open and usable, and each says "Mako couldn't restart. Try Restart Mako again." A window whose link
+to its host was lost while Mako was closing tries it again then (`HostReconnect.resume`): a try that came during the
+close, while the window didn't want its host, is kept rather than dropped. Try now always tries.
 
 An older desk, Electron or browser, closes a stream it lost before it opens the next, and a reloading page's stream
 ends with the old page, so an older desk that reconnects or reloads during a quit has gone at that gap. It has gone
