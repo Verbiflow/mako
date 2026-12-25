@@ -1300,6 +1300,22 @@ test("a connection that outlasts its measure's allowance leaves the account's wo
   assert.ok(kept.every((near) => !near.destroyed), "the working link kept its connection")
 })
 
+test("a call whose answer is late after it went out leaves the path's measure standing", { timeout: 30_000 }, async () => {
+  // The request left on a connection that opened at once, so the 15 s that ran out were its answer's: they say nothing
+  // of how long a connection takes to open.
+  const cloud = await fakeCloud({ listing: async () => undefined })
+  const mac = desktop({ url: cloud.url, links: false })
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1) ?? "")
+  await mac.until((state) => state.status === "signed-in", "signed in")
+  await mac.accounts.optionalConnectionToken()
+  const fast = mac.accounts.dialRoundTrip()
+  assert.ok(fast !== undefined, "the token's request measured the path")
+  const late = await mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  assert.match(String(late?.message), /^The Mako cloud didn't answer within 1[5-6] seconds\.$/)
+  assert.equal(mac.accounts.dialRoundTrip(), fast, "the measure stands")
+})
+
 test("a call on a new connection seconds from the cloud waits for its handshakes before its answer's deadline starts; a measure they outlast is dropped", { timeout: 90_000 }, async () => {
   // The fake cloud over TLS 1.2, behind a proxy holding every byte 4 s each way: a new connection's two round trips of
   // handshake take 16 s, as TCP's and TLS 1.3's do on a real path (a proxy delaying bytes can't charge for TCP's), and
