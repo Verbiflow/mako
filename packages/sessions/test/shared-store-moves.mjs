@@ -39,8 +39,12 @@ async function until(check, what, ms = 5_000) {
   assert.fail(`timed out waiting for ${what}`)
 }
 
-/** OpenCode's current store: a turn writes `session_message` rows, and rewrites the newest in place as it streams. */
-async function opencode(home) {
+/**
+ * OpenCode's current store: a turn writes `session_message` rows, and rewrites the newest in place as it streams. With
+ * `events`, as OpenCode does since its event tables came: each write is a projector's, moving the session's event
+ * sequence in the same transaction. Without, a store from before them.
+ */
+async function opencode(home, events = true) {
   const root = join(home, ".local", "share", "opencode")
   await mkdir(root, { recursive: true })
   const file = join(root, "opencode-next.db")
@@ -53,27 +57,44 @@ async function opencode(home) {
     CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
     CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
     CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);`)
+  if (events) db.exec("CREATE TABLE event_sequence (aggregate_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, owner_id TEXT)")
+  const projected = (id, write) => {
+    db.exec("BEGIN")
+    write()
+    if (events) db.prepare("INSERT INTO event_sequence VALUES (?, 0, NULL) ON CONFLICT(aggregate_id) DO UPDATE SET seq = seq + 1").run(id)
+    db.exec("COMMIT")
+  }
   const now = Date.now() - 60_000
   db.prepare("INSERT INTO project VALUES (?, ?, ?, ?, ?)").run("p", home, "Probe", now, now)
   const seqs = new Map()
-  const say = (id, at = Date.now()) => {
+  const say = (id, at = Date.now()) => projected(id, () => {
     const seq = seqs.get(id) ?? 0
     seqs.set(id, seq + 1)
     db.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)").run(`msg_${id}_${seq}`, id, "user", seq, at, at, json({ text: `Step ${seq}`, files: [], agents: [], time: { created: at } }))
-  }
+  })
   for (let i = 0; i <= RUNS; i++) {
     db.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(`ses_${i}`, "p", null, home, `Run ${i}`, json({ id: "gpt-5.6-sol", providerID: "openai" }), now, now, null)
     for (let n = 0; n < 3; n++) say(`ses_${i}`, now + n)
   }
   return Object.assign(world, {
-    name: "OpenCode",
+    name: events ? "OpenCode" : "OpenCode before its event tables",
     file,
     id: (i) => `ses_${i}`,
     provider: () => new OpenCodeProvider(new NativeStores(false), home, {}),
     // As OpenCode 2 projects a step: a new message, the session's row untouched.
     write: (i) => say(`ses_${i}`),
     // As it streams a reply: the newest message rewritten in place, at `at`.
-    rewrite: (i, at) => db.prepare("UPDATE session_message SET data = ?, time_updated = ? WHERE session_id = ? AND seq = ?").run(json({ text: `Streamed ${Math.random()}`, files: [], agents: [], time: { created: at } }), at, `ses_${i}`, seqs.get(`ses_${i}`) - 1),
+    rewrite: (i, at) => projected(`ses_${i}`, () => db.prepare("UPDATE session_message SET data = ?, time_updated = ? WHERE session_id = ? AND seq = ?").run(json({ text: `Streamed ${Math.random()}`, files: [], agents: [], time: { created: at } }), at, `ses_${i}`, seqs.get(`ses_${i}`) - 1)),
+    moves: [
+      // Only the count moves: an older message taken out, no time written.
+      ["a message taken out", (i) => projected(`ses_${i}`, () => db.prepare("DELETE FROM session_message WHERE session_id = ? AND seq = (SELECT MIN(seq) FROM session_message WHERE session_id = ?)").run(`ses_${i}`, `ses_${i}`))],
+      // A rewind, as OpenCode commits one: the newest message taken off the end, the row's time moved.
+      ["a rewind", (i) => projected(`ses_${i}`, () => {
+        db.prepare("DELETE FROM session_message WHERE session_id = ? AND seq = (SELECT MAX(seq) FROM session_message WHERE session_id = ?)").run(`ses_${i}`, `ses_${i}`)
+        db.prepare("UPDATE session SET time_updated = ? WHERE id = ?").run(Date.now(), `ses_${i}`)
+      })],
+      ["a rename", (i) => projected(`ses_${i}`, () => db.prepare("UPDATE session SET title = ? WHERE id = ?").run(`Renamed ${Math.random()}`, `ses_${i}`))],
+    ],
   })
 }
 
@@ -105,6 +126,12 @@ async function devin(home) {
     id: (i) => `session-${i}`,
     provider: () => new DevinCliProvider(new NativeStores(false), home, {}),
     write: (i) => say(`session-${i}`),
+    moves: [
+      // A rewind: the main chain set back to an older node, the activity left alone.
+      ["a rewind", (i) => db.prepare("UPDATE sessions SET main_chain_id = main_chain_id - 1 WHERE id = ?").run(`session-${i}`)],
+      ["activity alone", (i) => db.prepare("UPDATE sessions SET last_activity_at = last_activity_at + 1 WHERE id = ?").run(`session-${i}`)],
+      ["a rename", (i) => db.prepare("UPDATE sessions SET title = ? WHERE id = ?").run(`Renamed ${Math.random()}`, `session-${i}`)],
+    ],
   })
 }
 
@@ -164,11 +191,21 @@ async function cursorSdk(home) {
     seqs.set(i, seq)
     db.prepare("INSERT INTO run_events VALUES (?, ?, ?, 'run_stream_event', '{}', NULL, NULL, ?)").run(`run-${i}`, seq, `o${seq}`, new Date().toISOString())
   }
-  return Object.assign(world, { name: "Cursor SDK", file, id, pathOf: store, provider: () => new CursorProvider(new NativeStores(false), home), write, own: (i) => appendFileSync(store(i), "x") })
+  let runs = 1
+  const moves = [
+    ["a run's status, its time moved", (i) => db.prepare("UPDATE runs SET status = ?, updated_at = ? WHERE run_id = ?").run(`S${Math.random()}`, new Date().toISOString(), `run-${i}`)],
+    ["a run's status, its time left alone", (i) => db.prepare("UPDATE runs SET status = ? WHERE run_id = ?").run(`S${Math.random()}`, `run-${i}`)],
+    ["a run's checkpoint, its time left alone", (i) => db.prepare("UPDATE runs SET latest_checkpoint_ref_json = ? WHERE run_id = ?").run(json({ blobId: `${Math.random()}` }), `run-${i}`)],
+    ["a new run's first event at 0", (i) => {
+      const run = `run-${i}-${++runs}`
+      db.prepare("INSERT INTO runs (run_id, agent_id, turn_number, status, created_at, updated_at) VALUES (?, ?, ?, 'RUNNING', ?, ?)").run(run, id(i), runs, at, at)
+    }, (i) => db.prepare("INSERT INTO run_events VALUES (?, 0, 'o0', 'run_stream_event', '{}', NULL, NULL, ?)").run(`run-${i}-${runs}`, new Date().toISOString())],
+  ]
+  return Object.assign(world, { name: "Cursor SDK", file, id, pathOf: store, provider: () => new CursorProvider(new NativeStores(false), home), write, own: (i) => appendFileSync(store(i), "x"), moves })
 }
 
 const measured = []
-for (const make of [opencode, devin, cursor, cursorSdk]) {
+for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cursorSdk]) {
   const home = await mkdtemp(join(tmpdir(), "mako-shared-store-moves-"))
   const catalogs = []
   try {
@@ -225,6 +262,17 @@ for (const make of [opencode, devin, cursor, cursorSdk]) {
     const after = told(runs)
     assert.deepEqual(after.filter((_, n) => n !== 2), before.filter((_, n) => n !== 2), `${world.name}: only the written session's run is told`)
     assert.ok(after[2] > before[2] && after[2] <= before[2] + 2, `${world.name}: the written session's run is told of it`)
+
+    // Each part of a stamp moves it: every such change is told to its run. A move with a step before it (a run made, then
+    // its first event) is told at the second.
+    for (const [what, first, second] of world.moves ?? []) {
+      if (second) {
+        first(5)
+        await delay(150)
+      }
+      await toldOf(runs[4], () => (second ?? first)(5), what)
+      await delay(150)
+    }
 
     // A write to a session's own store, beside the shared one, tells its run at once, and only it.
     if (world.own) {
