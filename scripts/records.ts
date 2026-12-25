@@ -170,7 +170,10 @@ if (command === "supersede") {
   if (done.stopped) {
     console.error(done.stopped.standing === "held"
       ? `A running Mako has this store open (${done.stopped.path}): a push of its may carry a version this would drop. Quit Mako and run this again`
-      : `${done.stopped.path} can't be opened to ask whether a running Mako holds it (it may be another account's): this drops nothing until it can`)
+      // `unknown`: on macOS the lock file can't be opened by this account; on Linux this process can't make a local socket.
+      : process.platform === "darwin"
+        ? `Nothing dropped: this account can't open ${done.stopped.path} to ask whether a Mako holds it. Run this as the account that runs Mako`
+        : `Nothing dropped: this process can't make a local socket to ask whether a Mako holds ${done.stopped.path}, as under a sandbox. Run this outside it`)
     process.exit(1)
   }
   process.exit(0)
