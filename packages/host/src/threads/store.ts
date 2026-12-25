@@ -4569,23 +4569,23 @@ export class ThreadStore {
    * can't be read is left as it is, said once, and the rest still followed. Answers how many rows it wrote. Nothing new
    * is owned here: only a row the account already had follows its journal.
    *
-   * One pass at a time: a call for the account a pass is under way for waits for that pass (and answers 0, its rows
-   * counted there), and a call for another account (the person signed in to it) stops that pass at its next batch and
-   * waits for it to end before it begins.
+   * One pass at a time. A call for the account a pass is under way for waits for that pass and answers 0, its rows
+   * counted there. A call for another account (the person signed in to it) stops that pass at its next batch and waits
+   * for it to end before it begins, and so does a call for the account of a pass already stopped that way: it follows
+   * what that pass left, from the mark.
    */
   async followArrivedOwners(owner: string, options: { batch?: number; turn?: () => Promise<void> } = {}): Promise<number> {
     const batch = options.batch ?? ARRIVALS_PER_TURN
     if (!Number.isInteger(batch) || batch < 1) throw new RangeError(`A batch of arrivals is a whole number from 1, not ${batch}`)
     for (let running = this.following; running; running = this.following) {
-      if (running.owner === owner) return running.done.then(() => 0, () => 0)
+      if (running.owner === owner && !running.stopping) return running.done.then(() => 0, () => 0)
       running.stopping = true
       await running.done.catch(() => 0)
     }
     const pass: ArrivalsPass = { owner, stopping: false, done: Promise.resolve(0) }
     this.following = pass
-    pass.done = this.followInTurns(pass, batch, options.turn ?? nextTurn).finally(() => {
-      if (this.following === pass) this.following = undefined
-    })
+    // The next pass begins only once this one's end has settled, after this.
+    pass.done = this.followInTurns(pass, batch, options.turn ?? nextTurn).finally(() => { this.following = undefined })
     return pass.done
   }
 

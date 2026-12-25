@@ -386,11 +386,23 @@ test("a Session that comes back in another Thread than it left in is listed ther
   }
   const earlier = switched.here.store.followArrivedOwners("earlier", { batch: 1, turn })
   const signedIn = switched.here.store.followArrivedOwners(owner, { batch: 1, turn })
+  assert.equal(switched.healed(), 0, "the signed-in account's pass doesn't begin while the earlier one is under way")
   const waiting = switched.here.store.followArrivedOwners(owner, { batch: 1, turn })
+  let healedWhenAnswered = -1
+  void waiting.then(() => { healedWhenAnswered = switched.healed() })
   assert.deepEqual(await Promise.all([earlier, signedIn, waiting]), [0, 5, 0], "the earlier account's pass stopped, the signed-in one's followed every row, and the second call waited for it")
-  assert.equal(switched.healed(), 5)
+  assert.equal(healedWhenAnswered, 5, "the second call answered once the pass it waited for had ended")
   // One turn for the earlier pass's one batch, five for the signed-in one's: the earlier pass read no further.
   assert.equal(50 - turnsLeft, 6, "the earlier account's pass stopped at its next batch")
+
+  // Signed in to another account and back while the first account's pass is under way: the call on coming back follows
+  // what the stopped pass left, so every row is followed in this session.
+  const back = await many("signed-in-again")
+  const before = back.here.store.followArrivedOwners(owner, { batch: 1 })
+  const between = back.here.store.followArrivedOwners("other", { batch: 1 })
+  const after = back.here.store.followArrivedOwners(owner, { batch: 1 })
+  assert.deepEqual(await Promise.all([before, between, after]), [1, 0, 4], "the pass on coming back follows the four rows the stopped one left")
+  assert.equal(back.healed(), 5)
 
   // A pass stopped between batches (the host quit) goes on from its mark at the next.
   const stopped = await many("stopped")
@@ -454,5 +466,5 @@ test("a Session that comes back in another Thread than it left in is listed ther
   split.store.claim({ operationId: randomUUID(), handoff: folded, actor: split.store.person(), owner })
   assert.equal(rowOf(split.path, first.conversation)?.owner, owner, "the journal under the Session it's named under is the account's")
   assert.equal(rowOf(split.path, second.conversation), undefined, "the one filed under a Session the handoff doesn't name stays as it was")
-  for (const each of [source, unowned.here, owned.here, others.here, stale.here, corrupt.here, signedOut.here, batched.here, splitElsewhere.here, splitOther.here, switched.here, stopped.here, raced, split]) each.store.close()
+  for (const each of [source, unowned.here, owned.here, others.here, stale.here, corrupt.here, signedOut.here, batched.here, splitElsewhere.here, splitOther.here, switched.here, back.here, stopped.here, raced, split]) each.store.close()
 })
