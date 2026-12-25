@@ -113,7 +113,8 @@ async function check() {
   })()`)
   await until("typeof originCheck.release === 'function'", "the attachment staging")
   key("Return")
-  await new Promise((done) => setTimeout(done, 300))
+  // Two frames: the press is handled and drawn, and the send waits on its attachment.
+  await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
   assert.equal(await evaluate("originCheck.acp.acpStore.get().activeKey"), shown, "the send waits for its attachment, and nothing opens yet")
 
   // The menu bar asks for a conversation this window doesn't list yet: it's held.

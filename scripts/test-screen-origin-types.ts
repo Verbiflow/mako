@@ -14,16 +14,16 @@ type Viewing = typeof import("@/state/thread-viewing").threadViewingActions
 type Continuation = typeof import("@/state/thread-continuation").threadContinuationActions
 
 /** True only when `F` takes a required `Origin` first. */
-type OriginFirst<F> = F extends (...args: infer A) => unknown
+type OriginFirst<F> = F extends (...args: infer A) => void
   ? A extends [infer First, ...unknown[]]
     ? [First] extends [Origin] ? ([Origin] extends [First] ? true : false) : false
     : false
   : false
 
 /** Fails to compile unless every primitive named takes its origin first. */
-type All<T extends Record<string, unknown>> = { [K in keyof T]: OriginFirst<T[K]> }[keyof T] extends true ? true : false
+type All<T extends object> = { [K in keyof T]: OriginFirst<T[K]> }[keyof T] extends true ? true : false
 
-const screen: true = true as All<{
+const screen: All<{
   open: Acp["open"]
   activate: Acp["activate"]
   activateThread: Acp["activateThread"]
@@ -67,10 +67,10 @@ const screen: true = true as All<{
   viewerCloseTab: Viewer["closeTab"]
   viewerClosePane: Viewer["closePane"]
   viewerClose: Viewer["close"]
-}>
+}> = true
 
 /** A send, a steer, a reply or a Stop lets a held ask go, as the person's while they opened nothing since. */
-const acts: true = true as All<{
+const acts: All<{
   send: Acp["send"]
   steer: Acp["steer"]
   steerQueued: Acp["steerQueued"]
@@ -81,7 +81,7 @@ const acts: true = true as All<{
   moveAndSend: Continuation["moveAndSend"]
   forkAt: Continuation["forkAt"]
   continueWith: Continuation["continueWith"]
-}>
+}> = true
 
 declare const acp: Acp
 declare const viewer: Viewer
@@ -93,7 +93,7 @@ export function unmarked(): void {
   // @ts-expect-error so does the viewer's
   viewer.showAgent()
   // @ts-expect-error an origin is made only by `WINDOW`, `personNow` or `claimOpen`, never by its shape
-  const forged: Origin = { mine: () => true, apply: (change: () => unknown) => change() }
+  const forged: Origin = { mine: () => true, apply: (change: () => void) => change() }
   void forged
 }
 

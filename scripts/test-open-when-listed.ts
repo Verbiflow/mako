@@ -1217,15 +1217,15 @@ await test("each action's late change lands as the origin it took as it began: a
   const viewed = (path: string) => [threadsStore.get().viewing?.ref.path, threadsStore.get().opening?.ref.path].includes(path)
   // Each: the bridge call it awaits, held until the ask is made, and whether what it changes late still shows, as the
   // window's (a late open that's only an open doesn't land at all).
-  const cases: { how: string; method?: "cloudHistory" | "liveTransfer" | "resolveContinuation" | "liveFork"; answer?: () => unknown; begin: () => Promise<unknown>; landed: () => boolean; lands: boolean; before?: () => Promise<void> }[] = []
+  const cases: { how: string; method?: "cloudHistory" | "liveTransfer" | "resolveContinuation" | "liveFork"; answer?: () => object; begin: () => Promise<void>; landed: () => boolean; lands: boolean; before?: () => Promise<void> }[] = []
   {
     const run = elsewhere(1101)
-    cases.push({ how: "a run's Thread", begin: () => openRunThread({ thread: { conversation: run.session.id } as never }), landed: () => showing(run.session.id), lands: false, before: async () => list(run) })
+    cases.push({ how: "a run's Thread", begin: () => openRunThread({ thread: { conversation: run.session.id, request: "run" } }), landed: () => showing(run.session.id), lands: false, before: async () => list(run) })
   }
   {
     const ref = nativeThread(61)
     const row = { id: "history-61", session: ref.sessionId!, harness: ref.harness, activity: 0, owner: "someone" }
-    cases.push({ how: "a Cloud history row", method: "cloudHistory", answer: () => ({ kind: "local", target: { kind: "native", ref } }), begin: () => historyBrowser.openLocal(row), landed: () => viewed(ref.path), lands: false })
+    cases.push({ how: "a Cloud history row", method: "cloudHistory", answer: () => ({ kind: "local", target: { kind: "native", ref } }), begin: () => historyBrowser.openLocal(row).then(() => undefined), landed: () => viewed(ref.path), lands: false })
   }
   {
     const switched = elsewhere(1103)
@@ -1237,9 +1237,10 @@ await test("each action's late change lands as the origin it took as it began: a
         list(switched)
         acp.open(personNow(), switched.session.id)
         await settled()
+        // SAFETY: what's on screen reads only the viewed Thread's path, which is all this view needs to name.
         threadsStore.set({ viewing: { ref } as never })
       },
-      begin: () => submitTransfer(personNow(), switched.session.id, { id: crypto.randomUUID(), provider: "codex", text: "", attachments: [] }),
+      begin: () => submitTransfer(personNow(), switched.session.id, { id: crypto.randomUUID(), provider: "codex", text: "", attachments: [] }).then(() => undefined),
       landed: () => !viewed(ref.path), lands: true,
     })
   }
@@ -1248,7 +1249,7 @@ await test("each action's late change lands as the origin it took as it began: a
     const ref = nativeThread(n - 1040)
     cases.push({
       how, method: "resolveContinuation", answer: () => ({ transport: "attached", conversationId: attached.session.id, snapshot: attached }),
-      begin: () => how === "an attached open" ? acp.openInteractive(personNow(), ref) : acp.resumeAndSend(personNow(), ref, "go on"),
+      begin: () => (how === "an attached open" ? acp.openInteractive(personNow(), ref) : acp.resumeAndSend(personNow(), ref, "go on")).then(() => undefined),
       landed: () => showing(attached.session.id), lands: true,
     })
   }
@@ -1259,7 +1260,7 @@ await test("each action's late change lands as the origin it took as it began: a
     cases.push({
       how: "a fork at a message", method: "liveFork", answer: () => fork,
       before: async () => void mock.method(getMako(), "liveCapture", async () => captured),
-      begin: () => threads.forkAt(personNow(), ref, { index: 0 }, "claude"),
+      begin: () => threads.forkAt(personNow(), ref, { index: 0 }, "claude").then(() => undefined),
       landed: () => showing(fork.session.id), lands: true,
     })
   }
@@ -1297,7 +1298,7 @@ await test("each action's late change lands as the origin it took as it began: a
   // With nothing asked meanwhile, a run's Thread opens as the person's.
   const run = elsewhere(1161)
   list(run)
-  await openRunThread({ thread: { conversation: run.session.id } as never })
+  await openRunThread({ thread: { conversation: run.session.id, request: "run" } })
   await settled()
   assert.ok(showing(run.session.id), "a run's Thread opens when nothing was asked meanwhile")
 })
