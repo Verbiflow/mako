@@ -1097,6 +1097,18 @@ test("an owner's refusal answered while the listing is repaired is kept, so its 
   await assert.rejects(d.bridge.readLiveFile(id, imageReference(path), "preview"), /no longer shared/)
 })
 
+test("a tool image of an owner that's off, asked for while the listing is repaired, loads once the repair completes", async t => {
+  const { d, path, expected } = await heldImage(t)
+  const id = d.row.conversation
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).previewUrl, expected)
+  await d.offline()
+  // Answered from this desktop's copy, the read waits for the repair and is judged by what it left: the same reading.
+  const repaired = await repairing(d)
+  const answer = d.bridge.readLiveFile(id, imageReference(path), "preview")
+  repaired.resolve()
+  assert.equal((await answer).previewUrl, expected)
+})
+
 test("a tool image of an owner that's off, asked for while the listing's repair fails, is refused saying so", async t => {
   const { d, path, expected } = await heldImage(t)
   assert.equal((await d.bridge.readLiveFile(d.row.conversation, path, "preview")).previewUrl, expected)
