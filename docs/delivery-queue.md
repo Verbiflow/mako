@@ -213,7 +213,12 @@ had called it quiet, so the list here may never have held it quiet. Nothing on t
 meanwhile. Before, such an answer waited on the look for devices found off, every 15 seconds while a window had one
 of its conversations open, and an answer given from the Inbox, with no conversation open, waited until something
 else came. Before that, the answer failed as "is off", and the person answered again once the device woke. This
-needs a gateway that says so; an older one says it only for a device it called quiet.
+needs a gateway that says so; an older one says it only for a device it called quiet. The account may say it more
+than once for one link (once for each refusal), so it starts this Mac's reads of the device again only when this Mac
+had it away: held quiet, found off here, or its reads paused as its link dropped. A read on its way to a device that's
+up is left alone: the gateway has no way to stop it there, so cut off here it would only run there twice. A word heard
+before the list is read (as the host starts, or after another account signed in, which lets every held write go) has
+nothing to send: nothing is held for a device until then, and a refusal after it gets its own word.
 
 An answer on its way is kept on disk from when it's first held until it ends here (`KeptAnswers`,
 `cloud/kept-answers.json`), so a host that stops (the person quits Mako, it updates, or it crashes) doesn't lose it:
