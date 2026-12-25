@@ -3015,7 +3015,7 @@ export class CloudAccounts {
    * deadline (`#fetch`) times them by the path's round trip; and trusting the cloud's certificate where its options name
    * one besides the system's (a test's cloud over TLS).
    */
-  #agentOptions(): { connect: { timeout: number; ca?: string[] } } {
+  #agentOptions() {
     const trust = this.#options.cloudCertificate
     return { connect: { timeout: CONNECT_MOST_MS, ...(trust && { ca: [...rootCertificates, trust] }) } }
   }
