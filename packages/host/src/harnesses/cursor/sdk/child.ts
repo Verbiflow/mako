@@ -816,7 +816,7 @@ type SendOptions = NonNullable<Parameters<SDKAgent["send"]>[1]>
  * exact run a Mako child recorded and that child is gone (`run-records.ts`).
  */
 async function startRun(open: OpenAgent, message: Parameters<SDKAgent["send"]>[0], options: SendOptions): Promise<Run> {
-  // A message sent as Stop reopens the agent goes to the reopened one.
+  // A message sent while Stop reopens the agent goes to the reopened one.
   await reopening
   const receipt = open.sourceImport
   if (receipt)
@@ -915,8 +915,9 @@ async function send(params: SendParams): Promise<SdkResult<"send">> {
     })
     if (cancelWhileSending) {
       await run.cancel().catch((cause) => log("warn", `could not stop a run Stop asked for while it started: ${cursorSdkWireError(cause).message}`))
-      // The Stop already answered, so a reopen that fails ends this process, which ends the shells with it.
-      void finished.then(() => stopShells(open)).catch((cause: unknown) => fatal("reopen", cause))
+      // Taken now, so a message sent once Stop answered waits for it; Stop has answered, so a reopen that fails ends
+      // this process, which ends the shells with it.
+      void stopShells(open, finished).catch((cause: unknown) => fatal("reopen", cause))
     }
     return { runId: run.id }
   } finally {
@@ -1011,12 +1012,12 @@ async function steer(text: string): Promise<SdkResult<"steer">> {
  * Stop ends what the agent left running, with or without a running turn. SDK 1.7.0 keeps each shell it moved to the
  * background in the agent's own list past its run, and ends them only as the agent closes (a local run's
  * `agentClosed`), so once a shell has run, the handle closes, which ends them, and the same agent is resumed from
- * its store in this process, as a new child would resume it. The run Stop ended has settled by then.
+ * its store in this process, as a new child would resume it, once the run Stop ended has settled (`settled`).
  */
-function stopShells(open: OpenAgent): Promise<void> {
+function stopShells(open: OpenAgent, settled?: Promise<void>): Promise<void> {
   if (!open.shells || agent !== open || closing) return reopening ?? Promise.resolve()
   open.shells = false
-  const reopened = (reopening ?? Promise.resolve()).then(async () => {
+  const reopened = Promise.all([reopening, settled]).then(async () => {
     log("info", "closing the agent to end its background shells")
     open.handle.close()
     const handle = await Agent.resume(open.agentId, handleOptions(open))
