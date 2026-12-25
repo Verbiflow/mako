@@ -208,9 +208,10 @@ function closeRead(read: LiveRead): void {
  * out from the moment it's asked until it's answered, so what reaches the window meanwhile goes on its record
  * (`receiveLive`). The snapshot its answer holds (`snapshotOf`) goes to `take`, by default the door
  * (`applyLiveSnapshot`), unless it's past: older than what the window took meanwhile, of a start it can't place, or of
- * a Session its host stopped listing here while it was out. `id` is undefined where the window learns which
- * conversation it is from the answer (a path's owner); one that names another (a fork, a capture) is weighed by what
- * was unlisted while it was out. Resolves with the answer, taken or not; an ask that fails rejects, its read closed.
+ * a Session its host stopped listing here, or the person closed, while it was out. `id` is undefined where the window
+ * learns which conversation it is from the answer (a path's owner); one that names another (a fork, a capture) is
+ * weighed by what was unlisted or closed while it was out (`goneSince`). Resolves with the answer, taken or not; an
+ * ask that fails rejects, its read closed.
  */
 export async function readLiveFrom<Answer>(id: string | undefined, ask: () => Promise<Answer>, snapshotOf: (answer: Answer) => LiveSnapshot | null | undefined, take: Take<Answer> = takeWhole): Promise<Answer> {
   const read = openRead(id)
