@@ -17,7 +17,7 @@ import {
   type RuntimeLink,
   type Subscription,
 } from "./gateway.js"
-import { PING, PONG } from "./heartbeat.js"
+import { type AnswerTime, PING, PONG, answerTime, openingWithin, sendPing } from "./heartbeat.js"
 import { EPHEMERAL_PARAM, type LiveForm, WHOLE_LIVE_FORM, readingLiveForm } from "./live-form.js"
 import {
   BinaryMessageSchema,
@@ -85,18 +85,33 @@ export function endpointOfTarget(target: Operation["target"]): ClientEndpoint {
 }
 
 /**
- * The gateway's route a client's connection to `endpoint` opens, saying the live form its client reads (`live-form.ts`):
- * every subscription of that connection is sent in it. A client that reads only form 1 says nothing.
+ * A client says it reads the owner's number of each update of a watched conversation (`n` on an event frame and on a
+ * stream's notices, `live-tail.ts`) with this on its connection's URL, set to 1. Nothing sends `n` to any other
+ * connection: an older client refuses a frame with a field it doesn't know, and one that ignores the parameter sends
+ * none. Here, not in `live-form.ts`, which Electron's main process loads at start and never reads it.
  */
-export function clientEndpointPath(endpoint: ClientEndpoint, form: LiveForm = WHOLE_LIVE_FORM, ephemeral = false): string {
+export const NUMBERED_PARAM = "numbered"
+
+/** Whether a client connection's URL says it reads the owner's numbers (`NUMBERED_PARAM`). */
+export function declaredNumbered(url: URL): boolean {
+  return url.searchParams.get(NUMBERED_PARAM) === "1"
+}
+
+/**
+ * The gateway's route a client's connection to `endpoint` opens, saying the live form its client reads (`live-form.ts`):
+ * every subscription of that connection is sent in it. A client that reads only form 1 says nothing. `ephemeral` and
+ * `numbered` say it reads passing state (`EPHEMERAL_PARAM`) and the owner's numbers (`NUMBERED_PARAM`).
+ */
+export function clientEndpointPath(endpoint: ClientEndpoint, form: LiveForm = WHOLE_LIVE_FORM, reads: { ephemeral?: boolean; numbered?: boolean } = {}): string {
   const path =
     endpoint.kind === "thread"
       ? `/v1/threads/${encodeURIComponent(endpoint.threadId)}/connect`
       : endpoint.kind === "runtime"
         ? `/v1/runtimes/${encodeURIComponent(endpoint.runtimeId)}/clients`
         : `/v1/accounts/${encodeURIComponent(endpoint.accountId)}/connect`
+  const said = [...(reads.ephemeral ? [`${EPHEMERAL_PARAM}=1`] : []), ...(reads.numbered ? [`${NUMBERED_PARAM}=1`] : [])]
   const reading = readingLiveForm(path, form)
-  return ephemeral ? `${reading}${reading.includes("?") ? "&" : "?"}${EPHEMERAL_PARAM}=1` : reading
+  return said.length ? `${reading}${reading.includes("?") ? "&" : "?"}${said.join("&")}` : reading
 }
 
 export function endpointOfStream(stream: StreamId): ClientEndpoint {
@@ -170,7 +185,11 @@ export function runtimeLinkOverSocket(socket: MessageSocket): RuntimeLink {
     if (!closed && socket.readyState === OPEN) socket.send(data)
   }
   return {
-    send: (frame) => send(encodeRuntimeFrame(frame)),
+    send: (frame) => {
+      if (frame.type !== "ping") return send(encodeRuntimeFrame(frame))
+      // Counted on the socket, which the link that keeps the connection pings too (`answerTime`).
+      if (!closed && socket.readyState === OPEN) sendPing(socket)
+    },
     sendUnchecked: send,
     sendMedia: send,
     receiveMedia: (listener) => {
@@ -205,9 +224,16 @@ export type CarriedFrame = {
 const ASKED_MOST = 1_024
 
 type Connection = {
+  /** The socket as soon as it's made, open or not: what a drop or a close ends, even while it's opening. */
+  made: Promise<MessageSocket>
+  /** The socket once it's open. */
   socket: Promise<MessageSocket>
+  /** The socket once it opened, which everything is written to (`write`): one that never opened sent nothing. */
+  ready: MessageSocket | undefined
   /** When anything last came from the gateway on it, a pong included. */
   heard: number
+  /** Its socket's answer time once it's made, past which each check's answer time runs (`answerTime`). */
+  answer?: AnswerTime
   /** Ends it now: its calls are answered unknown and its subscriptions end, for their readers to follow again. */
   drop(): void
   calls: Map<string, Array<(reply: Reply) => void>>
@@ -223,12 +249,18 @@ type Connection = {
   quiet: ReturnType<typeof setInterval> | undefined
   /**
    * Every follower on this socket waits for the same sign of life. A call made meanwhile waits with them (`held`): sent
-   * once the socket is heard, or answered as never sent if it's dropped, so a write is never left uncertain in a socket
-   * already under suspicion.
+   * once the socket is heard, or, if it's dropped, answered as never sent unless a frame of its id already went
+   * (`written`), so a write is never left uncertain in a socket already under suspicion.
    */
   check?: { deadline: number; timer: ReturnType<typeof setTimeout>; sent?: number; onPong?: (ms: number) => void; held?: Array<() => void> }
-  /** The calls held by a check and not yet written: a drop answers them `not-applied`, for their caller to repeat. */
-  unsent: Set<string>
+  /**
+   * The calls with a frame written, by id: a drop answers any other `not-applied`, for its caller to repeat. One id can
+   * have several waiters, a call and its repeats, so a call is never sent only if none of its frames was written: held by
+   * a check, refused by `write` as the connection ends, or on a socket that never opened. Not capped, as forgetting an
+   * id would answer a written call `not-applied`: an id leaves with its reply, and the set with its connection, which a
+   * reconnect replaces.
+   */
+  written: Set<string>
   discoveryRtt?: number
   stopping: boolean
   renewal: Renewal | undefined
@@ -240,6 +272,19 @@ function clearCheck(connection: Connection): void {
   connection.check = undefined
 }
 
+/**
+ * Writes a frame to a connection's socket, the one way anything is written to it, a ping included (`sendPing`, so its
+ * answer is timed). Nothing once the connection is stopping, though its socket opens after it was given up, nor while
+ * the socket isn't open. Says whether it was written.
+ */
+function write(connection: Connection, data: string | Uint8Array<ArrayBuffer>): boolean {
+  const socket = connection.ready
+  if (connection.stopping || socket?.readyState !== OPEN) return false
+  if (data === PING) sendPing(socket)
+  else socket.send(data)
+  return true
+}
+
 function stopChecks(connection: Connection): void {
   connection.stopping = true
   clearCheck(connection)
@@ -248,9 +293,23 @@ function stopChecks(connection: Connection): void {
   connection.renewal?.stop()
 }
 
-/** A shorter wait tightens the deadline without sending another ping or moving a previous deadline later. */
-function checkConnection(connection: Connection, answerMs: number, onPong?: (ms: number) => void): void {
-  if (connection.stopping) return
+/**
+ * A shorter wait tightens the deadline without sending another ping or moving a previous deadline later. `slackMs` runs
+ * past the connection's own round trip, so a healthy one on a slow path answers in time. A connection still opening
+ * isn't asked: nothing has been waited on it yet, and its opening is the answer. Asked before it opened, it was given
+ * the slack alone from before its dial finished, so on a slow path every new connection was dropped before its answer
+ * could arrive. It is dropped once it has been opening longer than a dial takes at `shown`, the round trip the other
+ * connections to the same gateway have shown: a socket whose path died before the upgrade was answered stays opening
+ * for minutes.
+ */
+function checkConnection(connection: Connection, slackMs: number, shown: () => number | undefined, onPong?: (ms: number) => void): void {
+  if (connection.stopping || !connection.answer) return
+  const openingMs = connection.answer.opening()
+  if (openingMs !== undefined) {
+    if (openingMs > openingWithin(slackMs, shown())) connection.drop()
+    return
+  }
+  const answerMs = connection.answer.within(slackMs)
   const deadline = Date.now() + answerMs
   const pending = connection.check
   if (pending && pending.deadline <= deadline) return
@@ -264,10 +323,9 @@ function checkConnection(connection: Connection, answerMs: number, onPong?: (ms:
   }
   const check: Connection["check"] = { deadline, timer, onPong }
   connection.check = check
-  void connection.socket.then((socket) => {
-    if (connection.check !== check || socket.readyState !== OPEN) return
-    if (onPong) check.sent = Date.now()
-    socket.send(PING)
+  void connection.socket.then(() => {
+    if (connection.check !== check) return
+    if (write(connection, PING) && onPong) check.sent = Date.now()
   }, () => undefined)
 }
 
@@ -337,6 +395,12 @@ export type ClientSessionOptions = {
   quietMs?: number
   /** How long a quiet connection has to answer its probe: a phone's network can take seconds. Five unless given. */
   quietProbeMs?: number
+  /**
+   * A round trip to the gateway measured outside this session (a request to the same address for a connection's
+   * token, or another link to it), if any: how long a connection is given to open when none of this session's has
+   * shown one yet, rather than the most a round trip is taken to be.
+   */
+  roundTrip?: () => number | undefined
   /** Renews each connection's token in the socket before it's due, so it's never torn down to renew. */
   credential?: ConnectionCredential
   /**
@@ -358,10 +422,7 @@ function watchOn(connection: Connection, stream: MediaStreamId, request: Payload
   connection.media.get(stream)?.close()
   connection.media.set(stream, inbox)
   const current = () => connection.media.get(stream) === inbox
-  const send = (frame: ClientFrame) =>
-    void connection.socket.then((socket) => {
-      if (socket.readyState === OPEN) socket.send(encodeClientFrame(frame))
-    }, () => undefined)
+  const send = (frame: ClientFrame) => void connection.socket.then(() => write(connection, encodeClientFrame(frame)), () => undefined)
   const ask = (asked: Payload) => send({ type: "media-watch", stream, request: asked })
   ask(request)
   return {
@@ -401,22 +462,49 @@ export function clientSessionOverSockets(
   const quietCheckMs = options.quietCheckMs ?? 5_000
   const quietProbeMs = options.quietProbeMs ?? 5_000
 
+  /**
+   * The round trip to this gateway as it stands: the longest its connections show for the path now (not one a wake
+   * restarted, nor one measured two heartbeats ago), and one measured outside the session.
+   */
+  const shown = (): number | undefined => {
+    let most = options.roundTrip?.()
+    for (const connection of connections.values()) {
+      const ms = connection.answer?.current()
+      if (ms !== undefined && (most === undefined || ms > most)) most = ms
+    }
+    return most
+  }
+
   const connect = (endpoint: ClientEndpoint): Connection => {
     const key = endpointKey(endpoint)
     const found = connections.get(key)
     if (found) return found
+    const made = Promise.resolve(open(endpoint))
     const connection: Connection = {
-      socket: Promise.resolve(open(endpoint)).then(opened),
+      made,
+      socket: made.then((socket) => {
+        const answer = answerTime(socket)
+        // A socket handed over open (a direct route's, probed already) has its round trips measured on it.
+        if (socket.readyState !== OPEN) answer.dialed()
+        connection.answer = answer
+        return opened(socket).then((ready) => {
+          answer.opened()
+          connection.ready = ready
+          return ready
+        })
+      }),
+      ready: undefined,
       heard: Date.now(),
       drop: () => {
-        void connection.socket.then((socket) => socket.close(4000, "silent"), () => undefined)
+        // Closed at once, even while it's opening: a socket left to open after it was given up holds its dial.
+        void connection.made.then((socket) => socket.close(4000, "silent"), () => undefined)
         lost()
         options.onDrop?.()
       },
       calls: new Map(),
       correlations: new Map(),
       asked: new Map(),
-      unsent: new Set(),
+      written: new Set(),
       streams: new Map(),
       media: new Map(),
       sshes: new Map(),
@@ -426,12 +514,21 @@ export function clientSessionOverSockets(
       renewal: undefined,
     }
     connections.set(key, connection)
+    // `silentMs` is the backstop; a connection quiet past a heartbeat is asked at once whether it's alive. Looked at from
+    // its dial: one still opening is asked whether it has taken longer than a dial can, though no follower or wake asks,
+    // so an idle conversation's reads don't wait on, and come back to, a socket whose upgrade never came.
+    if (quietMs !== undefined)
+      connection.quiet = setInterval(() => {
+        const opening = connection.answer?.opening() !== undefined
+        if (opening || (connection.answer && Date.now() - connection.heard > quietMs)) checkConnection(connection, quietProbeMs, shown)
+      }, quietCheckMs)
     const lost = () => {
       if (connections.get(key) !== connection) return
       connections.delete(key)
       stopChecks(connection)
       for (const [id, waiting] of connection.calls) {
-        const unsent = connection.unsent.has(id)
+        // No frame of it was written (`written`): its caller can repeat it.
+        const unsent = !connection.written.has(id)
         const reply: Reply = {
           v: PROTOCOL_VERSION,
           id,
@@ -509,6 +606,7 @@ export function clientSessionOverSockets(
             const waiting = connection.calls.get(frame.reply.id) ?? []
             connection.calls.delete(frame.reply.id)
             connection.correlations.delete(frame.reply.id)
+            connection.written.delete(frame.reply.id)
             for (const resolve of waiting) resolve(frame.reply)
           } else if (frame.type === "event")
             connection.streams.get(frame.event.stream)?.push(frame.event)
@@ -539,22 +637,13 @@ export function clientSessionOverSockets(
         // Closing while the socket opened already stopped its timers.
         if (connection.stopping) return
         if (options.credential)
-          connection.renewal = renewal(options.credential, (token) => {
-            if (socket.readyState === OPEN)
-              socket.send(encodeClientFrame({ type: "renew", token }))
-          })
+          connection.renewal = renewal(options.credential, (token) => void write(connection, encodeClientFrame({ type: "renew", token })))
         if (heartbeatMs)
           connection.heartbeat = setInterval(() => {
             // Timers stop while the machine sleeps and the wall clock doesn't: the first beat after a wake finds it.
             if (silentMs !== undefined && Date.now() - connection.heard > silentMs) return connection.drop()
-            if (!connection.check && socket.readyState === OPEN) socket.send(PING)
+            if (!connection.check) write(connection, PING)
           }, heartbeatMs)
-        // `silentMs` is the backstop; a connection quiet past a heartbeat is asked at once whether it's alive.
-        if (quietMs !== undefined)
-          connection.quiet = setInterval(() => {
-            if (Date.now() - connection.heard > quietMs && socket.readyState === OPEN)
-              checkConnection(connection, quietProbeMs)
-          }, quietCheckMs)
       },
       () => lost()
     )
@@ -583,6 +672,7 @@ export function clientSessionOverSockets(
           if (!waiting.length && connection.calls.get(id) === waiting) {
             connection.calls.delete(id)
             connection.correlations.delete(id)
+            // Kept in `written` till its reply: a repeat refused after a caller gave up still went once.
           }
           reject(error)
         }
@@ -591,16 +681,17 @@ export function clientSessionOverSockets(
         waiting.push(answer)
         connection.calls.set(id, waiting)
         connection.correlations.set(id, operation.correlationId)
-        // A late open mustn't dispatch a call the reader already gave up on.
-        void connection.socket.then((socket) => {
-          if (signal?.aborted || connection.stopping) return
+        // A late open mustn't dispatch a call the reader already gave up on, nor one on a connection given up (`write`).
+        void connection.socket.then(() => {
+          if (signal?.aborted) return
           const frame = encodeClientFrame({ type: "call", operation })
           const send = () => {
-            connection.unsent.delete(id)
             if (signal?.aborted) return
             // Exclude opening and shared credential refresh even on the first lookup.
             if (operation.passive && operation.op === "host.direct-routes") sent = Date.now()
-            socket.send(frame)
+            // Refused, the connection is ending (`write`): its end answers the call as never sent, unless a frame of it went.
+            if (!write(connection, frame)) return
+            connection.written.add(id)
             if (!options.carried) return
             const asked = { kind: operation.op, passive: operation.passive === true }
             connection.asked.set(id, asked)
@@ -608,7 +699,6 @@ export function clientSessionOverSockets(
             options.carried(endpoint, { way: "sent", ...asked, data: frame })
           }
           if (!connection.check) return send()
-          connection.unsent.add(id)
           ;(connection.check.held ??= []).push(send)
         }).catch(stop)
       })
@@ -619,15 +709,7 @@ export function clientSessionOverSockets(
       connection.streams.get(request.stream)?.close()
       connection.streams.set(request.stream, inbox)
       void connection.socket
-        .then((socket) =>
-          socket.send(
-            encodeClientFrame({
-              type: "subscribe",
-              stream: request.stream,
-              after: request.after,
-            })
-          )
-        )
+        .then(() => write(connection, encodeClientFrame({ type: "subscribe", stream: request.stream, after: request.after })))
         .catch(() => inbox.close())
       return {
         next: (timeoutMs) => inbox.next(timeoutMs),
@@ -636,15 +718,7 @@ export function clientSessionOverSockets(
           if (connection.streams.get(request.stream) !== inbox) return
           connection.streams.delete(request.stream)
           // A failed opening already runs lost(). There is no peer to unsubscribe from in that case.
-          void connection.socket.then((socket) => {
-            if (socket.readyState === OPEN)
-              socket.send(
-                encodeClientFrame({
-                  type: "unsubscribe",
-                  stream: request.stream,
-                })
-              )
-          }, () => undefined)
+          void connection.socket.then(() => write(connection, encodeClientFrame({ type: "unsubscribe", stream: request.stream })), () => undefined)
         },
       }
     },
@@ -661,7 +735,6 @@ export function clientSessionOverSockets(
       connection.sshes.get(stream)?.outgoing.close()
       const inbox = new Inbox<MediaDelivery>()
       const current = () => connection.media.get(stream) === inbox
-      const socketOf = () => connection.socket.catch(() => undefined)
       let open = () => {}
       let refuse = (_reason?: Problem) => {}
       const opened = new Promise<void>((resolve, reject) => {
@@ -670,16 +743,8 @@ export function clientSessionOverSockets(
       })
       // Read by whoever waits for it; a stream nobody waited on ends without an unhandled rejection.
       opened.catch(() => undefined)
-      let socketNow: MessageSocket | undefined
-      const outgoing = new SshOutgoing((piece) => {
-        if (!current() || socketNow?.readyState !== OPEN) return false
-        socketNow.send(encodeMediaMessage(stream, piece))
-        return true
-      })
-      const send = (frame: ClientFrame) =>
-        void socketOf().then((socket) => {
-          if (socket?.readyState === OPEN) socket.send(encodeClientFrame(frame))
-        })
+      const outgoing = new SshOutgoing((piece) => current() && write(connection, encodeMediaMessage(stream, piece)))
+      const send = (frame: ClientFrame) => void connection.socket.then(() => write(connection, encodeClientFrame(frame)), () => undefined)
       const taken = new SshIncoming((received) => {
         if (current()) send({ type: "media-ack", stream, received })
       })
@@ -692,10 +757,7 @@ export function clientSessionOverSockets(
         },
         refuse,
       })
-      void socketOf().then((socket) => {
-        socketNow = socket
-        send({ type: "ssh-open", stream })
-      })
+      send({ type: "ssh-open", stream })
       return {
         opened,
         next: (timeoutMs) => inbox.next(timeoutMs),
@@ -717,12 +779,12 @@ export function clientSessionOverSockets(
       for (const connection of connections.values()) {
         if (connection.stopping) continue
         stopChecks(connection)
-        void connection.socket.then((socket) => socket.close(1000, "done"), () => undefined)
+        void connection.made.then((socket) => socket.close(1000, "done"), () => undefined)
       }
     },
     probe(stream, answerMs = 1_500) {
       const connection = connections.get(endpointKey(endpointOfStream(stream)))
-      if (connection) checkConnection(connection, answerMs)
+      if (connection) checkConnection(connection, answerMs, shown)
     },
     discoveryRtt(runtimeId) {
       return connections.get(endpointKey({ kind: "runtime", runtimeId }))?.discoveryRtt
@@ -768,8 +830,9 @@ export function clientSessionOverSockets(
         timer.unref?.()
         hearing.add(hear)
         for (const connection of open)
-          void connection.socket.then((socket) => {
-            if (!connection.check && socket.readyState === OPEN) socket.send(PING)
+          // Through `write`, as every ping is: counted, so its pong isn't taken for another's.
+          void connection.socket.then(() => {
+            if (!connection.check) write(connection, PING)
           }, () => undefined)
       })
     },
@@ -782,7 +845,9 @@ export function clientSessionOverSockets(
           connection.drop()
           continue
         }
-        checkConnection(connection, answerMs ?? options.wakeProbeMs ?? 3_000, onPong)
+        // The network may have changed under it: its next answer measures its round trip afresh.
+        connection.answer?.restart()
+        checkConnection(connection, answerMs ?? options.wakeProbeMs ?? 3_000, shown, onPong)
       }
     },
   }

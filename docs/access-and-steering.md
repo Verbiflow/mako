@@ -1441,25 +1441,36 @@ the device's direct route came up, went down or changed) counts no failure.
 A conversation at work that goes silent `SILENT_WHILE_WORKING_MS` (3 s) has
 its connection pinged (`probe`) and replaced unless it answers in
 `PROBE_ANSWER_MS`. A gateway that sends no notice is read as before. A
-device's direct listener keeps the same tail for its own watchers
-(`DirectWatchers`), numbered from `DIRECT_SEQ_BASE` (2^52), so a follower
-never applies one side's number to the other's stream: it keeps its place on
-each and resumes the one it moves to from there, and rereads once only where
-neither keeps what it missed (`docs/direct-routes.md`). The
-owner numbers what it sends (`live`'s `n`) and keeps each watched
-conversation's updates (`KEPT_BYTES`): its publisher learns its link when the
-link is served (`linked`), not at the next tick, and a new link's `watch`
-says what the gateway last relayed of each (`after`), so what went into a
-dead link's last moments is sent again, relayed once, or past the bound
-replaced by the notice to read it again. A Mac's runtime link silent while it
-sends what's watched is probed the same way (`CloudLink.probeIfSilent`), and
-a link that worked for `STABLE_MS` (5 s) comes back in a quarter second. A
-cloud Thread's watchers resume its log after the last event heard; the
-account's stream is gap-checked on every device, and a skipped or `lost`
-number reads the list whole again (`onAccountGap`). Before, a dropped watcher
-waited a second, missed what went by and read a snapshot; a lost last batch
-left a turn looking busy on every other device; a stall went unseen for a
-minute.
+device's direct listener serves its own watchers (`DirectWatchers`), numbering
+each update `DIRECT_SEQ_BASE` (2^52) plus its owner's number (`n`), so a
+follower never applies a gateway's number to a direct stream. A follower that
+says it reads the owner's numbers (`numbered=1`, `NUMBERED_PARAM`) hears `n`
+on every update and notice of either route and keeps its place by it: on
+whichever route it moves to, it resumes from the last update it heard, and
+rereads once only where the owner no longer keeps what came after
+(`docs/direct-routes.md`). Where a gateway doesn't relay `n`, it keeps a place
+on each route as before: the deployed gateway doesn't relay it yet, so until it
+does, a follower's place by `n` holds only across the direct route. The owner
+numbers every update of each conversation, watched or not, never below a number
+it reserved on disk before it last started, nor below what the gateway says it
+relayed (`live`'s `n`, `KeptUpdates`), and keeps a watched one's: 512 KB or
+1,024 updates while the gateway watches it (`GATEWAY_KEPT`), 256 KB or 512
+while only direct watchers do (`DIRECT_KEPT`), none once nobody does. Its publisher
+learns its link when the link is served (`linked`), not at the next tick, and
+a new link's `watch` says what the gateway last relayed of each (`after`), so
+what went into a dead link's last moments is sent again, relayed once, or past
+the bound replaced by the notice to read it again, at the newest batch kept or
+given up, though a move's steps went after it (what's given up keeps only that
+notice, a line of a few hundred bytes). Where only a move's steps went by past
+the bound, there's nothing to read again. A Mac's runtime link silent
+while it sends what's watched is probed the same way
+(`CloudLink.probeIfSilent`), and a link that worked for `STABLE_MS` (5 s)
+comes back in a quarter second. A cloud Thread's watchers resume its log after
+the last event heard; the account's stream is gap-checked on every device, and
+a skipped or `lost` number reads the list whole again (`onAccountGap`).
+Before, a dropped watcher waited a second, missed what went by and read a
+snapshot; a lost last batch left a turn looking busy on every other device; a
+stall went unseen for a minute.
 
 A conversation's batches go in the compact live form wherever everyone
 reading them reads it (`@mako/protocol/live-form`, link version 13). A client

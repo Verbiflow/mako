@@ -376,6 +376,8 @@ export function createFakeGateway(
   const sessionStreams = new Map<string, { watchers: Map<Inbox<EventFrame>, LiveForm>; tail: LiveTail; idleSince?: number; form: LiveForm }>()
   /** The watchers whose connection said it reads `ephemeral` frames (`EPHEMERAL_PARAM`). */
   const ephemeralReaders = new WeakSet<Inbox<EventFrame>>()
+  /** The watchers whose connection said it reads the owner's numbers (`NUMBERED_PARAM`). */
+  const numberedReaders = new WeakSet<Inbox<EventFrame>>()
   /** The highest number any session stream gave: a new stream's numbers start above it, and above the clock. */
   let liveHead = 0
   const nowMs = () => now().getTime()
@@ -961,7 +963,8 @@ export function createFakeGateway(
       liveHead = Math.max(liveHead, kept.seq)
       for (const [reader, reads] of record.watchers) {
         const sent = frameFor(kept, reads)
-        reader.push({ v: PROTOCOL_VERSION, stream, seq: sent.seq, at: sent.at, ...(sent.correlationId && { correlationId: sent.correlationId }), event: sent === kept ? frame.event : Payload.encoded(sent.text) })
+        reader.push({ v: PROTOCOL_VERSION, stream, seq: sent.seq, at: sent.at, ...(sent.correlationId && { correlationId: sent.correlationId }),
+          ...(sent.n !== undefined && numberedReaders.has(reader) && { n: sent.n }), event: sent === kept ? frame.event : Payload.encoded(sent.text) })
       }
       return
     }
@@ -1176,6 +1179,7 @@ export function createFakeGateway(
           const { stream, after } = SubscribeSchema.parse(request)
           const reader = new Inbox<EventFrame>()
           if (connection.ephemeral) ephemeralReaders.add(reader)
+          if (connection.numbered) numberedReaders.add(reader)
           const target = stream.startsWith("thread:")
             ? thread(stream.slice("thread:".length))
             : undefined
@@ -1198,8 +1202,9 @@ export function createFakeGateway(
               liveHead = record.tail.head
               sessionStreams.set(watched, record)
             }
-            for (const opening of record.tail.opening(after, reads))
-              reader.push({ v: PROTOCOL_VERSION, stream: watched, seq: opening.seq, at: opening.at ?? now().toISOString(), ...(opening.correlationId && { correlationId: opening.correlationId }), event: Payload.encoded(opening.text) })
+            for (const opening of record.tail.opening(after, reads, connection.numbered === true))
+              reader.push({ v: PROTOCOL_VERSION, stream: watched, seq: opening.seq, at: opening.at ?? now().toISOString(), ...(opening.correlationId && { correlationId: opening.correlationId }),
+                ...(opening.n !== undefined && { n: opening.n }), event: Payload.encoded(opening.text) })
             record.watchers.set(reader, reads)
             delete record.idleSince
             if (reformStream(watched, record) || fresh) watchFrame(streamConversation(watched)!.runtimeId)

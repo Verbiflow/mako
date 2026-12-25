@@ -109,7 +109,7 @@ try {
   assert.equal(forms.rostered, undefined, "nor a roster's form over it")
   // As the host's publisher hands it to its direct watchers (`SessionPublisher.event`), to one that reads page patches.
   const delivered: string[] = []
-  const direct = new DirectWatchers<string>("direct-test", (_watcher, frame) => void (frame.type === "event" && delivered.push(frame.event.event.text)), () => BASE_PATCH_LIVE_FORM, () => 1_000)
+  const direct = new DirectWatchers<string>("direct-test", (_watcher, frame) => void (frame.type === "event" && delivered.push(frame.event.event.text)), () => ({ form: BASE_PATCH_LIVE_FORM, numbered: false }), () => 1_000)
   direct.watch(id, "watcher", 0)
   const whole = gatewayEventLine("event", sentLong)
   assert.ok(whole.fit !== "too-large", "its whole line, the notice that the history changed, goes")
