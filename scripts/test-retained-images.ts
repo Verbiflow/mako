@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { syncBuiltinESMExports } from "node:module"
 import { basename, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { serveRuntime, sessionStream, type Subscription } from "@mako/protocol"
+import { serveRuntime, sessionStream, WHOLE_LIVE_FORM, type Subscription } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { ThreadPage } from "@mako/sessions"
 import type { AttachmentContent } from "@mako/sessions"
@@ -99,7 +99,7 @@ const served = await serveRuntime(link, {
 })
 publisher.linked({ link, served })
 const directLines: string[] = []
-const direct = new DirectWatchers<string>("direct-test", (_watcher, frame) => void (frame.type === "event" && directLines.push(frame.event.event.text)), () => 1, () => 1_000)
+const direct = new DirectWatchers<string>("direct-test", (_watcher, frame) => void (frame.type === "event" && directLines.push(frame.event.event.text)), () => ({ form: WHOLE_LIVE_FORM, numbered: false }), () => 1_000)
 direct.watch(id, "watcher", 0)
 publisher.direct(direct)
 const viewer: Subscription = (await gateway.connectClient({ kind: "client", client: "web", deviceId: randomUUID() })).subscribe({ stream: sessionStream(runtimeId, id), after: 0 })
