@@ -10,7 +10,7 @@ import type { PromptAttachment, ThreadRef } from "@/lib/types"
 import { harnessLabel } from "@/lib/harness-label"
 import { getMako } from "@/lib/bridge"
 import { EMPTY_FOLD, foldRowSession, type FoldRow, type ThreadFold } from "@/lib/thread-fold"
-import { acp, acpForThread, acpStore, activeAcp, useAcp, type AcpState, type StartFirst } from "@/state/acp"
+import { acp, acpForThread, acpStore, activeAcp, useAcp, type AcpConversation, type AcpState, type StartFirst } from "@/state/acp"
 import { sameAcpPresence, selectAcpPresence, type AcpPresence } from "@/state/acp-presence"
 import { currentDescriptor, sayUnavailable } from "@/state/new-thread-start"
 import { apexesStore, useApexes } from "@/state/apexes"
@@ -26,7 +26,6 @@ import {
   openSessionDraft,
   putSessionDraft,
   rowStarted,
-  sessionDraftKey,
   rowThread,
   threadGroupsStore,
   useThreadGroups,
@@ -518,47 +517,85 @@ export function newSessionInThread(): boolean {
     window.dispatchEvent(new CustomEvent("mako:focus-composer"))
     return true
   }
-  const draft = draftBeside({ here, access: accessOnScreen() })
-  if (!draft) return false
+  const draft = draftBeside({ thread: here.thread, cwd: here.cwd, title: here.title, access: accessOnScreen() })
   showDraft(draft)
   return true
 }
 
-/** The Thread on screen, as a draft beside it would be made from it: taken before a wait, made into one after. */
+/** A Thread as a draft beside it is made from it: where it works, its name, and the agent and access it runs under. */
 export interface SessionPlace {
-  here: OnScreen
-  access: SessionDraft["access"]
+  thread: string
+  cwd?: string
+  title?: string
+  /** The agent the draft starts with, unless it already has a pick of its own. */
+  harness?: string
+  access?: SessionDraft["access"]
 }
 
-/** Where a draft beside the Thread on screen would go now (`keepDraftBeside`). */
-export function sessionPlace(): SessionPlace {
-  return { here: currentOnScreen(), access: accessOnScreen() }
+/**
+ * The Thread a conversation, or else a Thread row, is in: read from them, never from the screen, for an action whose
+ * own Thread may not be the one on screen (a plan's tab stays open over another). None when it's in no Thread.
+ */
+export function placeOf(live: AcpConversation | undefined, ref: ThreadRef | undefined): SessionPlace | undefined {
+  const { threadOf } = threadGroupsStore.get()
+  const places = worktreesStore.get()
+  if (live) {
+    const thread = rowThread(live, threadOf)
+    if (!thread) return undefined
+    const moved = live.elsewhere ? undefined : movedTo(threadsStore.get(), live)
+    const row = ref ?? (live.threadPath ? threadsStore.get().threads.find((each) => each.path === live.threadPath) : undefined)
+    const access = live.kind === "live" && live.session.currentMode
+      ? { harness: live.harness, mode: live.session.currentMode }
+      : row?.accessMode ? { harness: row.harness, mode: row.accessMode } : undefined
+    return {
+      thread,
+      cwd: moved ? workingFolder(places, { cwd: live.cwd, currentCwd: moved }) : live.cwd,
+      title: threadTitle(thread, live.threadPath) ?? live.title,
+      harness: live.harness,
+      ...(access && { access }),
+    }
+  }
+  const thread = ref && rowThread(ref, threadOf)
+  if (!ref || !thread) return undefined
+  return {
+    thread,
+    cwd: workingFolder(places, ref),
+    title: threadTitle(thread, ref.path) ?? ref.title,
+    harness: ref.harness,
+    ...(ref.accessMode && { access: { harness: ref.harness, mode: ref.accessMode } }),
+  }
 }
 
 /** The draft beside `place`'s Thread: the one it has, else a fresh one, reusing an empty Session a failed start left. */
-function draftBeside({ here, access }: SessionPlace): SessionDraft | undefined {
-  if (!here.thread) return undefined
+function draftBeside({ thread, cwd, title, harness, access }: SessionPlace): SessionDraft {
   const { drafts, groups } = threadGroupsStore.get()
-  const empty = groups[here.thread]?.sessions.find((session) => !session.started)
-  return drafts[here.thread] ?? {
+  const kept = drafts[thread]
+  if (kept) return kept.harness || !harness ? kept : { ...kept, harness }
+  const empty = groups[thread]?.sessions.find((session) => !session.started)
+  return {
     id: crypto.randomUUID(),
-    thread: here.thread,
-    cwd: here.cwd ?? "",
-    title: here.title ?? "this Thread",
+    thread,
+    cwd: cwd ?? "",
+    title: title ?? "this Thread",
     session: empty?.id,
+    ...(harness && { harness }),
     ...(access && { access }),
   }
 }
 
-/**
- * A draft beside `place`'s Thread, kept as its new tab without taking the screen: for one made after a wait the person
- * spent on another Thread. Its key, or none for a place in no Thread.
- */
-export function keepDraftBeside(place: SessionPlace): string | undefined {
+/** A draft beside `place`'s Thread, put on screen with the composer focused, wherever the screen was. */
+export function showDraftBeside(place: SessionPlace): SessionDraft {
+  inboxView.close()
   const draft = draftBeside(place)
-  if (!draft) return undefined
+  showDraft(draft)
+  return draft
+}
+
+/** A draft beside `place`'s Thread, kept as its new tab without taking the screen, for when the person is elsewhere. */
+export function keepDraftBeside(place: SessionPlace): SessionDraft {
+  const draft = draftBeside(place)
   putSessionDraft(draft, false)
-  return sessionDraftKey(draft)
+  return draft
 }
 
 /**

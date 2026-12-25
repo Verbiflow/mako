@@ -15,6 +15,7 @@ import {
   composerSettingsInput,
   currentSettingsTarget,
   liveSettingsTarget,
+  newTabSettingsTarget,
   settingsConversation,
   settingsTargetKey,
   threadSettingsTarget,
@@ -22,6 +23,7 @@ import {
 } from "@/state/composer-settings"
 import { draftText, rememberDraft, rememberDraftPlan } from "@/state/drafts"
 import { answerLiveApproval } from "@/state/live-approvals"
+import { personMoves } from "@/state/open-when-listed"
 import { landsLater } from "@/state/screen-origin"
 import { shownMode, switchLiveMode, useSwitching } from "@/state/live-mode"
 import {
@@ -42,8 +44,9 @@ import {
   savedProviderMode,
   threadAccessMode,
 } from "@/state/provider-access"
-import { openSessionDraft, sessionDraftKey, threadGroupsStore } from "@/state/thread-groups"
-import { currentOnScreen, keepDraftBeside, newSessionInThread, sessionPlace } from "@/state/thread-sessions"
+import { sessionDraftKey } from "@/state/thread-groups"
+import { keepDraftBeside, placeOf, showDraftBeside } from "@/state/thread-sessions"
+import { windowRoutesStore } from "@/state/window-routes"
 import type { ThreadsState } from "@/state/thread-state"
 import { threadsStore, useThreads } from "@/state/thread-store"
 import { threads } from "@/state/threads"
@@ -516,38 +519,38 @@ export function recordSentPlanBuilds(text: string, plans: readonly ProposedPlan[
 /**
  * Build the plan in a new session of the same Thread. The planning session
  * is settled first — a turn still running or waiting on its plan approval is
- * stopped — so it cannot carry on beside the build. The new tab opens with
- * the implementation request and the plan attached, not in plan mode, on the
- * same agent; pick another before sending if you like.
+ * stopped — so it cannot carry on beside the build. The new tab opens beside
+ * the plan's own Thread, whatever is on screen, with the implementation
+ * request and the plan attached, not in plan mode, on the same agent; pick
+ * another before sending if you like.
  */
 export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPlan): Promise<void> {
   assertBuildable(plan)
-  // Stopping a running turn takes seconds on a slow link: the new session shows as the window's once something was
-  // asked since, such as an ask held for its listing, which still opens.
-  const land = landsLater()
-  // The plan's own Thread, on screen as its build is asked for: the build goes beside it, wherever the screen is by then.
-  const place = sessionPlace()
+  // A window that routes (the web desk) draws none of the desktop's new tabs: refused before the planning turn stops.
+  if (windowRoutesStore.get().routes) throw new Error("This window can't open a new session beside it. Build it here instead.")
   const conversation = sourceConversation(acpStore.get(), source)
-  if (conversation?.kind === "live" && (conversation.session.status === "running" || conversation.permission)) {
-    if (acpStore.get().activeKey !== conversation.key) acp.activate(conversation.key, false)
-    await acp.cancel()
+  const ref = source.threadPath ? threadRef(threadsStore.get(), source.threadPath) : undefined
+  // The plan's own Thread, read from the plan, never the screen: a plan's tab stays open over other Threads.
+  const place = placeOf(conversation, ref)
+  if (!place) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
+  // Stopping a running turn takes seconds on a slow link. It stops that conversation by its key, so nothing here moves
+  // the screen; whatever the person opens meanwhile stays, and the build waits as a new tab beside the plan's Thread.
+  const person = personMoves()
+  try {
+    if (conversation?.kind === "live" && (conversation.session.status === "running" || conversation.permission))
+      await acp.cancelConversation(conversation.key)
+  } finally {
+    person.stop()
   }
-  // A person who opened another Thread meanwhile keeps it on screen: the build waits as a new tab beside the plan's.
-  const away = place.here.thread !== undefined && currentOnScreen().thread !== place.here.thread
-  const key = away ? keepDraftBeside(place) : shownDraftBeside(land)
-  if (!key) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
+  const shown = !person.moved()
+  const draft = shown ? showDraftBeside(place) : keepDraftBeside(place)
+  const key = sessionDraftKey(draft)
+  if (!key) throw new Error("The draft beside this Thread didn't open.")
+  // Plan mode stays off where the tab will start, shown now or opened later.
+  if (draft.harness) setPendingPlan(newTabSettingsTarget(draft.harness), null)
   rememberDraftPlan(key, plan)
   const request = proposedPlanReply(plan, "implement")
   const current = draftText(key)
   if (!current.includes(request)) rememberDraft(key, current.trim() ? `${current}\n\n${request}` : request)
-  if (!away) window.dispatchEvent(new CustomEvent("mako:focus-composer"))
-}
-
-/** The draft beside the Thread on screen, shown, and not in plan mode: its key, or none where there's no Thread. */
-function shownDraftBeside(land: ReturnType<typeof landsLater>): string | undefined {
-  if (!land(() => newSessionInThread())) return undefined
-  const key = sessionDraftKey(openSessionDraft(threadGroupsStore.get()))
-  if (!key) throw new Error("The draft beside this Thread didn't open.")
-  setPendingPlan(currentSettingsTarget(), null)
-  return key
+  if (shown) window.dispatchEvent(new CustomEvent("mako:focus-composer"))
 }

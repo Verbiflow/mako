@@ -971,14 +971,20 @@ Build answers the native plan approval when one is waiting for that plan
 by the Grok and Devin plan decoders), and sends no prompt as well: a second
 prompt would run the work twice. Without an approval it leaves plan mode and
 sends the implement request. An earlier plan revision never answers the
-current approval. "Build in new session" cancels the planning session, then
-opens a session in the same Thread with the plan attached and plan off. The
-cancel takes seconds on a slow link; a person who opened another Thread
-meanwhile keeps it on screen, and the build waits as a new tab beside the
-plan's own Thread, not beside theirs.
+current approval. "Build in new session" stops the planning session's turn by
+its own key, then opens a new tab in the plan's own Thread with the request
+and the plan attached, on the same agent, and plan off where the tab starts.
+The plan's Thread is read from the plan, never from the screen: a plan's tab
+stays open over other Threads. The stop takes seconds on a slow link. If the
+person changes nothing on screen meanwhile, the new tab shows with its
+composer focused; if they open anything, another Session of the same Thread
+included, by the rule a held ask uses (`personMoves` in `open-when-listed.ts`),
+what they opened keeps the screen and the keyboard, and the build waits as a
+tab beside the plan's Thread. A window that routes (the web desk) draws no
+such tab, so it refuses before stopping anything and offers Build here.
 `scripts/test-plan-mode.ts` covers the mapping, locks, pending choices and
-both build paths; `scripts/test-open-when-listed.ts` the build answered after
-the screen moved.
+both build paths; `scripts/test-open-when-listed.ts` the new-session build
+with the screen held, moved, or on another Thread at the click.
 
 A reply typed while a plan approval waits asks for changes. Where the harness
 takes words with its refusal, the approval names that answer

@@ -241,10 +241,12 @@ is an internal review taken off screen, a Thread followed where its record moved
 store batch can tell of a change late, so the watch looks again as each of the window's changes starts and ends: what
 moved before one began is still the person's. An `asWindow` scope ends when its callback returns, so a change that
 lands after an await (a Thread's page or its owner named, a fork, a rewind, a capture, a transfer, a reply that reopens
-its conversation, a tab closed, a plan's build in its conversation or a new session, an automation made from a
+its conversation, a tab closed, a plan's build in its conversation, an automation made from a
 Thread, a message sent to an Apex that opens it) checks the intent it began under as it lands (`landing`, and
 `landsLater` for an action that captures it as it starts): if something was asked since, such as an ask held for its
-listing, it lands as the window's doing, shown while that ask waits, and the ask still opens once listed. A send made
+listing, it lands as the window's doing, shown while that ask waits, and the ask still opens once listed. A plan built
+in a new session asks more: its tab shows only if nothing on screen changed by the person's hand during the stop, by
+the held ask's own rule (`personMoves`), and else waits beside the plan's Thread without the screen or focus. A send made
 that way is the window's too, and lets no ask go, and so is an action begun inside it (the resume a reply goes on to,
 a draft's start, a plan's request), whenever that one lands. A late open that's only an open (a search hit, another version of a
 prompt, a run's Thread, a Cloud history row) doesn't land at all once the person opened something since, and a fork,

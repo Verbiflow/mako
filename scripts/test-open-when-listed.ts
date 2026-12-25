@@ -1278,7 +1278,7 @@ await test("a plan built in a new session, its cancel answered after an ask, lea
   assert.ok(live?.kind === "live")
   acpStore.set({ conversations: { ...acpStore.get().conversations, [source.session.id]: { ...live, session: { ...live.session, status: "running" } } } })
   let release: () => void = () => {}
-  const slow = mock.method(acp, "cancel", () => new Promise<boolean>((resolve) => { release = () => resolve(true) }))
+  const slow = mock.method(acp, "cancelConversation", () => new Promise<boolean>((resolve) => { release = () => resolve(true) }))
   const plan = proposedPlanBlock("plan-2011", "Do the thing.")
   assert.ok(plan)
   const asked = elsewhere(2012)
@@ -1299,48 +1299,130 @@ await test("a plan built in a new session, its cancel answered after an ask, lea
   }
 })
 
-await test("a plan built in a new session, its cancel answered after the person opened another Thread, goes beside its own Thread and leaves theirs on screen", async () => {
+/** A plan build in a new session: its planning conversation `a` running, with `b` another Thread beside it. */
+async function planBuild(n: number) {
   const { buildPlanInNewSession } = await import("../src/state/plan-mode")
   const { proposedPlanBlock } = await import("@mako/sessions/content")
   const { proposedPlanReply } = await import("../src/lib/proposed-plan")
   const { draftText } = await import("../src/state/drafts")
   const { sessionDraftKey } = await import("../src/state/thread-groups")
-  const source = elsewhere(2013)
-  const other = elsewhere(2014)
-  list(source)
-  list(other)
-  acp.open(source.session.id)
+  const a = elsewhere(n)
+  const b = elsewhere(n + 1)
+  list(a)
+  list(b)
+  acp.open(a.session.id)
   await settled()
-  const live = acpStore.get().conversations[source.session.id]
+  const live = acpStore.get().conversations[a.session.id]
   assert.ok(live?.kind === "live")
-  acpStore.set({ conversations: { ...acpStore.get().conversations, [source.session.id]: { ...live, session: { ...live.session, status: "running" } } } })
+  acpStore.set({ conversations: { ...acpStore.get().conversations, [a.session.id]: { ...live, session: { ...live.session, status: "running" } } } })
   let release: () => void = () => {}
-  const slow = mock.method(acp, "cancel", () => new Promise<boolean>((resolve) => { release = () => resolve(true) }))
-  const plan = proposedPlanBlock("plan-2013", "Do the thing.")
+  const stops = mock.method(acp, "cancelConversation", () => new Promise<boolean>((resolve) => { release = () => resolve(true) }))
+  const focus = mock.method(window, "dispatchEvent", () => true)
+  const plan = proposedPlanBlock(`plan-${n}`, "Do the thing.")
   assert.ok(plan)
   const before = threadGroupsStore.get()
+  return {
+    a,
+    b,
+    /** Asks for the build; `during` runs while the stop is under way, seconds on a slow link, before it answers. */
+    async build(during: () => Promise<void> = async () => {}) {
+      const building = buildPlanInNewSession({ liveId: a.session.id }, plan).catch((error: Error) => error.message)
+      await settled()
+      assert.deepEqual(stops.mock.calls.map((call) => call.arguments[0]), [a.session.id], "its running turn was stopped first, by its own key")
+      await during()
+      release()
+      assert.equal(await building, undefined, "the build is made")
+      await settled()
+    },
+    /** The draft the build made beside the plan's own Thread, carrying its implementation request. */
+    built() {
+      const draft = threadGroupsStore.get().drafts[a.threadId!]
+      assert.ok(draft, "the build's new tab is beside the plan's own Thread")
+      const key = sessionDraftKey(draft)
+      assert.ok(key)
+      assert.ok(draftText(key).includes(proposedPlanReply(plan, "implement")), "carrying the plan's implementation request")
+      return draft
+    },
+    focused: () => focus.mock.calls.some((call) => (call.arguments[0] as Event).type === "mako:focus-composer"),
+    done() {
+      stops.mock.restore()
+      focus.mock.restore()
+      threadGroupsStore.set(before)
+    },
+  }
+}
+
+await test("a plan built in a new session, its cancel answered after the person opened another Thread, goes beside its own Thread and leaves theirs on screen", async () => {
+  const { pendingPlan, setPendingPlan } = await import("../src/state/plan-choice")
+  const { newTabSettingsTarget } = await import("../src/state/composer-settings")
+  const { openSessionTab } = await import("../src/state/thread-sessions")
+  const build = await planBuild(2013)
+  const planOn = { kind: "mode", mode: "plan" } as const
   try {
-    const building = buildPlanInNewSession({ liveId: source.session.id }, plan).catch((error: Error) => error.message)
-    await settled()
-    assert.equal(slow.mock.callCount(), 1, "its running turn was stopped first")
-    // While the stop is under way, seconds on a slow link, the person opens another Thread.
-    acp.open(other.session.id)
-    await settled()
-    release()
-    assert.equal(await building, undefined, "the build is made")
-    await settled()
-    assert.ok(shown(other.session.id), "the Thread the person opened stays on screen")
+    setPendingPlan(newTabSettingsTarget(build.a.session.harness), planOn)
+    await build.build(async () => {
+      acp.open(build.b.session.id)
+      await settled()
+    })
+    assert.ok(shown(build.b.session.id), "the Thread the person opened stays on screen")
     const { drafts, open } = threadGroupsStore.get()
-    assert.equal(drafts[other.threadId!], undefined, "nothing is drafted beside the Thread the person opened")
-    const draft = drafts[source.threadId!]
-    assert.ok(draft, "the build's new tab waits beside the plan's own Thread")
-    assert.notEqual(open, source.threadId, "without taking the screen")
-    const key = sessionDraftKey(draft)
-    assert.ok(key)
-    assert.ok(draftText(key).includes(proposedPlanReply(plan, "implement")), "carrying the plan's implementation request")
+    assert.equal(drafts[build.b.threadId!], undefined, "nothing is drafted beside the Thread the person opened")
+    const draft = build.built()
+    assert.notEqual(open, build.a.threadId, "without taking the screen")
+    assert.equal(build.focused(), false, "nor the keyboard: the composer the person is at keeps it")
+    openSessionTab({ kind: "draft", id: "kept", draft })
+    await settled()
+    assert.equal(threadGroupsStore.get().open, build.a.threadId, "the kept tab opens later")
+    assert.equal(pendingPlan(newTabSettingsTarget(draft.harness ?? "")), undefined, "out of plan mode")
   } finally {
-    slow.mock.restore()
-    threadGroupsStore.set(before)
+    build.done()
+  }
+})
+
+await test("a plan built in a new session with another Thread on screen (its tab kept open there) goes beside its own Thread", async () => {
+  const build = await planBuild(2015)
+  try {
+    acp.open(build.b.session.id)
+    await settled()
+    await build.build()
+    assert.equal(threadGroupsStore.get().drafts[build.b.threadId!], undefined, "nothing is drafted beside the Thread on screen")
+    build.built()
+    assert.equal(threadGroupsStore.get().open, build.a.threadId, "the person asked for it and stayed: it's shown")
+    assert.ok(build.focused(), "with its composer focused")
+  } finally {
+    build.done()
+  }
+})
+
+await test("a plan built in a new session, the person still on its Thread as the cancel answers, shows the new tab", async () => {
+  const build = await planBuild(2017)
+  try {
+    await build.build()
+    build.built()
+    assert.equal(threadGroupsStore.get().open, build.a.threadId, "the new tab is on screen")
+    assert.ok(build.focused(), "with its composer focused")
+  } finally {
+    build.done()
+  }
+})
+
+await test("a plan built in a new session, the person opening another Session of the same Thread during the cancel, keeps that Session on screen", async () => {
+  const build = await planBuild(2019)
+  const sibling = elsewhere(2041)
+  const same = { ...sibling, threadId: build.a.threadId }
+  owners.set(same.session.id, same)
+  try {
+    list(same)
+    await build.build(async () => {
+      acp.open(same.session.id)
+      await settled()
+    })
+    assert.ok(shown(same.session.id), "the Session the person opened stays on screen")
+    build.built()
+    assert.notEqual(threadGroupsStore.get().open, build.a.threadId, "the new tab waits without taking the screen")
+    assert.equal(build.focused(), false, "nor the keyboard")
+  } finally {
+    build.done()
   }
 })
 
