@@ -1194,13 +1194,15 @@ test("a refused answer the call drops unread lets its connection go: one whose t
   assert.ok(closed.admission - answeredAt < 5_000, `let go ${Math.round(closed.admission - answeredAt)} ms after it was answered`)
 })
 
-test("a call on a new connection seconds from the cloud waits for its handshakes before its answer's deadline starts", { timeout: 60_000 }, async () => {
-  // The fake cloud over TLS, behind a proxy holding every byte 5.5 s each way: a new connection's TLS handshake takes
-  // 11 s and its answer comes 11 s after the request goes out. One 15 s deadline from the call's start, and undici's
-  // own 10 s for the handshake, failed every such call before it went out.
+test("a call on a new connection seconds from the cloud waits for its handshakes before its answer's deadline starts; a measure they outlast is dropped", { timeout: 90_000 }, async () => {
+  // The fake cloud over TLS 1.2, behind a proxy holding every byte 4 s each way: a new connection's two round trips of
+  // handshake take 16 s, as TCP's and TLS 1.3's do on a real path (a proxy delaying bytes can't charge for TCP's), and
+  // its answer comes 8 s after the request goes out. One 15 s deadline from the call's start, and undici's own 10 s for
+  // the handshake, failed every such call before it went out; so does a handshake allowance timed by a round trip the
+  // path showed before it slowed, until that measure is dropped.
   const cloud = await fakeCloud()
   const { key, cert } = makeDirectCertificate("localhost")
-  const front = createTlsServer({ key, cert }, (clear) => {
+  const front = createTlsServer({ key, cert, maxVersion: "TLSv1.2" }, (clear) => {
     const far = connect(Number(new URL(cloud.url).port), "127.0.0.1")
     clear.pipe(far).pipe(clear)
     for (const socket of [clear, far]) socket.on("error", () => { clear.destroy(); far.destroy() })
@@ -1216,7 +1218,9 @@ test("a call on a new connection seconds from the cloud waits for its handshakes
     const held = delayMs
     near.on("data", (chunk) => setTimeout(() => far.destroyed || far.write(chunk), held))
     far.on("data", (chunk) => setTimeout(() => near.destroyed || near.write(chunk), held))
-    const end = () => { pairs.delete(near); near.destroy(); far.destroy() }
+    // A close crosses the path as late as the bytes before it: the cloud closing a kept connection 5 s after it
+    // answered mustn't drop the answer still on its way.
+    const end = () => setTimeout(() => { pairs.delete(near); near.destroy(); far.destroy() }, held)
     for (const socket of [near, far]) { socket.on("close", end); socket.on("error", end) }
   })
   proxy.listen(0, "127.0.0.1")
@@ -1228,15 +1232,28 @@ test("a call on a new connection seconds from the cloud waits for its handshakes
   await cloud.approve(mac.opened.at(-1) ?? "")
   await mac.until((state) => state.status === "signed-in", "signed in")
   await mac.accounts.sessionListings()
+  // A token asked for on the fast path measures it: a dial's allowance is timed by that for the minute it stands.
+  await mac.accounts.optionalConnectionToken()
+  const fast = mac.accounts.dialRoundTrip()
+  assert.ok(fast !== undefined && fast < 1_000, `the fast path's round trip: ${fast}`)
 
-  // The path turns slow, and the kept connection goes: the next call opens a new one through it.
-  delayMs = 5_500
+  // The path turns slow, and the kept connection goes: the next call opens a new one through it, given 15 s by the
+  // fast measure, and its 16 s handshake outlasts that. Its connection not opening in time drops the measure.
+  delayMs = 4_000
   for (const socket of pairs) socket.destroy()
+  const staleAt = performance.now()
+  const stale = await mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  assert.match(String(stale?.message), /^The Mako cloud didn't answer within 1[5-6] seconds\.$/)
+  assert.ok(performance.now() - staleAt < 17_000)
+  assert.equal(mac.accounts.dialRoundTrip(), undefined, "a connection that outlasted its measure's allowance drops the measure")
+
+  // The next call is given a new connection's most (23 s with nothing measured) for its handshakes, then its 15 s.
+  // Without the measure dropped, it would be given 15 s again and fail the same way.
   const started = performance.now()
   const listing = await mac.accounts.sessionListings()
   const ms = performance.now() - started
   assert.equal(listing.seq, 0)
-  assert.ok(ms > 21_000, `the list took ${Math.round(ms)} ms: two round trips of handshake, one of request`)
+  assert.ok(ms > 23_000, `the list took ${Math.round(ms)} ms: 16 s of handshake, then 8 s for its answer`)
 })
 
 test("a call that fails says whether it ever left this Mac, and on which connection", async () => {

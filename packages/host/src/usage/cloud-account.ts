@@ -200,6 +200,14 @@ const FIN_LIMITS_RUNNING_MS = 10 * 60_000
 const FIN_LIMITS_IDLE_MS = 60 * 60_000
 
 /**
+ * A call that gave up before it went out: its own deadline (a `TimeoutError`), or undici's for a connection that didn't
+ * open (`UND_ERR_CONNECT_TIMEOUT`, the same 23 s at the most a round trip is taken to be).
+ */
+function connectTimedOut(error: Error): boolean {
+  return error.name === "TimeoutError" || (error.cause instanceof Error && "code" in error.cause && error.cause.code === "UND_ERR_CONNECT_TIMEOUT")
+}
+
+/**
  * An answer whose status is all its caller needs, let go at once: a body nobody reads holds its connection until its
  * answer's unread timer lets it go (`timedByProgress`), and on a slow link the next call would wait for a new one.
  */
@@ -3077,8 +3085,11 @@ export class CloudAccounts {
     // Until it goes out, it waits as long as a new connection's handshakes take on this path; once out, `answerMs`.
     const answering = new AbortController()
     const giveUp = (ms: number) => setTimeout(() => answering.abort(new DOMException("The Mako cloud didn't answer in time.", "TimeoutError")), ms)
-    let deadline = giveUp(Math.max(init.answerMs, connectingWithin(this.dialRoundTrip())))
+    const measured = this.dialRoundTrip()
+    let deadline = giveUp(Math.max(init.answerMs, connectingWithin(measured)))
+    let sent = false
     trace.onSent = () => {
+      sent = true
       clearTimeout(deadline)
       deadline = giveUp(init.answerMs)
     }
@@ -3133,6 +3144,10 @@ export class CloudAccounts {
     } catch (error) {
       // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.
       report("unreachable", undefined, { reached: trace.describe() })
+      // A connection that didn't open within what the path's last measure gave it says the measure is stale: the path
+      // slowed under it. It's dropped as a network change drops it, so the next call is given a new connection's most
+      // until a link measures the path again, not failed by the same measure for the minute it stands.
+      if (!sent && measured !== undefined && error instanceof Error && connectTimedOut(error)) this.#checkLinks("path")
       if (admitting) throw new CloudRecoveryError(true)
       if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`)
       throw error
