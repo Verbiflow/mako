@@ -1394,7 +1394,12 @@ had heard, and which saying of its host's this is); the Apex's device takes
 only the newest, by a mark it keeps on the edge with `working`, written
 together (`Placed.said`), so a notice replayed or late changes nothing,
 after a restart too, and only one that had heard everything it sent, so a
-report from before a message never ends the turn that message started. A
+report from before a message never ends the turn that message started. One
+from before a message makes it ask the Fin's place how the Fin stands, a
+cloud machine as a device, and take that answer. A message whose answer was
+lost and that never arrived used to leave a cloud Fin at work for good:
+every notice it sent was dropped, and once its machine slept nothing could
+answer (`scripts/test-fins-notices.ts`, `done-after-lost`). A
 place's answer to a list carries the same mark on each strip (`said`), so
 a notice from before the list changes nothing after it. A
 Fin whose standing changes with nothing to report (its turn ended after a

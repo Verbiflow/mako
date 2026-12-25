@@ -1159,6 +1159,40 @@ async function knockLeavesMachinesAsleep(): Promise<void> {
   } finally { await world.close() }
 }
 
+/**
+ * A message to a cloud Fin whose answer was lost: its Apex's device counts it at work under the message's count
+ * (`Placed.epoch`), but the message never reached the machine, whose host still says it heard the start alone. The
+ * Fin reports it's done and its turn ends: each notice says so as it heard (`standing.heard` 1, the edge's epoch 2).
+ * Such a notice can't say how the Fin stands after a message it never heard, so its Apex's device asks its machine,
+ * as it asks a device whose notice is from before a message reached it, and takes the machine's word: idle. Before,
+ * a cloud notice like that was dropped and nothing asked, so the Fin stayed at work here, and once its machine slept
+ * no ask could ever answer: its edge was never idle, so it never closed as finished.
+ */
+async function doneAfterLostMessage(): Promise<void> {
+  const world = await placed()
+  const { account, mac, cloud, apex, child, there, conversation } = world
+  try {
+    cloud.disconnected = true
+    const sent = await mac.world.agents.send(apex.caller, { to: there.name, text: "Also check the lexer.", clientKey: "lost" })
+    assert.ok("refused" in sent && /didn't answer|isn't known|not confirmed/i.test(sent.why), JSON.stringify(sent))
+    cloud.disconnected = false
+    assert.deepEqual([mac.world.store.edges().of(child)?.placed?.working, mac.world.store.edges().of(child)?.placed?.epoch], [true, 2], "at work under the lost message's count")
+    assert.equal(cloud.world.store.edges().of(child)?.remote?.heard ?? 1, 1, "the machine heard the start alone")
+    const told = await cloud.world.agents.report(cloud.world.caller(conversation), { status: "done", summary: "The parser is fixed.", clientKey: "done" })
+    assert.ok(!("refused" in told), JSON.stringify(told))
+    cloud.world.release(conversation)
+    await until("the Fin's turn to end", () => !cloud.world.live.atWork(conversation))
+    await until("its report on the Apex's device", () => summaries(mac, child).includes("The parser is fixed."))
+    await until("the Apex's device to take the machine's word that it's idle", () => mac.world.store.edges().of(child)?.placed?.working === false, 10_000)
+    // Its machine sleeps now: nothing sets it to work again, and it's idle for its edge to close as finished in time.
+    cloud.asleep = true
+    mac.world.agents.knock()
+    await until("the look at a machine asleep", () => account.calls.some((call) => call.channel === "mako:agents-list" && call.passive) && cloud.wakes === 0)
+    assert.equal(mac.world.store.edges().of(child)?.placed?.working, false, "and stays idle while its machine sleeps")
+    console.log("done after a lost message: a cloud Fin's notices from before the message were taken as a reason to ask its machine, which said it was idle")
+  } finally { await world.close() }
+}
+
 /** A Fin on another device, its Apex on this one: its notice still goes straight to the Apex's device's runtime, as a device's client, with its start's op. */
 async function deviceToDeviceUnchanged(): Promise<void> {
   const account = await tree()
@@ -1261,6 +1295,7 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["saved", savedStanding],
   ["saved-list", () => savedStanding(true)],
   ["knock", knockLeavesMachinesAsleep],
+  ["done-after-lost", doneAfterLostMessage],
   ["devices", deviceToDeviceUnchanged],
 ]
 
