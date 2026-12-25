@@ -87,6 +87,32 @@ try {
   assert.ok(after, "and can be taken")
   await after.release()
 
+  // A probe never refuses an owner its lock: probes asking about the owner's lock all the while it's taken, one of
+  // them under way as the take begins.
+  {
+    let refused = 0
+    let asked = 0
+    for (let each = 0; each < 100; each++) {
+      const owner = new IntentOwner(folder)
+      const lock = join(folder, "owners", `${owner.id}.lock`)
+      let probing = true
+      const loop = async () => {
+        while (probing) {
+          await probeLock(lock)
+          asked += 1
+        }
+      }
+      const probes = [loop(), loop()]
+      const asking = probeLock(lock)
+      if (!(await owner.locked())) refused += 1
+      probing = false
+      await Promise.all([...probes, asking])
+      await owner.release()
+    }
+    assert.ok(asked >= 100, `probed ${asked} times`)
+    assert.equal(refused, 0, `owners refused their lock while it was probed: ${refused} of 100`)
+  }
+
   // An intent's owner: running while its process holds its lock, gone once that process is killed.
   {
     const owner = new IntentOwner(folder)
