@@ -212,9 +212,13 @@ are refused and once they aren't (`npm run test:read-again`):
   another) are refused until `window.awayScene.repaired()` says the repair completed.
 - `?mock&app=long-thread&repairing`: a long Thread whose every read after its first view is refused until
   `window.longScene.repaired()`. `window.longScene.repair()` begins one later, and `window.longScene.restarted()` ends
-  one as a restart of this desk's host does, naming nothing; `window.longScene.batch()` sends a batch of the Thread's.
-  `&release` has the window let go of its turns past 64 KB,
-  so a turn scrolled back to is read again.
+  one as a restart of this desk's host does, naming nothing; `window.longScene.batch()` sends a batch of the Thread's,
+  and `window.longScene.gap()` moves it on two revisions and sends only the second's batch, which a window holding its
+  view can't merge (it returns the revision). `&release` has the window let go of its turns past 64 KB, so a turn
+  scrolled back to is read again.
+- In both, `stall()` (`window.awayScene.stall()`, `window.longScene.stall()`) says the host's read of the list ended
+  with the repair incomplete, and each read meanwhile reads the list again and stalls again, until `heal()`: then the
+  next read completes the repair, names what was refused, and is answered.
 
 A UI test that esbuild bundles for Node (`esbuild scripts/test-<name>.tsx --bundle ...`) is built with `--splitting`
 into its own `--outdir`, as the desk's own build is. Without it, every `import()` the rendered components reach, such

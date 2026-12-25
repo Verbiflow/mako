@@ -664,7 +664,6 @@ export class CloudConversations {
   #unlisten: (() => void) | undefined
   #listing: Promise<void> | undefined
   /** Reads waiting out a repair (`#afterRepair`), each for the first pass of `#readList` begun at or after its generation. */
-  /** The reads waiting out a repair (`#afterRepair`), by the pass of the list each waits for. */
   readonly #passWaiters = new Map<number, Array<() => void>>()
   /**
    * Conversations a read of was refused because the listing couldn't be repaired yet (`UNREPAIRED_READ`): once a repair
@@ -672,7 +671,7 @@ export class CloudConversations {
    * leaves it when its window closes it or it's forgotten here, and all leave when the account or this device changes.
    */
   readonly #unrepaired = new Set<string>()
-  /** The last read of the list ended with the listing still repaired, and none is under way (`live-repair`). */
+  /** The last read of the list ended with the listing still unrepaired, and none is under way (`live-repair`). */
   #stalled = false
   #repairThrough = 0
   #completeListing = false
@@ -4372,8 +4371,9 @@ export class CloudConversations {
           // A newer link or wake joined this read. Its own request is still due even when the old link failed.
           if (!this.#ownerCheck.behind(generation)) return
         } finally {
-          // Ended with the repair incomplete and no read of the list after it: windows say so, before the reads that
-          // waited for it are refused.
+          // Ended with the repair incomplete and no read of the list after it: windows say so. The event and the
+          // refusals of the reads that waited travel apart (the event stream, each read's reply), so a window may hear
+          // either first, and its components follow whichever comes.
           if (!this.#ownerCheck.behind(generation)) this.#repairStalls(!!this.#reading?.repairing)
           this.#passEnded(generation)
         }
