@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.356"
+    "version": "2.1.358"
   },
   "about": "Start one subagent to read notes.md and docs/plan.md and report which day the release ships and when the branch freezes. Don't read the files yourself; answer with what it reports. A subagent that reads two files and reports back, whose own calls are its progress while it runs, then the answer from its report.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/8621ba2e-32a4-4b0c-9a18-d49313a827c4.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/6cefee87-e5fc-45b1-8fb3-ed7ec0cbe647.jsonl",
       "known": []
     }
   ]
