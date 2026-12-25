@@ -251,9 +251,9 @@ for (const device of ["up", "off"] as const)
     const d = await desk(t)
     d.router.finRoster(d.key, d.locations, { revision: 1 })
     const fin = d.first
-    const answering = Promise.withResolvers<void>()
+    let asked = false
     const taking = Promise.withResolvers<void>()
-    d.state.beforeAnswer = () => (answering.resolve(), taking.promise)
+    d.state.beforeAnswer = () => ((asked = true), taking.promise)
     await d.restart(async (folder) => {
       if (device === "off") d.off()
       await writeFile(join(folder, "kept-answers.json"), JSON.stringify({ version: 1, answers: [{
@@ -268,7 +268,7 @@ for (const device of ["up", "off"] as const)
       await d.back()
     }
     // Held as it goes again, it's kept as the Fin's, so a host that stops again opens it the same way.
-    await answering.promise
+    await t.waitFor(() => assert.ok(asked, "the Fin's owner is asked"), { timeout: 3_000 })
     await new Promise((resolve) => setTimeout(resolve, 100))
     assert.deepEqual(JSON.parse(await readFile(join(d.root, "kept-answers.json"), "utf8")).answers.map((kept: { fin?: unknown }) => kept.fin),
       [{ parent: d.parent, thread: fin.thread }])
@@ -276,6 +276,31 @@ for (const device of ["up", "off"] as const)
     await t.waitFor(() => assert.deepEqual(d.permissions, [`${fin.conversation} approval`]), { timeout: 3_000 })
     await t.waitFor(async () => assert.deepEqual(JSON.parse(await readFile(join(d.root, "kept-answers.json"), "utf8")).answers, []), { timeout: 3_000 })
   })
+
+// A Fin the starting host can't open (its device off, no routes saved for it) while its parent is listed: the answer
+// waits for it, and goes once something opens the Fin (`#registerFin`).
+test("an answer a stopped host was sending to a Fin it can't open yet waits, and goes once a window opens the Fin", async (t) => {
+  const d = await desk(t)
+  const fin = d.first
+  const kept = async () => JSON.parse(await readFile(join(d.root, "kept-answers.json"), "utf8")).answers
+  await d.restart(async (folder) => {
+    d.off()
+    await writeFile(join(folder, "kept-answers.json"), JSON.stringify({ version: 1, answers: [{
+      owner: "d-" + d.mac, account: "account", device: d.windows, conversationId: fin.conversation, channel: "mako:live-permission",
+      args: [fin.conversation, "approval", { kind: "choice", optionId: "allow" }], correlationId: randomUUID(), operationId: randomUUID(),
+      fin: { parent: d.parent, thread: fin.thread },
+    }] }))
+  })
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(d.router.has(fin.conversation), false, "the Fin couldn't be opened")
+  assert.equal((await kept()).length, 1, "the answer waits for its Fin, not let go")
+  assert.deepEqual(d.permissions, [])
+  await d.back()
+  // A window opens the Fin once its device is back.
+  await t.waitFor(async () => assert.equal((await d.bridge.remoteFin(d.parent, fin.thread).catch(() => null))?.session.id, fin.conversation), { timeout: 3_000 })
+  await t.waitFor(() => assert.deepEqual(d.permissions, [`${fin.conversation} approval`]), { timeout: 3_000 })
+  await t.waitFor(async () => assert.deepEqual(await kept(), []), { timeout: 3_000 })
+})
 
 test("a confirmed live lookup persists independently of whether its native copy has arrived", async (t) => {
   const d = await desk(t)

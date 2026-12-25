@@ -108,6 +108,62 @@ export interface CaptureIntent {
  */
 type CaptureStep = "written" | "synced" | "sliced" | "versioned" | "stamped" | "committed"
 
+/**
+ * A chunk list's hashes, to ask whether a hash in another list is among them without a string or a view for each
+ * (`dropVersion`): looked up by its first six bytes, then its eight words compared. A string for each hash made a
+ * sweep of 48,000 superseded versions allocate about 400 MB, and the collector held the loop up to 142 ms at a time;
+ * `Buffer.compare` with offsets spent a quarter of the sweep checking its arguments.
+ */
+export class ChunkListIndex {
+  /** Each hash's eight words, in the list's order. */
+  readonly #words: Uint32Array
+  /** The hashes by their first six bytes: the first's index, and any others' with the same six. */
+  readonly #byPrefix = new Map<number, number>()
+  readonly #alsoByPrefix = new Map<number, number[]>()
+  constructor(list: Uint8Array) {
+    const bytes = Buffer.from(list.buffer, list.byteOffset, list.byteLength)
+    const count = Math.floor(bytes.length / HASH_BYTES)
+    this.#words = new Uint32Array(count * WORDS)
+    for (let each = 0; each < count; each++) {
+      const at = each * HASH_BYTES
+      for (let word = 0; word < WORDS; word++) this.#words[each * WORDS + word] = bytes.readUInt32BE(at + word * 4)
+      // A hash the list names again is indexed once: a list of one chunk repeated stays as quick to index as any other.
+      if (this.has(bytes, at)) continue
+      const prefix = prefixOf(bytes, at)
+      const also = this.#alsoByPrefix.get(prefix)
+      if (!this.#byPrefix.has(prefix)) this.#byPrefix.set(prefix, each)
+      else if (also) also.push(each)
+      else this.#alsoByPrefix.set(prefix, [each])
+    }
+  }
+
+  /** Whether the hash at `at` in `other` is one of this list's. */
+  has(other: Buffer, at: number): boolean {
+    const prefix = prefixOf(other, at)
+    const first = this.#byPrefix.get(prefix)
+    if (first === undefined) return false
+    return this.#same(first, other, at) || (this.#alsoByPrefix.get(prefix)?.some((each) => this.#same(each, other, at)) ?? false)
+  }
+
+  #same(each: number, other: Buffer, at: number): boolean {
+    for (let word = 0; word < WORDS; word++) if (this.#words[each * WORDS + word] !== other.readUInt32BE(at + word * 4)) return false
+    return true
+  }
+}
+
+/** A hash's 32-bit words. */
+const WORDS = HASH_BYTES / 4
+
+/** A hash's first six bytes, as a number. */
+function prefixOf(bytes: Buffer, at: number): number {
+  return bytes.readUInt32BE(at) * 0x10000 + bytes.readUInt16BE(at + 4)
+}
+
+/** One push's hold on the versions it carries (`RecordStoreCore.pushing`): its version of each unit, by unit id. */
+export interface PushPin {
+  readonly carried: Map<number, number>
+}
+
 export interface RecordStoreOptions {
   /** How this build stamps a format it raises (`storeWriter`). */
   writer?: string
@@ -120,7 +176,7 @@ export interface RecordStoreOptions {
    * 1.5 GB of copies on one Mac. A version a capture supersedes goes in the same transaction, unless a remote holds
    * it; one a remote held goes once it holds a newer whole one. A push sends each unit from its newest whole version
    * only, numbered as the remote's next (`exportSteps`), so an offline week goes up as one version a copy. Versions
-   * superseded before (by a build that kept them) stay until `supersede` drops them.
+   * superseded before by a build that kept them go once, a turn at a time (`supersedeBacklog`).
    */
   newestOnly?: boolean
   /**
@@ -132,6 +188,15 @@ export interface RecordStoreOptions {
    * word on what it kept (`RewrittenFile`). A restore finds no file such a store holds captured whole by its digest.
    */
   fileDigests?: boolean
+  /**
+   * Cuts each file as a device's reading copy (`ReadingCopies`), written again whole with a new head, its first line,
+   * every few seconds while its Session works: the head a chunk of its own, the body as any file from there, and the
+   * body's bytes past its last cut, which grow at each write, finely (3 to 4 KiB a chunk, `fineChunks`). Cut with
+   * the body, a new head made its first 16 KiB a new chunk at each write, and the body's last chunk was cut again as
+   * it grew: each push of a busy Session's copy carried about 16 KiB for a line or two (`burst-cost.mjs`). A copy's
+   * chunks past its last coarse cut are about six, never more than 22. A rewrite's capture (`RewrittenFile`) takes it.
+   */
+  copyLayout?: boolean
   /**
    * The values held on this computer, hidden in what the store takes of a session (`held-redaction.ts`): read from the
    * store's own `held` folder unless given; null hides nothing.
@@ -151,6 +216,13 @@ const RootRowSchema = z.lazy(() => z.object({ root: z.string() }).array())
  * power cut can take back. A crash of the process takes back nothing, as the system holds every commit made.
  */
 const TotalChangesSchema = z.lazy(() => z.object({ changes: z.number() }))
+const SeqRowsSchema = z.lazy(() => z.object({ seq: z.number() }).array())
+/**
+ * The versions before a newest-only unit's new whole one that its capture judges (`addVersion`), newest first: the one
+ * before, the account's, and one a push a quit or crash cut short kept (`pushing`), with room to spare. A build before
+ * that kept every version left more; those go by `supersedeBacklog`, never all in one capture's transaction.
+ */
+const JUDGED_A_CAPTURE = 4
 
 export const SETTLE_MS = 1_000
 
@@ -181,6 +253,16 @@ export class RecordStoreCore {
   protected readonly step: RecordStoreOptions["step"]
   /** `RecordStoreOptions.newestOnly`. */
   protected readonly newestOnly: boolean
+  /**
+   * In a newest-only store, the versions each push under way carries, a pin each (`pushPin`): set as the push exports
+   * them (`exportSteps`), let go as that push ends however it ends (`pushEnded`). Each is kept meanwhile, as one a
+   * remote holds is, since once taken it's what the remote holds, and the next push leaves out the chunks it names
+   * (`RecordSync.#heldBefore`). Dropped by a capture while its push waited, the remote's version was one this store no
+   * longer knew, and the next push carried every chunk again: every other push of a busy Session's copy
+   * (`burst-cost.mjs`). A pin of its own each, so a push that ends never lets go of what another still carries. In
+   * memory only: a version a quit or crash left pinned goes at its unit's next capture (`addVersion`).
+   */
+  protected readonly pushing = new Set<PushPin>()
   /** Puts what was committed since the last look on the disk each `SETTLE_MS` (`settle`). */
   private readonly settler: NodeJS.Timeout
   /** This connection's changes as last put on the disk (`total_changes()`). */
@@ -227,7 +309,7 @@ export class RecordStoreCore {
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL")
     declareStoreFormat(this.db, SCHEMA_VERSION)
     try {
-      this.opened = migrateStore(this.db, this.folder, this.formatWriter)
+      this.opened = migrateStore(this.db, this.folder, this.formatWriter, this.newestOnly)
     } catch (error) {
       this.db.close()
       throw error
@@ -424,12 +506,18 @@ export class RecordStoreCore {
     this.prepared("UPDATE units SET head = ? WHERE id = ?").run(seq, unit.id)
     this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(VERSIONS_ADDED)
     unit.head = seq
-    // A whole version supersedes the one before it: kept only while a remote holds it (`newestOnly`).
-    if (this.newestOnly && kind !== "append" && seq > 0 && !this.remoteHeld(unit.id, seq - 1)) this.dropVersion(unit.id, seq - 1, chunks)
+    // A whole version supersedes those before it: each kept only while a remote holds it, or a push carries it
+    // (`newestOnly`). Not only the one before: one a push carried when the host quit or crashed stays below it.
+    if (this.newestOnly && kind !== "append" && seq > 0) {
+      let staying: ChunkListIndex | undefined
+      for (const older of SeqRowsSchema.parse(this.prepared("SELECT seq FROM versions WHERE unit = ? AND seq < ? ORDER BY seq DESC LIMIT ?").all(unit.id, seq, JUDGED_A_CAPTURE)))
+        if (!this.remoteHeld(unit.id, older.seq)) this.dropVersion(unit.id, older.seq, (staying ??= new ChunkListIndex(chunks)))
+    }
   }
 
-  /** Whether any remote is known to hold the unit's version `seq` as its head there (`remoteHolds`). */
+  /** Whether any remote is known to hold the unit's version `seq` as its head there (`remoteHolds`), or a push carries it to one (`pushing`). */
   protected remoteHeld(unit: number, seq: number): boolean {
+    for (const pin of this.pushing) if (pin.carried.get(unit) === seq) return true
     return Boolean(this.prepared("SELECT 1 FROM remote_session_units WHERE unit = ? AND head = ? LIMIT 1").get(unit, seq))
   }
 
@@ -439,20 +527,12 @@ export class RecordStoreCore {
    * does a forgotten session's (`forget`). No drop generation is raised: a capture that names one again takes it out
    * of the candidates (`namedAgain`), and the repack raises it when it drops. False when there was no such version.
    */
-  protected dropVersion(unit: number, seq: number, staying: Uint8Array, orphaned: Set<string> = new Set()): boolean {
+  protected dropVersion(unit: number, seq: number, staying: ChunkListIndex): boolean {
     const found = ContentVersionSchema.optional().parse(this.prepared("SELECT seq, kind, chunks FROM versions WHERE unit = ? AND seq = ?").get(unit, seq))
     if (!found) return false
-    // `orphaned`: hashes made candidates already, by a version dropped before this one in the same transaction.
-    if (!orphaned.size) for (let at = 0; at < staying.length; at += HASH_BYTES) orphaned.add(Buffer.from(staying.buffer, staying.byteOffset + at, HASH_BYTES).toString("latin1"))
     const orphan = this.prepared("INSERT OR IGNORE INTO orphans (hash) VALUES (?)")
-    const list = Buffer.from(found.chunks)
-    for (let at = 0; at < list.length; at += HASH_BYTES) {
-      const hash = list.subarray(at, at + HASH_BYTES)
-      const named = hash.toString("latin1")
-      if (orphaned.has(named)) continue
-      orphaned.add(named)
-      orphan.run(hash)
-    }
+    const list = Buffer.from(found.chunks.buffer, found.chunks.byteOffset, found.chunks.byteLength)
+    for (let at = 0; at < list.length; at += HASH_BYTES) if (!staying.has(list, at)) orphan.run(list.subarray(at, at + HASH_BYTES))
     this.prepared("DELETE FROM versions WHERE unit = ? AND seq = ?").run(unit, seq)
     return true
   }

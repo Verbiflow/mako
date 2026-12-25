@@ -26,8 +26,8 @@ type Call = { conversationId: string; held?: true; ended?: HeldWriteEnd }
 const calls = new Map<string, Call>()
 
 /**
- * This window's answers whose own call ended before the host said how they ended (its 45 s wait, or a held answer's
- * failure), by id to their conversation: the host's word (`held-writes`) is said as it comes.
+ * This window's answers whose own call ended before the host said how they ended (it timed out, or a held answer's
+ * call failed), by id to their conversation: the host's word (`held-writes`) is said as it comes.
  */
 const waited = new Map<string, string>()
 
@@ -41,8 +41,10 @@ const LEFT = "mako.answer-left."
 const leftKey = (requestId: string) => LEFT + encodeURIComponent(clientStorageScope()) + "." + requestId
 
 /**
- * How long a window's own call can be out (the host connection's wait, 45 s): one given longer ago has no window's call
- * out for it any more. Its window said its end, holds it for the host's word (the host lists it), or is gone.
+ * How long a window's answer can take to reach its host. The call itself can be out far longer (each try waits five
+ * minutes of silence, `callRuntime`), but the host lists an answer for another device from its first try until it ends
+ * (`heldAnswers`), and answers one for this Mac at once: one given longer ago that the host doesn't list has no
+ * window's call out for it. Its window said its end, holds it for the host's word, or is gone.
  */
 const CALL_MS = 45_000
 
@@ -265,7 +267,7 @@ export async function answerLiveApproval(id: string, requestId: string, response
     return settled(id, requestId)
   }
   // Its host held the answer: how it ended is the host's word (`heldAnswersChanged`), said now if it came while the call
-  // was out, or as it comes. This window may have stopped waiting (45 s) while the host still sends it, or the person
+  // was out, or as it comes. This window's call may have timed out while the host still sends it, or the person
   // took it back, in this window or another, and the call failed with that.
   if (call.held) {
     if (call.ended) return claim(requestId) && hostEnded(call.ended)

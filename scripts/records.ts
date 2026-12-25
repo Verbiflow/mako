@@ -52,7 +52,11 @@ import { storeReader } from "./decode-compare.ts"
  *                                          drops each copy's versions but its newest and the one the account holds,
  *                                          then repacks: what only they named is dropped and mostly dead packs
  *                                          rewritten; --dry-run reads the store read-only and says what that would
- *                                          drop and give back; --vacuum gives the index's freed pages back to the disk
+ *                                          drop and give back; --vacuum gives the index's freed pages back to the disk.
+ *                                          Refused while a running Mako that captured or pushed since it opened the
+ *                                          store holds its owner's lock, and stopped at the next turn once one does:
+ *                                          its push keeps what it carries only in its own memory, and this would drop
+ *                                          it (Mako drops the rest itself, once)
  *   stats                                  units, versions, chunks, bytes before and after compression
  *   verify                                 read every chunk back and check its hash
  *
@@ -156,26 +160,16 @@ if (command === "supersede") {
     }
     process.exit(0)
   }
-  const copiesStore = new RecordStore(copies, new NativeStores(false), { newestOnly: true })
-  try {
-    const dropped = await copiesStore.supersede()
-    console.log(`${dropped.versions} superseded versions of ${dropped.units} units dropped in ${dropped.ms} ms`)
-    const report = await copiesStore.repack({ group: false })
-    if (!report.ran) console.log("Another repack holds the store's repack lock: the chunks wait for the next")
-    else console.log(`${report.dropped} chunks dropped (${size(report.droppedBytes)}), ${report.copied} copied (${size(report.copiedBytes)}), ${report.packsRemoved} packs removed; packs ${size(report.packBytesBefore)} → ${size(report.packBytesAfter)} in ${report.ms} ms`)
-  } finally {
-    await copiesStore.close()
-  }
-  if (flag("--vacuum")) {
-    const { DatabaseSync } = await import("node:sqlite")
-    const db = new DatabaseSync(join(copies, "records.sqlite"), { timeout: 60_000 })
-    try {
-      const before = (await stat(join(copies, "records.sqlite"))).size
-      db.exec("VACUUM")
-      console.log(`Index ${size(before)} → ${size((await stat(join(copies, "records.sqlite"))).size)}`)
-    } finally {
-      db.close()
-    }
+  // A running host keeps what its pushes carry only in its own memory: nothing here drops while one holds the store.
+  const { stoppedText, supersedeOutside } = await import("../packages/sessions/src/supersede-outside.ts")
+  const done = await supersedeOutside(copies, { vacuum: flag("--vacuum") })
+  if (done.swept) console.log(`${done.swept.versions} superseded versions of ${done.swept.units} units dropped in ${done.swept.ms} ms${done.swept.stopped ? ", then stopped" : ""}`)
+  if (done.repack && !done.repack.ran) console.log("Another repack holds the store's repack lock: the chunks wait for the next")
+  else if (done.repack) console.log(`${done.repack.dropped} chunks dropped (${size(done.repack.droppedBytes)}), ${done.repack.copied} copied (${size(done.repack.copiedBytes)}), ${done.repack.packsRemoved} packs removed; packs ${size(done.repack.packBytesBefore)} → ${size(done.repack.packBytesAfter)} in ${done.repack.ms} ms`)
+  if (done.vacuum) console.log(`Index ${size(done.vacuum.before)} → ${size(done.vacuum.after)}`)
+  if (done.stopped) {
+    console.error(stoppedText(done.stopped))
+    process.exit(1)
   }
   process.exit(0)
 }

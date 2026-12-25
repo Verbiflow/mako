@@ -49,7 +49,6 @@ export interface SupersedePlan {
   ms: number
 }
 
-const UnitSeqSchema = z.lazy(() => z.object({ unit: z.number(), seq: z.number() }))
 const ChunksSchema = z.lazy(() => z.object({ chunks: z.instanceof(Uint8Array) }))
 const DroppedSchema = z.lazy(() => z.object({ unit: z.number(), chunks: z.instanceof(Uint8Array), bytes: z.number() }))
 const ChunkSchema = z.lazy(() => z.object({ hash: z.instanceof(Uint8Array), pack: z.number(), stored: z.number() }))
@@ -151,11 +150,6 @@ export function supersededTable(db: DatabaseSync): number {
     INSERT INTO temp.superseded (unit, seq) SELECT v.unit, v.seq FROM temp.whole w JOIN versions v ON v.unit = w.unit AND v.seq < w.seq WHERE true ${held};
   `)
   return count(db, "SELECT count(*) AS n FROM temp.superseded")
-}
-
-/** The superseded versions `supersededTable` listed, a unit's at a time in order, at most `most` of them past `after`. */
-export function supersededPage(db: DatabaseSync, after: { unit: number; seq: number }, most: number): Array<{ unit: number; seq: number }> {
-  return UnitSeqSchema.array().parse(db.prepare("SELECT unit, seq FROM temp.superseded WHERE (unit, seq) > (?, ?) ORDER BY unit, seq LIMIT ?").all(after.unit, after.seq, most))
 }
 
 function count(db: DatabaseSync, sql: string): number {
