@@ -17,6 +17,7 @@ import { SCHEMA_VERSION } from "../dist/record-format.js"
 import { RecordStore } from "../dist/record-store.js"
 import { ChunkListIndex } from "../dist/record-store-core.js"
 import { RecordSync } from "../dist/record-sync.js"
+import { supersedeOutside } from "../dist/supersede-outside.js"
 import { writeStoreFormat } from "../dist/store-format.js"
 import { MemoryRemote } from "./memory-remote.mjs"
 
@@ -745,6 +746,59 @@ test("a sweep from outside a host stops in its turn when the host pins after the
     await host.close()
   } finally {
     await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("supersedeOutside stops at whichever step a host opens the store before: a turn, the repack or the vacuum", async () => {
+  const { supersede, repack, serially } = RecordStore.prototype
+  for (const at of ["turn", "repack", "vacuum"]) {
+    const folder = await mkdtemp(join(tmpdir(), `mako-copy-chunks-outside-${at}-`))
+    let host
+    let pushing
+    try {
+      const remote = new Gated("account/devices/d1/copies")
+      const copy = new Copy(folder)
+      await keptEvery(folder, copy, remote, 40, 0)
+      // A host opens: its push carries the newest version, and a capture supersedes it.
+      const opens = async () => {
+        host = openStore(folder, "store", COPIES)
+        pushing = await heldPush(new RecordSync(host, remote, { soleWriter: true }), remote)
+        await copy.write(host, 1)
+      }
+      let sweeping = null
+      let turns = 0
+      RecordStore.prototype.supersede = async function (...args) {
+        sweeping = this
+        const swept = await supersede.apply(this, args)
+        sweeping = null
+        if (at === "repack") await opens()
+        return swept
+      }
+      RecordStore.prototype.serially = async function (...args) {
+        if (at === "turn" && this === sweeping && (turns += 1) === 2) await opens()
+        return serially.apply(this, args)
+      }
+      RecordStore.prototype.repack = async function (...args) {
+        const report = await repack.apply(this, args)
+        if (at === "vacuum") await opens()
+        return report
+      }
+      const done = await supersedeOutside(join(folder, "store"), { vacuum: true })
+      Object.assign(RecordStore.prototype, { supersede, repack, serially })
+      assert.equal(done.stopped?.standing, "held", `${at}: stopped`)
+      assert.equal(done.swept?.stopped?.standing, at === "turn" ? "held" : undefined, `${at}: the sweep stopped only at a turn`)
+      assert.equal(done.repack !== null, at === "vacuum", `${at}: repacked only before the host opened`)
+      assert.equal(done.vacuum, null, `${at}: no vacuum while the host holds the store`)
+      const kept = versionsHeld(host)
+      assert.ok(kept.includes(39) && kept.includes(40), `${at}: the version the push carries and the newest stay (${kept})`)
+      pushing.door.go()
+      assert.ok((await pushing.push).report)
+      assert.deepEqual(await host.verify(), [])
+    } finally {
+      Object.assign(RecordStore.prototype, { supersede, repack, serially })
+      await host?.close()
+      await rm(folder, { recursive: true, force: true })
+    }
   }
 })
 

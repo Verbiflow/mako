@@ -10,7 +10,6 @@ import type { RecordRoot } from "../packages/sessions/src/harness-records.ts"
 import { RecordStore, taggedRow } from "../packages/sessions/src/record-store.ts"
 import { makoRecords, streamFiles, streamsOf, streamsRoot, STREAMS_ROOT, withStreams } from "../packages/sessions/src/record-streams.ts"
 import { newestWriter, outdatedText, writersOf } from "../packages/sessions/src/record-writers.ts"
-import type { OwnerLock } from "../packages/sessions/src/record-intents.ts"
 import type { SupersedePlan } from "../packages/sessions/src/record-supersede.ts"
 import { storeReader } from "./decode-compare.ts"
 
@@ -161,47 +160,18 @@ if (command === "supersede") {
     }
     process.exit(0)
   }
-  // A running host keeps what its pushes carry only in its own memory: while one holds the store, nothing here drops,
-  // and the sweep stops at its next turn once one opens it (`RecordStore.supersede`). `--vacuum` asks the same first.
-  const { heldByAnother } = await import("../packages/sessions/src/record-intents.ts")
-  const held = (lock: OwnerLock) => lock.standing === "held"
-    ? `A running Mako has this store open (${lock.path}): a push of its may carry a version this would drop. Quit Mako and run this again`
-    : `${lock.path} can't be opened to ask whether a running Mako holds it (it may be another account's): this drops nothing until it can`
-  const copiesStore = new RecordStore(copies, new NativeStores(false), { newestOnly: true })
-  let stopped: OwnerLock | null = null
-  try {
-    stopped = await copiesStore.heldElsewhere()
-    if (!stopped) {
-      const dropped = await copiesStore.supersede({ watch: copiesStore.ownersWatch() })
-      stopped = dropped.stopped ?? null
-      console.log(`${dropped.versions} superseded versions of ${dropped.units} units dropped in ${dropped.ms} ms${dropped.stopped ? ", then stopped" : ""}`)
-      // The chunks only what was dropped named: a repack now could drop what a push of a host that opened meanwhile carries.
-      stopped ??= await copiesStore.heldElsewhere()
-      if (!stopped) {
-        const report = await copiesStore.repack({ group: false })
-        if (!report.ran) console.log("Another repack holds the store's repack lock: the chunks wait for the next")
-        else console.log(`${report.dropped} chunks dropped (${size(report.droppedBytes)}), ${report.copied} copied (${size(report.copiedBytes)}), ${report.packsRemoved} packs removed; packs ${size(report.packBytesBefore)} → ${size(report.packBytesAfter)} in ${report.ms} ms`)
-      }
-    }
-  } finally {
-    await copiesStore.close()
-  }
-  const vacuum = flag("--vacuum")
-  if (!stopped && vacuum) stopped = await heldByAnother(copies, "")
-  if (stopped) {
-    console.error(held(stopped))
+  // A running host keeps what its pushes carry only in its own memory: nothing here drops while one holds the store.
+  const { supersedeOutside } = await import("../packages/sessions/src/supersede-outside.ts")
+  const done = await supersedeOutside(copies, { vacuum: flag("--vacuum") })
+  if (done.swept) console.log(`${done.swept.versions} superseded versions of ${done.swept.units} units dropped in ${done.swept.ms} ms${done.swept.stopped ? ", then stopped" : ""}`)
+  if (done.repack && !done.repack.ran) console.log("Another repack holds the store's repack lock: the chunks wait for the next")
+  else if (done.repack) console.log(`${done.repack.dropped} chunks dropped (${size(done.repack.droppedBytes)}), ${done.repack.copied} copied (${size(done.repack.copiedBytes)}), ${done.repack.packsRemoved} packs removed; packs ${size(done.repack.packBytesBefore)} → ${size(done.repack.packBytesAfter)} in ${done.repack.ms} ms`)
+  if (done.vacuum) console.log(`Index ${size(done.vacuum.before)} → ${size(done.vacuum.after)}`)
+  if (done.stopped) {
+    console.error(done.stopped.standing === "held"
+      ? `A running Mako has this store open (${done.stopped.path}): a push of its may carry a version this would drop. Quit Mako and run this again`
+      : `${done.stopped.path} can't be opened to ask whether a running Mako holds it (it may be another account's): this drops nothing until it can`)
     process.exit(1)
-  }
-  if (vacuum) {
-    const { DatabaseSync } = await import("node:sqlite")
-    const db = new DatabaseSync(join(copies, "records.sqlite"), { timeout: 60_000 })
-    try {
-      const before = (await stat(join(copies, "records.sqlite"))).size
-      db.exec("VACUUM")
-      console.log(`Index ${size(before)} → ${size((await stat(join(copies, "records.sqlite"))).size)}`)
-    } finally {
-      db.close()
-    }
   }
   process.exit(0)
 }
