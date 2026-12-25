@@ -4,7 +4,7 @@
 // turns the watcher's clock into the driver's.
 import assert from "node:assert/strict"
 import test from "node:test"
-import { listedAfter, listedWords, listingTimes, openedFor, railOpen, readFailure, stampedBefore, untilWatched, within } from "./lib/scorecard-rail-open.ts"
+import { listedAfter, listedWords, listingTimes, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched, within } from "./lib/scorecard-rail-open.ts"
 
 function store() {
   const listed = new Map<string, { kind: string }>()
@@ -150,6 +150,24 @@ test("an owner that never knows it's watched fails once its deadline passes, say
   await assert.rejects(untilWatched(async () => (asked++, 1), 2, 120, "main and approvals through the cloud", time),
     /^Error: the owner's host never knew the watcher followed main and approvals through the cloud: it knew of 1 of 2 within 120 ms$/)
   assert.equal(asked, 4, "asked at 0, 50, 100 and 150 ms: once past its deadline, no more")
+})
+
+test("the owner's count is read from the cloud's word through the cloud, and from its own listener over a direct route", async () => {
+  const asked: string[] = []
+  const readings: Record<string, unknown> = {
+    "mako:sync-readings": { at: 1, follows: [], owner: { watched: 2, compact: 0, negotiated: true, resent: 0, notices: 0 } },
+    "mako:direct-routes-reading": { on: true, lan: [], tailnet: undefined, server: { connections: 1, watched: 1, updates: 0 } },
+  }
+  const call = async (channel: string) => {
+    asked.push(channel)
+    return readings[channel]
+  }
+  assert.equal(await ownerWatched(false, call)(), 2)
+  assert.equal(await ownerWatched(true, call)(), 1)
+  assert.deepEqual(asked, ["mako:sync-readings", "mako:direct-routes-reading"])
+  // A host with nothing watched yet says no count: none.
+  assert.equal(await ownerWatched(false, async () => ({ at: 1, follows: [] }))(), 0)
+  assert.equal(await ownerWatched(true, async () => ({ on: false, lan: [] }))(), 0)
 })
 
 test("a read that fails or is refused says the desk's words; one that read, or gave nothing without failing, says none", async () => {

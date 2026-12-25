@@ -1,3 +1,5 @@
+import { z } from "zod"
+
 /** The part of a desk's store a rail open reads: which conversations it lists, and word of each change. */
 export interface ListingStore {
   get: () => { conversations: Readonly<Record<string, { kind: string } | undefined>> }
@@ -158,4 +160,19 @@ export async function untilWatched(watched: () => Promise<number>, count: number
     if (clock.now() >= deadline) throw new Error(`the owner's host never knew the watcher followed ${what}: it knew of ${known} of ${count} within ${within(withinMs)}`)
     await clock.pause(everyMs)
   }
+}
+
+// How many of the owner's conversations it knows are watched: through the cloud, and on its own direct listener.
+const OwnerWatchedSchema = z.object({ owner: z.object({ watched: z.number() }).optional() })
+const DirectWatchedSchema = z.object({ server: z.object({ watched: z.number() }).optional() })
+
+/**
+ * How many conversations the owner's host knows are watched, read by `call` (a host call on the owner, by channel):
+ * through the cloud, what the cloud told it (its sync readings' `owner.watched`); over a direct route, what its own
+ * listener serves (`server.watched`). None where the reading has none yet.
+ */
+export function ownerWatched(direct: boolean, call: (channel: string) => Promise<unknown>): () => Promise<number> {
+  return direct
+    ? async () => DirectWatchedSchema.parse(await call("mako:direct-routes-reading")).server?.watched ?? 0
+    : async () => OwnerWatchedSchema.parse(await call("mako:sync-readings")).owner?.watched ?? 0
 }

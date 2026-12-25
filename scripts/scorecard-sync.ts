@@ -19,7 +19,7 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
-import { listedAfter, listedWords, listingTimes, openedFor, railOpen, readFailure, stampedBefore, untilWatched } from "./lib/scorecard-rail-open.ts"
+import { listedAfter, listedWords, listingTimes, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched } from "./lib/scorecard-rail-open.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -119,9 +119,6 @@ type Kind = (typeof KINDS)[number]
 const TextSchema = z.string()
 const CountSchema = z.number()
 const RailOpenedSchema = z.object({ listedAt: z.number(), relisted: z.literal(true).optional(), failed: z.string().optional() })
-// How many of the owner's conversations it knows are watched: through the cloud, and on its own direct listener.
-const OwnerWatchedSchema = z.object({ owner: z.object({ watched: z.number() }).optional() })
-const DirectWatchedSchema = z.object({ server: z.object({ watched: z.number() }).optional() })
 const MaybeCountSchema = z.number().optional()
 const FlagSchema = z.boolean()
 const JsonSchema = z.json()
@@ -917,9 +914,7 @@ async function driver(): Promise<void> {
   // subscribe reached the cloud; over `--direct`, its own listener serving them (`server.watched`), the route the
   // report names. Only the watcher watches, so the count is enough. The driver asks over its own channel to the owner,
   // which the cloud's delay doesn't slow.
-  const watchedBy = values.direct
-    ? async () => DirectWatchedSchema.parse(await owner.ask("call", { channel: "mako:direct-routes-reading", args: [] })).server?.watched ?? 0
-    : async () => OwnerWatchedSchema.parse(await owner.ask("call", { channel: "mako:sync-readings", args: [] })).owner?.watched ?? 0
+  const watchedBy = ownerWatched(values.direct, (channel) => owner.ask("call", { channel, args: [] }))
   const watched = await untilWatched(watchedBy, 2, 60_000, `main and approvals ${values.direct ? "over the direct route" : "through the cloud"}`, { now, pause: sleep })
   progress(`the owner's host knew ${watched} of its conversations watched ${values.direct ? "over the direct route" : "through the cloud"}; measuring`)
   const notOpened = (kind: Kind) => opens[openedFor(kind)].failed !== undefined
