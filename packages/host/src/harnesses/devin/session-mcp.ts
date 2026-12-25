@@ -47,7 +47,11 @@ export async function prepareDevinMcp(
   const root = await mkdtemp(join(tmpdir(), "mako-devin-mcp-"))
   const source = env.XDG_CONFIG_HOME || join(homedir(), ".config")
   try {
-    const entries = await readdir(source, { withFileTypes: true })
+    // A home with no config folder yet (a new account's, a test's) has nothing to link.
+    const entries = await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return []
+      throw error
+    })
     for (const entry of entries) {
       if (entry.name !== "devin")
         await linkEntry(join(source, entry.name), join(root, entry.name))
