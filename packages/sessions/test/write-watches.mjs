@@ -59,7 +59,7 @@ try {
   const message = (text) => line("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text }] })
   const rollout = (id) => join(dated, `rollout-2026-12-24T10-00-00-${id}.jsonl`)
   const begin = (id) => line("session_meta", { id, cwd: home }) + line("turn_context", { model: "gpt-5.6-sol" }) + message(`Session ${id}`)
-  const ids = Array.from({ length: 12 }, (_, index) => `01a0f000-0000-7000-8000-${String(index).padStart(12, "0")}`)
+  const ids = Array.from({ length: 14 }, (_, index) => `01a0f000-0000-7000-8000-${String(index).padStart(12, "0")}`)
   const database = join(home, ".codex", "state_5.sqlite")
   const state = new DatabaseSync(database)
   state.exec("PRAGMA journal_mode=WAL; CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT, title TEXT, cwd TEXT, updated_at_ms INTEGER, thread_source TEXT, rollout_path TEXT)")
@@ -90,7 +90,7 @@ try {
 
   // A file replaced as its watch is made (in the same turn of the event loop, before macOS registers the watch) left
   // the watch on the file that went: a run heard none of its session's writes again.
-  const [replaced, shared, quiet, missing, failed, refused, vanishing, first, second, store, muted, raced] = ids
+  const [replaced, shared, quiet, missing, failed, refused, vanishing, first, second, store, muted, raced, third, fourth] = ids
   const early = watchRun(replaced)
   writeFileSync(`${rollout(replaced)}.next`, begin(replaced) + message("Rewritten whole as it was watched."))
   renameSync(`${rollout(replaced)}.next`, rollout(replaced))
@@ -252,6 +252,16 @@ try {
       await look()
     }, "a same-size rewrite of an unwatched file, at the next look")
 
+    // A refused file gone, then back: told once it's back, and the streak it's in isn't logged again.
+    const kept = readFileSync(rollout(refused))
+    await unlink(rollout(refused))
+    await look()
+    await toldOf(starved, async () => {
+      writeFileSync(rollout(refused), kept)
+      await look()
+    }, "a refused file gone and back, at the next look")
+    assert.equal(refusalsOf(rollout(refused)), 1, "a refused file gone and back in one streak is logged once")
+
     // A file gone between the look and its watch isn't a refusal: nothing is logged, and the look once it's back tells.
     refusing.set(rollout(vanishing), "ENOENT")
     const vanished = watchRun(vanishing)
@@ -265,7 +275,9 @@ try {
     // Two sessions kept in one file, as a shared store keeps them. The first run's watch is refused, the file is
     // written, and a second run's watch is refused too before the next look: the first run is told of that write,
     // which a second refusal must not take for its runs' last telling.
-    codex.entryPaths = (path) => (path === rollout(first) || path === rollout(second) ? [rollout(store)] : entryPaths(path))
+    const lateStore = join(home, ".codex", "late-store")
+    const storeOf = { [rollout(first)]: rollout(store), [rollout(second)]: rollout(store), [rollout(third)]: lateStore, [rollout(fourth)]: lateStore }
+    codex.entryPaths = (path) => (storeOf[path] ? [storeOf[path]] : entryPaths(path))
     refusing.set(rollout(store), "EMFILE")
     const before = watchRun(first)
     runs.push(before)
@@ -279,6 +291,13 @@ try {
     })
     assert.ok(missed > 0, "a write before a second run's refused watch is told to the first")
     assert.equal(refusalsOf(rollout(store)), 1, "and the refusal that goes on isn't logged again")
+    // A run joining a refused file nobody wrote since its runs were told tells nobody.
+    const joinTells = await since(before, async () => {
+      const joined = watchRun(second)
+      await delay(150)
+      joined.stop()
+    })
+    assert.equal(joinTells, 0, "a run joining an unwatched file nobody wrote tells nobody")
     // The second run's watch is made: the first run is told then, not at the next look.
     await toldOf(before, () => {
       appendFileSync(rollout(store), message("Written as the watch could be made."))
@@ -292,6 +311,15 @@ try {
     await toldOf(before, () => dying.emit("error", new Error("The watch failed.")), "a failed watch refused again")
     assert.equal(refusalsOf(rollout(store)), 2, "a second streak of refusals is logged once more")
     refusing.delete(rollout(store))
+
+    // A store not there at a run's first watch, which then appears unheard: a run joining it watches it at once, and the
+    // run already there is told, not left until the next look.
+    const waiting = watchRun(third)
+    runs.push(waiting)
+    assert.equal(heldOf(lateStore).watcher, null, "a file not there isn't watched")
+    writeFileSync(lateStore, "A store.\n")
+    await toldOf(waiting, () => runs.push(watchRun(fourth)), "a store that appeared unheard, once another run joins it")
+    assert.ok(heldOf(lateStore).watcher, "and it's watched at once")
 
     // A write the watch didn't hear before it failed is told, whether its watch is made again or refused.
     const unheard = watchRun(muted)

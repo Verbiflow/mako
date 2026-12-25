@@ -1952,9 +1952,9 @@ export class SessionCatalog {
       // Not watched: gone between the look and the watch, or no watch to be had (out of file handles, inotify's watches
       // used up, no permission). A watch of no file, so the root's next rename for it or the active look tries again.
       const why = error instanceof Error && "code" in error ? String(error.code) : String(error)
-      // The first refusal starts from the file as it is now: every caller but a run's first watch tells its runs next.
-      // One that goes on keeps the file as its runs were last told of it, which only the look that tells moves on
-      // (`checkWatched`), and is logged once, not at each look that tries again.
+      // A refusal starts a streak from the file as it is now, which every caller but a run's first watch tells its runs
+      // of next, and is logged. Within a streak only the look (`checkWatched`) tries again, and it alone moves the
+      // streak's file on, to the one it compared and told on: here a refusal only starts one.
       if (why !== "ENOENT" && !held.seen) {
         held.seen = held.file
         console.warn("A session's file could not be watched; its run is told at the 15 s look until it can be", file, why)
