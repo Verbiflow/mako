@@ -91,10 +91,20 @@ const { values } = parseArgs({
     /** Milliseconds each way the cloud is from both devices: a real gateway is tens off, which a direct route beats. */
     "cloud-delay": { type: "string", default: "0" },
     "records-absent": { type: "boolean", default: false },
-    /** The checkout whose host a device starts: this one, unless a test gives one whose `dist-electron/entry.js` stands in. */
+    /**
+     * A test's: the checkout whose host a device on this computer starts, this one unless a test gives one whose
+     * `dist-electron/entry.js` stands in; a driver whose devices are all here hands it on. A device killed outright leaves
+     * such a host to itself, since a driver's `endHost` knows a host only as this checkout's.
+     */
     "host-folder": { type: "string" },
+    /** A test's: a device's owner start waits, once its stand-in model is up, until the device's stop begins. */
+    "hold-start": { type: "boolean", default: false },
   },
 })
+// The test's options only where a test needs them: never for a run that reaches another computer.
+if (values["host-folder"] && (values.role === "device" ? values.listen !== undefined : values.remote !== undefined || values.owner !== "local"))
+  throw new Error("--host-folder is a test's, for a device on this computer or a driver with --owner local and no --remote")
+if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 
 const now = () => performance.timeOrigin + performance.now()
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -375,6 +385,10 @@ async function device(): Promise<void> {
           reply: (heard) => cardReply(heard, count),
         })
         modelUrl = model.url
+        if (values["hold-start"]) {
+          process.stderr.write("its start is held until its stop begins\n")
+          await stopping
+        }
       }
       writeFileSync(join(home, ".codex", "config.toml"), `openai_base_url = "${modelUrl}/v1"\nchatgpt_base_url = "${modelUrl}/backend-api"\n\n[features]\nplugins = false\n`)
       writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "mako-scorecard" }), { mode: 0o600 })
@@ -606,11 +620,17 @@ async function device(): Promise<void> {
   const removeFolders = (deadline: number, folders: OwnFolder[]) =>
     removeUnnamed({ folders, list: listProcessesHere, besides: [process.pid, process.ppid], remove: (path) => rmSync(path, { recursive: true, force: true, maxRetries: 5 }), stays, sleep, now: Date.now, deadline })
   let finished: Promise<void> | undefined
+  /** Settles as this device's stop begins, however it began: what a held start (`--hold-start`) waits for. */
+  let stopBegan: () => void = () => undefined
+  const stopping = new Promise<void>((resolve) => void (stopBegan = () => resolve()))
   /**
    * Stops the host, then removes this device's folders once nothing it started is left to write into them. Once, and
    * within `DEVICE_STOP_MS`, which its driver waits for.
    */
-  const finish = () => (finished ??= stopDevice({
+  const finish = () => {
+    if (finished) return finished
+    stopBegan()
+    return (finished = stopDevice({
     folders: () => deviceFolders({ root, hostFolder, remote: Boolean(values.listen), run: values.run }),
     quit: async () => {
       await quitHost(child, socket, client, stays)
@@ -618,6 +638,7 @@ async function device(): Promise<void> {
     },
     keep: Boolean(values.keep), removeFolders, exists: existsSync, contents: (path) => readdirSync(path, { recursive: true }).map(String), stays, sleep, now: Date.now,
   }))
+  }
   // The last resort, for an exit that came some other way: no time to wait for the host's own stop there, nor to look
   // for what it started, so its folders are left to its driver's cleanup or a later run's sweep.
   process.once("exit", () => killHost(child))

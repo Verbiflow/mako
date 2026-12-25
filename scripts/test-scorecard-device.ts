@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { createServer } from "node:net"
 import { join } from "node:path"
 import { z } from "zod"
-import { askStop, connected, peer, spawned, type Peer } from "./lib/scorecard-peer.ts"
+import { askStop, connected, peer, spawned, type Channel, type Peer } from "./lib/scorecard-peer.ts"
 
 // A device of scripts/scorecard-sync.ts, stopped as its driver stops it (`askStop`), before it started a host: its stop
 // (`stopDevice`) removes its folder once nothing names it, and says so in its answer when something still does. Its
@@ -19,13 +19,16 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /** What this test started besides its devices' own stops, ended however it goes. */
 const children: ReturnType<typeof spawn>[] = []
 
-async function start(more: string[] = []): Promise<{ it: Peer; folder: string }> {
-  const it = await peer("device", spawned(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--role", "device", "--root", base, ...more], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" }))
+async function start(more: string[] = []): Promise<{ it: Peer; folder: string; channel: Channel; said: () => string }> {
+  const channel = spawned(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--role", "device", "--root", base, ...more], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" })
+  let log = ""
+  channel.log?.on("data", (chunk: Buffer) => void (log += chunk.toString()))
+  const it = await peer("device", channel)
   // It says its folder on stderr just before it's ready, which may be read just after.
   for (const deadline = Date.now() + 5_000; !it.folders.size && Date.now() < deadline; ) await sleep(50)
   const [folder] = [...it.folders]
   assert.ok(folder && existsSync(folder), `a device says its folder, which it made: ${folder}`)
-  return { it, folder }
+  return { it, folder, channel, said: () => log }
 }
 
 /**
@@ -51,6 +54,19 @@ async function startRemote(): Promise<{ it: Peer; folder: string }> {
 
 const ended = (it: Peer) => Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)])
 try {
+  // A test's options, refused wherever a run reaches another computer, before it makes anything. Its remote is one that
+  // never resolves (RFC 6761), so a refusal that broke reaches no computer.
+  for (const [args, refused] of [
+    [["--host-folder", base, "--remote", "pc.invalid"], /--host-folder is a test's/],
+    [["--host-folder", base, "--owner", "remote"], /--host-folder is a test's/],
+    [["--host-folder", base, "--owner", "local", "--remote", "pc.invalid"], /--host-folder is a test's/],
+    [["--role", "device", "--host-folder", base, "--listen", "1", "--run", "0a1b2c3d"], /--host-folder is a test's/],
+    [["--hold-start"], /--hold-start is a test's/],
+    [["--role", "device", "--hold-start", "--listen", "1", "--run", "0a1b2c3d"], /--hold-start is a test's/],
+  ] as const) {
+    const refusal = spawnSync(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", ...args], { encoding: "utf8", timeout: 60_000, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" } })
+    assert.ok(refusal.status !== 0 && refused.test(refusal.stderr), `refused: ${args.join(" ")}: ${refusal.status} ${refusal.stderr.slice(-300)}`)
+  }
   {
     const { it, folder } = await start()
     assert.deepEqual(await askStop(() => it.ask("stop"), sleep), { left: [] }, "a device asked to stop answers that nothing stayed")
@@ -77,20 +93,27 @@ try {
     assert.equal(existsSync(folder), false, "having removed it")
     assert.ok(await ended(it), "and it ends")
   }
-  {
-    // A stop that comes while an owner's start waits for its stand-in model: that start goes no further, so no host is
-    // started after its folders were taken. Its host is a stand-in that only says it ran, never a real one.
-    const host = join(base, "host")
-    const ran = join(base, "host-ran")
-    mkdirSync(join(host, "dist-electron"), { recursive: true })
-    writeFileSync(join(host, "dist-electron", "entry.js"), `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "ran")\n`)
-    const { it, folder } = await start(["--host-folder", host])
+  // A stop that comes while an owner's start waits on its stand-in model, however the stop came (asked, a signal, its
+  // driver gone): that start goes no further, so no host is started after its folders were taken. The start is held
+  // there until the stop begins (`--hold-start`), and its host is a stand-in that only says it ran, never a real one.
+  const host = join(base, "host")
+  const ran = join(base, "host-ran")
+  mkdirSync(join(host, "dist-electron"), { recursive: true })
+  writeFileSync(join(host, "dist-electron", "entry.js"), `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "ran")\n`)
+  for (const how of ["asked", "SIGTERM", "its driver gone"] as const) {
+    const { it, folder, channel, said } = await start(["--host-folder", host, "--hold-start"])
     const starting = it.ask("start", { name: "owner", cloud: "http://127.0.0.1:9", owner: true }).then(() => "started", (error: Error) => error.message)
-    assert.deepEqual(await askStop(() => it.ask("stop"), sleep), { left: [] }, "a device stopped as its owner's start waits answers that nothing stayed")
-    assert.match(await starting, /this device is stopping, so its host isn't started/, "and its start goes no further")
-    assert.ok(await ended(it), "and it ends")
-    assert.equal(existsSync(ran), false, "no host was started")
-    assert.equal(existsSync(folder), false, "and its folder, with the owner's home made in it, is gone")
+    for (const deadline = Date.now() + 30_000; !said().includes("its start is held until its stop begins"); await sleep(50)) assert.ok(Date.now() < deadline, `its start is held (${how})`)
+    if (how === "asked") {
+      assert.deepEqual(await askStop(() => it.ask("stop"), sleep), { left: [] }, "a device stopped as its owner's start waits answers that nothing stayed")
+      assert.match(await starting, /this device is stopping, so its host isn't started/, "and its start goes no further")
+    } else if (how === "SIGTERM") channel.process?.kill("SIGTERM")
+    else channel.close()
+    assert.ok(await ended(it), `it ends (${how})`)
+    // A host started would say so within a second or two.
+    await sleep(2_000)
+    assert.equal(existsSync(ran), false, `no host was started (${how})`)
+    assert.equal(existsSync(folder), false, `and its folder, with the owner's home made in it, is gone (${how})`)
   }
 } finally {
   for (const child of children) child.kill("SIGKILL")
