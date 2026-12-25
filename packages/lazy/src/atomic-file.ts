@@ -43,6 +43,17 @@ function temporaryBeside(path: string, tag: string | undefined): string {
   return `${path}.${tag ? `${tag}-` : ""}${randomUUID()}.${process.pid}.tmp`
 }
 
+/** `syncDirectory`, for a write that can't wait: the rename it holds reaches the disk before this returns. */
+function syncDirectorySync(directory: string): void {
+  if (onWindows()) return
+  const descriptor = openSync(directory, "r")
+  try {
+    fsyncSync(descriptor)
+  } finally {
+    closeSync(descriptor)
+  }
+}
+
 async function syncDirectory(directory: string): Promise<void> {
   // Windows opens no directory to sync; NTFS journals the rename itself.
   if (onWindows()) return
@@ -118,4 +129,5 @@ export function writeFileAtomicallySync(path: string, data: string | Uint8Array,
     rmSync(temporary, { force: true })
     throw error
   }
+  if (durable) syncDirectorySync(dirname(path))
 }

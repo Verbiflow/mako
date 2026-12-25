@@ -18,9 +18,11 @@ import { duplexPair } from "node:stream"
 import { after, test } from "node:test"
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
-import { LIVE_FORM, PING, PONG, SUBPROTOCOL, WHOLE_LIVE_FORM, decodeReply, decodeRuntimeFrame, encodeGatewayFrame, encodeOperation, offeredCredential, sessionStream, threadStream, type Actor, type GatewayFrame, type LiveForm, type MediaHandler, type Subscription } from "@mako/protocol"
+import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, PING, clientEndpointPath, declaredLiveForm, PONG, SUBPROTOCOL, WHOLE_LIVE_FORM, decodeReply, decodeRuntimeFrame, encodeGatewayFrame, encodeOperation, offeredCredential, sessionStream, threadStream, type Actor, type GatewayFrame, type LiveForm, type MediaHandler, type Subscription } from "@mako/protocol"
 import { createFakeGateway, type FakeGatewayOptions, type GatewayLogLine } from "@mako/protocol/fake-gateway"
-import { compactLiveBatch, type LiveBatch } from "@mako/host/contracts/live-conversations"
+import { basePatchedLiveBatch, compactLiveBatch, expandLiveBatch, type CompactLiveBatch, type LiveBatch } from "@mako/host/contracts/live-conversations"
+import type { ThreadPage } from "@mako/sessions"
+import type { Entry } from "@mako/sessions/entries"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { BORROW_HOLD_MS, MachineRuntime, PASSING_EVENTS, type MachineRuntimeOptions } from "@mako/host/usage/machine-runtime"
 import { hostLog, hostWarn } from "@mako/host/base/host-log"
@@ -29,7 +31,7 @@ import { hostCallInput, hostOperations, hostReplyValue, toHostOperation } from "
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
 import type { LifecycleWork } from "@mako/host/contracts/app-lifecycle"
-import { encodeRuntimeEvent, readEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
+import { batchPayloadForm, encodeRuntimeEvent, readEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { cpuBetween, type CpuSample } from "@mako/host/usage/process-cpu"
 import { HostProfiler } from "@mako/host/usage/host-profile"
 import { ranOut, ticksSet } from "./lib/ran-out.ts"
@@ -417,10 +419,10 @@ test("a Thread's batches go compact while every reader reads that form, and whol
   })
   const reader = (live?: LiveForm) => cloud.gateway.connectClient(desktop, live ? { live } : {}).then((session) => session.subscribe({ stream: threadStream("th-1"), after: Number.MAX_SAFE_INTEGER }))
 
-  const compact = await reader(LIVE_FORM)
-  await reads(LIVE_FORM)
+  const compact = await reader(COMPACT_LIVE_FORM)
+  await reads(COMPACT_LIVE_FORM)
   agent.runtime.event("event", encodeRuntimeEvent(liveBatch(1)))
-  assert.deepEqual(await nextBatch(compact), { revision: 1, form: LIVE_FORM }, "compact while its one reader reads it")
+  assert.deepEqual(await nextBatch(compact), { revision: 1, form: COMPACT_LIVE_FORM }, "compact while its one reader reads it")
   // A reader of an older build comes: from the next batch on, whole for both.
   const whole = await reader()
   await reads(WHOLE_LIVE_FORM)
@@ -429,9 +431,9 @@ test("a Thread's batches go compact while every reader reads that form, and whol
   assert.deepEqual(await nextBatch(whole), { revision: 2, form: WHOLE_LIVE_FORM })
   // And goes: compact again, with nothing missed or heard twice by the reader that stayed.
   whole.close()
-  await reads(LIVE_FORM)
+  await reads(COMPACT_LIVE_FORM)
   agent.runtime.event("event", encodeRuntimeEvent(liveBatch(3)))
-  assert.deepEqual(await nextBatch(compact), { revision: 3, form: LIVE_FORM })
+  assert.deepEqual(await nextBatch(compact), { revision: 3, form: COMPACT_LIVE_FORM })
   // Read by nobody, it goes whole: whoever reads it next may read no other.
   compact.close()
   assert.deepEqual(formsSaid(lines), [{ form: 2, readers: 1, whole: 0 }, { form: 1, readers: 2, whole: 1 }, { form: 2, readers: 1, whole: 0 }, { form: 1, readers: 0, whole: 0 }], "each change logged with its readers")
@@ -450,11 +452,11 @@ test("a watched conversation's updates go compact while every watcher reads that
   const watcher = (live?: LiveForm) => cloud.gateway.connectClient(desktop, live ? { live } : {}).then((session) => session.subscribe({ stream: sessionStream(RUNTIME, "c-1"), after: 0 }))
   const reads = (compact: number) => agent.until(`${compact} conversation watched compact`, () => sessions.readings().watched === 1 && sessions.readings().compact === compact)
 
-  const compact = await watcher(LIVE_FORM)
+  const compact = await watcher(COMPACT_LIVE_FORM)
   await reads(1)
   assert.equal(sessions.readings().negotiated, true)
   sessions.own(liveBatch(1))
-  assert.deepEqual(await nextBatch(compact), { revision: 1, form: LIVE_FORM }, "compact while its one watcher reads it")
+  assert.deepEqual(await nextBatch(compact), { revision: 1, form: COMPACT_LIVE_FORM }, "compact while its one watcher reads it")
   const whole = await watcher()
   await reads(0)
   sessions.own(liveBatch(2))
@@ -463,9 +465,78 @@ test("a watched conversation's updates go compact while every watcher reads that
   whole.close()
   await reads(1)
   sessions.own(liveBatch(3))
-  assert.deepEqual(await nextBatch(compact), { revision: 3, form: LIVE_FORM })
+  assert.deepEqual(await nextBatch(compact), { revision: 3, form: COMPACT_LIVE_FORM })
   compact.close()
   assert.deepEqual(formsSaid(lines), [{ form: 2, readers: 1, whole: 0 }, { form: 1, readers: 2, whole: 1 }, { form: 2, readers: 1, whole: 0 }], "each change logged with its watchers")
+})
+
+/** A conversation's history page of `turns` turns, as a turn's end reads it back. */
+function historyPage(turns: number): ThreadPage {
+  const entries: Entry[] = Array.from({ length: turns }, (_, at) => [
+    { type: "user" as const, id: `user-${at}`, text: `Turn ${at}: say what's left of the plan.` },
+    { type: "text" as const, id: `answer-${at}`, text: `Turn ${at}: ${"what's left is written out here. ".repeat(6)}` },
+  ]).flat()
+  return { ref: { harness: "codex", nativeId: "native-1", path: "/records/rollout.jsonl", bytes: turns * 1_000, updatedAt: "2026-12-24T00:00:00Z" }, entries, start: 0, total: entries.length, hasEarlier: false }
+}
+
+/** A turn's end that adds its entries to the page: the batch, its compact form, and the page as what changed of `before`'s. */
+function pageBatch(revision: number, before: ThreadPage, after: ThreadPage): Extract<HostEvent, { type: "live-batch" }> {
+  const batch: LiveBatch = { id: "c-1", revision, updates: [], base: after, baseCoveredBlocks: 0 }
+  const compact = compactLiveBatch(batch, { blocks: [], requests: [] })
+  return { type: "live-batch", batch, compact, patched: basePatchedLiveBatch(compact, before) }
+}
+
+const PageHeardSchema = z.object({ batch: z.looseObject({ revision: z.number(), base: z.unknown().optional(), basePatch: z.unknown().optional() }) })
+/** The next batch a watcher hears: its revision, the live form it came in, whether it carried its page whole or as what changed, and its size. */
+async function heardPage(reader: Subscription) {
+  let text = (await reader.next(5_000)).event.text
+  // A subscription's first frame says the stream's head; anything after it here is a batch.
+  if (NoticeSchema.safeParse(JSON.parse(text)).data?.streamNotice === "head") text = (await reader.next(5_000)).event.text
+  const line = readEventLine(text)
+  if (line?.type !== "live-batch") throw new Error(`not a batch: ${text.slice(0, 200)}`)
+  const { batch: fields } = PageHeardSchema.parse(JSON.parse(line.payload))
+  // SAFETY: the same batch, as the owner's host wrote it and a window reads it (`CompactLiveBatch`).
+  const batch = (JSON.parse(line.payload) as { batch: CompactLiveBatch }).batch
+  const page = fields.basePatch !== undefined ? "patch" : fields.base !== undefined ? "whole" : "none"
+  return { revision: fields.revision, form: batchPayloadForm(line.payload), page, batch, chars: text.length }
+}
+
+test("a watched conversation whose watchers all read page patches is sent its history page as what changed through the gateway, and whole again while a compact watcher watches", async () => {
+  const cloud = await machineGateway()
+  const sessions = new SessionPublisher({ rows: () => undefined })
+  const agent = machineAgent({ dataRoot: join(scratch, "watch-pages"), sessions })
+  await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello"))
+  agent.tell({ type: "link", gatewayUrl: cloud.url, runtimeId: RUNTIME, credential: CREDENTIAL, machine: "m-0123456789abcdef", generation: 1 })
+  await agent.until("enrolled", () => agent.state()?.link === "connected")
+  // Each says its form on its connection's URL, read as the gateway reads it (`declaredLiveForm`).
+  const said = (live: LiveForm) => declaredLiveForm(new URL(clientEndpointPath({ kind: "runtime", runtimeId: RUNTIME }, live), "wss://gateway.example"))
+  const watcher = (live: LiveForm) => cloud.gateway.connectClient(desktop, { live: said(live) }).then((session) => session.subscribe({ stream: sessionStream(RUNTIME, "c-1"), after: 0 }))
+  const reads = (compact: number, patched: number) => agent.until(`${patched} of ${compact} compact conversations watched as page patches`,
+    () => sessions.readings().watched === 1 && sessions.readings().compact === compact && sessions.readings().patched === patched)
+  const pages = [historyPage(40), historyPage(41), historyPage(42), historyPage(43)]
+
+  const patches = await watcher(BASE_PATCH_LIVE_FORM)
+  await agent.until("the conversation watched", () => sessions.readings().watched === 1 && sessions.readings().compact === 1)
+  sessions.own(pageBatch(1, pages[0]!, pages[1]!))
+  const first = await heardPage(patches)
+  assert.deepEqual([first.revision, first.form, first.page], [1, BASE_PATCH_LIVE_FORM, "patch"], "the page as what changed while its one watcher reads that")
+  assert.deepEqual(expandLiveBatch(first.batch, { blocks: [], base: pages[0]! }).batch.base, pages[1], "which, read against the page it holds, is the page after")
+  assert.ok(first.chars * 10 < JSON.stringify(pages[1]).length, `far fewer characters (${first.chars}) than the page whole`)
+
+  // A watcher of an older build comes: from the next batch on, the page goes whole, compact, to both.
+  const compact = await watcher(COMPACT_LIVE_FORM)
+  await reads(1, 0)
+  sessions.own(pageBatch(2, pages[1]!, pages[2]!))
+  for (const reader of [patches, compact]) {
+    const heard = await heardPage(reader)
+    assert.deepEqual([heard.revision, heard.form, heard.page], [2, COMPACT_LIVE_FORM, "whole"])
+  }
+  compact.close()
+  await reads(1, 1)
+  sessions.own(pageBatch(3, pages[2]!, pages[3]!))
+  const back = await heardPage(patches)
+  assert.deepEqual([back.revision, back.form, back.page], [3, BASE_PATCH_LIVE_FORM, "patch"], "page patches again once it's gone")
+  patches.close()
 })
 
 test("a watched conversation's running js steps reach the watchers that read passing state at most once a second, unnumbered, the newest each time, and its end at once", async () => {
@@ -636,7 +707,8 @@ test("a machine that woke keeps a connection that survived its pause, and replac
   })
   const replacedMs = Date.now() - woke
   assert.ok(replacedMs >= 1_400, `replaced only once the probe went unanswered (${replacedMs} ms)`)
-  assert.ok(waits.includes(1_500), `the probe that ran out was its 1.5 s: ${waits.filter((ms) => ms >= 1_000).join(", ")} ms`)
+  // Its 1.5 s run past the connection's round trip, a few milliseconds on loopback.
+  assert.ok(waits.some((ms) => ms >= 1_500 && ms < 1_600), `the probe that ran out was its 1.5 s past the round trip: ${waits.filter((ms) => ms >= 1_000).join(", ")} ms`)
   assert.equal(cloud.upgrades(), before + 1, "by the successor opened at the wake, with no connection opened after the probe")
   await agent.until("the agent told the link is back", () => agent.state()?.lastWake?.how === "replaced")
 })

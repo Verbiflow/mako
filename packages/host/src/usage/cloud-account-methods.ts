@@ -23,7 +23,7 @@ import type { TreeEvidence, TreeEvidenceAsk, TreeEdgeAnswer, TreeEdgeAsk, TreeNo
 import type { ApiRunBoundAnswer, ApiRunBoundAsk, ApiRunHanded, ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import type { ApexMailAnswer } from "@mako/protocol/apex-mail"
 import type { JsonValue } from "../contracts/json.js"
-import type { Advertisement, Payload, RuntimeMediaHandler } from "@mako/protocol"
+import type { Advertisement, LiveForm, Payload, RuntimeMediaHandler } from "@mako/protocol"
 import { declareScreenViewMethods } from "./device-screens.js"
 import type { ScreenInputEvent } from "../contracts/screen-view.js"
 import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
@@ -38,6 +38,7 @@ import type { SessionListings } from "@mako/protocol/thread-listing"
 import type { WaitingInput, WaitingMessage } from "@mako/protocol/waiting"
 import type { AccessChoices as AccountAccessChoices, AccessChoicesAnswer } from "@mako/protocol/access-choices"
 import type { AccountPreferences, PreferencesAccount } from "../contracts/preferences.js"
+import type { DirectTail } from "../contracts/direct-routes.js"
 import type { SessionPublishing } from "./machine-runtime.js"
 import type { ContinueState } from "@mako/protocol/continues"
 import type { ThreadTaking } from "@mako/protocol/thread-taking"
@@ -417,6 +418,16 @@ interface HarnessSignInSharing {
 }
 
 /**
+ * What a follower that left this device's direct route is told it missed there (`mako:direct-tail`): null where nothing
+ * kept reaches back so far, or the conversation is no longer published from here (unpublished or archived while its
+ * tail lingered), so it isn't read from a tail it may no longer read.
+ */
+export function directTailAnswer(direct: Pick<DirectRoutesHost, "tail"> | undefined, sessions: Pick<SessionPublishing, "published"> | undefined, conversation: string, after: number, reads: LiveForm): DirectTail | null {
+  if (sessions?.published?.(conversation) === false) return null
+  return direct?.tail(conversation, after, reads) ?? null
+}
+
+/**
  * The Mako account, against the cloud `cloudUrl` names; a build without one says so and offers nothing.
  * A fixture desk signs in only to a cloud on this Mac, and is given secrets kept in memory, so its profile isn't written.
  */
@@ -464,7 +475,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
    * a Linux machine's own host, never a fixture desk's nor a cloud machine's, whose only way in is the gateway. A test
    * hands in its own Tailscale and interfaces.
    */
-  directRoutes?: Pick<DirectRoutesHostOptions, "tailscale" | "addresses" | "fetch" | "off">
+  directRoutes?: Pick<DirectRoutesHostOptions, "tailscale" | "addresses" | "saidPort" | "fetch" | "off">
   watchNetwork?: CloudAccountOptions["watchNetwork"]
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
   /** Device grants here (`DeviceTrustHost`): the account's word that its trust changed, a gap, or a new link. */
@@ -761,6 +772,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:cloud-account", () => cloud.ready())
   // Another device asks, through the gateway, how else this one is reached (`@mako/protocol/direct-routes`).
   methods.handle("mako:direct-routes", () => direct?.routes() ?? { runtimeId: "", routes: [] })
+  // A follower that left this device's direct route for the gateway asks what it missed there (`askDirectTail`); null
+  // where nothing kept reaches back so far, and it reads the conversation again.
+  methods.handle("mako:direct-tail", (conversation: string, after: number, reads: LiveForm) => directTailAnswer(direct, sessions, conversation, after, reads))
   methods.handle("mako:direct-routes-reading", () => direct?.reading() ?? { on: false, lan: [], tailnet: undefined })
   methods.handle("mako:cloud-sign-in", () => cloud.signIn())
   methods.handle("mako:cloud-sign-in-cancel", () => cloud.cancelSignIn())

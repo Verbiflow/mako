@@ -18,6 +18,12 @@ export const EventFrameEnvelopeSchema = z.lazy(() => z
     /** The generation of the runtime that produced it; absent for events the object itself records. */
     generation: GenerationSchema.optional(),
     correlationId: CorrelationIdSchema.optional(),
+    /**
+     * A watched conversation's update: the number its owner gave it (`live`'s `n`), the same on every route, so a
+     * follower moving between routes knows what it has. Sent only on a connection that said it reads it
+     * (`NUMBERED_PARAM`).
+     */
+    n: SeqSchema.optional(),
   })
   .strict())
 
