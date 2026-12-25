@@ -45,7 +45,8 @@ after(() => rm(scratch, { recursive: true, force: true }))
 type Answer = "pending" | "slow_down" | "approved" | "access_denied" | "expired_token"
 type FakeDevice = CloudDevice & { credential: string; removed: boolean }
 /** What the next code's polls hear, in order, and the lifetime and interval it's given. */
-type Plan = { answers: Answer[]; expiresIn: number; interval: number }
+/** `approvedMs`: how much later than at once the poll that's approved is answered, as on a slow path. */
+type Plan = { answers: Answer[]; expiresIn: number; interval: number; approvedMs?: number }
 
 /** The gateway's device grant, device tokens and links, in memory. `answers`: what each poll of the next code hears, in order. */
 async function fakeGateway(entitlements: string[] = ["cloud"]) {
@@ -114,6 +115,7 @@ async function fakeGateway(entitlements: string[] = ["cloud"]) {
         }
         devices.set(device.id, device)
         pending = undefined
+        if (plan.approvedMs) await sleep(plan.approvedMs)
         const connection = token(device.id)
         return send(200, { access_token: connection.token, token_type: "Bearer", expires_in: 300, refresh_token: device.credential, device: publicDevice(device), account })
       }
@@ -279,6 +281,16 @@ test("joining shows the code and where to confirm it, waits at the cloud's inter
   assert.deepEqual(records, [join("mako-sign-in", "cloud", "device.json")])
   assert.ok(!(await readFile(join(root, "secrets", records[0] ?? ""), "utf8")).includes(device.credential), "the credential is never in the clear")
   assert.equal(((await stat(store.keyFile)).mode & 0o777).toString(8), "600")
+})
+
+test("the approved poll brings the first token, and what it took times a viewer's first dial while no link shows the path", async () => {
+  const gateway = await fakeGateway()
+  gateway.plan.answers = ["approved"]
+  gateway.plan.approvedMs = 500
+  const box = machine({ url: gateway.url, secrets: machineStore(join(scratch, "timed")).secrets, links: false })
+  await box.accounts.join(() => {})
+  const timed = box.accounts.dialRoundTrip()
+  assert.ok(timed !== undefined && timed >= 500 && timed < 1_500, `the approved poll's ${timed} ms, with no link open`)
 })
 
 test("a host started after the join runs as that device, its runtime link connected", async () => {
