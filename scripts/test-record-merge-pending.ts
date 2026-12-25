@@ -270,12 +270,14 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
       // Every batch out: the frame, and the long answer's pace, are well past.
       await delay(300)
       const held = (): Held => {
+        // Read before the snapshot, which flushes what waits.
+        const known = told
         const snapshot = host.snapshot(id)!
         return {
           shown: capturedThread(snapshot, 0, true).entries.filter(late.is).length,
           base: snapshot.base?.entries.filter(late.is).length ?? 0,
           landed: snapshot.base?.ref.bytes === version,
-          covered: snapshot.baseCoveredBlocks ?? 0, blocks: snapshot.blocks.length, told,
+          covered: snapshot.baseCoveredBlocks ?? 0, blocks: snapshot.blocks.length, told: known,
         }
       }
       const read = held()
@@ -324,8 +326,13 @@ for (const harness of ["claude", "codex", "grok", "devin"]) {
 }
 // Covered past an entry only the record holds, as the record holds both; and the windows are told.
 {
-  const past = await sent({ ...lateCall, recorded: (entries) => lateCall.recorded([...entries, { type: "tool", id: "hidden", name: "Hidden", status: "completed", input: "" }]) }, "after")
-  assert.ok(past.settled.shown === 1 && past.settled.covered === 4 && past.settled.told === 4,
+  const past = await sent({
+    updates: [...lateCall.updates, { kind: "tool", id: "call-later", title: "Note", name: "Note", status: "completed", output: "noted again" }],
+    recorded: (entries) => [...lateCall.recorded(entries), { type: "tool", id: "hidden", name: "Hidden", status: "completed", input: "" },
+      { type: "tool", id: "call-later", name: "Note", status: "completed", input: "" }],
+    is: (entry) => entry.type === "tool" && entry.id === "call-later",
+  }, "after")
+  assert.ok(past.settled.shown === 1 && past.settled.covered === 5 && past.told === 5,
     `a late call the record held after an entry only it holds is in the conversation once, covered, and the windows are told (${JSON.stringify(past)})`)
   // A session that runs again is left to its turn's end, which merges what it said.
   const running = await sent({ ...lateCall, running: true }, "after")
