@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -96,10 +96,12 @@ try {
       const owner = new IntentOwner(folder)
       const lock = join(folder, "owners", `${owner.id}.lock`)
       let probing = true
+      // Each probe gives the loop its turn: one on macOS answers at once, and would keep the take from its own.
       const loop = async () => {
         while (probing) {
           await probeLock(lock)
           asked += 1
+          await new Promise((resolve) => setImmediate(resolve))
         }
       }
       const probes = [loop(), loop()]
@@ -111,6 +113,21 @@ try {
     }
     assert.ok(asked >= 100, `probed ${asked} times`)
     assert.equal(refused, 0, `owners refused their lock while it was probed: ${refused} of 100`)
+  }
+
+  // macOS: a probe that opened an owner's lock file in the instant between its making and its locking holds it as
+  // the owner tries, as one holding the file at the lock's name does here; the owner takes its lock all the same.
+  if (process.platform === "darwin") {
+    const owner = new IntentOwner(folder)
+    const lock = join(folder, "owners", `${owner.id}.lock`)
+    const probe = await takeLock(lock)
+    assert.ok(probe)
+    assert.equal(await owner.locked(), true, "the owner holds its lock though a probe held the file at its name")
+    await probe.release()
+    assert.equal(await probeLock(lock), "held", "and a probe now finds it held")
+    assert.deepEqual(readdirSync(join(folder, "owners")).filter((name) => name.startsWith(owner.id)), [`${owner.id}.lock`], "under its own name only")
+    await owner.release()
+    assert.equal(await probeLock(lock), "free")
   }
 
   // An intent's owner: running while its process holds its lock, gone once that process is killed.
