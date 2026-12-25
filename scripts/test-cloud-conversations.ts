@@ -1215,6 +1215,47 @@ for (const [said, answer] of [
  * `heard`: the connection carrying it is heard while it's open, as its heartbeat answering. Says when each subscription
  * was made, the follower's warnings, and its rereads.
  */
+test("a Mac whose first subscription to another device's conversation went through the gateway resumes the device's direct route by its owner's numbers, reading nothing again", async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "5a2c8e1f-7b3d-4f6a-9c0e-1d4b7a2f8e53"
+  const conversation = randomUUID()
+  const stream = sessionStream(`d-${studio}`, conversation)
+  const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${studio}`, build: "test", watch: () => {}, invoke: async (channel) => JSON.stringify({ channel }) })
+  after(() => studioRuntime.close())
+  const row: ListedSession = { session: randomUUIDFor(conversation), thread: "6b3d9f2a-8c4e-4a7b-8d1f-2e5c9a3b7f14", conversation, harness: "claude", title: "Read the logs", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  machine.account.onThreadListings = () => () => {}
+  // SAFETY: a batch as the Studio's live driver sends it, filled only as far as the router and summary read it.
+  const batch = runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision: 2, epoch: "e-1", updates: [], sessionChanges: { status: "running" } } } as never)).slice(0, -1)
+  const frame = (seq: number, text: string, n: number): EventFrame => ({ v: PROTOCOL_VERSION, stream, seq, at: new Date().toISOString(), n, event: Payload.encoded(text) })
+  // The gateway numbers the stream by its clock, the Studio's direct route by its owner's numbers; both say those.
+  const routes = [
+    [frame(5_000, streamNoticeText({ streamNotice: "head", head: 5_000, n: 7 }), 7), frame(5_001, batch, 8)],
+    [frame(DIRECT_SEQ_BASE + 9, streamNoticeText({ streamNotice: "head", head: DIRECT_SEQ_BASE + 9, n: 9 }), 9)],
+  ]
+  const asked: number[] = []
+  const gatewaySession = machine.account.session
+  machine.account.session = (...args) => {
+    const inner = gatewaySession(...args)
+    const subscribe = (request: Parameters<ClientSession["subscribe"]>[0], places?: Parameters<ClientSession["subscribe"]>[1]): Subscription => {
+      if (request.stream !== stream) return inner.subscribe(request, places)
+      asked.push(request.after)
+      const frames = routes.shift()
+      // Past the two routes it moves between: nothing more, until it's closed.
+      if (!frames) return { next: () => new Promise<EventFrame>(() => {}), close: () => {} }
+      return { next: async () => frames.shift() ?? Promise.reject(new RouteMovedError()), close: () => {} }
+    }
+    return { ...inner, subscribe }
+  }
+  const { router } = conversations(machine.account, join(scratch, "owner-numbers", "conversations.json"))
+  await router.start()
+  await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  await until("asked a third time", () => asked.length >= 3)
+  assert.deepEqual(asked.slice(0, 3), [0, 5_001, DIRECT_SEQ_BASE + 8], "on the direct route it's asked again after the owner's number it last heard, not read again")
+})
+
 async function idleFollower(name: string, ends: { error: () => Error; heard: boolean; alternate: boolean }) {
   const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
   const studio = "8d4f2a6b-3c1e-4b9d-a7f0-2e5c8b1d4a63"

@@ -42,6 +42,15 @@ export class SignedOutError extends Error {
 }
 
 /**
+ * What a browser's connection to `endpoint` opens, on the gateway or directly to a device: it reads the newest live form,
+ * passing state (steps and app hints, `ephemeral`) and each update's owner's number (`numbered`), which either route
+ * sends only to a connection that says so, and by which a follower is placed on either.
+ */
+export function browserEndpointPath(endpoint: ClientEndpoint): string {
+  return clientEndpointPath(endpoint, LIVE_FORM, { ephemeral: true, numbered: true })
+}
+
+/**
  * A gateway's refusal, as its problem document says it, with the correlation ID its logs carry. `problem`: the document
  * itself, for a refusal that carries more than words (a return's 409 carries the return's record).
  */
@@ -265,8 +274,7 @@ export class Gateway {
 
   async #open(endpoint: ClientEndpoint): Promise<MessageSocket> {
     const { token } = await this.connection()
-    // It reads passing state (steps and app hints, `ephemeral`), which the gateway sends only to a connection that says so.
-    const path = clientEndpointPath(endpoint, LIVE_FORM, true)
+    const path = browserEndpointPath(endpoint)
     const socket = new WebSocket(new URL(path, this.origin.replace(/^http/, "ws")), subprotocols(token))
     socket.binaryType = "arraybuffer"
     watchSocket(path, socket)
@@ -277,7 +285,7 @@ export class Gateway {
   async #openDirect(route: DirectRoute, endpoint: ClientEndpoint, signal: AbortSignal): Promise<MessageSocket> {
     const { token } = await this.connection()
     signal.throwIfAborted()
-    const path = clientEndpointPath(endpoint, LIVE_FORM, true)
+    const path = browserEndpointPath(endpoint)
     const socket = new WebSocket(new URL(path, route.url), subprotocols(token))
     socket.binaryType = "arraybuffer"
     watchSocket(path, socket)

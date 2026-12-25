@@ -649,7 +649,7 @@ export class WebConversations {
               probedAt = Date.now()
               continue
             }
-            const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text, ...frame.ephemeral && { ephemeral: true } })
+            const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text, ...frame.ephemeral && { ephemeral: true }, ...frame.n !== undefined && { n: frame.n } })
             if (verdict.kind === "notice" || verdict.kind === "reread") hearing ??= this.#gateway.session.heardOn?.(owner.stream, () => {
               failures = 0
             })

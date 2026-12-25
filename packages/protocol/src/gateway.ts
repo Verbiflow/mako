@@ -68,9 +68,11 @@ export interface ClientSession {
   watch(request: MediaWatchRequest): MediaWatch
 }
 
-/** How a client connects: the live form it reads (`live-form.ts`, said on its connection's URL), form 1 when unsaid. */
-/** How a client connects: the live form it reads, and whether it reads `ephemeral` frames (`EPHEMERAL_PARAM`). */
-export type ClientConnection = { live?: LiveForm; ephemeral?: boolean }
+/**
+ * How a client connects: the live form it reads (`live-form.ts`, said on its connection's URL), form 1 when unsaid;
+ * whether it reads `ephemeral` frames (`EPHEMERAL_PARAM`); and whether it reads the owner's numbers (`NUMBERED_PARAM`).
+ */
+export type ClientConnection = { live?: LiveForm; ephemeral?: boolean; numbered?: boolean }
 
 /**
  * What the conformance suite drives. The fake gateway implements it in memory; the real gateway

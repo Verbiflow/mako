@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import { Agent as HttpsAgent } from "node:https"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { after, beforeEach, test } from "node:test"
 import WebSocket from "ws"
 import {
@@ -17,6 +17,7 @@ import {
   Inbox,
   PING,
   PONG,
+  LINK_VERSION,
   PROTOCOL_VERSION,
   Payload,
   RouteMovedError,
@@ -27,6 +28,7 @@ import {
   subprotocols,
   type ClientSessionOverSockets,
   type EventFrame,
+  type GatewayClientFrame,
   type LiveForm,
   type MessageSocket,
   type Operation,
@@ -34,10 +36,11 @@ import {
   type Subscription,
 } from "@mako/protocol"
 import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } from "@mako/protocol/connection-token"
-import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, resumeOn, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { LINGER_MS, StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
-import { DIRECT_TAIL_BYTES, DirectWatchers } from "@mako/host/transport/direct-server"
+import { DIRECT_TAIL_BYTES, DirectWatchers, type DirectReader } from "@mako/host/transport/direct-server"
+import { DIRECT_KEPT, GATEWAY_KEPT, KeptUpdates } from "@mako/host/transport/kept-updates"
 import { directTailAnswer } from "@mako/host/usage/cloud-account-methods"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
 import { gatewayHostCalls } from "@mako/host/transport/gateway-client"
@@ -46,6 +49,8 @@ import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { CarriedOperations } from "@mako/host/transport/gateway"
 import { RouteCounts } from "@mako/host/transport/route-counts"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
+import { encodeRuntimeEvent, readEventLine, runtimeEventLine } from "@mako/host/contracts/runtime-value"
+import { NUMBERS_RESERVED, numberFloor, unreservedNumbers } from "@mako/host/base/update-numbers"
 
 /*
  * Direct routes, end to end in one process: a device's listener (`DirectRoutesHost`) on loopback with its own
@@ -102,6 +107,19 @@ const handler = async (operation: Operation): Promise<Reply> => {
   return { v: PROTOCOL_VERSION, id: operation.id, ok: true, value: Payload.encoded(JSON.stringify({ ran: operation.op })) }
 }
 let sink: Parameters<NonNullable<ConstructorParameters<typeof DirectRoutesHost>[0]["sink"]>>[0]
+// What the host's Session publisher holds and does: the owner's numbering of each conversation's updates, the last few
+// of each watched one kept for both routes, and each update sent to the direct watchers under its number.
+const published = new KeptUpdates(unreservedNumbers(1_000))
+const publish = (conversation: string, text: string): number => {
+  if (!sink?.watches(conversation)) {
+    published.pass(conversation)
+    return published.head(conversation)
+  }
+  const n = published.number(conversation)
+  published.keep(conversation, { n, text }, DIRECT_KEPT)
+  sink.live(conversation, text, { n })
+  return n
+}
 const tailscaleSaid: string[][] = []
 let tailscale: TailscaleRun = async (args) => {
   tailscaleSaid.push(args)
@@ -112,7 +130,10 @@ const hostOptions: ConstructorParameters<typeof DirectRoutesHost>[0] = {
   cloud: () => cloudUrl,
   ownToken: async () => token(mac),
   handle: (operation) => operations.run(operation, handler),
-  sink: (given) => (sink = given),
+  sink: (given) => {
+    sink = given
+    given?.from({ head: (conversation) => published.head(conversation), open: (conversation) => published.open(conversation), since: (conversation, after, reads) => published.since(conversation, after, reads), unwatched: (conversation) => published.drop(conversation) })
+  },
   tailscale: (args) => tailscale(args),
   addresses: () => ["127.0.0.1"],
   webSockets: () => import("ws"),
@@ -303,16 +324,15 @@ test("a watched conversation is numbered from far above any gateway's, kept, and
   assert.ok(notice.event.seq > DIRECT_SEQ_BASE, "above every number a gateway gives")
   await heardReads.next(2_000)
   assert.equal(sink?.watches(conversation), true)
-  sink!.live(conversation, "{\"one\":1}", { n: 7 })
-  sink!.live(conversation, "{\"one\":1}", { n: 7 })
+  publish(conversation, "{\"one\":1}")
   sink!.ephemeral(conversation, "{\"steps\":1}")
-  sink!.live(conversation, "{\"two\":2}", { n: 8 })
+  publish(conversation, "{\"two\":2}")
   const first = decodeGatewayClientFrame(await heardPlain.next(2_000))
   const second = decodeGatewayClientFrame(await heardPlain.next(2_000))
   assert.ok(first.type === "event" && second.type === "event")
   assert.equal(first.event.seq, notice.event.seq + 1)
   assert.equal(first.event.event.text, "{\"one\":1}")
-  assert.equal(second.event.seq, notice.event.seq + 2, "an update sent twice under one n is relayed once")
+  assert.equal(second.event.seq, notice.event.seq + 2, "numbered by the owner's numbers, one after another")
   const readsFrames = [await heardReads.next(2_000), await heardReads.next(2_000), await heardReads.next(2_000)].map((text) => decodeGatewayClientFrame(text).type)
   assert.deepEqual(readsFrames, ["event", "ephemeral", "event"])
   // A watcher back after a drop picks up from the tail.
@@ -335,7 +355,7 @@ test("a watched conversation is numbered from far above any gateway's, kept, and
 test("direct watchers get an update in the compact form only while every one of them reads it", () => {
   const got: Array<[string, string]> = []
   const forms = new Map<string, LiveForm>([["phone", COMPACT_LIVE_FORM], ["old", WHOLE_LIVE_FORM]])
-  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => forms.get(watcher) ?? WHOLE_LIVE_FORM, () => 1_000)
+  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => ({ form: forms.get(watcher) ?? WHOLE_LIVE_FORM, numbered: false }), () => 1_000)
   watchers.watch("c", "phone", 0)
   watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
   watchers.live("c", "whole 2", { n: 2 })
@@ -348,7 +368,7 @@ test("direct watchers get an update in the compact form only while every one of 
 test("another host watching directly hears a roster as what changed, while every watcher reads that form", () => {
   const got: Array<[string, string]> = []
   const forms = new Map<string, LiveForm>([["mac", DIRECT_LIVE_FORM], ["phone", COMPACT_LIVE_FORM]])
-  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => forms.get(watcher) ?? WHOLE_LIVE_FORM, () => 1_000)
+  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => ({ form: forms.get(watcher) ?? WHOLE_LIVE_FORM, numbered: false }), () => 1_000)
   watchers.watch("c", "mac", 0)
   watchers.live("c", "whole 1", { n: 1, compact: "compact 1", rostered: "rostered 1" })
   watchers.live("c", "whole 2", { n: 2, compact: "compact 2" })
@@ -361,7 +381,7 @@ test("another host watching directly hears a roster as what changed, while every
 test("another host watching directly hears a history page as what changed only while every watcher reads page patches", () => {
   const got: Array<[string, string]> = []
   const forms = new Map<string, LiveForm>([["mac", DIRECT_LIVE_FORM], ["older", ROSTER_LIVE_FORM]])
-  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => forms.get(watcher) ?? WHOLE_LIVE_FORM, () => 1_000)
+  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => ({ form: forms.get(watcher) ?? WHOLE_LIVE_FORM, numbered: false }), () => 1_000)
   assert.equal(DIRECT_LIVE_FORM, BASE_PATCH_LIVE_FORM)
   watchers.watch("c", "mac", 0)
   watchers.live("c", "whole 1", { n: 1, compact: "compact 1", rostered: "rostered 1", patched: "patched 1" })
@@ -374,40 +394,82 @@ test("another host watching directly hears a history page as what changed only w
   watchers.close()
 })
 
+/**
+ * A device's direct watchers fed as its Session publisher feeds them (`SessionPublisher.event`): each update numbered,
+ * and while watched kept for both routes (`KeptUpdates`) and sent to whoever watches.
+ */
+function fedWatchers(reader: (watcher: string) => DirectReader = () => ({ form: DIRECT_LIVE_FORM, numbered: false }), deliver: (watcher: string, frame: GatewayClientFrame) => void = () => {}) {
+  const kept = new KeptUpdates(unreservedNumbers(1_000))
+  const watchers = new DirectWatchers<string>(runtimeId, deliver, reader, () => 1_000)
+  watchers.from({ head: (conversation) => kept.head(conversation), open: (conversation) => kept.open(conversation), since: (conversation, after, reads) => kept.since(conversation, after, reads), unwatched: (conversation) => kept.drop(conversation) })
+  const live = (conversation: string, text: string, lines: { compact?: string; rostered?: string } = {}): number => {
+    if (!watchers.watches(conversation)) {
+      kept.pass(conversation)
+      return kept.head(conversation)
+    }
+    const n = kept.number(conversation)
+    kept.keep(conversation, { n, text, ...(lines.compact !== undefined && { compact: lines.compact }), ...(lines.rostered !== undefined && { formed: { line: lines.rostered, form: ROSTER_LIVE_FORM } }) }, DIRECT_KEPT)
+    watchers.live(conversation, text, { n, ...lines })
+    return n
+  }
+  return { kept, watchers, live }
+}
+
 test("a watcher back after its link dropped picks up the compact updates it missed, rather than reading again", () => {
   const got: string[] = []
-  const watchers = new DirectWatchers<string>(runtimeId, (_, frame) => void (frame.type === "event" && got.push(frame.event.event.text)), () => DIRECT_LIVE_FORM, () => 1_000)
+  const { watchers, live } = fedWatchers(undefined, (_, frame) => void (frame.type === "event" && got.push(frame.event.event.text)))
   const [head] = watchers.watch("c", "mac", 0)
   assert.ok(head?.type === "event")
   const seen = head.event.seq
   watchers.unwatch("c", "mac")
   watchers.watch("c", "other", 0)
-  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
-  watchers.live("c", "whole 2", { n: 2, compact: "compact 2", rostered: "rostered 2" })
+  live("c", "whole 1", { compact: "compact 1" })
+  live("c", "whole 2", { compact: "compact 2", rostered: "rostered 2" })
   const back = watchers.watch("c", "mac", seen).flatMap((frame) => frame.type === "event" ? [frame.event.event.text] : [])
-  assert.deepEqual(back.slice(1), ["compact 1", "rostered 2"], "the updates it missed, in the forms they went in")
+  assert.deepEqual(back.slice(1), ["compact 1", "rostered 2"], "the updates it missed, in the newest forms it reads")
   assert.ok(!back[0]?.includes("reread"), "after the head notice, not the notice to read again")
   watchers.close()
 })
 
-test("a watcher that left for the gateway is told what the direct route sent after its place there, while the route keeps it", (t) => {
+test("a direct route numbers a conversation by its owner's numbers, and says them to a watcher that reads them", () => {
+  const forms = new Map<string, DirectReader>([["new", { form: DIRECT_LIVE_FORM, numbered: true }], ["old", { form: DIRECT_LIVE_FORM, numbered: false }]])
+  const got: Array<[string, GatewayClientFrame]> = []
+  const { kept, watchers, live } = fedWatchers((watcher) => forms.get(watcher)!, (watcher, frame) => void got.push([watcher, frame]))
+  const opened = (watcher: string, after: number) => watchers.watch("c", watcher, after).flatMap((frame) => frame.type === "event" ? [frame.event] : [])
+  const [notice] = opened("new", 0)
+  assert.deepEqual(readStreamNotice(notice!.event.text), { streamNotice: "head", head: DIRECT_SEQ_BASE + kept.head("c"), n: kept.head("c") })
+  assert.equal(readStreamNotice(opened("old", 0)[0]!.event.text)?.n, undefined, "not to one that doesn't")
+  const n = live("c", "whole 1")
+  const sent = new Map(got.map(([watcher, frame]) => [watcher, frame.type === "event" ? frame.event : undefined]))
+  assert.equal(sent.get("new")?.seq, DIRECT_SEQ_BASE + n)
+  assert.equal(sent.get("new")?.n, n)
+  assert.equal(sent.get("old")?.seq, DIRECT_SEQ_BASE + n, "the same number to both")
+  assert.equal(sent.get("old")?.n, undefined)
+  // A watcher whose number is from before what's kept reads the conversation again, whole: nothing of it is applied.
+  for (let at = 0; at < DIRECT_KEPT.updates + 1; at++) live("c", "more")
+  const behind = opened("new", DIRECT_SEQ_BASE + n)
+  assert.equal(behind.length, 1, "the notice alone")
+  assert.equal(readStreamNotice(behind[0]!.event.text)?.streamNotice, "reread")
+  watchers.close()
+})
+
+test("a watcher that left for the gateway is told what the direct route sent after its place there, while it's kept", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] })
-  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const { watchers, live } = fedWatchers()
   const [head] = watchers.watch("c", "mac", 0)
   assert.ok(head?.type === "event")
-  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
-  const place = head.event.seq + 1
+  const place = DIRECT_SEQ_BASE + live("c", "whole 1", { compact: "compact 1" })
   // Its link dropped: it went on through the gateway, and the conversation went on here, kept for its linger.
   watchers.unwatch("c", "mac")
-  watchers.live("c", "whole 2", { n: 2, compact: "compact 2", rostered: "rostered 2" })
-  watchers.live("c", "whole 3", { n: 3, compact: "compact 3" })
-  assert.deepEqual(watchers.tail("c", place, DIRECT_LIVE_FORM), { head: place + 2, lines: ["rostered 2", "compact 3"] }, "what it missed, in the forms they went in")
+  live("c", "whole 2", { compact: "compact 2", rostered: "rostered 2" })
+  live("c", "whole 3", { compact: "compact 3" })
+  assert.deepEqual(watchers.tail("c", place, DIRECT_LIVE_FORM), { head: place + 2, lines: ["rostered 2", "compact 3"] }, "what it missed, in the newest forms it reads")
   assert.deepEqual(watchers.tail("c", place + 2, DIRECT_LIVE_FORM), { head: place + 2, lines: [] }, "nothing, where it heard the last")
-  assert.equal(watchers.tail("c", place, WHOLE_LIVE_FORM), undefined, "nothing for a reader of a form they're not in")
+  assert.deepEqual(watchers.tail("c", place, WHOLE_LIVE_FORM), { head: place + 2, lines: ["whole 2", "whole 3"] }, "whole, for a reader of no other form")
   assert.equal(watchers.tail("c", Date.now(), DIRECT_LIVE_FORM), undefined, "nothing for a number of the gateway's")
   assert.equal(watchers.tail("other", place, DIRECT_LIVE_FORM), undefined, "nothing for a conversation not watched here")
   t.mock.timers.tick(LINGER_MS)
-  assert.equal(watchers.tail("c", place, DIRECT_LIVE_FORM), undefined, "nothing once its linger ran out")
+  assert.equal(watchers.tail("c", place, DIRECT_LIVE_FORM), undefined, "nothing once it's watched nowhere")
   watchers.close()
 })
 
@@ -421,17 +483,19 @@ test("a device logs each direct watcher joining, with its place and what it was 
   const trace = process.env.MAKO_GATEWAY_TRACE
   // Unfolded, as a run whose logs are kept says them.
   process.env.MAKO_GATEWAY_TRACE = "1"
-  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const { watchers, live } = fedWatchers()
   if (trace === undefined) delete process.env.MAKO_GATEWAY_TRACE
   else process.env.MAKO_GATEWAY_TRACE = trace
   const [head] = watchers.watch("c", "mac", 0)
   assert.ok(head?.type === "event")
-  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
+  live("c", "whole 1", { compact: "compact 1" })
   watchers.unwatch("c", "mac")
-  watchers.live("c", "whole 2", { n: 2, compact: "compact 2" })
+  live("c", "whole 2", { compact: "compact 2" })
   watchers.watch("c", "mac", head.event.seq + 1)
   watchers.unwatch("c", "mac")
   t.mock.timers.tick(LINGER_MS)
+  // Watched nowhere, it went on: what went by then isn't kept.
+  live("c", "whole 3")
   watchers.watch("c", "mac", head.event.seq + 2)
   stop()
   watchers.close()
@@ -439,12 +503,12 @@ test("a device logs each direct watcher joining, with its place and what it was 
 })
 
 test("a direct tail too large for one gateway message is read again instead, by its bytes as they go", () => {
-  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const { watchers, live } = fedWatchers()
   const told = (line: string) => {
     const conversation = randomUUID()
     const [head] = watchers.watch(conversation, "mac", 0)
     assert.ok(head?.type === "event")
-    watchers.live(conversation, line, { n: 1 })
+    live(conversation, line)
     return watchers.tail(conversation, head.event.seq, DIRECT_LIVE_FORM)
   }
   // Its quotes are escaped twice on the way, in the call's answer and the frame around it: 200,000 of them weigh 400 KB
@@ -458,15 +522,15 @@ test("a direct tail too large for one gateway message is read again instead, by 
 })
 
 test("a device tells what its direct route sent only of a conversation it still publishes", () => {
-  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  const { watchers, live } = fedWatchers()
   const [head] = watchers.watch("c", "mac", 0)
   assert.ok(head?.type === "event")
-  watchers.live("c", "one", { n: 1 })
+  live("c", "one")
   const published = new Set(["c"])
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined, publication: () => ({ conversations: published, sessions: new Set(), threads: new Set(), natives: new Map(), review: false }) })
   const direct = { tail: (conversation: string, after: number, reads: LiveForm) => watchers.tail(conversation, after, reads) }
   assert.deepEqual(directTailAnswer(direct, publisher, "c", head.event.seq, DIRECT_LIVE_FORM), { head: head.event.seq + 1, lines: ["one"] })
-  // Archived, or no longer shared, while its tail lingers.
+  // Archived, or no longer shared, while it's kept.
   published.delete("c")
   assert.equal(directTailAnswer(direct, publisher, "c", head.event.seq, DIRECT_LIVE_FORM), null)
   publisher.close()
@@ -476,7 +540,7 @@ test("a device tells what its direct route sent only of a conversation it still 
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
   const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
-  publisher.direct({ watches: (conversation) => conversation === "c-direct", live: (conversation, _text, { n, rostered }) => live.push({ conversation, n, ...(rostered && { rostered }) }), ephemeral: () => undefined })
+  publisher.direct({ watches: (conversation) => conversation === "c-direct", from: () => undefined, live: (conversation, _text, { n, rostered }) => void live.push({ conversation, n, ...(rostered && { rostered }) }), ephemeral: () => undefined })
   publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}", rostered: "{\"id\":\"c-direct\",\"rosterPatch\":{}}" })
   publisher.event("event", { type: "live-batch", conversation: "c-other", payload: "{\"id\":\"c-other\"}" })
   assert.deepEqual(live.map((each) => each.conversation), ["c-direct"])
@@ -485,6 +549,434 @@ test("the Session publisher sends a conversation watched only directly to its di
   publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}" })
   assert.equal(live.length, 1)
   publisher.close()
+})
+
+/**
+ * A host's Session publisher watched through the gateway and directly, as a device's is: what it sent each route, and a
+ * follower's cursor's verdict on frames a direct watcher is sent.
+ */
+function publishedOnBoth() {
+  const gatewaySent: Array<{ text: string; n: number }> = []
+  const directSent: GatewayClientFrame[] = []
+  const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
+  // SAFETY: a link the publisher only tells apart from another, never sends on.
+  const link = {} as never
+  publisher.linked({ link, served: { version: LINK_VERSION, sessions: () => true, ephemeral: () => false, live: (_conversation, event, numbered) => {
+    gatewaySent.push({ text: event.text, n: numbered!.n })
+    return true
+  } } })
+  publisher.watch(link, ["c"])
+  const watchers = new DirectWatchers<string>(runtimeId, (_watcher, frame) => void directSent.push(frame), () => ({ form: DIRECT_LIVE_FORM, numbered: true }), () => 1_000)
+  publisher.direct(watchers)
+  let revision = 0
+  const publish = () => publisher.event("event", { type: "live-batch", conversation: "c", payload: JSON.stringify({ id: "c", revision: ++revision }) })
+  const verdicts = (cursor: StreamCursor, frames: readonly GatewayClientFrame[]) => frames.map((frame) => frame.type === "event"
+    ? cursor.heard({ seq: frame.event.seq, text: frame.event.event.text, ...(frame.event.n !== undefined && { n: frame.event.n }) }).kind : frame.type)
+  /** A follower that heard the gateway's opening and the first `count` updates it relayed, numbered by the clock. */
+  const onGateway = (count: number) => {
+    const cursor = new StreamCursor("live")
+    assert.equal(cursor.heard({ seq: 5_000, text: streamNoticeText({ streamNotice: "head", head: 5_000 }) }).kind, "notice")
+    for (const [index, sent] of gatewaySent.slice(0, count).entries()) assert.equal(cursor.heard({ seq: 5_001 + index, n: sent.n, text: sent.text }).kind, "apply")
+    return cursor
+  }
+  const close = () => {
+    watchers.close()
+    publisher.close()
+  }
+  return { publisher, link, watchers, publish, gatewaySent, directSent, verdicts, onGateway, close }
+}
+
+test("a follower whose first subscription went through the gateway resumes the direct route by its owner's numbers, reading nothing again", () => {
+  const { watchers, publish, gatewaySent, directSent, verdicts, onGateway, close } = publishedOnBoth()
+  publish()
+  publish()
+  const cursor = onGateway(2)
+  // On the direct route, where it has no place of its own: the gateway's number can't place it there; its owner's can.
+  assert.equal(resumeOn(cursor.resumeAfter(), "direct", cursor.places()), 5_002, "no direct place to resume from")
+  assert.deepEqual(verdicts(cursor, watchers.watch("c", "phone", resumeOn(cursor.resumeAfter(), "direct", cursor.places()))), ["notice"], "nothing read again")
+  publish()
+  assert.deepEqual(verdicts(cursor, directSent.splice(0)), ["apply"])
+  // Another, behind the gateway when it moved (the third update on its way to it): asked again from its number, once.
+  const behind = onGateway(2)
+  assert.deepEqual(verdicts(behind, watchers.watch("c", "tablet", resumeOn(behind.resumeAfter(), "direct", behind.places()))), ["gap"])
+  assert.equal(behind.resumeAfter(), DIRECT_SEQ_BASE + gatewaySent[1]!.n)
+  assert.deepEqual(verdicts(behind, watchers.watch("c", "tablet", resumeOn(behind.resumeAfter(), "direct", behind.places()))), ["notice", "apply"], "what it missed, nothing read again")
+  close()
+})
+
+test("a follower away from the direct route past its linger, on the gateway, resumes it by its owner's numbers, reading nothing again", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const { watchers, publish, gatewaySent, directSent, verdicts, close } = publishedOnBoth()
+  const cursor = new StreamCursor("live")
+  assert.deepEqual(verdicts(cursor, watchers.watch("c", "phone", 0)), ["notice"])
+  publish()
+  assert.deepEqual(verdicts(cursor, directSent.splice(0)), ["apply"])
+  // Its direct link drops: it follows on the gateway, caught up from the device's tail, and stays there past the linger.
+  watchers.unwatch("c", "phone")
+  assert.equal(cursor.heard({ seq: 5_000, n: gatewaySent[0]!.n, text: streamNoticeText({ streamNotice: "reread", head: 5_000, n: gatewaySent[0]!.n }) }).kind, "notice", "the gateway holds nothing it hasn't had")
+  t.mock.timers.tick(LINGER_MS)
+  assert.equal(watchers.watches("c"), false, "the direct stream went with its linger")
+  publish()
+  publish()
+  for (const [index, sent] of gatewaySent.slice(1).entries()) assert.equal(cursor.heard({ seq: 5_001 + index, n: sent.n, text: sent.text }).kind, "apply")
+  // Back on the direct route: still kept on the device, for the gateway watches it, and the owner's numbers place it.
+  assert.deepEqual(verdicts(cursor, watchers.watch("c", "phone", resumeOn(cursor.resumeAfter(), "direct", cursor.places()))), ["notice"], "nothing read again")
+  publish()
+  assert.deepEqual(verdicts(cursor, directSent.splice(0)), ["apply"])
+  close()
+})
+
+test("a follower further back than the owner keeps is told once to read again, and given none of what's kept", () => {
+  const { watchers, publish, gatewaySent, verdicts, onGateway, close } = publishedOnBoth()
+  publish()
+  const cursor = onGateway(1)
+  assert.deepEqual(verdicts(cursor, watchers.watch("c", "phone", resumeOn(cursor.resumeAfter(), "direct", cursor.places()))), ["notice"])
+  watchers.unwatch("c", "phone")
+  // While it's away, more goes by than is kept.
+  for (let count = 0; count < GATEWAY_KEPT.updates + 10; count++) publish()
+  const frames = watchers.watch("c", "phone", resumeOn(cursor.resumeAfter(), "direct", cursor.places()))
+  assert.equal(frames.length, 1, "the notice alone: nothing applied in part")
+  assert.equal(frames[0]?.type === "event" && readStreamNotice(frames[0].event.event.text)?.streamNotice, "reread")
+  assert.deepEqual(verdicts(cursor, frames), ["reread"])
+  assert.ok(gatewaySent.length > GATEWAY_KEPT.updates)
+  close()
+})
+
+test("what an owner keeps of a conversation is bounded by its bytes as well as its count", () => {
+  const kept = new KeptUpdates(unreservedNumbers(1_000))
+  const line = "x".repeat(64 * 1024)
+  for (let count = 0; count < 100; count++) kept.keep("c", { n: kept.number("c"), text: line }, GATEWAY_KEPT)
+  const { updates, bytes } = kept.readings()
+  assert.ok(bytes <= GATEWAY_KEPT.bytes, `kept ${bytes} bytes`)
+  assert.equal(updates, Math.floor(GATEWAY_KEPT.bytes / line.length))
+  assert.equal(kept.since("c", kept.head("c") - updates - 1, DIRECT_LIVE_FORM), undefined, "one further back is read again")
+  assert.equal(kept.since("c", kept.head("c") - updates, DIRECT_LIVE_FORM)?.length, updates)
+  // One update larger than the bound is kept alone, so the follower just before it still has it.
+  kept.keep("c", { n: kept.number("c"), text: "y".repeat(GATEWAY_KEPT.bytes + 1) }, GATEWAY_KEPT)
+  assert.equal(kept.readings().updates, 1)
+})
+
+test("an owner's numbering goes on above what the gateway says it relayed, and a direct follower that has the last update given here isn't sent to read again", () => {
+  const reserved: number[] = []
+  const kept = new KeptUpdates({ base: 1_000, reserved: 1_000, reserve: (upTo) => (reserved.push(upTo), true) })
+  const update = (conversation: string) => ({ n: kept.number(conversation), text: "x" })
+  for (let count = 0; count < 2; count++) kept.keep("c", update("c"), GATEWAY_KEPT)
+  // Another run of this host's, or another host, numbered past it: the gateway relayed up to 5,000.
+  kept.relayed("c", 5_000)
+  assert.equal(kept.head("c"), 5_000)
+  assert.deepEqual(kept.since("c", 1_002, DIRECT_LIVE_FORM), [], "the follower with the last given here missed nothing")
+  kept.keep("c", update("c"), GATEWAY_KEPT)
+  assert.deepEqual(kept.since("c", 1_002, DIRECT_LIVE_FORM)?.map((each) => each.n), [5_001], "it's sent the next, not told to read again")
+  assert.deepEqual(kept.since("c", 1_001, DIRECT_LIVE_FORM)?.map((each) => each.n), [1_002, 5_001])
+  assert.equal(kept.since("c", 3_000, DIRECT_LIVE_FORM), undefined, "a number never given here is another numbering's")
+  assert.equal(kept.since("c", 5_000, DIRECT_LIVE_FORM), undefined)
+  // Only the update after the raise kept: a follower that has the one before it still is sent it.
+  kept.bound("c", { updates: 1, bytes: GATEWAY_KEPT.bytes })
+  assert.deepEqual(kept.since("c", 1_002, DIRECT_LIVE_FORM)?.map((each) => each.n), [5_001])
+  assert.equal(kept.since("c", 1_001, DIRECT_LIVE_FORM), undefined, "one further back reads again")
+  // A conversation not numbered here: whichever is numbered next begins above it, reserved on disk first.
+  kept.relayed("d", 9_000)
+  assert.ok(kept.open("d") >= 9_000)
+  assert.ok(reserved.at(-1)! > 9_000, `reserved up to ${reserved.at(-1)}`)
+  // A number the direct route couldn't carry is no number this host gave.
+  kept.relayed("e", Number.MAX_SAFE_INTEGER)
+  assert.ok(kept.open("e") < DIRECT_SEQ_BASE)
+})
+
+test("what an owner gives up of a conversation keeps of its newest batch only the notice to read it again at it, whatever the batch's size", () => {
+  const kept = new KeptUpdates(unreservedNumbers(1_000))
+  const bound = { updates: 1, bytes: GATEWAY_KEPT.bytes }
+  // SAFETY: a batch as a live driver sends one, filled only as far as the notice reads it, with a long title.
+  const large = runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: "c", revision: 7, epoch: "e-1", updates: [], sessionChanges: { title: "w".repeat(100_000) } } } as never)).slice(0, -1)
+  kept.keep("c", { n: kept.number("c"), text: large, batch: true }, bound)
+  kept.keep("c", { n: kept.number("c"), text: "s".repeat(50) }, bound)
+  kept.keep("c", { n: kept.number("c"), text: "t".repeat(50) }, bound)
+  const after = kept.after("c", 1_000)!
+  assert.deepEqual(after.missed, [{ n: 1_003, text: "t".repeat(50) }])
+  assert.equal(after.gone, true)
+  const notice = readEventLine(after.batch!)
+  assert.equal(notice?.type, "live-batch")
+  assert.deepEqual(JSON.parse(notice!.payload).batch, { id: "c", revision: 7, epoch: "e-1", updates: [], historyChanged: true })
+  assert.ok(after.batch!.length < 200, `the notice is ${after.batch!.length} bytes`)
+  assert.deepEqual(kept.readings(), { conversations: 1, updates: 1, bytes: 50 + after.batch!.length }, "the step kept, and the notice in the batch's place")
+  assert.equal(kept.after("c", 1_001)?.batch, undefined, "a batch the gateway relayed makes no notice")
+})
+
+test("an owner keeps a direct tail's worth of a conversation watched only directly, the gateway's while it watches too, and none once nobody does", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const { publisher, link, watchers, publish, close } = publishedOnBoth()
+  const head = () => watchers.watch("c", "probe", 0).flatMap((frame) => frame.type === "event" ? [readStreamNotice(frame.event.event.text)?.n ?? 0] : [])[0]!
+  const now = head()
+  watchers.unwatch("c", "probe")
+  /** What a follower `back` updates behind is opened with on the direct route: resumed, or told to read again. */
+  const opened = (back: number) => {
+    const frames = watchers.watch("c", "phone", DIRECT_SEQ_BASE + now + total - back)
+    watchers.unwatch("c", "phone")
+    const notice = frames[0]?.type === "event" ? readStreamNotice(frames[0].event.event.text)?.streamNotice : undefined
+    return notice === "head" && frames.length === back + 1 ? "resumed" : notice
+  }
+  watchers.watch("c", "mac", 0)
+  const total = GATEWAY_KEPT.updates + 10
+  for (let count = 0; count < total; count++) publish()
+  assert.equal(opened(GATEWAY_KEPT.updates), "resumed", "watched through the gateway and directly: the gateway's window")
+  assert.equal(opened(GATEWAY_KEPT.updates + 1), "reread")
+  // The gateway stops watching it: what's kept shrinks to a direct tail's worth at once, not at the next update.
+  publisher.watch(link, [])
+  assert.equal(opened(DIRECT_KEPT.updates), "resumed", "watched only directly: a direct tail's worth")
+  assert.equal(opened(DIRECT_KEPT.updates + 1), "reread")
+  // The last direct watcher leaves, and its linger runs out: nothing is kept, and the numbering goes on.
+  watchers.unwatch("c", "mac")
+  t.mock.timers.tick(LINGER_MS)
+  assert.equal(watchers.watches("c"), false)
+  assert.equal(opened(1), "reread", "nothing kept once nobody watches")
+  close()
+})
+
+test("an owner keeps no more than a direct tail's worth of a conversation watched only directly, however much goes by", () => {
+  const { publisher, link, watchers, publish, close } = publishedOnBoth()
+  publisher.watch(link, [])
+  const frames = watchers.watch("c", "mac", 0)
+  const first = frames[0]?.type === "event" ? readStreamNotice(frames[0].event.event.text)?.n ?? 0 : 0
+  for (let count = 0; count < GATEWAY_KEPT.updates; count++) publish()
+  const resumedFrom = (after: number) => watchers.watch("c", "phone", DIRECT_SEQ_BASE + after).length
+  assert.equal(resumedFrom(first + GATEWAY_KEPT.updates - DIRECT_KEPT.updates), DIRECT_KEPT.updates + 1, "the head notice and a direct tail's worth")
+  assert.equal(resumedFrom(first + GATEWAY_KEPT.updates - DIRECT_KEPT.updates - 1), 1, "further back: the notice to read again alone")
+  close()
+})
+
+/** A batch as a live driver sends one, whole and compact about `size` long, and as a page patch a few hundred bytes. */
+function turnBatch(conversation: string, revision: number, size = 16 * 1024) {
+  const entries = [{ type: "text", id: `answer-${revision}`, text: "x".repeat(size) }]
+  // SAFETY: a batch as a live driver sends one, filled only as far as the publisher reads it.
+  return encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, epoch: "e-1", updates: [], base: { entries, historyRef: "h-1" } },
+    compact: { id: conversation, revision, epoch: "e-1", updates: [], base: { entries, historyRef: "h-1" } },
+    patched: { id: conversation, revision, epoch: "e-1", updates: [], basePatch: { from: revision, entries: [{ type: "text", id: `answer-${revision}`, text: "x".repeat(200) }] } } } as never)
+}
+
+for (const kind of ["batches", "move steps"] as const) test(`a direct follower back after its linger, while ${kind} went by watched nowhere, is told to read again on either route`, (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const sent: number[] = []
+  const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
+  const watchers = new DirectWatchers<string>(runtimeId, (_watcher, frame) => void (frame.type === "event" && sent.push(frame.event.seq)), () => ({ form: DIRECT_LIVE_FORM, numbered: true }), () => 1_000)
+  publisher.direct(watchers)
+  let revision = 0
+  // As the host's conversations emit them (`SessionPublisher.own`), not numbered by the test.
+  // SAFETY: a batch and a move step filled only as far as the publisher reads them: their type and conversation.
+  const emit = () => kind === "batches"
+    ? publisher.own({ type: "live-batch", batch: { id: "c", revision: ++revision, updates: [] } } as never)
+    : publisher.own({ type: "thread-move-step", conversationId: "c", step: { stage: "upload", at: ++revision } } as never)
+  assert.equal(watchers.watch("c", "phone", 0)[0]?.type, "event")
+  emit()
+  const place = sent.at(-1)!
+  assert.ok(place > DIRECT_SEQ_BASE)
+  watchers.unwatch("c", "phone")
+  t.mock.timers.tick(LINGER_MS)
+  assert.equal(watchers.watches("c"), false, "watched nowhere once its linger ran out")
+  emit()
+  emit()
+  assert.equal(watchers.tail("c", place, DIRECT_LIVE_FORM), undefined, "through the gateway, the direct route can't say it missed nothing")
+  const back = watchers.watch("c", "phone", place)
+  assert.equal(back.length, 1)
+  assert.equal(back[0]?.type === "event" && readStreamNotice(back[0].event.event.text)?.streamNotice, "reread", "on the direct route, it reads the conversation again")
+  watchers.close()
+  publisher.close()
+})
+
+test("gateway watchers get a conversation's updates in the form they read, whether or not a direct watcher watches too", () => {
+  const forms: Array<number | undefined> = []
+  for (const alsoDirect of [false, true]) {
+    const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
+    // SAFETY: a link the publisher only tells apart from another, never sends on.
+    const link = {} as never
+    publisher.linked({ link, served: { version: LINK_VERSION, sessions: () => true, ephemeral: () => false, live: (_conversation, _event, numbered) => (forms.push(numbered?.form), true) } })
+    publisher.watch(link, ["c"], undefined, { c: ROSTER_LIVE_FORM })
+    const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => ({ form: DIRECT_LIVE_FORM, numbered: true }), () => 1_000)
+    publisher.direct(watchers)
+    if (alsoDirect) watchers.watch("c", "mac", 0)
+    // SAFETY: a batch with every form, filled only as far as the publisher reads it.
+    publisher.event("event", { type: "live-batch", conversation: "c", payload: "{\"id\":\"c\",\"revision\":1}", compact: "{\"id\":\"c\",\"c\":1}", rostered: "{\"id\":\"c\",\"rosterPatch\":{}}", patched: "{\"id\":\"c\",\"basePatch\":{}}" } as never)
+    watchers.close()
+    publisher.close()
+  }
+  assert.deepEqual(forms, [ROSTER_LIVE_FORM, ROSTER_LIVE_FORM], "the roster as what changed, as they said they read")
+})
+
+test("a whole line kept for a direct watcher that reads only it goes once that watcher does, and one like it back later reads the conversation again", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
+  // SAFETY: a link the publisher only tells apart from another, never sends on.
+  const link = {} as never
+  publisher.linked({ link, served: { version: LINK_VERSION, sessions: () => true, ephemeral: () => false, live: () => true } })
+  publisher.watch(link, ["c"], undefined, { c: ROSTER_LIVE_FORM })
+  // An older build's Mac reads only the whole form; every gateway watcher reads rosters.
+  const watchers = new DirectWatchers<string>(runtimeId, () => {}, (watcher) => ({ form: watcher === "older" ? WHOLE_LIVE_FORM : DIRECT_LIVE_FORM, numbered: true }), () => 1_000)
+  publisher.direct(watchers)
+  const opened = watchers.watch("c", "older", 0)
+  const first = opened[0]?.type === "event" ? readStreamNotice(opened[0].event.event.text)?.n ?? 0 : 0
+  const compact = "{\"id\":\"c\",\"c\":1}"
+  const rostered = "{\"id\":\"c\",\"rosterPatch\":{}}"
+  // SAFETY: a batch with every form, filled only as far as the publisher reads it.
+  const event = { type: "live-batch", conversation: "c", payload: "{\"id\":\"c\",\"revision\":1}", compact, rostered } as never
+  publisher.event("event", event)
+  const whole = runtimeEventLine("event", event).length - 1
+  assert.equal(publisher.kept().bytes, whole + compact.length + rostered.length, "whole, for the direct watcher that reads only that, and the gateway's lines")
+  // The gateway says again what its watchers read: the direct watcher still may read only the whole line, so it stays.
+  publisher.watch(link, ["c"], undefined, { c: ROSTER_LIVE_FORM })
+  assert.equal(publisher.kept().bytes, whole + compact.length + rostered.length)
+  watchers.unwatch("c", "older")
+  t.mock.timers.tick(LINGER_MS)
+  assert.equal(publisher.kept().bytes, compact.length + rostered.length, "no watcher reads only the whole line now")
+  const back = watchers.watch("c", "older", DIRECT_SEQ_BASE + first)
+  assert.equal(back.length, 1)
+  assert.equal(back[0]?.type === "event" && readStreamNotice(back[0].event.event.text)?.streamNotice, "reread", "told to read again, not sent a line it can't read")
+  assert.equal(watchers.watch("c", "newer", DIRECT_SEQ_BASE + first).length, 2, "one that reads rosters is resumed")
+  watchers.close()
+  publisher.close()
+})
+
+test("an owner's kept update drops its whole line once its watchers all read another of its lines, and keeps it where they read no other", () => {
+  const kept = new KeptUpdates(unreservedNumbers(1_000))
+  kept.keep("c", { n: kept.number("c"), text: "w".repeat(100), compact: "c".repeat(40) }, GATEWAY_KEPT)
+  kept.keep("c", { n: kept.number("c"), text: "w".repeat(100), formed: { line: "p".repeat(10), form: BASE_PATCH_LIVE_FORM } }, GATEWAY_KEPT)
+  kept.keep("c", { n: kept.number("c"), text: "s".repeat(30) }, GATEWAY_KEPT)
+  kept.unreadWhole("c", WHOLE_LIVE_FORM)
+  assert.equal(kept.readings().bytes, 280, "a reader of the whole form reads each whole")
+  kept.unreadWhole("c", COMPACT_LIVE_FORM)
+  assert.equal(kept.readings().bytes, 180, "compact readers read the first compact; the second's patch they don't")
+  assert.deepEqual(kept.since("c", 1_000, COMPACT_LIVE_FORM)?.map((each) => each.line.length), [40, 100, 30])
+  kept.unreadWhole("c", BASE_PATCH_LIVE_FORM)
+  assert.equal(kept.readings().bytes, 80)
+  assert.deepEqual(kept.since("c", 1_000, BASE_PATCH_LIVE_FORM)?.map((each) => each.line.length), [40, 10, 30])
+  assert.equal(kept.since("c", 1_000, WHOLE_LIVE_FORM), undefined, "one that reads only the whole form reads again")
+})
+
+for (const lingering of [false, true]) test(`a conversation watched only directly keeps as many of a turn's updates as a direct tail did, in what its watchers were sent${lingering ? ", while its last watcher's linger lasts too" : ""}`, () => {
+  const { publisher, link, watchers, close } = publishedOnBoth()
+  publisher.watch(link, [])
+  const frames = watchers.watch("c", "mac", 0)
+  const first = frames[0]?.type === "event" ? readStreamNotice(frames[0].event.event.text)?.n ?? 0 : 0
+  // Gone, and lingering: what's kept is what a watcher coming back reads, not every form the update has.
+  if (lingering) watchers.unwatch("c", "mac")
+  // A long answer streaming: each batch's page whole is 16 KB, and what changed of it a few hundred bytes.
+  for (let revision = 1; revision <= DIRECT_KEPT.updates; revision++) publisher.event("event", turnBatch("c", revision))
+  const resumed = watchers.watch("c", "phone", DIRECT_SEQ_BASE + first)
+  assert.equal(resumed.length, DIRECT_KEPT.updates + 1, "a follower that missed the whole turn is resumed across it, reading nothing again")
+  assert.ok(publisher.kept().bytes <= DIRECT_KEPT.bytes, `kept ${publisher.kept().bytes} bytes`)
+  close()
+})
+
+test("what was kept only as direct watchers read it is never resent in part to a gateway whose watchers read less: they read it again", () => {
+  const sent: Array<{ text: string; n: number }> = []
+  const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
+  // SAFETY: links the publisher only tells apart from another, never sends on.
+  const [first, second] = [{} as never, {} as never]
+  const served = { version: LINK_VERSION, sessions: () => true, ephemeral: () => false, live: (_conversation: string, event: Payload, numbered?: { n: number }) => (sent.push({ text: event.text, n: numbered!.n }), true) }
+  publisher.linked({ link: first, served })
+  publisher.watch(first, [])
+  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => ({ form: DIRECT_LIVE_FORM, numbered: true }), () => 1_000)
+  publisher.direct(watchers)
+  watchers.watch("c", "mac", 0)
+  publisher.event("event", turnBatch("c", 1))
+  publisher.event("event", turnBatch("c", 2))
+  // A new link, whose gateway now watches it for watchers that read whole lines only, and relayed none of it.
+  publisher.linked({ link: second, served })
+  publisher.watch(second, ["c"], { c: 1 }, { c: WHOLE_LIVE_FORM })
+  assert.equal(sent.length, 1, "one line: the notice in place of both")
+  const notice = readEventLine(sent[0]!.text)
+  assert.equal(notice?.type, "live-batch")
+  assert.equal(JSON.parse(notice!.payload).batch.historyChanged, true)
+  assert.equal(JSON.parse(notice!.payload).batch.revision, 2)
+  watchers.close()
+  publisher.close()
+})
+
+test("once a device's direct routes stop, what it numbered and kept only for their watchers goes", () => {
+  const { publisher, link, watchers, close } = publishedOnBoth()
+  publisher.watch(link, [])
+  watchers.watch("c", "mac", 0)
+  watchers.watch("d", "mac", 0)
+  for (let revision = 1; revision <= 3; revision++) publisher.event("event", turnBatch("c", revision, 64))
+  assert.deepEqual(publisher.kept(), { conversations: 2, updates: 3, bytes: publisher.kept().bytes })
+  // As the direct listener stops (`DirectRoutesHost.stop`): the publisher is told first, then its watchers close.
+  publisher.direct(undefined)
+  watchers.close()
+  assert.deepEqual(publisher.kept(), { conversations: 0, updates: 0, bytes: 0 })
+  close()
+})
+
+test("a conversation's numbering and what's kept of it go once nobody watches it; a follower from before resumes only where nothing went by", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const { publisher, link, watchers, close } = publishedOnBoth()
+  publisher.watch(link, [])
+  /** A follower at `place` comes back, then leaves again until its linger runs out: what it's told, and its head. */
+  const back = (place: number) => {
+    const [notice] = watchers.watch("c", "mac", place)
+    watchers.unwatch("c", "mac")
+    t.mock.timers.tick(LINGER_MS)
+    assert.ok(notice?.type === "event")
+    return { told: readStreamNotice(notice.event.event.text)?.streamNotice, head: notice.event.seq }
+  }
+  const { head } = back(0)
+  assert.deepEqual(publisher.kept(), { conversations: 0, updates: 0, bytes: 0 }, "nothing held of it, not even its number")
+  assert.deepEqual(back(head), { told: "head", head }, "nothing went by: it missed nothing")
+  publisher.event("event", turnBatch("c", 1, 64))
+  const again = back(head)
+  assert.equal(again.told, "reread", "one update went by while nobody watched: it reads the conversation again")
+  assert.ok(again.head > head, "its numbering went on above what it gave")
+  close()
+})
+
+test("a host reserves its first numbers as it starts and writes no more for a block's worth of updates", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mako-numbers-"))
+  after(() => rm(root, { recursive: true, force: true }))
+  const floor = numberFloor(root, 5_000)
+  assert.equal(floor.reserved, 5_000 + NUMBERS_RESERVED, "reserved before any update")
+  assert.deepEqual(JSON.parse(await readFile(join(root, "update-numbers.json"), "utf8")), { reserved: 5_000 + NUMBERS_RESERVED })
+  let writes = 0
+  const kept = new KeptUpdates({ ...floor, reserve: (upTo) => (writes++, floor.reserve(upTo)) })
+  for (let count = 0; count < NUMBERS_RESERVED - 1; count++) kept.pass("c")
+  assert.equal(writes, 0, "no update waits on the disk")
+  // The block used: the next number reserves the next block, once, for the next block's worth.
+  for (let count = 0; count < 1_000; count++) kept.pass("c")
+  assert.equal(writes, 1)
+})
+
+test("numbers a host couldn't reserve on disk count as reserved only once a write lands", async () => {
+  const blocked = join(await mkdtemp(join(tmpdir(), "mako-numbers-")), "file")
+  after(() => rm(dirname(blocked), { recursive: true, force: true }))
+  await writeFile(blocked, "")
+  // Under a file: the reservation can be neither read nor written.
+  const floor = numberFloor(join(blocked, "root"), 5_000)
+  assert.equal(floor.reserved, 5_000, "nothing past its start counts as reserved")
+  assert.equal(floor.reserve(6_000), false)
+  // Each number past what's kept tries again until a write lands, and none after it until the block is used.
+  const answers = [false, false, true]
+  const tried: number[] = []
+  const kept = new KeptUpdates({ base: 1_000, reserved: 1_000, reserve: (upTo) => (tried.push(upTo), answers.shift() ?? true) })
+  for (let count = 0; count < 5; count++) kept.pass("c")
+  assert.deepEqual(tried, [1_001 + NUMBERS_RESERVED, 1_002 + NUMBERS_RESERVED, 1_003 + NUMBERS_RESERVED])
+})
+
+test("a host started again with its clock set back numbers its conversations above what it gave before", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mako-numbers-"))
+  after(() => rm(root, { recursive: true, force: true }))
+  /** A host's publisher started on `root` at `now`, with a conversation watched directly: its head, and an update's number. */
+  const run = (now: number) => {
+    const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined, numbers: numberFloor(root, now) })
+    const sent: number[] = []
+    const watchers = new DirectWatchers<string>(runtimeId, (_watcher, frame) => void (frame.type === "event" && sent.push(frame.event.seq)), () => ({ form: DIRECT_LIVE_FORM, numbered: true }), () => 1_000)
+    publisher.direct(watchers)
+    const opened = watchers.watch("c", "mac", 0)
+    publisher.event("event", turnBatch("c", 1, 64))
+    publisher.event("event", turnBatch("c", 2, 64))
+    watchers.close()
+    publisher.close()
+    return { head: opened[0]?.type === "event" ? opened[0].event.seq : 0, last: sent.at(-1)! }
+  }
+  const before = run(1_800_000_000_000)
+  // The clock went back an hour between the two starts (a correction, or a dead battery).
+  const later = run(1_800_000_000_000 - 3_600_000)
+  assert.ok(later.head > before.last, `numbered from ${later.head - DIRECT_SEQ_BASE}, past ${before.last - DIRECT_SEQ_BASE}`)
 })
 
 /** A stand-in gateway session: what went through it, and a device that says its routes when asked. */
@@ -710,7 +1202,7 @@ test("a follower back on the direct route from the gateway resumes from its plac
   }
   let subscription = follow()
   assert.equal((await heard(subscription)).verdict, "notice")
-  sink!.live(conversation, "{\"revision\":1}", { n: 201 })
+  publish(conversation, "{\"revision\":1}")
   assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":1}" })
   // The direct connection drops (a network blip): the follower follows on the gateway, which numbers the stream its own
   // way and can't place a direct number, so it reads again there, then hears the next update through it.
@@ -722,10 +1214,10 @@ test("a follower back on the direct route from the gateway resumes from its plac
   onGateway.push({ v: PROTOCOL_VERSION, stream, seq: 5_000, at: new Date().toISOString(), event: Payload.encoded(streamNoticeText({ streamNotice: "reread", head: 5_000 })) })
   assert.equal((await heard(subscription)).verdict, "reread")
   // The owner sends each update to its direct watchers too while their stream lingers, and the gateway relays it.
-  sink!.live(conversation, "{\"revision\":2}", { n: 202 })
+  publish(conversation, "{\"revision\":2}")
   onGateway.push({ v: PROTOCOL_VERSION, stream, seq: 5_001, at: new Date().toISOString(), event: Payload.encoded("{\"revision\":2}") })
   assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":2}" })
-  sink!.live(conversation, "{\"revision\":3}", { n: 203 })
+  publish(conversation, "{\"revision\":3}")
   // The direct route comes back: the follower moves onto it and resumes from its place there, hearing what came since,
   // the update it heard on the gateway among it (a host drops that by its revision), with nothing read again.
   await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back", 8_000)
@@ -773,7 +1265,7 @@ test("a client reaches the device directly, falls back to the gateway when it st
   let subscription = routed.subscribe({ stream, after: 0 })
   const head = await subscription.next(2_000)
   assert.ok(head.seq > DIRECT_SEQ_BASE)
-  sink!.live(conversation, "{\"word\":1}", { n: 101 })
+  publish(conversation, "{\"word\":1}")
   assert.equal((await subscription.next(2_000)).event.text, "{\"word\":1}")
   // The device stops listening: its stream ends, the follower follows again through the gateway, and calls go there.
   await within(host.stop("a network change"), "the device's listener stopping")
@@ -789,8 +1281,10 @@ test("a client reaches the device directly, falls back to the gateway when it st
   await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back", 8_000)
   await assert.rejects(subscription.next(3_000), RouteMovedError, "the gateway's subscription ends so the follower moves")
   subscription = routed.subscribe({ stream, after: head.seq })
+  // The listener started again numbers the stream by the owner's numbers as before: a follower resumes from its place.
   const back = await subscription.next(2_000)
-  assert.equal(readStreamNotice(back.event.text)?.streamNotice, "reread", "a number from before reads the conversation again")
+  assert.equal(readStreamNotice(back.event.text)?.streamNotice, "head", "a number from before the listener stopped still places it")
+  assert.equal((await subscription.next(2_000)).event.text, "{\"word\":1}", "and what came after it follows")
   subscription.close()
   // What the listener carried was counted on its route, both ways, and the way there and back was timed.
   const { times, carried } = routeCounts.reading()

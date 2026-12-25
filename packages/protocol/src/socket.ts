@@ -85,18 +85,33 @@ export function endpointOfTarget(target: Operation["target"]): ClientEndpoint {
 }
 
 /**
- * The gateway's route a client's connection to `endpoint` opens, saying the live form its client reads (`live-form.ts`):
- * every subscription of that connection is sent in it. A client that reads only form 1 says nothing.
+ * A client says it reads the owner's number of each update of a watched conversation (`n` on an event frame and on a
+ * stream's notices, `live-tail.ts`) with this on its connection's URL, set to 1. Nothing sends `n` to any other
+ * connection: an older client refuses a frame with a field it doesn't know, and one that ignores the parameter sends
+ * none. Here, not in `live-form.ts`, which Electron's main process loads at start and never reads it.
  */
-export function clientEndpointPath(endpoint: ClientEndpoint, form: LiveForm = WHOLE_LIVE_FORM, ephemeral = false): string {
+export const NUMBERED_PARAM = "numbered"
+
+/** Whether a client connection's URL says it reads the owner's numbers (`NUMBERED_PARAM`). */
+export function declaredNumbered(url: URL): boolean {
+  return url.searchParams.get(NUMBERED_PARAM) === "1"
+}
+
+/**
+ * The gateway's route a client's connection to `endpoint` opens, saying the live form its client reads (`live-form.ts`):
+ * every subscription of that connection is sent in it. A client that reads only form 1 says nothing. `ephemeral` and
+ * `numbered` say it reads passing state (`EPHEMERAL_PARAM`) and the owner's numbers (`NUMBERED_PARAM`).
+ */
+export function clientEndpointPath(endpoint: ClientEndpoint, form: LiveForm = WHOLE_LIVE_FORM, reads: { ephemeral?: boolean; numbered?: boolean } = {}): string {
   const path =
     endpoint.kind === "thread"
       ? `/v1/threads/${encodeURIComponent(endpoint.threadId)}/connect`
       : endpoint.kind === "runtime"
         ? `/v1/runtimes/${encodeURIComponent(endpoint.runtimeId)}/clients`
         : `/v1/accounts/${encodeURIComponent(endpoint.accountId)}/connect`
+  const said = [...(reads.ephemeral ? [`${EPHEMERAL_PARAM}=1`] : []), ...(reads.numbered ? [`${NUMBERED_PARAM}=1`] : [])]
   const reading = readingLiveForm(path, form)
-  return ephemeral ? `${reading}${reading.includes("?") ? "&" : "?"}${EPHEMERAL_PARAM}=1` : reading
+  return said.length ? `${reading}${reading.includes("?") ? "&" : "?"}${said.join("&")}` : reading
 }
 
 export function endpointOfStream(stream: StreamId): ClientEndpoint {
