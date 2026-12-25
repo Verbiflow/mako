@@ -200,51 +200,51 @@ export const HARNESS_BUILDS: HarnessBuilds = {
       }
     },
     "devin": {
-      "version": "3000.17.20",
+      "version": "3000.18.2",
       "targets": {
         "darwin-arm64": {
-          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-aarch64-apple-darwin.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.20/devin-3000.17.20-aarch64-apple-darwin.tar.gz",
-          "sha256": "3d3d5e31f123eaa31f856cd4eeefa4ebf924642ccc58ad199ba2dc39d8337bce",
-          "size": 87739842,
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-aarch64-apple-darwin.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.18.2/devin-3000.18.2-aarch64-apple-darwin.tar.gz",
+          "sha256": "3a2952389d27a556a68e197db58ecd4d1c642a660276ee3c32cb7fcdc0961b28",
+          "size": 94639986,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "darwin-x64": {
-          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-x86_64-apple-darwin.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.20/devin-3000.17.20-x86_64-apple-darwin.tar.gz",
-          "sha256": "763534d55761bf8b6587f38acb21fca0dcbd4029c950d2af428d7229b05fb811",
-          "size": 95746194,
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-x86_64-apple-darwin.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.18.2/devin-3000.18.2-x86_64-apple-darwin.tar.gz",
+          "sha256": "4a2551003cc6e6ea2f2952ee16629e4016855a684735cc9dfd8bc66c540b7459",
+          "size": 103301867,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "linux-x64": {
-          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-x86_64-unknown-linux.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.20/devin-3000.17.20-x86_64-unknown-linux.tar.gz",
-          "sha256": "a78743a1469192f4d747a6bda4b20781b86d1c7820a4f85012eccb0e11edec18",
-          "size": 96408876,
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-x86_64-unknown-linux.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.18.2/devin-3000.18.2-x86_64-unknown-linux.tar.gz",
+          "sha256": "62ce560074330aee1276a6823c1793660f040e91ecd3b289fbf70f8bcc8fe8a4",
+          "size": 103457166,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "linux-arm64": {
-          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-aarch64-unknown-linux.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.20/devin-3000.17.20-aarch64-unknown-linux.tar.gz",
-          "sha256": "5d029c66ba12c87b300fb3b5b1635959a1afde421f2e7925d2857cf770a63125",
-          "size": 89875022,
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-aarch64-unknown-linux.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.18.2/devin-3000.18.2-aarch64-unknown-linux.tar.gz",
+          "sha256": "e882c8fec54338cbb93cbe1c56e3d6c107c7c620d07f3f983ba7d3dc2990c2eb",
+          "size": 96360418,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "win32-x64": {
-          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-x86_64-pc-windows.zip",
-          "sha256": "391af17a0170fa762a4fce52164c5c468ed417543787d83e0c21a09a2e8903b7",
-          "size": 95843670,
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-x86_64-pc-windows.zip",
+          "sha256": "32056fe246700fa4503f4d212c9e9763494e98cf3939b5c81bf991e323e5376f",
+          "size": 98196009,
           "archive": "zip",
           "executable": "bin/devin.exe"
         },
         "win32-arm64": {
-          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-aarch64-pc-windows.zip",
-          "sha256": "36330230966fd1eee74691f506da16080544a77bce8af206e621cc99e13fbd8e",
-          "size": 85794770,
+          "url": "https://static.devin.ai/cli/3000.18.2/devin-3000.18.2-aarch64-pc-windows.zip",
+          "sha256": "f5971d76fdea3940ac558fc21c132ac876b3156e9ee3dd129ceefc47f436a916",
+          "size": 87989764,
           "archive": "zip",
           "executable": "bin/devin.exe"
         }

@@ -16,7 +16,7 @@ import { scriptInstall } from "../update-source.js"
  * of a version.
  */
 export const DEVIN_VERSIONS: HarnessVersions = {
-  tested: "3000.17.20",
+  tested: "3000.18.2",
   interchangeable: {
     from: "3000.13.4",
     through: "3000.17.16",
