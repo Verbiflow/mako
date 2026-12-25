@@ -44,22 +44,36 @@ direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)
 hears it as what changed (`BasePatch`, `basePatchedLiveBatch`): the index from
 which it keeps what it holds, the entries from there on, and the ids of the
 entries it keeps nearest there, which it checks (`applyBasePatch`). A reader
-whose page differs reads the conversation again. A reader of form 3 or less,
-and the gateway's link, hear the page whole, as before. A page that can't go
-whole (its entries paged, as a long conversation's are once a sweep passes, or
-more than 512 of them) goes to those readers as the notice that the history
-changed (`historyChanged`); a reader of form 4 hears what changed of it in the
-notice's place, where only entries the batch can carry changed. Its entries are
-compared by identity alone (a refresh keeps each one it didn't change as the
-one held), so nothing paged is read back and no long page is compared field by
-field; where what changed reaches into paged entries, every reader reads again,
-as a direct route's does where the patch is over the size its every line keeps
-to (`directPatchedLine`). Before, a read of the record while the conversation
-was idle (another device's offline copy takes its newest page within 10 s of a
-turn's end) moved such a page by the turn the record gained, and every window,
-the owner's own included, read its whole window again: 2.4 to 3.3 MB of a
-watcher's reads in a two-round scorecard run on one computer
-(`scripts/test-paged-page-patch.ts`). A merge of the record holds only to what
+whose page differs reads the conversation again. A reader of form 3 or less
+hears the page whole, as before. A page that can't go whole (its entries paged,
+as a long conversation's are once a sweep passes, or more than 512 of them) goes
+to those readers as the notice that the history changed (`historyChanged`); a
+reader of form 4 hears what changed of it in the notice's place, where only
+entries the batch can carry changed. Its entries are compared by identity alone
+(a refresh keeps each one it didn't change as the one held), so nothing paged is
+read back and no long page is compared field by field; where what changed
+reaches into paged entries, or the patch is over the size every line keeps to
+(`liveLines`), every reader reads again. Before, a read of the record while the
+conversation was idle (another device's offline copy takes its newest page
+within 10 s of a turn's end) moved such a page by the turn the record gained,
+and every window, the owner's own included, read its whole window again: 2.4 to
+3.3 MB of a watcher's reads in a two-round scorecard run on one computer
+(`scripts/test-paged-page-patch.ts`). The gateway's link carries page patches
+from link version 45 (`BASE_PATCH_LIVE_VERSION`): a client of the gateway says
+it reads form 4 (`LIVE_FORM`), the gateway tells the owner the form every
+watcher of the conversation reads, but never past what the owner's link carries
+(`linkLiveForm`), and the owner sends each update in the newest form it has that
+fits and that form takes (`writtenFor`, as over a direct route). One watcher of
+an older build makes the pages go whole for every watcher while it watches.
+Before this, a watcher's every page change crossed the gateway whole: over 30
+turns between two computers, 9 to 10 whole pages were 711 to 937 KB of the 1.47
+to 1.69 MB a watcher was sent. An update kept for the gateway's next link holds
+its whole line, its compact one and the one its watchers read as it came, never
+the event: a link whose watchers read less takes the newest of those they read,
+and one that missed more than was kept reads the conversation again rather than
+take a patch on a page it may not hold (`scripts/test-account-threads.ts`). A
+batch's forms are each written when a reader of that form first asks
+(`encodeRuntimeEvent`, `payloadFor`). A merge of the record holds only to what
 it read, not the whole snapshot: every block (one added meanwhile could be what
 the record went on with), the page and where it was read from, what it covers,
 its live start, what a fork's parent supplied, the ancestry, the bindings and
@@ -82,11 +96,7 @@ page's covered point on, the page is of the same history and begins within what
 it holds, and no turn it let go of changed.
 Anywhere else it reads again (`base-changed`). An entry it took in this way that
 its view never held reads a current view before its original bytes are read
-(`viewSpliced`). `scripts/test-live-base-patch.ts` holds both. A batch's forms
-are each written when a reader of that form first asks (`encodeRuntimeEvent`,
-`payloadFor`), so a watched conversation's updates kept for the gateway hold the
-lines it sends, never a page patch only a direct watcher reads
-(`scripts/test-account-threads.ts`). On the
+(`viewSpliced`). `scripts/test-live-base-patch.ts` holds both. On the
 renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 

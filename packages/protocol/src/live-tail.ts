@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { type EventFrame, nextStep } from "./events.js"
-import { type LiveForm, type WindowLiveForm, WHOLE_LIVE_FORM, readsLiveForm } from "./live-form.js"
+import { type LiveForm, WHOLE_LIVE_FORM, readsLiveForm } from "./live-form.js"
 
 /**
  * A watched conversation's live stream (`session:<runtime>:<conversation>`), numbered and briefly kept by the gateway, so
@@ -56,13 +56,13 @@ export const LINGER_MS = 30_000
  * One update as the gateway kept it: its number, when it relayed it, its line, its trace if it carried one, and the live
  * form it's written in when above 1.
  */
-export type TailFrame = { seq: number; at: string; text: string; correlationId?: string; form?: WindowLiveForm }
+export type TailFrame = { seq: number; at: string; text: string; correlationId?: string; form?: LiveForm }
 
 /**
  * What a reader of live form `reads` is sent for `frame`: the frame, or in its place, under its number, the notice to read
  * the conversation again when it's written in a form the reader doesn't read.
  */
-export function frameFor(frame: TailFrame, reads: WindowLiveForm): TailFrame {
+export function frameFor(frame: TailFrame, reads: LiveForm): TailFrame {
   if (readsLiveForm(reads, frame.form)) return frame
   return { seq: frame.seq, at: frame.at, text: streamNoticeText({ streamNotice: "reread", head: frame.seq }) }
 }
@@ -119,7 +119,7 @@ export class LiveTail {
    * A runtime's update: numbered, kept, and returned to be sent to the stream's watchers; undefined when its number says
    * it was relayed already (a runtime sending again what its old link may have carried).
    */
-  take(text: string, at: Date, from: { n?: number; correlationId?: string; form?: WindowLiveForm } = {}): TailFrame | undefined {
+  take(text: string, at: Date, from: { n?: number; correlationId?: string; form?: LiveForm } = {}): TailFrame | undefined {
     if (from.n !== undefined) {
       if (this.#runtime !== undefined && from.n <= this.#runtime) {
         this.#stats.duplicates += 1
@@ -157,7 +157,7 @@ export class LiveTail {
    * after `after` (0 for a new watcher: live ones only), or the `reread` notice alone when the tail can't serve it, or
    * one of them is in a form the watcher doesn't read.
    */
-  opening(after: number, reads: WindowLiveForm = WHOLE_LIVE_FORM): Array<{ seq: number; text: string; at?: string; correlationId?: string }> {
+  opening(after: number, reads: LiveForm = WHOLE_LIVE_FORM): Array<{ seq: number; text: string; at?: string; correlationId?: string }> {
     const head = Math.max(1, this.#head)
     if (after === 0) return [{ seq: head, text: streamNoticeText({ streamNotice: "head", head: this.#head }) }]
     const frames = this.since(after)

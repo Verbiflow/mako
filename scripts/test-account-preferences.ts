@@ -686,6 +686,22 @@ test("a move's check asked after the link came back doesn't queue behind a reque
   await Promise.all([lost, again])
 })
 
+test("a wake that renewed nothing lets later requests past a lost one, and asks nothing again by itself", async () => {
+  const cloud = account()
+  const preferences = store(scratch(), cloud)
+  cloud.state.reachable = false
+  // A read that fails: it's kept to retry, and the store says nothing of it to the caller.
+  await preferences.sync()
+  cloud.state.reachable = true
+  const reads = cloud.state.reads
+  preferences.resumed()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(cloud.state.reads, reads, "a wake isn't a reconnect: the failed read is retried at the next sync")
+  preferences.linked()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(cloud.state.reads, reads + 1, "while a relink repairs it at once")
+})
+
 test("a move's check that timed out says so in the log", async () => {
   const logged: Array<string | number | boolean | undefined> = []
   const end = { ...account().end, read: () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError")) }
