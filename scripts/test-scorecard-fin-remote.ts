@@ -182,7 +182,8 @@ try {
   assert.equal(readFileSync(join(clone, "README.md"), "utf8"), "A project a placed Fin clones.\n", "whole")
   // The bare repository alone: not the owner's checkout beside it, nothing a path climbs to, nor a link out of it.
   symlinkSync(join(above, "beside"), join(root, "fin-origin.git", "linked"))
-  for (const path of ["/..%2fbeside", "/fin-origin.git/..%2f..%2fbeside", "/fin-project/README.md", "/fin-project/.git/config", "/fin-origin.git/linked"])
+  // Its files are named under its own name alone: `/fin-project/HEAD` isn't the bare repository's HEAD.
+  for (const path of ["/..%2fbeside", "/fin-origin.git/..%2f..%2fbeside", "/fin-project/README.md", "/fin-project/.git/config", "/fin-origin.git/linked", "/fin-project/HEAD", "/anything/HEAD"])
     assert.equal((await fetch(`${address}${path}`)).status, 404, `${path} isn't served`)
   // A path that can't be read as one is a bad request, answered: not a throw that would end the run on either computer.
   for (const malformed of ["/%ff", "/%00"]) assert.equal((await fetch(`${address}${malformed}`)).status, 400, `${malformed} is a bad request`)
