@@ -1350,9 +1350,11 @@ function isFork(snapshot: LiveSnapshot): boolean {
 function movedUnder(before: LiveSnapshot, now: LiveSnapshot, covered: number): boolean {
   if (now.blocks.length !== before.blocks.length || covered > before.blocks.length) return false
   for (let index = covered; index < before.blocks.length; index++) if (now.blocks[index] !== before.blocks[index]) return false
-  const keys = new Set([...Object.keys(before), ...Object.keys(now)] as (keyof LiveSnapshot)[])
-  for (const key of keys) if (key !== "blocks" && key !== "revision" && key !== "activityAt" && before[key] !== now[key]) return false
-  return true
+  const fields = (snapshot: LiveSnapshot) => Object.entries(snapshot).filter(([key, value]) =>
+    key !== "blocks" && key !== "revision" && key !== "activityAt" && value !== undefined)
+  const was = new Map(fields(before))
+  const is = fields(now)
+  return is.length === was.size && is.every(([key, value]) => was.has(key) && was.get(key) === value)
 }
 
 /**
