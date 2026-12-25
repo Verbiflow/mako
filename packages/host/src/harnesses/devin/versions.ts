@@ -24,8 +24,8 @@ export const DEVIN_VERSIONS: HarnessVersions = {
   },
   feed: { manifest: "https://static.devin.ai/cli/current/manifest.json" },
   checked: {
-    on: "2026-12-16",
-    how: "Devin 3000.17.20 reported its tools in five modes and its concepts. On macOS, 31 scripted captures were compared with the CLI store and the journal written by the Devin.app message store. 3000.17.16 reopened a shared home after 3000.17.20.",
+    on: "2026-12-25",
+    how: "Devin 3000.18.13 reported its tools in five modes and its concepts. On macOS, 31 scripted captures were compared with the CLI store and the journal written by the Devin.app message store. 3000.17.20 reopened a shared home after 3000.18.13.",
   },
   // Its setup script's layout: the build under `_versions`, `current` and `~/.local/bin/devin` linked to it, and the
   // marker its updater reads for where it came from.

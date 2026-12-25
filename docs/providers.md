@@ -2058,7 +2058,12 @@ notification; reads are recorded in the capture (`{ transcript }`) for
 is never an event. An ACP agent that announces a turn while another runs
 either says it `wakes` on it (Grok's `will_wake`: the turn opens after the
 running one) or declares `midTurn: "marker"` (Devin writes it into the
-running turn). An agent that announces nothing of a turn it starts
+running turn). From 3000.18.13 Devin also runs a turn of its own when a shell
+it moved to the background exits, a steer during a command included: the
+shell's call completing with `terminal_exit` announces it
+(`devinProviderTurns`), and saved history opens it on the "Background shell …
+exited" system message Devin's CLI store keeps, which its `session/load`
+replay leaves out. An agent that announces nothing of a turn it starts
 itself, nor its end, but keeps both in its store declares `stored` (agy:
 `antigravityOwnTurns`): output while no turn runs waits, in wire order, for
 the store to name the run it came from, and a run its own message opened
