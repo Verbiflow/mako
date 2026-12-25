@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import type { JsonValue } from "@mako/host/contracts/json"
 import test from "node:test"
-import { answeredWithin, listedAfter, listedWords, listingTimes, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched, within, type OwnerWatch } from "./lib/scorecard-rail-open.ts"
+import { answeredWithin, listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched, within, type OwnerWatch } from "./lib/scorecard-rail-open.ts"
 
 function store() {
   const listed = new Map<string, { kind: string }>()
@@ -172,6 +172,12 @@ test("each ask is bounded by the time left, so an owner that stops answering fai
   assert.equal(await answeredWithin(Promise.resolve(2), 30), 2, "an answer in time is the answer")
 })
 
+test("a direct route that never wins says so: the watcher followed through the cloud", async () => {
+  const direct: OwnerWatch = { route: "direct", reading: "server.watching", read: async () => 0 }
+  await assert.rejects(untilWatched(direct, 2, 120, "main and approvals", clock()),
+    /^Error: the direct route never won: the watcher followed main and approvals through the cloud, and the owner's listener had a watcher of 0 of 2 within 120 ms$/)
+})
+
 test("the owner's count is read from the cloud's word through the cloud, and from its own listener's watchers over a direct route", async () => {
   const asked: string[] = []
   const readings = new Map<string, JsonValue>([
@@ -192,6 +198,22 @@ test("the owner's count is read from the cloud's word through the cloud, and fro
   // A host with nothing watched yet says no count: none.
   assert.equal(await ownerWatched("cloud", async () => ({ at: 1, follows: [] })).read(), 0)
   assert.equal(await ownerWatched("direct", async () => ({ on: false, lan: [] })).read(), 0)
+})
+
+test("a desk opens a conversation as a window does, and says what it said of a read that failed", async () => {
+  const did: string[] = []
+  let read = false
+  const desk = {
+    select: (id: string) => void did.push(`select ${id}`),
+    hydrateLive: async (id: string) => (did.push(`read ${id}`), read),
+    liveFailure: (id: string) => `No history returned for ${id}`,
+    lease: (id: string) => void did.push(`lease ${id}`),
+    scan: () => void did.push("scan"),
+  }
+  assert.equal(await opened(desk)("main"), "No history returned for main", "the desk's own words for a read that failed")
+  assert.deepEqual(did, ["select main", "read main", "lease main", "scan"], "selected before it's read, then leased and drawn")
+  read = true
+  assert.equal(await opened(desk)("main"), undefined, "one that read says nothing")
 })
 
 test("a read that fails or is refused says the desk's words; one that read, or gave nothing without failing, says none", async () => {

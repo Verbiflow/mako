@@ -19,7 +19,7 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
-import { listedAfter, listedWords, listingTimes, openedFor, ownerWatched, railOpen, readFailure, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
+import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -417,16 +417,17 @@ async function device(): Promise<void> {
       if (!state || !acp || !listings) throw new Error("no desk")
       const desk = state
       const store = acp.acpStore
-      // What the desk says of a read that failed or was refused; a read that gave nothing without failing says nothing.
-      const show = (id: string) => readFailure(async () => {
-        store.set({ activeKey: id })
-        const opened = await desk.hydrateLive(id, false, false, true, "open")
-        const lease = () => void call("mako:thread-watched", [id, true]).catch(() => undefined)
-        lease()
-        setInterval(lease, 20_000).unref()
-        scan()
-        return opened
-      }, () => desk.liveFailure(id))
+      const show = opened({
+        select: (id) => store.set({ activeKey: id }),
+        hydrateLive: (id) => desk.hydrateLive(id, false, false, true, "open"),
+        liveFailure: (id) => desk.liveFailure(id),
+        lease: (id) => {
+          const lease = () => void call("mako:thread-watched", [id, true]).catch(() => undefined)
+          lease()
+          setInterval(lease, 20_000).unref()
+        },
+        scan,
+      })
       if (args.rail !== true) return (await show(conversation)) ?? null
       return { ...await railOpen(store, listings, conversation, show, 60_000, TextSchema.parse(args.name)) }
     },
@@ -754,6 +755,9 @@ async function undoAll(): Promise<void> {
 async function driver(): Promise<void> {
   const cloud = await fakeCloud({ records: !values["records-absent"] })
   undo.push(() => cloud.close())
+  // The direct route's link, where it has one (below): closed after everything that may still use it, as the cloud is.
+  let directLink: ReturnType<typeof link> | undefined
+  undo.push(() => directLink?.close())
   // How long this process's loop, which relays every link and answers as the cloud, kept them waiting: from the start, and steady.
   const wholeLoop = monitorEventLoopDelay({ resolution: 5 })
   wholeLoop.enable()
@@ -832,12 +836,10 @@ async function driver(): Promise<void> {
   // the direct route down with the cloud's. Both on this computer, the watcher reaches it as it is, undisturbed, unless
   // `--disturb-direct`: then the owner listens on another port and says its route is on the link's.
   const directPort = 46_000 + Math.floor(Math.random() * 900)
-  let directLink: ReturnType<typeof link> | undefined
   let saidPort: number | undefined
   if (values.direct && !values.remote && values["disturb-direct"]) {
     saidPort = 45_000 + Math.floor(Math.random() * 900)
     directLink = link("direct", directPort)
-    undo.push(() => directLink?.close())
     await directLink.listen(saidPort)
   }
   if (values.direct && values.remote) {
@@ -845,11 +847,9 @@ async function driver(): Promise<void> {
     if (ownerRemote) {
       tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${carried}:127.0.0.1:${directPort}`, TextSchema.parse(values.remote)], { stdio: "ignore" }))
       directLink = link("direct", carried)
-      undo.push(() => directLink?.close())
       await directLink.listen(directPort)
     } else {
       directLink = link("direct", directPort)
-      undo.push(() => directLink?.close())
       await directLink.listen(carried)
       tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-R", `${directPort}:127.0.0.1:${carried}`, TextSchema.parse(values.remote)], { stdio: "ignore" }))
     }

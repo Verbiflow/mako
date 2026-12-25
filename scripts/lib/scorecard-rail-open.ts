@@ -184,7 +184,8 @@ export function answeredWithin<T>(asking: Promise<T>, ms: number): Promise<T> {
 
 /** Why the owner's host never knew `count` of its conversations were watched on `route`, knowing of `known`. */
 function neverWatched(route: Route, what: string, known: number, count: number, withinMs: number): string {
-  return `the owner's host never knew the watcher followed ${what} ${routeWords(route)}: it knew of ${known} of ${count} within ${within(withinMs)}`
+  if (route === "cloud") return `the owner's host never knew the watcher followed ${what} through the cloud: it knew of ${known} of ${count} within ${within(withinMs)}`
+  return `the direct route never won: the watcher followed ${what} through the cloud, and the owner's listener had a watcher of ${known} of ${count} within ${within(withinMs)}`
 }
 
 /**
@@ -194,8 +195,8 @@ function neverWatched(route: Route, what: string, known: number, count: number, 
  * knew of.
  *
  * A host's readings carry no event, so `watch` is asked again `everyMs` after each answer. The driver asks over its
- * own channel to the device, which no cloud delay slows, so the wait ends at most `everyMs` after the owner
- * knows.
+ * own channel to the device, which no cloud delay slows, so the wait ends at most `everyMs` and one ask's round trip
+ * after the owner knows.
  */
 export async function untilWatched(watch: OwnerWatch, count: number, withinMs: number, what: string,
   clock: { now: () => number; pause: (ms: number) => Promise<void>; bound?: <T>(asking: Promise<T>, ms: number) => Promise<T> }, everyMs = 50): Promise<number> {
@@ -212,3 +213,25 @@ export async function untilWatched(watch: OwnerWatch, count: number, withinMs: n
   }
 }
 
+/** What a window's desk does to open a conversation (`opened`). */
+export type OpeningDesk = {
+  select: (id: string) => void
+  hydrateLive: (id: string) => Promise<boolean>
+  liveFailure: (id: string) => string | undefined
+  lease: (id: string) => void
+  scan: () => void
+}
+
+/**
+ * Opens a conversation as a window opening its Thread does: selected, read, and its focus lease kept; what the desk
+ * says of a read that failed or was refused, none for one that read or gave nothing without failing (`readFailure`).
+ */
+export function opened(desk: OpeningDesk): (id: string) => Promise<string | undefined> {
+  return (id) => readFailure(async () => {
+    desk.select(id)
+    const read = await desk.hydrateLive(id)
+    desk.lease(id)
+    desk.scan()
+    return read
+  }, () => desk.liveFailure(id))
+}

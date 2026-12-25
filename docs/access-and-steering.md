@@ -1602,7 +1602,9 @@ not `server.watched`, which keeps a conversation 30 s after its watcher left for
 the cloud), so the route the report names is the one measured. One route value
 gives both, and the report names the reading it waited on (`watchedBy`). The
 driver reads these over its own channel to the owner, which the cloud's delay
-doesn't slow, each ask bounded by the minute's time left. `--direct` measures
+doesn't slow, each ask bounded by the minute's time left. A direct route that
+never wins (it must beat the cloud, so never with `--cloud-delay 0`) fails the
+run saying so. `--direct` measures
 over a direct route, with `--cloud-delay` putting the cloud as far off as a real
 one. Its cloud keeps each device's records apart as the account does, and the
 report says, for the owner and the watcher each, what their pushes of originals
