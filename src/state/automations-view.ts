@@ -75,9 +75,9 @@ export function goAutomations(route: AutomationsRoute): void {
 }
 
 /** One automation's page. */
-export function showAutomation(project: string, id: string): void {
+export function showAutomation(by: Origin, project: string, id: string): void {
   automationsViewStore.set({ focused: rowKey(project, id) })
-  openAutomations(personNow(), { kind: "detail", project, id })
+  openAutomations(by, { kind: "detail", project, id })
 }
 
 /** The editor on an automation as it stands. */

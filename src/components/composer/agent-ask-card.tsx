@@ -15,7 +15,7 @@ import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 /** An agent's automation proposal, opened where its change is shown and decided: its page, or the list for a new one. */
 function reviewProposal({ cwd, target, change }: ProposalWant): void {
   if (change === "create" || !cwd) openAutomations(personNow(), { kind: "list" })
-  else showAutomation(cwd, target)
+  else showAutomation(personNow(), cwd, target)
 }
 
 const NO_ASKS: readonly AgentAsk[] = []

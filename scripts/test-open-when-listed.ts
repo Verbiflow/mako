@@ -1489,6 +1489,31 @@ await test("a project made on a slow host, after the person opened another, leav
   }
 })
 
+await test("a failed run's Show, pressed before an ask, opens Automations as the press: the ask still opens", async () => {
+  const { noteAutomationRun } = await import("../src/state/automations")
+  let press: (() => void) | undefined
+  const said = mock.method(toast, "error", (_title: unknown, options?: { action?: { onClick?: () => void } }) => {
+    press = options?.action?.onClick
+    return "fixture"
+  })
+  try {
+    noteAutomationRun({ occurrence: "now-1", automation: "triage", project: "/Users/someone/reef", clientKey: "automation:triage:now-1", cause: { kind: "person" }, status: "failed", at: Date.now(), why: "The agent stopped" })
+    assert.ok(press, "the failed run's toast offers Show")
+    press()
+    // The menu bar asks before the view's module is read in: the ask is the newer.
+    const ask = elsewhere(1231)
+    openWhenListed(ask.session.id, "menu-bar", (key, by) => acp.open(by, key))
+    await settled()
+    assert.equal(inboxViewStore.get().automations, true, "Automations opens")
+    list(ask)
+    await settled()
+    assert.ok(shown(ask.session.id), "the ask opens once listed, as Automations opened as the press")
+  } finally {
+    said.mock.restore()
+    mock.method(toast, "error", () => "fixture")
+  }
+})
+
 await test("a message sent to an Apex, taken after an ask, opens the Apex as the window's and leaves the ask standing", async () => {
   const { sendToApex } = await import("../src/state/apex-fins")
   const apex = elsewhere(2031)

@@ -10,6 +10,6 @@ import { personNow } from "@/state/screen-origin"
  */
 export function reviewProposal({ of, project, target }: AskReview): void {
   if (of !== "automation") return openInbox()
-  if (project && automationView(automationsStore.get(), project, target)) showAutomation(project, target)
+  if (project && automationView(automationsStore.get(), project, target)) showAutomation(personNow(), project, target)
   else openAutomations(personNow(), { kind: "list" })
 }

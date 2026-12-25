@@ -373,7 +373,7 @@ export function useAutomationItems(open: boolean): PaletteItem[] {
           ...(Number.isFinite(at) && { at }),
           icon: { kind: "glyph", name: "automation" },
           project: view.project,
-          run: () => showAutomation(view.project, view.definition.id),
+          run: () => showAutomation(personNow(), view.project, view.definition.id),
         }
       })
     )

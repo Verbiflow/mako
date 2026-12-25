@@ -143,7 +143,7 @@ export function InboxPane() {
   }
   const openAutomation = (each: FailedAutomation) => {
     inboxView.close()
-    showAutomation(each.project, each.id)
+    showAutomation(personNow(), each.project, each.id)
   }
   const settle = (key: string) => {
     if (key.startsWith("read:")) markThreadReviewed(key.slice("read:".length))
