@@ -37,6 +37,8 @@ interface Late {
   is(entry: Entry): boolean
   /** A notice the session gave as it opened stands past what the merge covers, as a merge allows. */
   opening?: true
+  /** A batch the harness sent, and its record gained, before `updates`: flushed before the read. */
+  first?: Pick<Late, "updates" | "recorded">
 }
 
 /** A call the turn didn't make: a block past what the merge covers. */
@@ -89,6 +91,17 @@ const withdrawn: Late = {
 }
 
 type Moment = "before" | "during" | "after"
+
+/**
+ * A message past what the merge covers, then withdrawn in a later batch as its record drops it: nothing the merge covers
+ * went, so what it covers stays, and the turn's answer stays under it.
+ */
+const saidThenWithdrawn: Late = {
+  first: lateWords,
+  updates: [{ kind: "retract", ids: ["late"] }],
+  recorded: (entries) => entries.filter((entry) => !(entry.type === "text" && entry.id === "late")),
+  is: (entry) => entry.type === "text" && entry.text === "Answer 0",
+}
 
 const notice = (entry: Entry) => entry.type === "event" && entry.label === "A server failed to start"
 /**
@@ -182,6 +195,12 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
         emit?.({ type: "live-update", id: binding!, update: { kind: "event", label: "A server failed to start", setup: true } })
         await waitFor(() => host.snapshot(id)!.blocks.length === covered + 1, "the opening notice was not flushed")
       }
+      if (late.first) {
+        const said = host.snapshot(id)!
+        record(late.first.recorded(entries))
+        emit?.({ type: "live-updates", id: binding!, updates: late.first.updates })
+        await waitFor(() => host.snapshot(id)!.revision > said.revision, "the first batch was not flushed")
+      }
       const flushed = host.snapshot(id)!
       const send = () => {
         record(late.recorded(entries))
@@ -260,6 +279,11 @@ for (const [label, late] of [["withdrawn", withdrawnPastNotice], ["withdrawn as 
   const during = await sent(late, "during")
   assert.equal(during.shown, 1, `an opening notice past an answer ${label} while the record is read stays in the conversation (${JSON.stringify(during)})`)
   assert.deepEqual(during.settled, before.settled, `an opening notice past an answer ${label} while the record is read stays as one before it`)
+}
+for (const when of ["before", "during"] as const) {
+  const past = await sent(saidThenWithdrawn, when)
+  assert.ok(past.shown === 1 && past.covered === 3,
+    `a message past what the merge covers, withdrawn in a later batch ${when === "during" ? "while" : "before"} the record is read, leaves the answer under it once (${JSON.stringify(past)})`)
 }
 for (const when of ["before", "during"] as const) {
   const next = await sent(withdrawn, when, "next turn")
