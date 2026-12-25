@@ -13,8 +13,9 @@ import { EntrySchema, type Entry, type RecordRef } from "@mako/sessions/entries"
 import { z } from "zod"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
 import { withHostClient } from "@mako/host/base/host-client"
-import { basePatchedLiveBatch, type CompactLiveBatch, type LiveBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { basePatchedLiveBatch, rosteredLiveBatch, type CompactLiveBatch, type LiveBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import { NativeAgentSchema, type NativeAgentRoster } from "@mako/host/contracts/native-agents"
 import { readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { PAGE_ITEMS } from "@mako/host/contracts/history-pages"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
@@ -278,6 +279,38 @@ try {
   assert.deepEqual(rereadsByForm, { [WHOLE_LIVE_FORM]: 5, [COMPACT_LIVE_FORM]: 5, [ROSTER_LIVE_FORM]: 5, [BASE_PATCH_LIVE_FORM]: 0 },
     "a reader of page patches reads the history again for no change the image isn't in; a reader of whole pages, for each")
   console.log(`PASS: in every live form the gateway's watchers are carried no file, and a page change after the image reads nothing again for a reader of patches (rereads by form ${JSON.stringify(rereadsByForm)})`)
+
+  // The same page in a batch that also moves the roster (a Fin's row changed), whose roster line carries the page as
+  // well: a reader of form 3, or of form 4 with no patch in the batch, would read that line. And the page as a long
+  // conversation's is once a sweep passes, beginning past its first entry, the image's call first: its entries are
+  // found by their place in the history, not in the page.
+  const worker = (n: number, activity: string) => NativeAgentSchema.parse({
+    bindingId: "binding", provider: harness, nativeId: `worker-${n}`, title: `Worker ${n}, with a title long enough to be worth leaving out of a change`, observedAt: 1,
+    state: { kind: "working", activity }, child: { thread: `11111111-1111-4111-8111-00000000000${n}`, origin: "started", name: `worker-${n}`, state: { kind: "working", step: activity } },
+  })
+  const workers = [1, 2, 3, 4].map((n) => worker(n, "earlier"))
+  const rosterBefore: NativeAgentRoster = { limited: false, agents: workers }
+  const rosterAfter: NativeAgentRoster = { limited: false, agents: [worker(1, "later"), ...workers.slice(1)] }
+  const rostered = rosteredLiveBatch({ ...imageEvent.compact, nativeAgents: rosterAfter }, rosterBefore)
+  assert.ok(rostered?.rosterPatch && rostered.base, "the roster line carries the page")
+  const movedRoster: BatchEvent = { type: "live-batch", batch: imageEvent.batch, compact: imageEvent.compact, rostered }
+  assert.ok(at > 0, "the image's call isn't the page's first entry")
+  const pagedPage = { ...imagePage, start: imagePage.start + at, hasEarlier: true, entries: imagePage.entries.slice(at) }
+  const pagedEvent: BatchEvent = { type: "live-batch", batch: { ...imageEvent.batch, base: pagedPage }, compact: { ...imageEvent.compact, base: pagedPage } }
+  for (const form of forms) {
+    const sent = await publishing(form)
+    try {
+      sent.own.watch(sent.ownLink, [id], undefined, { [id]: form })
+      sent.own.own(movedRoster)
+      sent.own.own(pagedEvent)
+      assert.deepEqual(sent.toGateway.map((line) => ({ file: holdsFile(line), notice: notice(line) })), [{ file: false, notice: true }, { file: false, notice: true }],
+        `form ${form}: a batch that moves the roster too, and a page that begins past its first entry, go to the gateway's watchers as the notice`)
+      assert.equal(sent.toDirect.filter(holdsFile).length, 2, `form ${form}: and to the direct watcher with the file`)
+    } finally {
+      sent.close()
+    }
+  }
+  console.log("PASS: a batch's roster line, and a page that begins past its first entry, carry no file to the gateway's watchers")
 
   // The gateway watched none of it while the direct watcher did, then watches it again, saying it relayed up to an
   // update from before (a host that started again, a conversation published again): it's never sent what only the
