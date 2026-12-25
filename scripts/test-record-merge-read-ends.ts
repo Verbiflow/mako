@@ -53,6 +53,15 @@ const lateCall: During = {
   is: (entry) => entry.type === "tool" && entry.id === "call-late",
 }
 
+/**
+ * The turn's answer withdrawn and another said in its place in one batch, during the first read, before the record
+ * catches up: the batch takes what the merge covers down with the answer, and the new answer stands past it.
+ */
+const answerSwapped: During = {
+  updates: (read) => read === 1 ? [{ kind: "retract", ids: ["a0"] }, { kind: "text", id: "a1", text: "Answer 1 instead" }] : [],
+  recorded: (entries) => entries,
+  is: (entry) => entry.type === "text" && entry.text === "Answer 1 instead",
+}
 /** A turn the harness starts of its own during the read: its record goes on past the blocks before it says so. */
 const ownTurn: During = {
   updates: () => [],
@@ -182,6 +191,9 @@ for (const [at, each] of streamed.entries()) {
 const [late, after] = await read(lateCall, 2)
 assert.ok(!late!.landed && late!.shown === 1, `a read during which a call past what the merge covers flushed doesn't land (${JSON.stringify(late)})`)
 assert.equal(after!.shown, 1, `and the call stays in the conversation once after the next read (${JSON.stringify(after)})`)
+const [swapped] = await read(answerSwapped, 1)
+assert.ok(!swapped!.landed && swapped!.covered === 2 && swapped!.shown === 1,
+  `a read during which the answer was withdrawn and another said in its place doesn't land, and the new answer stays past what the merge covers (${JSON.stringify(swapped)})`)
 const [own] = await read(ownTurn, 1)
 assert.ok(!own!.landed && own!.shown === 1, `a read during which the harness started a turn of its own doesn't land, and what it said is in the conversation once (${JSON.stringify(own)})`)
 console.log(`Record merge read ends: a merge whose read outlasts a frame lands when it ends, over flushed output of a covered call (${JSON.stringify(streamed.at(-1))})`)
