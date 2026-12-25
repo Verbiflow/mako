@@ -1,11 +1,6 @@
-import { z } from "zod"
-
 // Whose a scorecard item's failure is (scripts/scorecard-sync.ts). An item whose turn failed on the owner drew nothing
 // for the watcher to catch up on, so the card counts it apart (`ownerTurn`) rather than as the watcher's miss. Every
 // other failure is the watcher's route's, and counts against it.
-
-/** The approval a desk holds open, if any, as its `approval` ask answers. */
-const AskingSchema = z.object({ id: z.string() }).loose().nullable()
 
 /**
  * An approval the watcher never drew. When the owner never drew it either, its turn failed before asking, which is the
@@ -16,13 +11,14 @@ export function undrawnApproval(ownerDrew: boolean, status: string | undefined):
 }
 
 /**
- * An owner turn that never settled. One still asking the approval the watcher answered (`answered`, its id) is waiting
- * on that answer, which never reached it: the watcher's route lost it, so it's the watcher's miss, and `why` says so.
- * Any other is the owner's own turn failing, as is an owner that can't say what it asks.
+ * An owner turn that never settled. One still asking the approval the watcher answered (`answered`, its id; `asking`,
+ * the id of the one the owner holds open, if any) is waiting on that answer, which never reached it: the watcher's
+ * route lost it, so it's the watcher's miss, and `why` says so. Any other is the owner's own turn failing, as is an
+ * owner that can't say what it asks.
  */
-export async function unsettledTurn(asking: () => Promise<unknown>, answered: string | undefined): Promise<{ ownerTurn?: "unsettled"; why: string }> {
+export async function unsettledTurn(asking: () => Promise<string | null>, answered: string | undefined): Promise<{ ownerTurn?: "unsettled"; why: string }> {
   if (answered === undefined) return { ownerTurn: "unsettled", why: "the owner's turn never settled" }
-  const held = await asking().then((value) => AskingSchema.parse(value)?.id, (error: Error) => new Error(`the owner couldn't say what it asks: ${error.message}`))
+  const held = await asking().catch((error: Error) => new Error(`the owner couldn't say what it asks: ${error.message}`))
   if (held === answered) return { why: `the owner still asks approval ${answered}: the watcher's answer never reached it` }
   return { ownerTurn: "unsettled", why: held instanceof Error ? held.message : `the owner's turn never settled after approval ${answered} reached it` }
 }

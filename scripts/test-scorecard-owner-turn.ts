@@ -3,8 +3,8 @@ import { caughtUp, undrawnApproval, unsettledTurn, type Counted } from "./lib/sc
 
 // Whose a scorecard item's failure is (scripts/scorecard-sync.ts): an owner turn that failed is counted apart from the
 // watcher's k/n, and everything else the watcher missed counts against its route. The owner is a stand-in answering
-// the driver's `approval` ask as a desk does: the approval it holds open, or null.
-const holding = (id: string | null) => async () => (id === null ? null : { id, options: [{ optionId: "allow", kind: "allow_once" }] })
+// the driver's `approval` ask as a desk does: the id of the approval it holds open, or null.
+const holding = (id: string | null) => async () => id
 const drew = (marks: number): Counted => ({ watcherAt: Array.from({ length: 2 }, (_, index) => (index < marks ? 1 : undefined)), complete: null })
 
 // A cut lost the watcher's answer to an approval: the watcher's call returned, but the owner still asks the same

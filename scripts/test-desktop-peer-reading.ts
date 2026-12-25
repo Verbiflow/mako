@@ -1135,7 +1135,7 @@ test("a newest page whose reply is lost while the listing is repaired isn't answ
   }
   d.state.replyLost = operation => operation.op === "host.live-read"
   let settled: unknown
-  const page = d.bridge.liveRead(id, { kind: "snapshot" }).then(() => "answered", (error: unknown) => error)
+  const page = d.bridge.liveRead(id, { kind: "snapshot" }).then(() => "answered", (error: Error) => error)
   void page.then(outcome => (settled = outcome))
   await asked.promise
   const repaired = await repairing(d)

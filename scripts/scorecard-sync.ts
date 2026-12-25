@@ -1455,7 +1455,7 @@ async function driver(): Promise<void> {
       try {
         ended = await idle(owner, id)
       } catch (error) {
-        const unsettled = await unsettledTurn(() => owner.ask("approval", { conversation: id }), answered)
+        const unsettled = await unsettledTurn(async () => MaybePermissionSchema.parse(await owner.ask("approval", { conversation: id }))?.id ?? null, answered)
         sample.ownerTurn = unsettled.ownerTurn
         throw new Error(`${error instanceof Error ? error.message : String(error)}: ${unsettled.why}`)
       }
