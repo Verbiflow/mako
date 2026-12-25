@@ -939,6 +939,37 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     acpStore.set({ activeKey: null })
   }
 
+  // After the same restart's late answers are taken and the stream's start read: the answers of the start left are
+  // each taken without saying it's current, and only while they're taken. A stray batch of a start the window can't
+  // order then reads twice, as any does: its first answer goes on with it, as the stray start was the last said when
+  // the take began, but says the stream's start is current, so the second answer leaves the stray batch past. Were
+  // the takes after a left one still kept from saying their start, the stray start would stay the last said, and the
+  // stray batch would read a third time.
+  {
+    const key = "stray-after-left", held = "g3.strayleft.a", lost = "g1.lostroot.q", stray = "LegacyQseven"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    const first = readBackLive(key)
+    const second = hydrateLive(key)
+    await turn()
+    applyLiveBatch({ id: key, revision: 2, epoch: lost, updates: [] })
+    bridgeReads.shift()!(state(key, held, 4, [fin]))
+    await first
+    bridgeReads.shift()!(state(key, held, 4, [fin]))
+    await second
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    const caughtUp = await answerEach(() => state(key, lost, 2, [fin]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, lost, `the stream's start is taken, read ${caughtUp} times`)
+    assert.equal(currentStarts.get(key), lost, "and said current")
+    applyLiveBatch({ id: key, revision: 1, epoch: stray, updates: [] })
+    const reads = await answerEach(() => state(key, lost, 2, [fin], [approval]))
+    assert.equal(reads, 2, "the stray batch's own read, then one after it")
+    assert.equal(currentStarts.get(key), lost, "whose answers say the stream's start is current")
+    assert.equal(approvalShown(key), "approve", "and its ask is shown")
+    acpStore.set({ activeKey: null })
+  }
+
   // The same restart while a failed read of the Session is on record (not a timeout): its batches start no read of
   // their own then. The answer of the start before is taken, which clears the failure, and the batches still waiting
   // go on after it and read the restarted host, once.
