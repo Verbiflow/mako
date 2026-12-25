@@ -17,6 +17,10 @@ import ts from "typescript"
  * later. A callback handed to another function counts as run where it's written, so one an awaiting function calls
  * later (`buildOnce`'s send) is made through `land` by hand.
  *
+ * A stopgap. It reads call sites by their syntax, so it misses a change made through a helper, an alias or a callback,
+ * and it reads only src/state. It goes once each screen primitive takes a typed Origin, the change's source, as a
+ * required argument, so the type checker holds every call to it.
+ *
  *   node scripts/check-late-landings.mjs [--test]
  */
 const SCREEN = /^(acp\.(activate|activateThread|deactivate|open|openThread)|threads\.(view|closeViewer)|threadViewingActions\.view|leaveViewerForLive|beginStart|showDraft|openRestored|viewer\.(activate|close|closePane|closeTab|focusPane|open|openAgentPane|openDiff|openInNewTab|openPlan|showAgent|splitPane)|openInPane|focusWorkbenchPane|closeWorkbenchPane|openConversation|personActed|acp\.(send|handoff|steer|steerQueued|interruptWith|resumeAndSend|resumeWith|openInteractive|startFresh|startWith)|(threads|threadContinuationActions)\.(reply|moveAndSend|forkAt|continueWith))$/
