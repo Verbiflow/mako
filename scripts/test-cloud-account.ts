@@ -939,8 +939,13 @@ test("the account's list and a checkpoint are read to their ends while they keep
   })
   const lines: Array<Record<string, string | number | boolean>> = []
   const reported: DiagnosticEvents["cloud.request"][] = []
+  const answers: DiagnosticEvents["cloud.answer"][] = []
   const ours = (route: string) => route === "sessions.list" || route === "moves.checkpoint-read"
-  const mac = await signedIn(cloud, { log: (message, fields) => message === "cloud request" && ours(String(fields?.route)) && void lines.push(fields ?? {}), onRequest: (call) => ours(call.route) && void reported.push(call) })
+  const mac = await signedIn(cloud, {
+    log: (message, fields) => message === "cloud request" && ours(String(fields?.route)) && void lines.push(fields ?? {}),
+    onRequest: (call) => ours(call.route) && void reported.push(call),
+    onAnswer: (body) => void answers.push(body),
+  })
   const started = performance.now()
   const moving = mac.accounts.sessionListings().then((listing) => ({ listing, ms: performance.now() - started }))
   await waitFor(() => sent.moving > 0, "the first list's bytes")
@@ -971,19 +976,26 @@ test("the account's list and a checkpoint are read to their ends while they keep
   assert.match(none.error.message, /^The Mako cloud didn't answer within 1[5-7] seconds\.$/)
   assert.ok(none.ms >= 14_900 && none.ms < 18_000, `it failed ${Math.round(none.ms)} ms after it was asked`)
 
-  // Each call is said as its answer begins, and again as its body ends where that tells more: the slow list says how
-  // long its body took, the stalled one that it stalled, as the call's failure.
+  // Each call is reported once, as its answer begins, by its status; a body that stalls is its own event under the
+  // call's ID. The lines say more: the slow list how long its body took, the stalled one what it got and how it stopped.
   const line = (body: string) => lines.filter((each) => each.route === "sessions.list" && each.body === body)
   assert.equal(line("done").length, 1)
   assert.equal(line("done")[0]?.stage, "body")
+  assert.equal(line("done")[0]?.outcome, "ok")
   assert.ok(Number(line("done")[0]?.elapsedMs) > 17_000, "the slow list's body line counts its body's time")
   assert.equal(line("stalled").length, 1)
   assert.equal(line("stalled")[0]?.outcome, "stalled")
+  assert.equal(line("stalled")[0]?.stall, "silent")
   assert.equal(line("stalled")[0]?.status, 200)
-  assert.match(String(line("stalled")[0]?.reached), /^answered, then its body stalled after 1\d{3} bytes in \d+ ms$/)
   assert.ok(Number(line("stalled")[0]?.receivedBytes) >= 1_000)
-  assert.deepEqual(reported.filter((call) => call.route === "sessions.list").map((call) => call.outcome).sort(), ["ok", "ok", "stalled", "unreachable"])
+  const lists = reported.filter((call) => call.route === "sessions.list")
+  assert.deepEqual(lists.map((call) => call.outcome).sort(), ["ok", "ok", "unreachable"], "three calls, each reported once")
   assert.deepEqual(reported.filter((call) => call.route === "moves.checkpoint-read").map((call) => call.outcome), ["ok"])
+  assert.equal(answers.length, 1, "only the stalled body is an answer's event")
+  const [stalledBody] = answers
+  assert.deepEqual({ ...stalledBody, receivedBytes: 0, ms: 0 }, { route: "sessions.list", outcome: "stalled", stall: "silent", status: 200, receivedBytes: 0, ms: 0, correlationId: stalledBody?.correlationId })
+  assert.ok(stalledBody && stalledBody.receivedBytes >= 1_000 && stalledBody.ms > 15_000)
+  assert.ok(lists.some((call) => call.correlationId === stalledBody?.correlationId && call.outcome === "ok"), "under the ID its call was reported with")
 })
 
 test("an answer's body is timed by its progress: its headers by their deadline, a stall or a trickle promptly, a slow reader never", { timeout: 30_000 }, async () => {

@@ -457,8 +457,10 @@ export type CloudAccountOptions = {
   /** Whether local work is waiting for an authoritative account ownership answer. */
   waitingForAccount?: () => boolean
   log?: (message: string, fields?: Record<string, string | number | boolean>) => void
-  /** Every call to the cloud, as it ends, for error reports. */
+  /** Every call to the cloud, as its answer begins (or as it fails without one), for error reports. */
   onRequest?: (call: DiagnosticEvents["cloud.request"]) => void
+  /** An answer's body that stalled or broke off, after its call was reported (`onRequest`). */
+  onAnswer?: (body: DiagnosticEvents["cloud.answer"]) => void
   /** With the cloud entitlement, this Mac is reachable from the cloud as a runtime, `d-<device>`. */
   runtime?: CloudRuntime
   /** Where its runtime's API run logs outlive the link and the process (`RuntimeOutbox`); without it, nothing does. */
@@ -3046,7 +3048,7 @@ export class CloudAccounts {
    */
   async #fetch(route: CloudRoute, url: URL, init: CloudRequest, correlationId: string = randomUUID(), expected: readonly number[] = [], scope?: AccountEventScope): Promise<CloudResponse> {
     const started = performance.now()
-    const report = (outcome: DiagnosticEvents["cloud.request"]["outcome"], status: number | undefined, how: { reached: string; body?: "stalled" | "failed"; receivedBytes?: number }) => {
+    const report = (outcome: DiagnosticEvents["cloud.request"]["outcome"], status: number | undefined, how: { reached: string }) => {
       const ms = Math.round(performance.now() - started)
       this.#options.onRequest?.({ route, outcome, ...(status !== undefined && { status }), ms, correlationId })
       // A slow answer is said too: after a wake, how long the cloud took is what tells a stalled network apart.
@@ -3086,19 +3088,23 @@ export class CloudAccounts {
       // Authentication and local validation are complete. A dropped admission may have allocated a machine.
       admitting = finAdmission(route)
       // `answering` bounds the wait for the answer's headers; its body is read for as long as it keeps arriving.
-      let status: number | undefined
-      // A call is said as its answer begins, and again as its body ends where that changes what it says: a body that
-      // stalled or failed is the call's failure; one read slowly says how long it took, which its answer's beginning
-      // didn't. A body let go unread is how an answer its caller didn't need ends, and says nothing: every refusal read
-      // by its status alone would otherwise be said fifteen seconds late.
-      const ended = ({ how, received, elapsedMs }: AnswerEnd) => {
-        const reached = `answered, then its body ${how === "done" ? "came whole" : how} after ${received} bytes in ${elapsedMs} ms`
-        if (how === "stalled" || how === "failed") return report(how, status, { reached, body: how, receivedBytes: received })
+      let status = 0
+      // The call was reported as its answer began, by its status: a caller that reads only that never reads the body,
+      // and would be reported only when the body is let go, fifteen seconds late. A body that then stalls or breaks off
+      // is its own event under the call's ID (`cloud.answer`), so a call is counted once and `failed` stays a 5xx; one
+      // read whole or cancelled slowly says how long it took, which its answer's beginning didn't. A body let go unread
+      // says nothing more.
+      const ended = (end: AnswerEnd) => {
         const ms = Math.round(performance.now() - started)
-        if (how === "unread" || ms < SLOW_REQUEST_MS) return
-        const said = this.#requestLines.say([route, "body", how, status].join("/"))
+        let outcome: "ok" | "stalled" | "failed" = "ok"
+        if (end.how === "stalled" || end.how === "failed") {
+          outcome = end.how
+          this.#options.onAnswer?.({ route, outcome, ...(end.how === "stalled" && { stall: end.stall }), status, receivedBytes: end.received, ms, correlationId })
+        } else if (end.how === "unread" || ms < SLOW_REQUEST_MS) return
+        const said = this.#requestLines.say([route, "body", end.how, status].join("/"))
         const id = safeCorrelation(correlationId)
-        if (said) this.#options.log?.("cloud request", { route, stage: "body", body: how, ...(status !== undefined && { status }), elapsedMs: ms, receivedBytes: received, reached, ...(id && { correlationId: id }), repeats: said.repeats })
+        if (said) this.#options.log?.("cloud request", { route, stage: "body", outcome, body: end.how, ...(end.how === "stalled" && { stall: end.stall }), status,
+          elapsedMs: ms, bodyMs: end.elapsedMs, receivedBytes: end.received, ...(id && { correlationId: id }), repeats: said.repeats })
       }
       response = await timedByProgress((signal) => fetchWith(url, { ...init, signal: stoppingSignal(signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
         headersBy: answering.signal,

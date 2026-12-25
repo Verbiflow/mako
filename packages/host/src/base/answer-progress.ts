@@ -38,8 +38,8 @@ export type AnswerTiming<R extends TimedAnswer> = {
   ended?: (end: AnswerEnd) => void
 }
 
-/** How a timed answer's body ended, after `received` bytes `elapsedMs` from its headers. */
-export type AnswerEnd = { how: "done" | "stalled" | "unread" | "cancelled" | "failed"; received: number; elapsedMs: number }
+/** How a timed answer's body ended, after `received` bytes `elapsedMs` from its headers; a stall says its kind. */
+export type AnswerEnd = { how: "done" | "unread" | "cancelled" | "failed"; received: number; elapsedMs: number } | { how: "stalled"; stall: AnswerStall["kind"]; received: number; elapsedMs: number }
 
 /**
  * `send` called with the signal its request must use, and its answer with a body that fails only once it stalls or
@@ -66,11 +66,12 @@ export async function timedByProgress<R extends TimedAnswer>(send: (signal: Abor
   const started = performance.now()
   let received = 0
   let waited = 0
-  let ending: AnswerEnd["how"] | undefined
-  const end = (how: AnswerEnd["how"]) => {
-    if (ending) return
-    ending = how
-    timing.ended?.({ how, received, elapsedMs: Math.round(performance.now() - started) })
+  let ended = false
+  const end = (how: Exclude<AnswerEnd["how"], "stalled"> | AnswerStall["kind"]) => {
+    if (ended) return
+    ended = true
+    const elapsedMs = Math.round(performance.now() - started)
+    timing.ended?.(how === "silent" || how === "slow" ? { how: "stalled", stall: how, received, elapsedMs } : { how, received, elapsedMs })
   }
   const unread = setTimeout(() => {
     end("unread")
@@ -83,7 +84,7 @@ export async function timedByProgress<R extends TimedAnswer>(send: (signal: Abor
       const earned = timing.slowest.graceMs + (received * 1000) / timing.slowest.bytesPerSecond - waited
       const kind = earned < timing.stallMs ? "slow" : "silent"
       const stall = setTimeout(() => {
-        end("stalled")
+        end(kind)
         cut.abort(timing.stalled({ kind, received, elapsedMs: Math.round(performance.now() - started), stallMs: timing.stallMs }))
       }, Math.max(0, Math.min(timing.stallMs, earned)))
       const asked = performance.now()
