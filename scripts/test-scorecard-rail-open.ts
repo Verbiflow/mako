@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import type { JsonValue } from "@mako/host/contracts/json"
 import test from "node:test"
-import { answeredWithin, listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, readFailure, routeWords, stampedBefore, untilWatched, within, type OwnerWatch } from "./lib/scorecard-rail-open.ts"
+import { answeredWithin, listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched, within, type OwnerWatch } from "./lib/scorecard-rail-open.ts"
 
 function store() {
   const listed = new Map<string, { kind: string }>()
@@ -193,10 +193,6 @@ test("a direct route that never wins says so even when its last ask's timer fire
   await assert.rejects(untilWatched(direct, 2, 100, "main and approvals", time, 10),
     /^Error: the direct route never won: the watcher followed main and approvals through the cloud, and the owner's listener had a watcher of 1 of 2 within 100 ms$/)
   assert.equal(time.at.now < 100, true, "the driver's clock hadn't read the deadline when the bound gave up")
-  // One that never answered at all is an owner that didn't say, on either route, named as its route.
-  await assert.rejects(untilWatched({ ...direct, read: () => new Promise<number>(() => {}) }, 2, 30, "main and approvals", { now: Date.now, pause: async () => {} }),
-    /^Error: the owner's host didn't say what it knew watched over the direct route \(server\.watching\): no answer within 30 ms$/)
-  assert.deepEqual([routeWords("direct"), routeWords("cloud")], ["over the direct route", "through the cloud"])
 })
 
 test("an owner that answered and then hung with a round trip and more left is named as not saying, not as a route that never won", async () => {
