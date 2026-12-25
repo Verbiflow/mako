@@ -25,7 +25,7 @@ import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/score
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
 import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { deskOfFin, earlyStops, fileServer, finCloud, finRefusal, indexRow, listenedHereToo, placedFinProof } from "./lib/scorecard-fin.ts"
+import { deskOfFin, earlyStops, finRefusal, indexRow, linkThere, placedFinProof, servedProject, signInCloud, type Wiring } from "./lib/scorecard-fin.ts"
 import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
@@ -1146,6 +1146,12 @@ async function driver(): Promise<void> {
   const remotePortsTaken = new Set(remoteRuns?.ports)
   /** The ports this run uses there, drawn away from those and checked once forwarded (`remotePorts`). */
   const ports = remotePorts(remotePortsTaken, { say: progress, owners: async (port) => PortOwnersSchema.parse(JSON.parse(await powershell(`looking at port ${port}`, PORT_OWNERS, { port }))) })
+  /** How a remote device and the Fin's project are wired (`linkThere`, `servedProject`). */
+  const wiring: Wiring = {
+    forwardLink: (open) => ports.forwardLink(open),
+    tunnel,
+    cleanup: (step) => void cleanups.push(step),
+  }
   /** Where remote runners and their logs go: beside the checkout. */
   const runnerFolder = remoteRuns?.folder ?? ""
   /** Where a remote device keeps its folder: one of this run's own, which goes once nothing names it (`outlasting`). */
@@ -1274,16 +1280,8 @@ async function driver(): Promise<void> {
     // share a port, and the device might reach that one, never its own link (`forwardPort`).
     // Under `--fin` both devices name the cloud by one address (`finCloud`): the device here reaches its own link at this
     // one's port there, so it's a port free on both computers.
-    const here = name === "owner" ? watcherLink : ownerLink
-    const hereAt = values.fin ? link(`${here.name} at the ${name}'s port`, name === "owner" ? watcherPort : ownerPort) : undefined
-    if (hereAt)
-      cleanups.push(async () => {
-        hereAt.close()
-      })
-    const linked = await ports.forwardLink((linkPort) => {
-      const opened = tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)
-      return hereAt ? listenedHereToo(linkPort, opened, hereAt.listen(linkPort), () => hereAt.close()) : opened
-    }).catch((error: Error) => {
+    const other = name === "owner" ? { name: watcherLink.name, port: watcherPort } : { name: ownerLink.name, port: ownerPort }
+    const linked = await linkThere({ ...wiring, link }, { fin: values.fin, name, other, localPort, devicePort, port }).catch((error: Error) => {
       throw new Error(`the ${name} device's link couldn't be set up: ${error.message}`)
     })
     linkPorts.set(name, linked.port)
@@ -1357,7 +1355,7 @@ async function driver(): Promise<void> {
   }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
     // Every device-trust object names the cloud's origin, so for `--fin` both devices reach it at the one URL.
-    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: values.fin ? finCloud(cloud.url, values.remote ? linkPorts.get(ownerRemote ? "owner" : "watcher") : undefined) : `http://127.0.0.1:${linkPorts.get(it.name) ?? port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }), ...(values.fin && { fin: true }) }))
+    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: signInCloud({ fin: values.fin, remote: Boolean(values.remote), cloudUrl: cloud.url, linkPorts, name: it.name, port }), owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }), ...(values.fin && { fin: true }) }))
     if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(values.fin ? deviceNamed(started.signIn, it.name) : started.signIn) })
     const deviceId = TextSchema.parse(await it.ask("signedIn"))
     await it.ask("desk")
@@ -1411,16 +1409,7 @@ async function driver(): Promise<void> {
   }
   if (finRoot) {
     // The watcher on another computer clones the Fin's project from here, at an address that names it on both.
-    let served: string | undefined
-    if (values.remote) {
-      const files = fileServer(join(finRoot, "fin-origin.git"))
-      cleanups.push(async () => {
-        files.close()
-      })
-      const forwarded = await ports.forwardLink((at) => listenedHereToo(at, tunnel("-R", `${at}:127.0.0.1:${at}`), files.listen(at), files.close))
-      await carrying("Fin's project's", forwarded.tunnel)
-      served = `http://127.0.0.1:${forwarded.port}`
-    }
+    const served = await servedProject({ ...wiring, carrying }, { remote: Boolean(values.remote), root: finRoot })
     const report = await placedFinProof(owner, watcher, conversation, watcher.name, finRoot, () => cloud.listed(), (id) => cloud.linkOf(id)?.up, stopOwner, served)
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
     if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))

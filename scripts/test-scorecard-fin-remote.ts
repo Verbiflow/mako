@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { createServer, type Server } from "node:net"
+import { connect, createServer, type Server } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { cloneableRemote } from "@mako/host/contracts/place-checkout"
-import { cloneable, fileServer, finCloud, finRefusal, listenedHereToo, type Forwarded } from "./lib/scorecard-fin.ts"
+import { cloneable, fileServer, finCloud, finRefusal, linkThere, listenedHereToo, listenersHere, servedProject, signInCloud, type Forwarded, type Relay, type Wiring } from "./lib/scorecard-fin.ts"
 import { forwardPort } from "./lib/scorecard-sweep.ts"
 
 // `--fin` with the watcher on another computer (`--remote`): the Fin it places there is the case that matters, a Fin placed on a
@@ -19,10 +19,33 @@ import { forwardPort } from "./lib/scorecard-sweep.ts"
 // still refused.
 const driverCloud = "http://127.0.0.1:41234"
 
+// A test's deadline, not the driver's: a server left listening fails the run here rather than holding it open forever.
+setTimeout(() => {
+  console.error("scorecard fin remote: still running after 3 minutes, so something it opened was never closed")
+  process.exit(1)
+}, 180_000).unref()
+
+/** Whether a connection to `port` here is refused: nothing listens there. */
+const refused = (port: number, host = "127.0.0.1") => new Promise<boolean>((resolve) => {
+  const socket = connect({ port, host })
+  socket.once("connect", () => {
+    socket.destroy()
+    resolve(false)
+  }).once("error", () => resolve(true))
+})
+
 // The address both devices are told: the remote's link port there, never the driver's cloud port.
 assert.equal(finCloud(driverCloud, 48_123), "http://127.0.0.1:48123", "with a device on another computer, both are told its link's port there")
 assert.notEqual(new URL(finCloud(driverCloud, 48_123)).port, new URL(driverCloud).port, "not the driver's own loopback port")
 assert.equal(finCloud(driverCloud, undefined), driverCloud, "both here, the cloud's own address")
+// What each device is told at sign-in: under --fin, with the watcher there, both the watcher's link port there.
+const linkPorts = new Map([["watcher", 48_123]])
+for (const name of ["owner", "watcher"])
+  assert.equal(signInCloud({ fin: true, remote: true, cloudUrl: driverCloud, linkPorts, name, port: 41_000 }), "http://127.0.0.1:48123", `the ${name} is told the watcher's link port there`)
+assert.equal(signInCloud({ fin: true, remote: false, cloudUrl: driverCloud, linkPorts: new Map(), name: "owner", port: 41_000 }), driverCloud, "both here, the cloud's own")
+assert.equal(signInCloud({ fin: false, remote: true, cloudUrl: driverCloud, linkPorts, name: "watcher", port: 41_000 }), "http://127.0.0.1:48123", "without --fin each its own link's port")
+assert.equal(signInCloud({ fin: false, remote: true, cloudUrl: driverCloud, linkPorts, name: "owner", port: 41_000 }), "http://127.0.0.1:41000", "the one here at its link here")
+assert.throws(() => signInCloud({ fin: true, remote: true, cloudUrl: driverCloud, linkPorts: new Map(), name: "owner", port: 41_000 }), /isn't forwarded yet/, "never the driver's cloud for want of the port there")
 
 // A port free on both: one taken here is given up for another, as one taken there is, and nothing is left listening on
 // the one given up.
@@ -65,6 +88,27 @@ assert.ok(listeners.has(freePort), "this computer listens on the port the other 
 for (const server of listeners.values()) server.close()
 taken.close()
 listeners.clear()
+
+// One there that something else listens on too is given up as well, and the listener here on it closed with its tunnel.
+{
+  const { server: first, port: firstPort } = await listening()
+  const { server: second, port: secondPort } = await listening()
+  await Promise.all([first, second].map((server) => new Promise<void>((resolve) => server.close(() => resolve()))))
+  const lowest = Math.min(firstPort, secondPort)
+  const order = [firstPort, secondPort]
+  const told: string[] = []
+  const given = await forwardPort<Forwarded>({
+    taken: new Set(), range: { from: lowest, span: Math.abs(firstPort - secondPort) + 1 }, random: () => (order.shift() === lowest ? 0 : 0.999_999),
+    open: (port) => listenedHereToo(port, { up: Promise.resolve(), ended: new Promise(() => undefined), child: { kill: () => true } }, listenHere(port), () => listeners.get(port)?.close()),
+    owners: async (port) => ({ known: true, owners: port === firstPort ? [1, 2] : [1] }),
+    say: (line) => void told.push(line),
+  })
+  assert.equal(given.port, secondPort, `a port shared there is given up: ${told.join("; ")}`)
+  assert.ok(await refused(firstPort), "and nothing here still listens on it")
+  assert.ok(!(await refused(secondPort)), "while the one kept is listened on")
+  for (const server of listeners.values()) server.close()
+  listeners.clear()
+}
 
 // One held by another process on all of this computer's addresses, where a listen on 127.0.0.1 alone still succeeds: a
 // port the person's own service has, which the run would shadow for loopback clients, is given up too.
@@ -129,9 +173,72 @@ try {
   const read = await fetch(`${address}/fin-origin.git/unreadable`).then(async (answer) => (await answer.text()).length, () => -1)
   assert.ok(read <= 0, "nothing of it is sent")
   assert.equal((await fetch(`${address}/fin-origin.git/HEAD`)).status, 200, "and the server still serves")
+  // Read-only: what Git's dumb HTTP asks, a GET, and nothing else.
+  for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await fetch(`${address}/fin-origin.git/HEAD`, { method })).status, 404, `a ${method} isn't answered`)
+  // On loopback alone: the tunnel carries it to the other computer, and nothing on the network reaches it.
+  const addresses = listenersHere(served)?.filter((listener) => listener.pid === process.pid).map((listener) => listener.address)
+  assert.deepEqual(addresses, [`127.0.0.1:${served}`], "it listens on loopback alone")
   files.close()
+  assert.ok(await refused(served), "and once closed, not at all")
 } finally {
   rmSync(above, { recursive: true, force: true })
+}
+
+// How the driver wires the remote device's link and the Fin's project, on stand-ins for its tunnels and relays.
+{
+  const { server: spare, port: drawn } = await listening()
+  await new Promise<void>((resolve) => spare.close(() => resolve()))
+  const opened: string[][] = []
+  const relays: { name: string; upstream: number; listened: number[]; closed: number }[] = []
+  const cleanups: (() => Promise<void>)[] = []
+  const carried: string[] = []
+  const wiring: Wiring = {
+    forwardLink: async (open) => {
+      const tunnel = open(drawn)
+      await tunnel.up
+      return { port: drawn, tunnel }
+    },
+    tunnel: (...forwards) => {
+      opened.push(forwards)
+      return { up: Promise.resolve(), ended: new Promise(() => undefined), child: { kill: () => true } }
+    },
+    cleanup: (step) => void cleanups.push(step),
+  }
+  const link = (name: string, upstream: number): Relay => {
+    const relay = { name, upstream, listened: [] as number[], closed: 0 }
+    relays.push(relay)
+    return { listen: async (port) => void relay.listened.push(port), close: () => void relay.closed++ }
+  }
+  const options = { name: "watcher", other: { name: "owner", port: 41_001 }, localPort: 41_002, devicePort: 41_003, port: 41_004 }
+  const plain = await linkThere({ ...wiring, link }, { ...options, fin: false })
+  assert.equal(plain.port, drawn, "the remote device's link is at the port drawn there")
+  assert.deepEqual(opened, [["-L", "41002:127.0.0.1:41003", "-R", `${drawn}:127.0.0.1:41004`]], "its tunnel forwards the device's port here and its link's there")
+  assert.equal(relays.length, 0, "without --fin, nothing here listens on the port there")
+  opened.length = 0
+  const placed = await linkThere({ ...wiring, link }, { ...options, fin: true })
+  assert.equal(placed.port, drawn, "under --fin too")
+  assert.deepEqual(relays.map(({ name, upstream, listened }) => ({ name, upstream, listened })), [{ name: "owner at the watcher's port", upstream: 41_001, listened: [drawn] }], "under --fin the device here reaches its own link at that port here too")
+  assert.equal(cleanups.length, 1, "a relay the run ends")
+  await cleanups[0]?.()
+  assert.ok((relays[0]?.closed ?? 0) > 0, "and ending it closes the relay")
+  cleanups.length = 0
+
+  const projects = mkdtempSync(join(tmpdir(), "scorecard-fin-served-"))
+  try {
+    cloneable(projects)
+    opened.length = 0
+    assert.equal(await servedProject({ ...wiring, carrying: async (what) => void carried.push(what) }, { remote: false, root: projects }), undefined, "with both here, the project isn't served")
+    assert.deepEqual([opened, cleanups.length], [[], 0], "and nothing is opened for it")
+    const at = await servedProject({ ...wiring, carrying: async (what) => void carried.push(what) }, { remote: true, root: projects })
+    assert.equal(at, `http://127.0.0.1:${drawn}`, "with the watcher there, it's served at the port drawn, which names it on both")
+    assert.deepEqual(opened, [["-R", `${drawn}:127.0.0.1:${drawn}`]], "forwarded there to the same port")
+    assert.deepEqual(carried, ["Fin's project's"], "a route the run watches")
+    assert.equal((await fetch(`${at}/fin-origin.git/HEAD`)).status, 200, "the bare repository answers here")
+    for (const step of cleanups) await step()
+    assert.ok(await refused(drawn), "and the run's end closes it")
+  } finally {
+    rmSync(projects, { recursive: true, force: true })
+  }
 }
 
 // What still can't work is refused before anything starts, saying what to run instead; the watcher on another computer

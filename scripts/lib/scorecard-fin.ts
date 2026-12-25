@@ -94,12 +94,6 @@ export async function deskOfFin(apex: string, child: string): Promise<JsonValue>
   return { roster: agent !== undefined, opening: opening ? { kind: opening.kind, ...(opening.kind === "conversation" && { key: opening.key }) } : null, listed }
 }
 
-/**
- * The cloud's address both `--fin` devices are told. Device trust signs it into every object it makes, and refuses one
- * that names another, so it's one for both. With a device on another computer it's the port that device's link is
- * forwarded to there, which the device here reaches its own link at too (`listenedHereToo`); with both here, the
- * cloud's own.
- */
 /** Why a --fin run's options can't work, or nothing when they can: its Apex runs here, so its owner must too. */
 export function finRefusal(options: { fin: boolean; owner: string }): string | undefined {
   if (options.fin && options.owner !== "local")
@@ -107,6 +101,12 @@ export function finRefusal(options: { fin: boolean; owner: string }): string | u
   return undefined
 }
 
+/**
+ * The cloud's address both `--fin` devices are told. Device trust signs it into every object it makes, and refuses one
+ * that names another, so it's one for both. With a device on another computer it's the port that device's link is
+ * forwarded to there, which the device here reaches its own link at too (`listenedHereToo`); with both here, the
+ * cloud's own.
+ */
 export function finCloud(cloudUrl: string, remoteLinkPort: number | undefined): string {
   return remoteLinkPort === undefined ? cloudUrl : `http://127.0.0.1:${remoteLinkPort}`
 }
@@ -163,6 +163,70 @@ export function listenedHereToo(port: number, opened: Forwarded, listening: Prom
     close()
     return opened.child.kill()
   } } }
+}
+
+/** What the driver wires a remote device and the Fin's project with, given to the helpers below so a test can stand in. */
+export interface Wiring {
+  /** A port drawn there that the opened tunnel forwards, drawn again should it be taken (`remotePorts`). */
+  forwardLink: <T extends Forwarded>(open: (port: number) => T) => Promise<{ port: number; tunnel: T }>
+  /** Port forwards to the remote computer. */
+  tunnel: (...forwards: string[]) => Forwarded
+  /** Something to end with the run. */
+  cleanup: (step: () => Promise<void>) => void
+}
+
+/** A relay here to a port here, as the driver's `link` is. */
+export interface Relay {
+  listen(port: number): Promise<unknown>
+  close(): void
+}
+
+/**
+ * The cloud's address a device is told at sign-in. Under `--fin` both are told one (`finCloud`): with the watcher on
+ * another computer (`--fin` keeps the owner here, `finRefusal`), the port its link is forwarded to there. Otherwise each
+ * its own link's port, on its own computer.
+ */
+export function signInCloud(options: { fin: boolean; remote: boolean; cloudUrl: string; linkPorts: ReadonlyMap<string, number>; name: string; port: number }): string {
+  const { fin, remote, cloudUrl, linkPorts, name, port } = options
+  if (!fin) return `http://127.0.0.1:${linkPorts.get(name) ?? port}`
+  if (!remote) return finCloud(cloudUrl, undefined)
+  const there = linkPorts.get("watcher")
+  if (there === undefined) throw new Error("the watcher's link isn't forwarded yet, so --fin's devices have no cloud address to share")
+  return finCloud(cloudUrl, there)
+}
+
+/**
+ * A remote device's link: a tunnel forwarding this computer's `localPort` to the device's `devicePort` there, and a port
+ * drawn there to its link here at `port`. Under `--fin` the device here reaches its own link at that port too, through a
+ * relay to `other`'s link (`listenedHereToo`), so both name the cloud by one address.
+ */
+export function linkThere(wiring: Wiring & { link: (name: string, upstreamPort: number) => Relay }, options: { fin: boolean; name: string; other: { name: string; port: number }; localPort: number; devicePort: number; port: number }): Promise<{ port: number; tunnel: Forwarded }> {
+  const { fin, name, other, localPort, devicePort, port } = options
+  const hereAt = fin ? wiring.link(`${other.name} at the ${name}'s port`, other.port) : undefined
+  if (hereAt)
+    wiring.cleanup(async () => {
+      hereAt.close()
+    })
+  return wiring.forwardLink((linkPort) => {
+    const opened = wiring.tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)
+    return hereAt ? listenedHereToo(linkPort, opened, hereAt.listen(linkPort), () => hereAt.close()) : opened
+  })
+}
+
+/**
+ * Where the watcher clones the Fin's project from: with it on another computer, the bare repository in `root` served
+ * here at a port free on both and forwarded there to the same port, so its address names it on both; else nowhere (it
+ * clones the folder). `carrying` is how the run watches a tunnel it goes on through.
+ */
+export async function servedProject(wiring: Wiring & { carrying: (what: string, tunnel: Forwarded) => Promise<void> }, options: { remote: boolean; root: string }): Promise<string | undefined> {
+  if (!options.remote) return undefined
+  const files = fileServer(join(options.root, "fin-origin.git"))
+  wiring.cleanup(async () => {
+    files.close()
+  })
+  const forwarded = await wiring.forwardLink((at) => listenedHereToo(at, wiring.tunnel("-R", `${at}:127.0.0.1:${at}`), files.listen(at), files.close))
+  await wiring.carrying("Fin's project's", forwarded.tunnel)
+  return `http://127.0.0.1:${forwarded.port}`
 }
 
 /** A file's stat and its real path, or none where there's no such file. */
