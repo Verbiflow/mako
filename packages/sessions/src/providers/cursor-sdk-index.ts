@@ -549,8 +549,10 @@ export function readCursorSdkAgentStamps(stores: NativeStores, indexPath: string
  * watching one of them. Each agent's row; the whole row of its latest run (by turn) and of its active run, with how far
  * each has streamed, found through `run_events`' key, a run with none told apart from one whose first is at 0; and how
  * many runs it has, counted on the `(agent_id, turn_number)` index. The SDK writes an older run again only to patch a
- * finished run's usage or when a whole record is put back, neither of which a run's entries hold, so a look costs the
- * same at an agent's thousandth turn as at its first (reading every run was 178 ms a look for 10 agents of 1,000).
+ * finished run's usage or when a whole record is put back, neither of which a run's entries hold: read from the writers
+ * of `@cursor/sdk` 1.6.0, which `CURSOR_VERSIONS` pins, and to be read again when it moves. So a look reads two runs an
+ * agent at any turn, and only the count grows with its runs, cheaply on the index: 0.4 ms a look for 10 agents of 10
+ * runs and 1.6 ms of 1,000, where reading every run was 1.3 ms and 178 ms.
  */
 export function readCursorSdkAgentMoves(stores: NativeStores, indexPath: string, agentIds: string[]): Map<string, CursorSdkAgentStamp> | null {
   const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })

@@ -498,7 +498,8 @@ first: the watched Sessions' stamps are read in one query by key (its
 `statShared`, over the columns its `stat` reads; for an SDK agent its row,
 the whole rows of its latest and active runs with their newest streamed
 events, and its run count, as the SDK writes an older run again only to
-patch a finished run's usage), only when a write is heard,
+patch a finished run's usage, as read in @cursor/sdk 1.6.0's writers and
+to be read again when it moves), only when a write is heard,
 and only the runs whose stamp moved are told. A look is a query on the
 daemon's thread: the next starts `WRITE_TELL_MS` after one ends, or
 `SLOW_LOOK_PACE_MS` after one slower than `SLOW_LOOK_MS`. OpenCode's stamp
