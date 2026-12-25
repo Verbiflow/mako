@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { connect } from "node:net"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { z } from "zod"
 
 // A scorecard run (scripts/scorecard-sync.ts, both devices on this computer) ended partway, once its devices' hosts
@@ -127,7 +127,10 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
   // another port than its own (`--disturb-direct`).
   const route = end === "quit" ? ["--direct", "--disturb-direct"] : ["--direct"]
   const failing = end === "failed" ? ["--fail-stop"] : []
-  const driver = spawn(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--owner", "local", "--root", join(base, "data"), "--host-folder", host, ...route, ...failing], {
+  // The run that ends its own hosts (`endHost`) is given its hosts' checkout as a relative path, which it must still
+  // match against the absolute one in each host's command line.
+  const checkout = end === "killed" ? relative(process.cwd(), host) : host
+  const driver = spawn(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--owner", "local", "--root", join(base, "data"), "--host-folder", checkout, ...route, ...failing], {
     stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" },
   })
   let said = ""
@@ -146,6 +149,10 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
     const [watcherHost] = [...given].find(([, each]) => each.lan === null) ?? []
     assert.ok(owner && ownerHost && watcherHost, `one host is the owner's, given a direct port, and one the watcher's: ${JSON.stringify([...given])}`)
     assert.deepEqual([...given.values()].map((each) => each.routes), ["1", "1"], "both hosts take direct routes")
+    // Each host's command line names its entry by the absolute path, as `endHost` and this test's cleanup look for it: a
+    // whole argument, since a relative path that climbs to it has the absolute one inside it.
+    const commands = started().map((pid) => spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim())
+    assert.ok(commands.every((command) => command.split(/\s+/).includes(join(host, "dist-electron", "entry.js"))), `each host names its checkout's absolute path (${what}): ${commands.join("; ")}`)
     if (end === "quit") {
       // The owner's host alone has a direct port and says another, the one the run's link listens on and carries to it.
       assert.ok(owner.said !== null && Number(owner.said) !== owner.lan, `the owner's host says another port than its own: ${JSON.stringify([...given.values()])}`)
