@@ -481,13 +481,16 @@ export class CloudLink {
     this.#up()
     this.#keepAlive(open)
     open.detach = this.#options.attach(open.socket, (ending) => this.#ended(open, ending))
-    // Once per connection, what was negotiated and whether what reaches it can be seen. Its open's channel message, which
-    // joins it (`SocketArrivals`), comes just after the event this runs in.
-    queueMicrotask(() => {
-      if (open === this.#open) this.#options.log?.(`cloud ${this.#options.name}: connected`, { extensions: open.socket.extensions || "none", arrivals: this.#arrived(open) === undefined ? "unseen" : "seen" })
-    })
     this.#reached(true)
-    this.checkWaiting()
+    // Its open's channel message, which joins it to its connection (`SocketArrivals`), comes just after the event this
+    // runs in. What's said of it, and the probe ownership work waiting sends at once, wait for that: a probe asked
+    // before it would be judged by messages alone.
+    queueMicrotask(() => {
+      if (open !== this.#open) return
+      // Once per connection, what was negotiated and whether what reaches it can be seen.
+      this.#options.log?.(`cloud ${this.#options.name}: connected`, { extensions: open.socket.extensions || "none", arrivals: this.#arrived(open) === undefined ? "unseen" : "seen" })
+      this.checkWaiting()
+    })
   }
 
   /** What the protocol on the link learned before the close arrived, which a proxy can hold back. */

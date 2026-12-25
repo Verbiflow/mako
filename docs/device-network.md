@@ -892,7 +892,8 @@ decided at its deadline, as before, however busy the threadpool is. Bytes that a
 threadpool stuck for good) keep the link only while something was delivered within the last minute, the bound the
 heartbeat holds an idle link to. Every probe holds it, not the heartbeat alone: while ownership work waits, the
 heartbeat leaves the link to that work's own probes every five seconds, so the first of those past the minute replaces
-it (`arrivals: undelivered`). The connection is found through the HTTP client's documented diagnostics channels (`undici:client:connected`,
+it (`arrivals: undelivered`). The probe ownership work sends as a link opens waits for the open's channel message
+(below), so it's judged by bytes like every other. The connection is found through the HTTP client's documented diagnostics channels (`undici:client:connected`,
 `undici:websocket:open`), joined by the connection's local end, by one `SocketArrivals` per host that its account's
 links share. A cloud machine's runtime link isn't given one and judges by messages. Where that end is shared or unknown, as a proxied
 `wss://` link's tunnel and the TLS connection inside it share one, the link judges by messages alone. It says so once
