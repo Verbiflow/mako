@@ -691,7 +691,11 @@ try {
   // The same, its answer and the batches after it from a newer start of its host than the window holds (one that
   // restarted on the same data root, as a transfer that failed with it does: its epoch names its generation there),
   // or from a start the window can't place against the one it holds: the door takes it, and the batches with it.
-  for (const [n, from, to] of [[705, "g1.rootAAAA.x", "g2.rootAAAA.y"], [709, "start-1", "start-2"]] as const) {
+  for (const [n, from, to] of [
+    [705, "g1.rootAAAA.x", "g2.rootAAAA.y"], [709, "start-1", "start-2"],
+    // Two data roots (another device's, or a record lost): the order can't be told, whatever their generations.
+    [711, "g1.rootAAAA.x", "g1.rootBBBB.y"], [712, "g5.rootAAAA.x", "g1.rootBBBB.y"],
+  ] as const) {
     const watched = { ...auditSnapshot(1, providers[0]!), epoch: from, revision: 10 }
     const id = auditId(n)
     watched.session.id = id
@@ -700,7 +704,7 @@ try {
       { id, epoch: to, revision: 2, updates: [{ kind: "text", text: "said by the new start" }] },
       { id, epoch: to, revision: 3, updates: [{ kind: "text", text: " and more" }] },
     ])
-    assert.equal(held?.epoch, to, `${from} to ${to}: a declined answer of a newer start still brings the window to it`)
+    assert.equal(held?.epoch, to, `${from} to ${to}: a declined answer of another start still brings the window to it`)
     assert.equal(held?.revision, 3, "and the batches that waited on it are taken after it")
     assert.match(JSON.stringify(held?.blocks), /said by the new start/)
   }
@@ -720,11 +724,14 @@ try {
     assert.equal(held?.revision, 12, "a declined answer over a window of no revision still brings it to where the stream is")
     assert.match(JSON.stringify(held?.blocks), /said past a window of no revision/)
   }
-  // A window still starting the conversation (its start out, as `attemptStart`'s read of it): the answer comes behind
-  // its own first batches and its take declines it (the start isn't in it yet). The door takes it, as it does any
-  // answer over a start, and the batches after it, which carry the start.
+  // A window still starting the conversation: its start's call is cut off, so `attemptStart` reads the conversation
+  // instead. That read is answered behind the start's own first batches, and its take declines (the start's request
+  // isn't in the answer yet). The door takes it, as it does any answer over a start, and the batches after it, which
+  // carry the start. Before, the window stayed starting until the start's retry read it again, 2 s on, and for good if
+  // every retry's answer also lacked the request.
   {
-    const { beginStart } = await import("../src/state/acp-start")
+    const { beginStart, launch } = await import("../src/state/acp-start")
+    const { removeAcpConversation } = await import("../src/state/acp-state")
     const kept = new Map<string, string>()
     Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
       get length() { return kept.size },
@@ -733,31 +740,58 @@ try {
       setItem: (key: string, value: string) => kept.set(key, value),
       removeItem: (key: string) => kept.delete(key),
     } })
-    const id = beginStart({ cwd: "/fixture", harness: providers[0]!, blocks: [{ type: "user", text: "Start here" }], hiddenUserPrompt: null }).key
-    const failing = mock.method(getMako(), "liveSnapshot", async () => { throw new Error("The conversation's record is unreadable") })
-    await hydrateLive(id).catch(() => undefined)
-    failing.mock.restore()
-    const reads = mock.method(getMako(), "liveSnapshot", async () => Promise.withResolvers<LiveSnapshot | null>().promise)
+    let asked: LiveStartOptions | undefined
+    const starts = mock.method(getMako(), "liveStart", async (_harness: string, _cwd: string, options: LiveStartOptions) => {
+      asked = options
+      throw new RuntimeDisconnectedError(true)
+    })
     const answered = Promise.withResolvers<LiveSnapshot | null>()
-    let offered = 0
-    const reading = readLive(id, () => answered.promise, () => { offered++ })
+    let calls = 0
+    // The start's read of the conversation, then the read the first batch starts, which fails for good.
+    const reads = mock.method(getMako(), "liveSnapshot", async () => {
+      calls++
+      if (calls === 1) return answered.promise
+      if (calls === 2) throw new Error("The conversation's record is unreadable")
+      return Promise.withResolvers<LiveSnapshot | null>().promise
+    })
+    const starting = beginStart({ cwd: "/fixture", harness: providers[0]!, blocks: [{ type: "user", text: "Start here" }], hiddenUserPrompt: null })
+    const id = starting.key
+    const launched = launch(starting, {}, "Start here")
+    for (let i = 0; i < 400 && calls < 1; i++) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.ok(asked?.initialRequest, "the start went out with its first message")
     const epoch = "g1.rootAAAA.x"
     applyLiveBatch({ id, epoch, revision: 1, updates: [], historyChanged: true })
-    applyLiveBatch({ id, epoch, revision: 2, updates: [{ kind: "text", text: "the start's first words" }] })
-    await tick()
-    assert.equal(reads.mock.callCount(), 0, "a permanent failure on record: the batches that wait start no read")
+    for (let i = 0; i < 5; i++) await tick()
+    applyLiveBatch({ id, epoch, revision: 2, updates: [{ kind: "text", text: "the start's first words" }],
+      requests: [{ ...asked.initialRequest, status: "dispatching" }] })
+    for (let i = 0; i < 5; i++) await tick()
+    assert.equal(calls, 2, "a permanent failure on record: the batch the start's request came in starts no read")
     assert.equal(acpStore.get().conversations[id]?.kind, "starting")
     const started = auditSnapshot(1, providers[0]!)
-    answered.resolve({ ...started, session: { ...started.session, id }, epoch, revision: 1 })
-    await reading
-    for (let i = 0; i < 5; i++) await tick()
-    assert.equal(offered, 1, "the read's own take is offered the answer")
+    answered.resolve({ ...started, session: { ...started.session, id }, epoch, revision: 1, requests: [], blocks: [] })
+    assert.equal(await launched, true)
+    for (let i = 0; i < 10; i++) await tick()
     const held = acpStore.get().conversations[id]
     assert.equal(held?.kind, "live", "a declined answer over a start still brings the window to the conversation")
     assert.equal(held?.revision, 2, "and the batches that waited on it are taken after it")
     assert.match(JSON.stringify(held?.blocks), /the start's first words/)
+    // The start's retry, 2 s on, finds no conversation to start again.
+    removeAcpConversation(id)
     reads.mock.restore()
+    starts.mock.restore()
     Reflect.deleteProperty(globalThis, "localStorage")
+  }
+  // A read of a conversation the window doesn't hold (a capture's, which only wants what the answer says), answered
+  // behind batches of it that waited, its take declining: the door doesn't take it, so the window doesn't gain it.
+  {
+    const watched = { ...auditSnapshot(1, providers[0]!), epoch: "start-1", revision: 10 }
+    const id = auditId(713)
+    watched.session.id = id
+    const held = await declinedRead(id, () => {}, { ...watched, revision: 11 }, [
+      { id, epoch: "start-1", revision: 11, updates: [], historyChanged: true },
+      { id, epoch: "start-1", revision: 12, updates: [{ kind: "text", text: "said of a conversation the window doesn't hold" }] },
+    ])
+    assert.equal(held, undefined, "a declined answer of a conversation the window doesn't hold doesn't add it")
   }
   // The window holds the account's copy of the conversation, its device off; the device comes back. Its own answer
   // replaces the copy whatever its revision, and the batches that waited on it are taken after it.
