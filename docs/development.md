@@ -165,7 +165,9 @@ can't send to one, however it was started. So the launch guard (below) also seal
   and `SSH_AUTH_SOCK`. Then it sets `HOME` (and `USERPROFILE`, `HOMEDRIVE`/`HOMEPATH` on Windows) to the sealed home,
   and what a default can't cover: a folder a launch must name (`CODEX_HOME`, `GROK_HOME`), Claude's sign-in scope
   (`CLAUDE_SECURESTORAGE_CONFIG_DIR`), Windows' `APPDATA` and `LOCALAPPDATA`, and each `noAccount` `value` (below). It
-  keeps the npm cache and Playwright's browsers where they were: they hold no sign-in.
+  keeps the npm cache and Playwright's browsers where they were: they hold no sign-in. The sealed home stands for no
+  one: `readPersonSignIns()` under it reads the person's own home, and so refuses without the opt-in, rather than
+  handing a proof no sign-ins; a test's stand-in person, named in `HOME`, is read as before.
 - **What a test may name.** `seal.json`, beside the sealed home, records the roots (the sealed home, the temporary
   folder, `/tmp` off Windows, `MAKO_THREAD_SCRATCH_DIR`), the person's homes (the system's, `MAKO_PERSON_HOME`, and the
   top's own `HOME` when no root holds it) and their protected folders (each harness's, `Library/Keychains`, `.ssh`,
