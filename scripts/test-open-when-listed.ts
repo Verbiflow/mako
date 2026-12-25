@@ -1562,6 +1562,35 @@ await test("a window following its Session onto a branch, after an ask, follows 
   }
 })
 
+await test("a start the host answers under another id, after an ask, shows the answer and leaves the ask standing", async () => {
+  const { startNewThread } = await import("../src/state/new-thread-start")
+  const before = elsewhere(1201)
+  list(before)
+  acp.open(personNow(), before.session.id)
+  await settled()
+  let release: () => void = () => {}
+  const answer = { ...elsewhere(1202), elsewhere: undefined }
+  let asked = false
+  const slow = mock.method(getMako(), "liveStart", () => new Promise((resolve) => {
+    asked = true
+    release = () => resolve(answer)
+  }))
+  try {
+    const sent = startNewThread(personNow(), "claude", "/Users/someone/project", "go", [])
+    for (let n = 0; !asked && n < 200; n++) await tick()
+    assert.ok(asked, "the start was asked of the host")
+    const ask = elsewhere(1203)
+    openWhenListed(inboxView.pendingOpen(), ask.session.id, "menu-bar", (key, by) => acp.open(by, key))
+    release()
+    await sent
+    await settled()
+    assert.equal(acpStore.get().activeKey, answer.session.id, "the start shows as the conversation the host answered with")
+    assert.deepEqual(heldOpen(), { id: ask.session.id, cause: "menu-bar" }, "taking the host's id for the start is the window's, so the ask still stands")
+  } finally {
+    slow.mock.restore()
+  }
+})
+
 await test("a message sent to an Apex, taken after an ask, opens the Apex as the window's and leaves the ask standing", async () => {
   const { sendToApex } = await import("../src/state/apex-fins")
   const apex = elsewhere(2031)
