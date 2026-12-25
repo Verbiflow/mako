@@ -8,8 +8,8 @@
 /**
  * A read of a conversation's snapshot while it's out: the newest revision this window has taken of it since it was
  * asked, whether anything came for it on the stream meanwhile (`moved`), the newest batch that came (`heard`), and
- * whether its host has since stopped listing it here (`unlisted`) or the person closed it (`closed`, `closeLive`), after
- * either of which its answer speaks for nothing held.
+ * whether its host has since stopped listing it here (`unlisted`) or the person closed it (`closed`, `closeLive`),
+ * after either of which its answer speaks for nothing held.
  */
 export type ReadOut = { revision: number; epoch?: string; moved?: true; heard?: { epoch: string; revision: number }; unlisted?: true; closed?: true }
 
@@ -39,10 +39,10 @@ export type Received = { from: "said"; epoch?: string; revision?: number; unlist
 const taking = new Map<string, number>()
 
 /**
- * Every conversation unlisted while any read is out, by when (`unlistedSince`), so a read's answer about one it didn't
- * name (a path's owner, a capture of a session another conversation holds, a start another host took, a move that
- * kept the conversation, the rewinds a host recovers) is weighed as one about the conversation it was keyed by is. And
- * how many reads out name no conversation at all.
+ * Every conversation unlisted or closed while any read is out, by when (`unlistedSince`), so a read's answer about one
+ * it didn't name (a path's owner, a capture of a session another conversation holds, a start another host took, a move
+ * that kept the conversation, the rewinds a host recovers) is weighed as one about the conversation it was keyed by is.
+ * And how many reads out name no conversation at all.
  */
 const unplaced = { out: 0, said: 0, unlisted: new Map<string, number>() }
 
@@ -68,7 +68,10 @@ export function readsSettled(): void {
   if (!unplaced.out && !readsOut.size) unplaced.unlisted.clear()
 }
 
-/** Whether conversation `id` was unlisted after a read that went out at `since`: its answer of it speaks for nothing held. */
+/**
+ * Whether conversation `id` was unlisted or closed after a read that went out at `since`: its answer of it speaks for
+ * nothing held.
+ */
 export function unlistedSince(id: string, since: number): boolean {
   return (unplaced.unlisted.get(id) ?? -1) > since
 }
@@ -91,7 +94,7 @@ export function readingLive(id?: string): boolean {
 export function receiveLive<T>(id: string, received: Received, take: () => T): T {
   if (received.from === "said") {
     if (received.epoch) currentStarts.set(id, received.epoch)
-    if (received.unlisted && (unplaced.out || readsOut.size)) unplaced.unlisted.set(id, (unplaced.said += 1))
+    if (received.unlisted) goneWhileReading(id)
     for (const read of readsOut.get(id) ?? []) {
       read.moved = true
       if (received.unlisted) read.unlisted = true
@@ -127,8 +130,8 @@ export function receiveLiveList<T>(ids: readonly string[], take: () => T): T {
 }
 
 /**
- * The window lets a conversation go on its own (the person closed it, `closeLive`, or it drops what it held): no word of
- * its host's, so it goes on no read's record, but it changes the conversation's state, and only here or through the
+ * The window lets a conversation go on its own (the person closed it, `closeLive`, or it drops what it held): no word
+ * of its host's, so it goes on no read's record, but it changes the conversation's state, and only here or through the
  * door (`receiveLive`) does anything.
  */
 export function letGoLive<T>(id: string, take: () => T): T {
@@ -136,13 +139,23 @@ export function letGoLive<T>(id: string, take: () => T): T {
 }
 
 /**
- * The person closes conversation `id`: the window lets it go (`letGoLive`), and every read of it still out is closed,
- * so its answer, however late, speaks for nothing held. Closing is no word of its host's to the window, so nothing
+ * The person closes conversation `id`: the window lets it go (`letGoLive`), every read of it still out is closed, and
+ * so is any read out that names no conversation (a path's owner, recovered rewinds) or another, for an answer of `id`:
+ * whatever it says, however late, speaks for nothing held. Closing is no word of its host's to the window, so nothing
  * else on a read's record says it: taken, an answer brought the closed conversation back, its asks with it.
  */
 export function closeLive<T>(id: string, take: () => T): T {
   for (const read of readsOut.get(id) ?? []) read.closed = true
+  goneWhileReading(id)
   return letGoLive(id, take)
+}
+
+/**
+ * Conversation `id` is gone from this window (its host unlisted it, or the person closed it): while any read is out, a
+ * read that names no conversation, or another, weighs an answer that turns out to be of `id` by it (`unlistedSince`).
+ */
+function goneWhileReading(id: string): void {
+  if (unplaced.out || readsOut.size) unplaced.unlisted.set(id, (unplaced.said += 1))
 }
 
 /**

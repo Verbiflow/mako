@@ -64,7 +64,7 @@ Object.assign(globalThis, {
   cancelAnimationFrame: clock.clear,
 })
 const { acpStore } = await import("../src/state/acp-state")
-const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, recaptureLive, unlistLive, unloadLive } = await import("../src/state/live-recovery")
+const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, readContinuation, readLives, recaptureLive, unlistLive, unloadLive } = await import("../src/state/live-recovery")
 const { installNotificationEnvironment, notificationsStore, reconcileVisible, subjectId } = await import("../src/state/notifications")
 const { applyThreadGroupChange } = await import("../src/state/thread-groups")
 const { applyThreadActivity } = await import("../src/state/threads")
@@ -730,6 +730,39 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     assert.equal(acpStore.get().conversations[key]?.revision, 4)
     assert.equal(approvalShown(key), "approve", "with its ask")
     assert.equal(bridgeReads.length, 0, "and nothing more is read")
+    acpStore.set({ activeKey: null })
+  }
+
+  // Reads that name no conversation (a Thread opened by its path, `readContinuation`; the rewinds a host recovers,
+  // `readLives`) out when the person closes a Session their answers turn out to name: the close goes on their record
+  // too, so neither brings the Session back with its ask. One asked once it's open again is taken.
+  {
+    const key = "closed-while-unkeyed-read", epoch = "g1.unkeyedroot.a", path = "/fixture/closed-while-unkeyed.jsonl"
+    // SAFETY: the bridge's continuation and rewinds as the window calls them, each answered when the case says.
+    const bridge = (globalThis as unknown as { window: { mako: Record<string, unknown> } }).window.mako
+    let continued: (resolved: unknown) => void = () => {}
+    bridge.resolveContinuation = () => new Promise((done) => { continued = done })
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    const continuing = readContinuation(path)
+    let rewound: (snapshots: LiveSnapshot[]) => void = () => {}
+    const rewinding = readLives(() => new Promise((done) => { rewound = done }))
+    await turn()
+    assert.ok(acp.close(), "the person closes the Session")
+    continued({ transport: "attached", snapshot: state(key, epoch, 4, [fin], [approval]) })
+    await continuing
+    rewound([state(key, epoch, 5, [fin], [approval])])
+    await rewinding
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    assert.equal(acpStore.get().conversations[key], undefined, "neither answer brings the closed Session back")
+    assert.equal(unseen(), 0, "nor asks what it says")
+    const again = readContinuation(path)
+    await turn()
+    continued({ transport: "attached", snapshot: state(key, epoch, 6, [fin]) })
+    await again
+    assert.equal(acpStore.get().conversations[key]?.revision, 6, "a Thread opened by its path once more is taken")
+    delete bridge.resolveContinuation
     acpStore.set({ activeKey: null })
   }
 
