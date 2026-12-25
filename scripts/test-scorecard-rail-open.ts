@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import type { JsonValue } from "@mako/host/contracts/json"
 import test from "node:test"
-import { listedAfter, listedWords, listingTimes, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched, within, type OwnerWatch } from "./lib/scorecard-rail-open.ts"
+import { answeredWithin, listedAfter, listedWords, listingTimes, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched, within, type OwnerWatch } from "./lib/scorecard-rail-open.ts"
 
 function store() {
   const listed = new Map<string, { kind: string }>()
@@ -153,7 +153,23 @@ test("an owner that never knows it's watched fails once its deadline passes, say
   let asked = 0
   await assert.rejects(untilWatched(throughCloud(async () => (asked++, 1)), 2, 120, "main and approvals", time),
     /^Error: the owner's host never knew the watcher followed main and approvals through the cloud: it knew of 1 of 2 within 120 ms$/)
-  assert.equal(asked, 4, "asked at 0, 50, 100 and 150 ms: once past its deadline, no more")
+  assert.equal(asked, 3, "asked at 0, 50 and 100 ms: at 150, past its deadline, no more")
+  // A deadline an ask would land on: it's past, and nothing is asked then.
+  asked = 0
+  await assert.rejects(untilWatched(throughCloud(async () => (asked++, 1)), 2, 100, "main and approvals", clock()))
+  assert.equal(asked, 2, "asked at 0 and 50 ms, not at 100")
+})
+
+test("each ask is bounded by the time left, so an owner that stops answering fails the wait at its deadline", async () => {
+  const time = clock()
+  const bounds: number[] = []
+  const bound = <T>(asking: Promise<T>, ms: number) => (bounds.push(ms), asking)
+  await assert.rejects(untilWatched(throughCloud(async () => 0), 2, 120, "main and approvals", { ...time, bound }))
+  assert.deepEqual(bounds, [120, 70, 20], "what was left of the deadline at each ask")
+  // A host that never answers: the ask ends at the deadline, saying which reading it was.
+  await assert.rejects(untilWatched(throughCloud(() => new Promise<number>(() => {})), 2, 30, "main and approvals", { now: Date.now, pause: async () => {} }),
+    /^Error: the owner's host didn't say what it knew watched through the cloud \(owner\.watched\): no answer within 30 ms$/)
+  assert.equal(await answeredWithin(Promise.resolve(2), 30), 2, "an answer in time is the answer")
 })
 
 test("the owner's count is read from the cloud's word through the cloud, and from its own listener's watchers over a direct route", async () => {
