@@ -929,8 +929,12 @@ come for 15 seconds (`ANSWER_STALL_MS`, `timedByProgress`), or once it comes slo
 (`ANSWER_SLOWEST`): its waiting may reach a minute and as long again as its bytes take at 1 KB a second, so a server
 trickling a byte at a time fails in about a minute while 5,000 rows at 64 kbit/s (5.8 MB in 12 minutes) earn eight
 times what they need. A ceiling from the answer's length can't serve: the cloud's edge compresses JSON and says none.
-The call's `cloud request` line then says `stalled`, with how far its body got. Both clocks run only while the body is
-read and waits on the network, so a reader slower than the network isn't failed. One deadline over headers and body failed the account's list on every read on a slow path: measured through
+A body nobody begins to read within 15 seconds of its headers is let go, and a call that refuses its answer unread (a
+sign-in that changed meanwhile) lets it go at once: an unread body otherwise held its connection paused for as long as
+the process ran. Both clocks run only while the body is read and waits on the network, so a reader slower than the
+network isn't failed. A call with a body is said as its body ends (`cloud request`, `body`: done, stalled, unread,
+cancelled or failed, with the bytes it got), so its time counts the body: a list that took 73 seconds reads as slow,
+and a stalled one's outcome is `stalled`. The words a stall gives its caller say only that the answer stopped. One deadline over headers and body failed the account's list on every read on a slow path: measured through
 a proxy modelling the path (TCP's slow start, and the handshakes of a new connection), 500 rows (about 575 KB) failed
 at 1.5 s each way, at 3 s each way on a kept connection, and at 64 or 128 kbit/s, and now arrive in 15 to 73 seconds.
 

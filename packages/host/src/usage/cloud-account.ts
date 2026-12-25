@@ -26,7 +26,7 @@ import { AdmissionRefusedError, CloudRecoveryError, OwnerUnavailableError } from
 import { isRecoveryProblem } from "../contracts/host-operations.js"
 import { stoppingSignal } from "../base/host-stopping.js"
 import { fileSpan } from "../base/file-span.js"
-import { timedByProgress } from "../base/answer-progress.js"
+import { timedByProgress, type AnswerEnd } from "../base/answer-progress.js"
 import { X509Certificate, createHash, randomBytes, randomUUID } from "node:crypto"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -3046,7 +3046,7 @@ export class CloudAccounts {
    */
   async #fetch(route: CloudRoute, url: URL, init: CloudRequest, correlationId: string = randomUUID(), expected: readonly number[] = [], scope?: AccountEventScope): Promise<CloudResponse> {
     const started = performance.now()
-    const report = (outcome: DiagnosticEvents["cloud.request"]["outcome"], status: number | undefined, how: { reached: string }) => {
+    const report = (outcome: DiagnosticEvents["cloud.request"]["outcome"], status: number | undefined, how: { reached: string; body?: AnswerEnd["how"]; receivedBytes?: number }) => {
       const ms = Math.round(performance.now() - started)
       this.#options.onRequest?.({ route, outcome, ...(status !== undefined && { status }), ms, correlationId })
       // A slow answer is said too: after a wake, how long the cloud took is what tells a stalled network apart.
@@ -3087,6 +3087,11 @@ export class CloudAccounts {
       admitting = finAdmission(route)
       // `answering` bounds the wait for the answer's headers; its body is read for as long as it keeps arriving.
       let status: number | undefined
+      // A call with a body is said as its body ends, so a slow one reads as slow and a stalled one as stalled.
+      const ended = ({ how, received, elapsedMs }: AnswerEnd) => {
+        const answered = status !== undefined && ((status >= 200 && status < 300) || expected.includes(status)) ? "ok" : status !== undefined && status < 500 ? "refused" : "failed"
+        report(how === "stalled" ? "stalled" : answered, status, { reached: how === "done" ? trace.describe() : `answered, then its body ${how === "stalled" ? "stalled" : how === "unread" ? "went unread" : how} after ${received} bytes in ${elapsedMs} ms`, body: how, receivedBytes: received })
+      }
       response = await timedByProgress((signal) => fetchWith(url, { ...init, signal: stoppingSignal(signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
         headersBy: answering.signal,
         stallMs: ANSWER_STALL_MS,
@@ -3096,14 +3101,9 @@ export class CloudAccounts {
           return new Response(body, { status: from.status, statusText: from.statusText, headers: from.headers })
         },
         unread: () => new CloudAccountError("The Mako cloud's answer wasn't read in time."),
-        stalled: ({ kind, received, elapsedMs, stallMs }) => {
-          // The call's own line says it stalled: its answer began, then its body stopped or slowed past the slowest.
-          const words = kind === "silent" ? `nothing for ${stallMs / 1000} seconds` : `slower than ${ANSWER_SLOWEST.bytesPerSecond / 1000} KB a second`
-          report("stalled", status, { reached: `answered, then its body stalled: ${words} after ${received} bytes in ${elapsedMs} ms` })
-          return new CloudAccountError(kind === "silent"
-            ? `The Mako cloud's answer stopped arriving: nothing for ${stallMs / 1000} seconds after ${received} bytes.`
-            : `The Mako cloud's answer came too slowly: ${received} bytes in ${Math.round(elapsedMs / 1000)} seconds.`)
-        },
+        // What it stalled on stays in the call's line (`ended`); the words its caller may show say only what happened.
+        stalled: () => new CloudAccountError("The Mako cloud's answer stopped arriving."),
+        ended,
       })
     } catch (error) {
       // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.
@@ -3117,7 +3117,7 @@ export class CloudAccounts {
       void fresh?.close().catch(() => undefined)
       trace.end()
     }
-    report(response.ok || expected.includes(response.status) ? "ok" : response.status < 500 ? "refused" : "failed", response.status, { reached: trace.describe() })
+    if (!response.body) report(response.ok || expected.includes(response.status) ? "ok" : response.status < 500 ? "refused" : "failed", response.status, { reached: trace.describe() })
     return response
   }
 

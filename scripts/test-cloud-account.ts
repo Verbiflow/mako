@@ -117,10 +117,12 @@ const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.jso
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing }: {
+async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing, checkpointRead }: {
   preferences?: (device: string) => Promise<number>
   /** Answers each `GET /v1/sessions` itself (its `nth` from 0), as a slow path delivers it; an empty list at once without. */
   listing?: (response: ServerResponse, nth: number) => Promise<void>
+  /** Answers a `GET` of a Thread's checkpoint itself, as a slow path delivers it. */
+  checkpointRead?: (response: ServerResponse) => Promise<void>
   withdrawal?: () => Promise<number>
   variableReply?: (device: string) => Promise<number>
   runtimeEnrolled?: Promise<void>
@@ -367,6 +369,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
       return send(200, JSON.stringify({ note: body.note, threads: body.threads.map((each: { thread: string }) => ({ thread: each.thread, accepted: true })) }))
     }
     const checkpoint = /^\/v1\/threads\/[\w-]+\/records\/checkpoints\/([0-9a-f]{64})$/.exec(url.pathname)
+    if (checkpoint && request.method === "GET" && checkpointRead) return checkpointRead(response)
     if (checkpoint && (request.method === "HEAD" || request.method === "PUT")) {
       // A store's passing failure, as its internal error answered once.
       if (options.failCheckpoints > 0) {
@@ -903,12 +906,21 @@ test("after a sleep, a call to the cloud never waits on a pooled connection the 
   assert.match(String(stranded?.reached), /^went out after \d+ ms on a connection kept from \d+ calls \(open \d+ ms, quiet \d+ ms since its last answer\); no answer in \d+ ms$/, JSON.stringify(stranded))
 })
 
-test("the account's list is read to its end however long it takes while it keeps arriving, and fails once it stops", { timeout: 40_000 }, async () => {
-  // As on a 64 kbit/s link: a list a few hundred rows long arrives over 18 s, longer than a call waits for its answer
-  // to begin (15 s). Beside it, a list whose bytes stop partway. One deadline over headers and body failed the first.
-  const sent = { moving: 0, stalled: 0 }
+test("the account's list and a checkpoint are read to their ends while they keep arriving; a stall, or no answer, fails", { timeout: 40_000 }, async () => {
+  // As on a 64 kbit/s link: a list a few hundred rows long, and a move's checkpoint, each arrive over 18 s, longer than
+  // a call waits for its answer to begin (15 s). Beside them, a list whose bytes stop partway, and one never answered.
+  // One deadline over headers and body failed the first two.
+  const sent = { moving: 0, stalled: 0, checkpoint: 0 }
+  const trickle = async (response: ServerResponse, count: (bytes: number) => void) => {
+    for (let at = 0; at < 36; at += 1) {
+      await sleep(500)
+      response.write("x".repeat(1_000))
+      count(1_000)
+    }
+  }
   const cloud = await fakeCloud({
     listing: async (response, nth) => {
+      if (nth === 2) return // never answered: the call's own deadline ends it
       response.writeHead(200, { "content-type": "application/json" })
       response.write(`{"seq":7,"sessions":[],"archived":[],"pad":"`)
       if (nth === 1) {
@@ -916,39 +928,63 @@ test("the account's list is read to its end however long it takes while it keeps
         sent.stalled = 1_000
         return
       }
-      for (let at = 0; at < 36; at += 1) {
-        await sleep(500)
-        response.write("x".repeat(1_000))
-        sent.moving += 1_000
-      }
+      await trickle(response, (bytes) => { sent.moving += bytes })
       response.end(`"}`)
+    },
+    checkpointRead: async (response) => {
+      response.writeHead(200, { "content-type": "application/octet-stream" })
+      await trickle(response, (bytes) => { sent.checkpoint += bytes })
+      response.end()
     },
   })
   const lines: Array<Record<string, string | number | boolean>> = []
   const reported: DiagnosticEvents["cloud.request"][] = []
-  const mac = await signedIn(cloud, { log: (message, fields) => message === "cloud request" && fields?.route === "sessions.list" && void lines.push(fields), onRequest: (call) => call.route === "sessions.list" && void reported.push(call) })
+  const ours = (route: string) => route === "sessions.list" || route === "moves.checkpoint-read"
+  const mac = await signedIn(cloud, { log: (message, fields) => message === "cloud request" && ours(String(fields?.route)) && void lines.push(fields ?? {}), onRequest: (call) => ours(call.route) && void reported.push(call) })
   const started = performance.now()
   const moving = mac.accounts.sessionListings().then((listing) => ({ listing, ms: performance.now() - started }))
   await waitFor(() => sent.moving > 0, "the first list's bytes")
   const stalledAt = performance.now()
   const stalled = mac.accounts.sessionListings().then(() => ({ ms: -1 }), (error: Error) => ({ error, ms: performance.now() - stalledAt }))
+  await waitFor(() => sent.stalled > 0, "the second list's bytes")
+  const unansweredAt = performance.now()
+  const unanswered = mac.accounts.sessionListings().then(() => ({ ms: -1 }), (error: Error) => ({ error, ms: performance.now() - unansweredAt }))
+  const file = join(scratch, `checkpoint-${randomUUID()}`)
+  const checkpoint = mac.accounts.readCheckpoint("t-1", "a".repeat(64), file)
+
   const slow = await moving
   assert.equal(slow.listing.seq, 7)
   assert.equal(sent.moving, 36_000)
   assert.ok(slow.ms > 17_000, `the list took ${Math.round(slow.ms)} ms, longer than 15 s`)
+  await checkpoint
+  assert.equal((await stat(file)).size, 36_000, "the checkpoint is written whole")
+
   const stop = await stalled
   assert.ok("error" in stop, "a list whose bytes stopped fails")
-  assert.match(stop.error.message, /stopped arriving: nothing for 15 seconds after \d+ bytes/)
+  // Its words say what happened and nothing a person can't use; how far it got is in the call's line.
+  assert.equal(stop.error.name, "CloudAccountError")
+  assert.equal(stop.error.message, "The Mako cloud's answer stopped arriving.")
   assert.ok(stop.ms < 18_000, `it failed ${Math.round(stop.ms)} ms after it was asked, soon after its bytes stopped`)
-  // The stalled call's line says it stalled, how far its body got, and under which status its answer began.
-  const said = lines.filter((line) => line.outcome === "stalled")
-  assert.equal(said.length, 1)
-  assert.equal(said[0]?.status, 200)
-  assert.match(String(said[0]?.reached), /^answered, then its body stalled: nothing for 15 seconds after \d+ bytes in \d+ ms$/)
-  assert.deepEqual(reported.map((call) => call.outcome).sort(), ["ok", "ok", "stalled"])
+
+  const none = await unanswered
+  assert.ok("error" in none, "a list never answered fails")
+  assert.match(none.error.message, /^The Mako cloud didn't answer within 1[5-7] seconds\.$/)
+  assert.ok(none.ms >= 14_900 && none.ms < 18_000, `it failed ${Math.round(none.ms)} ms after it was asked`)
+
+  // Each call is said once, as it ends: the slow list as a slow ok with its body read, the stalled one as stalled.
+  const line = (body: string) => lines.filter((each) => each.route === "sessions.list" && each.body === body)
+  assert.equal(line("done").length, 1)
+  assert.ok(Number(line("done")[0]?.elapsedMs) > 17_000, "the slow list's line counts its body's time")
+  assert.equal(line("stalled").length, 1)
+  assert.equal(line("stalled")[0]?.outcome, "stalled")
+  assert.equal(line("stalled")[0]?.status, 200)
+  assert.match(String(line("stalled")[0]?.reached), /^answered, then its body stalled after 1\d{3} bytes in \d+ ms$/)
+  assert.ok(Number(line("stalled")[0]?.receivedBytes) >= 1_000)
+  assert.deepEqual(reported.filter((call) => call.route === "sessions.list").map((call) => call.outcome).sort(), ["ok", "stalled", "unreachable"])
+  assert.deepEqual(reported.filter((call) => call.route === "moves.checkpoint-read").map((call) => call.outcome), ["ok"])
 })
 
-test("an answer's body is timed by its progress: its headers by their deadline, a stall or a trickle promptly, a slow reader never", async () => {
+test("an answer's body is timed by its progress: its headers by their deadline, a stall or a trickle promptly, a slow reader never", { timeout: 30_000 }, async () => {
   // As ANSWER_STALL_MS and ANSWER_SLOWEST, scaled down: 15 s becomes 600 ms, a minute's grace 1.5 s, 1 KB a second
   // a byte a millisecond.
   const stallMs = 600

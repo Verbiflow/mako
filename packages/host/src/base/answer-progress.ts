@@ -34,7 +34,12 @@ export type AnswerTiming<R extends TimedAnswer> = {
   stalled: (stall: AnswerStall) => Error
   /** The error a body gets that nobody began to read within `stallMs` of its headers, let go so it holds no connection. */
   unread: () => Error
+  /** Told once, as the body ends, how: read whole, stalled, let go unread, cancelled by its reader, or failed otherwise. */
+  ended?: (end: AnswerEnd) => void
 }
+
+/** How a timed answer's body ended, after `received` bytes `elapsedMs` from its headers. */
+export type AnswerEnd = { how: "done" | "stalled" | "unread" | "cancelled" | "failed"; received: number; elapsedMs: number }
 
 /**
  * `send` called with the signal its request must use, and its answer with a body that fails only once it stalls or
@@ -61,22 +66,39 @@ export async function timedByProgress<R extends TimedAnswer>(send: (signal: Abor
   const started = performance.now()
   let received = 0
   let waited = 0
-  const unread = setTimeout(() => cut.abort(timing.unread()), timing.stallMs)
+  let ending: AnswerEnd["how"] | undefined
+  const end = (how: AnswerEnd["how"]) => {
+    if (ending) return
+    ending = how
+    timing.ended?.({ how, received, elapsedMs: Math.round(performance.now() - started) })
+  }
+  const unread = setTimeout(() => {
+    end("unread")
+    cut.abort(timing.unread())
+  }, timing.stallMs)
   unread.unref()
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       clearTimeout(unread)
       const earned = timing.slowest.graceMs + (received * 1000) / timing.slowest.bytesPerSecond - waited
       const kind = earned < timing.stallMs ? "slow" : "silent"
-      const stall = setTimeout(() => cut.abort(timing.stalled({ kind, received, elapsedMs: Math.round(performance.now() - started), stallMs: timing.stallMs })), Math.max(0, Math.min(timing.stallMs, earned)))
+      const stall = setTimeout(() => {
+        end("stalled")
+        cut.abort(timing.stalled({ kind, received, elapsedMs: Math.round(performance.now() - started), stallMs: timing.stallMs }))
+      }, Math.max(0, Math.min(timing.stallMs, earned)))
       const asked = performance.now()
       try {
         const next = await reader.read()
-        if (next.done) controller.close()
-        else {
+        if (next.done) {
+          end("done")
+          controller.close()
+        } else {
           received += next.value.byteLength
           controller.enqueue(next.value)
         }
+      } catch (error) {
+        end("failed")
+        throw error
       } finally {
         clearTimeout(stall)
         waited += performance.now() - asked
@@ -84,6 +106,7 @@ export async function timedByProgress<R extends TimedAnswer>(send: (signal: Abor
     },
     cancel: (reason) => {
       clearTimeout(unread)
+      end("cancelled")
       return reader.cancel(reason)
     },
   }, { highWaterMark: 0 })
