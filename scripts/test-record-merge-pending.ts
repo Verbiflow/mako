@@ -45,6 +45,8 @@ interface Late {
   split?: true
   /** Said by Mako during the read after `updates` (a note no record holds), and flushed before that read ends. */
   next?: LiveUpdate[]
+  /** Said once a window has read again, with the session quiet: a block past the count no record holds. */
+  afterwards?: LiveUpdate[]
 }
 
 /** A call the turn didn't make: a block past what the merge covers. */
@@ -151,13 +153,15 @@ interface Held { shown: number; base: number; landed: boolean; covered: number; 
  * conversation and its base hold it, and whether the merge landed: the base is the record as it read it; and the same
  * once a window has read again (`settled`).
  */
-async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held & { settled: Held; next?: number }> {
+async function sent(late: Late, when: Moment, then?: "next turn"):
+  Promise<Held & { settled: Held & { reads: number }; next?: number; afterwards?: Held & { reads: number } }> {
   const root = mkdtempSync(join(tmpdir(), "mako-record-merge-pending-"))
   try {
     const id = randomUUID()
     const nativePath = join(root, "native-session")
     let entries: Entry[] = []
     let version = 0
+    let reads = 0
     const record = (next: Entry[]) => { entries = next; version++ }
     let emit: ((event: LiveDriverEvent) => void) | undefined
     const session = (bindingId: string, status: LiveSessionState["status"] = "ready", nativeRunId?: string): LiveSessionState => ({
@@ -208,6 +212,7 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
       checkpoint: async () => "checkpoint-0",
       history: async (path, before): Promise<ThreadPage> => {
         // The late update comes as the merge reads the record: the harness wrote it, then said it.
+        reads++
         const sending = underRead
         underRead = undefined
         await sending?.()
@@ -270,9 +275,19 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
         }
       }
       const read = held()
+      const readBefore = reads
       await host.windowSnapshot(id)
       await delay(300)
-      const measured = { ...read, settled: held() }
+      const measured = { ...read, settled: { ...held(), reads: reads - readBefore } }
+      if (late.afterwards) {
+        const settled = host.snapshot(id)!
+        emit?.({ type: "live-updates", id: binding!, updates: late.afterwards })
+        await waitFor(() => host.snapshot(id)!.revision > settled.revision, "the block said afterwards was not flushed")
+        const readThen = reads
+        await host.windowSnapshot(id)
+        await delay(300)
+        return { ...measured, afterwards: { ...held(), reads: reads - readThen } }
+      }
       if (!then) return measured
       host.submit(id, "00000000-0000-4000-8000-000000000001", "Question 1")
       await waitFor(() => host.snapshot(id)!.blocks.some((block) => block.type === "text" && block.text === "Answer 1"), "the next turn's answer was not flushed")
@@ -303,8 +318,8 @@ for (const [label, late] of [["call", lateCall], ["message", lateWords]] as cons
   assert.equal(after.settled.shown, (await sent(late, "before")).settled.shown, `a late ${label} said after a read that its record held it for is shown as one said before it`)
   // Said before its record holds it, it stands after the base until the record does: the record covers it only then.
   const unrecorded = await sent({ ...late, recorded: (entries) => entries }, "before")
-  assert.ok(unrecorded.settled.shown === 1 && unrecorded.settled.covered === 3,
-    `a late ${label} its record doesn't hold yet stays in the conversation, past what the record covers (${JSON.stringify(unrecorded)})`)
+  assert.ok(unrecorded.settled.shown === 1 && unrecorded.settled.covered === 3 && unrecorded.settled.reads === 0,
+    `a late ${label} its record doesn't hold yet stays in the conversation, past what the record covers, and no refresh reads the record for it (${JSON.stringify(unrecorded)})`)
 }
 // An answer withdrawn under what the merge covers leaves a base that holds it: the next read merges the record again.
 for (const when of ["before", "during"] as const) {
@@ -314,6 +329,27 @@ for (const when of ["before", "during"] as const) {
   const replacement = await sent({ ...answerReplaced, is: isReplacement }, when)
   assert.ok(replacement.settled.shown === 1 && replacement.settled.covered === replacement.settled.blocks,
     `and the answer said in its place is in the conversation once, covered (${JSON.stringify(replacement)})`)
+  // Until the record holds the answer said in its place, nothing merges, and each refresh reads the record again.
+  const lagging = await sent({ ...answerReplaced, recorded: (entries) => entries, is: isReplacement }, when)
+  assert.ok(!lagging.settled.landed && lagging.settled.shown === 1 && lagging.settled.covered === lagging.settled.blocks - 1 && lagging.settled.reads === 1,
+    `an answer said in place of one withdrawn, before its record holds it, stays past the count, and a refresh reads the record for it (${JSON.stringify(lagging)})`)
+  // The merge that covers it ends the reading: a block said past the count afterwards is read for no more.
+  const merged = await sent({ ...answerReplaced, is: isReplacement, afterwards: lateWords.updates }, when)
+  assert.ok(merged.afterwards?.shown === 1 && merged.afterwards.reads === 0,
+    `once the merge covers the answer said in place of one withdrawn, a block said after it reads no record (${JSON.stringify(merged)})`)
+  // It covers the answer by the binding too, so a block the record held, said after it, is covered as any is.
+  const heldAfter = await sent({ ...answerReplaced, recorded: (entries) => [...answerReplaced.recorded(entries), { type: "text", id: "late", text: "One more thing." }],
+    is: lateWords.is, afterwards: lateWords.updates }, when)
+  assert.ok(heldAfter.afterwards?.shown === 1 && heldAfter.afterwards.covered === heldAfter.afterwards.blocks,
+    `and a block its record held, said after the answer said in place of one withdrawn, is in the conversation once, covered (${JSON.stringify(heldAfter)})`)
+  // An opening notice said after the answer stays past the count, which covers the answer up to it.
+  const noticeAfter = await sent({ ...answerReplaced, updates: [...answerReplaced.updates, { kind: "event", label: "A server failed to start", setup: true }], is: notice }, when)
+  assert.ok(noticeAfter.settled.landed && noticeAfter.settled.shown === 1 && noticeAfter.settled.covered === noticeAfter.settled.blocks - 1,
+    `an opening notice said after the answer in place of one withdrawn stays in the conversation, past the count (${JSON.stringify(noticeAfter)})`)
+  // One before it keeps the count short of the answer for good, so no refresh reads the record for it.
+  const noticeBefore = await sent({ ...answerReplaced, opening: true, is: isReplacement }, when)
+  assert.ok(noticeBefore.settled.shown === 1 && noticeBefore.settled.reads === 0,
+    `an answer said in place of one withdrawn, past an opening notice, stays in the conversation, and no refresh reads the record for it (${JSON.stringify(noticeBefore)})`)
 }
 // What the record holds is covered up to the first block it doesn't: a note no record holds stays past the count.
 for (const [label, late] of [["in the same batch", callThenNote], ["while a window reads the record", callThenNoteDuringRead]] as const) {
