@@ -972,9 +972,13 @@ by the Grok and Devin plan decoders), and sends no prompt as well: a second
 prompt would run the work twice. Without an approval it leaves plan mode and
 sends the implement request. An earlier plan revision never answers the
 current approval. "Build in new session" cancels the planning session, then
-opens a session in the same Thread with the plan attached and plan off.
+opens a session in the same Thread with the plan attached and plan off. The
+cancel takes seconds on a slow link; a person who opened another Thread
+meanwhile keeps it on screen, and the build waits as a new tab beside the
+plan's own Thread, not beside theirs.
 `scripts/test-plan-mode.ts` covers the mapping, locks, pending choices and
-both build paths.
+both build paths; `scripts/test-open-when-listed.ts` the build answered after
+the screen moved.
 
 A reply typed while a plan approval waits asks for changes. Where the harness
 takes words with its refusal, the approval names that answer

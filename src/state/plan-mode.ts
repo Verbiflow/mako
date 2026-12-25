@@ -43,7 +43,7 @@ import {
   threadAccessMode,
 } from "@/state/provider-access"
 import { openSessionDraft, sessionDraftKey, threadGroupsStore } from "@/state/thread-groups"
-import { newSessionInThread } from "@/state/thread-sessions"
+import { currentOnScreen, keepDraftBeside, newSessionInThread, sessionPlace } from "@/state/thread-sessions"
 import type { ThreadsState } from "@/state/thread-state"
 import { threadsStore, useThreads } from "@/state/thread-store"
 import { threads } from "@/state/threads"
@@ -525,20 +525,29 @@ export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPl
   // Stopping a running turn takes seconds on a slow link: the new session shows as the window's once something was
   // asked since, such as an ask held for its listing, which still opens.
   const land = landsLater()
+  // The plan's own Thread, on screen as its build is asked for: the build goes beside it, wherever the screen is by then.
+  const place = sessionPlace()
   const conversation = sourceConversation(acpStore.get(), source)
   if (conversation?.kind === "live" && (conversation.session.status === "running" || conversation.permission)) {
     if (acpStore.get().activeKey !== conversation.key) acp.activate(conversation.key, false)
     await acp.cancel()
   }
-  if (!land(() => newSessionInThread()))
-    throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
-  const draft = openSessionDraft(threadGroupsStore.get())
-  const key = sessionDraftKey(draft)
-  if (!key) throw new Error("The draft beside this Thread didn't open.")
-  setPendingPlan(currentSettingsTarget(), null)
+  // A person who opened another Thread meanwhile keeps it on screen: the build waits as a new tab beside the plan's.
+  const away = place.here.thread !== undefined && currentOnScreen().thread !== place.here.thread
+  const key = away ? keepDraftBeside(place) : shownDraftBeside(land)
+  if (!key) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
   rememberDraftPlan(key, plan)
   const request = proposedPlanReply(plan, "implement")
   const current = draftText(key)
   if (!current.includes(request)) rememberDraft(key, current.trim() ? `${current}\n\n${request}` : request)
-  window.dispatchEvent(new CustomEvent("mako:focus-composer"))
+  if (!away) window.dispatchEvent(new CustomEvent("mako:focus-composer"))
+}
+
+/** The draft beside the Thread on screen, shown, and not in plan mode: its key, or none where there's no Thread. */
+function shownDraftBeside(land: ReturnType<typeof landsLater>): string | undefined {
+  if (!land(() => newSessionInThread())) return undefined
+  const key = sessionDraftKey(openSessionDraft(threadGroupsStore.get()))
+  if (!key) throw new Error("The draft beside this Thread didn't open.")
+  setPendingPlan(currentSettingsTarget(), null)
+  return key
 }

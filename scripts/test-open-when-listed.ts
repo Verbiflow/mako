@@ -1299,6 +1299,51 @@ await test("a plan built in a new session, its cancel answered after an ask, lea
   }
 })
 
+await test("a plan built in a new session, its cancel answered after the person opened another Thread, goes beside its own Thread and leaves theirs on screen", async () => {
+  const { buildPlanInNewSession } = await import("../src/state/plan-mode")
+  const { proposedPlanBlock } = await import("@mako/sessions/content")
+  const { proposedPlanReply } = await import("../src/lib/proposed-plan")
+  const { draftText } = await import("../src/state/drafts")
+  const { sessionDraftKey } = await import("../src/state/thread-groups")
+  const source = elsewhere(2013)
+  const other = elsewhere(2014)
+  list(source)
+  list(other)
+  acp.open(source.session.id)
+  await settled()
+  const live = acpStore.get().conversations[source.session.id]
+  assert.ok(live?.kind === "live")
+  acpStore.set({ conversations: { ...acpStore.get().conversations, [source.session.id]: { ...live, session: { ...live.session, status: "running" } } } })
+  let release: () => void = () => {}
+  const slow = mock.method(acp, "cancel", () => new Promise<boolean>((resolve) => { release = () => resolve(true) }))
+  const plan = proposedPlanBlock("plan-2013", "Do the thing.")
+  assert.ok(plan)
+  const before = threadGroupsStore.get()
+  try {
+    const building = buildPlanInNewSession({ liveId: source.session.id }, plan).catch((error: Error) => error.message)
+    await settled()
+    assert.equal(slow.mock.callCount(), 1, "its running turn was stopped first")
+    // While the stop is under way, seconds on a slow link, the person opens another Thread.
+    acp.open(other.session.id)
+    await settled()
+    release()
+    assert.equal(await building, undefined, "the build is made")
+    await settled()
+    assert.ok(shown(other.session.id), "the Thread the person opened stays on screen")
+    const { drafts, open } = threadGroupsStore.get()
+    assert.equal(drafts[other.threadId!], undefined, "nothing is drafted beside the Thread the person opened")
+    const draft = drafts[source.threadId!]
+    assert.ok(draft, "the build's new tab waits beside the plan's own Thread")
+    assert.notEqual(open, source.threadId, "without taking the screen")
+    const key = sessionDraftKey(draft)
+    assert.ok(key)
+    assert.ok(draftText(key).includes(proposedPlanReply(plan, "implement")), "carrying the plan's implementation request")
+  } finally {
+    slow.mock.restore()
+    threadGroupsStore.set(before)
+  }
+})
+
 await test("an automation made from a Thread, its draft answered after an ask, leaves the ask standing", async () => {
   const { automationFromThread } = await import("../src/state/automations-view")
   const source = elsewhere(2021)

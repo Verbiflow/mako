@@ -26,6 +26,7 @@ import {
   openSessionDraft,
   putSessionDraft,
   rowStarted,
+  sessionDraftKey,
   rowThread,
   threadGroupsStore,
   useThreadGroups,
@@ -517,18 +518,47 @@ export function newSessionInThread(): boolean {
     window.dispatchEvent(new CustomEvent("mako:focus-composer"))
     return true
   }
+  const draft = draftBeside({ here, access: accessOnScreen() })
+  if (!draft) return false
+  showDraft(draft)
+  return true
+}
+
+/** The Thread on screen, as a draft beside it would be made from it: taken before a wait, made into one after. */
+export interface SessionPlace {
+  here: OnScreen
+  access: SessionDraft["access"]
+}
+
+/** Where a draft beside the Thread on screen would go now (`keepDraftBeside`). */
+export function sessionPlace(): SessionPlace {
+  return { here: currentOnScreen(), access: accessOnScreen() }
+}
+
+/** The draft beside `place`'s Thread: the one it has, else a fresh one, reusing an empty Session a failed start left. */
+function draftBeside({ here, access }: SessionPlace): SessionDraft | undefined {
+  if (!here.thread) return undefined
   const { drafts, groups } = threadGroupsStore.get()
   const empty = groups[here.thread]?.sessions.find((session) => !session.started)
-  const access = accessOnScreen()
-  showDraft(drafts[here.thread] ?? {
+  return drafts[here.thread] ?? {
     id: crypto.randomUUID(),
     thread: here.thread,
     cwd: here.cwd ?? "",
     title: here.title ?? "this Thread",
     session: empty?.id,
     ...(access && { access }),
-  })
-  return true
+  }
+}
+
+/**
+ * A draft beside `place`'s Thread, kept as its new tab without taking the screen: for one made after a wait the person
+ * spent on another Thread. Its key, or none for a place in no Thread.
+ */
+export function keepDraftBeside(place: SessionPlace): string | undefined {
+  const draft = draftBeside(place)
+  if (!draft) return undefined
+  putSessionDraft(draft, false)
+  return sessionDraftKey(draft)
 }
 
 /**
