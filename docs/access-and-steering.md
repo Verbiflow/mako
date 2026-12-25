@@ -973,7 +973,9 @@ prompt would run the work twice. Without an approval it leaves plan mode and
 sends the implement request. An earlier plan revision never answers the
 current approval. "Build in new session" stops the planning session's turn by
 its own key, then opens a new tab in the plan's own Thread with the request
-and the plan attached, on the same agent, and plan off where the tab starts.
+and the plan attached, on the same agent, out of plan mode: no plan choice
+waits where the tab starts, and it starts in the mode the planning session
+would leave plan for (`leavePlanMode`), not in plan mode.
 The plan's Thread is read from the plan, never from the screen: a plan's tab
 stays open over other Threads. The stop takes seconds on a slow link. If the
 person changes nothing on screen meanwhile, the new tab shows with its

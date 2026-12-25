@@ -1314,7 +1314,9 @@ async function planBuild(n: number) {
   await settled()
   const live = acpStore.get().conversations[a.session.id]
   assert.ok(live?.kind === "live")
-  acpStore.set({ conversations: { ...acpStore.get().conversations, [a.session.id]: { ...live, session: { ...live.session, status: "running" } } } })
+  // Planning, in its harness's plan mode, launched at its default.
+  const modes = [{ id: "plan", name: "Plan", access: "plan" as const }, { id: "default", name: "Default", access: "ask" as const }]
+  acpStore.set({ conversations: { ...acpStore.get().conversations, [a.session.id]: { ...live, session: { ...live.session, status: "running", modes, currentMode: "plan", launchMode: "default" } } } })
   let release: () => void = () => {}
   const stops = mock.method(acp, "cancelConversation", () => new Promise<boolean>((resolve) => { release = () => resolve(true) }))
   const focus = mock.method(window, "dispatchEvent", () => true)
@@ -1341,6 +1343,7 @@ async function planBuild(n: number) {
       const key = sessionDraftKey(draft)
       assert.ok(key)
       assert.ok(draftText(key).includes(proposedPlanReply(plan, "implement")), "carrying the plan's implementation request")
+      assert.deepEqual(draft.access, { harness: a.session.harness, mode: "default" }, "starting where its session left plan mode for, not planning again")
       return draft
     },
     focused: () => focus.mock.calls.some((call) => call.arguments[0]?.type === "mako:focus-composer"),

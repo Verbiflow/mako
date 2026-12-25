@@ -45,7 +45,7 @@ import {
   threadAccessMode,
 } from "@/state/provider-access"
 import { sessionDraftKey } from "@/state/thread-groups"
-import { keepDraftBeside, placeOf, showDraftBeside } from "@/state/thread-sessions"
+import { keepDraftBeside, placeOf, showDraftBeside, type SessionPlace } from "@/state/thread-sessions"
 import { windowRoutesStore } from "@/state/window-routes"
 import type { ThreadsState } from "@/state/thread-state"
 import { threadsStore, useThreads } from "@/state/thread-store"
@@ -507,6 +507,20 @@ export async function buildPlan(source: PlanSource, plan: ProposedPlan): Promise
 }
 
 /**
+ * The access a build's new tab starts under: its Thread's, except plan mode, which gives way to the mode leaving it
+ * returns to (`leavePlanMode`), or to the default for new conversations where there's none. The planning session runs
+ * in plan mode, and a tab that started there would plan again.
+ */
+function outOfPlan(access: SessionPlace["access"], target: ComposerTarget, conversation: AcpConversation | undefined): SessionPlace["access"] {
+  if (!access || access.harness !== target.harness) return access
+  const context = planContextFor(target, conversation)
+  const { control } = context
+  if (control.kind !== "mode" || access.mode !== control.mode.id) return access
+  const mode = leavePlanMode({ modes: context.modes, plan: control.mode.id, kept: context.kept, remembered: returnMode(target), saved: context.saved, defaulted: context.defaulted })
+  return mode ? { harness: access.harness, mode } : undefined
+}
+
+/**
  * Record the plans a sent message builds: those attached to it whose
  * implementation request the message still carries. A revision request
  * attaches the plan too, and builds nothing.
@@ -531,8 +545,10 @@ export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPl
   const conversation = sourceConversation(acpStore.get(), source)
   const ref = source.threadPath ? threadRef(threadsStore.get(), source.threadPath) : undefined
   // The plan's own Thread, read from the plan, never the screen: a plan's tab stays open over other Threads.
-  const place = placeOf(conversation, ref)
-  if (!place) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
+  const thread = placeOf(conversation, ref)
+  if (!thread) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
+  const target = conversation ? liveSettingsTarget(conversation) : ref ? threadSettingsTarget(ref) : undefined
+  const place = target ? { ...thread, access: outOfPlan(thread.access, target, conversation) } : thread
   // Stopping a running turn takes seconds on a slow link. It stops that conversation by its key, so nothing here moves
   // the screen; whatever the person opens meanwhile stays, and the build waits as a new tab beside the plan's Thread.
   const person = personMoves()
