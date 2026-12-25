@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -9,7 +10,8 @@ import { z } from "zod"
 import { askStop, connected, peer, spawned, type Peer } from "./lib/scorecard-peer.ts"
 
 // A device of scripts/scorecard-sync.ts, stopped as its driver stops it (`askStop`), before it started a host: its stop
-// (`stopDevice`) removes its folder once nothing names it, and says so in its answer when something still does.
+// (`stopDevice`) removes its folder once nothing names it, and says so in its answer when something still does. Its
+// folders are under one of the temp folder's `scorecard-device-*`, removed as it ends; a test killed outright leaves it.
 const base = mkdtempSync(join(tmpdir(), "scorecard-device-"))
 /** What a listening server's address carries that this reads. */
 const AddressSchema = z.object({ port: z.number() })
@@ -35,7 +37,9 @@ async function startRemote(): Promise<{ it: Peer; folder: string }> {
   await once(server, "listening")
   const { port } = AddressSchema.parse(server.address())
   server.close()
-  const run = "0a1b2c3d"
+  // Its own, as a run's is: anything else naming the same folder (another run of this test) would keep it, and another
+  // run's driver that drew the same port would be taken for its own.
+  const run = randomUUID().slice(0, 8)
   const folder = join(base, `MakoScorecard-${run}-owner`)
   const child = spawn(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--role", "device", "--listen", String(port), "--run", run, "--root", folder], { stdio: "ignore", env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" } })
   children.push(child)
