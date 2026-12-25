@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { createInterface } from "node:readline"
 import { parseArgs } from "node:util"
+import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks"
 import { deflateSync } from "node:zlib"
 import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
@@ -57,12 +58,17 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * stalls with the cloud's; `--cloud-delay <ms>` puts the cloud that far off each way, as a real gateway is, since a
  * direct route is taken only where it beats the cloud. The report also says what the watcher was sent through the
  * cloud, how much of it was a batch's whole history page, its host's calls through the cloud, and its desk's rereads.
+ * The cloud's records routes keep what each device pushes, as the account's do, and the report says what each form's
+ * pushes sent and what they carried that it held already (`records`); `--records-absent` answers them 404, as the
+ * stand-in did before it kept any, where every push fails and goes again.
  *
  * Before it measures anything the owner's first turn must reach the stand-in model, or the run stops: a harness that
  * found a real sign-in would answer it instead.
  *
  *   npm run scorecard:sync -- --remote <ssh host> --remote-dir <checkout there> [--owner local|remote] [--out <file>]
- *     [--direct --cloud-delay 30] [--rounds 3] [--only text,image] [--codex <folder with codex>]
+ *     [--direct --cloud-delay 30] [--rounds 3] [--only text,image] [--codex <folder with codex>] [--records-absent]
+ *   npm run scorecard:sync -- --owner local --direct --disturb-direct --cloud-delay 30
+ *     both on this computer, the direct route cut and stalled with the cloud's, as between two
  *   npm run scorecard:sync -- --owner local   both devices on this computer, to check the scorecard itself
  */
 const { values } = parseArgs({
@@ -83,8 +89,14 @@ const { values } = parseArgs({
     listen: { type: "string" },
     keep: { type: "boolean", default: false },
     direct: { type: "boolean", default: false },
+    /**
+     * With `--direct` on one computer: the direct route goes through a link of its own, cut and stalled with the
+     * cloud's, as it is between two computers (the owner says its route is on the link's port).
+     */
+    "disturb-direct": { type: "boolean", default: false },
     /** Milliseconds each way the cloud is from both devices: a real gateway is tens off, which a direct route beats. */
     "cloud-delay": { type: "string", default: "0" },
+    "records-absent": { type: "boolean", default: false },
   },
 })
 
@@ -279,6 +291,7 @@ async function device(): Promise<void> {
       writeFileSync(join(dataRoot, "cloud", "sign-ins.json"), JSON.stringify({ version: 2, sharing: false, accessOnly: true, inStep: {} }), { mode: 0o600 })
       // A direct listener takes the port it kept last, so the driver knows it before the host starts and can carry it.
       const directPort = MaybeCountSchema.parse(args.directPort)
+      const saidPort = MaybeCountSchema.parse(args.saidPort)
       if (directPort !== undefined) {
         mkdirSync(join(dataRoot, "direct"), { recursive: true, mode: 0o700 })
         writeFileSync(join(dataRoot, "direct", "ports.json"), JSON.stringify({ lan: directPort }))
@@ -312,6 +325,9 @@ async function device(): Promise<void> {
         ...process.env, HOME: home, USERPROFILE: home, MAKO_DATA_ROOT: dataRoot, MAKO_CLOUD_URL: cloud, MAKO_SCREENLESS: "1",
         // Direct routes only where asked, and then on loopback alone, as on a local network the driver carries between them.
         ...(args.direct === true ? { MAKO_DIRECT_ROUTES: "1", MAKO_DIRECT_ADDRESSES: "127.0.0.1" } : { MAKO_DIRECT_ROUTES: "0" }),
+        ...(saidPort !== undefined && { MAKO_DIRECT_SAID_PORT: String(saidPort) }),
+        // Logs kept to be read afterwards say each call and each direct watcher joining and leaving, none folded.
+        ...(values.keep && { MAKO_GATEWAY_TRACE: "1" }),
         // A Unix socket is named here; a Windows host draws its pipe's name as it listens and publishes it.
         ...(process.platform !== "win32" && { MAKO_WEB_SOCKET: socket }),
         // Codex on Windows finds its home from the system's profile folder, never USERPROFILE: named, it keeps to this
@@ -724,7 +740,10 @@ async function align(it: Peer): Promise<void> {
 }
 
 async function driver(): Promise<void> {
-  const cloud = await fakeCloud()
+  const cloud = await fakeCloud({ records: !values["records-absent"] })
+  // How long this process's loop, which relays every link and answers as the cloud, kept them waiting: from the start, and steady.
+  const wholeLoop = monitorEventLoopDelay({ resolution: 5 })
+  wholeLoop.enable()
   const cloudPort = Number(new URL(cloud.url).port)
   await cloud.account()
   const tsx = join(process.cwd(), "node_modules", ".bin", "tsx")
@@ -779,9 +798,16 @@ async function driver(): Promise<void> {
   progress(`owner ${owner.platform} offset ${owner.offset.toFixed(1)} ±${owner.bound.toFixed(1)} ms; watcher ${watcher.platform} offset ${watcher.offset.toFixed(1)} ±${watcher.bound.toFixed(1)} ms`)
 
   // Direct: the owner listens on a port chosen here, which reaches it through `directLink`, so a cut or a stall takes
-  // the direct route down with the cloud's. Both on this computer, the watcher reaches it as it is, undisturbed.
+  // the direct route down with the cloud's. Both on this computer, the watcher reaches it as it is, undisturbed, unless
+  // `--disturb-direct`: then the owner listens on another port and says its route is on the link's.
   const directPort = 46_000 + Math.floor(Math.random() * 900)
   let directLink: ReturnType<typeof link> | undefined
+  let saidPort: number | undefined
+  if (values.direct && !values.remote && values["disturb-direct"]) {
+    saidPort = 45_000 + Math.floor(Math.random() * 900)
+    directLink = link("direct", directPort)
+    await directLink.listen(saidPort)
+  }
   if (values.direct && values.remote) {
     const carried = 45_000 + Math.floor(Math.random() * 900)
     if (ownerRemote) {
@@ -795,7 +821,7 @@ async function driver(): Promise<void> {
     }
   }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
-    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort }) }))
+    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }) }))
     if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(started.signIn) })
     const deviceId = TextSchema.parse(await it.ask("signedIn"))
     await it.ask("desk")
@@ -807,7 +833,7 @@ async function driver(): Promise<void> {
   const conversation = randomUUID()
   const approvals = randomUUID()
   const kinds = KindsSchema.parse(values.only?.split(",") ?? KINDS)
-  const head = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route: values.direct ? "direct" : "cloud", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
+  const head = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route: values.direct ? "direct" : "cloud", records: values["records-absent"] ? "absent" : "kept", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
 
   const idle = async (it: Peer, id: string, ms = 120_000) => {
     for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(100)) {
@@ -987,10 +1013,15 @@ async function driver(): Promise<void> {
     progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.error ? `, error ${sample.error}` : ""}`)
   }
 
+  const steadyLoop = monitorEventLoopDelay({ resolution: 5 })
+  const recordsBusyBefore = cloud.recordsBusy().ms
+  steadyLoop.enable()
   const bytesBefore = { owner: { ...ownerLink.bytes }, watcher: { ...watcherLink.bytes }, direct: { ...directLink?.bytes } }
   const deliveredBefore = cloud.delivered()
   for (let round = 1; round <= Number(values.rounds); round++) for (const kind of kinds) await item(kind, round, "none")
   const deliveredAfter = cloud.delivered()
+  steadyLoop.disable()
+  const recordsBusySteady = cloud.recordsBusy().ms - recordsBusyBefore
   const watcherSteady = await watcher.ask("counts")
   // What the watcher's subscriptions were sent while nothing was disturbed, and how much of it was a resent history page.
   const delivered = {
@@ -998,9 +1029,20 @@ async function driver(): Promise<void> {
     baseFrames: deliveredAfter.baseFrames - deliveredBefore.baseFrames, baseBytes: deliveredAfter.baseBytes - deliveredBefore.baseBytes,
     replies: since(deliveredBefore.replies, deliveredAfter.replies),
     uploaded: since(deliveredBefore.uploaded, deliveredAfter.uploaded),
+    // Each device's records under its role, so the owner's uploads aren't mixed with the watcher's.
+    records: Object.fromEntries(Object.entries(since(deliveredBefore.records, deliveredAfter.records)).map(([key, taken]) => [key.replace(ownerHost.deviceId, "owner").replace(watcherHost.deviceId, "watcher"), taken])),
   } satisfies Delivered
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
   for (const disturbance of ["cut", "stall", "owner-stall"] as const) for (const kind of kinds) await item(kind, 0, disturbance)
+  wholeLoop.disable()
+  const ms = (ns: number) => Math.round(ns / 1e4) / 100
+  const loopOf = (histogram: IntervalHistogram) => ({ p50Ms: ms(histogram.percentile(50)), p99Ms: ms(histogram.percentile(99)), maxMs: ms(histogram.max) })
+  // The relay's loop, and of it the records routes' answers: a stand-in busy on uploads would hold every link it relays.
+  const recordsBusy = cloud.recordsBusy()
+  const driverLoop = {
+    steady: { ...loopOf(steadyLoop), recordsBusyMs: Math.round(recordsBusySteady) },
+    all: { ...loopOf(wholeLoop), recordsBusyMs: Math.round(recordsBusy.ms), recordsLongestMs: ms(recordsBusy.longestMs * 1e6) },
+  }
 
   /* -- the scorecard */
   const pct = (xs: number[], p: number) => (xs.length ? Math.round(xs[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))]! * 10) / 10 : null)
@@ -1042,6 +1084,7 @@ async function driver(): Promise<void> {
     ...head,
     card,
     steadyBytes,
+    driverLoop,
     // What the owner's direct listener carried: none of the watcher's calls or updates means it went through the cloud.
     ...(values.direct && { direct: { port: directPort, carried: directLink?.bytes, reading: await owner.ask("call", { channel: "mako:direct-routes-reading", args: [] }) } }),
     watcherSteady,
@@ -1050,7 +1093,7 @@ async function driver(): Promise<void> {
     samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.behind || sample.image),
     table,
   }
-  process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}\n`)
+  process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}; records taken ${JSON.stringify(delivered.records)}; driver loop ${JSON.stringify(driverLoop)}\n`)
   if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
   await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
   await sleep(2_000)

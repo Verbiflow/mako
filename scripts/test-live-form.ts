@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
 import { setImmediate as tick } from "node:timers/promises"
-import { COMPACT_LIVE_FORM, LIVE_FORM, ROSTER_LIVE_FORM, WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
+import { COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import type { RecordRef } from "@mako/sessions/entries"
 import { toast } from "sonner"
@@ -139,7 +139,7 @@ const listen = (who: "old" | "new" | "window") => (packet: RuntimePacket) => {
   if (packet.channel === "ready") ready[who] = true
   else if ("payload" in packet && packet.type === "live-batch") heard[who].push(packet.payload)
 }
-const stops = [subscribeRuntime(socket, randomUUID(), listen("old"), () => {}), subscribeRuntime(socket, randomUUID(), listen("new"), () => {}, { live: LIVE_FORM }),
+const stops = [subscribeRuntime(socket, randomUUID(), listen("old"), () => {}), subscribeRuntime(socket, randomUUID(), listen("new"), () => {}, { live: COMPACT_LIVE_FORM }),
   subscribeRuntime(socket, randomUUID(), listen("window"), () => {}, { live: WINDOW_LIVE_FORM })]
 const wait = async (what: string, done: () => boolean) => {
   for (const deadline = Date.now() + 2_000; !done(); await new Promise((resolve) => setTimeout(resolve, 5))) if (Date.now() > deadline) assert.fail(what)

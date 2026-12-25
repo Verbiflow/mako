@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { Foreground } from "@mako/host/base/foreground"
+import { takeUpLeft } from "@mako/host/conversations/left-work"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { HostStopping, hostStopping } from "@mako/host/base/host-stopping"
 import { InteractiveGate, asBackground } from "@mako/host/base/interactive-gate"
@@ -235,6 +236,38 @@ const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === 
   windowless.awaitFirstDesk(20)
   await sleep(40)
   assert.equal(windowless.busy, false, "A desktop that opens no window holds it back only to the cap")
+}
+
+// What the last host left is taken up behind the first desk alone, never behind a start: each launch waits for it
+// (`HarnessAccounts.gateLaunches`) while holding the foreground, and a cloud machine holds it until its first harness
+// has started. Waiting for the foreground to be free there, a fresh machine's first harness started at the 120 s cap.
+{
+  // A launch as `LiveLaunches` makes one: it holds the foreground, waits at the gate for what was left to be taken up,
+  // and says the start is over (`Foreground.started`) when it's done.
+  const launch = async (foreground: Foreground, left: Promise<void>) => {
+    const release = foreground.hold("start a harness")
+    try {
+      await left
+    } finally {
+      release()
+      foreground.started()
+    }
+  }
+  const within = (work: Promise<void>, ms: number) => Promise.race([work.then(() => "started"), sleep(ms).then(() => "still waiting")])
+  const steps = { continueRestarted: async () => {}, resumeFins: async () => {} }
+
+  const machine = new Foreground()
+  machine.awaitFirstStart(5_000)
+  assert.equal(await within(launch(machine, takeUpLeft(machine, steps)), 1_000), "started", "A cloud machine's first harness starts without waiting for its first start's cap")
+  assert.equal(machine.busy, false)
+
+  const desktop = new Foreground()
+  desktop.awaitFirstDesk(5_000)
+  const left = takeUpLeft(desktop, steps)
+  const early = launch(desktop, left)
+  assert.equal(await within(early, 50), "still waiting", "A desktop's launch before the first desk waits for it")
+  desktop.deskBooted()
+  assert.equal(await within(early, 1_000), "started", "and starts once it's answered, not at its own hold's cap")
 }
 
 // A demand set from a turn of the loop that is no host's (a window's connection) still starts the host's work: the job
