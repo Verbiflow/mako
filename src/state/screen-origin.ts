@@ -8,6 +8,8 @@
  * Only the window's own bookkeeping may use it, never an action the person takes: a person's change run here would be
  * hidden from what waits on them.
  */
+import { inboxView } from "@/state/inbox-view"
+
 let depth = 0
 
 /** One who waits on the person's changes: told as the window starts a change of its own, and as it ends. */
@@ -53,8 +55,20 @@ export function onWindowChange(watch: WindowChangeWatch): () => void {
 
 /**
  * How a change that lands after an await is made: as it began while `mine` says nothing was opened since; else as the
- * window's finishing it, so the newer ask that overtook it (one held for its listing) still stands and opens.
+ * window's finishing it, so the newer ask that overtook it (one held for its listing) still stands and opens. One begun
+ * inside the window's own change (a reply an older build sends as it lands) is the window's whenever it lands.
  */
 export function landing(mine: () => boolean): <T>(change: () => T) => T {
-  return (change) => (mine() ? change() : asWindow(change))
+  const window = windowChanging()
+  return (change) => (!window && mine() ? change() : asWindow(change))
+}
+
+/**
+ * `landing` for an action that changes the screen once an answer it awaits comes (a fork, a capture, a transfer, a reply
+ * that reopens its conversation, a tab closed): taken as it starts, so the change is the person's while they opened
+ * nothing since. `scripts/check-late-landings.mjs` holds every late change in src/state to this, `asWindow` or an
+ * intent check.
+ */
+export function landsLater(): <T>(change: () => T) => T {
+  return landing(inboxView.unmoved())
 }

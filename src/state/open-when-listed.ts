@@ -84,9 +84,12 @@ export function openWhenListed(id: string, cause: ListedOpenCause, open: (id: st
   hold({ id, cause, open, current: mine })
 }
 
-/** The person typed in a composer or sent: they're at work where they are, and a held ask is let go. */
+/**
+ * The person typed in a composer or sent: they're at work where they are, and a held ask is let go. Not when the window
+ * makes the send, as an older action of theirs lands after the ask (`landing`): the newer ask still stands.
+ */
 export function personActed(): void {
-  if (held) letGo()
+  if (held && !windowChanging()) letGo()
 }
 
 /** Called once a listing is taken in: the held ask it names is opened, if the person hasn't moved since. */
