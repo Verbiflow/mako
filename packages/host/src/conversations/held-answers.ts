@@ -11,7 +11,14 @@ import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/ho
  * raise; a question's answer goes as the request of the question's id. Before, a watcher's answer given while its link
  * was down failed as "check that your last action went through", and the person had to answer again once it was back.
  */
-export const heldOnLoss: ReadonlySet<string> = new Set(["mako:live-permission"])
+export const HELD_ON_LOSS = ["mako:live-permission"] as const
+export const heldOnLoss: ReadonlySet<string> = new Set(HELD_ON_LOSS)
+
+export type HeldOnLossChannel = (typeof HELD_ON_LOSS)[number]
+
+export function isHeldOnLoss(channel: string): channel is HeldOnLossChannel {
+  return heldOnLoss.has(channel)
+}
 
 type HeldLog = (message: string, fields: Record<string, string | number>) => void
 
@@ -23,10 +30,27 @@ export type HeldFor = HeldAnswer & { owner: string }
 
 type Stopped = { outcome: "cancelled" | "dropped"; reason: string }
 
+/**
+ * How one answer is held: whether a try may have reached its owner before this host held it (`uncertain`: a host that
+ * stopped tried it), and what's done as it's first held here (`began`) and as it ends here (`ended`, not as this host
+ * stops), which keeps it on disk meanwhile. An answer given again that joins the one held changes none of these.
+ */
+export type HeldHow = { uncertain?: boolean; began?: () => void; ended?: () => void }
+
+/**
+ * A refusal its owner gave a try sent as a new operation (over a direct route that opened) after an earlier try may
+ * have reached it: the owner may have refused it for having taken that one (an approval already answered, an ask no
+ * longer open), so it's said as perhaps taken, and read back.
+ */
+export class RefusedAfterLossError extends Error {
+  readonly unconfirmed = true
+}
+
 type Held = {
   of: HeldFor
   /** Whether a try may have reached the owner. */
   uncertain: boolean
+  how: HeldHow
   /** Its wait for its owner's next sign of being back, armed before each try: true then, false to stop. */
   wake?: (back: boolean) => void
   /** Waiting for its owner, no try on its way: what the person can take back. */
@@ -66,14 +90,16 @@ export class HeldAnswers<T> {
    * answer on its way) keeps it until `back` is next called for its owner, and it goes again; the owner's answer, a
    * value or a refusal, settles it. An owner the cloud found off before anything reached it refuses it as that, as any
    * call to a device that's off is, unless an earlier try may have reached it: then it waits for the owner too. `send`
-   * is one operation: every call of it carries the same id. `key` names what it sends.
+   * is one operation, mostly: every call of it carries the same id, and it's told whether an earlier try may have
+   * reached the owner. `key` names what it sends.
    */
-  deliver(key: string, of: HeldFor, send: () => Promise<T>): Promise<T> {
+  deliver(key: string, of: HeldFor, send: (uncertain: boolean) => Promise<T>, how: HeldHow = {}): Promise<T> {
     const joined = this.#held.get(key)
     // Taken back while a try was on its way, and given again: it goes once that try ends, as its answer if it landed.
-    if (joined?.held.stopped) return joined.delivered.catch(() => this.deliver(key, of, send))
+    if (joined?.held.stopped) return joined.delivered.catch(() => this.deliver(key, of, send, how))
     if (joined) return joined.delivered
-    const held: Held = { of, uncertain: false }
+    const held: Held = { of, how, uncertain: !!how.uncertain }
+    how.began?.()
     const delivered = this.#settle(key, held, send)
     this.#held.set(key, { held, delivered })
     this.#changed(this.held())
@@ -81,7 +107,7 @@ export class HeldAnswers<T> {
   }
 
   /** Delivers it, and tells the windows how it ended. */
-  async #settle(key: string, held: Held, send: () => Promise<T>): Promise<T> {
+  async #settle(key: string, held: Held, send: (uncertain: boolean) => Promise<T>): Promise<T> {
     try {
       const value = await this.#deliver(held, send)
       this.#end(key, held, { outcome: "taken" })
@@ -90,17 +116,18 @@ export class HeldAnswers<T> {
       // A host that stops says nothing: its windows read what's held again as it's back. One stopped here says so, as
       // perhaps taken where a try may have reached its owner; a refusal its owner gave meanwhile is said as that.
       const stopped = held.stopped && error === held.stoppedWith ? { ...held.stopped, ...held.uncertain && { unconfirmed: true as const } } : undefined
-      this.#end(key, held, this.#closed ? undefined : stopped ?? { outcome: "refused", reason: error instanceof Error ? error.message : String(error) })
+      const unconfirmed = error instanceof RefusedAfterLossError && { unconfirmed: true as const }
+      this.#end(key, held, this.#closed ? undefined : stopped ?? { outcome: "refused", reason: error instanceof Error ? error.message : String(error), ...unconfirmed })
       throw error
     }
   }
 
-  async #deliver(held: Held, send: () => Promise<T>): Promise<T> {
+  async #deliver(held: Held, send: (uncertain: boolean) => Promise<T>): Promise<T> {
     for (let tries = 0; ; tries++) {
       // Armed before the try: an owner that comes back while it fails still has it sent again.
       const back = new Promise<boolean>((resolve) => (held.wake = resolve))
       try {
-        const value = await send()
+        const value = await send(held.uncertain)
         if (tries) this.#log("a held answer was taken", { stage: "send", outcome: "applied", held: tries })
         return value
       } catch (error) {
@@ -131,6 +158,8 @@ export class HeldAnswers<T> {
   #end(key: string, held: Held, ended: { outcome: "taken" } | { outcome: "refused" | "cancelled" | "dropped"; reason: string; unconfirmed?: true } | undefined): void {
     if (this.#held.get(key)?.held !== held) return
     this.#held.delete(key)
+    // A host that stops keeps it, to send again as it starts.
+    if (!this.#closed) held.how.ended?.()
     if (!ended) return
     this.#changed(this.held(), { conversationId: held.of.conversationId, requestId: held.of.requestId, ...ended })
   }
