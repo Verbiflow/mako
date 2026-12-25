@@ -92,13 +92,20 @@ merged while the new one stood past the count. The host marks such a batch
 count, a refresh reads the record: what the record holds past the count, up
 to the first block it doesn't (a note Mako gave, a person's message to a Fin, a
 stopped turn's late call), is covered with the merge, and the rest stay past
-the count, as `heldByBase` leaves them. While the record holds none of them,
-nothing merges and the next refresh reads again. That is one record read per
-refresh, shared by the windows refreshing at once, only between such a batch
-and the merge that clears the mark; an ordinary refresh never reads for it. A
-first block past the count that no record holds (an opening notice, or one its
-harness declares only its stream keeps) keeps the count where it is for good,
-so nothing is read for it then. The mark is the host's alone: a host that
+the count, as `heldByBase` leaves them. The merge holds the whole record, so
+while a block stays past the count it lands only if the record holds nothing
+past what it holds of the blocks: a call the record holds after a note Mako
+gave would be in the base and past the count, shown twice, whether the stream
+said it in the same batch or says it later. While the record holds none of
+them, or holds more past one it doesn't, nothing merges and the next refresh
+reads again. That is one record read per refresh, shared by the windows
+refreshing at once, only between such a batch and the merge that clears the
+mark, or the next turn's end; an ordinary refresh never reads for it. A first
+block past the count that its harness declares no record holds (an opening
+notice, a person's message to a Fin) keeps the count where it is for good, so
+nothing is read for it then. One no harness declares, such as a note Mako gave,
+is read for at each refresh while the mark stands, and the block withdrawn
+stays shown until the next turn's end. The mark is the host's alone: a host that
 restarts before the merge shows the withdrawn block until the next turn's end
 merges the record.
 The conversation's history page the merge makes (`base`, up to 512 entries) is the
