@@ -24,7 +24,7 @@ import { heavy } from "../base/heavy-packages.js"
 import type { ProjectVariableOwner } from "../contracts/project-variables.js"
 import { AdmissionRefusedError, CloudRecoveryError, OwnerUnavailableError } from "../contracts/host-connection.js"
 import { isRecoveryProblem } from "../contracts/host-operations.js"
-import { stoppingSignal } from "../base/host-stopping.js"
+import { hostStopping, stoppingSignal } from "../base/host-stopping.js"
 import { fileSpan } from "../base/file-span.js"
 import { timedByProgress, type AnswerEnd } from "../base/answer-progress.js"
 import { X509Certificate, createHash, randomBytes, randomUUID } from "node:crypto"
@@ -3094,6 +3094,7 @@ export class CloudAccounts {
       }
     }
     const trace = this.#traces.follow(correlationId)
+    const stopping = hostStopping()?.signal
     // Until it goes out, it waits as long as a new connection's handshakes take on this path; once out, `answerMs`.
     const answering = new AbortController()
     const giveUp = (ms: number) => setTimeout(() => answering.abort(new DOMException("The Mako cloud didn't answer in time.", "TimeoutError")), ms)
@@ -3129,6 +3130,8 @@ export class CloudAccounts {
       // says nothing more.
       const ended = (end: AnswerEnd) => {
         const ms = Math.round(performance.now() - started)
+        // A body cut because this host is stopping isn't the cloud's failure.
+        if (end.how === "failed" && stopping?.aborted) return
         let outcome: "ok" | "stalled" | "failed" = "ok"
         if (end.how === "stalled" || end.how === "failed") {
           outcome = end.how

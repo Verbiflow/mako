@@ -73,6 +73,7 @@ import { TREE_EDGES_PATH, TREE_NOTICES_PATH, noticeIdOf, type TreeEdge } from "@
 import { QuietNoteSchema, type QuietNote } from "@mako/protocol/handoff"
 import { MOVE_REASON_MAX, MoveHandOverRequestSchema, MoveRefuseRequestSchema } from "@mako/protocol/moves"
 import { AdmissionRefusedError, CloudRecoveryError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import { HostStopping } from "@mako/host/base/host-stopping"
 import { HandoffSchema, type Handoff } from "@mako/host/contracts/thread-execution"
 import { accountEventClock, FileAccountEventCursors, memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
@@ -1353,6 +1354,26 @@ test("a key revoked lets the cloud's answer go unread, so its connection doesn't
   await mac.accounts.revokeApiKey("k-1")
   await waitFor(() => closedAt > 0, "the answer let go")
   assert.ok(closedAt - askedAt < 5_000, `let go ${Math.round(closedAt - askedAt)} ms after it was asked, not when its timer ran out`)
+})
+
+test("a body cut because this host is stopping isn't reported as the cloud's failure", { timeout: 20_000 }, async () => {
+  let wrote = false
+  const cloud = await fakeCloud({
+    listing: async (response) => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"seq":7,"sessions":[],"pad":"`)
+      wrote = true
+    },
+  })
+  const answers: DiagnosticEvents["cloud.answer"][] = []
+  const mac = await signedIn(cloud, { onAnswer: (body) => void answers.push(body) })
+  const host = new HostStopping()
+  const listing = host.run(() => mac.accounts.sessionListings()).then(() => undefined, (error: Error) => error)
+  await waitFor(() => wrote, "the list's first bytes")
+  await sleep(100)
+  await host.stop()
+  assert.ok(await listing instanceof Error, "the read ends with the host")
+  assert.deepEqual(answers, [])
 })
 
 test("a call on a new connection seconds from the cloud waits for its handshakes before its answer's deadline starts; a measure they outlast is dropped", { timeout: 90_000 }, async () => {

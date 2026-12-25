@@ -945,7 +945,8 @@ network, so a reader slower than the network isn't failed.
 A call is reported once, as its answer begins (`cloud.request`, by its status): a caller that reads only the status
 never reads the body, and would otherwise be reported only when the body is let go. A body that then stalls or breaks
 off is its own event under the call's correlation ID (`cloud.answer`: `stalled`, `silent` or `slow`, or `failed`, with
-the bytes it got), so each call is counted once and `failed` on a call stays a 5xx. Its `cloud request` line
+the bytes it got), so each call is counted once and `failed` on a call stays a 5xx; a body cut because the host is
+stopping is neither. Its `cloud request` line
 (`stage: body`) says the same, and a body read whole or cancelled after `SLOW_REQUEST_MS` says how long it took, so a
 list that took 73 seconds reads as slow. The words a stall gives its caller say only that the answer stopped. One
 deadline over headers and body failed the account's list on every read on a slow path: measured through a proxy
