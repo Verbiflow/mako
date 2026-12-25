@@ -1,10 +1,16 @@
 import { z } from "zod"
-import { subagentTurn } from "@mako/sessions"
+import { backgroundCommandTurn, subagentTurn } from "@mako/sessions"
 import type { AcpProviderTurnObserver } from "../acp-source.js"
 
 const SubagentMeta = z.lazy(() => z.object({
   "cognition.ai/subagent_started": z.object({ agentId: z.string(), title: z.string(), depth: z.number().optional(), isBackground: z.boolean().optional() }).optional(),
   "cognition.ai/subagent_completed": z.object({ agentId: z.string(), success: z.boolean(), summary: z.string().optional(), depth: z.number().optional() }).optional(),
+}))
+
+const ShellMeta = z.lazy(() => z.object({
+  "cognition.ai/background": z.literal(true).optional(),
+  "cognition.ai/backgroundCommand": z.string().optional(),
+  terminal_exit: z.object({ exit_code: z.number().nullish(), signal: z.string().nullish() }).optional(),
 }))
 
 const AgentStoppedSchema = z.lazy(() => z.object({ sessionId: z.string(), cause: z.string() }))
@@ -30,6 +36,8 @@ const AgentStoppedSchema = z.lazy(() => z.object({ sessionId: z.string(), cause:
  */
 export function devinProviderTurns(now: () => number = Date.now): AcpProviderTurnObserver {
   const titles = new Map<string, { title: string; at: number; background: boolean }>()
+  /** Each shell moved to the background, by its call, with the command it runs. */
+  const shells = new Map<string, string | undefined>()
   return {
     // Verified 2026-10-12 against devin 3000.10.23 (scripts/probe-provider-turn.mjs): a background subagent that
     // finished while its parent's turn ran was written into that turn, and the turn answered it. Devin 3000.11.205
@@ -38,6 +46,24 @@ export function devinProviderTurns(now: () => number = Date.now): AcpProviderTur
     midTurn: "marker",
     updateCause({ sessionId, update }) {
       if (update.sessionUpdate !== "tool_call_update") return undefined
+      // From 3000.18.13 a shell moved to the background, by its model or by a steer that came while it ran ("Command
+      // interrupted. Command running in background"), wakes Devin when it exits: its call completes with
+      // `terminal_exit`, and Devin runs a turn on "Background shell … exited with code 0" (`harness:decode-pairs devin
+      // steered-shell`).
+      const shell = ShellMeta.safeParse(update._meta ?? {}).data
+      if (shell?.["cognition.ai/background"]) {
+        shells.set(update.toolCallId, shell["cognition.ai/backgroundCommand"])
+        if (shells.size > 256) shells.delete(shells.keys().next().value!)
+      }
+      if (shells.has(update.toolCallId) && (update.status === "completed" || update.status === "failed")) {
+        const command = shells.get(update.toolCallId)
+        shells.delete(update.toolCallId)
+        const exit = shell?.terminal_exit
+        return { sessionId, ...backgroundCommandTurn({
+          ...command && { command }, ...exit && { exitCode: exit.exit_code ?? null, signal: exit.signal ?? null },
+          ...update.status === "failed" && { failed: true },
+        }) }
+      }
       const parsed = SubagentMeta.safeParse(update._meta ?? {})
       if (!parsed.success) return undefined
       const started = parsed.data["cognition.ai/subagent_started"]
