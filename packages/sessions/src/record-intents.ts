@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { readlinkSync } from "node:fs"
-import { rm } from "node:fs/promises"
+import { readdirSync, readlinkSync } from "node:fs"
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -71,7 +71,7 @@ export class IntentOwner {
    * abstract socket): the intent says so, and its pid is all that answers.
    */
   async locked(): Promise<boolean> {
-    this.lock ??= takeLock(ownerLockPath(this.folder, this.id)).catch(() => null)
+    this.lock ??= takeLock(ownerLockPath(this.folder, this.id)).then(named(this.folder, this.id)).catch(() => null)
     return (await this.lock) !== null
   }
 
@@ -81,8 +81,96 @@ export class IntentOwner {
     this.lock = null
     if (!held) return
     await held.release()
-    if (onMac()) await rm(ownerLockPath(this.folder, this.id), { force: true })
+    if (onMac() || onLinux()) await rm(ownerLockPath(this.folder, this.id), { force: true })
   }
+}
+
+/**
+ * On Linux a lock is a socket, with no file to find it by: a file of the lock's name says an owner holds one, so
+ * `heldByAnother` finds it as it does a lock file elsewhere. Made once the lock is held, gone when it's let go. A lock
+ * whose file can't be made is let go of at once: held unseen, it would say to a sweep from outside that nothing holds
+ * the store, and its owner's intents are judged by its pid instead, as where no lock can be taken.
+ */
+function named(folder: string, owner: string): (lock: HeldLock | null) => Promise<HeldLock | null> {
+  return async (lock) => {
+    if (!lock || !onLinux()) return lock
+    try {
+      await mkdir(join(folder, OWNERS), { recursive: true })
+      await writeFile(ownerLockPath(folder, owner), "")
+      return lock
+    } catch (error) {
+      await lock.release()
+      throw error
+    }
+  }
+}
+
+/** An owner's lock another open store holds (`held`), or one the kernel can't be asked about (`unknown`). */
+export interface OwnerLock {
+  readonly path: string
+  readonly standing: "held" | "unknown"
+}
+
+/**
+ * The owners' locks of the store in `folder` but owner `except`'s, as a sweep from outside a running host sees them
+ * (`records supersede`). A host that captured or pushed, in this process or another, holds its lock until it closes
+ * (`IntentOwner.locked`), and its pushes keep what they carry only in its own memory (`RecordStoreCore.pushing`), so a
+ * sweep while one holds the store would drop a version one carries.
+ *
+ * `held` asks the kernel about each lock, which may take a turn of the loop (a socket on Linux), so the store's own
+ * turn can't wait for it. A host that locks, pins and captures after it answered and before the sweep's next turn
+ * began would go unseen, and a host's capture holding the write lock makes that wait as long as its transaction. So
+ * the sweep's turn also asks `named`, in its transaction, with no kernel to ask: every owner's lock file exists before
+ * its first pin, and a capture superseding a pinned version commits before the turn's transaction can begin, so a
+ * lock named since `held` answered is seen there.
+ */
+export class OwnersWatch {
+  readonly #owners: string
+  readonly #except: string
+  /** Each lock's name `held` read and judged free, as of its last answer. */
+  #judged = new Set<string>()
+
+  constructor(folder: string, except: string) {
+    this.#owners = join(folder, OWNERS)
+    this.#except = `${except}.lock`
+  }
+
+  /**
+   * The first lock another open store may hold now: `held`, or `unknown` when the kernel can't be asked about it (a
+   * file this account can't open, or no local sockets here). A lock file its owner left is free, and stays: taking it
+   * again makes the same file, so removing it could part a holder from its name.
+   */
+  async held(): Promise<OwnerLock | null> {
+    const names = this.#locks(await readdir(this.#owners).catch(() => []))
+    this.#judged = new Set(names)
+    for (const name of names) {
+      const path = join(this.#owners, name)
+      const standing = await probeLock(path)
+      if (standing !== "free") return { path, standing }
+    }
+    return null
+  }
+
+  /** A lock named since `held` last answered, read at once: the path of the first, or null. */
+  named(): string | null {
+    let names: string[]
+    try {
+      names = readdirSync(this.#owners)
+    } catch {
+      return null
+    }
+    const named = this.#locks(names).find((name) => !this.#judged.has(name))
+    return named === undefined ? null : join(this.#owners, named)
+  }
+
+  #locks(names: string[]): string[] {
+    return names.filter((name) => name.endsWith(".lock") && name !== this.#except)
+  }
+}
+
+/** The first lock of the store in `folder` but owner `except`'s that another open store may hold now (`OwnersWatch`). */
+export function heldByAnother(folder: string, except: string): Promise<OwnerLock | null> {
+  return new OwnersWatch(folder, except).held()
 }
 
 export const IntentRowSchema = z.lazy(() => z.object({

@@ -19,10 +19,17 @@ let dispatches = 0
 let promptCalls = 0
 let lostReply = false
 let invalidReads = 0
+/** What each event stream said it is: a browser desk holds drafts, so it says it's a window through the proxy. */
+const declared = []
+/** Which page's desk booted, and the stopping host's request each page answered: the host asks a desk again at boot. */
+const booted = []
+const answered = []
 const host = createServer(async (request, response) => {
   if (request.url === '/events') {
+    declared.push(request.headers['x-mako-window-stream'])
     response.writeHead(200, { 'content-type': 'application/x-ndjson' })
     response.write(JSON.stringify({ channel: 'ready' }) + '\n')
+    response.window = request.headers['x-mako-window']
     streams.add(response)
     response.on('close', () => streams.delete(response))
     return
@@ -44,7 +51,14 @@ const host = createServer(async (request, response) => {
     return
   }
   let value
-  if (channel === 'mako:live-prompt') {
+  if (channel === 'mako:boot') {
+    booted.push(request.headers['x-mako-window'])
+    for (const stream of streams) if (stream.window === request.headers['x-mako-window']) stream.write(JSON.stringify({ channel: 'event', payload: { type: 'app-shutdown', requestId: 'quit-at-boot', action: 'quit' } }) + '\n')
+    value = {}
+  } else if (channel === 'mako:shutdown-ack') {
+    answered.push([request.headers['x-mako-window'], values[0]])
+    value = null
+  } else if (channel === 'mako:live-prompt') {
     promptCalls++
     const [, id, text] = values
     if (!requests.has(id)) {
@@ -63,11 +77,14 @@ await new Promise(resolve => host.listen(socket, resolve))
 const heartbeat = setInterval(() => { for (const stream of streams) stream.write('\n') }, 200)
 await mkdir(join(root, 'dist'))
 await build({ entryPoints: ['src/dev/web-bridge.ts'], outfile: join(root, 'dist/bridge.js'), bundle: true, format: 'esm', platform: 'browser', define: { 'import.meta.env': '{}' } })
+await build({ entryPoints: ['src/state/application.ts'], outfile: join(root, 'dist/application.js'), bundle: true, format: 'esm', platform: 'browser', tsconfig: 'tsconfig.app.json', define: { 'import.meta.env': '{}' } })
 await build({ entryPoints: ['src/state/message-outbox.ts'], outfile: join(root, 'dist/outbox.js'), bundle: true, format: 'esm', platform: 'browser', tsconfig: 'tsconfig.app.json' })
 await writeFile(join(root, 'dist/index.html'), `<title>Mako delivery fixture</title><script type="module">
 import {installWebBridge} from './bridge.js';
 import * as outbox from './outbox.js';
-await installWebBridge(); window.outbox=outbox; window.events=[]; window.mako.onEvent(e=>events.push(e));
+await installWebBridge(); window.outbox=outbox; window.events=[]; window.saved=[];
+const {application}=await import('./application.js');
+window.mako.onEvent(e=>{events.push(e); if(e.type==='app-shutdown') application.shutdown(e.requestId).then(()=>saved.push(e.requestId))});
 outbox.watchPendingMessages(async()=>{
  for(const command of outbox.pendingMessages()) {
   if(command.kind!=='prompt') continue;
@@ -116,6 +133,8 @@ app.whenReady().then(async()=>{
   await wait(()=>b.executeJavaScript('events.some(e=>e.message==="Recover after sender closes")'));
   await wait(()=>b.executeJavaScript('window.outbox.pendingMessages().length===0'));
   console.log('PASS: actual cross-window storage event recovers an abandoned command after sender closes');
+  await b.executeJavaScript('window.mako.boot().then(()=>window.mako.boot())');
+  await wait(()=>b.executeJavaScript('saved.length===2'));
   console.log('PASS: two real Chromium clients share sends/events; lost response recovers by receipt; cached-page lifecycle reconnects; reload sees shared history');
  } finally {windows.forEach(w=>{if(!w.isDestroyed())w.destroy()});app.quit();}
 }).catch(error=>{console.error(error);app.exit(1)});
@@ -134,6 +153,11 @@ try {
   assert.equal(promptCalls, 4, 'no automatic resend after a lost response')
   assert.equal(dispatches, 4, 'lost response and abandoned tab did not cause duplicate provider dispatches')
   assert.equal(invalidReads, 1, 'Malformed read is not misclassified as a disconnect and replayed')
+  assert.ok(declared.length >= 3, 'every page opened and reopened its stream')
+  assert.deepEqual(declared.filter(said => said !== '1'), [], 'every browser desk stream, reconnects included, says it is a window')
+  assert.equal(booted.length, 2, 'the reloaded page booted twice')
+  assert.deepEqual(answered, [[booted[0], 'quit-at-boot']], "a page hearing a stopping host's request at boot answers it once, as the window whose stream heard it")
+  console.log('PASS: a browser page asked at boot saves and answers the stopping host once, as its own window')
   await invokeRuntime(socket, 'desktop-fixture', 'mako:live-prompt', ['conversation', 'desktop-next', 'Desktop continues', []])
   assert.equal(requests.size, 5)
   console.log('PASS: desktop socket transport continues the same host conversation')

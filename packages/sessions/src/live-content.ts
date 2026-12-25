@@ -469,6 +469,11 @@ interface LiveDelivery {
    * whose other fields stayed as they were, so storage can append too.
    */
   grown: Map<number, ToolGrowth>
+  /**
+   * The indexes in the blocks the batch began with of those it withdrew, ascending: a count of those blocks that stand
+   * for something else, such as what a base covers, goes down by the ones under it.
+   */
+  withdrawn: number[]
 }
 
 /**
@@ -495,7 +500,7 @@ export function reduceLiveUpdates(
  * cost a receiver the same.
  */
 export function deliverLiveUpdates(blocks: Entry[], updates: LiveUpdate[]): LiveDelivery {
-  const delivery: LiveDelivery = { blocks, updates: [], grown: new Map() }
+  const delivery: LiveDelivery = { blocks, updates: [], grown: new Map(), withdrawn: [] }
   delivery.blocks = reduce(blocks, updates, { delivery, rewritten: new Set() })
   return delivery
 }
@@ -610,6 +615,23 @@ interface Delivering {
   /** Blocks stored whole this batch, which no later append can describe. */
   rewritten: Set<number>
   shifted?: boolean
+}
+
+/**
+ * Adds to `withdrawn`, the indexes in the batch's first blocks it withdrew so far, those `gone` names where they now
+ * stand: a block the batch began with stands before every block it added, and left of where it began by the ones
+ * withdrawn before it.
+ */
+function withdrawnFrom(withdrawn: number[], gone: readonly number[], began: number): void {
+  const before = [...withdrawn]
+  let earlier = 0
+  for (const index of gone) {
+    let at = index + earlier
+    while (earlier < before.length && before[earlier]! <= at) at = index + ++earlier
+    if (at >= began) break
+    withdrawn.push(at)
+  }
+  withdrawn.sort((a, b) => a - b)
 }
 
 /** A tool update as it travels against its block. */
@@ -954,6 +976,7 @@ function reduce(
       case "retract": {
         const ids = new Set(update.ids)
         let kept = turnStart + 1
+        const gone: number[] = []
         for (let index = turnStart + 1; index < next.length; index++) {
           const block = next[index]!
           const withdrawn =
@@ -962,10 +985,13 @@ function reduce(
               block.type === "tool") &&
             block.id !== undefined &&
             ids.has(block.id)
-          if (withdrawn) from = Math.min(from, kept)
-          else next[kept++] = block
+          if (withdrawn) {
+            from = Math.min(from, kept)
+            gone.push(index)
+          } else next[kept++] = block
         }
         if (kept === next.length) break
+        if (delivering) withdrawnFrom(delivering.delivery.withdrawn, gone, blocks.length)
         next.length = kept
         reindex()
         break

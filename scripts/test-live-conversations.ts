@@ -29,7 +29,7 @@ import { LIVE_FRAME_MS, type LiveDriverEvent } from "@mako/host/contracts/live-c
 import { LONG_ANSWER_CHARS, LONG_ANSWER_FLUSH_MS } from "@mako/host/conversations/answer-pace"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
-import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
+import type { GoalsCapability, ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { preparePrompt, TurnInProgressError } from "@mako/host/harnesses/prompt-dispatch"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
@@ -86,7 +86,7 @@ function deferred<Value>() {
   return { promise, resolve, reject }
 }
 
-function fixture(options: { autoContinueDelayMs?: number } = {}) {
+function fixture(options: { autoContinueDelayMs?: number; goals?: GoalsCapability } = {}) {
   /** A conversation Mako couldn't save is tried again this soon (`SAVE_AGAIN_MS`). */
   const saveAgainMs = 20
   const root = mkdtempSync(join(tmpdir(), "mako-live-test-"))
@@ -113,6 +113,7 @@ function fixture(options: { autoContinueDelayMs?: number } = {}) {
   const preparing = { on: false }
   const driver: ProviderLiveDriver = {
     ...fixtureCapabilities,
+    ...options.goals && { goals: options.goals },
     resume: fixtureResume(),
     provider: "test-provider",
     available: () => true,
@@ -2850,14 +2851,17 @@ async function refusedStartup() {
  * up, a second drop is left to the user, and the user's own prompt, Stop, or
  * the host leaving in the window cancels the send.
  */
-async function autoContinuedTurn() {
+async function autoContinuedTurnOnTestClock() {
   const dropped: Partial<LiveSessionState> = {
     status: "failed",
     lastStop: CONNECTION_LOST_STOP,
     ...nativeFailure("RetriableError: [canceled] http/2 stream closed with error code CANCEL (0x8)"),
   }
   const tuning = { model: "model-a", options: { effort: "high" } }
-  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  const sleep = async (ms: number) => {
+    mock.timers.tick(ms)
+    await tick()
+  }
   const dropTurn = async (f: ReturnType<typeof fixture>, index: number) => {
     f.owner.observe({ type: "live-session", session: { ...f.state, status: "running" } })
     f.owner.observe({ type: "live-session", session: { ...f.state, ...dropped } })
@@ -2879,7 +2883,9 @@ async function autoContinuedTurn() {
     assert.equal(requests.length, 1)
     assert.ok(requests[0]?.interruption?.autoContinue, "stamped while the send is pending")
     assert.ok((requests[0]?.interruption?.autoContinue?.at ?? 0) > Date.now(), "the stamp says when")
-    await sleep(60)
+    await sleep(19)
+    assert.equal(f.owner.snapshot(f.id)!.requests.length, 1, "the window is still open")
+    await sleep(41)
     requests = f.owner.snapshot(f.id)!.requests
     assert.equal(requests.length, 2, "Mako sent the continuation")
     assert.equal(requests[0]?.interruption?.autoContinue, undefined, "the stamp is gone once it is sent")
@@ -2917,8 +2923,9 @@ async function autoContinuedTurn() {
     await dropTurn(f, 0)
     assert.ok(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue)
     f.owner.submit(f.id, randomUUID(), "the user's own follow-up")
+    assert.equal(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, undefined, "the prompt clears the stamp at once")
+    mock.timers.tick(60)
     await tick()
-    await sleep(60)
     const requests = f.owner.snapshot(f.id)!.requests
     assert.equal(requests.length, 2)
     assert.equal(requests[0]?.interruption?.autoContinue, undefined, "the user's prompt clears the stamp")
@@ -2941,11 +2948,56 @@ async function autoContinuedTurn() {
     f.owner.submit(f.id, randomUUID(), "first")
     await tick()
     await dropTurn(f, 0)
-    assert.equal(await f.owner.cancelCurrent(f.id, null), true)
+    const cancels = f.cancels()
+    const stopping = f.owner.cancelCurrent(f.id, null)
+    mock.timers.tick(60)
+    assert.equal(await stopping, true)
     assert.equal(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, undefined)
     await sleep(60)
     assert.equal(f.owner.snapshot(f.id)!.requests.length, 1, "Stop declined the continuation")
     assert.deepEqual(f.sent, ["first"])
+    assert.equal(f.cancels(), cancels, "and sent the idle harness no cancel")
+  } finally {
+    await f.cleanup()
+  }
+
+  // Stop in the window while the harness's goal is active pauses the goal first, which takes a call to the harness: the
+  // Stop is the person's answer from the moment they press it, so the window ending during the pause sends nothing.
+  const pausing = deferred<void>()
+  const paused = deferred<void>()
+  f = fixture({ autoContinueDelayMs: 20, goals: {
+    kind: "native", via: "a goal the harness keeps", budget: "harness",
+    send: (command) => ({ via: "call", run: async () => {
+      if (command.kind !== "pause") return
+      pausing.resolve()
+      await paused.promise
+    } }),
+  } })
+  try {
+    await f.owner.start("test-provider", "/tmp", { conversationId: f.id })
+    f.started.resolve(f.state)
+    await tick()
+    await f.owner.goal(f.id, { kind: "set", objective: "Finish the parser" })
+    f.owner.observe({ type: "live-goal", id: f.id, goal: { objective: "Finish the parser", status: "active" } })
+    const first = randomUUID()
+    f.owner.submit(f.id, first, "first")
+    await tick()
+    await dropTurn(f, 0)
+    assert.ok(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, "the window is open")
+    const cancels = f.cancels()
+    const stopping = f.owner.cancelCurrent(f.id, null)
+    // Watchers are told as Stop is pressed, before the goal pauses: they say "continuing automatically" no more.
+    const told = f.events.flatMap((event) => event.type === "live-batch" ? [...event.batch.requests ?? [], ...event.batch.requestChanges ?? []] : [])
+      .findLast((request) => request.id === first)
+    assert.ok(told?.interruption && told.interruption.autoContinue === undefined, "watchers are told the Stop as it is pressed")
+    assert.equal(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, undefined, "Stop clears the stamp at once")
+    await pausing.promise
+    await sleep(60)
+    paused.resolve()
+    assert.equal(await stopping, true)
+    assert.equal(f.owner.snapshot(f.id)!.requests.length, 1, "the window ending while the goal paused sent nothing")
+    assert.deepEqual(f.sent, ["first"])
+    assert.equal(f.cancels(), cancels, "and sent the idle harness no cancel")
   } finally {
     await f.cleanup()
   }
@@ -2960,8 +3012,9 @@ async function autoContinuedTurn() {
     f.owner.submit(f.id, randomUUID(), "first")
     await tick()
     await dropTurn(f, 0)
-    await f.owner.stop()
-    await sleep(60)
+    const leaving = f.owner.stop()
+    mock.timers.tick(60)
+    await leaving
     const reopened = new LiveJournal(f.root, f.id)
     try {
       const persisted = reopened.read()?.requests ?? []
@@ -2973,6 +3026,19 @@ async function autoContinuedTurn() {
     }
   } finally {
     rmSync(f.root, { recursive: true, force: true })
+  }
+}
+
+/**
+ * `autoContinuedTurnOnTestClock`, its window timed by the test's clock, not the machine's: on a busy machine the 20 ms
+ * timer ran in the test's own wait for a tick, so a window the test was about to act in had already closed.
+ */
+async function autoContinuedTurn() {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() })
+  try {
+    await autoContinuedTurnOnTestClock()
+  } finally {
+    mock.timers.reset()
   }
 }
 
