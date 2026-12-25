@@ -446,6 +446,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   finLimitsChanged,
   projectReadChanged,
   request,
+  answer,
   harnessSignIns,
   sessions,
   signedFiles,
@@ -502,6 +503,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   finLimitsChanged?: () => void
   projectReadChanged?: () => void
   request?: (call: DiagnosticEvents["cloud.request"]) => void
+  answer?: (body: DiagnosticEvents["cloud.answer"]) => void
   /** Shares this Mac's harness sign-ins with the account's cloud machines; a fixture desk shares none. */
   harnessSignIns?: (options: { dataRoot: string; store: HarnessSignInStore; onChange: (signIns: CloudSignInsState) => void }) => HarnessSignInSharing
   /** What tells the account's list of this Mac's Sessions over its runtime's link (`SessionPublisher`). */
@@ -745,6 +747,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       request?.(call)
       for (const listener of requestListeners) listener(call)
     },
+    onAnswer: answer,
     sessions,
     ...(lending && { lending }),
     ...(runLogs && { outbox: runLogs }),

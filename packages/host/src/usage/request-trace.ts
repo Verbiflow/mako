@@ -62,6 +62,7 @@ export class RequestTraces {
       ? { at, connection: { kind: "kept", calls: used.calls, openMs: at - used.first, quietMs: used.answeredAt === undefined ? undefined : at - used.answeredAt } }
       : { at, connection: { kind: "new" } }
     trace.socket = socket
+    trace.onSent?.()
     if (used) used.calls += 1
     else this.#connections.set(socket, { first: at, calls: 1 })
   }
@@ -96,6 +97,8 @@ export class Trace {
   answeredAt: number | undefined
   /** The connection it went out on, to note its answer there. */
   socket: Socket | undefined
+  /** Told once it went out on a connection, as its headers are written. */
+  onSent: (() => void) | undefined
   /** Stops following it, however it went. */
   readonly end: () => void
 

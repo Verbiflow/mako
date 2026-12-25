@@ -93,7 +93,8 @@ Every area logs an operation the same way, so `--area` and `outcome=` mean the s
 - `area` is the scope, for example `settings-sync` or `quiet-sessions`. Use one area per thing a person would ask
   about.
 - `op` is a short verb phrase that's the same every time: `publish inventory`, `push`, `keep threads`.
-- `outcome` is `ok`, `skipped`, `pending`, `held`, `refused` or `failed`. `failed` is written as a warning.
+- `outcome` is `ok`, `skipped`, `pending`, `held`, `refused`, `stalled` or `failed`. `failed` is written as a warning.
+  `stalled` is a body that stopped arriving, and `unreachable` a cloud call that got no answer (`cloud request`).
 - `reason` is a slug that's the same every time, such as `signed-out`, `no-changes` or `power`. It is never text a
   person or an agent wrote.
 - ids go by kind: `thread`, `conversation`, `session`, `device`, `project`, `move`, `apex`, `fin`. These are what a
