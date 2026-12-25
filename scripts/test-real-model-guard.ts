@@ -473,14 +473,15 @@ for (const [name, text] of texts) if (bareImportsIn(text)) faults.push(`scripts/
 //   PowerShell with its profile, `zsh -f` or `--norcs`, `sh` as a login shell (dash on Linux), and an interactive bash
 //   or one given its own startup file, whose alias comes before a function.
 // A harness counts where a command starts (after any `NAME=value` and redirection), or anywhere among the arguments of
-// a program that runs one (exec, env, nohup, time, xargs, a shell), but for a lookup (`command -v`): `npm run
-// test:agent`, `curl -A agent` and `scripts/agent.ts` start none. A quoted string a runner is given is read as a command
-// of its own, as a shell's `-c` is one, and every quoted string in an interpreter's code (`python3 -c`, `perl -e`), where
-// a harness is a string a call is given; anywhere else (`echo "…"`) it's words. A harness or a shell named by a variable
-// isn't seen. This file runs each form on purpose, on stand-ins.
+// a program that runs one (exec, eval, trap, env, nohup, time, xargs, tmux, a shell), but for a lookup (`command -v`):
+// `npm run test:agent`, `curl -A agent` and `scripts/agent.ts` start none. A quoted string a runner is given is read as
+// a command of its own, as a shell's `-c` is one, and every quoted string in an interpreter's code (`python3 -c`, `perl
+// -e`), where a harness is a string a call is given; anywhere else (`echo "…"`) it's words, but for each `$(…)` and
+// backtick a double-quoted one holds, which the shell runs. A harness or a shell named by a variable isn't seen. This
+// file runs each form on purpose, on stand-ins.
 const HARNESS_COMMANDS = new Set([...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables))
 const LAUNCHERS = [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.launchers ?? [])
-const RUNNERS = new Set(["exec", "env", "nohup", "nice", "timeout", "gtimeout", "caffeinate", "command", "builtin", "xargs", "sudo", "doas", "time", "stdbuf", "setsid", "script", "chrt", "ionice", "taskset", "watch", "unbuffer", "find", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "yash", "nu", "busybox", "pwsh", "powershell", "sh", "bash", "zsh", "cmd"])
+const RUNNERS = new Set(["exec", "eval", "trap", "tmux", "screen", "su", "flock", "parallel", "env", "nohup", "nice", "timeout", "gtimeout", "caffeinate", "command", "builtin", "xargs", "sudo", "doas", "time", "stdbuf", "setsid", "script", "chrt", "ionice", "taskset", "watch", "unbuffer", "find", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "yash", "nu", "busybox", "pwsh", "powershell", "sh", "bash", "zsh", "cmd"])
 const INTERPRETERS = new Set(["perl", "python", "python2", "python3", "ruby", "node", "deno", "bun", "php", "lua", "osascript"])
 const KEYWORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "and", "or", "not"])
 /** A redirection alone (`>`, `2>`, `&>>`), whose target is the next word, or with its target (`>out`, `2>&1`). */
@@ -493,7 +494,30 @@ function harnessWord(word: string, next: string | undefined): string | undefined
   if (HARNESS_COMMANDS.has(name)) return name
   return LAUNCHERS.some(({ program, subcommand }) => program === name && next === subcommand) ? `${name} ${next}` : undefined
 }
-type Word = { word: string; at: number; quoted: { text: string; at: number }[] }
+/** What a double-quoted string runs anyway, as the shell does: each `$(…)` and backtick body, with where it starts. */
+function substitutionsIn(text: string, offset: number): { text: string; at: number }[] {
+  const bodies: { text: string; at: number }[] = []
+  for (let at = 0; at < text.length; at += 1) {
+    if (text[at] === "\\") at += 1
+    else if (text[at] === "`") {
+      const end = text.indexOf("`", at + 1)
+      const stop = end === -1 ? text.length : end
+      bodies.push({ text: text.slice(at + 1, stop), at: offset + at + 1 })
+      at = stop
+    } else if (text.startsWith("$(", at)) {
+      let depth = 1
+      let stop = at + 2
+      for (; stop < text.length; stop += 1) {
+        if (text[stop] === "(") depth += 1
+        else if (text[stop] === ")" && --depth === 0) break
+      }
+      bodies.push({ text: text.slice(at + 2, stop), at: offset + at + 2 })
+      at = stop
+    }
+  }
+  return bodies
+}
+type Word = { word: string; at: number; quoted: { text: string; at: number; double: boolean }[] }
 /** Each harness `command` starts, by its name and where it is, in the order they come; `code` for an interpreter's. */
 function harnessesIn(command: string, offset = 0, code = false): { name: string; at: number }[] {
   const found: { name: string; at: number }[] = []
@@ -523,9 +547,13 @@ function harnessesIn(command: string, offset = 0, code = false): { name: string;
         if (runs) found.push({ name: runs, at: arg.at })
       })
     }
-    // A runner's quoted command is shell; an interpreter's code holds a harness as a string it's given.
+    // A runner's quoted command is shell; an interpreter's code holds a harness as a string it's given. Anywhere else a
+    // quoted string is words, but for what a double-quoted one runs anyway.
     const reads = code || Boolean(name && (RUNNERS.has(name) || INTERPRETERS.has(name)))
-    if (reads) for (const each of words.flatMap((one) => one.quoted)) found.push(...harnessesIn(each.text, each.at, code || Boolean(name && INTERPRETERS.has(name))))
+    for (const each of words.flatMap((one) => one.quoted)) {
+      if (reads) found.push(...harnessesIn(each.text, each.at, code || Boolean(name && INTERPRETERS.has(name))))
+      else if (each.double) for (const body of substitutionsIn(each.text, each.at)) found.push(...harnessesIn(body.text, body.at))
+    }
     words = []
   }
   for (let at = 0; at < command.length; at += 1) {
@@ -535,7 +563,7 @@ function harnessesIn(command: string, offset = 0, code = false): { name: string;
       const inside = command.slice(at + 1, end === -1 ? undefined : end)
       const current = into(at)
       current.word += inside
-      current.quoted.push({ text: inside, at: offset + at + 1 })
+      current.quoted.push({ text: inside, at: offset + at + 1, double: char === '"' })
       at = end === -1 ? command.length : end
     } else if (char === "\\" && at + 1 < command.length) {
       if (command[at + 1] !== "\n") into(at).word += command[at + 1]
@@ -670,6 +698,13 @@ for (const line of [">out claude -p hi", "2>/dev/null codex exec hi", "> out cla
 for (const line of ["command -v claude", "command -V codex", 'echo "cursor agent docs"', "echo 'run claude -p hi to start'", 'printf "%s" "claude"'])
   assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: a lookup, or words in quotes, starts none`)
 assert.equal(unheld(sample("PATH=/opt/x:$PATH; if true; then nohup ~/.local/bin/agent -p hi; fi")), 1, "agent where a command starts, by its path")
+// The shell runs `$(…)` and backticks inside double quotes, and eval and trap run their string, whatever the program.
+for (const line of ['x="$(claude -p hi)"', 'echo "$(claude -p hi)"', 'echo "`claude -p hi`"', 'echo "out: $(cd /tmp && codex exec hi)"', 'eval "claude -p hi"', "eval 'codex exec hi'", "trap 'claude -p hi' EXIT"])
+  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 1, `${line}: a command the shell runs from a string`)
+for (const line of ['tmux new-session -d "claude -p hi"', 'screen -dm "claude"', 'su -c "claude -p hi" someone', 'flock /tmp/l "claude"', 'parallel "claude -p {}" ::: a'])
+  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 1, `${line}: a command another program runs`)
+for (const line of ["echo '$(claude -p hi)'", "echo 'claude -p hi'", 'echo "$HOME/claude"'])
+  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: words in single quotes, or a double-quoted string that runs nothing`)
 const SHELL_SOURCES = [
   ...[...texts].map(([name, text]) => [`scripts/${name}`, text] as const),
   ...readdirSync(scripts).filter((name) => name.endsWith(".sh")).map((name) => [`scripts/${name}`, readFileSync(join(scripts, name), "utf8")] as const),

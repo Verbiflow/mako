@@ -223,6 +223,9 @@ A host anywhere below is still sealed.
   file the guard can name, isn't read by an interactive bash.
 - A shell under `env -i`: it searches its own default folders, `/usr/local/bin` and the working folder among them,
   and nothing between it and the guard sees its environment. (Node's child given no PATH gets the shims, above.)
+- A harness started through a process this one didn't start: `ssh` to any computer, this one too, runs it from sshd's
+  environment, and a tmux server already running starts a new session's commands from its own. The guard holds the
+  `ssh` or `tmux` it starts, not what they hand on.
 - A program that isn't Node starting a harness by its full path, or a harness's script run on bun or deno: the shims
   only see a name, and holding a path means holding the program, which only an OS sandbox could.
 - A hard link or a copy of a harness's file under another name, outside its install's folder: a file is known by its
@@ -240,10 +243,12 @@ The test's static check keeps the first four out of the repository: it refuses a
 or an npm script that changes its PATH (`env -i`, `env -u PATH`, `unset PATH` and Python's `os.environ['PATH']` among
 the ways) and then starts a harness, held or not, or that runs a harness in one of those shells (`zsh --norcs`, `bash
 --rcfile`, busybox's, yash and nu as well), and says the line and the form. A harness counts where a command starts
-(after any `NAME=value` and redirection), or among the arguments of a program that runs one (`exec`, `env`, `nohup`,
-`time`, `xargs`, a shell) but for a lookup (`command -v`); a quoted string a runner is given is read as a command, as
-`sh -c`'s is, and so is each in an interpreter's code (`python3 -c`, `perl -e`): `npm run test:agent`, `curl -A agent`,
-`scripts/agent.ts` and `echo "…"` start none. It reads each string and each call's program and arguments on its own, so a
+(after any `NAME=value` and redirection), or among the arguments of a program that runs one (`exec`, `eval`, `trap`,
+`env`, `nohup`, `time`, `xargs`, `tmux`, `su`, a shell) but for a lookup (`command -v`); a quoted string a runner is
+given is read as a command, as `sh -c`'s is, and so is each in an interpreter's code (`python3 -c`, `perl -e`), and
+each `$(…)` and backtick inside double quotes anywhere (`out="$(claude -p hi)"`): `npm run test:agent`, `curl -A
+agent`, `scripts/agent.ts`, `echo "…"` and `echo '$(…)'` start none. A harness `ssh` is given to run is the remote
+shell's, which it doesn't read. It reads each string and each call's program and arguments on its own, so a
 PATH change in one command doesn't flag a harness in another; a harness or a shell named by a variable, or a command
 built from more than one string, it doesn't see. A workflow's steps run in
 CI's own shell, which the guard never runs under; what they reach is the CI check's.
