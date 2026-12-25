@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto"
 import { copyFile, mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { join, resolve } from "node:path"
+import { DesktopChannel } from "@mako/host/control/desktop-channel"
 import { startWebHost } from "@mako/host/transport/server"
 import { runtimeLocation } from "@mako/host/transport/service"
 import { z } from "zod"
@@ -14,18 +15,27 @@ import { testScratch } from "./lib/test-scratch.mjs"
 const root = testScratch("mako-desktop-crashes-")
 await symlink(resolve("node_modules"), join(root, "node_modules"))
 await copyFile(resolve("dist-electron/preload.cjs"), join(root, "preload.cjs"))
+// Main's live video page, beside it as in a build: the host asks this desktop to encode through it.
+for (const file of ["live-video.html", "live-video-page.js", "live-video-preload.cjs"]) await copyFile(resolve("dist-electron", file), join(root, file))
 await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-crash-fixture", version: "0.0.1", type: "module", main: "check.mjs" }))
 await build({ entryPoints: ["scripts/desktop-crash-check.ts"], bundle: true, platform: "node", format: "esm", packages: "external", outfile: join(root, "check.mjs") })
 const dataRoot = join(root, "profile")
 const location = runtimeLocation(dataRoot)
 await mkdir(location.directory, { recursive: true, mode: 0o700 })
 const forwarded = []
+/** Once the check asks, a desk's boot reaches a host that never answers it, as a hung host's does. */
+let bootHangs = false
+/** The host's end of the desktop's link, one for each start of the host. */
+let desktop = new DesktopChannel()
 const startHost = () => startWebHost(location.socket, async (channel) => {
   forwarded.push(channel)
+  if (bootHangs && channel === "mako:boot") return new Promise(() => {})
   return "{}"
 }, async () => new Response(null, { status: 404 }), undefined, {
   protocol: 1, instanceId: randomUUID(), pid: process.pid, version: "fixture", methods: ["mako:boot"],
-})
+}, undefined, undefined, (request, response) => desktop.attach(request, response))
+/** The live video session the check had this desktop open. */
+const video = randomUUID()
 let host = await startHost()
 /** Once the check asks, a page loads as the desk does: it listens only once it has loaded, then boots. */
 let servesBootingDesk = false
@@ -41,8 +51,10 @@ const page = createServer((request, response) => {
       response.end("heard")
     } else if (request.method === "POST" && request.url === "/offline") {
       host.close()
+      desktop.close()
       response.end("offline")
     } else if (request.method === "POST" && request.url === "/online") {
+      desktop = new DesktopChannel()
       host = await startHost()
       response.end("online")
     } else if (request.method === "POST" && request.url === "/complete") {
@@ -54,21 +66,44 @@ const page = createServer((request, response) => {
     } else if (request.method === "POST" && request.url === "/booting-desk") {
       servesBootingDesk = true
       response.end("booting-desk")
+    } else if (request.method === "POST" && request.url === "/hang-boot") {
+      bootHangs = true
+      response.end("hang-boot")
+    } else if (request.method === "POST" && request.url === "/video-open") {
+      desktop.liveVideo(video, { packet() {}, dropped() {}, ended() {} })
+      response.end(JSON.stringify(await desktop.ask("live-video-open", { session: video, source: { kind: "frames" }, fps: 30, box: null })))
+    } else if (request.method === "POST" && request.url === "/video-frame") {
+      // What the desktop says of a picture for that session now; a desktop that still holds it may never answer.
+      const asked = desktop.ask("live-video-frame", { session: video, data: Buffer.from("not a picture").toString("base64"), sequence: 1, capturedAt: Date.now() })
+      response.end(await within(3_000, asked.then(() => "taken", (error) => error.message)) ?? "no answer")
     } else if (request.url === "/status") {
-      response.end(JSON.stringify({ clients: host.clients(), windows: host.windows(), forwarded }))
+      response.end(JSON.stringify({ clients: host.clients(), windows: host.windows(), forwarded, desktop: { pages: desktop.answers("desk-page-create"), video: desktop.answers("live-video-open") } }))
     } else if (servesBootingDesk) response.end(`<!doctype html><title>Loading</title><script>
+      window.heard = [];
       window.kept = [];
-      setTimeout(() => {
+      const answering = new Set();
+      // The check says when: the page then listens and boots, in the desk's order, a signal rather than a timer.
+      window.listen = () => {
         window.mako.onEvent(event => {
-          if (event.type === 'app-shutdown') void window.mako.acknowledgeShutdown(event.requestId).then(() => window.kept.push(event.requestId));
+          if (event.type !== 'app-shutdown') return;
+          window.heard.push(event.requestId);
+          // One answer to each request however often it's heard, as the desk gives (application.shutdown).
+          if (answering.has(event.requestId)) return;
+          answering.add(event.requestId);
+          void window.mako.acknowledgeShutdown(event.requestId).then(() => window.kept.push(event.requestId));
         });
         void window.mako.boot().then(() => { document.title = 'Desk' });
-      }, 600);
+      };
     </script>`)
     else response.end(`<!doctype html><title>Crash fixture</title><script>
       window.finished = 0;
+      // What a window that hears a close's ask and never answers it heard: the ask, and why the close failed.
+      window.heard = [];
+      window.notices = [];
       window.mako.onEvent(event => {
         if (event.type === 'live-session' && event.session.status === 'ready') window.finished++;
+        if (event.type === 'app-shutdown') window.heard.push(event.requestId);
+        if (event.type === 'notice') window.notices.push(event.message);
       });
       document.title = 'Ready';
     </script>`)

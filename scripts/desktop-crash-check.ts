@@ -109,7 +109,13 @@ async function check() {
     const response = await fetch(`${process.env.VITE_DEV_SERVER_URL}${path}`, { method: "POST" })
     assert.equal(response.status, 200)
   }
-  const status = async () => z.object({ clients: z.array(z.string()), windows: z.array(z.string()), forwarded: z.array(z.string()) }).parse(
+  /** What the fixture answered a check's ask with. */
+  const ask = async (path: string) => {
+    const response = await fetch(`${process.env.VITE_DEV_SERVER_URL}${path}`, { method: "POST" })
+    assert.equal(response.status, 200, await response.clone().text())
+    return response.text()
+  }
+  const status = async () => z.object({ clients: z.array(z.string()), windows: z.array(z.string()), forwarded: z.array(z.string()), desktop: z.object({ pages: z.boolean(), video: z.boolean() }) }).parse(
     await (await fetch(`${process.env.VITE_DEV_SERVER_URL}/status`)).json()
   )
   try {
@@ -134,6 +140,11 @@ async function check() {
     await control("/complete")
     await until(async () => (await window.webContents.executeJavaScript("window.finished")) === 20, "host events must work after recovery")
 
+    // This desktop answers the host for its own pages and their video (`pageAnswers`), and a host gone ends the video it
+    // asked for: a session left open would keep encoding for nobody, and take a new host's pictures as its own.
+    await until(async () => { const { desktop } = await status(); return desktop.pages && desktop.video }, "the desktop answers its host for its pages and their video", 15_000)
+    assert.ok(z.object({ encoder: z.string() }).parse(JSON.parse(await ask("/video-open"))).encoder, "a live video session opens")
+
     // A host outage must not swallow renderer reports, or prevent reading them.
     await control("/offline")
     await window.webContents.executeJavaScript(`window.mako.reportCrash('renderer-error', {message:'fixture while host unavailable', source:'fixture'})`)
@@ -146,6 +157,8 @@ async function check() {
     assert.ok(!forwarded.some((channel) => ["mako:report-crash", "mako:crashes", "mako:clear-crashes"].includes(channel)), "main answers the crash calls itself")
     // Restore the fixture before the normal client's reconnect timer can launch a host.
     await control("/online")
+    await until(async () => (await status()).desktop.video, "the desktop attaches to the host again", 15_000)
+    assert.equal(await ask("/video-frame"), "That live video ended.", "the session ended with the host that asked for it")
     setTimeout(() => { throw new Error("fixture uncaught main error") }, 0)
     void Promise.reject(new Error("fixture unhandled main rejection"))
     await until(async () => await reported((report) => report.message === "fixture uncaught main error") && await reported((report) => report.message === "fixture unhandled main rejection"), "main failures must be recorded")
@@ -189,26 +202,56 @@ async function check() {
     }, "the desktop log must name the start, the renderer's exit and the reload")
     await until(async () => (await readdir(join(app.getPath("crashDumps"), "pending"))).some((name) => name.endsWith(".dmp")), "native crashes must leave a local minidump")
 
-    // Main's own Quit (Cmd+Q): it asks its windows to save, keeps their word itself (a word it sent on to the host would
-    // hold the quit to its 15 s deadline and fail it) and then quits. A window still loading, or reloading, misses that
-    // ask: a desk listens only once it has loaded, then boots, and main asks it again then. The quit is stopped here so
-    // the check can report.
+    // Main's own Quit (Cmd+Q) asks its windows to save, keeps their word itself (a word it sent on to the host would hold
+    // the quit to its 15 s deadline and fail it) and then quits. Quitting is stopped here so the check can report.
+    let quits = 0
+    app.on("before-quit", (event) => { quits++; event.preventDefault() })
+    const heard = () => window.webContents.executeJavaScript("window.heard")
+    const opened = async () => {
+      const before = new Set(BrowserWindow.getAllWindows())
+      await window.webContents.executeJavaScript("window.mako.openPreviewWindow().then(() => true)")
+      const made = BrowserWindow.getAllWindows().find((other) => !before.has(other))
+      assert.ok(made, "a window opened")
+      assert.equal(await made.webContents.executeJavaScript("document.title"), "Loading", "it neither listens nor boots till told")
+      return made
+    }
+    const listen = (other: BrowserWindow) => other.webContents.executeJavaScript("window.listen(); true")
+    const titled = (other: BrowserWindow, title: string) => until(async () => (await other.webContents.executeJavaScript("document.title")) === title, `a window is ${title}`)
     await control("/booting-desk")
-    await window.webContents.executeJavaScript("window.mako.openPreviewWindow().then(() => true)")
-    const loading = BrowserWindow.getAllWindows().find((other) => other !== window && other.webContents.getURL().startsWith(process.env.VITE_DEV_SERVER_URL ?? "-"))
-    assert.ok(loading, "a second window is open")
-    assert.equal(await loading.webContents.executeJavaScript("document.title"), "Loading", "and still loading as the quit asks")
-    let quitting = false
-    app.once("before-quit", (event) => { quitting = true; event.preventDefault() })
+
+    // A window that never answers fails the close at the deadline: Mako stays open, each window says why, and the
+    // close is over. A window opened since isn't asked the old request, and the next Quit asks again.
+    await window.webContents.executeJavaScript("void window.mako.quitClient(); true")
+    await until(async () => (await heard()).length === 1, "the window hears the close's ask")
+    await until(async () => (await window.webContents.executeJavaScript("window.notices")).some((notice: string) => notice.startsWith("A Mako window could not save")), "a failed close says why", 20_000)
+    assert.equal(quits, 0, "Mako stays open")
+    const late = await opened()
+    await listen(late)
+    await titled(late, "Desk")
+    assert.deepEqual(await late.webContents.executeJavaScript("window.heard"), [], "a window opened after a failed close isn't asked its request")
+
+    // A window still loading as the close asks (it listens only once loaded, then boots), one reloaded after it, and
+    // one closed before it answers: main asks a window again as its boot arrives, before the host answers it (the
+    // reloaded one's host never does), and takes a closed window's going as its word.
+    const loading = await opened()
+    const leaving = await opened()
     const began = Date.now()
     await window.webContents.executeJavaScript("void window.mako.quitClient(); true")
+    await until(async () => (await heard()).length === 2, "the next Quit asks again")
+    const [failed, request] = await heard()
+    assert.notEqual(request, failed, "with a request of its own")
+    await listen(loading)
+    await titled(loading, "Desk")
+    leaving.close()
+    await control("/hang-boot")
     window.webContents.reload()
-    await until(() => quitting, "main quits once a window that was loading and one that reloaded have saved", 10_000)
+    await until(async () => (await window.webContents.executeJavaScript("typeof window.listen")) === "function", "the window reloads")
+    await listen(window)
+    await until(() => quits === 1, "main quits once each window has answered or gone", 10_000)
     const tookMs = Date.now() - began
     assert.ok(tookMs < 5_000, `without waiting for the deadline (${tookMs} ms)`)
-    const kept = await Promise.all([window, loading].map((each) => each.webContents.executeJavaScript("window.kept")))
-    assert.equal(kept[0].length, 1, "the reloaded window answered once")
-    assert.deepEqual(kept[1], kept[0], "and the loading one answered the same request, once")
+    for (const each of [window, late, loading])
+      assert.deepEqual(await each.webContents.executeJavaScript("window.kept"), [request], "each window answered the close once")
   } finally {
     for (const window of BrowserWindow.getAllWindows()) window.destroy()
   }
@@ -222,7 +265,7 @@ async function report(verdict: "passed" | "failed") {
 
 void check().then(async () => {
   await report("passed")
-  console.log("Desktop crash checks passed: actual client, 20 completion transitions, real renderer death/reload, persisted draft, unchanged host attachment, post-recovery events, offline diagnostics, main errors, bounded retry and shutdown.")
+  console.log("Desktop crash checks passed: actual client, 20 completion transitions, real renderer death/reload, persisted draft, unchanged host attachment, post-recovery events, offline diagnostics, main errors, bounded retry, shutdown, a failed local close, Cmd+Q asking loading, reloaded and closed windows, and the page and video answers.")
   app.exit(0)
 }).catch(async (error) => {
   console.error(error)
