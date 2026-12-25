@@ -474,18 +474,25 @@ agents are quiet", with its switch (on unless the person turns it off, kept in `
 - **When.** Five minutes after the host starts, then about hourly (up to ten minutes of jitter), it fetches.
   It builds only when the running build lacks the upstream's commit (`git merge-base --is-ancestor`), so a
   build of the person's own commits on top of main isn't replaced until main moves past it. It doesn't build
-  while the Mac's memory is under pressure (it looks again in 15 minutes), while a build runs, while the
-  person's own ready build waits for them, or while an install, quit or restart they asked for is pending.
+  while the Mac's memory is under pressure (it looks again in 15 minutes), while a build runs, while a ready
+  build the person made from their checkout waits for them, or while an install, quit or restart they asked for
+  is pending.
 - **A newer upstream first.** A build of its own that waits to install keeps looking about hourly. When the upstream
   has a commit it lacks (`LocalUpdates.readyHas`), the look builds the newest upstream in its place, the same clean way,
   so a change merged while the build waited, a harness bump above all, arrives in one install instead of two. On
   2026-12-11 a build of main from just before the Codex 0.177.1 bump waited for quiet; the bump would have come only
   with the build after it installed, an hour or two later, and the person built it by hand. It never replaces a build
   while it installs or an install, quit or restart is pending (read again just before it starts), never starts while a
-  build runs (that one finishes, and the next look starts from the newest), and never touches a build the person made.
+  build runs (that one finishes, and the next look starts from the newest), and never touches a build the person made
+  from their checkout.
   The replacement waits for quiet as any does, but its safe point counts from when the first of them began waiting, so
   a main that moves every hour can't keep a busy Mac from installing. A replacement that fails leaves no build waiting:
   the running app is unchanged, and the failure is retried as any is.
+- **Past the person's upstream build.** A build the person made from the upstream (Build in Settings) waits for
+  them only while it has the upstream's newest commit. Once the upstream moves past it, the look builds the newest in
+  its place, and that one installs at quiet as any of its own; the person's build is never installed from here. Waiting for it for good held every update
+  after it: a Build on 2026-12-22 that nobody installed left a Mac 254 commits behind two days later, a Claude Code
+  bump with a new default model among them, while every hourly look logged that it waited for that build.
 - **How heavy.** One build at a time, as every local build. Its steps run at niceness 10
   (`AUTOMATIC_BUILD_NICENESS`, `GroupRunOptions.niceness`, inherited by everything a step starts). That is niceness 10, not 10 nicer than
   Mako (`niceIncrement`): a Mako started at a negative niceness, as CI's macOS runner starts its jobs at -10, would
