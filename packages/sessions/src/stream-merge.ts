@@ -343,12 +343,16 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     const opens = words(b) && loose !== undefined && !doubted && isReplyEntry(entries[loose]!)
     settle(opens ? place : undefined)
     // The record's own wordless entry ending this pair (empty thinking it kept, which rides with the item before it)
-    // takes the place of the stream's that ends it, when the reply it opens goes on in the record's next entry: as the
-    // stream's opened that reply live.
+    // takes the place of the first of the wordless blocks the stream's ends with, when the reply it opens goes on in the
+    // record's next entry: that one opened the reply live, however many empty ones a model streamed after it (each its
+    // own block, by its own id). None of those is a place the words after them take.
     const pair = mergedPair(record, a, stream, b)
-    const kept = pair.length > 1 && b.to - b.from > 1 && drawsNothing(pair.at(-1)!) && drawsNothing(stream[b.to - 1]!) &&
+    let kept = pair.length > 1 && b.to - b.from > 1 && drawsNothing(pair.at(-1)!) && drawsNothing(stream[b.to - 1]!) &&
       opensFor(pair.at(-1)!, record[a.to]) ? b.to - 1 : undefined
-    if (kept !== undefined) wordlessPlaced.add(kept)
+    if (kept !== undefined) {
+      while (kept - 1 > b.from && drawsNothing(stream[kept - 1]!)) kept--
+      for (let at = kept; at < b.to; at++) wordlessPlaced.add(at)
+    }
     pair.forEach((entry, index) => merged(entry, index === pair.length - 1 && kept !== undefined ? { row: kept, place: kept }
       : { row: b.from, ...index === 0 && !opens && !doubted && { place } }))
   }

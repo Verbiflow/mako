@@ -493,6 +493,17 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
   assert.deepEqual(later.map((entry) => entry.block), [...record.slice(start).map((_, index) => start + index), calls + 1], "the page names its calls, and holds the cut one")
 }
 {
+  // Thinking a model streamed empty twice, each block by its own id, before its words; the record keeps one. The first
+  // opened the reply live, and the record's keeps that name.
+  const stream: Entry[] = [{ type: "user", requestId: "q", text: "Q", stream: turnFrames(0) }, { type: "thinking", id: "a", text: "", stream: turnFrames(1) },
+    { type: "thinking", id: "b", text: "", stream: turnFrames(2) }, { type: "text", id: "c", text: "ok", stream: turnFrames(3) }]
+  const kept: Entry[] = [{ type: "user", id: "@q", text: "Q", record: recordAt(0) }, { type: "thinking", id: "@e", text: "", record: recordAt(1) }, { type: "text", id: "@w", text: "ok", record: recordAt(2) }]
+  const claude = { status: "ready" as const, harness: "claude" }
+  const merged = mergedBase({ ...page, ref: { ...page.ref, harness: "claude" }, entries: kept, total: kept.length }, stream, stream.length, 0)
+  assert.deepEqual(projectLive({ blocks: stream, base: merged.base, baseCoveredBlocks: stream.length, session: claude }).messages.map((message) => message.id),
+    projectLive({ blocks: stream, base: null, session: claude }).messages.map((message) => message.id), "the record's empty thinking opens the reply under the first one's live name")
+}
+{
   // Pages read in every order, under each harness's declared differences, against the whole record: random turns whose
   // record keeps fewer copies of what streamed, changes its words, adds thinking and markers, and lacks what the
   // harness declares only its stream holds or a turn cut off under it, prompts saying the same again. However a page
