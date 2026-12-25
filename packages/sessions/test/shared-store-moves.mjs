@@ -183,13 +183,14 @@ async function cursorSdk(home) {
   const world = { db: new DatabaseSync(file) }
   const db = { exec: (sql) => world.db.exec(sql), prepare: (sql) => world.db.prepare(sql) }
   db.exec(`PRAGMA journal_mode=WAL;
-    CREATE TABLE agents (agent_id TEXT PRIMARY KEY, workspace_ref TEXT NOT NULL, status TEXT NOT NULL, latest_checkpoint_ref_json TEXT, name TEXT, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE agents (agent_id TEXT PRIMARY KEY, workspace_ref TEXT NOT NULL, status TEXT NOT NULL, active_run_id TEXT, latest_checkpoint_ref_json TEXT, name TEXT, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE runs (run_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, turn_number INTEGER NOT NULL, status TEXT NOT NULL, model TEXT, model_params_json TEXT, start_checkpoint_ref_json TEXT, latest_checkpoint_ref_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE run_events (run_id TEXT NOT NULL, seq INTEGER NOT NULL, offset TEXT NOT NULL, event_type TEXT NOT NULL, payload_json TEXT, payload_ref TEXT, idempotency_key TEXT, created_at TEXT NOT NULL, PRIMARY KEY (run_id, seq), UNIQUE(run_id, offset));`)
   const at = "2026-12-24T10:00:00.000Z"
   const seqs = new Map()
   for (let i = 0; i <= RUNS; i++) {
     db.prepare("INSERT INTO agents (agent_id, workspace_ref, status, created_at, updated_at) VALUES (?, ?, 'RUNNING', ?, ?)").run(id(i), home, at, at)
+    db.prepare("INSERT INTO runs (run_id, agent_id, turn_number, status, created_at, updated_at) VALUES (?, ?, 0, 'FINISHED', ?, ?)").run(`run-${i}-old`, id(i), at, at)
     db.prepare("INSERT INTO runs (run_id, agent_id, turn_number, status, created_at, updated_at) VALUES (?, ?, 1, 'RUNNING', ?, ?)").run(`run-${i}`, id(i), at, at)
   }
   // As a run streams: an event, its agent's and run's rows untouched.
@@ -203,6 +204,12 @@ async function cursorSdk(home) {
     ["a run's status, its time moved", (i) => db.prepare("UPDATE runs SET status = ?, updated_at = ? WHERE run_id = ?").run(`S${Math.random()}`, new Date().toISOString(), `run-${i}`)],
     ["a run's status, its time left alone", (i) => db.prepare("UPDATE runs SET status = ? WHERE run_id = ?").run(`S${Math.random()}`, `run-${i}`)],
     ["a run's checkpoint, its time left alone", (i) => db.prepare("UPDATE runs SET latest_checkpoint_ref_json = ? WHERE run_id = ?").run(json({ blobId: `${Math.random()}` }), `run-${i}`)],
+    ["an older run taken out", (i) => db.prepare("DELETE FROM runs WHERE run_id = ?").run(`run-${i}-old`)],
+    ["the active run's status when it isn't the latest, its time left alone", (i) => {
+      const run = `run-${i}-active`
+      db.prepare("INSERT INTO runs (run_id, agent_id, turn_number, status, created_at, updated_at) VALUES (?, ?, -1, 'RUNNING', ?, ?)").run(run, id(i), at, at)
+      db.prepare("UPDATE agents SET active_run_id = ? WHERE agent_id = ?").run(run, id(i))
+    }, (i) => db.prepare("UPDATE runs SET status = ? WHERE run_id = ?").run(`S${Math.random()}`, `run-${i}-active`)],
     ["a new run's first event at 0", (i) => {
       const run = `run-${i}-${++runs}`
       db.prepare("INSERT INTO runs (run_id, agent_id, turn_number, status, created_at, updated_at) VALUES (?, ?, ?, 'RUNNING', ?, ?)").run(run, id(i), runs, at, at)

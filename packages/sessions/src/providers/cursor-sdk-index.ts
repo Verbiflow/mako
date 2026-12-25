@@ -545,10 +545,12 @@ export function readCursorSdkAgentStamps(stores: NativeStores, indexPath: string
 }
 
 /**
- * The asked agents' index facts with each of their runs, and how far each run has streamed, read by key: what a write
- * to index.db is checked against before it tells a run watching one of them. Unlike `readCursorSdkAgentStamps`, a run's
- * every column and its streamed events count, as the fold reads them and they're the entries a run reads; each run's
- * newest event is found through `run_events`' key, and a run with none is told apart from one whose first is at 0.
+ * The asked agents' index facts, read by key: what a write to index.db is checked against before it tells a run
+ * watching one of them. Each agent's row; the whole row of its latest run (by turn) and of its active run, with how far
+ * each has streamed, found through `run_events`' key, a run with none told apart from one whose first is at 0; and how
+ * many runs it has, counted on the `(agent_id, turn_number)` index. The SDK writes an older run again only to patch a
+ * finished run's usage or when a whole record is put back, neither of which a run's entries hold, so a look costs the
+ * same at an agent's thousandth turn as at its first (reading every run was 178 ms a look for 10 agents of 1,000).
  */
 export function readCursorSdkAgentMoves(stores: NativeStores, indexPath: string, agentIds: string[]): Map<string, CursorSdkAgentStamp> | null {
   const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
@@ -559,7 +561,14 @@ export function readCursorSdkAgentMoves(stores: NativeStores, indexPath: string,
     const runs = new Map<string, Record<string, SQLOutputValue>[]>()
     if (tables.has("runs")) {
       const newest = tables.has("run_events") ? "(SELECT MAX(e.seq) FROM run_events e WHERE e.run_id = r.run_id)" : "NULL"
-      for (const row of database.prepare(`SELECT r.*, ${newest} AS mako_newest_event FROM runs r WHERE r.agent_id IN (SELECT value FROM json_each(?)) ORDER BY r.run_id`).all(asked)) {
+      const hasActive = database.prepare("SELECT 1 FROM pragma_table_info('agents') WHERE name = 'active_run_id'").get() !== undefined
+      const active = hasActive ? "UNION SELECT a.active_run_id FROM agents a WHERE a.agent_id IN (SELECT value FROM json_each(?2))" : ""
+      const sql = `SELECT r.*, ${newest} AS mako_newest_event, (SELECT COUNT(*) FROM runs c WHERE c.agent_id = r.agent_id) AS mako_runs
+        FROM runs r WHERE r.run_id IN (
+          SELECT (SELECT l.run_id FROM runs l WHERE l.agent_id = j.value ORDER BY l.turn_number DESC LIMIT 1) FROM json_each(?1) j
+          ${active})
+        ORDER BY r.run_id`
+      for (const row of database.prepare(sql).all(asked, asked)) {
         const agentId = stringValue(row["agent_id"])
         if (agentId) runs.set(agentId, [...(runs.get(agentId) ?? []), row])
       }
