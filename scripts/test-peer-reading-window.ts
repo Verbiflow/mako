@@ -1206,6 +1206,17 @@ test("a held file with nothing this build records is only read, never written", 
   cache.update(row)
   assert.equal(await capture(cache, row), null, "its copy is let go of")
   assert.deepEqual(opened, [], "and the hold stays for the build that knows it, untouched")
+  cache.close()
+  // Its copy let go of already, the next open has nothing to record, so it writes nothing to the store either.
+  const wrote: string[] = []
+  const exec = DatabaseSync.prototype.exec
+  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+    if (sql.includes("INTO refusals")) wrote.push(sql)
+    return exec.call(this, sql)
+  })
+  open(t, path, { authorized: () => true, read: async () => undefined })
+  t.mock.restoreAll()
+  assert.deepEqual(wrote, [])
 })
 
 test("a refusal held beside the store under a reason a later build added hides its copy, and stays for that build", async t => {
