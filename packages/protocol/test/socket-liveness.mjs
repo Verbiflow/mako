@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { setImmediate } from "node:timers/promises"
-import { AnswerTime, Payload, PING, PONG, PROTOCOL_VERSION, answerTime, clientSessionOverSockets, encodeGatewayClientFrame, runtimeLinkOverSocket, sendPing, sessionStream } from "../dist/index.js"
+import { AnswerTime, Payload, PING, PONG, PROTOCOL_VERSION, answerTime, clientSessionOverSockets, connectingWithin, encodeGatewayClientFrame, runtimeLinkOverSocket, sendPing, sessionStream } from "../dist/index.js"
 
 class Socket extends EventTarget {
   readyState = 1
@@ -918,4 +918,13 @@ test("a runtime link's heartbeat and the probes of what keeps its connection are
   await tick(2_500)
   socket.hear(PONG)
   assert.equal(answerTime(socket).within(0), roundTripOf([3_200, 3_200]), "each pong answers its own ping, sent 3.2 s before it")
+})
+
+test("a new connection's handshakes are given their round trips at the path's round trip, at most the most one is taken to be", () => {
+  // TCP and TLS: two round trips, past what a dial costs besides (3 s).
+  assert.equal(connectingWithin(50), 3_100)
+  assert.equal(connectingWithin(6_000), 15_000)
+  // Nothing measured, or a measure past the most a round trip is taken to be (10 s): as at 10 s.
+  assert.equal(connectingWithin(undefined), 23_000)
+  assert.equal(connectingWithin(60_000), 23_000)
 })
