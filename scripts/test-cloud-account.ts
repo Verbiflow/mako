@@ -808,11 +808,11 @@ async function droppingProxy(port: number) {
 }
 
 /** A Mac signed in through a `droppingProxy`, with the account's request lines kept, its pool holding `kept` idle connections. */
-async function behindDroppingProxy(kept: 1 | 2 = 1) {
+async function behindDroppingProxy(kept: 1 | 2 = 1, options: Partial<CloudAccountOptions> = {}) {
   const cloud = await fakeCloud()
   const network = await droppingProxy(Number(new URL(cloud.url).port))
   const logged: Array<Record<string, string | number | boolean>> = []
-  const mac = await signedIn(cloud, { url: network.url, log: (message, fields) => message === "cloud request" && fields && void logged.push(fields) })
+  const mac = await signedIn(cloud, { ...options, url: network.url, log: (message, fields) => message === "cloud request" && fields && void logged.push(fields) })
   // Two calls at once go on two connections (calls of one kind at once join), held so neither is answered before the
   // other goes out.
   network.hold(50)
@@ -989,6 +989,21 @@ test("a sign-out before a lost read goes once more is a sign-out to its caller, 
     assert.ok(error instanceof SignedOut, `the account went before it went again: ${String(error)}`)
     const said = logged.filter((fields) => fields.route === "sessions.list" && fields.outcome !== "retry")
     assert.deepEqual(said, [], "nothing says the cloud left it unanswered")
+  } finally { await mac.accounts.close() }
+})
+
+test("a read sent once more waits for its answer no longer than one sent once: its deadline runs from its first send", async () => {
+  // Calls wait 600 ms for an answer. The kept connection closes 400 ms after the read arrives, and the new one's answer
+  // takes 400 ms more: 800 ms after the first send, past the call's deadline, though within 600 ms of the second.
+  const { network, mac, outcomes } = await behindDroppingProxy(1, { requestMs: 600 })
+  try {
+    network.dropKept(1, 400)
+    network.hold(400)
+    const read = await mac.accounts.signIns().then(() => undefined, (error: Error) => error)
+    assert.ok(read instanceof CloudAccountError, "the read fails at its one deadline, not one restarted by the resend")
+    assert.equal(cloudFailure({ error: read }), "unreachable")
+    assert.match(read.message, /^The Mako cloud didn't answer within \d+ seconds\.$/)
+    assert.deepEqual(outcomes(), ["retry", "unreachable"])
   } finally { await mac.accounts.close() }
 })
 
