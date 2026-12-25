@@ -60,7 +60,7 @@ async function runNativePreview() {
     if (packet.channel !== "event" || packet.type !== "control-activity") return
     const { activity } = JSON.parse(packet.payload)
     if (activity.conversationId === options.conversation) emit(activity)
-  }, () => {}, { observer: true })
+  }, () => {}, { role: "observer" })
   const watchdog = setTimeout(() => app.exit(2), 45000)
   let failed = false
   try {

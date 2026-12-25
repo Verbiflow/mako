@@ -2756,7 +2756,8 @@ names a span of its first (`BaseSource.span`: its record entries' count, a
 hash of their ids, when the store held them), proven at the hold to merge to
 the same turns (`sameTurns`), and read back from the session while it still
 begins so, else from the record store as it was then
-(`RecordStore.restoreAsOf`, `ThreadPageOptions.asOf`). Read back through an
+(`RecordStore.restoreAsOf`, `ThreadPageOptions.asOf`, which the sync daemon's
+page request carries too). Read back through an
 earlier build's view (`staleHistory`), that span is read again by this
 build in the background once the session's current view names another
 decoder of its harness (`LiveSources.refreshSpan`); a span its harness's

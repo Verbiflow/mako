@@ -147,8 +147,19 @@ try {
   host.event({ type: "notice", level: "info", message: "Real event transport" })
   assert.match((await reader.read()).value, /Real event transport/)
   await reader.cancel()
+  // A browser desk says it's a window, and the proxy carries that word, so a stopping host waits for it to save its drafts.
+  const windowId = crypto.randomUUID()
+  const declared = await fetch(origin + "/__mako/events", {
+    method: "POST",
+    headers: { ...headers, "x-mako-window": windowId, "x-mako-window-stream": "1" },
+    signal: streamAbort.signal,
+  })
+  const windowReader = declared.body.pipeThrough(new TextDecoderStream()).getReader()
+  assert.match((await windowReader.read()).value, /"ready"/)
+  assert.deepEqual(host.windows(), [`web:${windowId}`], "the browser desk's window is one through the proxy")
+  await windowReader.cancel()
   console.log(
-    "Web gateway: same-origin-only requests, private socket permissions, optional argument fidelity and host event streaming verified"
+    "Web gateway: same-origin-only requests, private socket permissions, optional argument fidelity, host event streaming and a browser desk's window declaration verified"
   )
 } finally {
   streamAbort.abort()
