@@ -12,8 +12,8 @@ import {
 import { z } from "zod"
 import { FIXTURE_REFUSED_CODE } from "./fixture-desk-policy.js"
 import { hostChannels, type HostChannel } from "./host-call-inputs.js"
-import { gatewayCalls } from "./client-calls.js"
-import { MACHINE_REFUSED, runtimeAllows } from "./gateway-allowed.js"
+import { isHostScreenCall, socketCalls } from "./client-calls.js"
+import { GATEWAY_ALLOWED, MACHINE_REFUSED, runtimeAllows } from "./gateway-allowed.js"
 import { hostCallReplay, type HostCallReplay } from "./host-call-policy.js"
 import { HOST_CLOSED_CODE, HOST_RESTARTING_CODE } from "./host-connection.js"
 import { RuntimeArgsSchema, decodeRuntimeArgs, runtimeArgs, runtimeFailureError, type RuntimeFailure } from "./runtime.js"
@@ -33,6 +33,15 @@ type HostOperation = { channel: HostChannel; replay: HostCallReplay }
 
 export function hostOperationName(channel: string): string {
   return PREFIX + channel.slice("mako:".length)
+}
+
+/**
+ * What a host answers through the gateway: only what another device's client sends (`GATEWAY_ALLOWED`), never what
+ * acts on its screen. Every other call is its own windows', on its socket. Here, beside the operations it names,
+ * not in `client-calls.ts`, which Electron's main process loads at start: the gateway's list never runs there.
+ */
+export function gatewayCalls<Channel extends string>(channels: readonly Channel[]): Channel[] {
+  return socketCalls(channels).filter((channel) => !isHostScreenCall(channel) && GATEWAY_ALLOWED.has(channel))
 }
 
 /** The host calls, by operation name, with what a client may do when one's answer is lost. Client calls and host-screen calls aren't operations: no client reaches another machine's screen. */

@@ -2990,6 +2990,12 @@ const inputs = {
     ]),
   "mako:direct-routes": () => z.tuple([]),
   "mako:direct-routes-reading": () => z.tuple([]),
+  "mako:direct-tail": () =>
+    z.tuple([
+      z.string(),
+      z.number(),
+      z.union([z.literal(4), z.literal(1), z.literal(2), z.literal(3)]),
+    ]),
   "mako:element-pick-cancel": () => z.tuple([z.string()]),
   "mako:element-pick-check": () => z.tuple([z.string()]),
   "mako:element-pick-freeze": () => z.tuple([sharedInput5()]),
@@ -6658,6 +6664,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:diff-comments", "git"],
   ["mako:direct-routes", "usage"],
   ["mako:direct-routes-reading", "usage"],
+  ["mako:direct-tail", "usage"],
   ["mako:element-pick-cancel", "control"],
   ["mako:element-pick-check", "control"],
   ["mako:element-pick-freeze", "control"],

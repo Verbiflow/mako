@@ -8,7 +8,7 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { setImmediate as tick } from "node:timers/promises"
-import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, type WindowLiveForm } from "@mako/protocol/live-form"
+import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, type LiveForm } from "@mako/protocol/live-form"
 import type { ThreadPage } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import { applyBasePatch, basePatchedLiveBatch, compactLiveBatch, expandLiveBatch, heardForm, rosteredLiveBatch, type CompactLiveBatch, type LiveBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
@@ -89,7 +89,7 @@ const page = (turns: number, bytes: number): ThreadPage => {
   assert.ok(rostered?.rosterPatch)
   const patchedRostered = basePatchedLiveBatch(rostered, before)
   const event = encodeRuntimeEvent({ type: "live-batch", batch: withRoster, compact: compactLiveBatch(withRoster, { blocks: [], requests: [] }), rostered, ...(patchedRostered && { patched: patchedRostered }) })
-  const heard = (reads: WindowLiveForm): CompactLiveBatch => {
+  const heard = (reads: LiveForm): CompactLiveBatch => {
     const line: { batch: CompactLiveBatch } = JSON.parse(payloadFor(event, reads) ?? "null")
     return line.batch
   }

@@ -1,10 +1,10 @@
 import { z } from "zod"
 import { problem, type Operation, type Problem, type Reply } from "./envelope.js"
 import type { MediaWatch } from "./media.js"
-import type { Subscribe } from "./events.js"
-import { LinkClosedError, type Subscription } from "./gateway.js"
-import { PING, PONG } from "./heartbeat.js"
-import { BASE_PATCH_LIVE_FORM, type WindowLiveForm } from "./live-form.js"
+import type { EventFrame, Subscribe } from "./events.js"
+import { LinkClosedError, RouteMovedError, type Subscription } from "./gateway.js"
+import { PONG, sendPing } from "./heartbeat.js"
+import { BASE_PATCH_LIVE_FORM, type LiveForm } from "./live-form.js"
 import { encodeClientFrame } from "./wire.js"
 import {
   type CarriedFrame,
@@ -43,8 +43,12 @@ import {
  * - **Removal.** A device removed from the account (`device-removed` on the account's stream) is never reached directly
  *   again: its direct connection ends at once and its calls go to the gateway, which refuses them (`removed`).
  * - **Numbering.** A direct stream numbers its updates from `DIRECT_SEQ_BASE` up, far above any number a gateway gives
- *   (which counts from the clock), so a follower moving between the two never takes one's number for the other's: it
- *   reads the conversation again, once, rather than skip or repeat an update.
+ *   (which counts from the clock), so a follower moving between the two never takes one's number for the other's. It
+ *   keeps its place on each (`StreamCursor.places`) and resumes the one it moves to from its place there, where that
+ *   route still keeps what came after (`LINGER_MS` after it left): what it heard meanwhile on the other comes again, and
+ *   is dropped by its revision. A host on the gateway with no place there asks the device for its direct tail through
+ *   the gateway instead (`mako:direct-tail`). Where neither keeps it, the follower reads the conversation again, once.
+ *   One numbering across routes is the end state, which would make both needless.
  */
 
 /** How a device is reached directly: on its local network, or on the person's tailnet. */
@@ -92,10 +96,31 @@ function eligible({ kind, url, cert }: DirectRoute): boolean {
 }
 
 /** The newest form a host reads from another over a direct route, and relays to its windows. */
-export const DIRECT_LIVE_FORM: WindowLiveForm = BASE_PATCH_LIVE_FORM
+export const DIRECT_LIVE_FORM: LiveForm = BASE_PATCH_LIVE_FORM
 
 /** A direct stream's first number is above this: far above any gateway's, which count from the clock in ms. */
 export const DIRECT_SEQ_BASE = 2 ** 52
+
+/** The route a stream's number is from: a direct route numbers from `DIRECT_SEQ_BASE` up, the gateway below it. */
+export type StreamRoute = "direct" | "gateway"
+export function routeOf(seq: number): StreamRoute {
+  return seq > DIRECT_SEQ_BASE ? "direct" : "gateway"
+}
+
+/**
+ * Where a follower is on each route of a conversation's stream, which number it apart: the last it applied from each.
+ * A follower moving to the other route resumes from its place there (`resumeOn`) rather than reading everything again.
+ */
+export type StreamPlaces = Partial<Record<StreamRoute, number>>
+
+/**
+ * What to subscribe after on `route`: `after` where it's that route's number, else the follower's place there; `after`
+ * as it is where it has none, which the route answers with `reread`.
+ */
+export function resumeOn(after: number, route: StreamRoute, places: StreamPlaces | undefined): number {
+  if (after === 0 || routeOf(after) === route) return after
+  return places?.[route] ?? after
+}
 
 /** Keep the full client message within the 4 MiB accepted by installed direct listeners. */
 export const DIRECT_FRAME_BYTES = 4 * 1024 * 1024
@@ -108,7 +133,10 @@ const HEAD_START_MS = 100
 export const DIRECT_RETRY_MS = [2_000, 10_000, 30_000, 60_000, 300_000] as const
 /** A device with no direct route (an older build, or none on this network) is asked again this often. */
 export const DIRECT_RELEARN_MS = 10 * 60_000
-/** A direct connection that lasted less than this before it closed counts as a failure, so a flaky one backs off. */
+/**
+ * A direct connection that lasted less than this before it closed counts as a failure, so a flaky one backs off: where
+ * the gateway answers right after, so this computer's network kept up through it.
+ */
 export const DIRECT_STABLE_MS = 30_000
 
 /** Which way a device's runtime is reached now, and why not directly where it isn't. */
@@ -117,7 +145,11 @@ export type DirectRouteState =
   | { via: "gateway"; why: "asking" | "none" | "unreachable" | "preferred" | "removed"; retryAt?: number; failures: number }
 
 export type DirectRoutingOptions = {
-  /** Asks the device, through the gateway, how else it's reached; undefined or a throw when it says nothing. */
+  /**
+   * Asks the device, through the gateway, how else it's reached: undefined when it says nothing of it (a build from
+   * before direct routes), and a throw when it couldn't be asked (the gateway or the device didn't answer), which says
+   * nothing of its routes.
+   */
   learn(runtimeId: string): Promise<DirectRoutes | undefined>
   /** Whether this client can use a route: a browser can't trust a device's own certificate, so it takes only `tailnet`. */
   usable(route: DirectRoute): boolean
@@ -150,7 +182,8 @@ export type DirectRoutedSession = ClientSessionOverSockets & {
 }
 
 /** One subscription as the routed session handed it out, and which session carries it now. */
-type Routed = { stream: string; direct?: Direct; inner: Subscription }
+/** `moved`: ended by a route move, which its follower isn't to count as a failure (`RouteMovedError`). */
+type Routed = { stream: string; direct?: Direct; inner: Subscription; moved?: boolean }
 
 type Direct = ClientSessionOverSockets & {
   key: symbol
@@ -175,7 +208,11 @@ type Device = {
   /** One lookup and its probes per runtime, cancelled together on removal or close. */
   pending?: AbortController
   timer: ReturnType<typeof setTimeout> | undefined
+  /** Stops waiting to hear the gateway again: a lookup that couldn't be made, as the network was down, waits for it. */
+  relink?: () => void
   failures: number
+  /** Each young end of its direct connection, so the gateway heard after one counts for that one however late it comes. */
+  drops: number
   routed: Map<string, Routed>
   closed: boolean
   /**
@@ -236,15 +273,24 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
   }
 
   /** Followers reattach with their last applied cursor. A draining socket keeps only calls. */
+  /** The session that carries `stream` now: the device's direct route it's subscribed on, else the gateway. */
+  const carrying = (stream: string): ClientSessionOverSockets => {
+    const conversation = streamConversation(stream)
+    return (conversation && devices.get(conversation.runtimeId)?.routed.get(stream)?.direct) ?? gateway
+  }
+
   const moveStreams = (device: Device) => {
     for (const routed of device.routed.values()) {
       if (routed.direct === device.session) continue
+      routed.moved = true
       unsubscribe(device, routed)
     }
   }
 
   const disconnect = (device: Device) => {
     clearTimeout(device.timer)
+    device.relink?.()
+    device.relink = undefined
     device.pending?.abort()
     device.pending = undefined
     const { session, draining } = device
@@ -254,15 +300,67 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     draining?.close()
   }
 
+  /** Tried again after the wait its failures say, counted from when it went down (`from`). */
+  const retry = (device: Device, why: "none" | "unreachable", from = now()) => {
+    const wait = why === "none" ? DIRECT_RELEARN_MS : retryMs[Math.min(Math.max(device.failures, 1) - 1, retryMs.length - 1)]!
+    set(device, { via: "gateway", why, retryAt: from + wait, failures: device.failures })
+    if (!device.closed && !closed) schedule(device, Math.max(0, from + wait - now()), () => void reach(device))
+  }
+
+  /**
+   * A connection that ended young is the route's failure only where this computer's network kept up through it: the
+   * gateway is heard on a connection that was open (`heard`), so the route failed on its own and backs off. Not heard is
+   * a cut or a stall of the network both go over, which says nothing of the route: it's tried again at the step it was
+   * on. Asked before the followers move, so a connection they open on the gateway doesn't answer for the old ones.
+   * Heard after its step ran out and the route was tried again, as on a slow link, it still counts, for the next step;
+   * only another young end since leaves it to that one's verdict.
+   */
+  const judge = (device: Device) => {
+    const drop = ++device.drops
+    const judged = device.state
+    const from = now()
+    void gateway.heard?.(DIRECT_PROBE_MS).then((heard) => {
+      if (!heard || device.drops !== drop || device.closed || closed) return
+      device.failures += 1
+      if (device.state === judged && !device.pending && !device.session) retry(device, "unreachable", from)
+    })
+  }
+
+  /**
+   * A lookup that couldn't be made, as through a cut or a stall, says nothing of the device's routes: not tried after
+   * `DIRECT_RELEARN_MS` as a device that says it has none. Where the gateway is heard right after, the device or its link
+   * didn't answer: it counts against the route, tried again on the backoff. Where it isn't, this computer's network is
+   * down or stalled, which says nothing of the route either: it waits, with nothing scheduled and nothing counted, until
+   * the gateway is heard again (`onHeard`), and asks then.
+   */
+  const unasked = (device: Device) => {
+    const from = now()
+    set(device, { via: "gateway", why: "unreachable", failures: device.failures })
+    const judged = device.state
+    void (gateway.heard?.(DIRECT_PROBE_MS) ?? Promise.resolve(true)).then((heard) => {
+      if (device.state !== judged || device.pending || device.session || device.closed || closed) return
+      if (heard || !gateway.onHeard) {
+        if (heard) device.failures += 1
+        return retry(device, "unreachable", from)
+      }
+      device.relink?.()
+      device.relink = gateway.onHeard(() => {
+        device.relink?.()
+        device.relink = undefined
+        if (device.state === judged) void reach(device)
+      })
+    })
+  }
+
   const down = (device: Device, why: "none" | "unreachable", stableFor?: number) => {
     disconnect(device)
+    const young = stableFor !== undefined && stableFor < DIRECT_STABLE_MS
     // A connection that lasted counts as a success: the next failure starts the backoff over.
-    if (stableFor !== undefined && stableFor >= DIRECT_STABLE_MS) device.failures = 0
-    device.failures += 1
-    const wait = why === "none" ? DIRECT_RELEARN_MS : retryMs[Math.min(device.failures - 1, retryMs.length - 1)]!
-    set(device, { via: "gateway", why, retryAt: now() + wait, failures: device.failures })
+    if (stableFor !== undefined && !young) device.failures = 0
+    if (!young) device.failures += 1
+    retry(device, why)
+    if (young) judge(device)
     moveStreams(device)
-    if (!device.closed && !closed) schedule(device, wait, () => void reach(device))
   }
 
   const select = (device: Device, next?: Direct) => {
@@ -280,14 +378,21 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     const pending = new AbortController()
     device.pending = pending
     clearTimeout(device.timer)
+    device.relink?.()
+    device.relink = undefined
     if (device.state.via === "gateway") set(device, { ...device.state, why: device.state.why === "none" ? "none" : "asking" })
-    const said = await options.learn(device.runtimeId).catch(() => undefined)
+    const asked = await options.learn(device.runtimeId).then((said) => ({ said }), () => undefined)
     if (pending.signal.aborted) return
+    const said = asked?.said
     const gatewayMs = gateway.discoveryRtt?.(device.runtimeId)
     if (directMs !== undefined) {
       device.pending = undefined
       if (said?.runtimeId === device.runtimeId && gatewayMs !== undefined && faster(gatewayMs, directMs) && !device.media.asked) select(device)
       return
+    }
+    if (!asked) {
+      device.pending = undefined
+      return unasked(device)
     }
     const routes = (said?.runtimeId === device.runtimeId ? said.routes : []).filter((route) => eligible(route) && options.usable(route))
     // Try one of each kind before a second interface on the same network.
@@ -409,7 +514,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
   const deviceOf = (runtimeId: string, removed = false): Device => {
     let device = devices.get(runtimeId)
     if (device) return device
-    device = { runtimeId, state: { via: "gateway", why: "asking", failures: 0 }, timer: undefined, failures: 0, routed: new Map(), closed: false, media: { asked: false, open: 0 } }
+    device = { runtimeId, state: { via: "gateway", why: "asking", failures: 0 }, timer: undefined, failures: 0, drops: 0, routed: new Map(), closed: false, media: { asked: false, open: 0 } }
     devices.set(runtimeId, device)
     if (!removed) void reach(device)
     return device
@@ -438,7 +543,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
         release(device, direct)
       }
     },
-    subscribe(request: Subscribe): Subscription {
+    subscribe(request: Subscribe, places?: StreamPlaces): Subscription {
       const conversation = streamConversation(request.stream)
       if (!conversation) return gateway.subscribe(request)
       const device = deviceOf(conversation.runtimeId)
@@ -446,14 +551,24 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       // A stream asked for again replaces its last subscription, on whichever session that was.
       const previous = device.routed.get(request.stream)
       if (previous) unsubscribe(device, previous)
-      const routed: Routed = { stream: request.stream, direct, inner: (direct ?? gateway).subscribe(request) }
+      // Moved from the other route, it resumes this one from where it was on it, as that route numbers it.
+      const after = resumeOn(request.after, direct ? "direct" : "gateway", places)
+      const routed: Routed = { stream: request.stream, direct, inner: (direct ?? gateway).subscribe({ ...request, after }) }
       if (direct) direct.users += 1
       device.routed.set(request.stream, routed)
       return {
         async next(timeoutMs) {
-          const frame = await routed.inner.next(timeoutMs)
+          // Its route moved: whatever ended it there, its follower follows again on the new one.
+          const moved = () => routed.moved === true && !closed
+          let frame: EventFrame
+          try {
+            frame = await routed.inner.next(timeoutMs)
+          } catch (error) {
+            if (moved()) throw new RouteMovedError()
+            throw error
+          }
           // Closing an inbox still permits queued frames. Only the current subscription may deliver them.
-          if (closed || device.routed.get(request.stream) !== routed) throw new LinkClosedError()
+          if (closed || device.routed.get(request.stream) !== routed) throw moved() ? new RouteMovedError() : new LinkClosedError()
           return frame
         },
         close: () => unsubscribe(device, routed),
@@ -501,10 +616,10 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     },
     ssh: (request) => gateway.ssh(request),
     probe(stream, answerMs) {
-      const conversation = streamConversation(stream)
-      const direct = conversation && devices.get(conversation.runtimeId)?.routed.get(stream)?.direct
-      const session = direct ?? gateway
-      session.probe(stream, answerMs)
+      carrying(stream).probe(stream, answerMs)
+    },
+    heardOn(stream, heard) {
+      return carrying(stream).heardOn?.(stream, heard) ?? (() => {})
     },
     wake(_onPong, answerMs) {
       gateway.wake(undefined, answerMs)
@@ -607,7 +722,7 @@ async function probe(
     if (settled) return
     try {
       sent = now()
-      socket.send(PING)
+      sendPing(socket)
     } catch {
       fail()
     }

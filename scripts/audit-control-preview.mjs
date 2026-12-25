@@ -360,7 +360,7 @@ async function audit() {
             }
           },
           () => {},
-          { observer: true }
+          { role: "observer" }
         )
       })
       if (remote) {

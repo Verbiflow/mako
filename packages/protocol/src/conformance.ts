@@ -15,7 +15,7 @@ import type { Json } from "./ids.js"
 import { type MediaMessage, type MediaWatch, decodeMediaMessage, encodeMediaMessage } from "./media.js"
 import { Payload } from "./payload.js"
 import type { GatewayFrame } from "./runtime-frames.js"
-import { COMPACT_LIVE_FORM } from "./live-form.js"
+import { BASE_PATCH_LIVE_FORM, BASE_PATCH_LIVE_VERSION, COMPACT_LIVE_FORM } from "./live-form.js"
 import {
   SSH_ACK_EVERY_BYTES,
   SSH_CHUNK_BYTES,
@@ -164,6 +164,40 @@ export function runGatewayConformance(
       const second = await stream.next()
       assert.equal(second.seq, head.head + 2)
       assert.equal(second.correlationId, undefined)
+    }
+  )
+
+  scenario(
+    "the owner's number of each update (`n`) reaches only a client that said it reads them (`numbered`): on every update, on the notice a subscription opens with, and on each update sent again to one that resumes",
+    async (gateway) => {
+      const runtime = await gateway.connectRuntime()
+      runtime.send({ type: "enroll", runtimeId: "rt-live", versions: SUPPORTED_VERSIONS, build: "conformance", threads: [] })
+      expect(await runtime.next(), "enrolled")
+      const stream = sessionStream("rt-live", "c-1")
+      const numbered = (await gateway.connectClient(phone, { numbered: true })).subscribe({ stream, after: 0 })
+      assert.deepEqual(expect(await runtime.next(), "watch").conversations, ["c-1"])
+      const older = (await gateway.connectClient(desktop)).subscribe({ stream, after: 0 })
+      const opened = notice(await numbered.next())
+      notice(await older.next())
+      live(runtime, 7)
+      const [said, unsaid] = [await numbered.next(), await older.next()]
+      assert.equal(said.n, 7, "a client that reads the owner's numbers hears each update's")
+      assert.equal(unsaid.n, undefined, "one that didn't say so hears none, so its strict frames stay as they were")
+      const again = (await gateway.connectClient(phone, { numbered: true })).subscribe({ stream, after: 0 })
+      assert.equal(notice(await again.next()).n, 7, "the notice opening a subscription says the owner's number at the head")
+      const olderAgain = (await gateway.connectClient(desktop)).subscribe({ stream, after: 0 })
+      assert.equal(notice(await olderAgain.next()).n, undefined)
+      // A follower whose link dropped resumes from the last it heard: what it missed is sent again with the owner's
+      // numbers, so its place by them holds on its next route move instead of reading the conversation again.
+      live(runtime, 8)
+      const opener = Math.max(1, opened.head)
+      const resumed = (await gateway.connectClient(phone, { numbered: true })).subscribe({ stream, after: opener })
+      assert.equal(notice(await resumed.next()).n, 8, "it's told the head, at the owner's number there")
+      const replayed = [await resumed.next(), await resumed.next()]
+      assert.deepEqual(replayed.map((frame) => [frame.seq > opener, frame.n]), [[true, 7], [true, 8]], "each update sent again carries its owner's number")
+      const olderResumed = (await gateway.connectClient(desktop)).subscribe({ stream, after: opener })
+      notice(await olderResumed.next())
+      assert.deepEqual([(await olderResumed.next()).n, (await olderResumed.next()).n], [undefined, undefined])
     }
   )
 
@@ -431,6 +465,62 @@ export function runGatewayConformance(
       const watch = expect(await runtime.next(), "watch")
       assert.deepEqual([watch.conversations, watch.forms], [["c-1"], undefined])
       await nothingArrives(runtime)
+    }
+  )
+
+  /** A client that says it reads page patches, the newest live form (`BASE_PATCH_LIVE_FORM`). */
+  const patchReader = (gateway: GatewayUnderTest, actor = phone) => gateway.connectClient(actor, { live: BASE_PATCH_LIVE_FORM })
+
+  scenario(
+    "a conversation whose watchers all read page patches is said so in `watch`, and its updates in that form reach them; a compact watcher joining is said compact, and hears the notice to read again in place of a page patch",
+    async (gateway) => {
+      const runtime = await gateway.connectRuntime()
+      runtime.send({ type: "enroll", runtimeId: "rt-live", versions: SUPPORTED_VERSIONS, build: "conformance", threads: [] })
+      expect(await runtime.next(), "enrolled")
+      const patches = (await patchReader(gateway)).subscribe({ stream: sessionStream("rt-live", "c-1"), after: 0 })
+      assert.deepEqual(expect(await runtime.next(), "watch").forms, { "c-1": BASE_PATCH_LIVE_FORM })
+      notice(await patches.next())
+      runtime.send({ type: "live", conversation: "c-1", n: 1, form: BASE_PATCH_LIVE_FORM, event: Payload.encoded("patched 1") })
+      assert.equal((await patches.next()).event.text, "patched 1")
+
+      const compact = (await compactReader(gateway, desktop)).subscribe({ stream: sessionStream("rt-live", "c-1"), after: 0 })
+      assert.deepEqual(expect(await runtime.next(), "watch").forms, { "c-1": COMPACT_LIVE_FORM }, "the form every watcher reads")
+      notice(await compact.next())
+      // Written before the runtime heard: the page patches' reader takes it, the compact one reads the conversation again.
+      runtime.send({ type: "live", conversation: "c-1", n: 2, form: BASE_PATCH_LIVE_FORM, event: Payload.encoded("patched 2") })
+      const taken = await patches.next()
+      assert.equal(taken.event.text, "patched 2")
+      assert.deepEqual(notice(await compact.next()), { streamNotice: "reread", head: taken.seq })
+      compactLive(runtime, 3)
+      assert.deepEqual([(await patches.next()).event.text, (await compact.next()).event.text], ["compact 3", "compact 3"], "a reader of page patches reads every older form")
+      compact.close()
+      assert.deepEqual(expect(await runtime.next(), "watch").forms, { "c-1": BASE_PATCH_LIVE_FORM }, "back to page patches once the compact watcher is gone")
+    }
+  )
+
+  scenario(
+    "a runtime on a link before page patches went on it is told its watchers and readers read the compact form at most",
+    async (gateway) => {
+      const runtime = await gateway.connectRuntime()
+      runtime.send({ type: "enroll", runtimeId: "rt-a", versions: { min: 1, max: BASE_PATCH_LIVE_VERSION - 1 }, build: "conformance", threads: [] })
+      expect(await runtime.next(), "enrolled")
+      await take(gateway, runtime, "th-1", "rt-a")
+      const client = await patchReader(gateway)
+      client.subscribe({ stream: sessionStream("rt-a", "c-1"), after: 0 })
+      assert.deepEqual(expect(await runtime.next(), "watch").forms, { "c-1": COMPACT_LIVE_FORM })
+      client.subscribe({ stream: threadStream("th-1"), after: 0 })
+      assert.deepEqual(expect(await runtime.next(), "live-form"), { type: "live-form", threadId: "th-1", form: COMPACT_LIVE_FORM })
+      await nothingArrives(runtime)
+    }
+  )
+
+  scenario(
+    "a runtime given a Thread whose readers read page patches hears so with the assignment, on a link that carries them",
+    async (gateway) => {
+      const reader = (await patchReader(gateway)).subscribe({ stream: threadStream("th-1"), after: 0 })
+      const { runtime } = await running(gateway)
+      assert.deepEqual(expect(await runtime.next(), "live-form"), { type: "live-form", threadId: "th-1", form: BASE_PATCH_LIVE_FORM })
+      reader.close()
     }
   )
 
