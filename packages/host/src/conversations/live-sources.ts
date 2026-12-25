@@ -7,7 +7,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { nativeRecord } from "../harnesses/index.js"
 import type { ThreadPage } from "@mako/sessions"
 import { currentRecordPath, findRecordPath } from "@mako/sessions/record-files"
-import type { BaseSource, BaseSpan, LiveSnapshot, LiveRequest } from "../contracts/live-conversations.js"
+import type { BaseSource, BaseSpan, LiveBatch, LiveSnapshot, LiveRequest } from "../contracts/live-conversations.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { capturedThread } from "./live-context.js"
 import { copiedBaseBytesSteps, journalIds, LiveJournal, type ColdJournal } from "./live-journal.js"
@@ -22,6 +22,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { retainMismatches } from "../base/stream-mismatches.js"
 import { pagedOf, readBack } from "./paged-entries.js"
 import { inSlices, sliceTurn, SLICE_MS, type Steps } from "@mako/sessions/slices"
+import { reduceLiveUpdates } from "@mako/sessions/live-content"
 
 /**
  * Waits before reading an unread base again after an error: the catalog
@@ -964,6 +965,10 @@ export class LiveSources {
     const { dependencies } = this.access
     const before = resident.snapshot
     const generation = resident.generation
+    // Nothing changed since the read began. An update the harness sent meanwhile waits for its batch in `updates`, not
+    // yet in the snapshot's blocks: one that adds a block, which the record may already hold, would land it after a base
+    // that holds it too, so it is a change, as a flushed one is (`movesBlocks`).
+    const unmoved = () => resident.snapshot === before && !movesBlocks(before.blocks, resident.updates)
     const work = (async (): Promise<LiveSnapshot> => {
       try {
         const latest = await dependencies.history(path)
@@ -1014,10 +1019,7 @@ export class LiveSources {
         // What the history said before keeps its objects, so the journal writes, the weights measure and the views
         // hold only the turns it gained, and nothing below compares it whole on one stretch of the loop.
         const refreshed = merged && (base ? { ...merged.base, entries: await sharedEntries(base.entries, merged.base.entries) } : merged.base)
-        // An update the harness sent during the read waits for its batch in `updates`, not yet in the snapshot's
-        // blocks. A block past what the record covers, which the record may already hold, would land after a base that
-        // holds it too, so the merge counts a waiting update as a change, as it does a flushed one.
-        const current = () => this.access.resident(id) === resident && resident.snapshot === before && !resident.updates.length &&
+        const current = () => this.access.resident(id) === resident && unmoved() &&
           resident.generation === generation && (completing || (!resident.opening && !resident.transferring)) && !this.access.admission.closed
         if (refreshed && current() &&
             ((before.baseCoveredBlocks ?? 0) !== covered || before.baseSupplied !== baseSupplied || !base || !samePage(base, refreshed))) {
@@ -1046,7 +1048,7 @@ export class LiveSources {
             })
           }
         }
-        if (recovering && resident.snapshot === before && this.access.resident(id) === resident && resident.generation === generation &&
+        if (recovering && unmoved() && this.access.resident(id) === resident && resident.generation === generation &&
           resident.snapshot.control?.compactionRecovery?.id === recovery?.id && resident.snapshot.control?.activeBindingId === recovery?.bindingId &&
           resident.snapshot.control?.compactionRecovery?.state.kind === "reconcile" && !this.access.admission.closed) recovery?.applied()
         void this.holdBase(resident)
@@ -1339,6 +1341,20 @@ function isFork(snapshot: LiveSnapshot): boolean {
  * the same blocks covered, each the same entry or its paged copy, the same
  * live start and the same turns cut off.
  */
+/**
+ * Whether `updates`, waiting for their batch, add a block to `blocks` or withdraw one. A merge covers blocks up to a
+ * count and takes each of them from the record (`mergedBaseSteps`), so an update to a block it covers changes nothing it
+ * keeps: kept, its base is the one a merge just before the update would have left, and the update lands behind it, as
+ * one sent after the merge does. A block added lands past what the merge covers, after a base that may already hold it.
+ * New blocks are appended (`reduceLiveUpdates`); a copy is reduced, so the turn index the batch's own flush reuses stays.
+ */
+function movesBlocks(blocks: readonly Entry[], updates: LiveBatch["updates"]): boolean {
+  if (!updates.length) return false
+  let added = false
+  const next = reduceLiveUpdates([...blocks], updates, (_block, previous) => { if (!previous) added = true })
+  return added || next.length !== blocks.length
+}
+
 function sameMergeInputs(before: LiveSnapshot, now: LiveSnapshot): boolean {
   const covered = before.baseCoveredBlocks ?? 0
   if ((now.baseCoveredBlocks ?? 0) !== covered || now.baseLiveStart !== before.baseLiveStart || now.baseSupplied !== before.baseSupplied ||
