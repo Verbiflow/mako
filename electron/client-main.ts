@@ -362,14 +362,15 @@ function closeClient(how: "exit" | "menu-bar" | "relaunch" = "exit", beforeRelau
       if (how === "relaunch") {
         // Every window has saved: the restart goes on though its step before (ending a hung host) failed, so the
         // client comes back rather than staying, unusable, in a close it can't finish.
-        await beforeRelaunch?.().catch((error: Error) => hostWarn("desktop", "restart went on past a step that failed", { error: error.message }))
+        await beforeRelaunch?.().catch((error) => hostWarn("desktop", "restart went on past a step that failed", { error: String(error) }))
         relaunch()
       }
       app.quit()
     } catch (error) {
       // It didn't go: the app stays usable, and the next Restart can work.
       shuttingDown = false
-      throw error
+      hostWarn("desktop", "a close of Mako's couldn't end it", { how, error: String(error) })
+      throw new Error(how === "relaunch" ? "Mako couldn't restart. Try Restart Mako again." : "Mako couldn't quit. Try again.")
     }
   })
 }
