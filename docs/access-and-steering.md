@@ -1573,9 +1573,13 @@ bytes, a long output once its row opens), how long after the owner it shows
 sleeping owner. It also counts what the watcher was sent, how much of that
 was a whole history page, and its desk's rereads. The watcher opens the
 owner's conversations as from its rail, each once its desk lists it, and the
-report says how long after the owner created it that was: what a person
-waits before the row is there to click. A conversation whose read then
-failed is shown as not opened. `--direct` measures over a
+report says how long after the owner was asked to create it that was (its
+latest listing, ± the clocks' bound): what a person waits before the row is
+there to click. A conversation whose read then failed is shown as not opened;
+a read that gave nothing without failing isn't a failure. Measuring starts
+once the cloud has heard the watcher's host follow both conversations, rather
+than after a fixed pause; over `--direct` the follow goes to the owner's own
+listener, which the driver can't read, and its one leg is the direct route's. `--direct` measures over a
 direct route, with `--cloud-delay` putting the cloud as far off as a real
 one. It stops before measuring unless the owner's first turn reached the
 stand-in model, so a harness that found a real sign-in never answers it.
