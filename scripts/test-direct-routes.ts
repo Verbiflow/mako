@@ -573,15 +573,17 @@ for (const told of ["at its next batch", "by the gateway's next watch"]) test(`a
   publisher.close()
 })
 
-/** What the gateway's watchers of a conversation were sent: each line's type, and a batch's revision and whether it says to read it again. */
+/** What a conversation's watchers were sent: each line's type, and a batch's revision and whether it says to read it again. */
 interface GatewayHeard { type: string; revision?: number; reread?: true }
 
 /**
  * A publisher whose one conversation, "c", the gateway watches, published here or not as `published` says, with an app a
- * client follows: what it sends the gateway, and each kind of update that could go there.
+ * client follows: what it sends the gateway (`sent`, on `link` or a link `serve` serves after it), what it sends a
+ * direct watcher of "c" once `watchDirectly` says there's one (`direct`), and each kind of update that could go.
  */
 function publishedRig(publishedAtStart: boolean) {
   const sent: GatewayHeard[] = []
+  const direct: GatewayHeard[] = []
   const published = new Set<string>(publishedAtStart ? ["c"] : [])
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined, appPosition: () => ({ epoch: randomUUID(), revision: 1 }), appsFollowing: () => new Set(["c"]),
     publication: () => ({ conversations: published, sessions: new Set(), threads: new Set(), natives: new Map(), review: false }) })
@@ -592,27 +594,36 @@ function publishedRig(publishedAtStart: boolean) {
     const { batch } = JSON.parse(line.payload) as { batch: { revision: number; historyChanged?: true } }
     return { type: line.type, revision: batch.revision, ...(batch.historyChanged && { reread: true as const }) }
   }
-  // SAFETY: a link the publisher only tells apart from another, never sends on.
-  const link = {} as never
-  publisher.linked({ link, served: { version: LINK_VERSION, sessions: () => true, ephemeral: (_conversation, event) => {
+  const serve = (link: never) => publisher.linked({ link, served: { version: LINK_VERSION, sessions: () => true, ephemeral: (_conversation, event) => {
     sent.push(heard(event.text))
     return true
   }, live: (_conversation, event) => {
     sent.push(heard(event.text))
     return true
   } } })
+  // SAFETY: a link the publisher only tells apart from another, never sends on.
+  const link = {} as never
+  serve(link)
   let revision = 0
+  const step = () => publisher.own({ type: "thread-move-step", conversationId: "c", move: "m", step: { kind: "packing" } })
   return {
-    sent, published, publisher, link,
+    sent, direct, published, publisher, link, serve, step,
+    watchDirectly: () => publisher.direct({ watches: (conversation) => conversation === "c", from: () => undefined, live: (_conversation, text) => {
+      direct.push(heard(text))
+      return { line: text }
+    }, ephemeral: (_conversation, text) => void direct.push(heard(text)) }),
     batch: () => publisher.event("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: "c", revision: ++revision, updates: [] } })),
     /** A move's step, a running call's steps and an app's hint: what goes besides batches. */
     others: () => {
-      publisher.own({ type: "thread-move-step", conversationId: "c", move: "m", step: { kind: "packing" } })
+      step()
       publisher.own({ type: "tool-steps", conversationId: "c", steps: { steps: [], total: 0 } })
       publisher.own({ type: "view-hint", hint: { domain: "apps", epoch: randomUUID(), revision: 2, fields: [] } })
     },
   }
 }
+
+/** The batches of what a route was sent. */
+const batchesOf = (heard: readonly GatewayHeard[]) => heard.filter((each) => each.type === "live-batch")
 
 for (const since of ["the gateway said it's watched", "it was published while watched", "the gateway said it's watched, published then"]) test(`nothing of a conversation not published here goes to the gateway, unpublished since ${since}: no batch, step or app hint`, () => {
   const rig = publishedRig(since === "the gateway said it's watched, published then")
@@ -646,10 +657,32 @@ for (const since of ["the gateway said it's watched", "it was published while wa
   rig.published.add("c")
   rig.batch()
   rig.batch()
-  const batches = rig.sent.filter((heard) => heard.type === "live-batch")
+  const batches = batchesOf(rig.sent)
   const revisions = since === "the gateway said it's watched" ? [{ revision: 1 }, { revision: 4, reread: true }, { revision: 5 }]
     : [{ revision: 2, reread: true }, { revision: 5, reread: true }, { revision: 6 }]
   assert.deepEqual(batches, revisions.map((batch) => ({ type: "live-batch", ...batch })), "the batches it missed are read again, not skipped")
+  rig.publisher.close()
+})
+
+for (const watched of ["only directly", "directly and through the gateway, published at first"]) test(`nothing of a conversation not published here goes to its direct watchers, watched ${watched}: no batch, step or app hint`, () => {
+  const both = watched !== "only directly"
+  const rig = publishedRig(both)
+  rig.watchDirectly()
+  if (both) {
+    rig.publisher.watch(rig.link, ["c"])
+    rig.batch()
+    assert.deepEqual(batchesOf(rig.direct), [{ type: "live-batch", revision: 1 }], "published: its direct watchers are sent it")
+    rig.published.delete("c")
+    rig.sent.length = 0
+    rig.direct.length = 0
+  }
+  rig.batch()
+  rig.step()
+  assert.deepEqual(rig.direct, [], "no batch or move's step")
+  rig.others()
+  rig.batch()
+  assert.deepEqual(rig.direct, [], "nor a call's steps or an app's hint")
+  assert.deepEqual(rig.sent, [], "nor anything to the gateway")
   rig.publisher.close()
 })
 

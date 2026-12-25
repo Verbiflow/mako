@@ -1725,7 +1725,7 @@ export class SessionPublisher {
     // A cloud Thread's readers follow its stream, not the conversation's: on its machine the same hint goes there too.
     this.#threadPassing?.({ type: hint.type, conversation: hint.conversationId, payload: JSON.stringify(hint) })
     const current = this.#watched(hint.conversationId)
-    const direct = this.#direct?.watches(hint.conversationId) ? this.#direct : undefined
+    const direct = this.#directWatching(hint.conversationId)
     // Older gateways would keep a normal live frame. Send none: the preview keeps polling until real delivery proves
     // the hint path. Passing state takes neither the host's n nor a gateway tail slot, including the ready handshake.
     const gateway = current && current.served.version >= EPHEMERAL_LIVE_VERSION ? current : undefined
@@ -1837,8 +1837,9 @@ export class SessionPublisher {
     // that's the one up.
     if (this.#passed(conversation)) return
     // A direct watch or a subscription from before an account change is not a history grant: nothing of a conversation
-    // not published here goes, a batch, a move's step or any other. It's numbered all the same, and the gateway's
-    // watchers, which missed it, read the conversation again at its next batch once it's published again.
+    // not published here goes, a batch, a move's step or any other (nor a call's steps or an app's hint:
+    // `#directWatching`, `#watched`). It's numbered all the same, and the gateway's watchers, which missed it, read the
+    // conversation again at its next batch once it's published again.
     if (!this.published(conversation)) {
       if (this.#watching?.conversations.has(conversation) === true) this.#rereadOwed.add(conversation)
       return this.#kept.skip(conversation)
@@ -2043,12 +2044,17 @@ export class SessionPublisher {
     // A cloud Thread's readers follow its stream, not the conversation's: on its machine the same steps go there too.
     this.#threadPassing?.(routed)
     const current = this.#watched(conversation)
-    const direct = this.#direct?.watches(conversation) ? this.#direct : undefined
+    const direct = this.#directWatching(conversation)
     if (!current && !direct) return
     const line = gatewayEventLine("event", routed)
     if (line.fit !== "whole") return
     direct?.ephemeral(conversation, line.text)
     current?.served.ephemeral(conversation, Payload.encoded(line.text))
+  }
+
+  /** The device's direct watchers, when one watches `conversation` and this host publishes it now (`published`). */
+  #directWatching(conversation: string): DirectSink | undefined {
+    return this.#direct?.watches(conversation) === true && this.published(conversation) ? this.#direct : undefined
   }
 
   /**
