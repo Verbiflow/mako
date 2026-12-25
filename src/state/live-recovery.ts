@@ -654,7 +654,8 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
     })
     .catch((error) => {
       const description = error instanceof Error ? error.message : String(error)
-      if (read.unlisted || hydration.superseded) return false
+      // Of a Session no longer listed here, or closed by the person: nothing to refresh, so nothing to say or record.
+      if (read.unlisted || read.closed || hydration.superseded) return false
       if (cloudHold(id)) {
         restoredLive(id)
         return false

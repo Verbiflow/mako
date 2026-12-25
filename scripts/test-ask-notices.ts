@@ -6,6 +6,7 @@ import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-ide
 import { NativeAgentSchema, type NativeAgent } from "@mako/host/contracts/native-agents"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
+import { toast } from "sonner"
 
 /**
  * Every ask said to the person stands for exactly as long as it's open: after every step of generated runs, each ask
@@ -730,6 +731,31 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     assert.equal(acpStore.get().conversations[key]?.revision, 4)
     assert.equal(approvalShown(key), "approve", "with its ask")
     assert.equal(bridgeReads.length, 0, "and nothing more is read")
+    acpStore.set({ activeKey: null })
+  }
+
+  // The read the person closed a Session during fails late: there's nothing to refresh, so nothing says it couldn't be.
+  {
+    const key = "closed-read-fails", epoch = "g1.failclosed.a"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    let fail: (error: Error) => void = () => {}
+    readSnapshot = () => new Promise((_answer, failed) => { fail = failed })
+    const errors: string[] = []
+    const shown = toast.error
+    // SAFETY: the toast the window would show, counted rather than drawn.
+    toast.error = ((title: string) => { errors.push(title); return "" }) as typeof toast.error
+    const reading = hydrateLive(key)
+    await turn()
+    assert.ok(acp.close(), "the person closes the Session")
+    fail(new Error("The journal can't be read"))
+    assert.equal(await reading, false)
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    toast.error = shown
+    readSnapshot = () => new Promise((answer) => bridgeReads.push(answer))
+    assert.deepEqual(errors, [], "no error for a Session the person closed")
+    assert.equal(acpStore.get().conversations[key], undefined)
     acpStore.set({ activeKey: null })
   }
 
