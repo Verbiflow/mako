@@ -6,7 +6,7 @@ import {
 } from "./envelope.js"
 import { type ConnectionCredential, renewal } from "./credential.js"
 import type { RuntimeLink } from "./gateway.js"
-import { type LiveForm, WHOLE_LIVE_FORM } from "./live-form.js"
+import { type LiveForm, WHOLE_LIVE_FORM, linkLiveForm } from "./live-form.js"
 import { type MediaHandler, type MediaSender, type MediaStreamId, decodeMediaMessage, encodeMediaMessage } from "./media.js"
 import type { Payload } from "./payload.js"
 import type { PortHandler, PortRequest } from "./ports.js"
@@ -395,6 +395,8 @@ export async function serveRuntime(
       if (first.version < SESSIONS_VERSION || link.closed) return false
       const form = numbered?.form ?? WHOLE_LIVE_FORM
       if (form !== WHOLE_LIVE_FORM && first.version < COMPACT_LIVE_VERSION) return false
+      // A gateway from before forms 3 and 4 refuses a frame in one; it never says its readers read them.
+      if (linkLiveForm(form, first.version) !== form) return false
       if (numbered && first.version >= NUMBERED_LIVE_VERSION) link.send({ type: "live", conversation, event, n: numbered.n, ...(numbered.correlationId && { correlationId: numbered.correlationId }), ...(form !== WHOLE_LIVE_FORM && { form }) })
       else link.send({ type: "live", conversation, event })
       return true

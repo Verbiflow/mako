@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { request } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, saidLiveForm, saidWindowForm } from "@mako/protocol/live-form"
+import { COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, saidLiveForm } from "@mako/protocol/live-form"
 import { applyRosterPatch, compactLiveBatch, expandLiveBatch, rosteredLiveBatch, type CompactLiveBatch, type LiveBatch } from "@mako/host/contracts/live-conversations"
 import { NativeAgentSchema, type NativeAgent, type NativeAgentRoster, type NativeAgentObservation } from "@mako/host/contracts/native-agents"
 import { decodeRuntimeEvent, encodeRuntimeEvent, payloadFor, readEventLine } from "@mako/host/contracts/runtime-value"
@@ -59,10 +59,9 @@ function contract(): void {
   assert.ok(payloadFor(event, ROSTER_LIVE_FORM)?.includes('"rosterPatch"'), "a window hears what changed")
   assert.ok(!payloadFor(event, ROSTER_LIVE_FORM)?.includes('"nativeAgents"'), "and not the roster too")
   assert.ok(payloadFor(event, ROSTER_LIVE_FORM)!.length < payloadFor(event, COMPACT_LIVE_FORM)!.length)
-  assert.equal(saidLiveForm("3"), COMPACT_LIVE_FORM, "the gateway's link has no such form")
-  assert.equal(saidWindowForm("3"), ROSTER_LIVE_FORM)
-  assert.equal(saidWindowForm("2"), COMPACT_LIVE_FORM, "a window of an older build")
-  assert.equal(saidWindowForm(undefined), WHOLE_LIVE_FORM)
+  assert.equal(saidLiveForm("3"), ROSTER_LIVE_FORM)
+  assert.equal(saidLiveForm("2"), COMPACT_LIVE_FORM, "a window of an older build")
+  assert.equal(saidLiveForm(undefined), WHOLE_LIVE_FORM)
 }
 
 /** Real conversations and socket transport in a scratch root; only scripted drivers, no native harness or live host. */

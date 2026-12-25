@@ -881,9 +881,49 @@ deadline hasn't passed.
 
 The host lets the socket deliver queued frames before acting on a missed heartbeat or probe. A watched update
 and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
+Each of these, and each viewer session's own checks, runs past its connection's round trip as it has shown it
+(`AnswerTime` in `@mako/protocol`): until the first pong, how long it took to open; from then on, a smoothed round trip
+plus four times its variation, as TCP times a retransmission (RFC 6298), so the deadline follows a path that gets slower
+or faster. A link seconds from the cloud (a satellite, a phone on a weak signal) answers late and is kept. With fixed
+deadlines, a 3-second round trip replaced the links at every probe, and each replacement cut off the reads under way,
+so a watcher never opened a conversation. One that stops answering is still replaced, its allowance past its round trip
+later. Round trips are read on a monotonic clock, which on macOS and Linux stops while the machine sleeps. The round
+trip counts for at most 10 seconds (`ROUND_TRIP_MOST_MS`), so a probe still finds a dead link well before the minute a
+silent one is given, and an answer that took that long measured a pause (a stalled process, or a sleep on a platform
+whose clock counts it), not the path, and counts for nothing. A wake or network change measures the round trip afresh
+from the answer to the next ping it sends (an answer to one already out measured the old path, or the pause): one slow
+answer before it would otherwise keep a fast path's deadlines long for minutes, since answers come once a heartbeat. A viewer connection still opening isn't pinged: its opening is its answer, and pinged
+before it opened, a new connection on a slow path was dropped before its answer could arrive. A path that died before
+the upgrade was answered leaves a socket opening for minutes, though, so one still opening is given a dial's time: its
+slack, 3 seconds for what no pong pays (a lost SYN or TLS record waits TCP's first one-second retransmission, a name
+looked up afresh after a network change waits on the resolver, and the gateway does its own work for the upgrade), and
+three round trips (TCP, TLS and the upgrade). Measured through a proxy delaying each way, a dial took 223 ms at a 50 ms
+round trip, 4.5 s at 1.5 s and 9.0 s at 3 s. The round trip is the longest standing for the path now: what the session's
+other connections to the same gateway show, unless a wake restarted one and its answer hasn't come, or it was measured
+two heartbeats ago; and on the desktop, what the account's links to it show. While neither link shows one (before they
+open, or between a pause and their first answer), the desktop goes by what its last request given a connection token
+took: a refresh, or at sign-in the enrolment or the approved poll of a code. That request reached the same cloud just
+before the dial, but it also paid for its own connection and the cloud's work. It stands for a minute, as a link's
+round trip does, and a request that took 10 seconds or more measured a pause and counts for nothing. Unlike a link,
+which keeps its earlier measure past such an answer, the time before it is dropped too, so a dial falls back to the
+most a round trip is taken to be. A wake or
+network change drops it, along with the links' round trips, as all of them measured the path before; a token asked
+for after the change is timed afresh. With nothing measured, it's 10 seconds each: on the web client, whose token can
+come from elsewhere, and on the desktop from a wake or network change until a link answers or a token is asked for. Past that, it's dropped and its socket closed. A call made on it is
+answered as never sent, since a call is written only to an open socket, so its caller can repeat it. It's looked at with each
+probe and wake, and with the quiet check every 5 seconds from its dial, so an idle conversation's reads don't wait on a
+socket that will never open.
 A frame counts only if it arrived after the probe began, even when the timestamps match. The idle heartbeat leaves
 an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
 probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.
+
+A call to the cloud over HTTP waits 15 seconds for its answer to begin (`REQUEST_MS`, its status and headers; an
+upload more, by its size). Its body is then read for as long as it keeps arriving, and fails once nothing of it has
+come for 15 seconds (`ANSWER_STALL_MS`, `timedByProgress`), logged as `cloud answer stalled` with the bytes it got.
+The stall clock runs only while the body is read and waits on the network, so a reader slower than the network isn't
+failed. One deadline over headers and body failed the account's list on every read on a slow path: measured through
+a proxy modelling the path (TCP's slow start, and the handshakes of a new connection), 500 rows (about 575 KB) failed
+at 1.5 s each way, at 3 s each way on a kept connection, and at 64 or 128 kbit/s, and now arrive in 15 to 73 seconds.
 
 A device's version of moves is its own word (`AgentsCapabilities.moves`), read as the picker opens, never guessed from
 the app's version: an older device's answer has none, and it reads "needs Mako's update".

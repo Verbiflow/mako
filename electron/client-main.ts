@@ -18,7 +18,7 @@ import { hostLockHolder, hostLockName } from "@mako/host/base/host-lock"
 import { hostProbe } from "@mako/host/base/host-command"
 import type { CheckoutBuilder } from "./windows-checkout.js"
 import { defaultProfile, CHECKOUT_PRODUCTION, desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, windowsTaskbar, type DesktopDisconnect } from "./desktop-launch.js"
-import { elapsedMs, endHungHost, holdsAny, HostReconnect, later, shareAttachment } from "./host-reconnect.js"
+import { HostReconnect, later, shareAttachment } from "./host-reconnect.js"
 import { invokeRuntime, invokeRuntimeEncoded, invokeRuntimePreview, invokeRuntimeVideo, probeRuntime, requestPreviewFrame, runtimeFile, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
 import { decodeRuntimeValue, encodeRuntimeValue, isVideoRead } from "@mako/host/contracts/runtime-value"
 import { previewFramesSocket, runtimeEventRouting } from "@mako/host/contracts/runtime"
@@ -96,7 +96,7 @@ function logLaunch() {
   hostLog("desktop", "launch steps", launchSteps())
 }
 const launch = { dataRoot, executable: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()], cwd: process.cwd(), env: process.env }
-const clients = new Map<number, { id: string; link: HostLiveness; sent: () => number; reconnectNow(): Promise<void>; dispose(): void }>()
+const clients = new Map<number, { id: string; link: HostLiveness; sent: () => number; reconnectNow(): Promise<void>; resume(): void; dispose(): void }>()
 const DISCONNECTED_MESSAGE = HOST_OUTAGE_MESSAGE
 let runtime: Awaited<ReturnType<typeof ensureRuntime>>
 /**
@@ -154,6 +154,8 @@ let checkoutBuilder: CheckoutBuilder | undefined
 let shutdownAction: "quit" | "install" | "restart" | null = null
 const draftShutdown = new WindowShutdown()
 let closingLocally = false
+/** Closing locally's ask, said again to a page booting meanwhile: it was loading. */
+let asked: Extract<HostEvent, { type: "app-shutdown" }> | undefined
 
 /**
  * Notifications and the badge belong to this client, not the shared host: the
@@ -348,17 +350,36 @@ function editCommand(way: "undo" | "redo"): void {
 function closeClient(how: "exit" | "menu-bar" | "relaunch" = "exit", beforeRelaunch?: () => Promise<void>): Promise<void> {
   closingLocally = true
   return draftShutdown.request([...clients.keys()].filter((id) => !agentViews.has(id)).map(String), (requestId) => {
-    for (const window of personWindows()) sendEvent(window.webContents, { type: "app-shutdown", requestId, action: "quit" })
+    asked = { type: "app-shutdown", requestId, action: "quit" }
+    for (const window of personWindows()) sendEvent(window.webContents, asked)
   }).then(async () => {
     if (how === "menu-bar" && menuBar) {
       await toMenuBar()
       return
     }
     shuttingDown = true
-    if (how === "relaunch") await beforeRelaunch?.()
-    if (how === "relaunch") relaunch()
-    app.quit()
+    try {
+      if (how === "relaunch") {
+        // Every window has saved: the restart goes on though its step before (ending a hung host) failed, so the
+        // client comes back rather than staying, unusable, in a close it can't finish.
+        await beforeRelaunch?.().catch((error) => hostWarn("desktop", "restart went on past a step that failed", { error: String(error) }))
+        relaunch()
+      }
+      app.quit()
+    } catch (error) {
+      // It didn't go: the app stays usable, and the next Restart can work.
+      shuttingDown = false
+      hostWarn("desktop", "a close of Mako's couldn't end it", { how, error: String(error) })
+      throw new Error(how === "relaunch" ? "Mako couldn't restart. Try Restart Mako again." : "Mako couldn't quit. Try again.", { cause: error })
+    }
   })
+}
+
+/** A local close that didn't finish: the windows stay, each saying why. */
+function stayOpen(error: Error) {
+  closingLocally = false
+  for (const client of clients.values()) client.resume()
+  for (const window of BrowserWindow.getAllWindows()) sendEvent(window.webContents, { type: "notice", level: "error", message: error instanceof Error ? error.message : "A draft could not be saved. Mako stayed open." })
 }
 
 /**
@@ -481,23 +502,25 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
   // (`endHungHost`), then this client opens again and attaches to its host or starts a fresh one.
   "mako:restart-client": () => {
     if (closingLocally || shutdownAction) return
-    void closeClient("relaunch", () => endHungHost({
-      answers: () => probeRuntime(runtimeLocation(launch.dataRoot).socket, { timeoutMs: 2_000 }).then((probe) => (probe.state === "closing" ? "silent" : probe.state), () => "silent" as const),
-      holder: () => hostLockHolder(launch.dataRoot),
-      commandOf: (pid) => hostProbe("ps", ["-o", "command=", "-p", String(pid)], { timeout: 5_000 }).then(({ stdout }) => stdout, () => ""),
-      ranFor: (pid) => hostProbe("ps", ["-o", "etime=", "-p", String(pid)], { timeout: 5_000 }).then(({ stdout }) => elapsedMs(stdout), () => undefined),
-      entry: hostCommand(launch).args.at(-1) ?? "",
-      // Its lock file (macOS: held open with O_EXLOCK) or its socket, open in that very process now.
-      holds: (pid) => holdsAny(pid, [...(process.platform === "darwin" ? [hostLockName(launch.dataRoot)] : []), runtimeLocation(launch.dataRoot).socket],
-        (holder, path) => hostProbe("lsof", ["-a", "-p", String(holder), "--", path], { timeout: 5_000 }).then(({ stdout }) => stdout.trim().length > 0, () => false)),
-      signal: (pid, signal) => { try { process.kill(pid, signal) } catch { /* it left */ } },
-      alive: (pid) => { try { process.kill(pid, 0); return true } catch { return false } },
-      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-      log: (message, fields) => hostWarn("desktop", message, fields),
-    }).then((outcome) => hostLog("desktop", "restart found its host", { outcome }))).catch((error) => {
-      closingLocally = false
-      for (const window of BrowserWindow.getAllWindows()) sendEvent(window.webContents, { type: "notice", level: "error", message: error instanceof Error ? error.message : "A draft could not be saved. Mako stayed open." })
-    })
+    void closeClient("relaunch", async () => {
+      // Loaded only now, off the path to the first window.
+      const { elapsedMs, endHungHost, holdsAny } = await import("./hung-host.js")
+      const outcome = await endHungHost({
+        answers: () => probeRuntime(runtimeLocation(launch.dataRoot).socket, { timeoutMs: 2_000 }).then((probe) => (probe.state === "closing" ? "silent" : probe.state), () => "silent" as const),
+        holder: () => hostLockHolder(launch.dataRoot),
+        commandOf: (pid) => hostProbe("ps", ["-o", "command=", "-p", String(pid)], { timeout: 5_000 }).then(({ stdout }) => stdout, () => ""),
+        ranFor: (pid) => hostProbe("ps", ["-o", "etime=", "-p", String(pid)], { timeout: 5_000 }).then(({ stdout }) => elapsedMs(stdout), () => undefined),
+        entry: hostCommand(launch).args.at(-1) ?? "",
+        // Its lock file (macOS: held open with O_EXLOCK) or its socket, open in that very process now.
+        holds: (pid) => holdsAny(pid, [...(process.platform === "darwin" ? [hostLockName(launch.dataRoot)] : []), runtimeLocation(launch.dataRoot).socket],
+          (holder, path) => hostProbe("lsof", ["-a", "-p", String(holder), "--", path], { timeout: 5_000 }).then(({ stdout }) => stdout.trim().length > 0, () => false)),
+        signal: (pid, signal) => { try { process.kill(pid, signal) } catch { /* it left */ } },
+        alive: (pid) => { try { process.kill(pid, 0); return true } catch { return false } },
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        log: (message, fields) => hostWarn("desktop", message, fields),
+      })
+      hostLog("desktop", "restart found its host", { outcome })
+    }).catch(stayOpen)
   },
   "mako:checkout-update": async (event, action) => {
     const parent = BrowserWindow.fromWebContents(event.sender)
@@ -524,10 +547,7 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
       BrowserWindow.fromWebContents(event.sender)?.close()
       finishClientShutdown()
     } else if (!closingLocally) {
-      void closeClient(menuBar ? "menu-bar" : "exit").catch((error) => {
-        closingLocally = false
-        for (const window of BrowserWindow.getAllWindows()) sendEvent(window.webContents, { type: "notice", level: "error", message: error instanceof Error ? error.message : "A draft could not be saved. Mako stayed open." })
-      })
+      void closeClient(menuBar ? "menu-bar" : "exit").catch(stayOpen)
     }
   },
 }
@@ -656,7 +676,7 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
     later,
     wanted: () => !closed && !shuttingDown && !shutdownAction && !window.isDestroyed(),
   })
-  const client = { id, link, sent: () => sent, reconnectNow: () => reconnect.now(), dispose() { closed = true; reconnect.dispose(); subscription?.(); link.dispose(); earlyBoots.delete(id) } }
+  const client = { id, link, sent: () => sent, reconnectNow: () => reconnect.now(), resume: () => reconnect.resume(), dispose() { closed = true; reconnect.dispose(); subscription?.(); link.dispose(); earlyBoots.delete(id) } }
   const rendererId = window.webContents.id
   clients.set(rendererId, client)
   const connect = () => {
@@ -667,7 +687,10 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
       if (window.isDestroyed()) return
       if (packet.channel === "ready") {
         if (sharedPreview && packet.runtime && packet.runtime.instanceId !== runtime.info.instanceId) {
-          void closeClient("exit")
+          void closeClient("exit").catch((error) => {
+            hostWarn("desktop", "a preview whose host changed couldn't close", { error: String(error) })
+            stayOpen(error)
+          })
           return
         }
         if (packet.runtime) runtime = { ...runtime, info: packet.runtime }
@@ -694,7 +717,7 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
       // The agent views app never starts a host; its link ends with this one and it leaves.
       if (closed || window.isDestroyed() || role === "agent-views") return
       reconnect.lost()
-    }, { history: true, observer: Boolean(agentView), heard: stream.heard, live: WINDOW_LIVE_FORM })
+    }, { history: true, role: agentView ? "observer" : "window", heard: stream.heard, live: WINDOW_LIVE_FORM })
   }
   // The window loads while the host starts; its stream opens once the host answers.
   void hostReady.then(connect)
@@ -705,7 +728,8 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
     if (documentStarted) void hostReady.then(connect)
     documentStarted = true
   })
-  window.once("closed", () => { client.dispose(); clients.delete(rendererId); agentViews.delete(rendererId); watchAgentViewsIdle(); finishClientShutdown() })
+  // A window gone can't save any more: its close is its word to a close of this app's waiting on it.
+  window.once("closed", () => { if (asked) draftShutdown.acknowledge(asked.requestId, String(rendererId)); client.dispose(); clients.delete(rendererId); agentViews.delete(rendererId); watchAgentViewsIdle(); finishClientShutdown() })
   window.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) void shell.openExternal(url); return { action: "deny" } })
   if (!agentView) installDevEval(window, isDev)
   const query = new URLSearchParams()
@@ -871,9 +895,7 @@ async function start() {
     })
   })
   // What only this process can do for the host: Mako.app's grants, window capture, agents' windows and its own update.
-  const pages = deskPageAnswers({ agentView: (previewId) => openWindow({ agentView: previewId }), frame: (frame) => desktopLink?.frame(frame) })
-  deskPages = pages.contents
-  const video = liveVideoAnswers({ directory, frame: (frame) => desktopLink?.frame(frame), page: pages.contents })
+  const pages = pageAnswers()
   // The agent's pointer over the app windows agents drive on this screen; the person watching it is the viewer.
   // Loaded at an agent's first native action, off the path to the first window.
   let agentPointer: Promise<AgentPointerOverlay> | undefined
@@ -906,7 +928,6 @@ async function start() {
       "agent-pointer": async (pointer) => (await pointerOverlay()).show(pointer),
       "agent-drive": async (drive) => ("leave" in drive && !agentDrive ? false : (await driveOverlay()).show(drive)),
       ...pages.handlers,
-      ...video.handlers,
       "update-check": () => updater.check(),
       "update-install": async () => { updater.install(); return null },
     },
@@ -917,7 +938,6 @@ async function start() {
     },
     detached: (complete) => {
       disconnect = complete ? "ended" : "lost"
-      video.forget()
       pages.forget()
       void agentPointer?.then((overlay) => overlay.dispose())
       void agentDrive?.then((overlay) => {
@@ -980,6 +1000,14 @@ async function retireOldDeskCode(): Promise<void> {
   }
 }
 
+/** This process's own pages and their video, as either link answers the host for them. */
+function pageAnswers() {
+  const pages = deskPageAnswers({ agentView: (previewId) => openWindow({ agentView: previewId }), frame: (frame) => desktopLink?.frame(frame) })
+  deskPages = pages.contents
+  const video = liveVideoAnswers({ directory, frame: (frame) => desktopLink?.frame(frame), page: pages.contents })
+  return { handlers: { ...pages.handlers, ...video.handlers }, forget() { video.forget(); pages.forget() } }
+}
+
 /** The agent views app: windows for the host that started it, while it's there, and nothing for a person. */
 async function startAgentViews() {
   app.dock?.hide()
@@ -995,17 +1023,12 @@ async function startAgentViews() {
   await app.whenReady()
   closeOnSignals()
   await serveWindows()
-  const pages = deskPageAnswers({ agentView: (previewId) => openWindow({ agentView: previewId }), frame: (frame) => desktopLink?.frame(frame) })
-  deskPages = pages.contents
-  const video = liveVideoAnswers({ directory, frame: (frame) => desktopLink?.frame(frame), page: pages.contents })
+  const pages = pageAnswers()
   desktopLink = new DesktopLink({
     socket: () => runtime.socket,
     role,
-    handlers: { ...pages.handlers, ...video.handlers },
-    detached: () => {
-      video.forget()
-      pages.forget()
-    },
+    handlers: pages.handlers,
+    detached: pages.forget,
     finished: () => leaveAgentViews("its host let it go"),
   })
   desktopLink.start()
@@ -1100,10 +1123,13 @@ async function serveWindows() {
       if (isVideoRead(channel))
         return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, channel, raw), client.link)
       const correlationId = randomUUID()
-      const early = channel === "mako:boot" ? takeEarlyBoot(client) : undefined
+      const boot = channel === "mako:boot"
+      // Its desk listens before it boots: asked now, it hears a close's ask though the host never answers this boot.
+      if (boot && closingLocally && asked && !agentViews.has(event.sender.id)) sendEvent(event.sender, asked)
+      const early = boot ? takeEarlyBoot(client) : undefined
       const encoded = (early && await early.catch(() => undefined)) ?? await invokeWithRecovery(channel, (attempt) => invokeRuntimeEncoded(runtime.socket, client.id, channel, raw, attempt, { history: true, correlationId }), client.link).catch(interruptedAnswer)
       if (encoded instanceof Object) return encoded
-      if (channel === "mako:boot") {
+      if (boot) {
         launchStep("booted")
         logLaunch()
         if (pendingCommand) { sendEvent(event.sender, { type: "app-command", command: pendingCommand }); pendingCommand = null }

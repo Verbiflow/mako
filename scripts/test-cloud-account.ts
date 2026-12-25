@@ -15,11 +15,12 @@ import { PROJECTLESS_READER } from "@mako/protocol/borrow"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { monitorNetwork } from "@mako/host/base/network-watch"
+import { timedByProgress } from "@mako/host/base/answer-progress"
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto"
 import { once } from "node:events"
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs"
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
-import { createServer, type IncomingMessage } from "node:http"
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { Agent as HttpsAgent } from "node:https"
 import { connect, createServer as createTcpServer, Socket } from "node:net"
 import type { AddressInfo } from "node:net"
@@ -29,7 +30,7 @@ import { after } from "node:test"
 import { test } from "./lib/test-share.ts"
 import diagnosticsChannel from "node:diagnostics_channel"
 import { setTimeout as delay } from "node:timers/promises"
-import { Pool, fetch as undiciFetch } from "undici"
+import { Pool, Response as UndiciResponse, fetch as undiciFetch } from "undici"
 import WebSocket, { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
 import {
@@ -54,9 +55,18 @@ import {
   PROBE_ANSWER_MS,
   SILENT_WHILE_WORKING_MS,
   TREE_NOTICES_LINK_VERSION,
+  sessionStream,
+  LIVE_FORM,
+  LIVE_FORM_PARAM,
+  declaredNumbered,
+  saidLiveForm,
 } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
-import { DirectRoutesSchema } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, DirectRoutesSchema } from "@mako/protocol/direct-routes"
+import { DirectWatchers, type DirectSink } from "@mako/host/transport/direct-server"
+import { unreservedNumbers } from "@mako/host/base/update-numbers"
+import { DIRECT_KEPT, KeptUpdates } from "@mako/host/transport/kept-updates"
+import { DirectTailSchema } from "@mako/host/contracts/direct-routes"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, noticeIdOf, type TreeEdge } from "@mako/protocol/tree-notices"
 import { QuietNoteSchema, type QuietNote } from "@mako/protocol/handoff"
@@ -66,7 +76,7 @@ import { HandoffSchema, type Handoff } from "@mako/host/contracts/thread-executi
 import { accountEventClock, FileAccountEventCursors, memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
 import { memorySecrets, secretGrantId } from "@mako/host/base/secrets"
-import { CloudAccounts, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
+import { CloudAccounts, sessionUrls, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
 import { declareCloudAccountMethods } from "@mako/host/usage/cloud-account-methods"
 import { RequestTraces } from "@mako/host/usage/request-trace"
 import { HostMethods } from "@mako/host/transport/methods"
@@ -106,8 +116,10 @@ const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.jso
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply }: {
+async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing }: {
   preferences?: (device: string) => Promise<number>
+  /** Answers each `GET /v1/sessions` itself (its `nth` from 0), as a slow path delivers it; an empty list at once without. */
+  listing?: (response: ServerResponse, nth: number) => Promise<void>
   withdrawal?: () => Promise<number>
   variableReply?: (device: string) => Promise<number>
   runtimeEnrolled?: Promise<void>
@@ -131,7 +143,11 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   const moves: Array<{ move: string; step: string; body: unknown }> = []
   /** The browsers signed in to the account, as the cloud lists them. */
   const browsers: Array<Omit<CloudBrowserSession, "method"> & { method: string | null }> = []
-  const options = { tokenSeconds: 300, clockSkewSeconds: 0, refuseTokens: false, failRefreshes: 0, rotate: false, failRemovals: 0, failCheckpoints: 0 }
+  /**
+   * `tokenDelayMs`: how much later than at once an enrolment or a token request is answered, as on a slow path.
+   * `runtimePongMs`: how much later a runtime link's ping is answered, as when its path is slower than the account's.
+   */
+  const options = { tokenSeconds: 300, clockSkewSeconds: 0, refuseTokens: false, failRefreshes: 0, rotate: false, failRemovals: 0, failCheckpoints: 0, tokenDelayMs: 0, runtimePongMs: 0 }
   /** Checkpoints kept by hash, as the Thread's records keep them. */
   const checkpoints = new Map<string, number>()
   /** The account's stream: its events, numbered, and the connections following it. */
@@ -142,6 +158,12 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   const pings = { account: 0, runtime: 0 }
   const clientPings = new Map<ServerSocket, number>()
   const silentClients = new Set<ServerSocket>()
+  /**
+   * `clientUpgrades`, `linkUpgrades`: a client's, or an account or runtime link's, upgrade is taken in and never
+   * answered, as on a path that died before the 101. `releaseLinks` ends the links' held upgrades and answers new ones.
+   */
+  const held = { clientUpgrades: false, linkUpgrades: false }
+  const heldLinks = new Set<{ destroy(): void }>()
   const eventFrame = (event: { seq: number; at: string; text: string }) =>
     encodeGatewayClientFrame({ type: "event", event: { v: PROTOCOL_VERSION, stream: `account:${account.id}`, seq: event.seq, at: event.at, event: Payload.encoded(event.text) } })
   /** The credential each refresh came with, in order. */
@@ -180,6 +202,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     for await (const chunk of request) text += chunk
     return JSON.parse(text)
   }
+  let listings = 0
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://cloud")
     calls.push(`${request.method} ${url.pathname}`)
@@ -206,9 +229,11 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
         removed: false,
       }
       devices.set(device.id, device)
+      if (options.tokenDelayMs) await sleep(options.tokenDelayMs)
       return send(201, JSON.stringify({ device: publicDevice(device), credential: device.credential, connection: token(device.id), account }))
     }
     if (request.method === "POST" && url.pathname === "/v1/devices/token") {
+      if (options.tokenDelayMs) await sleep(options.tokenDelayMs)
       if (options.failRefreshes > 0) {
         options.failRefreshes -= 1
         return send(503, JSON.stringify({ title: "The cloud is busy" }))
@@ -292,7 +317,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     if (withdrawal && request.method === "DELETE" && url.pathname === `/v1/accounts/${account.id}/sign-ins/claude/accounts/work`)
       return send(await withdrawal(), "")
     if (request.method === "GET" && url.pathname === `/v1/accounts/${account.id}/sign-ins`) return send(200, JSON.stringify({ signIns: [], kept: [] }))
-    if (url.pathname === "/v1/sessions" && request.method === "GET") return send(200, JSON.stringify({ sessions: [], seq: 0 }))
+    if (url.pathname === "/v1/sessions" && request.method === "GET") return listing ? listing(response, listings++) : send(200, JSON.stringify({ sessions: [], seq: 0 }))
     if (url.pathname === `/v1/accounts/${account.id}/github-account`) {
       if (deviceLink !== undefined) return send(200, JSON.stringify({ github: null, deviceLink: deviceLink ?? undefined }))
       return send(200, JSON.stringify({ github, projectRead: project.device ? caller.id === project.device : undefined }))
@@ -422,6 +447,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
       socket.end("HTTP/1.1 403 Forbidden\r\n\r\n")
       return
     }
+    if (calling && held.clientUpgrades) return
+    if (!calling && held.linkUpgrades) return void heldLinks.add(socket)
     wss.handleUpgrade(request, socket, head, (ws) => {
       if (runtime) return bridgeRuntime(ws, device.id)
       if (calling) return bridgeClient(ws, device.id)
@@ -451,7 +478,11 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     void gateway.connectRuntime().then((link) => {
       ws.on("message", (data) => {
         const text = String(data)
-        if (text === PING) { pings.runtime += 1; return ws.send(PONG) }
+        if (text === PING) {
+          pings.runtime += 1
+          if (!options.runtimePongMs) return ws.send(PONG)
+          return void setTimeout(() => ws.send(PONG), options.runtimePongMs)
+        }
         const frame = decodeRuntimeFrame(text)
         if (frame.type === "enroll") enrolments.push(frame)
         if (frame.type === "going-quiet") quiets.push(frame.reason)
@@ -529,6 +560,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     pings,
     clientPings,
     silentClients,
+    held,
     /** Records an event on the account's stream, as the account's object does, and sends it to every follower. */
     announce(event: AccountEvent | { type: string }, at = new Date().toISOString()) {
       const entry = { seq: accountEvents.length + 1, at, text: JSON.stringify(event) }
@@ -569,6 +601,13 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     clients: () => [...sockets].filter(([, held]) => held.kind === "client").map(([socket]) => socket),
     dropAll: () => {
       for (const socket of sockets.keys()) socket.terminate()
+    },
+    /** How many of the links' upgrades are held unanswered now. */
+    heldLinks: () => heldLinks.size,
+    releaseLinks: () => {
+      held.linkUpgrades = false
+      for (const socket of heldLinks) socket.destroy()
+      heldLinks.clear()
     },
     closeAll: (code: number) => {
       for (const socket of sockets.keys()) goodbye(socket, code)
@@ -861,6 +900,101 @@ test("after a sleep, a call to the cloud never waits on a pooled connection the 
   // nothing came back.
   const stranded = logged.find((fields) => fields.outcome === "unreachable")
   assert.match(String(stranded?.reached), /^went out after \d+ ms on a connection kept from \d+ calls \(open \d+ ms, quiet \d+ ms since its last answer\); no answer in \d+ ms$/, JSON.stringify(stranded))
+})
+
+test("the account's list is read to its end however long it takes while it keeps arriving, and fails once it stops", { timeout: 40_000 }, async () => {
+  // As on a 64 kbit/s link: a list a few hundred rows long arrives over 18 s, longer than a call waits for its answer
+  // to begin (15 s). Beside it, a list whose bytes stop partway. One deadline over headers and body failed the first.
+  const sent = { moving: 0, stalled: 0 }
+  const cloud = await fakeCloud({
+    listing: async (response, nth) => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"seq":7,"sessions":[],"archived":[],"pad":"`)
+      if (nth === 1) {
+        response.write("x".repeat(1_000))
+        sent.stalled = 1_000
+        return
+      }
+      for (let at = 0; at < 36; at += 1) {
+        await sleep(500)
+        response.write("x".repeat(1_000))
+        sent.moving += 1_000
+      }
+      response.end(`"}`)
+    },
+  })
+  const mac = await signedIn(cloud)
+  const started = performance.now()
+  const moving = mac.accounts.sessionListings().then((listing) => ({ listing, ms: performance.now() - started }))
+  await waitFor(() => sent.moving > 0, "the first list's bytes")
+  const stalledAt = performance.now()
+  const stalled = mac.accounts.sessionListings().then(() => ({ ms: -1 }), (error: Error) => ({ error, ms: performance.now() - stalledAt }))
+  const slow = await moving
+  assert.equal(slow.listing.seq, 7)
+  assert.equal(sent.moving, 36_000)
+  assert.ok(slow.ms > 17_000, `the list took ${Math.round(slow.ms)} ms, longer than 15 s`)
+  const stop = await stalled
+  assert.ok("error" in stop, "a list whose bytes stopped fails")
+  assert.match(stop.error.message, /stopped arriving: nothing for 15 seconds after \d+ bytes/)
+  assert.ok(stop.ms < 18_000, `it failed ${Math.round(stop.ms)} ms after it was asked, soon after its bytes stopped`)
+})
+
+test("an answer's body is timed by its progress: its headers by their deadline, a stall promptly, a slow reader never", async () => {
+  const stallMs = 300
+  const chunks: Array<{ wait: number; bytes: number } | "stall"> = []
+  const server = createServer(async (_request, response) => {
+    const plan = chunks.splice(0)
+    if (plan[0] === "stall" && plan.length === 1) return // never answers: the headers' deadline ends it
+    response.writeHead(200, { "content-type": "application/octet-stream" })
+    for (const step of plan) {
+      if (step === "stall") return
+      await sleep(step.wait)
+      response.write(Buffer.alloc(step.bytes, 1))
+    }
+    response.end()
+  })
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  after(() => { server.closeAllConnections(); server.close() })
+  // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const pool = new Pool(url)
+  after(() => pool.close())
+  const read = (headersMs: number) => timedByProgress((signal) => undiciFetch(url, { signal, dispatcher: pool }), {
+    headersBy: AbortSignal.timeout(headersMs),
+    stallMs,
+    rebuild: (body, from) => new UndiciResponse(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
+    stalled: ({ received }) => new Error(`stalled after ${received} bytes`),
+  })
+  const bytesOf = async (response: Awaited<ReturnType<typeof read>>) => (await response.arrayBuffer()).byteLength
+
+  // Moving: twelve chunks 150 ms apart take 1.8 s, six times the stall deadline and longer than the headers' 1 s.
+  chunks.push(...Array.from({ length: 12 }, () => ({ wait: 150, bytes: 512 })))
+  const moving = await read(1_000)
+  assert.equal(moving.status, 200)
+  assert.equal(await bytesOf(moving), 12 * 512)
+
+  // Stalled: two chunks, then nothing; it fails a stall's time after the last.
+  chunks.push({ wait: 0, bytes: 100 }, { wait: 50, bytes: 100 }, "stall")
+  const stalled = await read(1_000)
+  const asked = performance.now()
+  await assert.rejects(bytesOf(stalled), /stalled after 200 bytes/)
+  const failedIn = performance.now() - asked
+  assert.ok(failedIn >= stallMs && failedIn < stallMs + 400, `it failed ${Math.round(failedIn)} ms in`)
+
+  // A reader that waits longer than the stall deadline between reads while the bytes are already here isn't failed.
+  chunks.push({ wait: 0, bytes: 64 }, { wait: 0, bytes: 64 })
+  const patient = await read(1_000)
+  const reader = patient.body!.getReader()
+  const first = await reader.read()
+  let total = first.value?.byteLength ?? 0
+  await sleep(stallMs * 3)
+  for (let next = await reader.read(); !next.done; next = await reader.read()) total += next.value.byteLength
+  assert.equal(total, 128)
+
+  // No headers: the headers' deadline ends it as before, with its own error.
+  chunks.push("stall")
+  await assert.rejects(read(200), { name: "TimeoutError" })
 })
 
 test("a call that fails says whether it ever left this Mac, and on which connection", async () => {
@@ -2002,6 +2136,7 @@ test("cancelling closes the loopback listener; a code that fails to enroll says 
   const state = await mac.until((entry) => entry.status === "signed-out", "failed")
   assert.equal(state.status === "signed-out" && state.notice?.kind, "failed")
   assert.match(state.status === "signed-out" ? (state.notice?.message ?? "") : "", /sign-in code isn't valid/)
+  assert.equal(mac.accounts.dialRoundTrip(), undefined, "a refused enrolment gave no token, so it times no dial")
 })
 
 test("a reconnect over in seconds, after a deploy or a network change, is never shown", async () => {
@@ -2070,6 +2205,159 @@ test("the runtime's link comes back by itself and claims its Threads, so the gat
   assert.ok(connected(mac.accounts.account().state), "and no one saw it")
 })
 
+test("a viewer connection whose upgrade the cloud never answers is given up a dial past the account link's round trip, not half a minute later", async () => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud, { direct: false })
+  try {
+    await waitFor(() => cloud.subscribes.length > 0, "the account link's subscription")
+    cloud.held.clientUpgrades = true
+    const session = mac.accounts.session()
+    const stream = sessionStream("elsewhere", "first")
+    const watch = session.subscribe({ stream, after: 0 })
+    const ended = watch.next()
+    const began = performance.now()
+    let settled = false
+    ended.then(() => (settled = true), () => (settled = true))
+    // A follower of a conversation at work asks after each silence; here, often, so the bound is what's measured.
+    while (!settled && performance.now() - began < 10_000) {
+      session.probe(stream, PROBE_ANSWER_MS)
+      await sleep(100)
+    }
+    const tookMs = performance.now() - began
+    await assert.rejects(ended, { name: "LinkClosedError" }, "given up")
+    // The account link's round trip on loopback is milliseconds: its slack, a dial's 3 s besides its round trips (for a
+    // lost handshake packet, a fresh name lookup and the gateway's own work) and three of them, not three of 10 s.
+    assert.ok(tookMs < PROBE_ANSWER_MS + 3_000 + 3_000, `given up ${Math.round(tookMs)} ms after the dial`)
+    session.close()
+  } finally { await mac.accounts.close() }
+})
+
+test("a viewer's dial is timed at the links' round trip; at what its token's request took only while no link shows one, and not after a wake", async () => {
+  const cloud = await fakeCloud()
+  // The enrolment brings the first token: answered a second late, its request took far longer than loopback's round trip.
+  const TOKEN_DELAY_MS = 1_000
+  cloud.options.tokenDelayMs = TOKEN_DELAY_MS
+  const mac = await signedIn(cloud, { direct: false })
+  cloud.options.tokenDelayMs = 0
+  try {
+    await waitFor(() => cloud.subscribes.length > 0, "the account link's subscription")
+    const linked = mac.accounts.dialRoundTrip()
+    assert.ok(linked !== undefined && linked < 100, `the account link's loopback round trip, not the request's second: ${linked}`)
+    // The links go, and their next upgrades aren't answered: nothing closer shows the path than the token's request.
+    cloud.held.linkUpgrades = true
+    cloud.dropAll()
+    await waitFor(() => !mac.accounts.accountHeard(), "the account link gone")
+    const token = mac.accounts.dialRoundTrip()
+    assert.ok(token !== undefined && token >= TOKEN_DELAY_MS && token < TOKEN_DELAY_MS + 500, `the enrolment's request while no link shows one: ${token}`)
+    mac.accounts.wake()
+    assert.equal(mac.accounts.dialRoundTrip(), undefined, "a wake drops what the request took on the path before it")
+    cloud.releaseLinks()
+    await waitFor(() => mac.accounts.dialRoundTrip() !== undefined, "a link back, showing its round trip")
+    const back = mac.accounts.dialRoundTrip()
+    assert.ok(back !== undefined && back < 100, `the links' round trip again: ${back}`)
+  } finally { await mac.accounts.close() }
+})
+
+test("a token asked for before the network changed doesn't time a dial after it: it measured the path before", async () => {
+  const cloud = await fakeCloud()
+  let notify = () => {}
+  const mac = await signedIn(cloud, { direct: false, watchNetwork: async (changed, signal) => { notify = changed; await once(signal, "abort") } })
+  try {
+    await waitFor(() => cloud.subscribes.length > 0, "the account link's subscription")
+    // The links' tokens expire, and their next upgrades aren't answered, so only the refresh could show a round trip.
+    const TOKEN_DELAY_MS = 1_000
+    cloud.options.tokenDelayMs = TOKEN_DELAY_MS
+    cloud.held.linkUpgrades = true
+    const refreshes = () => cloud.calls.filter((call) => call === "POST /v1/devices/token").length
+    const before = refreshes()
+    cloud.closeAll(4001)
+    await waitFor(() => refreshes() > before, "the links' refresh after their tokens expired")
+    // The network changes while the refresh is out; the links are told after the burst's 200 ms. The refresh is timed,
+    // or not, before the link dials with its token, so the dial, held, says the answer was taken.
+    notify()
+    await waitFor(() => cloud.heldLinks() > 0, "the link's dial with the refreshed token")
+    assert.equal(mac.accounts.dialRoundTrip(), undefined, "the refresh answered after the change times nothing")
+    cloud.releaseLinks()
+  } finally { await mac.accounts.close() }
+})
+
+test("a viewer's dial is timed at the longer of the two links' round trips, not the account link's alone", async () => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud, { runtime: laptop, direct: false })
+  try {
+    await waitFor(() => cloud.enrolments.length > 0, "the runtime link's enrolment")
+    // The runtime link's path is slower: a wake measures both links afresh from their answers.
+    const PONG_MS = 300
+    cloud.options.runtimePongMs = PONG_MS
+    mac.accounts.wake()
+    // Looked at until the runtime link's late answer shows, for 5 s: what it was then says which link timed the dial.
+    let timed = mac.accounts.dialRoundTrip()
+    for (const deadline = Date.now() + 5_000; (timed ?? 0) < PONG_MS && Date.now() < deadline; timed = mac.accounts.dialRoundTrip()) await sleep(10)
+    assert.ok(timed !== undefined && timed >= PONG_MS, `the dial is timed at ${timed} ms: the account link's loopback, not the runtime link's ${PONG_MS} ms and its variation`)
+    cloud.options.runtimePongMs = 0
+  } finally { await mac.accounts.close() }
+})
+
+test("a token refused by a busy cloud times no dial: only a request given a token measures the path", async () => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud, { direct: false })
+  try {
+    await waitFor(() => cloud.subscribes.length > 0, "the account link's subscription")
+    // The links' tokens expire and every refresh is answered 503; their upgrades wouldn't be answered either.
+    cloud.held.linkUpgrades = true
+    cloud.options.failRefreshes = 1_000
+    const refreshes = () => cloud.calls.filter((call) => call === "POST /v1/devices/token").length
+    cloud.closeAll(4001)
+    await waitFor(() => !mac.accounts.accountHeard(), "the account link gone")
+    // A wake drops the enrolment's time; the refreshes asked after it are refused.
+    mac.accounts.wake()
+    const before = refreshes()
+    // A second refresh is asked only once the first's 503 was taken.
+    await waitFor(() => refreshes() >= before + 2, "a second refresh after the wake, once the first was refused")
+    assert.equal(mac.accounts.dialRoundTrip(), undefined, "the 503s time nothing")
+    cloud.options.failRefreshes = 0
+    cloud.releaseLinks()
+  } finally { await mac.accounts.close() }
+})
+
+test("what a token's request took stands for a minute, as a link's round trip does, and one taken across a stall counts for nothing", async (t) => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud, { direct: false })
+  const realNow = performance.now.bind(performance)
+  let ahead = 0
+  t.mock.method(performance, "now", () => realNow() + ahead)
+  try {
+    await waitFor(() => cloud.subscribes.length > 0, "the account link's subscription")
+    cloud.held.linkUpgrades = true
+    cloud.dropAll()
+    await waitFor(() => !mac.accounts.accountHeard(), "the account link gone")
+    assert.ok(mac.accounts.dialRoundTrip() !== undefined, "the enrolment's time, with no link open")
+    ahead = 61_000
+    const old = mac.accounts.dialRoundTrip()
+    ahead = 0
+    assert.equal(old, undefined, "a minute on, it no longer stands for the path")
+    // The links come back; then their tokens expire, and the refresh is answered while the clock moves on 10 s (a
+    // stalled process, a sleep): it measured the pause, not the path.
+    cloud.releaseLinks()
+    await waitFor(() => mac.accounts.accountHeard(), "the account link back after its upgrades were released")
+    cloud.held.linkUpgrades = true
+    cloud.options.tokenDelayMs = 300
+    const refreshes = () => cloud.calls.filter((call) => call === "POST /v1/devices/token").length
+    const before = refreshes()
+    cloud.closeAll(4001)
+    await waitFor(() => refreshes() > before, "the link's refresh after its token expired")
+    ahead = 10_000
+    // The refresh is timed before the link dials with its token, so the dial, held, says the answer was taken.
+    await waitFor(() => cloud.heldLinks() > 0, "the link's dial with the refreshed token")
+    assert.equal(mac.accounts.dialRoundTrip(), undefined, "the stalled refresh times nothing, and the enrolment's time is gone")
+    cloud.options.tokenDelayMs = 0
+    cloud.releaseLinks()
+  } finally {
+    ahead = 0
+    await mac.accounts.close()
+  }
+})
+
 test("a runtime link silent while it sends what another device watches is asked whether it's alive: one that answers is kept, a stalled one is replaced within seconds", async () => {
   const cloud = await fakeCloud()
   const mac = await signedIn(cloud, { runtime: laptop })
@@ -2088,8 +2376,10 @@ test("a runtime link silent while it sends what another device watches is asked 
     mac.accounts.liveSent()
     await waitFor(() => cloud.enrolments.length === 2, "replaced by a new link")
   })
-  // Found by its probe going unanswered (1.5 s), and by no longer wait: what ran out, not the runner's clock.
-  assert.deepEqual(stallWaits.filter((ms) => ms >= 1_000), [1_500], `found in ${Date.now() - stalled} ms, by its probe`)
+  // Found by its probe going unanswered (1.5 s past the link's loopback round trip, a few milliseconds), and by no
+  // longer wait: what ran out, not the runner's clock.
+  const ranOutMs = stallWaits.filter((ms) => ms >= 1_000)
+  assert.ok(ranOutMs.length === 1 && ranOutMs[0]! >= 1_500 && ranOutMs[0]! < 1_600, `found in ${Date.now() - stalled} ms, by its probe: ${ranOutMs.join(", ")} ms ran out`)
 })
 
 test("a device removed while its runtime is connected signs out, and its runtime stops", async () => {
@@ -2427,6 +2717,15 @@ test("a device removed while its session is open signs out, and its session's co
   assert.equal(later.ok, false, "a signed-out device's session calls nothing")
 })
 
+test("a Mac's sessions ask both routes to another device for the owner's numbers, in the live form its followers read", () => {
+  const endpoint = { kind: "runtime", runtimeId: "d-studio" } as const
+  const routes = [["gateway", sessionUrls.gateway(endpoint, "https://cloud.example.com"), LIVE_FORM], ["direct", sessionUrls.direct(endpoint, { url: "https://192.0.2.10:4100" }), DIRECT_LIVE_FORM]] as const
+  for (const [route, url, form] of routes) {
+    assert.equal(declaredNumbered(url), true, `${route}: it reads the owner's numbers`)
+    assert.equal(saidLiveForm(url.searchParams.get(LIVE_FORM_PARAM)), form, `${route}: in the form its followers read`)
+  }
+})
+
 test("another device removed from the account is never reached directly again by this Mac's sessions", async () => {
   const cloud = await fakeCloud()
   const mac = await signedIn(cloud, { runtime: laptop })
@@ -2503,6 +2802,52 @@ test("another device removed from the account loses its direct connections to th
   assert.equal(await open(removed).opening, 403, "and it's refused from then on")
   assert.equal(stays.socket.readyState, WebSocket.OPEN, "another device's connection carries on")
   stays.socket.close()
+})
+
+test("a device answers what its direct route sent, through its registered call, only of a conversation it still publishes", async () => {
+  const cloud = await fakeCloud()
+  delete process.env.MAKO_CLOUD_URL
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  const opened: string[] = []
+  const unused = async (): Promise<never> => {
+    throw new Error("Not used by the account")
+  }
+  const machine: Machine = { kind: "present", offer: unused, reveal: unused, open: unused, openUrl: async (url) => void opened.push(url), chooseFolder: unused, defaultBrowser: unused, thumbnail: unused }
+  // The host's Session publisher, as far as the direct route sees it: where its watchers are, what it keeps of each
+  // conversation for them, and what it still publishes.
+  let watchers: DirectSink | undefined
+  const kept = new KeptUpdates(unreservedNumbers(1_000))
+  const published = new Set(["c"])
+  const account = declareCloudAccountMethods(methods, {
+    environment: { dataRoot: join(scratch, randomUUID()), version: "0.4.0", build: { makoCloud: cloud.url } },
+    secrets: { secrets: secrets(), adoptLegacy: () => {} },
+    machine,
+    emit: () => {},
+    fixture: false,
+    jobs: new HostJobs(),
+    sessions: { report: () => {}, linked: () => {}, watch: () => {}, direct: (sink) => {
+      sink?.from({ head: (id) => kept.head(id), open: (id) => kept.open(id), since: (id, after, reads) => kept.since(id, after, reads), unwatched: (id) => kept.drop(id) })
+      watchers = sink ?? watchers
+    }, published: (conversation) => published.has(conversation) },
+    directRoutes: { addresses: () => ["127.0.0.1"], tailscale: async () => ({ code: 127, stdout: "" }) },
+  })
+  after(() => account.stop())
+  await methods.invoke("mako:cloud-sign-in", [])
+  await cloud.approve(opened[0] ?? "")
+  await waitFor(() => watchers !== undefined, "this Mac's direct watchers up")
+  const direct = watchers
+  assert.ok(direct instanceof DirectWatchers)
+  const [head] = direct.watch("c", "phone", 0)
+  assert.ok(head?.type === "event")
+  const place = head.event.seq
+  const n = kept.number("c")
+  kept.keep("c", { n, text: "one" }, DIRECT_KEPT)
+  direct.live("c", "one", { n })
+  const asked = async () => DirectTailSchema.nullable().parse(JSON.parse(String(await methods.invoke("mako:direct-tail", ["c", place, DIRECT_LIVE_FORM]))))
+  assert.deepEqual(await asked(), { head: place + 1, lines: ["one"] })
+  // Archived, or no longer shared, while it's kept: the call says nothing of it.
+  published.delete("c")
+  assert.equal(await asked(), null)
 })
 
 test("a late 401 never retries another enrollment’s sign-in withdrawal", async () => {

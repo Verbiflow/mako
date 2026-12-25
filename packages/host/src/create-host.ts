@@ -323,6 +323,8 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
         },
         media: () => core.current()?.media,
         linked: async (link) => (await core.load("the machine's link")).machineLinked(link),
+        // Before the core loads, no preferences request was made that a pause could have lost.
+        resumed: () => core.current()?.machineResumed(),
         restore: async (link, generation) => (await core.load("restore the Thread's save")).restoreMachineSave(link, generation),
         // Once the core has loaded; before then nothing works, so there's nothing to save.
         saves: {

@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
+import { WHOLE_LIVE_FORM } from "@mako/protocol/live-form"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
 import { DirectWatchers } from "@mako/host/transport/direct-server"
 import { SESSION_MEMORY_SCHEMA, SessionMemory } from "@mako/host/threads/session-memory"
@@ -1052,7 +1053,7 @@ async function idleRaces(): Promise<void> {
   const closed: string[] = []
   const starts: { id: string; resume?: string }[] = []
   const link = await createFakeGateway().connectRuntime()
-  const direct = new DirectWatchers<string>("d-" + randomUUID(), () => {}, () => 1)
+  const direct = new DirectWatchers<string>("d-" + randomUUID(), () => {}, () => ({ form: WHOLE_LIVE_FORM, numbered: false }))
   const publisher = new SessionPublisher({ rows: () => [] })
   publisher.linked({ link, served: { version: 28, live: () => true, sessions: () => true, ephemeral: () => true } })
   publisher.direct(direct)
