@@ -110,7 +110,7 @@ export class HeldWrites<T> {
 
   /**
    * The writes on their way now that windows show: each answer sent or held, and each message held. A window's own call
-   * may have stopped waiting (45 s) while the first try still repeats (`sendWithRepeats`) or after it was held. One
+   * may have timed out while the first try still repeats (`sendWithRepeats`) or after it was held. One
    * taken back while a try was on its way stays until that try ends, since it may still land; one stopped while it
    * waited ends now, though its end is said a moment later.
    */
