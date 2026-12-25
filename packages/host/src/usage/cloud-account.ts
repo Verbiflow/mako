@@ -189,6 +189,15 @@ const ANSWER_STALL_MS = 15_000
  * length the answer gives can't serve: the cloud's edge compresses JSON and then says none.
  */
 const ANSWER_SLOWEST = { graceMs: 60_000, bytesPerSecond: 1_000 }
+/**
+ * What a caller is told of an answer whose body stopped arriving, or that nobody began to read within a stall's time
+ * of its headers (`timedByProgress`): as unreachable as no answer, not a refusal, so a caller that asks again on the
+ * cloud's return (the account's list) does. What it stalled on stays in the call's line, not in these words.
+ */
+export const ANSWER_CUT = {
+  stalled: () => new CloudAccountError("The Mako cloud's answer stopped arriving.", "unreachable"),
+  unread: () => new CloudAccountError("The Mako cloud's answer wasn't read in time.", "unreachable"),
+}
 const NETWORK_BURST_MS = 200
 /** Freshness for background refreshes; the last account reading survives this deadline. */
 export const CLOUD_FIN_LIMITS_MS = 30_000
@@ -3202,10 +3211,8 @@ export class CloudAccounts {
               status = from.status
               return new Response(body, { status: from.status, statusText: from.statusText, headers: from.headers })
             },
-            // An answer that went quiet, or that nobody read, is as unreachable as none: not a refusal.
-            unread: () => new CloudAccountError("The Mako cloud's answer wasn't read in time.", "unreachable"),
-            // What it stalled on stays in the call's line (`ended`); the words its caller may show say only what happened.
-            stalled: () => new CloudAccountError("The Mako cloud's answer stopped arriving.", "unreachable"),
+            unread: ANSWER_CUT.unread,
+            stalled: ANSWER_CUT.stalled,
             ended,
           })
         } catch (error) {

@@ -78,7 +78,7 @@ import { HandoffSchema, type Handoff } from "@mako/host/contracts/thread-executi
 import { accountEventClock, FileAccountEventCursors, memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
 import { memorySecrets, secretGrantId } from "@mako/host/base/secrets"
-import { CloudAccounts, sessionUrls, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
+import { ANSWER_CUT, CloudAccounts, sessionUrls, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
 import { declareCloudAccountMethods } from "@mako/host/usage/cloud-account-methods"
 import { CloudAccountError, cloudFailure, retryAfterMs, SignedOut } from "@mako/host/usage/cloud-failure"
 import { ACCOUNT_USAGE_PATH } from "@mako/protocol/account-usage"
@@ -1310,6 +1310,16 @@ test("the account's list and a checkpoint are read to their ends while they keep
   assert.deepEqual({ ...stalledBody, receivedBytes: 0, ms: 0 }, { route: "sessions.list", outcome: "stalled", stall: "silent", status: 200, receivedBytes: 0, ms: 0, correlationId: stalledBody?.correlationId })
   assert.ok(stalledBody && stalledBody.receivedBytes >= 1_000 && stalledBody.ms > 15_000)
   assert.ok(lists.some((call) => call.correlationId === stalledBody?.correlationId && call.outcome === "ok"), "under the ID its call was reported with")
+})
+
+test("an answer cut off as it stalled, or as nobody read it, is unreachable to its caller, never a refusal", () => {
+  // A body's reader is told these (`timedByProgress`): the list asks again for them once the cloud is back, as for no answer.
+  for (const [cut, words] of [[ANSWER_CUT.stalled, "The Mako cloud's answer stopped arriving."], [ANSWER_CUT.unread, "The Mako cloud's answer wasn't read in time."]] as const) {
+    const error = cut()
+    assert.ok(error instanceof CloudAccountError)
+    assert.equal(error.message, words)
+    assert.equal(cloudFailure({ error }), "unreachable")
+  }
 })
 
 test("the host stopping ends a cloud answer whose body is still arriving", { timeout: 40_000 }, async () => {
