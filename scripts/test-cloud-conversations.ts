@@ -3957,6 +3957,15 @@ async function soon(what: string, check: () => boolean | Promise<boolean>): Prom
   }
 }
 
+/** `promise` once it settles, failing in turns rather than hanging when nothing ends it: timers may be mocked. */
+async function settles<T>(what: string, promise: Promise<T>): Promise<T> {
+  let done = false
+  const watched = promise.finally(() => { done = true })
+  watched.catch(() => undefined)
+  await soon(what, () => done)
+  return watched
+}
+
 /** Runs the repeats of a call whose link is down (`sendWithRepeats`, about 29 s of them) at once. */
 async function outlastRepeats(t: TestContext): Promise<void> {
   for (let step = 0; step < 12; step++) {
@@ -3989,7 +3998,7 @@ for (const lost of ["before the owner took it", "after the owner took it"] as co
     peer.control.online = true
     peer.control.linkDown = false
     peer.link()
-    assert.ok((await sent).handled)
+    assert.ok((await settles("the answer's call ends", sent)).handled)
     assert.ok((await again).handled)
     assert.deepEqual(peer.answers, ["approval"], "the owner takes it once")
     assert.equal(answered().length, tries + 1, "it went again once")
@@ -4370,6 +4379,23 @@ test("the kept answers' file holds each answer's words once and never grows past
   assert.deepEqual(await new KeptAnswers(large, () => {}).left(), [], "not sent again")
 })
 
+test("the kept answers' bound counts the file's wrapper and the comma between two answers, to the byte", async () => {
+  const file = join(scratch, randomUUID(), "kept-answers.json")
+  const kept = new KeptAnswers(file, () => {})
+  const ids = { correlationId: randomUUID(), operationId: randomUUID() }
+  const answer = (requestId: string, feedback: string) => ({ owner: "d-owner", account: "account", device: "device", conversationId: "conversation",
+    channel: "mako:live-permission" as const, args: ["conversation", requestId, { kind: "choice", optionId: "allow", feedback }], ...ids })
+  await kept.keep(answer("first", "x".repeat(1000)))
+  const first = (await readFile(file)).byteLength
+  // The second answer's own bytes, its words aside; with the comma before it, the file is then exactly the bound.
+  const bare = Buffer.byteLength(JSON.stringify(answer("second", "")))
+  const fill = KEPT_BYTES - first - 1 - bare
+  await kept.keep(answer("second", "y".repeat(fill + 1)))
+  assert.equal((await readFile(file)).byteLength, first, "a byte past the bound isn't kept")
+  await kept.keep(answer("second", "y".repeat(fill)))
+  assert.equal((await readFile(file)).byteLength, KEPT_BYTES, "kept up to the bound's last byte")
+})
+
 /** What the host told its windows of the writes it's sending (`held-writes`). */
 function heldTold(events: RuntimeEvent[]) {
   return events.filter((event) => event.type === "held-writes").map((event) =>
@@ -4396,7 +4422,7 @@ test("a held answer goes again only when its own device may be back, never at an
   // The owner's own events say it's there: the answer goes once more, and its first reply is the answer.
   peer.control.online = true
   peer.batch()
-  assert.ok((await sent).handled)
+  assert.ok((await settles("the answer's call ends", sent)).handled)
   assert.equal(peer.gatewayCalls.filter((op) => op === "host.live-permission").length, tries + 1)
   assert.deepEqual(peer.answers, ["approval"])
 })
@@ -4414,7 +4440,7 @@ test("the host tells every window which answers it's sending, and how a held one
   peer.control.online = true
   peer.control.linkDown = false
   peer.link()
-  assert.ok((await sent).handled)
+  assert.ok((await settles("the answer's call ends", sent)).handled)
   assert.deepEqual(heldTold(peer.events).at(-1), { type: "held-writes", held: [], ended: { ...answer, outcome: "taken" } })
   assert.deepEqual((await peer.router.heldWrites()), [])
 })
@@ -4468,7 +4494,7 @@ test("an answer to a device whose link blips is kept by the gateway for its next
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.deepEqual(peer.answers, [])
   await peer.ownerLinks()
-  assert.ok((await sent).handled)
+  assert.ok((await settles("the answer's call ends", sent)).handled)
   assert.deepEqual(peer.answers, ["approval"], "taken once, on its next link")
   assert.deepEqual(peer.gatewayCalls.slice(calls), ["host.live-permission"], "sent once from here, and nothing asked whether the device is back")
 })
@@ -4486,7 +4512,7 @@ test("an answer on its way as its device's link drops is carried to its next lin
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.deepEqual((await peer.router.heldWrites()), [{ kind: "answer", conversationId: peer.first.conversation, requestId: "approval" }], "on its way, not held waiting here")
   await peer.ownerLinks()
-  assert.ok((await sent).handled)
+  assert.ok((await settles("the answer's call ends", sent)).handled)
   assert.deepEqual(peer.answers, ["approval"], "taken once, on its next link")
   assert.deepEqual(peer.gatewayCalls.slice(calls), ["host.live-permission"], "sent once from here, and nothing asked whether the device is back")
 })
@@ -4524,7 +4550,7 @@ test("an answer whose device stayed away past the quiet threshold with it on its
   assert.deepEqual(new Set(peer.gatewayCalls.slice(calls)), new Set(["host.live-permission"]))
   await peer.ownerLinks()
   peer.wake(3)
-  assert.ok((await sent).handled)
+  assert.ok((await settles("the answer's call ends", sent)).handled)
   assert.deepEqual(peer.answers, ["approval"], "taken once, once it woke")
   assert.equal(peer.gatewayCalls.length, waiting + 1, "sent once more as it woke")
   assert.equal(new Set(peer.gatewayIds.slice(calls)).size, 1, "every try the same operation")
@@ -5423,7 +5449,7 @@ test("a peer route cannot duplicate a queued prompt or redirect a send whose out
     assert.deepEqual(peer.direct, [], "a new route alone sends nothing")
     peer.refused.resolve()
     if (unknown) await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed)
-    else assert.ok((await sent).handled)
+    else assert.ok((await settles("the answer's call ends", sent)).handled)
     await new Promise<void>((resolve) => setImmediate(resolve))
     // Refused unapplied, it's sent once more, to the same owner, now back on the new route (`RELINK_MS`), and never
     // also queued; one whose outcome is unknown is neither sent again nor queued.

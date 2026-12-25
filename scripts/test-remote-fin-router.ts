@@ -302,6 +302,27 @@ test("an answer a stopped host was sending to a Fin it can't open yet waits, and
   await t.waitFor(async () => assert.deepEqual(await kept(), []), { timeout: 3_000 })
 })
 
+test("an answer a stopped host was sending to a Fin it can't open yet is let go once the Fin's parent is no longer listed", async (t) => {
+  const d = await desk(t)
+  const fin = d.first
+  const kept = async () => JSON.parse(await readFile(join(d.root, "kept-answers.json"), "utf8")).answers
+  await d.restart(async (folder) => {
+    d.off()
+    await writeFile(join(folder, "kept-answers.json"), JSON.stringify({ version: 1, answers: [{
+      owner: "d-" + d.mac, account: "account", device: d.windows, conversationId: fin.conversation, channel: "mako:live-permission",
+      args: [fin.conversation, "approval", { kind: "choice", optionId: "allow" }], correlationId: randomUUID(), operationId: randomUUID(),
+      fin: { parent: d.parent, thread: fin.thread },
+    }] }))
+  })
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal((await kept()).length, 1, "it waits for its Fin while the parent is listed")
+  // The parent leaves the list: nothing can open its Fin here now, so the answer goes with it, and off the disk.
+  d.rows.length = 0
+  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+  await t.waitFor(async () => assert.deepEqual(await kept(), []), { timeout: 3_000 })
+  assert.deepEqual(d.permissions, [])
+})
+
 test("a confirmed live lookup persists independently of whether its native copy has arrived", async (t) => {
   const d = await desk(t)
   assert.equal((await d.bridge.remoteFin(d.parent, d.first.thread))?.session.id, d.first.conversation)
