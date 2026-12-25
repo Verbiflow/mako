@@ -52,7 +52,9 @@ import { storeReader } from "./decode-compare.ts"
  *                                          drops each copy's versions but its newest and the one the account holds,
  *                                          then repacks: what only they named is dropped and mostly dead packs
  *                                          rewritten; --dry-run reads the store read-only and says what that would
- *                                          drop and give back; --vacuum gives the index's freed pages back to the disk
+ *                                          drop and give back; --vacuum gives the index's freed pages back to the disk.
+ *                                          Quit Mako first: a running one's push keeps what it carries only in its own
+ *                                          memory, and this would drop it (Mako drops the rest itself, once)
  *   stats                                  units, versions, chunks, bytes before and after compression
  *   verify                                 read every chunk back and check its hash
  *

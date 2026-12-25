@@ -178,8 +178,6 @@ export class ReadingCopies {
   #stopped = false
   /** The repack under way (`#tidy`). */
   #tidying: Promise<void> | undefined
-  /** The store whose superseded versions were dropped since it opened (`#tidy`). */
-  #swept: RecordStore | null = null
 
   constructor(
     folder: string,
@@ -348,11 +346,9 @@ export class ReadingCopies {
   }
 
   /**
-   * Once the store opens, its superseded versions dropped (`RecordStore.supersede`). A push keeps the version it carries
-   * only in memory (`RecordStoreCore.pushing`), so one a capture superseded while the push waited stayed for good when
-   * the host quit or crashed before the push ended: it goes now. Each copy's newest version stays, and the one a remote
-   * holds, the only one whose chunks a push leaves out, and one a push since carries, each judged in the store's turn.
-   * A store of copies keeps a version or two of each, so this reads a few thousand rows.
+   * The versions a build before kept in the store, dropped once (`RecordStore.supersedeBacklog`): a turn of the store
+   * at a time with the loop turning between, after the first look, never on the way to it. Done in a store, it reads
+   * one row: what a capture or push supersedes goes as it does.
    *
    * At most daily, the store's repack (`RecordStore.repack`): the chunks only superseded versions named dropped, and
    * packs mostly dead rewritten. Not laid out by session, which a copy read whole never needs; no sweep of every chunk.
@@ -361,12 +357,8 @@ export class ReadingCopies {
     if (this.#tidying || this.#stopped) return
     const marker = join(this.#folder, TIDIED)
     this.#tidying = (async () => {
-      const store = this.#open()
-      if (this.#swept !== store) {
-        this.#swept = store
-        const swept = await store.supersede()
-        if (swept.versions) this.#log("info", "copies' superseded versions dropped", { versions: swept.versions, units: swept.units, ms: swept.ms })
-      }
+      const swept = await this.#open().supersedeBacklog()
+      if (swept.versions) this.#log("info", "copies' superseded versions dropped", { versions: swept.versions, units: swept.units, ms: swept.ms })
       const last = Number((await readFile(marker, "utf8").catch(() => "")) || 0)
       if (this.#now() - last < TIDY_EVERY_MS || this.#stopped) return
       await writeFile(marker, String(this.#now()))

@@ -183,9 +183,11 @@ chunk again. However the push ends, it lets go of its own pin (`pushEnded`),
 and a version it carried that the account didn't take goes once a capture
 superseded it; one another push still carries stays. So a device offline for a
 day keeps two versions of a copy, the account's and the newest, not one for
-each push that failed. Pins live in memory: a quit or crash mid-push leaves
-the version it carried, and the copies' store drops such versions each time it
-opens (`RecordStore.supersede`, `test/copy-chunks.mjs`). In a burst of 180
+each push that failed. Pins live in memory: a version a quit or crash
+mid-push left goes at the copy's next capture, which judges the few versions
+before it. The versions a build before kept go once, a turn of the store at a
+time with the loop turning between (`supersedeBacklog`), and a store swept to
+its end, or made by this build, is never walked again (`test/copy-chunks.mjs`). In a burst of 180
 captures, a copy's 90 posts cost 1,483,302 bytes on main, 699,081 of them
 chunks the account held. They now cost 227,627, under twice what the
 original's posts cost for the same writes (`test/burst-cost.mjs`). Any build
