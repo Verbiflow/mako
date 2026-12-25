@@ -975,11 +975,10 @@ export class LiveSources {
     // A batch withdrew a block the base covers, and another stands past the count: the base still holds the one
     // withdrawn, which the base alone can't tell from the one said in its place. The record can, so it's read, and
     // what it holds past the count, up to the first block it doesn't, is covered with the merge (`heldIn`); the rest
-    // stay past it, as `heldByBase` leaves them. While it holds none, nothing merges. A first block no record holds
-    // keeps the count where it is for good, so nothing is read for it. A completion or a recovery covers every block,
-    // so none stands past the count for it.
-    const staleBase = !onlyOpening && resident.withdrawnUnderBase === true && provider !== undefined &&
-      recordable(uncovered, provider)
+    // stay past it, as `heldByBase` leaves them. While it holds none, nothing merges. A first block its harness
+    // declares no record holds (an opening notice, a person's message to a Fin) keeps the count where it is for good,
+    // so nothing is read for it. A completion or a recovery covers every block, so none stands past the count for it.
+    const staleBase = resident.withdrawnUnderBase === true && provider !== undefined && recordable(uncovered, provider)
     // A fork that hasn't opened a session of its own has only the copy it began from: its parent's record goes on past the fork.
     if (!path || !nativeId || ((!completing) && (resident.opening || resident.transferring)) || (isFork(resident.snapshot) && !binding) ||
         resident.snapshot.session.status === "running" ||
@@ -1405,12 +1404,13 @@ function heldByBase(resident: Resident): number | undefined {
 }
 
 /**
- * Whether a record could hold the first block of `uncovered`, so the covered count could pass it: an opening notice, or
- * a block its harness declares it never records, keeps the count short of every block after it.
+ * Whether a record could hold the first block of `uncovered`, so the covered count could pass it: a block its harness
+ * declares it never records, as every harness declares an opening notice (`SETUP_NOTICES`), keeps the count short of
+ * every block after it.
  */
 function recordable(uncovered: readonly Entry[], harness: string): boolean {
   const first = uncovered[0]
-  return first !== undefined && !(first.type === "event" && first.setup === true) && !declaredStreamOnly(streamDifferences(harness), first)
+  return first !== undefined && !declaredStreamOnly(streamDifferences(harness), first)
 }
 
 /**
