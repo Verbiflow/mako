@@ -6,7 +6,7 @@ import { z } from "zod"
 import { resolveExecutable } from "../../base/executable.js"
 import { claudeExecutablePath } from "./sdk-process.js"
 import { onLinux, onWindows } from "../../base/platform.js"
-import { hostWarn } from "../../base/host-log.js"
+import { hostLog, hostWarn } from "../../base/host-log.js"
 import type { HarnessUpdateCommand } from "../../contracts/harness-updates.js"
 import { CLAUDE_VERSIONS } from "./versions.js"
 import { pinnedExecutable } from "../pinned-builds.js"
@@ -143,8 +143,9 @@ function restoreRenamedBuild(path: string): boolean {
     renameSync(join(dirname(path), newest), path)
     hostWarn("claude", "put the SDK's build back after Claude Code's updater renamed it", { path, from: newest })
   } catch (error) {
-    // Another read may have put it back first.
-    if (!existsSync(path)) hostWarn("claude", "couldn't put the SDK's build back", { path, error: error instanceof Error ? error.message : String(error) })
+    // Another read may have put it back first. Else it's tried again on every start, read and Settings view, so the
+    // line is one the log summarizes (`SUMMARIZED_LOGGERS`).
+    if (!existsSync(path)) hostLog("claude", "couldn't put the SDK's build back", { path, error: error instanceof Error ? error.message : String(error) })
   }
   return existsSync(path)
 }
