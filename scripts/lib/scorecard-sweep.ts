@@ -377,7 +377,8 @@ export async function endDevice({ list, end, task, deviceArgs }: { list: () => P
  * other device name too. Its limits, none of which a path its host is given takes: Win32_Process doesn't give a process's
  * working folder, so one that only works in the folder, naming it nowhere, isn't seen; nor is one that names it by its
  * 8.3 alias (`MAKOSC~1`), which only the computer it's on could resolve, nor by a spelling a shell would undo, such as a
- * space escaped with `\` in a Mac path.
+ * space escaped with `\` in a Mac path. Two spellings it takes for its folder that aren't, which only keep more: a name
+ * going on in a letter beyond ASCII (`\w` is ASCII's), and on a Mac, which keeps trailing dots, `<mark>./…`.
  */
 export function lingering(processes: RemoteProcess[], mark: string): RemoteProcess[] {
   const named = new RegExp(`${mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\.*[\\w-])`, "i")
