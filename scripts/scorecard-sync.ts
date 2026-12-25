@@ -143,6 +143,10 @@ if (values["fail-stop"] && (values.role === "device" ? values.listen !== undefin
   throw new Error("--fail-stop is a test's, for a device on this computer or a driver with --owner local and no --remote")
 if (values["stop-owner-early"] && (values.role === "device" || values.remote !== undefined || values.owner !== "local"))
   throw new Error("--stop-owner-early is a test's, for a driver with --owner local and no --remote")
+// Two hosts on one computer: both reach the cloud at its one loopback address, which every device-trust object names.
+// A device on another computer reaches it only through its link's port there, another origin.
+if (values.fin && (values.remote !== undefined || values.owner !== "local"))
+  throw new Error("--fin runs both devices on this computer: it takes --owner local and no --remote")
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
 // A silence that isn't a number of milliseconds would end the device at its first tick, or never (Infinity is one, and

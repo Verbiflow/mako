@@ -51,6 +51,13 @@ require("node:http").createServer((request, response) => {
 }).listen(socket, () => writeFileSync(join(hosts, String(process.pid)), ""))
 `
 
+// Both devices on this computer reach the cloud at its one loopback address: a run with one on another computer is refused
+// before anything starts, not told an address that's nothing there.
+for (const remote of [["--remote", "someone@example.invalid"], ["--owner", "remote", "--remote", "someone@example.invalid"]]) {
+  const refused = spawnSync(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--fin", ...remote], { encoding: "utf8", timeout: 60_000, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" } })
+  assert.ok(refused.status !== 0 && refused.stderr.includes("--fin runs both devices on this computer: it takes --owner local and no --remote"), `--fin ${remote.join(" ")} is refused: ${refused.stderr.slice(-1_000)}`)
+}
+
 const base = mkdtempSync(join(tmpdir(), "scorecard-fin-driver-"))
 const host = join(base, "host")
 const hosts = join(base, "hosts")
