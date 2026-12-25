@@ -82,6 +82,7 @@ const CLAUDE_PRICES = new Map<string, ModelPrice>([
 
 /** Standard API prices in USD per million tokens, from developers.openai.com/api/docs/pricing, its Fast tier as a multiple, for `CURRENT_PRICE_TABLE`. */
 const OPENAI_PRICES = new Map<string, ModelPrice>([
+  ["gpt-6.3-astra", openai(8, 40, 0.4, { long: true, writes: true, fast: 2 })],
   ["gpt-6.2-astra", openai(8, 40, 0.4, { long: true, writes: true, fast: 2 })],
   ["gpt-6.2-sol", openai(2, 10, 0.1, { long: true, writes: true, fast: 2 })],
   ["gpt-6-astra", openai(10, 50, 1, { long: true, writes: true, fast: 2 })],
@@ -89,8 +90,8 @@ const OPENAI_PRICES = new Map<string, ModelPrice>([
   ["gpt-6.1-terra", openai(1, 5, 0.05, { long: true, writes: true, fast: 2 })],
   ["gpt-6-sol", openai(2, 10, 0.2, { long: true, writes: true, fast: 2 })],
   ["gpt-6-luna", openai(0.1, 0.5, 0.01, { long: true, writes: true, fast: 2 })],
-  // GPT-5.6 Sol's promotional price, which OpenAI says holds at least through 2026-11-21.
-  ["gpt-5.6-sol", openai(4, 20, 0.4, { long: true, writes: true, fast: 2 })],
+  // GPT-5.6 Sol's promotional price held through 2026-11-21; OpenAI has listed it at $5 and $30 since.
+  ["gpt-5.6-sol", { ...openai(4, 20, 0.4, { long: true, writes: true, fast: 2 }), from: [{ at: Date.UTC(2026, 10, 22), price: openai(5, 30, 0.5, { long: true, writes: true, fast: 2 }) }] }],
   ["gpt-5.6-terra", openai(2, 12, 0.2, { long: true, writes: true, fast: 2 })],
   ["gpt-5.6-luna", openai(0.2, 1.2, 0.02, { long: true, writes: true, fast: 2 })],
   ["gpt-5.5-pro", uncached(30, 180, true)],
@@ -241,6 +242,7 @@ export function pricingKey(model: string | undefined): string | null {
  * snapshot (`gpt-4o-2024-08-06`) or Codex's `gpt-5-codex`.
  */
 const OPENAI_PREFIXES: readonly (readonly [string, string])[] = [
+  ["gpt-6-3-astra", "gpt-6.3-astra"],
   ["gpt-6-2-astra", "gpt-6.2-astra"],
   ["gpt-6-2-sol", "gpt-6.2-sol"],
   ["gpt-6-astra", "gpt-6-astra"],

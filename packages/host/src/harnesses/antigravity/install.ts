@@ -10,7 +10,9 @@ export function antigravityTarget(): keyof typeof builds | undefined {
   if (!arch || platform === "other") return undefined
   if (platform === "win32") return `windows_${arch}`
   if (platform === "darwin") return `darwin_${arch}`
-  return existsSync(`/lib/libc.musl-${arch === "amd64" ? "x86_64" : "aarch64"}.so.1`) ? `linux_${arch}_musl` : `linux_${arch}`
+  // Google stopped publishing agy for musl Linux (Alpine) with 1.6.2: its manifests and files answer 404, and its glibc
+  // build doesn't run there, so such a machine has no build to install.
+  return existsSync(`/lib/libc.musl-${arch === "amd64" ? "x86_64" : "aarch64"}.so.1`) ? undefined : `linux_${arch}`
 }
 
 /**

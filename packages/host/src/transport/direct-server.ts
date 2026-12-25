@@ -115,7 +115,7 @@ type Ending = { by: "device"; code: number; reason: string } | { by: "client"; c
 export const DIRECT_DEFLATE = { threshold: 1024, serverMaxWindowBits: 13, clientMaxWindowBits: 13, zlibDeflateOptions: { memLevel: 7 } } as const
 
 /** Readings for Diagnostics and tests: what the listener took and refused, and what it carries now. */
-export type DirectReadings = { connections: number; accepted: number; refused: number; calls: number; watched: number; updates: number; tunnels: TunnelReadings }
+export type DirectReadings = { connections: number; accepted: number; refused: number; calls: number; watched: number; watching: number; updates: number; tunnels: TunnelReadings }
 
 /** While a tunnel carries a stream, its ports are checked this often: one no Thread shares any more is closed. */
 const SHARED_CHECK_MS = 5_000
@@ -532,8 +532,11 @@ export class DirectWatchers<W> implements DirectSink {
     this.#now = now
   }
 
+  /** `watched` counts a conversation through its linger, `watching` only while a watcher has it. */
   readings() {
-    return { watched: this.#watched.size, updates: this.#updates }
+    let watching = 0
+    for (const watched of this.#watched.values()) if (watched.watchers.size) watching += 1
+    return { watched: this.#watched.size, watching, updates: this.#updates }
   }
 
   from(source: DirectSource | undefined): void {
