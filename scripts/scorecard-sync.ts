@@ -19,8 +19,7 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
-import { listedAfter, listingTimes, openedFor, railOpen, untilSubscribed } from "./lib/scorecard-rail-open.ts"
-import { sessionStream } from "@mako/protocol"
+import { listedAfter, listedWords, listingTimes, openedFor, railOpen, readFailure, stampedBefore, untilWatched } from "./lib/scorecard-rail-open.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -61,11 +60,11 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  *
  * The watcher opens the owner's conversations as from its rail: each once its desk lists it, which on a slow link is
  * seconds after the owner created it. The report says how long that took from when the owner was asked to create it
- * (`opens`, its latest listing if it was dropped and listed again, ± the clocks' bound), a wait a person has before the
- * row is there to click. A conversation whose read then failed shows as not opened rather than as drawing nothing; one
- * whose read gave nothing without failing (held, joined, older than what the stream drew) is no failure. Measuring
- * starts once the cloud has heard the watcher's host follow both, so the first item's lag isn't its subscription's
- * (over `--direct` the follow goes to the owner's own listener, which the driver can't read: its leg is the route's).
+ * (`opens`, its latest listing if it was dropped and listed again, said so, ± the clocks' bound), a wait a person has
+ * before the row is there to click. A conversation whose read then failed or was refused shows as not opened rather
+ * than as drawing nothing; one whose read gave nothing without failing (held, joined, older than what the stream drew)
+ * is no failure. Measuring starts once the owner's host knows both are watched, through the cloud or, over `--direct`,
+ * on its own listener, so the first item's lag isn't its subscription's.
  *
  * Before it measures anything the owner's first turn must reach the stand-in model, or the run stops: a harness that
  * found a real sign-in would answer it instead.
@@ -119,7 +118,10 @@ type Kind = (typeof KINDS)[number]
 // Each schema is made once here: one made in a function is made and compiled again on every call.
 const TextSchema = z.string()
 const CountSchema = z.number()
-const RailOpenedSchema = z.object({ listedAt: z.number(), failed: z.string().optional() })
+const RailOpenedSchema = z.object({ listedAt: z.number(), relisted: z.literal(true).optional(), failed: z.string().optional() })
+// How many of the owner's conversations it knows are watched: through the cloud, and on its own direct listener.
+const OwnerWatchedSchema = z.object({ owner: z.object({ watched: z.number() }).optional() })
+const DirectWatchedSchema = z.object({ server: z.object({ watched: z.number() }).optional() })
 const MaybeCountSchema = z.number().optional()
 const FlagSchema = z.boolean()
 const JsonSchema = z.json()
@@ -418,16 +420,16 @@ async function device(): Promise<void> {
       if (!state || !acp || !listings) throw new Error("no desk")
       const desk = state
       const store = acp.acpStore
-      // What the desk says of a read that failed; a read that gave nothing without failing says nothing.
-      const show = async (id: string) => {
+      // What the desk says of a read that failed or was refused; a read that gave nothing without failing says nothing.
+      const show = (id: string) => readFailure(async () => {
         store.set({ activeKey: id })
         const opened = await desk.hydrateLive(id, false, false, true, "open")
         const lease = () => void call("mako:thread-watched", [id, true]).catch(() => undefined)
         lease()
         setInterval(lease, 20_000).unref()
         scan()
-        return opened ? undefined : desk.liveFailure(id)
-      }
+        return opened
+      }, () => desk.liveFailure(id))
       if (args.rail !== true) return (await show(conversation)) ?? null
       return { ...await railOpen(store, listings, conversation, show, 60_000, TextSchema.parse(args.name)) }
     },
@@ -735,9 +737,13 @@ async function align(it: Peer): Promise<void> {
   it.bound = best.rtt / 2
 }
 
-/** How a rail open of one conversation went: how long after it was asked for it was listed, and its read's failure. */
+/**
+ * How a rail open of one conversation went: how long after it was asked for it was listed, whether from a re-listing,
+ * and its read's failure.
+ */
 interface Opened {
   listedMs: number
+  relisted?: true
   failed?: string
 }
 
@@ -875,8 +881,7 @@ async function driver(): Promise<void> {
   }
   // When the owner was asked to create each, by the driver's clock: how long the watcher's desk took to list it from
   // then is a person's wait.
-  const created = new Map([[conversation, now()]])
-  await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
+  const created = new Map([[conversation, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] }))]])
   await owner.ask("open", { conversation })
   // The owner's turn must reach the stand-in model: a harness that found a real sign-in stops the scorecard here.
   let heard = false
@@ -888,8 +893,7 @@ async function driver(): Promise<void> {
     await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
   }
-  created.set(approvals, now())
-  await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: approvals, modeId: "access:ask", title: "Scorecard approvals", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
+  created.set(approvals, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: approvals, modeId: "access:ask", title: "Scorecard approvals", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })))
   await owner.ask("open", { conversation: approvals })
   await idle(owner, approvals)
   progress(`tools offered: ${JSON.stringify(await owner.ask("tools"))}`)
@@ -903,15 +907,21 @@ async function driver(): Promise<void> {
     const asked = await watcher.ask("open", { conversation: id, rail: true, name }).catch((error: Error) => {
       throw new Error(error.message.split("\n")[0])
     })
-    const { listedAt, failed } = RailOpenedSchema.parse(asked)
-    opens[name] = { listedMs: listedAfter(listedAt, watcher.offset, created.get(id) ?? NaN), ...failed !== undefined && { failed } }
-    progress(`the watcher's desk listed ${name} ${opens[name].listedMs} ±${watcher.bound.toFixed(0)} ms after its owner was asked to create it${failed === undefined ? "" : `; its read then failed (${failed}), so it isn't open`}`)
+    const { listedAt, relisted, failed } = RailOpenedSchema.parse(asked)
+    opens[name] = { listedMs: listedAfter(listedAt, watcher.offset, created.get(id) ?? NaN), ...relisted && { relisted }, ...failed !== undefined && { failed } }
+    progress(`the watcher's desk listed ${listedWords(name, opens[name].listedMs, watcher.bound, relisted === true)} after its owner was asked to create it${failed === undefined ? "" : `; its read then failed (${failed}), so it isn't open`}`)
   }
-  // Each read starts the watcher's host following the owner's stream of it: once the cloud hears that, each of the
-  // owner's events reaches the watcher, so the first item measured isn't waiting on its subscription. Over a direct
-  // route the follow goes to the owner's own listener, which the driver can't read; its one leg is the direct route's.
-  if (!values.direct) await Promise.all(([["main", conversation], ["approvals", approvals]] as const).map(([name, id]) =>
-    untilSubscribed(cloud, watcherHost.deviceId, [sessionStream(`d-${ownerHost.deviceId}`, id)], 60_000, `${name} (${id})`)))
+  // Each read starts the watcher's host following the owner's stream of it. Measuring waits until the owner's host
+  // knows, so the first item measured isn't waiting on that: until then the owner relays nothing of it. Through the
+  // cloud, that's the cloud telling it (its sync readings' `owner.watched`), one cloud delay after the watcher's
+  // subscribe reached the cloud; over `--direct`, its own listener serving them (`server.watched`), the route the
+  // report names. Only the watcher watches, so the count is enough. The driver asks over its own channel to the owner,
+  // which the cloud's delay doesn't slow.
+  const watchedBy = values.direct
+    ? async () => DirectWatchedSchema.parse(await owner.ask("call", { channel: "mako:direct-routes-reading", args: [] })).server?.watched ?? 0
+    : async () => OwnerWatchedSchema.parse(await owner.ask("call", { channel: "mako:sync-readings", args: [] })).owner?.watched ?? 0
+  const watched = await untilWatched(watchedBy, 2, 60_000, `main and approvals ${values.direct ? "over the direct route" : "through the cloud"}`, { now, pause: sleep })
+  progress(`the owner's host knew ${watched} of its conversations watched ${values.direct ? "over the direct route" : "through the cloud"}; measuring`)
   const notOpened = (kind: Kind) => opens[openedFor(kind)].failed !== undefined
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
@@ -1083,7 +1093,7 @@ async function driver(): Promise<void> {
   })
   const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |", "|---|---|---|---|---|---|---|---|",
     ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`),
-    "", `listed by the watcher's desk after its owner was asked to create it (±${watcher.bound.toFixed(0)} ms): main ${opens.main.listedMs} ms, approvals ${opens.approvals.listedMs} ms`].join("\n")
+    "", `listed by the watcher's desk after its owner was asked to create it: ${listedWords("main", opens.main.listedMs, watcher.bound, opens.main.relisted === true)}, ${listedWords("approvals", opens.approvals.listedMs, watcher.bound, opens.approvals.relisted === true)}`].join("\n")
   const report = {
     ...head,
     card,

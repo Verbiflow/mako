@@ -72,10 +72,6 @@ export interface FakeBenchCloud extends BenchCloud {
   linkOf(device: string): { up: boolean } | undefined
   /** What clients were sent of their subscriptions so far, and how much of it was a batch's history page (`base`). */
   delivered(): Delivered
-  /** Each subscription a device's client made so far, in order: whose and to which stream. */
-  subscribes(): ReadonlyArray<{ deviceId: string; stream: string }>
-  /** Hears each subscription a device's client makes from now on; returns what stops it. */
-  onSubscribe(listener: (heard: { deviceId: string; stream: string }) => void): () => void
   /** How long the records routes' answers held this process's event loop so far, in all and the longest (`RecordsStandIn.busy`). */
   recordsBusy(): RecordsStandIn["busy"]
 }
@@ -246,8 +242,6 @@ export async function fakeCloud(options: { links?: boolean; records?: boolean } 
   const linked = new Map<string, { open: number; at: string }>()
   const wakeSaid = new Map<string, WakeFacts>()
   const wakePinned = new Map<string, WakeFacts>()
-  const subscribes: Array<{ deviceId: string; stream: string }> = []
-  const subscribeListeners = new Set<(heard: { deviceId: string; stream: string }) => void>()
 
   // Signed as a gateway signs them (an Ed25519 key, as its retired one), and published where it publishes its keys, so a
   // device's direct listener checks a token here as it would a real cloud's.
@@ -462,11 +456,6 @@ export async function fakeCloud(options: { links?: boolean; records?: boolean } 
         counted.bytes += Buffer.byteLength(text)
         if (ws.readyState === ws.OPEN) ws.send(text)
       } else if (frame.type === "subscribe") {
-        if (actor.kind === "client") {
-          const heard = { deviceId: actor.deviceId, stream: frame.stream }
-          subscribes.push(heard)
-          for (const listener of subscribeListeners) listener(heard)
-        }
         subscriptions.get(frame.stream)?.close()
         const subscription = client.subscribe({ stream: frame.stream, after: frame.after })
         subscriptions.set(frame.stream, subscription)
@@ -521,11 +510,6 @@ export async function fakeCloud(options: { links?: boolean; records?: boolean } 
     }),
     recordsBusy: () => ({ ...(records?.busy ?? { ms: 0, longestMs: 0 }) }),
     wakeSaid: (id) => wakeSaid.get(id),
-    subscribes: () => subscribes,
-    onSubscribe: (listener) => {
-      subscribeListeners.add(listener)
-      return () => void subscribeListeners.delete(listener)
-    },
     pinWake: (id, facts) => void wakePinned.set(id, facts),
     linkOf: (id) => {
       const link = linked.get(id)

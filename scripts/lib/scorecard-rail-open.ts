@@ -4,16 +4,22 @@ export interface ListingStore {
   subscribe: (listener: () => void) => () => void
 }
 
-/** When the desk last listed a conversation, by its own clock, and when it last stopped listing it, if it did since. */
+/**
+ * When the desk last listed a conversation, by its own clock, when it last stopped listing it, if it did since, and
+ * whether it listed it more than once.
+ */
 interface Listing {
   listedAt: number
   unlistedAt?: number
+  again?: true
 }
 
 /** When the desk listed each conversation, and what became of that; `stop` ends the noting. */
 export interface ListingTimes {
   /** When the desk last listed `id`, if it lists it now. */
   at: (id: string) => number | undefined
+  /** Whether that time is from a listing after the desk had dropped `id`: a re-listing, not its first. */
+  again: (id: string) => boolean
   /** What became of `id`'s listing, in words for a failure: never listed, or listed and then dropped. */
   said: (id: string) => string
   stop: () => void
@@ -30,7 +36,8 @@ export function listingTimes(store: ListingStore, now: () => number): ListingTim
     const { conversations } = store.get()
     for (const id of Object.keys(conversations)) {
       const known = listings.get(id)
-      if (!known || known.unlistedAt !== undefined) listings.set(id, { listedAt: now() })
+      if (!known) listings.set(id, { listedAt: now() })
+      else if (known.unlistedAt !== undefined) listings.set(id, { listedAt: now(), again: true })
     }
     for (const [id, known] of listings) if (!conversations[id] && known.unlistedAt === undefined) known.unlistedAt = now()
   }
@@ -40,6 +47,7 @@ export function listingTimes(store: ListingStore, now: () => number): ListingTim
       const known = listings.get(id)
       return known && known.unlistedAt === undefined ? known.listedAt : undefined
     },
+    again: (id) => listings.get(id)?.again === true,
     said: (id) => {
       const known = listings.get(id)
       if (!known) return "never listed it"
@@ -75,12 +83,13 @@ export function untilListed(store: ListingStore, id: string, withinMs: number, s
 }
 
 /**
- * What a rail open found: when the desk listed the conversation (its clock), and, if its read then failed, what the
- * desk said of it. A read that gave nothing without failing (held for the cloud, joined to another, older than what the
- * stream had already drawn) is no failure.
+ * What a rail open found: when the desk listed the conversation (its clock), whether that was a re-listing after the
+ * desk dropped it, and, if its read then failed or was refused, what the desk said of it. A read that gave nothing
+ * without failing (held for the cloud, joined to another, older than what the stream had already drawn) is no failure.
  */
 export interface RailOpened {
   listedAt: number
+  relisted?: true
   failed?: string
 }
 
@@ -94,7 +103,30 @@ export async function railOpen(store: ListingStore, times: ListingTimes, id: str
   const listedAt = times.at(id)
   if (listedAt === undefined) throw new Error(`no listing time noted for ${name} (${id})`)
   const failed = await open(id)
-  return failed === undefined ? { listedAt } : { listedAt, failed }
+  return { listedAt, ...times.again(id) && { relisted: true as const }, ...failed !== undefined && { failed } }
+}
+
+/**
+ * What a desk's read of a conversation failed with: nothing if it read it (`read` gave true), or if it gave nothing
+ * without failing; otherwise what the desk says of it (`said`), a failure or a refusal.
+ */
+export async function readFailure(read: () => Promise<boolean>, said: () => string | undefined): Promise<string | undefined> {
+  return (await read()) ? undefined : said()
+}
+
+/**
+ * When `start` was asked for, on `now`'s clock: stamped before it's sent, so a wait counted from it includes the ask's
+ * own trip, as a person's does from when they asked.
+ */
+export async function stampedBefore(now: () => number, start: () => Promise<unknown>): Promise<number> {
+  const at = now()
+  await start()
+  return at
+}
+
+/** How long after it was asked for a conversation was listed, in words, saying when it's from a re-listing. */
+export function listedWords(name: string, listedMs: number, boundMs: number, relisted: boolean): string {
+  return `${name} ${listedMs} ±${boundMs.toFixed(0)} ms${relisted ? " (from its latest listing: the desk dropped it and listed it again)" : ""}`
 }
 
 /**
@@ -110,36 +142,20 @@ export function openedFor(kind: string): "main" | "approvals" {
   return kind === "approval" ? "approvals" : "main"
 }
 
-/** A subscription a cloud heard: from which device, to which stream. */
-export interface HeardSubscribe {
-  deviceId: string
-  stream: string
-}
-
-/** What a rail open waits on of the scorecard's own cloud: every subscription it has heard, and word of each new one. */
-export interface SubscribeLog {
-  subscribes: () => readonly HeardSubscribe[]
-  onSubscribe: (listener: (heard: HeardSubscribe) => void) => () => void
-}
-
 /**
- * Resolves once the cloud has heard `deviceId` subscribe to one of `streams`, as a watcher's host does once a window's
- * read makes it follow a conversation (its owner's `sessionStream`): from then on, each of the owner's events reaches it. Rejects within `withinMs`,
- * naming what never came.
+ * Resolves once `watched` says the owner's host knows at least `count` of its conversations are watched, as it does
+ * once the cloud tells it (or, over a direct route, once its own listener serves them): from then on, each of its
+ * events goes to the watcher. Rejects within `withinMs`, saying how many it knew of.
+ *
+ * A host's readings carry no event, so `watched` is asked again `everyMs` after each answer. The driver asks over its
+ * own channel to the device, which no cloud delay slows, so the wait ends at most `everyMs` after the owner knows.
  */
-export function untilSubscribed(cloud: SubscribeLog, deviceId: string, streams: readonly string[], withinMs: number, what: string): Promise<void> {
-  const wanted = (heard: HeardSubscribe) => heard.deviceId === deviceId && streams.includes(heard.stream)
-  if (cloud.subscribes().some(wanted)) return Promise.resolve()
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      stop()
-      reject(new Error(`the cloud never heard the watcher's host follow ${what} within ${within(withinMs)}`))
-    }, withinMs)
-    const stop = cloud.onSubscribe((heard) => {
-      if (!wanted(heard)) return
-      clearTimeout(timer)
-      stop()
-      resolve()
-    })
-  })
+export async function untilWatched(watched: () => Promise<number>, count: number, withinMs: number, what: string, clock: { now: () => number; pause: (ms: number) => Promise<void> }, everyMs = 50): Promise<number> {
+  const deadline = clock.now() + withinMs
+  for (;;) {
+    const known = await watched()
+    if (known >= count) return known
+    if (clock.now() >= deadline) throw new Error(`the owner's host never knew the watcher followed ${what}: it knew of ${known} of ${count} within ${within(withinMs)}`)
+    await clock.pause(everyMs)
+  }
 }

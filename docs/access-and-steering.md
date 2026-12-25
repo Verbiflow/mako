@@ -1590,13 +1590,17 @@ sleeping owner. It also counts what the watcher was sent, how much of that
 was a whole history page, and its desk's rereads. The watcher opens the
 owner's conversations as from its rail, each once its desk lists it, and the
 report says how long after the owner was asked to create it that was (its
-latest listing, ± the clocks' bound): what a person waits before the row is
-there to click. A conversation whose read then failed is shown as not opened;
-a read that gave nothing without failing isn't a failure. Measuring starts
-once the cloud has heard the watcher's host follow both conversations, rather
-than after a fixed pause; over `--direct` the follow goes to the owner's own
-listener, which the driver can't read, and its one leg is the direct route's. `--direct` measures over a
-direct route, with `--cloud-delay` putting the cloud as far off as a real
+latest listing, said so when it was dropped and listed again, ± the clocks'
+bound): what a person waits before the row is there to click. A conversation
+whose read then failed or was refused is shown as not opened; a read that gave
+nothing without failing isn't a failure. Measuring starts once the owner's host
+knows both conversations are watched, rather than after a fixed pause: through
+the cloud, when the cloud has told it (`owner.watched` in its sync readings),
+which comes a cloud delay after the watcher's follow reached the cloud; over
+`--direct`, when its own listener serves both (`server.watched`), so the route
+the report names is the one measured. The driver reads these over its own
+channel to the owner, which the cloud's delay doesn't slow. `--direct` measures
+over a direct route, with `--cloud-delay` putting the cloud as far off as a real
 one. Its cloud keeps each device's records apart as the account does, and the
 report says, for the owner and the watcher each, what their pushes of originals
 and reading copies sent and what they carried that the cloud held already

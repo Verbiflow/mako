@@ -1,9 +1,10 @@
 // The scorecard's rail open (`scripts/lib/scorecard-rail-open.ts`): it waits once for the watcher's desk to list a
-// conversation, says plainly when that never happens and why, notes when it was last listed, says whether the read then
-// failed, waits for the cloud to hear the watcher's host follow it, and turns the watcher's clock into the driver's.
+// conversation, says plainly when that never happens and why, notes when it was last listed and whether that was a
+// re-listing, says whether the read then failed or was refused, waits for the owner's host to know it's watched, and
+// turns the watcher's clock into the driver's.
 import assert from "node:assert/strict"
 import test from "node:test"
-import { listedAfter, listingTimes, openedFor, railOpen, untilSubscribed, within, type HeardSubscribe } from "./lib/scorecard-rail-open.ts"
+import { listedAfter, listedWords, listingTimes, openedFor, railOpen, readFailure, stampedBefore, untilWatched, within } from "./lib/scorecard-rail-open.ts"
 
 function store() {
   const listed = new Map<string, { kind: string }>()
@@ -72,7 +73,7 @@ test("one dropped and listed again counts from its latest listing: when the pers
   assert.equal(times.at("main"), undefined, "not listed while it's dropped")
   clock = 21_000
   desk.list("main")
-  assert.equal((await railOpen(desk, times, "main", async () => undefined, 1_000)).listedAt, 21_000)
+  assert.deepEqual(await railOpen(desk, times, "main", async () => undefined, 1_000), { listedAt: 21_000, relisted: true }, "said as a re-listing")
   times.stop()
 })
 
@@ -121,52 +122,61 @@ test("approvals are drawn in their own conversation, every other kind in the mai
   for (const kind of ["text", "thinking", "command", "image", "watcher-send"]) assert.equal(openedFor(kind), "main")
 })
 
-function cloud() {
-  const heard: HeardSubscribe[] = []
-  const listeners = new Set<(heard: HeardSubscribe) => void>()
-  const log = {
-    subscribes: () => heard,
-    onSubscribe: (listener: (heard: HeardSubscribe) => void) => {
-      log.listens += 1
-      listeners.add(listener)
-      return () => void listeners.delete(listener)
-    },
-    hear: (subscribe: HeardSubscribe) => {
-      heard.push(subscribe)
-      for (const listener of listeners) listener(subscribe)
-    },
-    listeners,
-    listens: 0,
-  }
-  return log
+/** A clock the test moves: `pause` moves it on by what it's asked to wait, and counts the pauses. */
+function clock() {
+  const at = { now: 0, pauses: 0 }
+  return { at, now: () => at.now, pause: async (ms: number) => { at.pauses += 1; at.now += ms } }
 }
 
-test("measuring waits until the cloud hears the watcher's host follow the conversation, and no longer", async () => {
-  const heard = cloud()
-  const before = timers()
-  let followed = false
-  const following = untilSubscribed(heard, "watcher", ["t1", "thread:t1"], 1_000, "main (c1)").then(() => { followed = true })
-  heard.hear({ deviceId: "owner", stream: "thread:t1" })
-  heard.hear({ deviceId: "watcher", stream: "thread:t2" })
-  await Promise.resolve()
-  assert.equal(followed, false, "another device's, or another Thread's, isn't it")
-  heard.hear({ deviceId: "watcher", stream: "thread:t1" })
-  await following
-  assert.equal(heard.listeners.size, 0, "nothing left listening")
-  assert.equal(timers(), before, "its deadline is cleared")
-  // One the cloud already heard is waited for no more.
-  await untilSubscribed(heard, "watcher", ["t1", "thread:t1"], 1_000, "main (c1)")
-  assert.equal(heard.listens, 1)
+test("measuring waits until the owner's host knows both are watched, asking again until it does, and no longer", async () => {
+  const time = clock()
+  const answers = [0, 1, 1, 2, 2]
+  let asked = 0
+  const watched = async () => answers[asked++] ?? 2
+  assert.equal(await untilWatched(watched, 2, 1_000, "main and approvals", time), 2)
+  assert.equal(asked, 4, "asked until it knew of both, and not once more")
+  assert.equal(time.at.pauses, 3, "paused between asks only")
+  assert.equal(time.at.now, 150, "50 ms after each answer short of both")
+  // One already known is waited for no more.
+  asked = 0
+  answers.splice(0, answers.length, 3)
+  assert.equal(await untilWatched(watched, 2, 1_000, "main and approvals", time), 3)
+  assert.equal(asked, 1)
 })
 
-test("a follow the cloud never hears fails once, naming the conversation", async () => {
-  const heard = cloud()
-  await assert.rejects(untilSubscribed(heard, "watcher", ["t1"], 50, "approvals (c2)"), /^Error: the cloud never heard the watcher's host follow approvals \(c2\) within 50 ms$/)
-  assert.equal(heard.listens, 1)
-  assert.equal(heard.listeners.size, 0)
+test("an owner that never knows it's watched fails once its deadline passes, saying how many it knew of", async () => {
+  const time = clock()
+  let asked = 0
+  await assert.rejects(untilWatched(async () => (asked++, 1), 2, 120, "main and approvals through the cloud", time),
+    /^Error: the owner's host never knew the watcher followed main and approvals through the cloud: it knew of 1 of 2 within 120 ms$/)
+  assert.equal(asked, 4, "asked at 0, 50, 100 and 150 ms: once past its deadline, no more")
+})
+
+test("a read that fails or is refused says the desk's words; one that read, or gave nothing without failing, says none", async () => {
+  assert.equal(await readFailure(async () => false, () => "No history returned"), "No history returned")
+  assert.equal(await readFailure(async () => false, () => "This conversation is no longer shared by this device."), "This conversation is no longer shared by this device.")
+  assert.equal(await readFailure(async () => false, () => undefined), undefined)
+  let said = 0
+  assert.equal(await readFailure(async () => true, () => (said++, "an earlier read's failure")), undefined)
+  assert.equal(said, 0, "a read that read asks nothing of what the desk says")
+})
+
+test("a creation is stamped before it's asked for, so the wait counted from it includes the ask's trip", async () => {
+  let clockAt = 1_000
+  const at = await stampedBefore(() => clockAt, async () => {
+    clockAt = 4_000
+  })
+  assert.equal(at, 1_000)
+})
+
+test("a time from a re-listing says so; a first listing doesn't", () => {
+  assert.equal(listedWords("main", 1_200, 3.4, false), "main 1200 ±3 ms")
+  assert.equal(listedWords("approvals", 900, 3.6, true), "approvals 900 ±4 ms (from its latest listing: the desk dropped it and listed it again)")
 })
 
 test("a deadline reads in milliseconds below a second", () => {
   assert.equal(within(50), "50 ms")
+  assert.equal(within(999), "999 ms")
+  assert.equal(within(1_000), "1 s", "a second exactly reads in seconds")
   assert.equal(within(60_000), "60 s")
 })
