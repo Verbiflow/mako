@@ -22,7 +22,7 @@
 import cp from "node:child_process"
 import module, { syncBuiltinESMExports } from "node:module"
 import workers from "node:worker_threads"
-import { check, checkThisProcess, GUARD_FILE, loadCheck, sealed, SEALED_VARIABLE } from "./harness-launch-check.mjs"
+import { check, checkThisProcess, loadCheck, loadsWorkerGuard, sealed, SEALED_VARIABLE, withWorkerGuard } from "./harness-launch-check.mjs"
 import { realModelsAllowed } from "./real-models.mjs"
 
 export { SEALED_VARIABLE }
@@ -55,13 +55,29 @@ if (!globalThis[INSTALLED] && !realModelsAllowed()) {
       return compile.call(this, content, filename, ...rest)
     }
   }
-  // A worker thread is a process of its own to the guard: it loads it first (`--require`, as `--import` runs on the main
-  // thread alone), however this process came to load it.
-  const preload = `--require=${GUARD_FILE}`
+  // A worker thread is a process of its own to the guard: it loads it first, from the `NODE_OPTIONS` of the environment
+  // it's given (`--require`, as `--import` runs on a process's main thread alone). Never by an `execArgv` of the guard's:
+  // Node refuses V8 and process-wide flags in one given (the host's `--max-semi-space-size`), and drops them quietly
+  // only when a worker inherits them. While the worker is made this thread's own `NODE_OPTIONS` reads the same, as Node
+  // takes the process-wide options in one (`--use-openssl-ca`) only from a worker whose `NODE_OPTIONS` is its parent's.
+  const startedGuarded = loadsWorkerGuard(process.env.NODE_OPTIONS)
   workers.Worker = class GuardedWorker extends workers.Worker {
     constructor(filename, options = {}) {
-      const execArgv = options.execArgv ?? process.execArgv
-      super(filename, { ...options, execArgv: execArgv.includes(preload) ? execArgv : [...execArgv, preload] })
+      const shared = options.env === workers.SHARE_ENV
+      // One sharing this environment and given no execArgv takes this thread's options as they are, and so the guard
+      // only from a thread that started with it.
+      if (shared && !Array.isArray(options.execArgv) && !startedGuarded) throw new Error("The launch guard can't load into a worker thread that shares this process's environment (SHARE_ENV) and its options: give the worker execArgv, or an environment of its own")
+      const given = shared ? process.env : options.env ?? process.env
+      const before = process.env.NODE_OPTIONS
+      const next = withWorkerGuard(given.NODE_OPTIONS)
+      const parents = given.NODE_OPTIONS === before
+      if (parents) process.env.NODE_OPTIONS = next
+      try {
+        super(filename, shared ? options : { ...options, env: { ...given, NODE_OPTIONS: next } })
+      } finally {
+        if (parents && before === undefined) delete process.env.NODE_OPTIONS
+        else if (parents) process.env.NODE_OPTIONS = before
+      }
     }
   }
   const original = cp.ChildProcess.prototype.spawn
@@ -72,15 +88,25 @@ if (!globalThis[INSTALLED] && !realModelsAllowed()) {
     options.envPairs = sealedPairs(env)
     return original.call(this, options)
   }
-  // The binding a synchronous spawn goes through, reached directly (`process.binding("spawn_sync")`).
+  // The bindings Node's own spawns go through, reached directly: `spawn_sync`'s and the asynchronous `Process`'s,
+  // which takes its launch as one object or, since Node 24.19, as its parts in order (file, args, cwd, envPairs, …). A
+  // launch that names no environment gets this process's, as Node gives it.
+  const launched = (options) => {
+    const env = options.envPairs ? environmentOf(options.envPairs) : { ...process.env }
+    check(options.file, (options.args ?? []).slice(1).map(String), env, options.cwd)
+    return { ...options, envPairs: sealedPairs(env) }
+  }
   const binding = process.binding
   process.binding = function guardedBinding(name) {
     const found = binding.call(this, name)
-    if (name !== "spawn_sync") return found
-    return { ...found, spawn(options) {
-      const env = environmentOf(options.envPairs)
-      check(options.file, (options.args ?? []).slice(1).map(String), env, options.cwd)
-      return found.spawn({ ...options, envPairs: sealedPairs(env) })
+    if (name === "spawn_sync") return { ...found, spawn: (options) => found.spawn(launched(options)) }
+    if (name !== "process_wrap") return found
+    return { ...found, Process: class GuardedProcess extends found.Process {
+      spawn(...parts) {
+        if (parts.length === 1) return super.spawn(launched(parts[0]))
+        const [file, args, cwd, envPairs, ...rest] = parts
+        return super.spawn(file, args, cwd, launched({ file, args, cwd, envPairs }).envPairs, ...rest)
+      }
     } }
   }
   const guarded = (run, shell) => function guardedSync(file, maybeArgs, maybeOptions) {

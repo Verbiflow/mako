@@ -28,8 +28,7 @@ import { assertRealModels } from "./real-models.mjs"
 export const SEALED_VARIABLE = "MAKO_SEALED"
 const HARMLESS = new Set(["--version", "-v", "-V", "version", "--help", "-h", "help"])
 const onWindows = process.platform === "win32"
-/** The guard's file: a worker thread loads it with `--require`, as `--import` runs on a process's main thread alone. */
-export const GUARD_FILE = join(import.meta.dirname, "harness-launch-guard.mjs")
+const GUARD_FILE = join(import.meta.dirname, "harness-launch-guard.mjs")
 const GUARD = pathToFileURL(GUARD_FILE).href
 const SHIM = join(import.meta.dirname, "harness-shim.mjs")
 const SHIMS_PREFIX = "mako-harness-shims-"
@@ -59,10 +58,15 @@ const temporaryFolders = () => [...new Set([tmpdir(), ...shimFoldersOn(process.e
 const nameOf = (command) => harnessList().commandName(command)
 /** The harness whose command goes by `name`, or undefined. */
 const named = (name) => harnessList().harnessNamed(name)
+/** The harness a program by another's name starts given these arguments (`cursor agent`), or undefined. */
+const launchedBy = (name, args) => harnessList().harnessLaunchedBy(name, args)
 /** The harness a file is: by its real file's name, install or script, else its own name (`harnessOfFile`). */
 const ofFile = (path) => harnessList().harnessOfFile(path)
-/** Every name a harness's command goes by, each once: two harnesses' installers may name one alike (`agent`). */
-const harnessNames = () => [...new Set(harnessList().HARNESSES.flatMap(({ runsAs }) => runsAs.executables))]
+/**
+ * Every name a harness's command goes by, each once (two harnesses' installers may name one alike: `agent`), and each
+ * program that starts one given its first argument (`cursor`), whose shim holds only that.
+ */
+const harnessNames = () => [...new Set(harnessList().HARNESSES.flatMap(({ runsAs }) => [...runsAs.executables, ...(runsAs.launchers ?? []).map(({ program }) => program)]))]
 
 /** The harness a script is when Node runs it, by its path, or undefined. */
 function scriptOf(path) {
@@ -186,7 +190,7 @@ function refuse(what, sends) {
 export function check(command, args, env, cwd) {
   if (!command) return
   const name = nameOf(command)
-  const byName = named(name)
+  const byName = named(name) ?? launchedBy(name, args)
   // Only a harness's name, Node, or a path is worth reading the disk for.
   if (!byName && name !== "node" && name !== "electron" && !/[\\/]/.test(command)) return
   const path = located(command, env, cwd)
@@ -195,7 +199,7 @@ export function check(command, args, env, cwd) {
   const script = standIn(path)
   if (script === null) return
   // By the file it runs: a version's file (`claude/versions/2.1.354`), or a link of any name to a harness's.
-  const harness = script ?? (path ? ofFile(path) : undefined) ?? byName ?? (runsOnNode(path ?? command) ? nodeHarness(args, cwd) : undefined)
+  const harness = script ?? (path ? ofFile(path) : undefined) ?? byName ?? launchedBy(name, args) ?? (runsOnNode(path ?? command) ? nodeHarness(args, cwd) : undefined)
   if (harness) hold(harness, command, args, env, cwd)
 }
 
@@ -391,7 +395,9 @@ export function shimLaunch(name, args, env = process.env, cwd = process.cwd()) {
       // A link to a shim, wherever it is, would run this shim again.
       if (isShim(path)) continue
       const script = standIn(path)
-      if (script !== null) hold(script ?? ofFile(path) ?? named(name.toLowerCase()) ?? name, path, args, env, cwd)
+      // A program that starts a harness only given its first argument (`cursor agent`) runs as it is given another.
+      const harness = script === null ? undefined : script ?? ofFile(path) ?? named(name.toLowerCase()) ?? launchedBy(name.toLowerCase(), args)
+      if (harness) hold(harness, path, args, env, cwd)
       return path
     }
   }
@@ -399,10 +405,19 @@ export function shimLaunch(name, args, env = process.env, cwd = process.cwd()) {
   process.exit(127)
 }
 
-/** `NODE_OPTIONS` with this guard in it; each worker thread the process starts loads it too (`harness-launch-guard.mjs`). */
+/** `NODE_OPTIONS` with this guard in it, for a process's main thread; a worker thread loads it by `withWorkerGuard`. */
 function withGuard(options = "") {
   return options.includes(GUARD) ? options : `${options} --import=${GUARD.includes(" ") ? JSON.stringify(GUARD) : GUARD}`.trim()
 }
+
+/** An argument as Node reads one in `NODE_OPTIONS`: in quotes, with a backslash before a quote or a backslash, when it has a space. */
+const nodeOption = (arg) => (/[ "]/.test(arg) ? `"${arg.replace(/[\\"]/g, "\\$&")}"` : arg)
+/** The guard as a worker thread loads it, before its own code: `--require`, as `--import` runs on a main thread alone. */
+const WORKER_GUARD = nodeOption(`--require=${GUARD_FILE}`)
+/** Whether a thread started with these `NODE_OPTIONS` loads the guard in every worker thread it starts. */
+export const loadsWorkerGuard = (options = "") => options.includes(WORKER_GUARD)
+/** A worker thread's `NODE_OPTIONS`, with the guard in them (`harness-launch-guard.mjs`). */
+export const withWorkerGuard = (options = "") => (loadsWorkerGuard(options) ? options : `${options} ${WORKER_GUARD}`.trim())
 
 /**
  * The folders a child given no PATH searches anyway: a shell's own default (sh's and bash's, zsh's), where npm and
