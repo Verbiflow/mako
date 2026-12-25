@@ -290,7 +290,8 @@ It holds a launch in two places (`scripts/lib/harness-launch-check.mjs`):
   shared temporary folder) is never used: a folder of its own is made under a name nobody could guess. The folder is
   named for everything in it, so a changed shim is a new folder, never an older checkout's reused. The host's own
   lookup of a program (`resolveExecutable`, `findExecutable`) takes a shim for an installed harness only when a
-  program of its name comes after it on the PATH, and then returns the shim, so a launch still goes through it. A child given an
+  program of its name comes after it on the PATH, and then returns the shim, so a launch still goes through it; a shim
+  named by its path (a harness's lookup that hands its find to the launch) is what runs. A child given an
   environment with no PATH (`{ env: { HOME } }`) gets the shims before the folders its shell would search without one
   (`/usr/local/bin`, `/usr/bin`, `/bin`), and not the working folder, which a shell's own default has too. On Windows,
   where an environment may hold its PATH as both `Path` and `PATH` and Node keeps one, each is sealed. A harness's

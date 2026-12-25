@@ -224,6 +224,9 @@ const lastLine = (output: string) => JSON.parse(output.trim().split("\n").at(-1)
       writeFileSync(join(later, "codex"), "#!/bin/sh\n", { mode: 0o755 })
       assert.equal(resolveExecutable("codex", { PATH: path }, later), join(shims, "codex"), "with a program after it, the shim is what runs")
       assert.equal(await findExecutable("codex", { PATH: path }, later), join(shims, "codex"), "off the thread too")
+      // A harness's own lookup hands the path it found to the launch (Devin's does), which finds it by that path.
+      assert.equal(resolveExecutable(join(shims, "codex"), { PATH: path }, later), join(shims, "codex"), "a shim named by its path is what runs")
+      assert.equal(await findExecutable(join(shims, "codex"), { PATH: path }, later), join(shims, "codex"), "off the thread too, by its path")
     } finally {
       rmSync(later, { recursive: true, force: true })
     }

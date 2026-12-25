@@ -161,8 +161,9 @@ export function resolveExecutable(
 ): string | null {
   const candidates = executableCandidates(command, env, home)
   for (const [at, candidate] of candidates.entries()) {
-    // A test's launch guard's shim stands for the program of its name after it, and for nothing when there's none.
-    if (isLaunchGuardShim(candidate) && !candidates.slice(at + 1).some((later) => !isLaunchGuardShim(later) && runsSync(later))) continue
+    // A test's launch guard's shim stands for the program of its name after it, and for nothing when there's none. One
+    // named by its path was found that way already, so it is what runs.
+    if (!isAbsolute(command) && isLaunchGuardShim(candidate) && !candidates.slice(at + 1).some((later) => !isLaunchGuardShim(later) && runsSync(later))) continue
     try {
       // Windows has no execute bit (`X_OK` asks only that it exists): there a file is what runs, from a folder only this
       // user or the system can put it in, when it was looked for rather than named.
@@ -214,7 +215,7 @@ export async function findExecutable(command: string, env: NodeJS.ProcessEnv = p
     : candidatesIn(command, env, home, await readdir(nvmRoot, { withFileTypes: true }).then((entries) => nvmBinsOf(nvmRoot, entries), () => []))
   for (const [at, candidate] of candidates.entries()) {
     if (!(await runs(candidate))) continue
-    if (isLaunchGuardShim(candidate) && !(await Promise.all(candidates.slice(at + 1).map(async (later) => !isLaunchGuardShim(later) && await runs(later)))).some(Boolean)) continue
+    if (!isAbsolute(command) && isLaunchGuardShim(candidate) && !(await Promise.all(candidates.slice(at + 1).map(async (later) => !isLaunchGuardShim(later) && await runs(later)))).some(Boolean)) continue
     const real = isAbsolute(command) ? candidate : await trustedProgramAsync(candidate, env, home)
     if (real) return real
   }
