@@ -26,5 +26,5 @@ export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
     targets: ["darwin_arm64", "darwin_amd64", "linux_amd64", "linux_arm64", "windows_amd64", "windows_arm64"],
     file: "builds.ts",
   },
-  checked: { on: "2026-12-16", how: "agy 1.5.32 reported its tools and concepts and ran 27 scripted session pairs on Linux and macOS. In a shared home on macOS, 1.5.32 resumed a session from 1.5.31, then 1.5.31 resumed both sessions and started another." },
+  checked: { on: "2026-12-25", how: "agy 1.6.4 reported its tools and concepts and ran 27 scripted session pairs on macOS, in a home of its own; 1.5.32 then resumed sessions 1.6.4 wrote. Google publishes 1.6.4 for six targets: its musl Linux builds stopped with 1.6.2. Its model list wasn't read: discovery needs a signed-in account. Before that, agy 1.5.32 reported its tools and concepts and ran 27 scripted session pairs on Linux and macOS, and in a shared home on macOS 1.5.32 resumed a session from 1.5.31, then 1.5.31 resumed both sessions and started another." },
 }
