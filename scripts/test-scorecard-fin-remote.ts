@@ -199,7 +199,7 @@ try {
   // On loopback alone: the tunnel carries it to the other computer, and nothing on the network reaches it.
   const network = Object.values(networkInterfaces()).flat().find((each) => each?.family === "IPv4" && !each.internal)?.address
   assert.ok(network, "this computer has an address on a network, to be refused at")
-  assert.ok(await refused(served, network), `it listens on loopback alone: ${network} is refused`)
+  assert.ok(await refused(served, network), "it listens on loopback alone: this computer's network address is refused")
   files.close()
   assert.ok(await refused(served), "and once closed, not at all")
 } finally {
