@@ -58,8 +58,14 @@ interface ApplicationDependencies {
   /** Closed while the lifecycle stops the host's agents. */
   admission: Admission
   updates: Updates
-  emit(event: HostEvent): void
-  clients(): string[]
+  /** To every reader, or only to `client`'s. */
+  emit(event: HostEvent, client?: string): void
+  /** The clients with a desk window open, each of which saves its drafts and acknowledges before the host stops. */
+  windows(): string[]
+  /** Calls `left` when an older desk (`windows`) ends its last stream; returns what stops the calls. */
+  olderLeft(left: (client: string) => void): () => void
+  /** Calls `started` each time a window opens a stream or a desk boots; returns what stops the calls. */
+  windowStarted(started: (client: string) => void): () => void
   /** Stops this host for a client's quit, restart or update, once its work allows. */
   finish(action: LifecycleAction, install?: () => void): void
   wake: WakeWatch
@@ -101,11 +107,27 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
       : []),
   ]
   const closeClients = async (action: LifecycleAction) => {
-    const clients = new Set(dependencies.clients())
-    await shutdown.request([...clients], (requestId) =>
-      dependencies.emit({ type: "app-shutdown", requestId, action })
-    )
-    if (dependencies.clients().some((client) => !clients.has(client)))
+    // An older desk that ends its stream can't answer: its going is its word, so it never holds the quit to the deadline.
+    // A listed window that starts listening while the quit waits hears the request again: one whose stream dropped or
+    // the host let go before it read the request, or whose desk was still loading or reloaded and boots now. Without
+    // it, the window never answers and the quit fails at the deadline.
+    let asked: string | undefined
+    const windows = new Set(dependencies.windows())
+    const stops = [
+      dependencies.olderLeft((client) => { if (asked) shutdown.acknowledge(asked, client) }),
+      dependencies.windowStarted((client) => {
+        if (asked && windows.has(client)) dependencies.emit({ type: "app-shutdown", requestId: asked, action }, client)
+      }),
+    ]
+    try {
+      await shutdown.request([...windows], (requestId) => {
+        asked = requestId
+        dependencies.emit({ type: "app-shutdown", requestId, action })
+      })
+    } finally {
+      for (const stop of stops) stop()
+    }
+    if (dependencies.windows().some((client) => !windows.has(client)))
       throw new Error(
         "Another Mako window opened during shutdown. Nothing was installed. Review the open windows and try again."
       )
