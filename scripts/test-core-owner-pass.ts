@@ -168,17 +168,25 @@ try {
   looked.close()
   failing.store.close()
 
-  // A sign-in that only blinks while rows are followed asks for nothing new: its launches are still owned.
+  // Signed out while rows are followed: nothing is owned for the account it was signed in to, though no newer sign-in
+  // was asked for. Signed in again (it only blinked), the next ask owns its launches.
   const blinking = storeAt("blinking", true)
   const blinked = owning(blinking.store)
+  const blink = open(blinking.store)
+  let blinks = 0
   blinking.store.followArrivedOwners = async () => {
-    viewNow = CloudAccountSchema.parse({ cloud: "example.com", state: { status: "signed-out" } })
+    if (blinks++ === 0) viewNow = CloudAccountSchema.parse({ cloud: "example.com", state: { status: "signed-out" } })
     await turns(1)
     return 0
   }
-  await startOn(blinking.store)
+  blink.publication()
+  await blink.idled
+  await turns(5)
+  assert.deepEqual(blinked, [], "nothing is owned for an account signed out of while rows were followed")
   viewNow = view
-  assert.deepEqual(blinked, [owner], "the launches are owned though the sign-in blinked while rows were followed")
+  blink.publication()
+  await turns(10)
+  assert.deepEqual(blinked, [owner], "signed in again, its launches are owned at the next ask")
   blinking.store.close()
 
   // Another account signed in to while rows are followed has its own pass: the earlier one owns nothing after it.
@@ -199,11 +207,14 @@ try {
   await opened.idled
   await turns(10)
   assert.deepEqual(switched, [JSON.stringify([origin, "account-2"])], "only the account signed in to now has its launches owned")
+  opened.publication()
+  await turns(10)
+  assert.deepEqual(switched, [JSON.stringify([origin, "account-2"])], "and the earlier pass ending didn't make the one signed in to now look again")
   accountNow = account
   viewNow = view
   switching.store.close()
   for (const each of [here, source]) each.store.close()
-  console.log("core owner pass: at the first idle pass of a signed-in start, a row a claim from before left behind follows its journal and the Thread it came back in is listed; a pass that fails to follow rows still owns launches, and so does one whose sign-in blinked; one another sign-in has overtaken doesn't")
+  console.log("core owner pass: at the first idle pass of a signed-in start, a row a claim from before left behind follows its journal and the Thread it came back in is listed; a pass that fails to follow rows still owns launches, one signed out of meanwhile owns nothing until it's signed in again, and one another sign-in has overtaken doesn't")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
