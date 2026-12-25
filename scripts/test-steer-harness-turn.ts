@@ -31,6 +31,9 @@ const Snapshot = z.object({
 const Result = z.object({ state: z.object({ kind: z.string(), reason: z.string().optional() }).loose() }).loose()
 
 const LONG_S = 20
+/** Every status, error and failure a snapshot's JSON holds, its launch's own record left out: what a failed start or send says of itself. */
+const failuresIn = (snapshot: string): string[] =>
+  [...snapshot.matchAll(/"(status|error|failure|why|reason|message)":("(?:[^"\\]|\\.)*"|[a-z]+)/g)].map(([, key, value]) => `${key} = ${value!.slice(0, 400)}`)
 let longStarted: number | undefined
 let heardSteer: number | undefined
 let makoStarted: number | undefined
@@ -143,13 +146,10 @@ try {
     console.log(`PASS: send now during a Mako turn's ${LONG_S} s command was taken in ${accepted.toFixed(1)} s and heard ${second.toFixed(1)} s later, at the next step`)
   } catch (error) {
     // A launch the host refused or a harness that stopped says why on the host's standard error, not here.
-    const state = await invokeRuntime(host.socket, client, "mako:live-snapshot", [id], 1, { timeoutMs: 5_000 }).then((snapshot) => {
-      const read = Snapshot.safeParse(snapshot)
-      return read.success ? JSON.stringify({ session: read.data.session, requests: read.data.requests.map(({ status }) => status), blocks: read.data.blocks?.slice(-6) }).slice(0, 2_000) : "unreadable"
-    }, (failure: Error) => `none: ${failure.message}`)
+    const state = await invokeRuntime(host.socket, client, "mako:live-snapshot", [id], 1, { timeoutMs: 5_000 }).then((snapshot) => failuresIn(JSON.stringify(snapshot, (key, value) => (key === "executionContext" ? undefined : value))).join("\n"), (failure: Error) => `none: ${failure.message}`)
     const log = (() => { try { return readFileSync(join(folder, "data", "logs", "host.log"), "utf8").trimEnd().split("\n") } catch { return [] } })()
     const logged = [...log.filter((line) => / (warn|error) /.test(line)).slice(-30), "…", ...log.slice(-40)].join("\n")
-    console.error(`The model heard ${requests.length} requests: ${requests.join(", ") || "none"}\nThe conversation: ${state}\nThe host said last: ${host.said()}\nIts log's warnings and errors, then its last lines:\n${logged}`)
+    console.error(`The model heard ${requests.length} requests: ${requests.join(", ") || "none"}\nThe conversation:\n${state}\nThe host said last: ${host.said()}\nIts log's warnings and errors, then its last lines:\n${logged}`)
     throw error
   } finally {
     host.child.kill("SIGTERM")

@@ -129,6 +129,9 @@ const CURRENT_HOLD_MS = 500
 const EARLY_MS = 20
 
 const progress = (line: string) => process.stderr.write(`${line}\n`)
+/** Every status, error and failure a snapshot's JSON holds, its launch's own record left out: what a failed start or send says of itself. */
+const failuresIn = (snapshot: string): string[] =>
+  [...snapshot.matchAll(/"(status|error|failure|why|reason|message)":("(?:[^"\\]|\\.)*"|[a-z]+)/g)].map(([, key, value]) => `${key} = ${value!.slice(0, 400)}`)
 const now = () => performance.now()
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 async function until(what: string, check: () => boolean, ms = 30_000): Promise<number> {
@@ -1203,8 +1206,8 @@ try {
     progress(`-- host ${host.name}'s warnings and errors --\n${lines.filter((line) => / (warn|error) /.test(line)).slice(-40).join("\n")}`)
     progress(`-- the last of host ${host.name}'s log --\n${lines.slice(-40).join("\n")}`)
     if (host.alive && C) {
-      const shown = await Promise.race([host.call("mako:live-snapshot", [C]).then((snapshot) => JSON.stringify(snapshot), (failure: Error) => `none: ${failure.message}`), sleep(5_000).then(() => "none in 5 s")])
-      progress(`-- host ${host.name}'s conversation --\n${shown.slice(0, 3_000)}`)
+      const shown = await Promise.race([host.call("mako:live-snapshot", [C]).then((snapshot) => failuresIn(JSON.stringify(snapshot, (key, value) => (key === "executionContext" ? undefined : value))).join("\n"), (failure: Error) => `none: ${failure.message}`), sleep(5_000).then(() => "none in 5 s")])
+      progress(`-- host ${host.name}'s conversation --\n${shown}`)
     }
   }
   exitCode = 2
