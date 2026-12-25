@@ -1073,6 +1073,30 @@ test("a page of a peer's history asked for while the listing is repaired loads o
   assert.equal((await page)?.session.id, d.row.conversation)
 })
 
+test("an owner's refusal answered while the listing is repaired is kept, so its image isn't served from the copy once it's off", async t => {
+  const { d, path, expected } = await heldImage(t)
+  const id = d.row.conversation
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).previewUrl, expected)
+  // A read of the conversation is out when a repair begins, and the owner answers it with a refusal meanwhile.
+  const asked = Promise.withResolvers<void>()
+  const refuse = Promise.withResolvers<void>()
+  d.state.before = async () => {
+    asked.resolve()
+    await refuse.promise
+    throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
+  }
+  const read = d.bridge.liveRead(id, { kind: "snapshot" })
+  await asked.promise
+  const repaired = await repairing(d)
+  refuse.resolve()
+  await assert.rejects(read, /no longer shared/)
+  d.state.before = async () => {}
+  // The repair leaves the listing as it was; then the owner goes off, and the image is asked for from the copy.
+  await repairCompletes(t, repaired)
+  await d.offline()
+  await assert.rejects(d.bridge.readLiveFile(id, imageReference(path), "preview"), /no longer shared/)
+})
+
 test("a tool image of an owner that's off, asked for while the listing's repair fails, is refused saying so", async t => {
   const { d, path, expected } = await heldImage(t)
   assert.equal((await d.bridge.readLiveFile(d.row.conversation, path, "preview")).previewUrl, expected)
