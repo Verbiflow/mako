@@ -144,12 +144,21 @@ export interface FileServer {
 export function fileServer(root: string): FileServer {
   const servers: Server[] = []
   const handle = (request: IncomingMessage, response: ServerResponse) => {
-    const path = resolve(root, `.${decodeURIComponent(new URL(request.url ?? "/", "http://127.0.0.1").pathname)}`)
-    const inside = relative(root, path)
-    const file = !inside.startsWith("..") && !inside.startsWith(sep) && request.method === "GET" && statSync(path, { throwIfNoEntry: false })
+    // A path that can't be read as one (`%ff` isn't text, `%00` no file name) is a bad request: thrown here, it would
+    // end the run's process on either computer.
+    let path: string
+    let file: ReturnType<typeof statSync> | false
+    try {
+      path = resolve(root, `.${decodeURIComponent(new URL(request.url ?? "/", "http://127.0.0.1").pathname)}`)
+      const inside = relative(root, path)
+      file = !inside.startsWith("..") && !inside.startsWith(sep) && request.method === "GET" && statSync(path, { throwIfNoEntry: false })
+    } catch {
+      return void response.writeHead(400).end()
+    }
     if (!file || !file.isFile()) return void response.writeHead(404).end()
     response.writeHead(200, { "content-length": file.size })
-    createReadStream(path).pipe(response)
+    // A file gone between its stat and its read ends this answer, not the process.
+    createReadStream(path).on("error", () => response.destroy()).pipe(response)
   }
   return {
     // A server listens once: each port tried is a server of its own, one given up closed with the rest.

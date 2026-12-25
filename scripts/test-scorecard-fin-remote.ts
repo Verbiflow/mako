@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -94,6 +94,15 @@ try {
   assert.equal(readFileSync(join(clone, "README.md"), "utf8"), "A project a placed Fin clones.\n", "whole")
   const outside = await fetch(`${address}/..%2fbeside`)
   assert.equal(outside.status, 404, "nothing outside its folder is served")
+  // A path that can't be read as one is a bad request, answered: not a throw that would end the run on either computer.
+  for (const malformed of ["/%ff", "/%00"]) assert.equal((await fetch(`${address}${malformed}`)).status, 400, `${malformed} is a bad request`)
+  // A file it can stat and not read (as one gone between the two) ends that answer, not the server.
+  const unreadable = join(root, "fin-origin.git", "unreadable")
+  writeFileSync(unreadable, "not to be read")
+  chmodSync(unreadable, 0o000)
+  const read = await fetch(`${address}/fin-origin.git/unreadable`).then(async (answer) => (await answer.text()).length, () => -1)
+  assert.ok(read <= 0, "nothing of it is sent")
+  assert.equal((await fetch(`${address}/fin-origin.git/HEAD`)).status, 200, "and the server still serves")
   files.close()
 } finally {
   rmSync(above, { recursive: true, force: true })
