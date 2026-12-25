@@ -3837,12 +3837,14 @@ export class CloudConversations {
    * The account said device `deviceId` linked again: what waits for it goes, and its readers and checks follow. Its
    * reads start again only if this Mac had it away (`away`: the list held it quiet; found off here; or its reads paused
    * as its link dropped), as `#deviceBack` does: the account says it again after each refusal
-   * as off, and a read still on its way on a device that's up would only be cut off and run there twice.
+   * as off, and a read still on its way on a device that's up would only be cut off and run there twice. One of those
+   * that then fails as the link before dropped is read again at once (`linked`), as no other word may come.
    */
   #deviceLinked(deviceId: string, away: boolean): void {
     const runtime = "d-" + deviceId
     this.#writes.back(runtime)
     const peer = this.#peers.get(runtime)
+    this.#reading?.linked(deviceId)
     if (away || peer?.off || this.#reading?.paused(deviceId)) this.#reading?.reconnect(deviceId)
     if (peer?.off) void this.#checkOwner(runtime, peer)
   }

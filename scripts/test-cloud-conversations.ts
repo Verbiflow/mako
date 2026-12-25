@@ -4140,6 +4140,29 @@ test("the account saying again that a device linked starts its reads again only 
   assert.deepEqual(restarted, [device])
 })
 
+test("the account saying a device linked starts its reads again when they paused as its link dropped, though the list never held it quiet", async (t) => {
+  const peer = await peerRoutes("lan", undefined, undefined, {}, { peerFolder: join(scratch, randomUUID()) })
+  const restarted: string[] = []
+  const reconnect = DesktopPeerReading.prototype.reconnect
+  t.mock.method(DesktopPeerReading.prototype, "reconnect", function (this: DesktopPeerReading, device?: string) {
+    if (device) restarted.push(device)
+    return reconnect.call(this, device)
+  })
+  const device = peer.first.runsOn.kind === "device" ? peer.first.runsOn.deviceId : ""
+  // Its last read failed as its link dropped (`PeerReadingWindow`'s own tests drive that): reads of it wait for a word.
+  t.mock.method(DesktopPeerReading.prototype, "paused", (paused: string) => paused === device)
+  // And each word reaches the reads, so one out as it came, that then fails, is read again rather than paused.
+  const linked: string[] = []
+  const link = DesktopPeerReading.prototype.linked
+  t.mock.method(DesktopPeerReading.prototype, "linked", function (this: DesktopPeerReading, heard: string) {
+    linked.push(heard)
+    return link.call(this, heard)
+  })
+  peer.wake(2)
+  await until("its reads start again", () => restarted.includes(device))
+  assert.deepEqual(linked, [device])
+})
+
 test("an answer held for a device the gateway can't reach goes over a direct route to it as that route opens", async () => {
   const peer = await peerRoutes("lan")
   // The device lost its internet but this Mac shares its network: the gateway refuses the answer as off, and holds it.
