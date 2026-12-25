@@ -3818,12 +3818,17 @@ export class CloudConversations {
 
 
 
-  /** The account said device `deviceId` linked again: what waits for it goes, and its readers and checks follow. */
-  #deviceLinked(deviceId: string): void {
+  /**
+   * The account said device `deviceId` linked again: what waits for it goes, and its readers and checks follow. Its
+   * reads start again only if this Mac had it away (`away`: the list held it quiet; found off here; or its reads paused
+   * as its link dropped), as `#deviceBack` does: the account says it again after each refusal
+   * as off, and a read still on its way on a device that's up would only be cut off and run there twice.
+   */
+  #deviceLinked(deviceId: string, away: boolean): void {
     const runtime = "d-" + deviceId
     this.#writes.back(runtime)
-    this.#reading?.reconnect(deviceId)
     const peer = this.#peers.get(runtime)
+    if (away || peer?.off || this.#reading?.paused(deviceId)) this.#reading?.reconnect(deviceId)
     if (peer?.off) void this.#checkOwner(runtime, peer)
   }
 
@@ -4233,7 +4238,11 @@ export class CloudConversations {
       // to it the gateway refused as off, whether or not it called it quiet: so a word for a device the list never held
       // quiet changes nothing listed, yet sends what waits for that device.
       const seq = this.#list.seq
+      // One heard before the list is read (as this host starts, or after another account signed in, which lets every
+      // held write go) has nothing to send: nothing is held for a device until the list is read, and a call the gateway
+      // refuses as off after that gets its own word at the device's next link.
       const linked = event.type === "device-quiet" && event.since === null && seq !== undefined && heard.seq > seq ? event.deviceId : undefined
+      const away = !!linked && this.#list.quiet().some((quiet) => quiet.deviceId === linked)
       if (this.#list.heard(heard)) {
         if (event.type === "device-quiet") {
           const peer = this.#peers.get("d-" + event.deviceId)
@@ -4256,7 +4265,7 @@ export class CloudConversations {
         }
         if (heard.event.type === "device-quiet" && heard.event.deviceId === this.#device) this.#ownerCheck.quiet(this.#heldQuiet())
       } else if (!this.#list.known) void this.#readList()
-      if (linked) this.#deviceLinked(linked)
+      if (linked) this.#deviceLinked(linked, away)
     })
     void this.#readList()
   }

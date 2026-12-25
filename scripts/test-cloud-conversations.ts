@@ -36,6 +36,7 @@ import { readMessage, writeMessage } from "@mako/sessions/context-wire"
 import { stageBytes } from "@mako/host/workspaces/staging"
 import { localStageRead, openStaged } from "@mako/host/base/staged-attachments"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
+import { DesktopPeerReading } from "@mako/host/conversations/desktop-peer-reading"
 import { KEPT_BYTES, KeptAnswers } from "@mako/host/conversations/kept-answers"
 import { bindAttachments } from "@mako/host/conversations/prompt-chips"
 import { CopyHistory, copySnapshot } from "@mako/host/contracts/copy-history"
@@ -3126,7 +3127,7 @@ type SlowResend = { resend?: Promise<void> }
  * `elsewhere`: a second device, with a conversation of its own, listed beside the first. `gatewayOptions`: the test
  * gateway's, such as how long it keeps a call for the owner's next link.
  */
-async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhere?: "elsewhere", gatewayOptions: FakeGatewayOptions = {}) {
+async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhere?: "elsewhere", gatewayOptions: FakeGatewayOptions = {}, more: Partial<CloudConversationsOptions> = {}) {
   const { account, gateway } = await cloudMachine({}, { lingerMs: 0, ...gatewayOptions })
   const deviceId = randomUUID()
   const runtimeId = `d-${deviceId}`
@@ -3300,7 +3301,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
     return routed
   }
   const file = join(scratch, randomUUID(), "peer.json")
-  const { router, events } = conversations(account, file, copies)
+  const { router, events } = conversations(account, file, copies, undefined, undefined, more)
   await router.start()
   await until("peer listed", () => router.summaries().length === sessions.length)
   events.length = 0
@@ -3309,7 +3310,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhe
   const restart = async (between?: () => Promise<void>) => {
     await current.dispose()
     await between?.()
-    const next = conversations(account, file, copies)
+    const next = conversations(account, file, copies, undefined, undefined, more)
     current = next.router
     await next.router.start()
     await until("peer listed again", () => next.router.summaries().length === sessions.length)
@@ -4022,6 +4023,28 @@ test("an answer refused as off while the account doesn't call its device quiet g
   await soon("taken on the account's word alone", () => peer.answers.length > 0)
   assert.ok((await sent).handled)
   assert.deepEqual(peer.answers, ["approval"], "taken once")
+})
+
+test("the account saying again that a device linked starts its reads again only when this Mac had it away", async (t) => {
+  const peer = await peerRoutes("lan", undefined, undefined, {}, { peerFolder: join(scratch, randomUUID()) })
+  // Each time this Mac's reads of a device start again: any read on its way there is cut off and sent again.
+  const restarted: string[] = []
+  const reconnect = DesktopPeerReading.prototype.reconnect
+  t.mock.method(DesktopPeerReading.prototype, "reconnect", function (this: DesktopPeerReading, device?: string) {
+    if (device) restarted.push(device)
+    return reconnect.call(this, device)
+  })
+  const device = peer.first.runsOn.kind === "device" ? peer.first.runsOn.deviceId : ""
+  // The device is up: the account says it linked again after each call the gateway refused as off.
+  for (const seq of [2, 3, 4]) peer.wake(seq)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.deepEqual(restarted, [], "a read on its way to a device that's up is left alone")
+  // Away long enough to be called quiet, then linked: its reads start again, once.
+  peer.quiet(5)
+  await until("held quiet", () => peer.router.summaries().some((summary) => summary.quietSince !== undefined))
+  peer.wake(6)
+  await until("its reads start again", () => restarted.length > 0)
+  assert.deepEqual(restarted, [device])
 })
 
 test("an answer held for a device the gateway can't reach goes over a direct route to it as that route opens", async () => {
