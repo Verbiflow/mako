@@ -421,7 +421,11 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
   }
   settle()
   if (onMerged) {
-    yield* nameReplies(entries, ats, stream)
+    // A later page names a reply only by a live reply that opened at or after the first place it holds: one opened
+    // before could be named by the record's replies before the page, which the page doesn't hold.
+    let held = 0
+    if (suffix) held = ats.reduce((first, at) => at.place === undefined ? first : Math.min(first, at.place), stream.length)
+    yield* nameReplies(entries, ats, stream, held)
     for (let index = 0; index < entries.length; index++) {
       if (index % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
       entries[index] = onMerged(entries[index]!, index, ats[index]!)
@@ -434,8 +438,9 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
  * Names each reply of the merged `entries`, as a desk draws them, by a live reply its entries stand for (`ats`'
  * places, `MergedEntry.reply`): the first of those no earlier reply took, nor another reply opens with its own place.
  * A reply whose opener holds that place already is named by it as it is; one that stands for none, by its opener.
+ * A live reply opened before `from` names none: the record's replies before `entries` could each stand for it.
  */
-function* nameReplies(entries: readonly Entry[], ats: MergedEntry[], stream: readonly Entry[]): Steps<void> {
+function* nameReplies(entries: readonly Entry[], ats: MergedEntry[], stream: readonly Entry[], from: number): Steps<void> {
   const opened = yield* replyOpeners(stream)
   const replies: { first: number; live: number[] }[] = []
   let reply: { first: number; live: number[] } | undefined
@@ -463,7 +468,7 @@ function* nameReplies(entries: readonly Entry[], ats: MergedEntry[], stream: rea
   const taken = new Set<number>()
   for (const { first, live } of replies) {
     const place = ats[first]!.place
-    const name = live.find((at) => !taken.has(at) && (at === place || !own.has(at))) ?? place
+    const name = live.find((at) => at >= from && !taken.has(at) && (at === place || !own.has(at))) ?? place
     if (name === undefined) continue
     taken.add(name)
     if (name !== place) ats[first] = { ...ats[first], reply: name }
