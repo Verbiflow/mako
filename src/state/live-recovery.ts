@@ -24,7 +24,7 @@ import { settleMessage } from "@/state/message-outbox"
 import { listedDraftKey } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
 import type { LiveListing } from "@mako/host/contracts/host-events-boot"
-import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
+import { isHostReconnectingError, PEER_REFUSALS, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
 import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
@@ -83,6 +83,18 @@ function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "re
 }
 
 /**
+ * Whether the stream left the start `snapshot` is of while a read was out: the last batch it heard (`heard`) is of a
+ * start `snapshot` can't be placed against (another data root's, or one without a generation; one of the same start
+ * always can). The last batch by arrival is the stream's word: one host connection sends a conversation's batches in
+ * the order its host made them, and a batch of another start is one its host sent after it restarted. The start
+ * that's current decides only for a start that can't be ordered against what's held (`goesOn`, `readVerdict`,
+ * `takeSnapshot`), so an answer whose start can be ordered against the stream's may say its own.
+ */
+function leftByStream(snapshot: Pick<LiveSnapshot, "revision" | "epoch">, heard: ReadOut["heard"]): boolean {
+  return heard !== undefined && olderLiveVersion(snapshot, heard) === undefined
+}
+
+/**
  * Whether this window holds, waiting on a read of `id`, every batch of start `epoch` numbered after `revision` through
  * `through`: none taken, none dropped from the buffer (`applyBatch` keeps the newest 128).
  */
@@ -135,10 +147,31 @@ function answerVerdict(read: LiveRead, snapshot: LiveSnapshot): "take" | "waited
  * a permanent failure is on record, so only taking it brings the window to where the stream is.
  */
 function takeAnswer<Answer>(read: LiveRead, snapshot: LiveSnapshot, answer: Answer, take: Take<Answer>): void {
+  const id = snapshot.session.id
+  const left = read.out !== undefined && read.id === id && leftByStream(snapshot, read.out.heard)
   const verdict = answerVerdict(read, snapshot)
-  if (verdict === "take" || verdict === "waited") take(snapshot, answer)
-  const held = acpStore.get().conversations[snapshot.session.id]
-  if ((verdict === "older" && held) || (verdict === "waited" && behind(held, snapshot))) applyLiveSnapshot(snapshot)
+  takeLeft(id, left, () => {
+    if (verdict === "take" || verdict === "waited") take(snapshot, answer)
+    const held = acpStore.get().conversations[id]
+    if ((verdict === "older" && held) || (verdict === "waited" && behind(held, snapshot))) applyLiveSnapshot(snapshot)
+  })
+}
+
+/**
+ * Conversations a read's answer of a start the stream left while it was out (`leftByStream`) is being taken for now:
+ * what it says is taken as any answer is, but not that its start is current (`takeSnapshot`). The stream's word is
+ * newer, and said current again, that start would make every batch of the stream's start that waits look past.
+ */
+const leftStarts = new Set<string>()
+
+function takeLeft(id: string, left: boolean, take: () => void): void {
+  if (!left) return take()
+  leftStarts.add(id)
+  try {
+    take()
+  } finally {
+    leftStarts.delete(id)
+  }
 }
 
 /**
@@ -219,6 +252,16 @@ export async function readBackLive(id: string): Promise<LiveSnapshot | null> {
 // batch even if the independent event stream stayed connected throughout.
 const failures = createStore({ byId: new Map<string, { description: string; transient: boolean }>() })
 export const useLiveFailures = createHook(failures)
+
+/**
+ * What the desk says of a conversation whose read failed or was refused, outside React (the scorecard's desk reads
+ * it). A refused read records no failure: its conversation holds the refusal, said here in its own words.
+ */
+export function liveFailure(id: string): string | undefined {
+  const held = acpStore.get().conversations[id]
+  if (held?.kind === "live" && held.readRefusal) return PEER_REFUSALS[held.readRefusal]
+  return failures.get().byId.get(id)?.description
+}
 
 export function retryLiveRead(id: string): void {
   if (failures.get().byId.get(id)?.transient) void hydrateLive(id, false, false, false, "retry")
@@ -434,7 +477,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
   // start older than it, or one it can't order that the stream has since left, is past: replayed, it would ask this
   // host for a snapshot in its numbering, which never comes, and again after every answer.
   const said = currentStarts.get(id)
-  if (snapshot.epoch) currentStarts.set(id, snapshot.epoch)
+  if (snapshot.epoch && !leftStarts.has(id)) currentStarts.set(id, snapshot.epoch)
   const buffered = (pending.get(id) ?? []).filter((batch) => sameEpoch(snapshot, batch) || goesOn(batch, snapshot, said))
   pending.delete(id)
   for (const batch of buffered) applyLiveBatch(batch, true)
@@ -629,7 +672,8 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
         if (held?.kind === "live") dropHeld(held)
       }
       else if (snapshot) {
-        applyLiveSnapshot(snapshot, undefined, covers, fresh && !read.moved)
+        const left = snapshot.session.id === id && leftByStream(snapshot, read.heard)
+        takeLeft(id, left, () => applyLiveSnapshot(snapshot, undefined, covers, fresh && !read.moved))
         if (!snapshot.copy) keptPages?.(snapshot)
       }
       else {

@@ -1,10 +1,10 @@
-import { spawn, type ChildProcess } from "node:child_process"
+import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { connect, createServer, type Server, type Socket } from "node:net"
-import { tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { constants, tmpdir } from "node:os"
+import { delimiter, join, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import { parseArgs } from "node:util"
 import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks"
@@ -12,6 +12,8 @@ import { deflateSync } from "node:zlib"
 import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import { holdHostLease } from "@mako/host/base/host-idle"
+import { LifecycleStateSchema } from "@mako/host/contracts/app-lifecycle"
+import { HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { decodeRuntimeEvent, decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
@@ -19,7 +21,11 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
+import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
+import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
+import { accepted, askStop, boundedCall, connected, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
+import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -57,6 +63,14 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * pushes sent and what they carried that it held already (`records`); `--records-absent` answers them 404, as the
  * stand-in did before it kept any, where every push fails and goes again.
  *
+ * The watcher opens the owner's conversations as from its rail: each once its desk lists it, which on a slow link is
+ * seconds after the owner created it. The report says how long that took from when the owner was asked to create it
+ * (`opens`, its latest listing if it was dropped and listed again, said so, ± the clocks' bound), a wait a person has
+ * before the row is there to click. A conversation whose read then failed or was refused shows as not opened rather
+ * than as drawing nothing; one whose read gave nothing without failing (held, joined, older than what the stream drew)
+ * is no failure. Measuring starts once the owner's host knows both are watched, through the cloud or, over `--direct`,
+ * on its own listener, so the first item's lag isn't its subscription's.
+ *
  * Before it measures anything the owner's first turn must reach the stand-in model, or the run stops: a harness that
  * found a real sign-in would answer it instead.
  *
@@ -82,6 +96,8 @@ const { values } = parseArgs({
     pace: { type: "string", default: "20" },
     only: { type: "string" },
     listen: { type: "string" },
+    /** The run a device over a loopback port belongs to: a connection that doesn't say it first is another run's. */
+    run: { type: "string" },
     keep: { type: "boolean", default: false },
     direct: { type: "boolean", default: false },
     /**
@@ -92,11 +108,37 @@ const { values } = parseArgs({
     /** Milliseconds each way the cloud is from both devices: a real gateway is tens off, which a direct route beats. */
     "cloud-delay": { type: "string", default: "0" },
     "records-absent": { type: "boolean", default: false },
+    /**
+     * A test's: the checkout whose host a device on this computer starts, this one unless a test gives one whose
+     * `dist-electron/entry.js` stands in; a driver whose devices are all here hands it on, and ends a host of a device
+     * killed outright as one started from there (`endHost`).
+     */
+    "host-folder": { type: "string" },
+    /** A test's: a device's owner start waits, once its stand-in model is up, until the device's stop begins. */
+    "hold-start": { type: "boolean", default: false },
+    /** A test's: the milliseconds of its driver's silence a device on this computer takes for its going (`DRIVER_SILENCE_MS`). */
+    "driver-silence": { type: "string" },
+    /**
+     * A test's: a device's stop fails once it has stopped its host, as one whose lease or folders failed would; a
+     * driver whose devices are all here hands it on.
+     */
+    "fail-stop": { type: "boolean", default: false },
   },
 })
+// The test's options only where a test needs them: never for a run that reaches another computer.
+if (values["host-folder"] && (values.role === "device" ? values.listen !== undefined : values.remote !== undefined || values.owner !== "local"))
+  throw new Error("--host-folder is a test's, for a device on this computer or a driver with --owner local and no --remote")
+if (values["fail-stop"] && (values.role === "device" ? values.listen !== undefined : values.remote !== undefined || values.owner !== "local"))
+  throw new Error("--fail-stop is a test's, for a device on this computer or a driver with --owner local and no --remote")
+if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
+if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
+// A silence that isn't a number of milliseconds would end the device at its first tick, or never.
+if (values["driver-silence"] !== undefined && !(Number(values["driver-silence"]) > 0)) throw new Error(`--driver-silence is milliseconds, not ${JSON.stringify(values["driver-silence"])}`)
+/** The checkout its hosts start from: a test's stand-in, or this one, as an absolute path, which is how a host's command line names it. */
+const hostCheckout = resolve(values["host-folder"] ?? process.cwd())
 
 const now = () => performance.timeOrigin + performance.now()
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 const progress = (line: string) => process.stderr.write(`${line}\n`)
 const MARKER = /\bmk([a-z]+)(\d+)w(\d+)\b/g
 
@@ -109,9 +151,9 @@ type Kind = (typeof KINDS)[number]
 // Each schema is made once here: one made in a function is made and compiled again on every call.
 const TextSchema = z.string()
 const CountSchema = z.number()
+const RailOpenedSchema = z.object({ listedAt: z.number(), relisted: z.literal(true).optional(), failed: z.string().optional() })
 const MaybeCountSchema = z.number().optional()
 const FlagSchema = z.boolean()
-const JsonSchema = z.json()
 const JsonListSchema = z.array(z.json())
 const KindSchema = z.enum(KINDS)
 const KindsSchema = z.array(KindSchema)
@@ -210,11 +252,115 @@ const CommandSchema = z.object({ id: z.number(), op: z.string(), args: z.record(
 /** What a device's command answers: anything JSON can carry, written as its line. */
 type Answer = JsonValue | object | undefined | void
 /** A device's line to the driver: an answer, its being ready, or a marker its desk drew. */
-type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "events-ended"; at: number }
+type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "events-ended"; at: number } | ({ ev: "stopped" } & Stopped)
 type Op = (args: JsonObject) => Promise<Answer>
 const AccountSchema = z.object({
   state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose(),
 }).loose()
+
+/**
+ * Ends a host outright, with what it started: on Windows its process tree; elsewhere the group each of its descendants
+ * leads (the host starts every harness, probe and git call as a group of its own), found while the host still holds them.
+ */
+function killHost(child: ChildProcess | undefined): void {
+  // Only a host this process hasn't reaped: once it has, its ID can be another's.
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore" })
+    return
+  }
+  const rows = spawnSync("ps", ["-axo", "pid=,ppid=,pgid="], { encoding: "utf8" }).stdout.split("\n").flatMap((line) => {
+    const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number)
+    return pid && ppid !== undefined && pgid ? [{ pid, ppid, pgid }] : []
+  })
+  const descendants = new Set([child.pid])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const row of rows) if (descendants.has(row.ppid) && !descendants.has(row.pid)) grew = Boolean(descendants.add(row.pid))
+  }
+  // The host's own group first (it leads one, and isn't reaped, so the ID is still its), so nothing it holds starts
+  // anew; then each group a descendant leads.
+  try {
+    process.kill(-child.pid, "SIGKILL")
+  } catch {
+    child.kill("SIGKILL")
+  }
+  for (const row of rows) {
+    if (row.pid === child.pid || !descendants.has(row.pid) || row.pgid !== row.pid) continue
+    try {
+      process.kill(-row.pgid, "SIGKILL")
+    } catch {
+      // Ended already.
+    }
+  }
+}
+
+/**
+ * What a connection to `socket` meets now, within `ms` (at most a second): the code a refused one fails with (ENOENT,
+ * ECONNREFUSED), or that something takes it.
+ */
+function connectFailure(socket: string, ms: number): Promise<string> {
+  return new Promise((resolve) => {
+    const probe = connect(socket)
+    const met = (what: string) => {
+      clearTimeout(timer)
+      probe.destroy()
+      resolve(what)
+    }
+    const waited = Math.max(1, Math.min(1_000, ms))
+    const timer = setTimeout(() => met(`no answer to a connection in ${(waited / 1000).toFixed(1)} s`), waited)
+    probe.once("connect", () => met("something takes connections there now, but didn't take the call's")).once("error", (error: NodeJS.ErrnoException) => met(error.code ?? error.message))
+  })
+}
+
+/** Why a call to the host on `socket` failed, as what happened there rather than the desk's words for it, looked at within `ms`. */
+async function callFailure(error: Error, socket: string, ms: number): Promise<string> {
+  if (error instanceof HostCallTimeoutError) return "it didn't answer in time"
+  if (error instanceof RuntimeDisconnectedError) return error.unconfirmed ? "it dropped the call" : `nothing took the connection: ${await connectFailure(socket, ms)}`
+  return error.message
+}
+
+/**
+ * Stops a host through its own stop, as `mako-host stop` does, and resolves once it has exited. That stop ends its work
+ * and each process it started with that process's own group (every harness, probe and git call leads one), which no
+ * kill from outside reaches. It has 30 s from when it's asked (it takes a few, once this device's desk has said it may
+ * close: see `desk`), its calls included. It's asked once it listens (`listening`: a read of it has reached it), since a
+ * call before then is lost, and asked where it says it listens now (`location`: on Windows, the pipe it published). One
+ * that doesn't listen, answer or go in time gets a SIGTERM (the same stop, by signal), and past that is killed.
+ */
+async function quitHost({ child, location, listening, client, stays }: { child: ChildProcess | undefined; location: () => string; listening: Promise<void>; client: string; stays: (what: string) => void }): Promise<void> {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return
+  const began = Date.now()
+  const askedBy = began + HOST_STOP_MS.asked
+  const exited = new Promise<true>((resolve) => child.once("exit", () => resolve(true)))
+  const within = (ms: number) => Promise.race([exited, sleep(ms).then(() => false)])
+  const sayStopped = (why = "") => void process.stderr.write(`host ${child.pid} stopped in ${((Date.now() - began) / 1000).toFixed(1)} s${why}\n`)
+  let why = ""
+  if (await Promise.race([listening.then(() => true), exited.then(() => false), sleep(HOST_STOP_MS.asked).then(() => false)])) {
+    // Each call has only what's left of the 30 s, its connection's handshake included, so one the host is slow to take
+    // or answer doesn't hold its SIGTERM back.
+    const call = (channel: string, args: JsonValue[]) => {
+      const left = Math.max(1, askedBy - Date.now())
+      return boundedCall(invokeRuntime(location(), client, channel, args, 1, { timeoutMs: left }), left)
+    }
+    try {
+      const state = LifecycleStateSchema.parse(await call("mako:lifecycle-state", []))
+      const after = LifecycleStateSchema.parse(await call("mako:lifecycle-command", [state.work.length ? { kind: "stop", action: "quit", revision: state.revision } : { kind: "wait", action: "quit" }]))
+      if (after.operation.kind === "error") why = ` (its quit failed: ${after.operation.message})`
+    } catch (error) {
+      // One that quit as it answered is gone: whether it exits is what counts, and why the call failed is said if it doesn't.
+      why = ` (its quit call failed: ${await callFailure(error instanceof Error ? error : new Error(String(error)), location(), askedBy - Date.now())})`
+    }
+  } else why = " (it never listened)"
+  if (await within(Math.max(0, askedBy - Date.now()))) return sayStopped()
+  if (process.platform !== "win32") {
+    child.kill("SIGTERM")
+    if (await within(HOST_STOP_MS.signalled)) return sayStopped(why)
+  }
+  stays(`host ${child.pid} didn't stop${why}; killing it, which can leave what it started`)
+  killHost(child)
+  await within(HOST_STOP_MS.killed)
+}
 
 /**
  * One device: its host, and a desk's state following conversations on it. Answers the driver's commands on stdin, one
@@ -222,9 +368,14 @@ const AccountSchema = z.object({
  */
 async function device(): Promise<void> {
   // Over stdio, or, where the driver can't hold this process's stdio (a scheduled task), one loopback connection.
-  const channel = values.listen ? await accepted(Number(values.listen)) : { input: process.stdin, output: process.stdout }
+  const channel = values.listen ? await accepted(Number(values.listen), TextSchema.parse(values.run)) : { input: process.stdin, output: process.stdout }
+  if (!channel) {
+    process.stderr.write(`no driver connected to port ${values.listen} in five minutes\n`)
+    process.exit(DRIVER_GONE)
+  }
   const say = (message: DeviceLine) => channel.output.write(`${JSON.stringify(message)}\n`)
-  const root = values.root ? (mkdirSync(values.root, { recursive: true }), mkdtempSync(join(values.root, "run-"))) : mkdtempSync(join(tmpdir(), "mako-scorecard-"))
+  // A remote device's folder is the one its driver named for it, which is its alone; one here makes its own inside it.
+  const root = makeDeviceRoot({ root: values.root, run: values.listen ? values.run : undefined, kept: Boolean(values.keep), temp: tmpdir() })
   let child: ChildProcess | undefined
   let socket = ""
   let call: (channel: string, args: JsonValue[]) => ReturnType<typeof invokeRuntime> = async () => {
@@ -232,6 +383,14 @@ async function device(): Promise<void> {
   }
   const client = randomUUID()
   let release: (() => Promise<void>) | undefined
+  // Elsewhere than Windows a host keeps its socket and lease in a folder of the temp directory, apart from `root`; it's
+  // named after this run's data root, so it's this run's alone.
+  let hostFolder: string | undefined
+  /** Where this device's host says it listens, read now. */
+  let hostLocation = () => socket
+  /** Settles once a read of this device's host has reached it, whatever it answered: from then on it listens. */
+  let heard: () => void = () => undefined
+  const listening = new Promise<void>((resolve) => void (heard = resolve))
   let count = Number(values.words)
   const prompts: string[] = []
   /** Bytes the desk's host sent its window, by event type, and what its reads answered. */
@@ -241,6 +400,7 @@ async function device(): Promise<void> {
   const rereads: Array<{ at: number; why: string; bytes: number }> = []
   let state: typeof import("../src/state/live-recovery.ts") | undefined
   let acp: typeof import("../src/state/acp-state.ts") | undefined
+  let listings: ReturnType<typeof listingTimes> | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
 
   /** What the desk draws of `conversation`, as text: its transcript, its plan and files, the approval it asks and its Fins. */
@@ -295,6 +455,10 @@ async function device(): Promise<void> {
           reply: (heard) => cardReply(heard, count),
         })
         modelUrl = model.url
+        if (values["hold-start"]) {
+          process.stderr.write("its start is held until its stop begins\n")
+          await stopping
+        }
       }
       writeFileSync(join(home, ".codex", "config.toml"), `openai_base_url = "${modelUrl}/v1"\nchatgpt_base_url = "${modelUrl}/backend-api"\n\n[features]\nplugins = false\n`)
       writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "mako-scorecard" }), { mode: 0o600 })
@@ -306,7 +470,11 @@ async function device(): Promise<void> {
         mkdirSync(process.env.APPDATA, { recursive: true })
         mkdirSync(process.env.LOCALAPPDATA, { recursive: true })
       }
+      // A stop that came as this waited for the stand-in model has its folders already: a host started now would be no
+      // one's to stop, and its runtime folder no one's to remove.
+      if (finished) throw new Error("this device is stopping, so its host isn't started")
       ;({ socket } = runtimeLocation(dataRoot))
+      if (process.platform !== "win32") process.stderr.write(`its folder is ${(hostFolder = runtimeLocation(dataRoot).directory)}\n`)
       const env: NodeJS.ProcessEnv = {
         ...process.env, HOME: home, USERPROFILE: home, MAKO_DATA_ROOT: dataRoot, MAKO_CLOUD_URL: cloud, MAKO_SCREENLESS: "1",
         // Direct routes only where asked, and then on loopback alone, as on a local network the driver carries between them.
@@ -324,10 +492,28 @@ async function device(): Promise<void> {
       }
       for (const variable of ["CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
       const electron = TextSchema.parse(createRequire(import.meta.url)("electron"))
-      const command = hostCommand({ executable: electron, args: [process.cwd()], env })
-      child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore" })
+      const command = hostCommand({ executable: electron, args: [hostCheckout], env })
+      // Its own process group, so a Ctrl-C at the terminal reaches this device, which stops the host through its own stop.
+      child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore", detached: process.platform !== "win32" })
+      // So a driver on this computer can stop it should this device be killed outright (on Windows its tree goes with it).
+      if (process.platform !== "win32") process.stderr.write(`its host is ${child.pid}\n`)
       let failed = ""
-      for (const deadline = Date.now() + 120_000; !(await runtimeInfo((socket = runtimeLocation(dataRoot).socket)).catch((error: Error) => void (failed = error.message))); await sleep(250))
+      hostLocation = () => runtimeLocation(dataRoot).socket
+      // A read that reaches the host says it listens, whatever it answers (a 404 from a host still starting, one that's
+      // closing): what its stop waits for before it asks it to quit. Only nothing there is no answer.
+      const read = () =>
+        runtimeInfo((socket = hostLocation())).then(
+          (info) => {
+            if (info) heard()
+            return info
+          },
+          (error: Error) => {
+            heard()
+            failed = error.message
+            return null
+          },
+        )
+      for (const deadline = Date.now() + 120_000; !(await read()); await sleep(250))
         if (Date.now() > deadline) throw new Error(`host ${name} didn't start on ${socket} (${failed}); its log is ${join(dataRoot, "logs", "host.log")}`)
       release = await holdHostLease(runtimeLocation(dataRoot).directory)
       call = (channel, callArgs) => invokeRuntime(socket, client, channel, callArgs)
@@ -371,6 +557,7 @@ async function device(): Promise<void> {
       Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: bridge } })
       state = await import("../src/state/live-recovery.ts")
       acp = await import("../src/state/acp-state.ts")
+      listings = listingTimes(acp.acpStore, now)
       projection = await import("../src/state/live-projection.ts")
       const desk = state
       subscribeRuntime(socket, client, (packet) => {
@@ -380,6 +567,13 @@ async function device(): Promise<void> {
         counted.n += 1
         counted.bytes += packet.payload.length
         carried.events.set(type, counted)
+        // A host quitting asks each of its clients to close and waits for each to say so, as a window does once its drafts
+        // are kept: unanswered, its quit fails after 15 s and the host stays up.
+        if (type === "app-shutdown") {
+          const asked = decodeRuntimeEvent<HostEvent>(packet.payload)
+          if (asked.type === "app-shutdown") void call("mako:shutdown-ack", [asked.requestId]).catch(() => undefined)
+          return
+        }
         if (type !== "live-batch" && type !== "live-ahead" && type !== "live-listed" && type !== "live-unlisted" && type !== "live-stream-gap") return
         const event = decodeRuntimeEvent<HostEvent>(packet.payload)
         // As the desk's `apply` (src/state/session.ts) takes a conversation's events.
@@ -394,18 +588,30 @@ async function device(): Promise<void> {
       setInterval(scan, 50).unref()
       return true
     },
-    /** Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease. */
+    /**
+     * Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease; says what the
+     * desk said if its read failed. With `rail`, as from its rail (`railOpen`): once the desk lists it, which for
+     * another device's conversation on a slow link is seconds after its owner created it, with when that was.
+     */
     open: async (args) => {
       const conversation = TextSchema.parse(args.conversation)
       followed.add(conversation)
-      if (!state || !acp) throw new Error("no desk")
-      acp.acpStore.set({ activeKey: conversation })
-      const opened = await state.hydrateLive(conversation, false, false, true, "open")
-      const lease = () => void call("mako:thread-watched", [conversation, true]).catch(() => undefined)
-      lease()
-      setInterval(lease, 20_000).unref()
-      scan()
-      return opened
+      if (!state || !acp || !listings) throw new Error("no desk")
+      const desk = state
+      const store = acp.acpStore
+      const show = opened({
+        select: (id) => store.set({ activeKey: id }),
+        hydrateLive: (id) => desk.hydrateLive(id, false, false, true, "open"),
+        liveFailure: (id) => desk.liveFailure(id),
+        lease: (id) => {
+          const lease = () => void call("mako:thread-watched", [id, true]).catch(() => undefined)
+          lease()
+          setInterval(lease, 20_000).unref()
+        },
+        scan,
+      })
+      if (args.rail !== true) return (await show(conversation)) ?? null
+      return { ...await railOpen(store, listings, conversation, show, 60_000, TextSchema.parse(args.name)) }
     },
     /** What the desk draws of each item family now, for comparing two devices' desks. */
     items: async (args) => {
@@ -491,21 +697,113 @@ async function device(): Promise<void> {
       return tools.map((tool) => `${tool.name ?? tool.type}(${Object.keys(tool.parameters?.properties ?? {}).join(",")})${tool.tools ? `[${tool.tools.map((inner) => inner.name).join(",")}]` : ""}`)
     },
     stop: async () => {
-      child?.kill("SIGKILL")
-      await release?.()
-      setTimeout(() => {
-        if (!values.keep) rmSync(root, { recursive: true, force: true, maxRetries: 5 })
-        process.exit(0)
-      }, 1_500)
-      return true
+      stopAsked = true
+      // Its folders are gone before it answers, so a driver that ends this device's task next takes nothing with it;
+      // what couldn't go is in the answer, for the driver to count.
+      const result = await stopOutcome()
+      setTimeout(() => process.exit(0), 500)
+      return result
     },
   } satisfies Record<string, Op>
-  process.once("exit", () => child?.kill("SIGKILL"))
+  /** What this device's stop couldn't remove or end, as it says it, so the run that stopped it can count it. */
+  const stayed: string[] = []
+  /** Whether its driver stopped it, rather than went. */
+  let stopAsked = false
+  const stays = (what: string) => {
+    stayed.push(what)
+    process.stderr.write(`${what}\n`)
+  }
+  /**
+   * Removes its folders by `deadline`, each once nothing names it (`removeUnnamed`): what its host started may outlive
+   * it (on Windows, Node's job lets a child's own children break away), and a folder stays while any of that does, named.
+   * Not this device itself, nor the tsx CLI that started it, whose command lines name its folder.
+   */
+  const removeFolders = (deadline: number, folders: OwnFolder[]) =>
+    removeUnnamed({ folders, list: listProcessesHere, besides: [process.pid, process.ppid], remove: (path) => rmSync(path, { recursive: true, force: true, maxRetries: 5 }), stays, sleep, now: Date.now, deadline })
+  let finished: Promise<void> | undefined
+  /** Settles as this device's stop begins, however it began: what a held start (`--hold-start`) waits for. */
+  let stopBegan: () => void = () => undefined
+  const stopping = new Promise<void>((resolve) => void (stopBegan = () => resolve()))
+  /**
+   * Stops the host, then removes this device's folders once nothing it started is left to write into them. Once, and
+   * within `DEVICE_STOP_MS`, which its driver waits for.
+   */
+  const finish = () => {
+    if (finished) return finished
+    stopBegan()
+    process.stderr.write("its stop has begun\n")
+    return (finished = stopDevice({
+    folders: () => deviceFolders({ root, hostFolder, remote: Boolean(values.listen), run: values.run }),
+    quit: async () => {
+      await quitHost({ child, location: hostLocation, listening, client, stays })
+      await release?.()
+      if (values["fail-stop"]) throw new Error("it was told to fail (--fail-stop)")
+    },
+    keep: Boolean(values.keep), removeFolders, exists: existsSync, contents: (path) => readdirSync(path, { recursive: true }).map(String), stays, sleep, now: Date.now,
+  }))
+  }
+  let outcome: Promise<Stopped> | undefined
+  /**
+   * What this device's stop left, once it's over, and whether it was `done`: one that failed partway may have left its
+   * host, which its driver then ends itself. Once, however many ways reached it (a signal and its driver's ask), so a
+   * failure is said once.
+   */
+  const stopOutcome = (): Promise<Stopped> =>
+    (outcome ??= finish().then(
+      () => ({ left: stayed, done: true }),
+      (error: Error) => {
+        stays(`its stop failed: ${error.message}`)
+        return { left: stayed, done: false }
+      },
+    ))
+  /**
+   * Ends this device through its stop, not asked for by its driver, once it has told its driver what that stop left:
+   * a signal ends a device before its driver's `stop` comes (Ctrl-C reaches the driver too, whose cleanup asks each
+   * device in turn), and what it couldn't undo is still the run's to count. A driver that's gone hears nothing, and
+   * the write's failure or a second's wait ends it all the same.
+   */
+  let ended = false
+  const end = (code: number) => {
+    if (ended) return
+    ended = true
+    void stopOutcome().then((result) => {
+      const exit = () => process.exit(code)
+      process.stderr.write("its stop is over: telling its driver what it left\n")
+      setTimeout(exit, 1_000).unref()
+      channel.output.write(`${JSON.stringify({ ev: "stopped", ...result } satisfies DeviceLine)}\n`, exit)
+    })
+  }
+  // The last resort, for an exit that came some other way: no time to wait for the host's own stop there, nor to look
+  // for what it started, so its folders are left to its driver's cleanup or a later run's sweep.
+  process.once("exit", () => killHost(child))
+  // A signal (Ctrl-C reaches the whole group, a closed terminal, a task ended) ends this device through the same stop;
+  // a second one while that runs waits for it rather than ending the process.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => end(128 + constants.signals[signal]))
+  // Once the driver is gone a write to it fails (EPIPE): this device's cue to end through the same stop, not an
+  // exception that would end it partway through. Anything else uncaught ends it that way too.
+  for (const stream of new Set([channel.output, process.stdout, process.stderr])) stream.on("error", () => end(DRIVER_GONE))
+  process.on("uncaughtException", (error) => {
+    process.stderr.write(`${error.stack ?? error.message}\n`)
+    end(1)
+  })
+  process.stderr.write(`its folder is ${root}\n`)
+  // A driver that has sent nothing for this long is gone though its channel never closed (a dropped link): it pings.
+  const silenceMs = values["driver-silence"] === undefined ? DRIVER_SILENCE_MS : Number(values["driver-silence"])
+  const silence = watchSilence(silenceMs, () => {
+    process.stderr.write(`its driver has sent nothing for ${silenceMs / 1000} s; stopping\n`)
+    end(DRIVER_GONE)
+  })
   say({ ev: "ready", at: now(), platform: process.platform })
   for await (const line of createInterface({ input: channel.input })) {
+    silence.heard()
     const command = CommandSchema.safeParse(JSON.parse(line))
     if (!command.success) continue
     const { id, op, args } = command.data
+    // A device that's stopping takes nothing new: the stop answers `stop` itself.
+    if (finished && op !== "stop") {
+      say({ id, error: "this device is stopping" })
+      continue
+    }
     // SAFETY: `op` is checked as one of the commands' own names first.
     const run: Op | undefined = Object.hasOwn(ops, op) ? ops[op as keyof typeof ops] : undefined
     if (!run) {
@@ -514,19 +812,45 @@ async function device(): Promise<void> {
     }
     run(args).then((value) => say({ id, value: value ?? null }), (error: Error) => say({ id, error: error.stack ?? error.message }))
   }
-  child?.kill("SIGKILL")
-  process.exit(0)
+  silence.stop()
+  await finish()
+  process.exit(stopAsked ? 0 : DRIVER_GONE)
 }
 
-/** The first connection to `port` on loopback, as a device's channel to its driver. */
-function accepted(port: number): Promise<{ input: Socket; output: Socket }> {
-  return new Promise((resolve) => {
-    const server = createServer((connection) => {
-      server.close()
-      connection.setNoDelay(true)
-      resolve({ input: connection, output: connection })
+/**
+ * Ends a host whose device was killed outright, through the host's own stop by signal (SIGTERM to the group it leads),
+ * and past 30 s kills that group. Whether it's gone. A process under that id that isn't a host of this checkout is
+ * another's that took the id since: it's left alone, and the host counts as gone.
+ */
+async function endHost(pid: number): Promise<boolean> {
+  // The entry its devices start their hosts from (`--host-folder`, a test's stand-in), so the check is the same one.
+  const entry = join(hostCheckout, "dist-electron", "entry.js")
+  const alive = () => spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes(entry)
+  const signal = (name: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, name)
+    } catch {
+      // Ended already.
+    }
+  }
+  if (!alive()) return true
+  signal("SIGTERM")
+  for (const deadline = Date.now() + 30_000; alive() && Date.now() < deadline; await sleep(250));
+  if (!alive()) return true
+  signal("SIGKILL")
+  await sleep(1_000)
+  return !alive()
+}
+
+/** A loopback port free on this computer now. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = AddressSchema.parse(server.address())
+      server.close(() => resolve(port))
     })
-    server.listen(port, "127.0.0.1")
   })
 }
 
@@ -614,73 +938,6 @@ function since(before: Delivered["replies"], after: Delivered["replies"]): Deliv
   return Object.fromEntries(Object.entries(after).map(([kind, now]) => [kind, { n: now.n - (before[kind]?.n ?? 0), bytes: now.bytes - (before[kind]?.bytes ?? 0) }]))
 }
 
-type Peer = {
-  name: string
-  ask: (op: string, args?: JsonObject) => Promise<JsonValue>
-  /** This device's clock less the driver's, and the error bound of that. */
-  offset: number
-  bound: number
-  /** When its desk first drew each marker, on the driver's clock. */
-  seen: Map<string, number>
-  platform: string
-}
-
-/** A device whose channel is a process's stdio, or a loopback connection to it through a tunnel. */
-type Channel = { input: NodeJS.ReadableStream; output: NodeJS.WritableStream; log?: NodeJS.ReadableStream; exited: Promise<string>; process?: ChildProcess }
-
-function spawned(command: string, args: string[]): Channel {
-  const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] })
-  return { input: child.stdout!, output: child.stdin!, log: child.stderr!, exited: new Promise((resolve) => child.once("exit", (code) => resolve(`exited ${code}`))), process: child }
-}
-
-/** A loopback connection to `port`; one a tunnel accepted for a device not listening yet closes at once. */
-function connected(port: number): Promise<Channel> {
-  return new Promise((resolve, reject) => {
-    const socket = connect({ port, host: "127.0.0.1", noDelay: true })
-    socket.once("connect", () => resolve({ input: socket, output: socket, exited: new Promise((done) => socket.once("close", () => done("closed its connection"))) }))
-    socket.once("error", reject)
-  })
-}
-
-function peer(name: string, channel: Channel): Promise<Peer> {
-  const waiting = new Map<number, { resolve: (value: JsonValue) => void; reject: (error: Error) => void; op: string }>()
-  let next = 1
-  const seen = new Map<string, number>()
-  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "",
-    ask: (op, askArgs = {}) => new Promise((resolve, reject) => {
-      const id = next++
-      waiting.set(id, { resolve, reject, op })
-      channel.output.write(`${JSON.stringify({ id, op, args: askArgs })}\n`)
-    }),
-  }
-  channel.log?.on("data", (chunk: Buffer) => progress(`[${name}] ${chunk.toString().trimEnd()}`))
-  return new Promise((resolve, reject) => {
-    void channel.exited.then((why) => {
-      reject(new Error(`${name} ${why}`))
-      for (const held of waiting.values()) held.reject(new Error(`${name} ${why} before answering ${held.op}`))
-    })
-    createInterface({ input: channel.input }).on("line", (line) => {
-      let message
-      try {
-        message = JSON.parse(line)
-      } catch {
-        return progress(`[${name}] ${line}`)
-      }
-      if (message.ev === "ready") {
-        it.platform = message.platform
-        return resolve(it)
-      }
-      if (message.ev === "seen") return void (seen.has(message.marker) || seen.set(message.marker, message.at - it.offset))
-      if (message.ev) return progress(`[${name}] ${line}`)
-      const held = waiting.get(message.id)
-      if (!held) return
-      waiting.delete(message.id)
-      if (message.error) held.reject(new Error(`${name} ${held.op}: ${message.error}`))
-      else held.resolve(JsonSchema.parse(message.value ?? null))
-    })
-  })
-}
-
 /** The fields that say how an item is kept, not what a desk draws of it: a record's entry and the live item differ in them. */
 const KEPT_AS = new Set(["id", "anchor", "origin", "timestamp", "requestId"])
 
@@ -711,58 +968,289 @@ async function align(it: Peer): Promise<void> {
   it.bound = best.rtt / 2
 }
 
+/**
+ * How a rail open of one conversation went: how long after it was asked for it was listed, whether from a re-listing,
+ * and its read's failure.
+ */
+interface Opened {
+  listedMs: number
+  relisted?: true
+  failed?: string
+}
+
+/** What a run made that has to go however it ends, undone newest first. */
+const cleanups: Array<() => Promise<void>> = []
+/** Whether the run failed, when a device's log is worth keeping. */
+let runFailed = false
+/** Set once the run is ending: setup still under way makes nothing new. */
+let ending = false
+let cleaning: Promise<void> | undefined
+/** Whether a cleanup step failed, so a run that left something says so in its exit code. */
+let cleanupFailed = false
+/** A cleanup step that didn't do its part: said, and counted in the exit code. */
+function leftBehind(what: string): void {
+  cleanupFailed = true
+  progress(`cleaning up: ${what}`)
+}
+function cleanUp(): Promise<void> {
+  ending = true
+  return (cleaning ??= (async () => {
+    // Until none are left: setup that was under way as the run began to end may have added more.
+    while (cleanups.length)
+      for (const each of cleanups.splice(0).reverse()) await each().catch((error: Error) => leftBehind(error.message))
+  })())
+}
+
 async function driver(): Promise<void> {
+  // Ctrl-C, a closed terminal or a SIGTERM undoes what the run made, as its end does; a second one waits for that.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    process.on(signal, () => {
+      runFailed = true
+      void cleanUp().finally(() => process.exit(128 + constants.signals[signal]))
+    })
+  // A terminal that closed fails the writes that report progress (EIO): nothing is left to show them to, and the cleanup
+  // still has to run. A report that couldn't be written out fails the run once that's done. Anything else uncaught ends
+  // the run through the cleanup too.
+  let reportLost: string | undefined
+  process.stdout.on("error", (error: Error) => void (reportLost ??= error.message))
+  process.stderr.on("error", () => undefined)
+  process.on("uncaughtException", (error) => {
+    runFailed = true
+    progress(error.stack ?? error.message)
+    void cleanUp().finally(() => process.exit(1))
+  })
+  /** A run identity, so tasks of runs on the same remote computer never share a name. */
+  const runId = randomUUID().slice(0, 8)
   const cloud = await fakeCloud({ records: !values["records-absent"] })
+  cleanups.push(async () => {
+    await cloud.close()
+  })
   // How long this process's loop, which relays every link and answers as the cloud, kept them waiting: from the start, and steady.
   const wholeLoop = monitorEventLoopDelay({ resolution: 5 })
   wholeLoop.enable()
   const cloudPort = Number(new URL(cloud.url).port)
   await cloud.account()
-  const tsx = join(process.cwd(), "node_modules", ".bin", "tsx")
-  const script = ["--tsconfig", "tsconfig.scripts.json", "scripts/scorecard-sync.ts", "--role", "device"]
+  const script = ["scripts/scorecard-sync.ts", "--role", "device"]
   const ownerRemote = values.owner === "remote"
   if (ownerRemote && !values.remote) throw new Error("--owner remote needs --remote <ssh host> and --remote-dir")
   const ownerLink = link("owner", cloudPort, Number(values["cloud-delay"]))
   const watcherLink = link("watcher", cloudPort, Number(values["cloud-delay"]))
+  cleanups.push(async () => {
+    ownerLink.close()
+    watcherLink.close()
+  })
   const ownerPort = await ownerLink.listen()
   const watcherPort = await watcherLink.listen()
 
-  /** A device on this computer, or over SSH with a reverse tunnel to its link on the same port number there. */
+  /** The tunnels to the remote computer, ended with the run (and, however it ends, with this process: `openTunnel`). */
   const tunnels: ChildProcess[] = []
-  const tasks: string[] = []
-  const ssh = (...args: string[]) => new Promise<string>((resolve, reject) => {
-    const child = spawn("ssh", [TextSchema.parse(values.remote), ...args], { stdio: ["ignore", "pipe", "pipe"] })
-    let text = ""
-    child.stdout.on("data", (chunk: Buffer) => void (text += chunk))
-    child.stderr.on("data", (chunk: Buffer) => void (text += chunk))
-    child.once("exit", (code) => (code === 0 ? resolve(text) : reject(new Error(`ssh ${args.join(" ")}: ${code} ${text}`))))
+  cleanups.push(async () => {
+    for (const tunnel of tunnels) tunnel.kill()
   })
+  /** Port forwards to the remote computer that end with this process, however it ends (`openTunnel`). */
+  const tunnel = (...forwards: string[]) => {
+    if (ending) throw new Error("the run is ending")
+    const opened = openTunnel("ssh", tunnelArgs(forwards, TextSchema.parse(values.remote)), { run: runId, what: `the tunnel ${forwards.join(" ")}` })
+    tunnels.push(opened.child)
+    return opened
+  }
+  /** Something the run measures through ended before the run did: the run ends then, failed, not at its next use. */
+  const lost = (what: string) => {
+    if (ending) return
+    runFailed = true
+    progress(`${what} during the run; ending it`)
+    void cleanUp().finally(() => process.exit(1))
+  }
+  /** A tunnel the run measures through, once it's up. */
+  const carrying = async (what: string, { up, ended }: ReturnType<typeof tunnel>) => {
+    await up
+    void ended.then((how) => lost(`the ${what} route: ${how}`))
+  }
+  /** A PowerShell script run on the remote computer, `what` it does, with `input` as its `$v`: its answer, in time. */
+  const powershell = (what: string, script: string, input: JsonObject, withinMs = 120_000) =>
+    boundedCommand("ssh", [...SSH_OPTIONS, TextSchema.parse(values.remote), ...REMOTE_BOOT], { what: `${what} on the remote computer`, input: remoteInput(script, input), withinMs })
+  /** The port each device reaches its link at, on its own computer. */
+  const linkPorts = new Map<string, number>()
+  const dir = values.remote ? TextSchema.parse(values["remote-dir"]) : ""
+  /** Removes tasks by name, ending each first, and files and folders by full path from the remote computer, then looks for each: what's still there. */
+  const removeRemote = async ({ tasks, paths }: Sweep) => {
+    if (!tasks.length && !paths.length) return []
+    const left = (await powershell("removing", REMOVE, { tasks, paths }, 300_000)).trim()
+    return left ? left.split(/\r?\n/) : []
+  }
+  /** Whether a file or folder is on the remote computer. */
+  const remoteHas = async (path: string) => (await powershell(`looking for ${path}`, "Test-Path -LiteralPath $v.path", { path })).trim() === "True"
+  /** The remote computer's processes, read and checked. */
+  const remoteProcesses = async () => ProcessesSchema.parse(JSON.parse(await powershell("listing processes", LIST_PROCESSES, {})))
+  // What the remote computer has of scorecard runs: where runners go, its temp folder, and what earlier runs left when
+  // they were killed before their cleanup, which `sweep` picks out and this removes. A removal that fails is said, not a
+  // failed run: it's what earlier runs left, not this one's.
+  const earlier = values.remote ? await readEarlierRuns({ dir, root: values["remote-root"], list: (input) => powershell("listing what earlier runs left", LIST_RUNS, input) }) : undefined
+  const remoteRuns = earlier?.runs
+  if (remoteRuns && !remoteRuns.liveKnown) progress("couldn't list the remote computer's processes, so no earlier run can be told to be over: nothing of theirs is removed")
+  if (earlier && remoteRuns) {
+    const { swept } = earlier
+    await removeRemote(swept).then((left) => {
+      if (swept.tasks.length || swept.paths.length) progress(`removed what earlier runs left: ${[...swept.tasks, ...swept.paths].filter((what) => !left.includes(what)).join(", ")}`)
+      if (left.length) progress(`couldn't remove what earlier runs left: ${left.join(", ")}`)
+    }, (error: Error) => progress(`couldn't remove what earlier runs left: ${error.message}`))
+    for (const stray of strayListeners(remoteRuns)) progress(stray)
+  }
+  /** Ports something on the remote computer listens on, which this run's own aren't drawn from. */
+  const remotePortsTaken = new Set(remoteRuns?.ports)
+  /** The ports this run uses there, drawn away from those and checked once forwarded (`remotePorts`). */
+  const ports = remotePorts(remotePortsTaken, { say: progress, owners: async (port) => PortOwnersSchema.parse(JSON.parse(await powershell(`looking at port ${port}`, PORT_OWNERS, { port }))) })
+  /** Where remote runners and their logs go: beside the checkout. */
+  const runnerFolder = remoteRuns?.folder ?? ""
+  /** Where a remote device keeps its folder: one of this run's own, which goes once nothing names it (`outlasting`). */
+  const remoteHome = values["remote-root"] ?? remoteRuns?.temp ?? ""
+  /**
+   * Stops a device once it's reached, even one still starting as the run began to end: it answers once its host is
+   * stopped and its folders are gone, and then ends. Its channel closing is what says it ended, not a guess at how long
+   * that takes; one that doesn't answer or end in time is ended with its task. What it says stayed is counted, and so is
+   * a folder of a device here that's still there once it has ended (one killed outright removes nothing).
+   */
+  const stop = async (name: string, reaching: Promise<Peer>, reachBy: number) => {
+    // Reaching it has its own deadline; this one is past it, so nothing here waits on a device that never answers.
+    const it = await Promise.race([reaching.catch(() => undefined), sleep(Math.max(0, reachBy + 5_000 - Date.now())).then(() => undefined)])
+    if (!it) return
+    // Its stop answers within its own bound, its host's stop and its folders' (DEVICE_STOP_MS): this waits that and more.
+    // One that ended before it was asked (Ctrl-C reaches the devices here as well as this driver) said, as it ended,
+    // what its own stop left.
+    const answered = StoppedSchema.safeParse(await askStop(() => it.ask("stop"), sleep))
+    const outcome = answered.success ? answered.data : await Promise.race([it.ownStop, sleep(5_000).then(() => undefined)])
+    for (const what of outcome?.left ?? []) leftBehind(`the ${name} device: ${what}`)
+    if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
+    if (values.keep || ![...it.folders].some((folder) => existsSync(folder))) return
+    // A device here killed outright stopped nothing: its host goes through its own stop, by signal, as the device's
+    // would have, and then its folders, once nothing it started is left to write into them (`outlasting`), as with any
+    // folder of a device. One whose stop was done has stopped its host itself, whose process id may since be another's;
+    // one whose stop failed may have stopped it first, or not.
+    if (!outcome?.done)
+      for (const pid of it.hosts) {
+        progress(outcome ? `the ${name} device's stop failed: stopping its host ${pid} here, should it still be there` : `the ${name} device ended without stopping its host ${pid}: stopping it here`)
+        if (!(await endHost(pid))) leftBehind(`the ${name} device's host ${pid} didn't end`)
+      }
+    await removeUnnamed({
+      folders: [...it.folders].filter((folder) => existsSync(folder)).map((folder) => ({ path: folder, mark: folder })),
+      list: listProcessesHere, sleep, now: Date.now, deadline: Date.now() + FOLDERS_MS,
+      stays: (what) => leftBehind(`the ${name} device: ${what}`),
+      remove: (folder) => {
+        rmSync(folder, { recursive: true, force: true, maxRetries: 5 })
+        progress(`removed the ${name} device's folder ${folder}, which it left`)
+      },
+    })
+  }
+  /** A device reached as the run starts. One that ends before the run does has lost it: the run ends then, not at its next ask. */
+  const reached = (name: string, it: Peer) => {
+    if (ending) throw new Error("the run is ending")
+    void it.gone.then((why) => lost(`the ${name} device ${why}`))
+    return it
+  }
   /**
    * A device on this computer, or on the remote one. There a Windows host's pipe admits only its owner's logon, which
    * an SSH session isn't, so the device runs as a scheduled task of the person's (headless: nothing shows on their
-   * screen) and is reached on a loopback port through a tunnel that also carries its link back here.
+   * screen) and is reached on a loopback port through a tunnel that also carries its link back here. What a device
+   * makes is undone however the run ends, by a cleanup registered before anything of it exists, so it is undone before
+   * the tunnels: the device stopped, then its task, runner, log and folder. A task ended from outside (`schtasks /End`,
+   * Task Scheduler) ends its device with no signal, so the device undoes nothing itself: its runner, log and folder, and
+   * whatever its host started that broke away, are this cleanup's, or, should this run end without one, the next run's
+   * sweep's, once nothing names the run.
    */
-  const start = async (name: string, remote: boolean, port: number) => {
+  const start = async (name: string, remote: boolean, port: number): Promise<Peer> => {
+    if (ending) throw new Error("the run is ending")
     // A device here keeps its data where the driver's is asked to be, and past the run with `--keep`, as one over SSH does.
-    if (!remote) return peer(name, spawned(tsx, [...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : [])]))
-    const dir = TextSchema.parse(values["remote-dir"])
-    const devicePort = 47_000 + Math.floor(Math.random() * 900)
-    const remoteArgs = [...script, "--listen", String(devicePort), ...(values["remote-root"] ? ["--root", values["remote-root"]] : []), ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
-    const task = `MakoScorecard-${name}-${devicePort}`
-    const runner = `${dir}\\..\\${task}.cmd`
-    await ssh(`echo cd /d ${dir} ^&^& node_modules\\.bin\\tsx.cmd ${remoteArgs.join(" ")} ^> ..\\${task}.log 2^>^&1 > ${runner}`)
-    await ssh(`schtasks /Create /F /TN ${task} /SC ONCE /ST 00:00 /TR "conhost.exe --headless ${runner}"`)
-    tasks.push(task)
-    await ssh(`schtasks /Run /TN ${task}`)
-    const tunnel = spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${devicePort}:127.0.0.1:${devicePort}`, "-R", `${port}:127.0.0.1:${port}`, TextSchema.parse(values.remote)], { stdio: "ignore" })
-    tunnels.push(tunnel)
-    for (const deadline = Date.now() + 180_000; ; await sleep(1_000)) {
-      try {
-        return await peer(name, await connected(devicePort))
-      } catch (error) {
-        if (Date.now() > deadline) throw new Error(`the ${name} device never answered: ${String(error)}; its log is ${dir}\\..\\${task}.log`)
-      }
+    // Node itself rather than the tsx CLI, which relays only some signals and kills a child slow to take one: a device
+    // has to get Ctrl-C and stop its host before it ends.
+    if (!remote) {
+      const channel = spawned(process.execPath, ["--import", "tsx", ...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : []), ...(values["host-folder"] ? ["--host-folder", hostCheckout] : []), ...(values["fail-stop"] ? ["--fail-stop"] : [])], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" })
+      const reachBy = Date.now() + 120_000
+      const reaching = peer(name, channel, { readyWithinMs: reachBy - Date.now() })
+      cleanups.push(async () => {
+        await stop(name, reaching, reachBy)
+        // Ended by its input closing, should it never have been reached.
+        channel.output.end()
+        if (!(await Promise.race([channel.exited.then(() => true), sleep(70_000).then(() => false)]))) leftBehind(`the ${name} device didn't end`)
+      })
+      return reached(name, await reaching)
     }
+    const task = `MakoScorecard-${runId}-${name}`
+    const runner = `${runnerFolder}\\${task}.cmd`
+    const log = `${runnerFolder}\\${task}.log`
+    const home = `${remoteHome}\\${task}`
+    // The port the device listens on there, and its command, which is also how its processes are told from any other.
+    const devicePort = ports.device()
+    const deviceArgs = deviceCommand({ port: devicePort, run: runId, home, codex: values["remote-codex"], keep: Boolean(values.keep) })
+    /** Writing its runner and making its task, then reaching the device: what the cleanup waits for, and stops. */
+    let made: Promise<unknown> | undefined
+    let reaching: Promise<Peer> | undefined
+    let reachBy = 0
+    cleanups.push(async () => {
+      // A runner still being written as the run began to end lands before it's removed, not after.
+      if (made && !(await Promise.race([made.then(() => true, () => true), sleep(60_000).then(() => false)]))) leftBehind(`${task}'s runner and task were still being made`)
+      // Stopped through its own stop and ended by its own processes, and nothing of it removed unless that's certain
+      // (`cleanUpDevice`). Its log comes here, beside the report (or in the temp folder), before it goes from there,
+      // when the run failed or something stayed: what explains it is in there. A device whose driver had gone removed it.
+      const shown = reaching
+      await cleanUpDevice({
+        task, runner, log, home, keep: Boolean(values.keep), deviceArgs,
+        stop: shown && (() => stop(name, shown, reachBy)),
+        afterStop: async (ended) => {
+          if (!shown || !(runFailed || cleanupFailed || values.keep || !ended)) return
+          const here = values.out ? `${values.out}.${task}.log` : join(tmpdir(), `${task}.log`)
+          if (!(await remoteHas(log).catch(() => true))) {
+            progress(`${task}'s log is gone: its device ended as one whose driver had gone, which removes it`)
+            return
+          }
+          await powershell(`copying ${task}'s log`, COPY_LOG, { path: log }).then((text) => {
+            writeFileSync(here, text)
+            progress(`${task}'s log: ${here}`)
+          }, (error: Error) => leftBehind(`${task}'s log couldn't be copied, so it stays at ${log}: ${error.message}`))
+        },
+        has: remoteHas,
+        list: remoteProcesses,
+        end: async (targets) => void (await powershell(`ending ${task}'s device`, END_PROCESSES, endProcessesInput(targets))),
+        remove: removeRemote,
+        leftBehind, sleep, now: Date.now,
+      })
+    })
+    // The device's loopback port: free here, which the tunnel forwards to the port it listens on there (drawn from those
+    // nothing listened on there when the run began). Another run's
+    // device that drew the same port there turns this driver away (the run's identity goes first), so one run can't stop
+    // another's device; this one finds its port taken and says so in its log.
+    const localPort = await freePort()
+    // Its link's port there is one of its own, not the ephemeral one its link listens on here: Windows reserves ranges
+    // among those for Hyper-V and WSL. It's drawn below them, and drawn again should it be taken there. The tunnel is up
+    // before the runner is written, so the run is alive to a sweep for as long as its runner and task are.
+    // One another process listens on too (a stale tunnel's) is given up for another: Windows lets a second listener
+    // share a port, and the device might reach that one, never its own link (`forwardPort`).
+    const linked = await ports.forwardLink((linkPort) => tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)).catch((error: Error) => {
+      throw new Error(`the ${name} device's link couldn't be set up: ${error.message}`)
+    })
+    linkPorts.set(name, linked.port)
+    const tunnelEnded = linked.tunnel.ended
+    if (ending) throw new Error("the run is ending")
+    let tunnelGone: string | undefined
+    void tunnelEnded.then((how) => void (tunnelGone = how))
+    const runnerText = runnerScript({ dir, args: ["--tsconfig", "tsconfig.scripts.json", ...deviceArgs], log })
+    // The runner written, and its task made and run, in one command, so a driver ended partway can't leave a task that
+    // never runs. The task ends itself (MAKE_TASK), so it goes even if no run comes back to remove it; nothing relies on
+    // it once it has started: a run is told to be alive, and its device ended, by its own processes. Then reached even once
+    // the run is ending, so a device still starting then is stopped through its own stop: within 3 minutes of being
+    // asked for, each try at its port waiting only so long for it to speak.
+    made = powershell(`making ${task}`, MAKE_TASK, { runner, text: runnerText, task })
+    reachBy = Date.now() + 200_000
+    reaching = made.then(async () => {
+      for (const deadline = reachBy; ; await sleep(1_000)) {
+        if (tunnelGone !== undefined) throw new Error(`the ${name} device's ${tunnelGone}; its log is ${log}`)
+        try {
+          return await peer(name, await connected(localPort, runId), { readyWithinMs: Math.max(1_000, deadline - Date.now()) })
+        } catch (error) {
+          if (Date.now() > deadline) throw new Error(`the ${name} device never answered: ${String(error)}; its log is ${log}`)
+        }
+      }
+    })
+    return reached(name, await reaching)
   }
   const owner = await start("owner", ownerRemote, ownerPort)
   const watcher = await start("watcher", !ownerRemote && Boolean(values.remote), watcherPort)
@@ -771,29 +1259,43 @@ async function driver(): Promise<void> {
 
   // Direct: the owner listens on a port chosen here, which reaches it through `directLink`, so a cut or a stall takes
   // the direct route down with the cloud's. Both on this computer, the watcher reaches it as it is, undisturbed, unless
-  // `--disturb-direct`: then the owner listens on another port and says its route is on the link's.
-  const directPort = 46_000 + Math.floor(Math.random() * 900)
+  // `--disturb-direct`: then the owner listens on another port and says its route is on the link's. Its port is one
+  // nothing listens on there either, and one the remote computer listens on for it (with the watcher there) is checked
+  // to be the tunnel's alone, as a device's link's is (`forwardPort`).
+  let directPort: number
   let directLink: ReturnType<typeof link> | undefined
-  let saidPort: number | undefined
-  if (values.direct && !values.remote && values["disturb-direct"]) {
-    saidPort = 45_000 + Math.floor(Math.random() * 900)
-    directLink = link("direct", directPort)
-    await directLink.listen(saidPort)
-  }
   if (values.direct && values.remote) {
-    const carried = 45_000 + Math.floor(Math.random() * 900)
+    const carried = await freePort()
     if (ownerRemote) {
-      tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-L", `${carried}:127.0.0.1:${directPort}`, TextSchema.parse(values.remote)], { stdio: "ignore" }))
+      directPort = ports.direct()
+      await carrying("direct route's", tunnel("-L", `${carried}:127.0.0.1:${directPort}`))
       directLink = link("direct", carried)
+      cleanups.push(async () => {
+        directLink?.close()
+      })
       await directLink.listen(directPort)
     } else {
+      const forwarded = await ports.forwardDirect((at) => tunnel("-R", `${at}:127.0.0.1:${carried}`))
+      directPort = forwarded.port
       directLink = link("direct", directPort)
+      cleanups.push(async () => {
+        directLink?.close()
+      })
       await directLink.listen(carried)
-      tunnels.push(spawn("ssh", ["-N", "-o", "ExitOnForwardFailure=yes", "-R", `${directPort}:127.0.0.1:${carried}`, TextSchema.parse(values.remote)], { stdio: "ignore" }))
+      await carrying("direct route's", forwarded.tunnel)
     }
+  } else directPort = await freePort()
+  let saidPort: number | undefined
+  if (values.direct && !values.remote && values["disturb-direct"]) {
+    saidPort = await drawApart(freePort, directPort)
+    directLink = link("direct", directPort)
+    cleanups.push(async () => {
+      directLink?.close()
+    })
+    await directLink.listen(saidPort)
   }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
-    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }) }))
+    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${linkPorts.get(it.name) ?? port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }) }))
     if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(started.signIn) })
     const deviceId = TextSchema.parse(await it.ask("signedIn"))
     await it.ask("desk")
@@ -805,7 +1307,10 @@ async function driver(): Promise<void> {
   const conversation = randomUUID()
   const approvals = randomUUID()
   const kinds = KindsSchema.parse(values.only?.split(",") ?? KINDS)
-  const head = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route: values.direct ? "direct" : "cloud", records: values["records-absent"] ? "absent" : "kept", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
+  // One route, for what the report names and what measuring waits on, which it names too (`watchedBy`).
+  const route: Route = values.direct ? "direct" : "cloud"
+  const watch = ownerWatched(route, (channel) => owner.ask("call", { channel, args: [] }))
+  const head = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route, watchedBy: watch.reading, records: values["records-absent"] ? "absent" : "kept", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
 
   const idle = async (it: Peer, id: string, ms = 120_000) => {
     for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(100)) {
@@ -814,7 +1319,9 @@ async function driver(): Promise<void> {
     }
     throw new Error(`${it.name}: ${id} never settled`)
   }
-  await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
+  // When the owner was asked to create each, by the driver's clock: how long the watcher's desk took to list it from
+  // then is a person's wait.
+  const created = new Map([[conversation, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] }))]])
   await owner.ask("open", { conversation })
   // The owner's turn must reach the stand-in model: a harness that found a real sign-in stops the scorecard here.
   let heard = false
@@ -823,26 +1330,35 @@ async function driver(): Promise<void> {
   const firstTurn = heard ? await idle(owner, conversation) : "unheard"
   if (!heard) {
     const requests = JSON.stringify(await owner.ask("prompts")).length
-    await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
   }
-  await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: approvals, modeId: "access:ask", title: "Scorecard approvals", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
+  created.set(approvals, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: approvals, modeId: "access:ask", title: "Scorecard approvals", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })))
   await owner.ask("open", { conversation: approvals })
   await idle(owner, approvals)
   progress(`tools offered: ${JSON.stringify(await owner.ask("tools"))}`)
   if (process.env.SCORECARD_PROMPTS) await owner.ask("dumpPrompt", { path: process.env.SCORECARD_PROMPTS })
-  // The watcher opens both, as a desk opening them from its rail.
-  for (const id of [conversation, approvals])
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await watcher.ask("open", { conversation: id })
-        break
-      } catch (error) {
-        if (attempt > 40) throw error
-        await sleep(500)
-      }
-    }
-  await sleep(2_000)
+  // The watcher opens both, as a desk opening them from its rail: each once it's listed, waited for once. One whose
+  // read then fails is said as not opened, so what it then didn't draw isn't taken for drawn nothing.
+  const unopened: Opened = { listedMs: NaN }
+  const opens = { main: unopened, approvals: unopened }
+  for (const [name, id] of [["main", conversation], ["approvals", approvals]] as const) {
+    // The device answers with the stack; its first line is the failure.
+    const asked = await watcher.ask("open", { conversation: id, rail: true, name }).catch((error: Error) => {
+      throw new Error(error.message.split("\n")[0])
+    })
+    const { listedAt, relisted, failed } = RailOpenedSchema.parse(asked)
+    opens[name] = { listedMs: listedAfter(listedAt, watcher.offset, created.get(id) ?? NaN), ...relisted && { relisted }, ...failed !== undefined && { failed } }
+    progress(`the watcher's desk listed ${listedWords(name, opens[name].listedMs, watcher.bound, relisted === true)} after its owner was asked to create it${failed === undefined ? "" : `; its read then failed (${failed}), so it isn't open`}`)
+  }
+  // Each read starts the watcher's host following the owner's stream of it. Measuring waits until the owner's host
+  // knows, so the first item measured isn't waiting on that: until then the owner relays nothing of it. Through the
+  // cloud, that's the cloud telling it (its sync readings' `owner.watched`), one cloud delay after the watcher's
+  // subscribe reached the cloud; over `--direct`, a watcher of its own listener having them (`server.watching`), the
+  // route the report names. Only the watcher watches, so the count is enough. The driver asks over its own channel to
+  // the owner, which the cloud's delay doesn't slow.
+  const watched = await untilWatched(watch, 2, 60_000, "main and approvals", { now, pause: sleep })
+  progress(`the owner's host knew ${watched} of its conversations watched ${routeWords(route)} (${watch.reading}); measuring`)
+  const notOpened = (kind: Kind) => opens[openedFor(kind)].failed !== undefined
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
   type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
@@ -999,7 +1515,7 @@ async function driver(): Promise<void> {
     }
     return {
       kind,
-      shown: `${drawn}/${total}`,
+      shown: notOpened(kind) ? `not opened (${drawn}/${total})` : `${drawn}/${total}`,
       complete: steady.every((sample) => sample.complete === true) ? "yes" : steady.some((sample) => sample.complete === false) ? "no" : "unknown",
       p50: pct(lags, 50),
       p90: pct(lags, 90),
@@ -1012,10 +1528,12 @@ async function driver(): Promise<void> {
     }
   })
   const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |", "|---|---|---|---|---|---|---|---|",
-    ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`)].join("\n")
+    ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`),
+    "", `listed by the watcher's desk after its owner was asked to create it: ${listedWords("main", opens.main.listedMs, watcher.bound, opens.main.relisted === true)}, ${listedWords("approvals", opens.approvals.listedMs, watcher.bound, opens.approvals.relisted === true)}`].join("\n")
   const report = {
     ...head,
     card,
+    opens,
     steadyBytes,
     driverLoop,
     // What the owner's direct listener carried: none of the watcher's calls or updates means it went through the cloud.
@@ -1028,16 +1546,15 @@ async function driver(): Promise<void> {
   }
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}; records taken ${JSON.stringify(delivered.records)}; driver loop ${JSON.stringify(driverLoop)}\n`)
   if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
-  await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
-  await sleep(2_000)
-  for (const tunnel of tunnels) tunnel.kill()
-  for (const task of tasks) await ssh(`schtasks /Delete /F /TN ${task}`, "&", "del", `${TextSchema.parse(values["remote-dir"])}\\..\\${task}.cmd`).catch((error: Error) => progress(error.message))
-  ownerLink.close()
-  watcherLink.close()
-  directLink?.close()
-  await cloud.close()
-  process.exit(0)
+  await cleanUp()
+  if (reportLost) progress(`the scorecard couldn't be written out: ${reportLost}`)
+  process.exit(cleanupFailed || reportLost ? 1 : 0)
 }
 
 if (values.role === "device") await device()
-else await driver()
+else await driver().catch(async (error: Error) => {
+  // A failed run leaves nothing behind either: its devices, their folders, tunnels and scheduled tasks go.
+  runFailed = true
+  await cleanUp()
+  throw error
+})

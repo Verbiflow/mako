@@ -13,6 +13,79 @@ client (on a Mac, to the menu bar); explicit Stop closes managed agents and hold
 Do not close a window with failed draft persistence or interpret a missing
 acknowledgement as consent.
 
+Each `/events` reader of this build says what it is (`subscribeRuntime`'s `role`, a follower when the caller doesn't
+say), and the host owes each kind something different:
+
+- **A window** (`x-mako-window-stream: 1`): a desk window or the browser desk, which hold drafts. The host asks every
+  window to save and waits for its word before it stops, and only a window may own its sampling demand.
+- **A follower** (`x-mako-follower: 1`): a `@mako/client` script, the CLI following a conversation, an agent. It holds
+  a profile host up and makes it attended, like a window, but a stopping host never waits for it: it has no drafts.
+- **An observer** (`x-mako-observer: 1`): another host or an agent view. It holds nothing and is never waited on.
+
+A reader that says none of these comes from an older build. One that asked for history is an older desk: the host
+treats it as a window, so it is asked to save and the quit waits for its word, or for it to end its last stream, within
+the same 15 s deadline a window has. Its going counts as its word, since a desk that has gone can't save any more. A
+stream the host ends itself never does: not its own close, and not letting go of a reader with 64 MiB unread. One that
+didn't ask for history is an older script, a follower: it is never waited for, so an older `@mako/client` that never
+answers doesn't hold a quit.
+
+A window the quit waits on hears the request again each time it starts listening while the quit waits: when it opens
+a stream, and when its desk boots. A desk the host let go may never have read the request, which can sit in what it
+didn't read, and a desk whose stream dropped may have missed it; either reconnects and hears it. A desk listens only
+from its boot (it subscribes, then boots), and its stream can be open long before that: an Electron window opens its
+stream as the host answers, before its page has loaded, and keeps it through a reload. So a window still loading when
+the quit asks, or reloaded during the quit, hears it when it boots. Each saves and answers once, however often it
+hears one request (`application.shutdown`). Without this the quit waited out its 15 s and failed. Nothing waits for
+the window: one that never comes back or boots fails the quit at the deadline, as before.
+
+A browser page reloaded during a quit keeps that quit waiting until the 15 s deadline, and the quit then fails. This
+is kept on purpose. Each page load is a new client, so the host doesn't ask the new page, and the page that went can't
+answer. Dropping a client when its streams close wouldn't save the quit: the new page is a window the quit didn't
+list, so it fails anyway ("Another Mako window opened"). It would also lose drafts, because a page whose stream
+dropped may only be waiting to reconnect, with drafts it hasn't saved yet. Only a window's word counts, so a quit
+never goes on before a draft is safe.
+
+When the desktop closes its own windows and leaves the host running (`closeClient` in `electron/client-main.ts`,
+macOS's Quit included), it asks them itself and does the same: it asks again any window whose desk boots while it
+closes, so a window still loading when it asked, or reloaded since, answers without waiting for the deadline. It asks
+as the boot arrives, before the host has answered it (the desk listens before it boots), so a host that never answers,
+the one Restart Mako is for, doesn't keep that window from hearing it. A window that closes before it answers can't
+save any more, so its going is its word. A window whose page never boots still holds the close to its deadline. A
+close that fails leaves every window open, each saying why. It is over then: a window opened since isn't asked its
+request, and the next Quit asks again. A shared preview that finds another host in its profile's place closes the same
+way, and a failure there is logged and leaves it open too.
+
+Restart Mako on a window whose host stays lost (`mako:restart-client`) is that same close, then a restart of the
+client. Once every window has saved, it looks at the profile's host and ends one that answers nothing (`endHungHost`
+in `electron/hung-host.ts`, loaded only then, off the path to the first window), and the client opens again. A
+failure in that step is logged and the restart goes on, so the client comes back even when the host couldn't be
+ended (a missing or broken module included). The relaunch waits for that step: a client that went first would meet
+the same hung host. If the relaunch itself can't happen, it's logged and the close is undone like any failed close:
+the windows stay open and usable, and each says "Mako couldn't restart. Try Restart Mako again." A window whose link
+to its host was lost while Mako was closing tries it again then (`HostReconnect.resume`): a try that came during the
+close, while the window didn't want its host, is kept rather than dropped. Try now always tries, except while Mako
+closes.
+
+An older desk, Electron or browser, closes a stream it lost before it opens the next, and a reloading page's stream
+ends with the old page, so an older desk that reconnects or reloads during a quit has gone at that gap. It has gone
+only after its last stream if two are ever open at once. An older Electron desk reconnects during a quit only if it
+hadn't yet heard the request. If such a desk was the last window the quit waited for, the quit goes on before it
+saves: an older Electron desk may show its quit was interrupted, while a browser tab outlives the host with its drafts,
+which it stores as they're typed. Otherwise its next stream hears the request again and it saves as usual. This
+build's windows say they are windows, so the gap never counts for them.
+
+A few dev scripts from before readers said what they are asked for history too: that checkout's
+`scripts/bench-host-load.ts`, `scripts/bench-vs-bare.ts` and `scripts/scorecard-sync.ts`. Run against a newer host,
+each reads as an older desk, so a quit while one follows waits the full 15 s and fails. No shipped client does this;
+stop the script, or run this build's, which says it is a follower.
+
+Every reader hears `app-shutdown`, whether or not a window is open, and the host takes any reader's word for the
+current or just-finished request without counting it; a word for any other request is refused.
+
+Until 2026-12-24 a stopping host waited for every reader but an observer, so one `events()` from `@mako/client` held a
+quit for 15 s and then failed it. A follower can't get this wrong by leaving out a step it doesn't know about.
+`scripts/test-window-shutdown-streams.ts` and `scripts/test-quit-readers-host.mjs` hold this.
+
 A Thread's composer keeps its words under the Thread's path, however it is on screen: viewed, resumed, started, or
 a Session the host lists (`listedDraftKey` in `src/state/drafts.ts`). After a restart the Thread can open by its path
 before the host lists its Session, and the send then opens that Session. Until 2026-12-18 a listed Session kept its
@@ -401,18 +474,29 @@ agents are quiet", with its switch (on unless the person turns it off, kept in `
 - **When.** Five minutes after the host starts, then about hourly (up to ten minutes of jitter), it fetches.
   It builds only when the running build lacks the upstream's commit (`git merge-base --is-ancestor`), so a
   build of the person's own commits on top of main isn't replaced until main moves past it. It doesn't build
-  while the Mac's memory is under pressure (it looks again in 15 minutes), while a build runs, while the
-  person's own ready build waits for them, or while an install, quit or restart they asked for is pending.
+  while the Mac's memory is under pressure (it looks again in 15 minutes), while a build runs, while a ready
+  build the person made from their checkout waits for them, or while an install, quit or restart they asked for
+  is pending.
 - **A newer upstream first.** A build of its own that waits to install keeps looking about hourly. When the upstream
   has a commit it lacks (`LocalUpdates.readyHas`), the look builds the newest upstream in its place, the same clean way,
   so a change merged while the build waited, a harness bump above all, arrives in one install instead of two. On
   2026-12-11 a build of main from just before the Codex 0.177.1 bump waited for quiet; the bump would have come only
   with the build after it installed, an hour or two later, and the person built it by hand. It never replaces a build
   while it installs or an install, quit or restart is pending (read again just before it starts), never starts while a
-  build runs (that one finishes, and the next look starts from the newest), and never touches a build the person made.
+  build runs (that one finishes, and the next look starts from the newest), and never touches a build the person made
+  from their checkout.
   The replacement waits for quiet as any does, but its safe point counts from when the first of them began waiting, so
   a main that moves every hour can't keep a busy Mac from installing. A replacement that fails leaves no build waiting:
   the running app is unchanged, and the failure is retried as any is.
+- **Past the person's upstream build.** A build the person made from the upstream (Build in Settings) waits for
+  them only while it has the upstream's newest commit. Once the upstream moves past it, the look builds the newest in
+  its place, and that one installs at quiet as any of its own; the person's build is never installed from here.
+  Waiting for it for good held every update after it: a Build on 2026-12-22 that nobody installed left a Mac 254
+  commits behind two days later, a Claude Code bump with a new default model among them, while every hourly look
+  logged that it waited for that build. As with its own, a replacement that fails leaves no build waiting: the
+  person's older build goes when the newest starts (`LocalUpdates.start`), the running app is unchanged, Settings
+  shows the failure, and the failure is retried as any is. Keeping the older build through a failed replacement
+  would need its copy of the upstream kept apart from the one the newest builds in.
 - **How heavy.** One build at a time, as every local build. Its steps run at niceness 10
   (`AUTOMATIC_BUILD_NICENESS`, `GroupRunOptions.niceness`, inherited by everything a step starts). That is niceness 10, not 10 nicer than
   Mako (`niceIncrement`): a Mako started at a negative niceness, as CI's macOS runner starts its jobs at -10, would

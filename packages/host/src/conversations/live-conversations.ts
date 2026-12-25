@@ -3133,6 +3133,13 @@ export class LiveConversations {
     const stop = async () => {
       if (why === "person") this.stopHolds(id)
       accepted?.(id)
+      // Stop in the wait before Mako continues a dropped turn is the answer as it is pressed: the goal's pause below
+      // awaits the harness, and the wait running out meanwhile sent the continuation after the Stop.
+      const declined = request === null && Boolean(resident.autoContinue)
+      if (declined) {
+        this.autoContinue.decline(resident)
+        this.flush(resident)
+      }
       const pause = resident.snapshot.goal?.status === "active"
         ? await stagedWait(id, "goal pause", () => this.goals.stopping(resident))
         : undefined
@@ -3141,7 +3148,7 @@ export class LiveConversations {
       if (expected !== undefined && resident.snapshot.requests.some(row => row.status === "dispatching" && row.id !== request)) return false
       if (request !== null) {
         if (!await this.stopRequest(id, request, why)) return false
-      } else await this.cancelBetweenTurns(resident, why)
+      } else await this.cancelBetweenTurns(resident, why, declined)
       if (current()) await pause?.()
       return true
     }
@@ -3183,7 +3190,8 @@ export class LiveConversations {
     return this.sideQuestions.command(id, command)
   }
 
-  private async cancelBetweenTurns(resident: Resident, why: ProviderStop): Promise<void> {
+  /** `declined`: this Stop already declined the continuation Mako was waiting to send, as it was pressed. */
+  private async cancelBetweenTurns(resident: Resident, why: ProviderStop, declined: boolean): Promise<void> {
     // Stop on a request whose process has gone puts it away: there is no turn left to stop.
     if (resident.snapshot.permissions.some((permission) => permission.gone)) {
       resident.snapshot = { ...resident.snapshot, permissions: resident.snapshot.permissions.filter((permission) => !permission.gone) }
@@ -3192,6 +3200,7 @@ export class LiveConversations {
     }
     // Stop during the wait before Mako continues a dropped turn is the user's
     // answer: leave the turn where it stopped, and say so.
+    if (declined) return
     if (resident.autoContinue) {
       this.autoContinue.decline(resident)
       this.flush(resident)

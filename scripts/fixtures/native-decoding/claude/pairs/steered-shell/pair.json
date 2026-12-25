@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.356"
+    "version": "2.1.358"
   },
   "about": "Run `sleep 3` in the shell, then tell me how it went. A message steered in while a shell command runs, which the harness reads at its next step, then the answer it asked for.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/39f02748-0b3b-4ac3-8bc1-44e8163912bb.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/e3bc908b-4531-4d49-97e1-18d4c92c8edd.jsonl",
       "known": []
     }
   ]
