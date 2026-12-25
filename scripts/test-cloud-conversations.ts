@@ -5850,6 +5850,72 @@ test("signed out, a failing list's run ends: signed in again, it starts afresh w
   await router.dispose()
 })
 
+test("the list read's own devices call failing with it is no outage of the cloud's, so other calls answering give nothing back", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  let requested: ((call: CloudCall) => void) | undefined
+  machine.account.sessionListings = async () => {
+    reads += 1
+    await new Promise((resolve) => setTimeout(resolve, 2))
+    // The devices' read beside the list goes unanswered with it, as one fault takes both.
+    requested?.({ route: "devices.list", outcome: "unreachable", ms: 15_000 })
+    throw new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable")
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let answered: (() => void) | undefined
+  machine.account.onThreadListings = () => () => {}
+  machine.account.onAccountAnswered = (listener) => ((answered = listener), () => {})
+  machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
+  const { router } = conversations(machine.account, join(testScratch("mako-list-own-down-"), "conversations.json"))
+  await router.start()
+  await until("the first read", () => reads === 1)
+  for (let round = 0; round < 10; round++) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    answered?.()
+  }
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(reads, 3, "the first read, then the answer's and the pong's once each: never on each answer")
+  await router.dispose()
+})
+
+test("the list read's own devices call answering doesn't end an outage another call is still in", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  let requested: ((call: CloudCall) => void) | undefined
+  machine.account.sessionListings = async () => {
+    reads += 1
+    // The first read fails while another call goes unanswered; the pong's read hears its own devices call answer, then
+    // that other call, begun after it, answer: the cloud is back, and the signs have their reads again.
+    if (reads === 1) requested?.({ route: "rules.read", outcome: "unreachable", ms: 15_000 })
+    if (reads === 2) {
+      requested?.({ route: "devices.list", outcome: "ok", status: 200, ms: 0 })
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    throw new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable")
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let answered: (() => void) | undefined
+  machine.account.onThreadListings = () => () => {}
+  machine.account.onAccountAnswered = (listener) => ((answered = listener), () => {})
+  machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
+  const { router } = conversations(machine.account, join(testScratch("mako-list-own-ok-"), "conversations.json"))
+  await router.start()
+  await until("the first read", () => reads === 1)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  answered?.()
+  await until("the pong's read, and the answer's held under it", () => reads === 3)
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  answered?.()
+  await until("the pong given back by the cloud answering again", () => reads === 4)
+  await router.dispose()
+})
+
 for (const [name, retryMs] of [["now", 0], ["in a day", 86_400_000]] as const)
   test(`a busy cloud that keeps saying to ask again ${name} has its time read once, never back to back`, async () => {
     const machine = await cloudMachine()
@@ -6005,13 +6071,14 @@ test("a call already under way as the list read failed isn't the cloud answering
   await router.start()
   await until("the first list read", () => reads === 1)
   await new Promise((resolve) => setTimeout(resolve, 20))
-  // The devices' read went out beside the list's and answered after it failed: it began before, so it says nothing new.
-  requested?.({ route: "devices.list", outcome: "ok", status: 200, ms: 5_000 })
-  // The list's own route is never its cure.
+  // Another call went out before the list's read failed and answered after: it says nothing new.
+  requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 5_000 })
+  // The list read's own routes are never its cure, whenever they began.
   requested?.({ route: "sessions.list", outcome: "ok", status: 200, ms: 0 })
+  requested?.({ route: "devices.list", outcome: "ok", status: 200, ms: 0 })
   await new Promise((resolve) => setTimeout(resolve, 50))
-  assert.equal(reads, 1, "not read again on a call begun before it failed, nor on its own route")
-  requested?.({ route: "devices.list", outcome: "ok", status: 200, ms: 1 })
+  assert.equal(reads, 1, "not read again on a call begun before it failed, nor on the read's own routes")
+  requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 1 })
   await until("read again on a call begun after", () => reads === 2)
   await router.dispose()
 })

@@ -421,14 +421,17 @@ read again on a sign that what it lacked may be back, never on a timer of its ow
 `usage/cloud-failure.ts`). There are three signs:
 - the cloud answering the account's link's heartbeat, for no answer or a busy cloud;
 - the cloud answering another of this Mac's calls begun after the read it's heard against began: one heard while a read
-  is out must have begun after that read did, and the read's own devices call beside the list never counts;
+  is out must have begun after that read did. The read's own calls (the list, the devices beside it and their token)
+  never count;
 - the account relaying a change on its stream.
 
 Each gives one read for each way the list fails in a row. A read a sign gave that fails the same way says the sign
 wasn't what it lacked, so a cloud that answers everything but the list is read a few times, not on every answer. Only
 when the list's last read failed while the cloud failed other calls the same way (no answer, busy, or its server
 failing) does the cloud answering again give each sign its read back, once, and only a call begun after the list's
-read, none of that read's own, says it answers again. A refusal, an answer this build can't read,
+read says it answers again. The read's own calls neither mark the cloud down nor say it's back: the devices' read
+failing with the list would make every other answer give the signs back, and answering would wipe an outage another
+call is still in. A refusal, an answer this build can't read,
 or a list that failed while the rest answered is the list's own, so another route failing and answering again, as a
 polled one may every 45 s, never reads it. A busy cloud that says when to ask again (`Retry-After`) is read again then:
 its own time, not a guess. That time is one more sign, spent like the others, so a cloud that keeps saying "now" is

@@ -4230,17 +4230,18 @@ export class CloudConversations {
     // another call are each a sign it may go now (`#cure`).
     this.#unanswered = account.onAccountAnswered?.(() => this.#cure("pong"))
     this.#unrequested = account.onCloudRequest?.((call) => {
-      if (call.route === "sessions.list") return
+      // The list read's own calls fail and answer with it, so they say nothing of the rest of the cloud: not that it's
+      // down, not that it's back, and no sign the list may go now.
+      if (LIST_READ_ROUTES.has(call.route)) return
       const down = call.outcome === "unreachable" ? "unreachable" : call.status !== undefined && call.outcome !== "ok" ? answeredFailure(call.status) : undefined
       // A refusal of another call says nothing of the cloud's service, or of the list.
       if (down === "refused") return
       if (down) return void (this.#cloudDown = down)
       if (call.outcome !== "ok") return
       const failed = this.#listFailure
-      // Only a call begun after the read it's heard against began, and none of that read's own, is news of the list: the
-      // devices' read beside the list answers as the list fails, and says nothing new.
+      // Only a call begun after the read it's heard against began is news of the list.
       const begun = performance.now() - call.ms
-      const news = failed !== undefined && (this.#listing ? begun > this.#readBegan && !LIST_READ_ROUTES.has(call.route) : begun >= failed.at)
+      const news = failed !== undefined && (this.#listing ? begun > this.#readBegan : begun >= failed.at)
       // The cloud answering again after the list's last read failed while it failed other calls the same way: what the
       // list lacked may be back, so each cure has its read again. A list that failed while the rest answered, or failed
       // another way, says nothing of it, so a route that keeps failing and answering never reads it again.
