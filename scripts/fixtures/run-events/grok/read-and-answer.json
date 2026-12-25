@@ -238,8 +238,8 @@
   },
   {
    "v": 1,
-   "seq": 94,
-   "at": "2026-12-07T12:01:33.000Z",
+   "seq": 95,
+   "at": "2026-12-07T12:01:34.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.completed",
@@ -248,8 +248,8 @@
   },
   {
    "v": 1,
-   "seq": 94,
-   "at": "2026-12-07T12:01:33.000Z",
+   "seq": 95,
+   "at": "2026-12-07T12:01:34.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.completed",
@@ -268,8 +268,8 @@
   },
   {
    "v": 1,
-   "seq": 94,
-   "at": "2026-12-07T12:01:33.000Z",
+   "seq": 95,
+   "at": "2026-12-07T12:01:34.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.result",
@@ -282,8 +282,8 @@
   },
   {
    "v": 1,
-   "seq": 94,
-   "at": "2026-12-07T12:01:33.000Z",
+   "seq": 95,
+   "at": "2026-12-07T12:01:34.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",

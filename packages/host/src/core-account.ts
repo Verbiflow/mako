@@ -443,6 +443,7 @@ export async function openAccount({ config, machineLink, accountProject, late, p
     signedIn: () => void telemetry.signedIn(),
     signedOut: () => telemetry.signedOut(),
     request: (call) => telemetry.cloudRequest(call),
+    answer: (body) => telemetry.cloudAnswer(body),
     // A host isolated from the person's Mako (a test's, a proof's) that still runs in their own home would read their
     // harnesses' sign-ins, the Keychain's among them, to send to an account that isn't theirs: it shares none. One in
     // a home of its own (`scratchHostHome`) reads only that home's.
