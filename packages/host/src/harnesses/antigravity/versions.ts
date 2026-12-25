@@ -22,7 +22,8 @@ export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
   },
   digests: {
     manifests: MANIFESTS,
-    targets: ["darwin_arm64", "darwin_amd64", "linux_amd64", "linux_arm64", "linux_amd64_musl", "linux_arm64_musl", "windows_amd64", "windows_arm64"],
+    // Every build Google publishes. Its musl Linux builds stopped with 1.6.2 (`antigravityTarget`).
+    targets: ["darwin_arm64", "darwin_amd64", "linux_amd64", "linux_arm64", "windows_amd64", "windows_arm64"],
     file: "builds.ts",
   },
   checked: { on: "2026-12-16", how: "agy 1.5.32 reported its tools and concepts and ran 27 scripted session pairs on Linux and macOS. In a shared home on macOS, 1.5.32 resumed a session from 1.5.31, then 1.5.31 resumed both sessions and started another." },
