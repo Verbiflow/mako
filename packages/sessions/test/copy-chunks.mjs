@@ -802,6 +802,32 @@ test("supersedeOutside stops at whichever step a host opens the store before: a 
   }
 })
 
+test("a push whose store can't hold its owner's lock pins nothing a sweep couldn't see", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-no-lock-"))
+  try {
+    const remote = new Gated("account/devices/d1/copies")
+    const store = openStore(folder, "store", COPIES)
+    const sync = new RecordSync(store, remote, { soleWriter: true })
+    const copy = new Copy(folder)
+    await copy.write(store, 40)
+    await sync.push(HARNESS, NATIVE)
+    // As where no local socket can be made, or a Linux lock's name file can't be: the lock is never held.
+    store.owner.locked = async () => false
+    await copy.write(store, 3)
+    const { push, door } = await heldPush(sync, remote)
+    assert.equal(store.pushing.size, 0, "no pin")
+    await copy.write(store, 3)
+    assert.deepEqual(versionsHeld(store), [0, 2], "a capture meanwhile drops what the push carries, as before pins")
+    door.go()
+    assert.ok((await push).report, "the push goes through")
+    assert.deepEqual(await store.verify(), [])
+    delete store.owner.locked
+    await store.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
 test("records supersede refuses a store a running host holds, and drops nothing a push of its carries", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-refused-"))
   const supersede = () => recordsSupersede(join(folder, "store"))

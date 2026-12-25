@@ -276,7 +276,7 @@ export class RecordSync {
       } finally {
         // What the push carried is kept for it no longer: what the remote didn't take, and a capture superseded, goes.
         // Its own outcome stands: a version left goes at its unit's next capture.
-        await this.#store.pushEnded(pin).catch((error: Error) => this.#log?.("warn", "what a push carried couldn't be let go", { harness, nativeId, error: error.message }))
+        if (pin) await this.#store.pushEnded(pin).catch((error: Error) => this.#log?.("warn", "what a push carried couldn't be let go", { harness, nativeId, error: error.message }))
       }
       // As of what it read as it began: what changed meanwhile counts past it, and the next push reads the session again.
       if (state) await this.#store.noteRemoteWhole(this.#remote.id, harness, nativeId, state.changes)
@@ -296,9 +296,10 @@ export class RecordSync {
 
   /**
    * `units`: the only units with anything to send (`RecordStore.changedUnits`); every unit of the session without it.
-   * `pin`: the push's own (`RecordStore.pushPin`), which keeps what its batches carry while it lasts.
+   * `pin`: the push's own (`RecordStore.pushPin`), which keeps what its batches carry while it lasts; none where its
+   * store can't hold its owner's lock.
    */
-  async #push(harness: string, nativeId: string, pin: PushPin, retry: boolean, units?: readonly number[]): Promise<SyncReport> {
+  async #push(harness: string, nativeId: string, pin: PushPin | undefined, retry: boolean, units?: readonly number[]): Promise<SyncReport> {
     const started = performance.now()
     const report: SyncReport = { versions: 0, held: 0, chunks: 0, bytes: 0, requests: 0, ms: 0 }
     // Units held back by a chunk the remote refused: their versions from that chunk's on wait, the rest go.
@@ -309,7 +310,7 @@ export class RecordSync {
     let cursor: number | undefined
     for (;;) {
       // A batch at a time, so a long session is never held whole: the remote's mirror moves with each part pushed.
-      const batch: ExportPage = { limit: PUSH_VERSIONS, pin, ...units && { units } }
+      const batch: ExportPage = { limit: PUSH_VERSIONS, ...pin && { pin }, ...units && { units } }
       if (cursor !== undefined) batch.cursor = cursor
       const page = await inSlices(this.#store.exportSteps(this.#remote.id, harness, nativeId, batch))
       if (!page?.bundle.units.length) break
