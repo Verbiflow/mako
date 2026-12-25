@@ -176,7 +176,7 @@ async function checkMove(root: string) {
     if (change.action === "put" && change.server.name === second.name) throw new Error("private fixture detail")
     await apply(change)
   }
-  await assert.rejects(device.arrive(), /Couldn’t refresh MCP definitions/)
+  await assert.rejects(device.arrive(), /couldn’t read the account’s MCP servers, so this Thread stays where it was/)
   assert.equal(device.counts.warm, 0)
   assert.deepEqual(device.applied, [server.name])
   assert.deepEqual(await device.mirror.follow(), { here: [], account: [] }, "background repair tolerates the same failure")
