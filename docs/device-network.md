@@ -917,6 +917,14 @@ A frame counts only if it arrived after the probe began, even when the timestamp
 an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
 probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.
 
+A call to the cloud over HTTP waits 15 seconds for its answer to begin (`REQUEST_MS`, its status and headers; an
+upload more, by its size). Its body is then read for as long as it keeps arriving, and fails once nothing of it has
+come for 15 seconds (`ANSWER_STALL_MS`, `timedByProgress`), logged as `cloud answer stalled` with the bytes it got.
+The stall clock runs only while the body is read and waits on the network, so a reader slower than the network isn't
+failed. One deadline over headers and body failed the account's list on every read on a slow path: measured through
+a proxy modelling the path (TCP's slow start, and the handshakes of a new connection), 500 rows (about 575 KB) failed
+at 1.5 s each way, at 3 s each way on a kept connection, and at 64 or 128 kbit/s, and now arrive in 15 to 73 seconds.
+
 A device's version of moves is its own word (`AgentsCapabilities.moves`), read as the picker opens, never guessed from
 the app's version: an older device's answer has none, and it reads "needs Mako's update".
 

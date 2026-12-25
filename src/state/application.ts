@@ -26,6 +26,8 @@ export const useApplication = createHook(applicationStore)
 
 /** The automatic install a window last said, shared by every window of this desk so it's said once. */
 const SAID_INSTALL = "mako:auto-update-said"
+/** The stopping host's request this window is answering, or has answered. */
+let answering: string | undefined
 
 /**
  * Mako installed its own update, perhaps pausing agents' turns at a safe point for the new build to continue
@@ -260,11 +262,15 @@ export const application = {
     })
   },
   async shutdown(requestId: string): Promise<void> {
+    // A stopping host asks again when this window boots or reopens its stream, so it may hear one request twice.
+    if (answering === requestId) return
+    answering = requestId
     try {
       assertDraftsSaved()
       await getMako().acknowledgeShutdown(requestId)
       await getMako().quitClient()
     } catch (error) {
+      answering = undefined
       applicationStore.set({
         dialog: "quit",
         busy: false,
