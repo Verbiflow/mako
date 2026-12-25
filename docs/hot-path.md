@@ -94,6 +94,24 @@ its view never held reads a current view before its original bytes are read
 renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 
+A turn's merge reads the record from where the last one left off, not whole.
+The session catalog names the decode each page is read from (`ThreadPage.reading`)
+and, given the one the base was last merged from, how many of its first entries
+the newer decode still holds: a decode continued from the record's end keeps
+the earlier one's entries exactly (`ViewCache`, up to 16 continuations back).
+The merge then reads back only to the newest prompt among those, takes the
+base up to that prompt, and merges the record from there on (`splicedRecord`):
+a merge matches what it made of earlier turns, so the base comes out as a whole
+read's. It reads the whole record wherever that can't be trusted: the first
+merge, a fork's or a seeded session's, a decode that rewound or rewrote the
+record (no lineage, or no prompt left among what it holds), a turn cut off
+since, pages that moved while it read back, or a splice the merge couldn't
+align. A 500-turn Claude Code session read 16 pages a merge, and a 2000-turn
+one 61; each now reads the one its turn is on
+(`scripts/test-record-merge-tail.ts`, `scripts/bench-record-merge.ts`). The
+catalog's decode of each page is most of a merge's CPU, so its cost now
+follows the turn rather than the session.
+
 **The page subscribes to the host's events once** (`getMako().onEvent`,
 `src/lib/bridge.ts`). The preload decodes each event, and the context bridge
 copies it into the page, once for each of the preload's listeners: with the
