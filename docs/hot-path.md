@@ -264,7 +264,10 @@ Four rules hold this together, and each has a specific failure it prevents:
   isn't its opener's own place (`Entry.reply`): empty thinking that opened a
   reply live, which the record keeps none of, and a call the record moves
   across a steer into the reply after it. The call keeps its own place, and
-  is drawn where the record puts it. A page can begin inside a reply longer
+  is drawn where the record puts it. A later page names a reply only by a
+  live reply opened at or after the first place it holds: the record's
+  replies before the page could stand for one opened earlier, and a desk
+  holding both would name two replies alike. A page can begin inside a reply longer
   than a page, a long turn's live blocks being one reply: the host says where
   that reply opened (`replyOpened`, `baseReplyOpened`), so a desk holding
   only its later pages names it as one holding all of it
