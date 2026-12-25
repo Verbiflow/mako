@@ -85,18 +85,33 @@ export function endpointOfTarget(target: Operation["target"]): ClientEndpoint {
 }
 
 /**
- * The gateway's route a client's connection to `endpoint` opens, saying the live form its client reads (`live-form.ts`):
- * every subscription of that connection is sent in it. A client that reads only form 1 says nothing.
+ * A client says it reads the owner's number of each update of a watched conversation (`n` on an event frame and on a
+ * stream's notices, `live-tail.ts`) with this on its connection's URL, set to 1. Nothing sends `n` to any other
+ * connection: an older client refuses a frame with a field it doesn't know, and one that ignores the parameter sends
+ * none. Here, not in `live-form.ts`, which Electron's main process loads at start and never reads it.
  */
-export function clientEndpointPath(endpoint: ClientEndpoint, form: LiveForm = WHOLE_LIVE_FORM, ephemeral = false): string {
+export const NUMBERED_PARAM = "numbered"
+
+/** Whether a client connection's URL says it reads the owner's numbers (`NUMBERED_PARAM`). */
+export function declaredNumbered(url: URL): boolean {
+  return url.searchParams.get(NUMBERED_PARAM) === "1"
+}
+
+/**
+ * The gateway's route a client's connection to `endpoint` opens, saying the live form its client reads (`live-form.ts`):
+ * every subscription of that connection is sent in it. A client that reads only form 1 says nothing. `ephemeral` and
+ * `numbered` say it reads passing state (`EPHEMERAL_PARAM`) and the owner's numbers (`NUMBERED_PARAM`).
+ */
+export function clientEndpointPath(endpoint: ClientEndpoint, form: LiveForm = WHOLE_LIVE_FORM, reads: { ephemeral?: boolean; numbered?: boolean } = {}): string {
   const path =
     endpoint.kind === "thread"
       ? `/v1/threads/${encodeURIComponent(endpoint.threadId)}/connect`
       : endpoint.kind === "runtime"
         ? `/v1/runtimes/${encodeURIComponent(endpoint.runtimeId)}/clients`
         : `/v1/accounts/${encodeURIComponent(endpoint.accountId)}/connect`
+  const said = [...(reads.ephemeral ? [`${EPHEMERAL_PARAM}=1`] : []), ...(reads.numbered ? [`${NUMBERED_PARAM}=1`] : [])]
   const reading = readingLiveForm(path, form)
-  return ephemeral ? `${reading}${reading.includes("?") ? "&" : "?"}${EPHEMERAL_PARAM}=1` : reading
+  return said.length ? `${reading}${reading.includes("?") ? "&" : "?"}${said.join("&")}` : reading
 }
 
 export function endpointOfStream(stream: StreamId): ClientEndpoint {
@@ -327,6 +342,18 @@ export type ClientSessionOverSockets = ClientSession & SshClient & {
    * new connection whose subscriptions resume after their last number.
    */
   wake(onPong?: (ms: number) => void, answerMs?: number): void
+  /**
+   * Whether the gateway is heard within `answerMs` on a connection open now: each is pinged, unless it already waits on
+   * an answer, and anything that comes on one after the ask says so. None is ended for staying silent, as a wake's are:
+   * this only asks whether this computer's network is up (`directRoutedSession`, judging a direct connection that ended).
+   */
+  heard?(answerMs: number): Promise<boolean>
+  /**
+   * Calls `heard` each time anything comes from the gateway on a connection, one opened later included; returns what
+   * stops it. Waiting on it costs nothing while the network is down: a route lookup that couldn't be made is asked again
+   * when the gateway is heard again (`directRoutedSession`), not on a timer.
+   */
+  onHeard?(heard: () => void): () => void
   /** The passive route lookup reaches the device itself. A gateway ping stops at the gateway. */
   discoveryRtt?(runtimeId: string): number | undefined
   /**
@@ -335,6 +362,13 @@ export type ClientSessionOverSockets = ClientSession & SshClient & {
    * subscriptions end and their readers follow again on a new one. Nothing happens without such a connection.
    */
   probe(stream: StreamId, answerMs?: number): void
+  /**
+   * Calls `heard` once, the next time anything comes on the connection that carries `stream` now (its heartbeat's answer
+   * among it) that leaves the stream open there; returns what stops it. A follower whose subscription is still open when
+   * it's called knows its link is sound, not only that it opened; a frame that ends the stream says nothing of the kind.
+   * Nothing happens without such a connection carrying the stream.
+   */
+  heardOn?(stream: StreamId, heard: () => void): () => void
 }
 
 export type ClientSessionOptions = {
@@ -418,6 +452,8 @@ export function clientSessionOverSockets(
   options: ClientSessionOptions = {}
 ): ClientSessionOverSockets {
   const connections = new Map<string, Connection>()
+  /** Who waits to hear the gateway on one of the connections (`heard`). */
+  const hearing = new Set<(connection: Connection) => void>()
   const heartbeatMs = options.heartbeatMs
   const silentMs = options.silentMs ?? (heartbeatMs ? heartbeatMs * 2 + 10_000 : undefined)
   const quietMs = options.quietMs ?? (heartbeatMs ? heartbeatMs + 5_000 : undefined)
@@ -526,6 +562,7 @@ export function clientSessionOverSockets(
         socket.addEventListener("message", (event) => {
           if (connection.stopping) return
           connection.heard = Date.now()
+          for (const hear of hearing) hear(connection)
           const check = connection.check
           clearCheck(connection)
           if (check?.sent !== undefined && event.data === PONG) check.onPong?.(connection.heard - check.sent)
@@ -749,6 +786,53 @@ export function clientSessionOverSockets(
     },
     discoveryRtt(runtimeId) {
       return connections.get(endpointKey({ kind: "runtime", runtimeId }))?.discoveryRtt
+    },
+    heardOn(stream, heard) {
+      const key = endpointKey(endpointOfStream(stream))
+      const carrying = connections.get(key)
+      const open = carrying?.streams.get(stream)
+      if (!carrying || !open) return () => {}
+      let stopped = false
+      // Judged once what came is handled: a frame that ends the stream (`closing`, or `refused` for it) isn't a sound link.
+      const sound = () => !stopped && !carrying.stopping && connections.get(key) === carrying && carrying.streams.get(stream) === open
+      const hear = (connection: Connection) => {
+        if (connection !== carrying) return
+        queueMicrotask(() => {
+          if (!sound() || !hearing.has(hear)) return
+          hearing.delete(hear)
+          heard()
+        })
+      }
+      hearing.add(hear)
+      return () => {
+        stopped = true
+        hearing.delete(hear)
+      }
+    },
+    onHeard(heard) {
+      const hear = () => heard()
+      hearing.add(hear)
+      return () => void hearing.delete(hear)
+    },
+    heard(answerMs) {
+      const open = new Set([...connections.values()].filter((connection) => !connection.stopping))
+      if (!open.size) return Promise.resolve(false)
+      return new Promise<boolean>((resolve) => {
+        const done = (heard: boolean) => {
+          clearTimeout(timer)
+          hearing.delete(hear)
+          resolve(heard)
+        }
+        const hear = (connection: Connection) => void (open.has(connection) && done(true))
+        const timer = setTimeout(() => done(false), answerMs)
+        timer.unref?.()
+        hearing.add(hear)
+        for (const connection of open)
+          // Through `write`, as every ping is: counted, so its pong isn't taken for another's.
+          void connection.socket.then(() => {
+            if (!connection.check) write(connection, PING)
+          }, () => undefined)
+      })
     },
     wake(onPong, answerMs) {
       const asked = Date.now()

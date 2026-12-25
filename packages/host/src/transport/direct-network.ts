@@ -7,14 +7,14 @@ import { networkInterfaces, type NetworkInterfaceInfo } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { PING, PONG, subprotocols, type Operation, type Reply, type RuntimeMediaHandler } from "@mako/protocol"
+import { PING, PONG, subprotocols, type LiveForm, type Operation, type Reply, type RuntimeMediaHandler } from "@mako/protocol"
 import { CONNECTION_KEYS_PATH, CONNECTION_TOKEN_LONGEST_MS, ConnectionKeysSchema, ConnectionTokenError, connectionTokenClaims, verifyConnectionToken, type ConnectionKey, type ConnectionPrincipal } from "@mako/protocol/connection-token"
 import type { DirectRoute, DirectRoutes } from "@mako/protocol/direct-routes"
 import { errorMessage } from "../base/error-message.js"
 import { hostExecFile } from "../base/host-command.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { directCertificateCurrent, makeDirectCertificate, type DirectCertificate } from "./direct-cert.js"
-import type { DirectRoutesReading } from "../contracts/direct-routes.js"
+import type { DirectRoutesReading, DirectTail } from "../contracts/direct-routes.js"
 import { DirectServer, type DirectServerOptions, type DirectSink } from "./direct-server.js"
 
 /**
@@ -223,6 +223,11 @@ export type DirectRoutesHostOptions = {
   webSockets: () => Promise<typeof import("ws")>
   /** The local-network addresses to listen on; this device's own (`localNetworkAddresses`) unless a test says. */
   addresses?: () => string[]
+  /**
+   * The port its local-network routes are said to be on, where a proof carries them to the one listened on through a
+   * link it cuts and stalls (`MAKO_DIRECT_SAID_PORT`); the one listened on otherwise.
+   */
+  saidPort?: number
   addressesChanged?: () => void
   fetch?: typeof fetch
   /** Off: no listener at all (`MAKO_DIRECT_ROUTES=0`). */
@@ -365,10 +370,15 @@ export class DirectRoutesHost {
     const cert = this.#cert?.cert
     for (const [address, server] of this.#lan) {
       const port = portOf(server)
-      if (port && cert) routes.push({ kind: "lan", url: `wss://${address}:${port}`, cert })
+      if (port && cert) routes.push({ kind: "lan", url: `wss://${address}:${this.#options.saidPort ?? port}`, cert })
     }
     if (this.#tailnet?.reached) routes.push({ kind: "tailnet", url: `wss://${this.#tailnet.name}:${DIRECT_TAILNET_PORT}` })
     return { runtimeId, routes }
+  }
+
+  /** What a conversation's direct watchers were sent after `after`, for one that left for the gateway (`DirectWatchers.tail`). */
+  tail(conversation: string, after: number, reads: LiveForm): DirectTail | undefined {
+    return this.#server?.watchers.tail(conversation, after, reads)
   }
 
   reading(): DirectRoutesReading {
