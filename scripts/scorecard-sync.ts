@@ -23,7 +23,7 @@ import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { deskOfFin, indexRow, placedFinProof } from "./lib/scorecard-fin.ts"
+import { deskOfFin, earlyStops, indexRow, placedFinProof } from "./lib/scorecard-fin.ts"
 import { accepted, askStop, boundedCall, connected, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
@@ -1087,6 +1087,8 @@ async function driver(): Promise<void> {
   const runnerFolder = remoteRuns?.folder ?? ""
   /** Where a remote device keeps its folder: one of this run's own, which goes once nothing names it (`outlasting`). */
   const remoteHome = values["remote-root"] ?? remoteRuns?.temp ?? ""
+  /** Devices the run stopped before its end (`--fin` stops the owner's): not lost, and their stop's answer counted. */
+  const stoppedEarly = earlyStops()
   /**
    * Stops a device once it's reached, even one still starting as the run began to end: it answers once its host is
    * stopped and its folders are gone, and then ends. Its channel closing is what says it ended, not a guess at how long
@@ -1100,7 +1102,7 @@ async function driver(): Promise<void> {
     // Its stop answers within its own bound, its host's stop and its folders' (DEVICE_STOP_MS): this waits that and more.
     // One that ended before it was asked (Ctrl-C reaches the devices here as well as this driver) said, as it ended,
     // what its own stop left.
-    const answered = StoppedSchema.safeParse(await askStop(() => it.ask("stop"), sleep))
+    const answered = StoppedSchema.safeParse(await (stoppedEarly.answer(name) ?? askStop(() => it.ask("stop"), sleep)))
     const outcome = answered.success ? answered.data : await Promise.race([it.ownStop, sleep(5_000).then(() => undefined)])
     for (const what of outcome?.left ?? []) leftBehind(`the ${name} device: ${what}`)
     if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
@@ -1127,7 +1129,7 @@ async function driver(): Promise<void> {
   /** A device reached as the run starts. One that ends before the run does has lost it: the run ends then, not at its next ask. */
   const reached = (name: string, it: Peer) => {
     if (ending) throw new Error("the run is ending")
-    void it.gone.then((why) => lost(`the ${name} device ${why}`))
+    void it.gone.then((why) => stoppedEarly.stopped(name) || lost(`the ${name} device ${why}`))
     return it
   }
   /**
@@ -1312,7 +1314,14 @@ async function driver(): Promise<void> {
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
   }
   if (values.fin) {
-    const report = await placedFinProof(owner, watcher, conversation, watcher.name, mkdtempSync(join(values.root ?? tmpdir(), "fin-")), () => cloud.listed(), (id) => cloud.linkOf(id)?.up)
+    // The proof stops the owner's device partway, as a device that goes quiet: stopped by the run, it isn't lost.
+    const stopOwner = async () => void (await stoppedEarly.stop(owner.name, () => askStop(() => owner.ask("stop"), sleep)))
+    // The checkout the Fin works in goes with the run, as the devices' folders do.
+    const finRoot = mkdtempSync(join(values.root ?? tmpdir(), "fin-"))
+    cleanups.push(async () => {
+      if (!values.keep) rmSync(finRoot, { recursive: true, force: true, maxRetries: 5 })
+    })
+    const report = await placedFinProof(owner, watcher, conversation, watcher.name, finRoot, () => cloud.listed(), (id) => cloud.linkOf(id)?.up, stopOwner)
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
     if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
     await cleanUp()

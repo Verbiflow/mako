@@ -26,6 +26,34 @@ interface FinPeer {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/**
+ * The devices a run stopped before it ended: `--fin` stops the owner's partway, as a device that goes quiet. One that
+ * ends then hasn't been lost to the run, and what its stop answered is what the run's cleanup counts, not a second
+ * stop asked of a device that has gone (which would answer nothing and leave its host for the cleanup to end, whose
+ * process id may be another's by then).
+ */
+export interface EarlyStops {
+  /** Stops `name` through `asking`, the run's own stop of it, once: a second call answers what the first did. */
+  stop(name: string, asking: () => Promise<JsonValue | null>): Promise<JsonValue | null>
+  /** Whether the run stopped `name` itself: its ending is then not a loss. */
+  stopped(name: string): boolean
+  /** What `name`'s stop answered, once asked; none for a device the run didn't stop early. */
+  answer(name: string): Promise<JsonValue | null> | undefined
+}
+
+export function earlyStops(): EarlyStops {
+  const asked = new Map<string, Promise<JsonValue | null>>()
+  return {
+    stop(name, asking) {
+      const answer = asked.get(name) ?? asking()
+      asked.set(name, answer)
+      return answer
+    },
+    stopped: (name) => asked.has(name),
+    answer: (name) => asked.get(name),
+  }
+}
+
 // Each schema is made once here: one made in a function is made and compiled again on every call.
 const IndexRowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.null()]))
 const ActedSchema = z.object({ error: z.string().optional() }).loose()
@@ -140,9 +168,10 @@ const Started = z.object({ child: z.string().optional(), refused: z.string().opt
 
 /**
  * Places a Fin from the owner's Apex (`conversation`) on the watcher, named `watcherName` on the account's list, then
- * waits up to `ms` for both sides to open it, and answers what each said, before and after: the run's report.
+ * waits up to `ms` for both sides to open it, and answers what each said, before and after: the run's report. The
+ * owner's device goes quiet partway through `stopOwner`, the run's own stop of it, so the run doesn't count it lost.
  */
-export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversation: string, watcherName: string, root: string, listed: () => readonly ListedSession[], linkUp: (device: string) => boolean | undefined, ms = 120_000): Promise<JsonObject> {
+export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversation: string, watcherName: string, root: string, listed: () => readonly ListedSession[], linkUp: (device: string) => boolean | undefined, stopOwner: () => Promise<void>, ms = 120_000): Promise<JsonObject> {
   const apex = Snapshot.parse(await owner.ask("call", { channel: "mako:live-snapshot", args: [conversation] }))
   if (!apex.threadId || !apex.sessionId) throw new Error("the owner's Apex has no Thread yet")
   const cwd = cloneable(root)
@@ -199,7 +228,7 @@ export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversat
   // What follows opening it is tried only once both sides open it; until then the run has failed already.
   const ownerDevice = listed().find((row) => row.thread === apex.threadId)?.runsOn
   const gone = () => ownerDevice?.kind === "device" && linkUp(ownerDevice.deviceId) === false
-  const opened = Object.values(checks).every(Boolean) && last.finConversation ? await follows(owner, watcher, apex.threadId, child, last.finConversation, gone) : undefined
+  const opened = Object.values(checks).every(Boolean) && last.finConversation ? await follows(owner, watcher, apex.threadId, child, last.finConversation, gone, stopOwner) : undefined
   const all = { ...checks, ...opened }
   return { child, apexThread: apex.threadId, listStartedBy, first, last, checks: all, ok: opened !== undefined && Object.values(all).every(Boolean), msFromPlacing: Date.now() - placedAt }
 }
@@ -209,7 +238,7 @@ export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversat
  * Apex; its reply must reach that desk, which follows its turns, and the watcher's. Then the owner's host stops, as a
  * device that goes quiet: the watcher's desk must still open the Fin, as itself, from under its Apex's row.
  */
-async function follows(owner: FinPeer, watcher: FinPeer, apex: string, child: string, conversation: string, gone: () => boolean): Promise<Record<string, boolean>> {
+async function follows(owner: FinPeer, watcher: FinPeer, apex: string, child: string, conversation: string, gone: () => boolean, stopOwner: () => Promise<void>): Promise<Record<string, boolean>> {
   await owner.ask("open", { conversation })
   // The stand-in model answers `CARD-text-<n>` with its markers (`mktext<n>w<i>`): the desk draws them as `text<n>`.
   await owner.ask("call", { channel: "mako:live-prompt", args: [conversation, randomUUID(), "CARD-text-91 from the Apex's device", []] })
@@ -218,7 +247,7 @@ async function follows(owner: FinPeer, watcher: FinPeer, apex: string, child: st
   for (const deadline = Date.now() + 60_000; !ownerDeskFollowsIt && Date.now() < deadline; await sleep(500)) ownerDeskFollowsIt = await drawn(owner)
   const there = JSON.stringify(await watcher.ask("call", { channel: "mako:live-snapshot", args: [conversation] }))
   const watcherRanTheMessage = there.includes("CARD-text-91") && there.includes("mktext91w1")
-  await owner.ask("stop").catch(() => undefined)
+  await stopOwner()
   // Read once the account has seen the owner's link close, so the watcher answers with its Apex's device gone.
   for (const deadline = Date.now() + 30_000; !gone() && Date.now() < deadline; await sleep(250));
   if (!gone()) return { ownerDeskFollowsIt, watcherRanTheMessage, ownerLinkClosed: false, watcherOpensItWithItsApexGone: false }
