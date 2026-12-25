@@ -1485,6 +1485,31 @@ await test("a Thread started from an issue, its read answered after the person o
   }
 })
 
+await test("a Thread started from an issue, its read answered after the person opened the Inbox, keeps the Inbox open", async () => {
+  const { startThreadFromIssue } = await import("../src/components/pulls/start-from-issue")
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const read = getMako().boardIssue.bind(getMako())
+  let asked = false
+  const slow = mock.method(getMako(), "boardIssue", async (...args: Parameters<typeof read>) => (asked = true, await gate, read(...args)))
+  try {
+    const issue = { key: "8", repository: "acme/reef", number: 8, title: "Reef survey", state: "open" as const, url: "https://example.com/acme/reef/issues/8", labels: [], createdAt: 1, updatedAt: 1, assigned: false, comments: 0 }
+    const going = startThreadFromIssue(issue, "/Users/someone/reef")
+    for (let n = 0; !asked && n < 200; n++) await tick()
+    assert.ok(asked, "the issue's read began")
+    inboxView.open()
+    const tabs = tabsStore.get().tabs.length
+    release()
+    await going
+    await settled()
+    assert.equal(inboxViewStore.get().open, true, "the Inbox the person opened while GitHub answered stays open")
+    assert.equal(tabsStore.get().tabs.length, tabs, "and no new Thread opens behind it")
+  } finally {
+    slow.mock.restore()
+    inboxViewStore.set({ open: false, automations: false, pulls: false })
+  }
+})
+
 await test("a project made on a slow host, after the person opened another, leaves them there", async () => {
   const { createProject } = await import("../src/state/open-project")
   const { claimOpen } = await import("../src/state/screen-origin")
