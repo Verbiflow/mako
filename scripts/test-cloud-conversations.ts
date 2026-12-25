@@ -5850,7 +5850,8 @@ test("signed out, a failing list's run ends: signed in again, it starts afresh w
   await router.dispose()
 })
 
-test("the list read's own devices call failing with it is no outage of the cloud's, so other calls answering give nothing back", async () => {
+for (const own of ["devices.list", "devices.token"] as const)
+test(`the list read's own ${own} call failing with it is no outage of the cloud's, so other calls answering give nothing back`, async () => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()
   let reads = 0
@@ -5858,8 +5859,8 @@ test("the list read's own devices call failing with it is no outage of the cloud
   machine.account.sessionListings = async () => {
     reads += 1
     await new Promise((resolve) => setTimeout(resolve, 2))
-    // The devices' read beside the list goes unanswered with it, as one fault takes both.
-    requested?.({ route: "devices.list", outcome: "unreachable", ms: 15_000 })
+    // A call of the read's own beside the list goes unanswered with it, as one fault takes both.
+    requested?.({ route: own, outcome: "unreachable", ms: 15_000 })
     throw new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable")
   }
   machine.account.devices = async () => ({ devices: [], current: myDevice! })
@@ -5948,7 +5949,7 @@ for (const [name, retryMs] of [["now", 0], ["in a day", 86_400_000]] as const)
     }
   })
 
-for (const [wait, waitMs] of [["of five minutes", 300_000], ["of an hour", 3_600_000]] as const)
+for (const [wait, waitMs] of [["of five minutes", 300_000], ["of ten minutes to the millisecond", 600_000], ["a millisecond past ten minutes", 600_001], ["of an hour", 3_600_000]] as const)
 test(`a busy cloud's wait ${wait}, asked for once every other sign is spent, is read then within ten minutes, and past them is no wait`, async () => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()
