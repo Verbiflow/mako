@@ -1619,6 +1619,20 @@ every push fails and goes again, which once counted as 1.1 MB of the owner's
 originals in 30 turns. It stops before measuring unless the owner's first turn reached the
 stand-in model, so a harness that found a real sign-in never answers it.
 
+`--fin` asks instead whether a Fin placed on the other device opens on both:
+the owner's Apex places one on the watcher, and the report says what each side's
+index, desk and host show of it, then whether the watcher still opens it once
+the owner's host has stopped. Both hosts can be here, or the watcher on another
+computer (`--owner local --remote`): a Fin on a different computer from its Apex. Device trust
+signs the cloud's address into every object it makes, so both devices are told
+one: with the watcher elsewhere, the port its link is forwarded to there, which
+the owner reaches its own link at here too, a port free on both. Mako won't
+clone a folder on another computer, so the Fin's project is then served from
+here over Git's read-only HTTP at an address that names it on both. The Apex
+can't be the remote one (`--owner remote` is refused): its project is made here.
+The run stops the owner's device itself (`earlyStops`), so its ending isn't a
+lost device, and the Fin's checkout goes once the devices have stopped.
+
 The account's rows here (`CloudConversations`) take nothing from a catalog that
 isn't read: until `catalog.ready()`, and while a lost reader is replaced,
 `keepsNative` says nothing (undefined), and a row it would decide is left as it

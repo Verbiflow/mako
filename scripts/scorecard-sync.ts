@@ -25,7 +25,7 @@ import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/score
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
 import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { deskOfFin, earlyStops, indexRow, placedFinProof } from "./lib/scorecard-fin.ts"
+import { deskOfFin, earlyStops, fileServer, finCloud, indexRow, listenedHereToo, placedFinProof } from "./lib/scorecard-fin.ts"
 import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
@@ -143,10 +143,10 @@ if (values["fail-stop"] && (values.role === "device" ? values.listen !== undefin
   throw new Error("--fail-stop is a test's, for a device on this computer or a driver with --owner local and no --remote")
 if (values["stop-owner-early"] && (values.role === "device" || values.remote !== undefined || values.owner !== "local"))
   throw new Error("--stop-owner-early is a test's, for a driver with --owner local and no --remote")
-// Two hosts on one computer: both reach the cloud at its one loopback address, which every device-trust object names.
-// A device on another computer reaches it only through its link's port there, another origin.
-if (values.fin && (values.remote !== undefined || values.owner !== "local"))
-  throw new Error("--fin runs both devices on this computer: it takes --owner local and no --remote")
+// The Fin's project is made on this computer, where its Apex runs and the owner's checkout has to be: the Fin can be
+// placed on another computer (`--remote`, the watcher there), its Apex can't be there.
+if (values.fin && values.owner !== "local")
+  throw new Error("--fin makes the Fin's project on this computer, where its Apex runs: run it with --owner local, and --remote naming the computer to place the Fin on")
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
 // A silence that isn't a number of milliseconds would end the device at its first tick, or never (Infinity is one, and
@@ -1108,7 +1108,7 @@ async function driver(): Promise<void> {
     void cleanUp().finally(() => process.exit(1))
   }
   /** A tunnel the run measures through, once it's up. */
-  const carrying = async (what: string, { up, ended }: ReturnType<typeof tunnel>) => {
+  const carrying = async (what: string, { up, ended }: Pick<ReturnType<typeof tunnel>, "up" | "ended">) => {
     await up
     void ended.then((how) => lost(`the ${what} route: ${how}`))
   }
@@ -1272,7 +1272,18 @@ async function driver(): Promise<void> {
     // before the runner is written, so the run is alive to a sweep for as long as its runner and task are.
     // One another process listens on too (a stale tunnel's) is given up for another: Windows lets a second listener
     // share a port, and the device might reach that one, never its own link (`forwardPort`).
-    const linked = await ports.forwardLink((linkPort) => tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)).catch((error: Error) => {
+    // Under `--fin` both devices name the cloud by one address (`finCloud`): the device here reaches its own link at this
+    // one's port there, so it's a port free on both computers.
+    const here = name === "owner" ? watcherLink : ownerLink
+    const hereAt = values.fin ? link(`${here.name} at the ${name}'s port`, name === "owner" ? watcherPort : ownerPort) : undefined
+    if (hereAt)
+      cleanups.push(async () => {
+        hereAt.close()
+      })
+    const linked = await ports.forwardLink((linkPort) => {
+      const opened = tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)
+      return hereAt ? listenedHereToo(linkPort, opened, hereAt.listen(linkPort), () => hereAt.close()) : opened
+    }).catch((error: Error) => {
       throw new Error(`the ${name} device's link couldn't be set up: ${error.message}`)
     })
     linkPorts.set(name, linked.port)
@@ -1346,7 +1357,7 @@ async function driver(): Promise<void> {
   }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
     // Every device-trust object names the cloud's origin, so for `--fin` both devices reach it at the one URL.
-    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: values.fin ? cloud.url : `http://127.0.0.1:${linkPorts.get(it.name) ?? port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }), ...(values.fin && { fin: true }) }))
+    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: values.fin ? finCloud(cloud.url, values.remote ? linkPorts.get(ownerRemote ? "owner" : "watcher") : undefined) : `http://127.0.0.1:${linkPorts.get(it.name) ?? port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }), ...(values.fin && { fin: true }) }))
     if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(values.fin ? deviceNamed(started.signIn, it.name) : started.signIn) })
     const deviceId = TextSchema.parse(await it.ask("signedIn"))
     await it.ask("desk")
@@ -1399,7 +1410,18 @@ async function driver(): Promise<void> {
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
   }
   if (finRoot) {
-    const report = await placedFinProof(owner, watcher, conversation, watcher.name, finRoot, () => cloud.listed(), (id) => cloud.linkOf(id)?.up, stopOwner)
+    // The watcher on another computer clones the Fin's project from here, at an address that names it on both.
+    let served: string | undefined
+    if (values.remote) {
+      const files = fileServer(finRoot)
+      cleanups.push(async () => {
+        files.close()
+      })
+      const forwarded = await ports.forwardLink((at) => listenedHereToo(at, tunnel("-R", `${at}:127.0.0.1:${at}`), files.listen(at), files.close))
+      await carrying("Fin's project's", forwarded.tunnel)
+      served = `http://127.0.0.1:${forwarded.port}`
+    }
+    const report = await placedFinProof(owner, watcher, conversation, watcher.name, finRoot, () => cloud.listed(), (id) => cloud.linkOf(id)?.up, stopOwner, served)
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
     if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
     await cleanUp()

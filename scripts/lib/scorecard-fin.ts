@@ -1,12 +1,14 @@
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { createReadStream, mkdirSync, statSync, writeFileSync } from "node:fs"
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { DatabaseSync } from "node:sqlite"
-import { join } from "node:path"
+import { join, relative, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import type { ListedSession } from "@mako/protocol/thread-listing"
+import { PortTaken } from "./scorecard-command.ts"
 
 /**
  * The scorecard's `--fin` run: a Fin placed on the other device (`agents_start` with `place: device:<name>`), and
@@ -92,8 +94,82 @@ export async function deskOfFin(apex: string, child: string): Promise<JsonValue>
   return { roster: agent !== undefined, opening: opening ? { kind: opening.kind, ...(opening.kind === "conversation" && { key: opening.key }) } : null, listed }
 }
 
-/** A repository with an `origin` the other device can clone: the Fin's checkout there is its own clone of it. */
-function cloneable(root: string): string {
+/**
+ * The cloud's address both `--fin` devices are told. Device trust signs it into every object it makes, and refuses one
+ * that names another, so it's one for both. With a device on another computer it's the port that device's link is
+ * forwarded to there, which the device here reaches its own link at too (`listenedHereToo`); with both here, the
+ * cloud's own.
+ */
+export function finCloud(cloudUrl: string, remoteLinkPort: number | undefined): string {
+  return remoteLinkPort === undefined ? cloudUrl : `http://127.0.0.1:${remoteLinkPort}`
+}
+
+/** A tunnel as `forwardPort` opens one: up once it's listening there, and ended with how. */
+export interface Forwarded {
+  up: Promise<void>
+  child: { kill: () => boolean }
+  ended: Promise<string>
+}
+
+/**
+ * A tunnel that has the other computer listen on a port, and this computer on the same one (`listening`), so an address
+ * there names what it does here: what `--fin`'s one cloud address and the Fin's project need. A port taken here is
+ * given up for another as one taken there is (`forwardPort`, `PortTaken`), and giving it up stops listening here too.
+ */
+export function listenedHereToo(port: number, opened: Forwarded, listening: Promise<unknown>, close: () => void): Forwarded {
+  const here = listening.then(() => undefined, (error: Error) => {
+    throw new PortTaken(`port ${port} is taken on this computer: ${error.message}`)
+  })
+  // Both settle before `up` does, so a tunnel that fails first leaves no listener unawaited.
+  const up = Promise.allSettled([opened.up, here]).then(([there, mine]) => {
+    if (there.status === "rejected") throw there.reason
+    if (mine.status === "rejected") throw mine.reason
+  })
+  return { up, ended: opened.ended, child: { kill: () => {
+    close()
+    return opened.child.kill()
+  } } }
+}
+
+/** A read-only server of a folder's files, which Git's dumb HTTP clones a bare repository from. */
+export interface FileServer {
+  listen: (port: number) => Promise<void>
+  close: () => void
+}
+
+/**
+ * Serves `root`'s files over HTTP on 127.0.0.1, to read: a bare repository in it, its server info written
+ * (`cloneable`), clones from `http://127.0.0.1:<port>/<its name>`. Nothing outside `root` is served.
+ */
+export function fileServer(root: string): FileServer {
+  const servers: Server[] = []
+  const handle = (request: IncomingMessage, response: ServerResponse) => {
+    const path = resolve(root, `.${decodeURIComponent(new URL(request.url ?? "/", "http://127.0.0.1").pathname)}`)
+    const inside = relative(root, path)
+    const file = !inside.startsWith("..") && !inside.startsWith(sep) && request.method === "GET" && statSync(path, { throwIfNoEntry: false })
+    if (!file || !file.isFile()) return void response.writeHead(404).end()
+    response.writeHead(200, { "content-length": file.size })
+    createReadStream(path).pipe(response)
+  }
+  return {
+    // A server listens once: each port tried is a server of its own, one given up closed with the rest.
+    listen: (port) => new Promise<void>((done, fail) => {
+      const server = createServer(handle)
+      servers.push(server)
+      server.once("error", fail).listen(port, "127.0.0.1", () => done())
+    }),
+    close: () => {
+      for (const server of servers.splice(0)) server.close()
+    },
+  }
+}
+
+/**
+ * A repository with an `origin` the other device can clone: the Fin's checkout there is its own clone of it. Both on
+ * this computer, its bare repository's folder is its origin. One on another computer can't clone a folder here (Mako
+ * refuses such a remote: `cloneableRemote`), so with `served` it's that address, where `fileServer` serves the folder.
+ */
+export function cloneable(root: string, served?: string): string {
   const bare = join(root, "fin-origin.git")
   const work = join(root, "fin-project")
   mkdirSync(work, { recursive: true })
@@ -105,6 +181,11 @@ function cloneable(root: string): string {
   git("commit", "-q", "-m", "First")
   git("remote", "add", "origin", pathToFileURL(bare).href)
   git("push", "-q", "origin", "main")
+  if (served) {
+    // What Git's dumb HTTP reads to clone: the refs and packs it would otherwise ask a smart server for.
+    execFileSync("git", ["-C", bare, "update-server-info"])
+    git("remote", "set-url", "origin", `${served}/fin-origin.git`)
+  }
   return work
 }
 
@@ -171,10 +252,10 @@ const Started = z.object({ child: z.string().optional(), refused: z.string().opt
  * waits up to `ms` for both sides to open it, and answers what each said, before and after: the run's report. The
  * owner's device goes quiet partway through `stopOwner`, the run's own stop of it, so the run doesn't count it lost.
  */
-export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversation: string, watcherName: string, root: string, listed: () => readonly ListedSession[], linkUp: (device: string) => boolean | undefined, stopOwner: () => Promise<void>, ms = 120_000): Promise<JsonObject> {
+export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversation: string, watcherName: string, root: string, listed: () => readonly ListedSession[], linkUp: (device: string) => boolean | undefined, stopOwner: () => Promise<void>, served?: string, ms = 120_000): Promise<JsonObject> {
   const apex = Snapshot.parse(await owner.ask("call", { channel: "mako:live-snapshot", args: [conversation] }))
   if (!apex.threadId || !apex.sessionId) throw new Error("the owner's Apex has no Thread yet")
-  const cwd = cloneable(root)
+  const cwd = cloneable(root, served)
   const listStartedBy = await pair(owner, watcher)
   const started = Started.parse(await owner.ask("call", {
     channel: "mako:agents-start",
