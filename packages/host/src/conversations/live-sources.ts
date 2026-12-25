@@ -20,9 +20,11 @@ import { forkHistory } from "./live-forks.js"
 import { type CompactionRecovery, ForkPointSchema } from "../contracts/conversation-control.js"
 import type { Entry } from "@mako/sessions/entries"
 import { retainMismatches } from "../base/stream-mismatches.js"
-import { pagedOf, readBack } from "./paged-entries.js"
+import { isPaged, pagedOf, readBack } from "./paged-entries.js"
 import { inSlices, sliceTurn, SLICE_MS, type Steps } from "@mako/sessions/slices"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
+import { mergeStream } from "@mako/sessions/stream-merge"
+import { streamDifferences } from "@mako/sessions/harnesses"
 
 /**
  * Waits before reading an unread base again after an error: the catalog
@@ -937,6 +939,17 @@ export class LiveSources {
       hostLog("live", "native question refresh deferred", { conversation: id, error: errorMessage({ error }) })
     }
     this.access.flush(resident)
+    // A block the session said while it was quiet stands past what its record covers. A harness that writes a block
+    // before it says it can have had its record read in between, so the base holds it already, and it showed twice. The
+    // blocks the base holds, up to the first it doesn't, are covered now, by the base and the record alike, in one step
+    // with nothing awaited between the check and the cover (`heldByBase`); the rest stand after the base, as before.
+    if (!completion && !recovery) {
+      const held = heldByBase(resident)
+      if (held !== undefined) {
+        resident.snapshot = coveredTo(resident.snapshot, held)
+        this.access.flush(resident)
+      }
+    }
     const base = resident.snapshot.base
     const bindings = resident.snapshot.control?.bindings ?? []
     const recovering = Boolean(recovery && resident.snapshot.control?.compactionRecovery?.id === recovery.id &&
@@ -966,10 +979,14 @@ export class LiveSources {
     const { dependencies } = this.access
     const before = resident.snapshot
     const generation = resident.generation
-    // Nothing changed since the read began. An update the harness sent meanwhile waits for its batch in `updates`, not
-    // yet in the snapshot's blocks: one that adds a block, which the record may already hold, would land it after a base
-    // that holds it too, so it is a change, as a flushed one is (`addsBlocks`).
-    const unmoved = () => resident.snapshot === before && !addsBlocks(before.blocks, resident.updates)
+    // Nothing the merge keeps changed since the read began. A frame that flushed updates only into blocks the merge
+    // covers changed nothing it keeps: it takes those blocks from the record (`movedUnder`), and a read that outlasted a
+    // frame while a covered call streamed never landed. An update the harness sent meanwhile waits for its batch in
+    // `updates`, not yet in the snapshot's blocks: one that adds a block, which the record may already hold, would land
+    // it after a base that holds it too, so it is a change, as a flushed one is (`addsBlocks`). A completion or a
+    // recovery is of every block it read, so it holds them all.
+    const unmoved = () => (resident.snapshot === before || (!completing && movedUnder(before, resident.snapshot, covered))) &&
+      !addsBlocks(resident.snapshot.blocks, resident.updates)
     const work = (async (): Promise<LiveSnapshot> => {
       try {
         const latest = await dependencies.history(path)
@@ -1028,14 +1045,16 @@ export class LiveSources {
           // it adds (`holdBase`); the same history, moved or decoded by
           // another build, is still the one it holds.
           const sameHistory = base !== null && (before.baseCoveredBlocks ?? 0) === covered && sameEntries(base.entries, refreshed.entries)
-          const next = { ...before, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined }
+          // Onto the conversation as it is when the merge lands: what flushed into the blocks it covers stays.
+          const mergedInto = (snapshot: LiveSnapshot): LiveSnapshot =>
+            ({ ...snapshot, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined })
           // An idle read no longer stages the history. A changed record can be the first work that needs
           // a copy, so give it the same sliced write as a turn and check ownership again after yielding.
-          if (before.baseSource && storedBase(next)) {
+          if (before.baseSource && storedBase(mergedInto(resident.snapshot))) {
             await resident.journal.writeAhead(refreshed)
             if (!current()) return this.access.stamp(resident.snapshot)
           }
-          resident.snapshot = next
+          resident.snapshot = mergedInto(resident.snapshot)
           this.access.flush(resident)
           if (completing) { completion?.applied(); if (recovering) recovery?.applied() }
           // A block the record held before was compared then; the record standing alone is one finding.
@@ -1333,8 +1352,86 @@ export function updateBinding(dependencies: Pick<Dependencies, "driver" | "nativ
   }
 }
 
+/** The base each quiet session's blocks were last aligned with, so a refresh doesn't align the same pair again. */
+const alignedWith = new WeakMap<readonly Entry[], ThreadPage>()
+
+/**
+ * How many of a quiet session's blocks its base holds, when that is more than it covers: past what it covers, the
+ * blocks up to the first the base doesn't hold as the same entry, in order. The base is the record as a read last
+ * found it, so a block the record gained before the session said it is there, and nothing is read for it. Nothing while
+ * the session runs, opens or moves, or with another binding, a parent's history, or a merge still to come of what the
+ * record covers. A notice the session gave as it opened, and a block its harness says only the stream holds, are no
+ * base entries: covered, they would be hidden.
+ */
+function heldByBase(resident: Resident): number | undefined {
+  const snapshot = resident.snapshot
+  const { base, blocks } = snapshot
+  const bindings = snapshot.control?.bindings ?? []
+  const binding = bindings.length === 1 ? bindings[0] : undefined
+  if (!base || base.ref.copyOnly || !binding?.includesBase || binding.nativeId !== base.ref.nativeId || binding.provider !== base.ref.harness ||
+      isFork(snapshot) || resident.opening || resident.transferring || !settled(snapshot.session.status) ||
+      snapshot.requests.some((request) => request.status === "dispatching")) return undefined
+  const covered = binding.coveredBlocks
+  if (covered === 0 || covered !== (snapshot.baseCoveredBlocks ?? 0) || covered >= blocks.length) return undefined
+  if (blocks.slice(covered).every((block) => block.type === "event" && block.setup === true)) return undefined
+  if (alignedWith.get(blocks) === base) return undefined
+  alignedWith.set(blocks, base)
+  // From the last covered call, or the prompt: a text run after it folds into one unit on both sides, and only the
+  // turn's tail is aligned, however long the turn.
+  let from = covered - 1
+  while (from > 0 && blocks[from]!.type !== "tool" && blocks[from]!.type !== "user") from--
+  const anchor = blocks[from]!
+  let start = base.entries.length - 1
+  while (start >= 0 && !anchors(base.entries[start]!, anchor)) start--
+  if (start < 0) return undefined
+  const record = base.entries.slice(start)
+  const stream = blocks.slice(from)
+  if (record.some((entry) => isPaged(entry)) || stream.some((block) => isPaged(block))) return undefined
+  // What a harness declares only its stream keeps, a merge takes from the stream with no mismatch, though the base
+  // lacks it (a stopped turn's calls). Aligned without those declarations, every block the record lacks is a
+  // mismatch, so only blocks paired with a record entry are held.
+  const differences = streamDifferences(base.ref.harness).filter((difference) => difference.holds !== "stream")
+  const merge = mergeStream(record, stream, differences)
+  if (merge.unaligned) return undefined
+  // Held up to the first block past the count that pairs with nothing, with another entry, or out of order: an
+  // opening notice the record lacks is one.
+  let held = blocks.length
+  for (const mismatch of merge.mismatches)
+    if (mismatch.kind !== "record-only" && mismatch.at + mismatch.stream.length > covered - from) held = Math.min(held, from + mismatch.at)
+  return held > covered ? held : undefined
+}
+
+/** Whether a base `entry` is where the record holds `block`: the same call, or, for a prompt, the record's last one. */
+function anchors(entry: Entry, block: Entry): boolean {
+  return block.type === "tool" ? entry.type === "tool" && entry.id === block.id : entry.type === "user"
+}
+
+/** `snapshot` with its base and its binding covering its first `held` blocks. */
+function coveredTo(snapshot: LiveSnapshot, held: number): LiveSnapshot {
+  const control = snapshot.control
+  if (!control) return snapshot
+  return { ...snapshot, baseCoveredBlocks: held, control: { ...control, bindings: control.bindings.map((binding) => ({ ...binding, coveredBlocks: held })) } }
+}
+
 function isFork(snapshot: LiveSnapshot): boolean {
   return snapshot.control?.ancestry?.kind === "fork"
+}
+
+/**
+ * Whether `now` moved from `before` only by frames that flushed updates into the first `covered` blocks: however those
+ * blocks changed, as many blocks as before, every block past them the same, and nothing else but the revision and when
+ * it last showed work. A merge takes those blocks from the record, so what such a frame changed is nothing the merge
+ * keeps. A frame that withdrew one moves what the base and its binding cover (`withdrawnUnder`), so it is no such
+ * frame.
+ */
+function movedUnder(before: LiveSnapshot, now: LiveSnapshot, covered: number): boolean {
+  if (now.blocks.length !== before.blocks.length || covered > before.blocks.length) return false
+  for (let index = covered; index < before.blocks.length; index++) if (now.blocks[index] !== before.blocks[index]) return false
+  const fields = (snapshot: LiveSnapshot) => Object.entries(snapshot).filter(([key, value]) =>
+    key !== "blocks" && key !== "revision" && key !== "activityAt" && value !== undefined)
+  const was = new Map(fields(before))
+  const is = fields(now)
+  return is.length === was.size && is.every(([key, value]) => was.has(key) && was.get(key) === value)
 }
 
 /**

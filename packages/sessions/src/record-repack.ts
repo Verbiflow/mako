@@ -7,7 +7,7 @@ import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promi
 import { z } from "zod"
 import { SqliteBusy } from "./providers/sqlite-busy.js"
 import { deadEntry, ENTRY_HEADER_BYTES, HASH_BYTES, PACK_LIMIT, packEntry, packName, type ChunkCodec, type Packs } from "./record-chunks.js"
-import { droppable, OWNERS, ownerLockPath } from "./record-intents.js"
+import { droppable, OWNERS, ownerLockPath, processGone, TAKING } from "./record-intents.js"
 import { probeLock, takeLock } from "./record-locks.js"
 import { DROPPED_VERDICTS, GRACE_MS, intentStandings, judgeUnnamed, listUnnamed, newestTail, SWEEP_MS, SWEPT, TRIM_RECORD, trimBlocker, type OrphanVerdict, type TrimRecord } from "./record-orphans.js"
 import { onMac } from "./platform.js"
@@ -95,6 +95,8 @@ const FEW_RUNS = 4
 /** The mark (`marks`) that says a session was laid out at this many versions, the newest captured then. */
 const GROUPED = "grouped"
 const TEMPORARY = /^repack-.*\.tmp$/
+/** A lock still being taken (`takingPath`): its owner, then the pid of the process taking it. */
+const TAKING_NAME = new RegExp(String.raw`^.+\.(\d+)` + TAKING.replaceAll(".", String.raw`\.`) + "$")
 /** Pages of candidates, scrub entries and chunk locations. */
 const PAGE = 1024
 const WRITE_WAIT_MS = 60_000
@@ -533,11 +535,12 @@ class Repack {
   }
 
   /**
-   * Lock files of owners whose process is gone and whose intents are
-   * cleared: on macOS and Windows the lock's own file, on Linux the file of
-   * its name an owner leaves beside its socket (`IntentOwner.locked`). One
-   * whose lock is free has no process to take it again: its id was its
-   * process's alone.
+   * Lock files a crash left in `owners/`, on macOS, the one platform whose
+   * lock is the file itself: an owner's lock whose intents are cleared and
+   * whose lock is free (its id was its process's alone, so nothing takes it
+   * again), and a lock still being taken (`takingPath`) whose process is
+   * gone. A taking file is judged by its pid, never probed: on macOS a probe
+   * takes the lock it asks about, and could refuse the take it judges.
    */
   private async clearOwnerLocks(): Promise<void> {
     const owners = join(this.parts.folder, OWNERS)
@@ -549,6 +552,11 @@ class Repack {
       return
     }
     for (const name of names) {
+      const taking = TAKING_NAME.exec(name)
+      if (taking) {
+        if (processGone(Number(taking[1]))) await rm(join(owners, name), { force: true })
+        continue
+      }
       const owner = name.replace(/\.lock$/, "")
       if (owner === name || open.has(owner)) continue
       if ((await probeLock(ownerLockPath(this.parts.folder, owner))) === "free") await rm(join(owners, name), { force: true })

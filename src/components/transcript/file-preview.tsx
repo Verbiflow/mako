@@ -3,6 +3,8 @@ import { ChevronDownIcon, ExpandIcon, RotateCwIcon } from "lucide-react"
 import { FileIcon } from "@/components/ui/file-icon"
 import { ExpandedFilePreview } from "@/components/viewer/expanded-file-preview"
 import { heldTranscriptFile, readTranscriptFile } from "@/state/transcript-media"
+import { CATCH_UP_STALLED, CATCHING_UP, readBeganAt, useRepairStalled, whenReadAgain } from "@/state/transcript-owner"
+import { hostWords } from "@/lib/mend"
 import { viewer } from "@/state/viewer"
 import { formatBytes } from "@/lib/attachments"
 import { filePreviewFormat } from "@mako/host/contracts/file-preview"
@@ -12,6 +14,7 @@ import { useGalleryItem } from "@/components/viewer/media-gallery-store"
 import { MediaTileContext } from "@/components/viewer/media-tile-context"
 import { PreviewRecoveryContext, type PreviewRecovery } from "@/components/viewer/preview-recovery"
 import type { FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
+import { unrepairedRead } from "@mako/host/contracts/live-conversations"
 import { useTranscriptSource } from "./source-context"
 import { InlineMedia } from "./inline-media"
 import { InlinePage } from "./inline-page"
@@ -83,6 +86,11 @@ export function InlineFilePreview({
     key: string
     file?: FileContents
     error?: string
+    /**
+     * For a read refused while the host couldn't confirm the conversation (`unrepairedRead`): how many times it had been
+     * said readable again when the read began (`readAgain`), to ask once more when that moves.
+     */
+    again?: number
   }>()
   // A read this window already holds draws at once: a row scrolled back into view, a Thread opened again. A
   // Retry or Refresh (`attempt`) asks the host again.
@@ -95,27 +103,25 @@ export function InlineFilePreview({
     if (!element || resolvedFile || held || loaded?.key === key) return
     let current = true
     const read = () => {
-        void readTranscriptFile({
+        const asked = readTranscriptFile({
           path,
           liveId: context.liveId,
           threadPath: context.threadPath,
           purpose,
-        }, { fresh: attempt > 0 }).then(
+        }, { fresh: attempt > 0 })
+        // The count the read began at, which may be one already out that this preview joined.
+        const askedAt = readBeganAt(context.liveId, asked)
+        void asked.then(
           (file) => {
             if (current) setLoaded({ key, file })
           },
           (error) => {
-            if (current)
-              setLoaded({
-                key,
-                error:
-                  error instanceof Error
-                    ? error.message.replace(
-                        /^Error invoking remote method '[^']+': (?:Error: )?/,
-                        ""
-                      )
-                    : "This file could not be read",
-              })
+            if (!current) return
+            const message = error instanceof Error ? hostWords(error) : "This file could not be read"
+            // Only a read refused while the host couldn't confirm the conversation is asked again when it can
+            // (`whenReadAgain` below, at once if it was said so while this read was out); any other failure stays
+            // until the person asks.
+            setLoaded(unrepairedRead(message) ? { key, error: CATCHING_UP, again: askedAt } : { key, error: message })
           }
         )
     }
@@ -136,7 +142,17 @@ export function InlineFilePreview({
       observer.disconnect()
     }
   }, [path, context.liveId, context.threadPath, key, resolvedFile, held, attempt, galleryOpen, loaded?.key, purpose, tile?.kind])
-  const result = loaded?.key === key ? loaded : held ? { key, file: held, error: undefined } : undefined
+  const answered = loaded?.key === key ? loaded : held ? { key, file: held, error: undefined } : undefined
+  // A read refused while the host couldn't confirm its conversation (its listing was being read again) asks once more
+  // when the host says it can (`readAgain`), with nothing for the person to do.
+  const failedAgain = answered?.error === undefined ? undefined : loaded?.again
+  const stalled = useRepairStalled()
+  // Said as a wait, with nothing to press, until then; once that read of the list stalled, as a failure to try again,
+  // which reads the list again too (`repairStalled`).
+  const waiting = failedAgain !== undefined && !stalled
+  const result = failedAgain !== undefined && stalled ? { ...answered, error: CATCH_UP_STALLED } : answered
+  useEffect(() => failedAgain === undefined ? undefined :
+    whenReadAgain(context.liveId, failedAgain, () => setAttempt((count) => count + 1)), [context.liveId, failedAgain])
   const file = resolvedFile ?? result?.file
   const collection = useAssetPreview(file, mode, result?.error)
   const enlarged = collection?.enlarged ?? localEnlarged
@@ -186,6 +202,7 @@ export function InlineFilePreview({
           format={format}
           file={file}
           error={failure}
+          waiting={waiting && result?.error === failure}
           tile={tile}
           size={size}
           openPath={openPath}
@@ -207,6 +224,7 @@ export function InlineFilePreview({
           name={name}
           file={page}
           error={result?.error}
+          waiting={waiting}
           openPath={openPath}
           onExpand={() => changeEnlarged(true)}
           onOpen={() => void viewer.open(path, undefined, context.threadPath, context.liveId, undefined, query)}
@@ -259,14 +277,18 @@ export function InlineFilePreview({
             {formatBytes(file.size)}
           </span>
         ) : null}
-        <button
-          type="button"
-          className="pressable p-1 text-faint hover:bg-fill-hover"
-          aria-label={`Refresh ${name}`}
-          onClick={() => setAttempt(attempt + 1)}
-        >
-          <RotateCwIcon className="size-3.5" />
-        </button>
+        {/* While it waits for the account's list it asks again by itself: pressing would only be refused again. A read
+            that failed offers its one action, Retry, beside what went wrong. */}
+        {waiting || result?.error ? null : (
+          <button
+            type="button"
+            className="pressable p-1 text-faint hover:bg-fill-hover"
+            aria-label={`Refresh ${name}`}
+            onClick={() => setAttempt(attempt + 1)}
+          >
+            <RotateCwIcon className="size-3.5" />
+          </button>
+        )}
         {resolvedFile?.previewUrl ? (
           <a className="pressable px-2 py-1 text-label text-muted-foreground hover:bg-fill-hover" href={resolvedFile.previewUrl} target="_blank" rel="noreferrer">Open original</a>
         ) : (
@@ -275,14 +297,16 @@ export function InlineFilePreview({
       </div>
       {result?.error ? (
         <div className="flex items-center gap-2 border-t border-hairline px-3 py-2 text-label text-faint">
-          <span className="min-w-0 flex-1">{result.error}</span>
-          <button
-            className="pressable p-1"
-            aria-label={`Retry ${name}`}
-            onClick={() => setAttempt(attempt + 1)}
-          >
-            <RotateCwIcon className="size-3.5" />
-          </button>
+          <span className="min-w-0 flex-1" role={waiting ? "status" : undefined}>{result.error}</span>
+          {waiting ? null : (
+            <button
+              className="pressable p-1"
+              aria-label={`Retry ${name}`}
+              onClick={() => setAttempt(attempt + 1)}
+            >
+              <RotateCwIcon className="size-3.5" />
+            </button>
+          )}
         </div>
       ) : expanded && !enlarged ? (
         <div ref={body} className="border-t border-hairline">
