@@ -55,8 +55,8 @@ import { OperationLog, gatewayHostCalls, type GatewayHostCallsOptions } from "..
 import { safeCorrelation, sampledTrace } from "../contracts/correlation.js"
 import { hostOperationName, hostOperations } from "../contracts/host-operations.js"
 import { sendWithRepeats } from "../contracts/gateway-host-calls.js"
-import { HeldAnswers, heldOnLoss } from "./held-answers.js"
-import { KeptAnswers, type KeptAnswer } from "./kept-answers.js"
+import { HeldAnswers, type HeldOnLossChannel, isHeldOnLoss, RefusedAfterLossError } from "./held-answers.js"
+import { answerKey, KeptAnswers, type KeptAnswer } from "./kept-answers.js"
 import type { AnswerOf, HeldAnswer, HeldAnswerEnd } from "../contracts/held-answers.js"
 import type { CloudAccount, CloudThreadMaking } from "../usage/index.js"
 import { carryError, ownerFileRead, type ElsewhereFolder, type FileOwner } from "../workspaces/index.js"
@@ -302,6 +302,16 @@ const StoredSchema = z.lazy(() => z.object({
 const FIN_ROUTES = "fin-routes.json"
 /** The answers on their way to another device or cloud Thread (`KeptAnswers`). */
 const KEPT_ANSWERS = "kept-answers.json"
+
+/** A refusal of `sent`, an answer's try as a new operation after one that may have landed, said as perhaps taken. */
+async function refusedAfterLoss(sent: Promise<EncodedValue>, signal: AbortSignal | undefined): Promise<EncodedValue> {
+  try {
+    return await sent
+  } catch (error) {
+    if (error instanceof RuntimeDisconnectedError || signal?.aborted) throw error
+    throw new RefusedAfterLossError(error instanceof Error ? error.message : String(error))
+  }
+}
 
 
 const ControlActivityEventSchema = z.lazy(() => z.object({ type: z.literal("control-activity"), activity: ControlActivitySchema }))
@@ -608,6 +618,12 @@ export class CloudConversations {
    * every window as waiting meanwhile, so no card asks again for an answer that's on its way (`#sendKept`).
    */
   readonly #left = new Map<string, KeptAnswer>()
+  /**
+   * What a host that stopped was sending that's on its way to being held here again (`#sendLeft`), by the correlation
+   * id it goes under: it's held only if it's still in `#left` as it gets there, so one taken back or let go meanwhile
+   * never goes. Its fate has one owner: `#left` until it's held, `HeldAnswers` after.
+   */
+  readonly #resending = new Map<string, { key: string; answer: KeptAnswer }>()
   /** The account what a host that stopped was sending was sent again, or let go, for. */
   #keptSent?: string
   /** By repository: one made ahead at a time for each. */
@@ -741,8 +757,16 @@ export class CloudConversations {
     this.#options = options
     this.#kept = new KeptAnswers(join(dirname(options.file), KEPT_ANSWERS), (message, fields) => hostWarn("cloud-conversations", message, fields))
     void this.#kept.left().then((left) => {
-      for (const answer of left) this.#left.set(answer.key, answer)
-      if (left.length) this.#tellAnswers()
+      for (const answer of left) {
+        const key = answerKey(answer.owner, answer.channel, answer.args)
+        // Sent again as the call it was, so read as one: a file that says otherwise is let go, not sent.
+        if (this.#inputs.of(answer.channel).safeParse(answer.args).success) this.#left.set(key, answer)
+        else {
+          hostWarn("cloud-conversations", "an answer kept on disk isn't a call this host makes, so it isn't sent again", { stage: "restore", outcome: "dropped" })
+          void this.#kept.forget(key)
+        }
+      }
+      if (this.#left.size) this.#tellAnswers()
     })
     this.#intake = new WaitingIntake(join(dirname(options.file), "waiting-intake.sqlite"), count => {
       this.#unsettled.clear()
@@ -3087,11 +3111,15 @@ export class CloudConversations {
     this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids }))
   }
 
-  /** The answers held for devices this computer can't reach now; taking one back (`cancel`) first. */
-  heldAnswers(cancel?: AnswerOf): HeldAnswer[] {
+  /**
+   * The answers held for devices this computer can't reach now; taking one back (`cancel`) first. Read once what a host
+   * that stopped was sending is known, so a window that starts with the host never misses one.
+   */
+  async heldAnswers(cancel?: AnswerOf): Promise<HeldAnswer[]> {
+    await this.#kept.left()
     if (cancel) this.#answers.cancel(cancel)
-    const left = cancel && [...this.#left.values()].find((answer) => answer.conversationId === cancel.conversationId && String(answer.args[1]) === cancel.requestId)
-    if (left) this.#letGo(left, { outcome: "cancelled", reason: "You took your answer back before it was sent." })
+    const left = cancel && [...this.#left].find(([, answer]) => answer.conversationId === cancel.conversationId && String(answer.args[1]) === cancel.requestId)
+    if (left) this.#letGo(...left, { outcome: "cancelled", reason: "You took your answer back before it was sent again." })
     return this.#heldAnswers()
   }
 
@@ -3110,22 +3138,31 @@ export class CloudConversations {
     this.#options.emit(encodeRuntimeEvent({ type: "held-answers", held: this.#heldAnswers(), ...ended && { ended } }))
   }
 
-  /** One answer a host that stopped was sending, as its window sent it. Refused before it's held here (`#deliverAnswer`), it's said as that; once held, it ends as any answer does. */
-  async #sendLeft(answer: KeptAnswer): Promise<void> {
+  /**
+   * One answer a host that stopped was sending, as its window sent it. Refused before it's held here
+   * (`#deliverAnswer`), it's said as that; once held, it ends as any answer does.
+   */
+  async #sendLeft(key: string, answer: KeptAnswer): Promise<void> {
+    this.#resending.set(answer.correlationId, { key, answer })
     try {
       const routed = await withCorrelation(answer.correlationId, () => this.route(answer.channel, answer.args))
-      if (!routed.handled) this.#letGo(answer, { outcome: "dropped", reason: "This Thread is no longer listed here, so your answer wasn't sent." })
+      if (!routed.handled) this.#letGo(key, answer, { outcome: "dropped", reason: "This Thread is no longer listed here, so your answer wasn't sent again." })
     } catch (error) {
-      this.#letGo(answer, { outcome: "refused", reason: error instanceof Error ? error.message : String(error) })
+      this.#letGo(key, answer, { outcome: "refused", reason: error instanceof Error ? error.message : String(error) })
+    } finally {
+      this.#resending.delete(answer.correlationId)
     }
   }
 
-  /** What a host that stopped was sending isn't sent: forgotten, and every window told how it ended. One stopping keeps it. */
-  #letGo(answer: KeptAnswer, ended: { outcome: "cancelled" | "dropped" | "refused"; reason: string }): void {
-    if (this.#closed || this.#left.get(answer.key) !== answer) return
-    this.#left.delete(answer.key)
-    void this.#kept.forget(answer.key)
-    this.#tellAnswers({ conversationId: answer.conversationId, requestId: String(answer.args[1]), ...ended })
+  /**
+   * What a host that stopped was sending isn't sent again: forgotten, and every window told how it ended, as perhaps
+   * taken, since the host that stopped tried it. One stopping keeps it.
+   */
+  #letGo(key: string, answer: KeptAnswer, ended: { outcome: "cancelled" | "dropped" | "refused"; reason: string }): void {
+    if (this.#closed || this.#left.get(key) !== answer) return
+    this.#left.delete(key)
+    void this.#kept.forget(key)
+    this.#tellAnswers({ conversationId: answer.conversationId, requestId: String(answer.args[1]), ...ended, unconfirmed: true })
   }
 
   /** Whether this Mac has a direct route to `runtime`, another device, now. */
@@ -3136,20 +3173,29 @@ export class CloudConversations {
 
   /**
    * An answer to another device's or cloud Thread's approval or question, held while that owner can't be reached, and
-   * kept on disk until it's settled, taken back or let go here. A host that stops keeps it there: it goes again as the
-   * host starts (`#sendKept`).
+   * kept on disk from when it's first held here until it ends here. A host that stops keeps it there: it goes again as
+   * the host starts (`#sendKept`). What a host that stopped was sending goes on only while it's still left to send, and
+   * is held from then on as perhaps taken already.
    */
-  async #deliverAnswer(owner: string, channel: string, args: readonly unknown[], how: { key: string; operationId: string; conversationId: string; correlationId: string; deviceId: string }, send: () => Promise<EncodedValue>): Promise<EncodedValue> {
-    const { key, operationId, conversationId, correlationId } = how
-    const account = this.#accountId
-    if (account) void this.#kept.keep({ key, owner, account, device: how.deviceId, conversationId, channel, args: [...args], correlationId, operationId })
-    // Sent again, it's held here as any answer is.
-    this.#left.delete(key)
-    try {
-      return await this.#answers.deliver(key, { owner, conversationId, requestId: String(args[1]) }, send)
-    } finally {
-      if (!this.#closed) void this.#kept.forget(key)
+  #deliverAnswer(owner: string, args: readonly unknown[], how: { channel: HeldOnLossChannel; key: string; operationId: string; conversationId: string; correlationId: string; deviceId: string }, send: (uncertain: boolean) => Promise<EncodedValue>): Promise<EncodedValue> {
+    const { channel, key, operationId, conversationId, correlationId } = how
+    const resent = this.#resending.get(correlationId)
+    if (resent && this.#left.get(resent.key) !== resent.answer) return Promise.reject(new Error("This answer was taken back or let go before it was sent again."))
+    const leftKey = resent?.key ?? key
+    const left = this.#left.get(leftKey)
+    if (left) {
+      this.#left.delete(leftKey)
+      // Kept under where its Thread ran; held now under where it runs.
+      if (leftKey !== key) void this.#kept.forget(leftKey)
     }
+    const account = this.#accountId
+    return this.#answers.deliver(key, { owner, conversationId, requestId: String(args[1]) }, send, {
+      uncertain: !!left,
+      began: () => {
+        if (account) void this.#kept.keep({ owner, account, device: how.deviceId, conversationId, channel, args: [...args], correlationId, operationId })
+      },
+      ended: () => void this.#kept.forget(key),
+    })
   }
 
   /**
@@ -3162,18 +3208,18 @@ export class CloudConversations {
     if (this.#keptSent === account) return
     this.#keptSent = account
     void this.#kept.left().then(() => {
-      for (const answer of this.#left.values()) {
+      for (const [key, answer] of this.#left) {
         const entry = this.#entries.get(answer.conversationId)
         if (this.#closed || this.#accountId !== account) return
         if (answer.account !== account || answer.device !== device || !entry || (entry.runtime ?? entry.threadId) !== answer.owner) {
           hostLog("cloud-conversations", "an answer a stopped host was sending isn't sent again: its Thread isn't listed here as it was", { stage: "restore", outcome: "dropped" })
-          this.#letGo(answer, { outcome: "dropped", reason: answer.account === account
-            ? "This Thread is no longer listed here as it was, so your answer wasn't sent."
-            : localWords("This Mac is signed in to another account now, so your answer wasn't sent.") })
+          this.#letGo(key, answer, { outcome: "dropped", reason: answer.account === account
+            ? "This Thread is no longer listed here as it was, so your answer wasn't sent again."
+            : localWords("This Mac is signed in to another account now, so your answer wasn't sent again.") })
           continue
         }
         hostLog("cloud-conversations", "an answer a stopped host was sending goes again", { stage: "restore", outcome: "resent" })
-        void this.#sendLeft(answer)
+        void this.#sendLeft(key, answer)
       }
     })
   }
@@ -3780,8 +3826,8 @@ export class CloudConversations {
     }
     const outgoing = await remotePromptArgs(this.#inputs, channel, args, this.#options.staged, upload)
     // An answer goes as one operation from its first try, and after a restart as that same one (`#sendKept`).
-    const answerKey = heldOnLoss.has(channel) ? JSON.stringify([how.runtime ?? threadId, channel, args]) : undefined
-    const answer = answerKey === undefined ? undefined : { key: answerKey, operationId: this.#left.get(answerKey)?.operationId ?? randomUUID() }
+    const key = isHeldOnLoss(channel) ? answerKey(how.runtime ?? threadId, channel, args) : undefined
+    const answer = key === undefined || !isHeldOnLoss(channel) ? undefined : { channel, key, operationId: this.#left.get(key)?.operationId ?? randomUUID() }
     let send = gateway.call(channel, outgoing, correlationId, answer?.operationId)
     // Whether an answer's tries go over a direct route to its device; each operation keeps to the path it first took.
     let direct = answer && this.#overDirect(how.runtime)
@@ -3793,23 +3839,27 @@ export class CloudConversations {
       // A held write goes again as the same operation: its tries are numbered on from its first, up to the 8 an
       // operation's envelope counts (the gateway knows a repeat by its id; the number is for the logs).
       let tries = 0
-      const repeat = () => {
+      let switched = false
+      const repeat = (uncertain = false) => {
         // A direct route to its device opened since an answer first went: its next try goes over it, as an operation of
-        // its own, since one keeps to the path it first took (`directRoutedSession`). Its owner settles it by its own
-        // id, an approval's digest or a question's, so it's taken once whichever path gets there.
+        // its own, since one keeps to the path it first took (`directRoutedSession`). Its owner takes it once whichever
+        // path gets there: an approval keeps one answer by its digest, a question's goes as its request.
         if (answer && !direct && this.#overDirect(how.runtime)) {
-          direct = true
+          direct = switched = true
           tries = 0
           send = gateway.call(channel, outgoing, correlationId)
         }
-        return sendWithRepeats(channel, (_attempt, deadline) => {
+        const sent = sendWithRepeats(channel, (_attempt, deadline) => {
           current()
           return send(Math.min(++tries, 8), signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline)
         }, { ...how, threadId, correlationId, log: this.#routes })
+        // But it refuses the second when it took the first (an approval already answered, an ask no longer open): after
+        // a try that may have landed, the new operation's refusal is said as perhaps taken, and read back.
+        return !switched || !uncertain ? sent : refusedAfterLoss(sent, signal)
       }
       const owner = how.runtime ?? threadId
       const value = answer
-        ? await this.#deliverAnswer(owner, channel, args, { ...answer, conversationId: how.conversationId ?? String(args[0]), correlationId, deviceId }, repeat)
+        ? await this.#deliverAnswer(owner, args, { ...answer, conversationId: how.conversationId ?? String(args[0]), correlationId, deviceId }, repeat)
         : await repeat()
       if (hostCallReplay(channel) === "read") current()
       if (wakes) this.#heardAwake(threadId)

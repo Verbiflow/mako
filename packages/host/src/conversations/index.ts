@@ -1161,7 +1161,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 
 interface ConversationMethodsDeps {
   /** The answers held for devices this computer can't reach now, after taking `cancel` back (`HeldAnswers`). */
-  heldAnswers?(cancel?: AnswerOf): HeldAnswer[]
+  heldAnswers?(cancel?: AnswerOf): Promise<HeldAnswer[]>
   workspacePermission?: WorkspacePermission
   savedWorktree?(request: SavedWorktreeRequest): Promise<SavedWorktreeReply | null>
   projectSync?: ProjectSync
