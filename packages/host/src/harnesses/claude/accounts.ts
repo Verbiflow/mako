@@ -851,7 +851,10 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
         await signedInPrincipal(env, hold),
         // A first startup creates non-auth state; absent identity and an empty projection are the same principal.
         principalFingerprint(state ?? "{}", ClaudeAccount),
-        await homeSettings(defaultHome(env))])
+        // Only what in the settings chooses the sign-in or backend: Claude Code writes its theme and other
+        // preferences there too, and a preference written by a CLI run by hand had refused every live session's next
+        // prompt as another account. An absent file and an empty one are the same sign-in.
+        principalFingerprint(await homeSettings(defaultHome(env)) ?? "{}", ClaudeSettingsSignIn)])
     },
   }
 }
@@ -862,6 +865,20 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
  */
 const ClaudePrincipal = z.lazy(() => z.object({
   claudeAiOauth: z.object({ subscriptionType: z.string().nullable().optional(), scopes: z.array(z.string()).optional() }).optional(),
+}))
+/**
+ * The settings that change who Claude Code signs in as, or where its requests go: the env it applies (the keys
+ * `nativeEnv` clears from a launch) and the helpers and login policy that supply or force a sign-in.
+ */
+const SIGN_IN_SETTINGS_ENV = [...AUTH_ENV, ...ROUTING_ENV, "CLAUDE_CONFIG_DIR"] as const
+const ClaudeSettingsSignIn = z.lazy(() => z.object({
+  env: z.object(Object.fromEntries(SIGN_IN_SETTINGS_ENV.map((key) => [key, z.unknown().optional()])))
+    .transform((env) => Object.keys(env).length ? env : undefined).optional().catch(undefined),
+  apiKeyHelper: z.unknown().optional(),
+  awsAuthRefresh: z.unknown().optional(),
+  awsCredentialExport: z.unknown().optional(),
+  forceLoginMethod: z.unknown().optional(),
+  forceLoginOrgUUID: z.unknown().optional(),
 }))
 const ClaudeAccount = z.lazy(() => z.object({
   oauthAccount: z.object({ accountUuid: z.string().optional(), organizationUuid: z.string().optional() }).optional(),

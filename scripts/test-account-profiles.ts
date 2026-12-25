@@ -634,6 +634,16 @@ setInterval(() => {}, 1000);
 
   const personalClaude = accountDir("claude", "personal")
   const previousSettings = await claude.credentialRevision("personal", process.env)
+  // Claude Code run by hand writes its theme (and other preferences) into settings.json on its first start; a live
+  // session's next prompt must not read that as another account.
+  await writeFile(join(personalClaude, "settings.json"), JSON.stringify({ theme: "dark" }))
+  assert.equal(await claude.credentialRevision("personal", process.env), previousSettings, "a settings file made for a preference is the same sign-in")
+  await writeFile(join(personalClaude, "settings.json"), JSON.stringify({ theme: "light", model: "fable", env: { DISABLE_AUTOUPDATER: "1" } }))
+  assert.equal(await claude.credentialRevision("personal", process.env), previousSettings, "settings that don't choose the account or backend are the same sign-in")
+  await writeFile(join(personalClaude, "settings.json"), JSON.stringify({ theme: "light", apiKeyHelper: "fixture-helper" }))
+  assert.notEqual(await claude.credentialRevision("personal", process.env), previousSettings, "a key helper is another sign-in")
+  await writeFile(join(personalClaude, "settings.json"), "{ not json")
+  assert.notEqual(await claude.credentialRevision("personal", process.env), previousSettings, "settings Claude Code can't read count whole")
   await writeFile(join(personalClaude, "settings.json"), JSON.stringify({ env: { ANTHROPIC_API_KEY: "settings-identity-override" } }))
   assert.notEqual(previousSettings, await claude.credentialRevision("personal", process.env), "settings auth changes invalidate warm admission")
   await assert.rejects(claude.accountEnv("personal", process.env), /home settings override/)
