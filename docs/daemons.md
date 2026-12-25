@@ -190,13 +190,17 @@ time with the loop turning between (`supersedeBacklog`), and a store swept to
 its end, or made by this build, is never walked again (`test/copy-chunks.mjs`).
 Two things outlive that mark, both bounded: what an older build, keeping
 every version, writes to the store after it, of which each copy's next
-capture here drops the newest four; and the pinned versions a crash with
-several pushes under way leaves, one a push, past the four a capture judges.
-`records supersede` drops the backlog from a terminal, and refuses while a
-running Mako holds an owner's lock on the store (`heldByAnother`): what that
-Mako's pushes carry is only in its memory. On Linux, where the lock is an
+capture here judges the newest four, dropping each no account holds and no
+push carries; and the pinned versions a crash with several pushes under way
+leaves, one a push, past the four a capture judges.
+`records supersede` drops the backlog from a terminal. What a running Mako's
+pushes carry is only in its memory, so the store's owner holds its lock from
+its first push or stored chunk until it closes (`pushPin`), and the script
+refuses while another owner's lock is held, or can't be asked about
+(`heldByAnother`). It asks again before each turn of its sweep, which stops
+there, and before its repack and `--vacuum`. On Linux, where the lock is an
 abstract socket, the owner also leaves a file of the lock's name to be found
-by. In a burst of 180
+by, and lets go of a lock whose file it can't make. In a burst of 180
 captures, a copy's 90 posts cost 1,483,302 bytes on main, 699,081 of them
 chunks the account held. They now cost 227,627, under twice what the
 original's posts cost for the same writes (`test/burst-cost.mjs`). Any build

@@ -87,14 +87,21 @@ export class IntentOwner {
 
 /**
  * On Linux a lock is a socket, with no file to find it by: a file of the lock's name says an owner holds one, so
- * `heldByAnother` finds it as it does a lock file elsewhere. Made once the lock is held, gone when it's let go.
+ * `heldByAnother` finds it as it does a lock file elsewhere. Made once the lock is held, gone when it's let go. A lock
+ * whose file can't be made is let go of at once: held unseen, it would say to a sweep from outside that nothing holds
+ * the store, and its owner's intents are judged by its pid instead, as where no lock can be taken.
  */
 function named(folder: string, owner: string): (lock: HeldLock | null) => Promise<HeldLock | null> {
   return async (lock) => {
     if (!lock || !onLinux()) return lock
-    await mkdir(join(folder, OWNERS), { recursive: true })
-    await writeFile(ownerLockPath(folder, owner), "")
-    return lock
+    try {
+      await mkdir(join(folder, OWNERS), { recursive: true })
+      await writeFile(ownerLockPath(folder, owner), "")
+      return lock
+    } catch (error) {
+      await lock.release()
+      throw error
+    }
   }
 }
 

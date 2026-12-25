@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -13,9 +13,11 @@ import { NativeStores } from "../dist/read-only-sqlite.js"
 import { statRecord } from "../dist/record-files.js"
 import { Chunker } from "../dist/record-chunks.js"
 import { probeLock } from "../dist/record-locks.js"
+import { SCHEMA_VERSION } from "../dist/record-format.js"
 import { RecordStore } from "../dist/record-store.js"
 import { ChunkListIndex } from "../dist/record-store-core.js"
 import { RecordSync } from "../dist/record-sync.js"
+import { writeStoreFormat } from "../dist/store-format.js"
 import { MemoryRemote } from "./memory-remote.mjs"
 
 /**
@@ -779,6 +781,57 @@ test("the copies' store tries its backlog once an open, and one that fails keeps
     assert.equal(tried.repack, 1, "the day's repack ran all the same")
   } finally {
     Object.assign(RecordStore.prototype, { supersedeBacklog, repack })
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("the copies' store a newer build raised is neither swept nor repacked", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-raised-"))
+  const { supersedeBacklog, repack } = RecordStore.prototype
+  try {
+    const copy = new Copy(folder)
+    await keptEvery(folder, copy, new MemoryRemote("account/devices/d1/copies"), 4, 1)
+    const db = new DatabaseSync(join(folder, "store", "records.sqlite"))
+    writeStoreFormat(db, "meta", { writableBy: 99, readableBy: SCHEMA_VERSION }, "99.0.0")
+    db.close()
+    const tried = { backlog: 0, repack: 0 }
+    RecordStore.prototype.supersedeBacklog = function (...args) {
+      tried.backlog += 1
+      return supersedeBacklog.apply(this, args)
+    }
+    RecordStore.prototype.repack = function (...args) {
+      tried.repack += 1
+      return repack.apply(this, args)
+    }
+    const warned = []
+    const views = { view: async () => null, stamp: () => null, translator: () => "t-1" }
+    const copies = new ReadingCopies(folder, views, (level, message) => level === "warn" && warned.push(message), { remote: () => new MemoryRemote("account/devices/d1/copies") })
+    copies.scope({ sessions: [], paused: false })
+    copies.link({ id: "d1", base: "https://cloud.test/v1/devices/d1/records", authorization: "Bearer a" })
+    await copies.settled()
+    copies.stop()
+    assert.deepEqual(tried, { backlog: 0, repack: 0 }, "a store this build only reads is left as it is")
+    assert.deepEqual(warned, [], "with nothing to say about it")
+  } finally {
+    Object.assign(RecordStore.prototype, { supersedeBacklog, repack })
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("an owner's lock that can't be asked about counts as held, and says so", { skip: process.platform !== "darwin" || process.getuid?.() === 0 }, async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-unprobeable-"))
+  try {
+    const store = openStore(folder, "store", COPIES)
+    assert.equal(await store.heldElsewhere(), null, "no other owner")
+    const path = join(folder, "store", "owners", "another.lock")
+    await mkdir(join(folder, "store", "owners"), { recursive: true })
+    await writeFile(path, "")
+    assert.equal(await store.heldElsewhere(), null, "a lock file its owner left is free")
+    await chmod(path, 0o000)
+    assert.deepEqual(await store.heldElsewhere(), { path, standing: "unknown" }, "one this account can't open may be held")
+    await chmod(path, 0o600)
+    await store.close()
+  } finally {
     await rm(folder, { recursive: true, force: true })
   }
 })
