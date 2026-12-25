@@ -112,7 +112,9 @@ listeners.clear()
 
 // One held by another process on all of this computer's addresses, where a listen on 127.0.0.1 alone still succeeds: a
 // port the person's own service has, which the run would shadow for loopback clients, is given up too.
-const holder = spawn(process.execPath, ["-e", 'const s = require("node:net").createServer().listen(0, "0.0.0.0", () => console.log(s.address().port))'], { stdio: ["ignore", "pipe", "inherit"] })
+// It holds the port and takes no connection: none from the network is served while it does (`maxConnections`), and
+// each that arrives is closed at once.
+const holder = spawn(process.execPath, ["-e", 'const s = require("node:net").createServer((c) => c.destroy()); s.maxConnections = 0; s.listen(0, "0.0.0.0", () => console.log(s.address().port))'], { stdio: ["ignore", "pipe", "inherit"] })
 try {
   const heldPort = Number(await new Promise<string>((resolve) => holder.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString().trim()))))
   const { server: spare, port: sparePort } = await listening()
