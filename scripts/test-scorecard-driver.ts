@@ -41,7 +41,9 @@ createRequire(import.meta.url)("electron")
  *   sent its SIGINT (`go`), as a host still coming up when a run is ended: its quit has to wait until it can be heard.
  * - "stay": Ctrl-C. The owner's host quits when asked, leaving a process that names its device's folder until the test
  *   lets it go (`release`), as what a host started can outlive it. The watcher's stays through its SIGTERM, so it's killed.
- * - "killed": the owner's device is killed outright. Both hosts stay until a SIGTERM.
+ * - "killed": the owner's device is killed outright. Both hosts stay until a SIGTERM. The watcher's is slow: it says it
+ *   started, listens only 25 s into its device's stop (`listen`, once the device says its stop has begun), and never
+ *   answers, so the stop's calls have only the 5 s left of its 30.
  */
 type End = "quit" | "stay" | "killed"
 /** What a stand-in host was given (a direct route: the port its owner says, `MAKO_DIRECT_SAID_PORT`, and its own) and its device. */
@@ -72,13 +74,17 @@ const direct = new Promise((resolve) => (owner ? require("node:net").createServe
 const started = () => void direct.then(() => writeFileSync(join(hosts, String(process.pid)), ""))
 const after = (file, then) => (existsSync(join(hosts, file)) ? then() : setTimeout(() => after(file, then), 50))
 if (end === "stay" && !owner) process.on("SIGTERM", () => undefined)
+const slow = end === "killed" && !owner
 const server = require("node:http").createServer((request, response) => {
   let body = ""
   request.on("data", (chunk) => (body += chunk)).on("end", () => {
     if (request.url !== "/rpc") return void response.writeHead(404).end()
     const { channel } = JSON.parse(body)
     const quit = channel === "mako:lifecycle-command"
-    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, value: state(quit ? { kind: "waiting", action: "quit" } : { kind: "idle" }) }))
+    const answer = () => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, value: state(quit ? { kind: "waiting", action: "quit" } : { kind: "idle" }) }))
+    // The slow one takes each call and never answers it.
+    if (slow) return
+    answer()
     if (!quit) return
     writeFileSync(join(hosts, "quit-" + process.pid), "")
     if (end === "stay" && owner) {
@@ -92,6 +98,9 @@ const server = require("node:http").createServer((request, response) => {
 if (end === "quit" && owner) {
   started()
   after("go", () => server.listen(socket))
+} else if (slow) {
+  started()
+  after("listen", () => setTimeout(() => server.listen(socket), 25_000))
 } else server.listen(socket, started)
 `
 
@@ -150,15 +159,20 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
     } else process.kill(-(driver.pid ?? 0), "SIGINT")
     // The owner's host listens only now, once the run is ending.
     if (end === "quit") signal("go")
-    // What the owner's host left goes once the run has counted it: the run, by then, has asked the watcher to stop
-    // and the owner, which had ended.
-    const counted = `cleaning up: the owner device: its folder `
-    const releasing = (async () => {
-      while (end === "stay" && driver.exitCode === null && !said.includes(counted)) await pause(100)
-      signal("release")
-    })()
+    /** Writes `file` once the run has said `line`, or has ended: a step that must come after what the line says. */
+    const afterLine = async (line: string, file: string) => {
+      while (driver.exitCode === null && !said.includes(line)) await pause(100)
+      signal(file)
+    }
+    const steps = Promise.all([
+      // What the owner's host left goes once the run has counted it: the run, by then, has asked the watcher to stop
+      // and the owner, which had ended.
+      end === "stay" && afterLine("cleaning up: the owner device: its folder ", "release"),
+      // The slow host's 25 s run from its device's stop.
+      end === "killed" && afterLine("[watcher] its stop has begun", "listen"),
+    ])
     const [code] = await Promise.race([exited, sleep(170_000).then(() => [undefined])])
-    await releasing
+    await steps
     const took = Date.now() - sent
     const stops = [...said.matchAll(/^.*host \d+ (stopped in|didn't stop).*$/gm)].map((match) => match[0])
     assert.equal(code, end === "killed" ? 1 : 130, `the run ends as ${end === "killed" ? "a lost device" : "Ctrl-C"} ends it (${what}): ${said.slice(-3_000)}`)
@@ -169,7 +183,6 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
     const ended = [...said.matchAll(/^the (\w+) device ended without stopping its host (\d+): stopping it here$/gm)].map((match) => `${match[1]} ${match[2]}`)
     const ownerFolders = [...said.matchAll(/^\[owner\] its folder is (.+)$/gm)].map((match) => `owner ${match[1]}`).sort()
     const fast = (line: string) => /stopped in [0-9.]+ s$/.test(line) && Number(/in ([0-9.]+) s/.exec(line)?.[1]) < 15
-    const signalled = (line: string) => /stopped in (3\d|4\d)\.\d s$/.test(line)
     if (end === "quit") {
       assert.deepEqual(couldnt, [], `with nothing it couldn't undo (${what})`)
       assert.equal(stops.filter(fast).length, 2, `each host stops as asked, within seconds (${what}): ${stops.join("; ")}`)
@@ -185,10 +198,11 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       assert.equal(stops.filter(fast).length, 1, `the owner's host stops as asked (${what}): ${stops.join("; ")}`)
       assert.deepEqual(removed, [`owner ${ownerFolder}`], `and the run removed the folder the owner left (${what})`)
     } else {
-      // The watcher's host stops once signalled. The owner's device stopped nothing: the run stops its host, through
+      // The watcher's host stops once signalled, at its 30 s: its second call had only what was left of them. The owner's
+      // device stopped nothing: the run stops its host, through
       // the host's own stop by signal, and removes its folders.
       assert.deepEqual(couldnt, [], `with nothing it couldn't undo (${what}): ${said.slice(-3_000)}`)
-      assert.equal(stops.filter(signalled).length, 1, `the watcher's host stops once signalled (${what}): ${stops.join("; ")}`)
+      assert.ok(stops.some((line) => new RegExp(`^\\[watcher\\] host ${watcherHost} stopped in 30\\.\\d s \\(its quit call failed: it didn't answer in time\\)$`).test(line)), `the watcher's host, slow to answer, stops once signalled at 30 s (${what}): ${stops.join("; ")}`)
       assert.deepEqual(ended, [`owner ${ownerHost}`], `the run stopped the owner's host itself (${what})`)
       assert.deepEqual(removed, ownerFolders, `and removed the owner's folders (${what})`)
     }
@@ -199,8 +213,7 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
     assert.deepEqual(naming(), [], `and nothing of it still running (${what})`)
     return { took, stops }
   } finally {
-    signal("go")
-    signal("release")
+    for (const file of ["go", "release", "listen"]) signal(file)
     // Only what is this run's: its driver's group, while it leads one, and its own stand-ins and what they left, whose
     // command lines name its folder (a process id may since be another's).
     try {

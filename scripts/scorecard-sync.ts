@@ -694,6 +694,7 @@ async function device(): Promise<void> {
   const finish = () => {
     if (finished) return finished
     stopBegan()
+    process.stderr.write("its stop has begun\n")
     return (finished = stopDevice({
     folders: () => deviceFolders({ root, hostFolder, remote: Boolean(values.listen), run: values.run }),
     quit: async () => {
