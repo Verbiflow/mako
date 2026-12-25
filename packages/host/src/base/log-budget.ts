@@ -17,6 +17,8 @@ export const SUMMARIZED_LOGGERS: readonly string[] = [
   "cloud-conversations workspace listing checked",
   "attribution journaled",
   "borrowing advertised",
+  // Tried again on every start of a Claude session while its folder can't be written.
+  "claude couldn't put the SDK's build back",
 ]
 
 /** Fields that name a request, a Thread, a conversation or a Session: a line carrying one is always written whole. */

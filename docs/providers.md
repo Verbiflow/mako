@@ -119,12 +119,21 @@ kind comes from the `tool_use` that started it), Codex's the terminal list,
 Grok's its `background_tasks` list, Devin's its backgrounded exec calls and
 OpenCode's its shells. A driver that can stop one entry alone declares
 `stopNativeAgent` (`mako:live-stop-agent`); Stop ends all of it as each
-`backgroundStop` says. On a harness whose `backgroundStop` is
-`ends-with-turn` (Cursor) the host ends what the roster still shows at work
-when its turn ends, as the turn ended (stopped, failed, or unknown for a
-turn that finished), and heals a journal a build before saved that way
-when it reads it (`endedTurnsOnRead`); `test-roster-turn-ends.ts` replays
-ten Cursor subagents over a stopped and a failed turn and a restart. A roster entry's progress shares the frame's flush;
+`backgroundStop` says. Cursor's SDK 1.7.0 keeps a shell it moved to the
+background running past its run, until the agent closes, so on Stop Mako's
+SDK child closes the agent once a shell or subagent has run and resumes it
+in the same process (`stopShells`; `scripts/prove-cursor-background-stop.ts`
+checks it live). Cursor reports no list of those shells, so its roster
+shows none and the desk offers no Stop for them between turns; an idle
+child's close ends them. Cursor declares that `unobserved` until the roster
+shows them. Its subagents still end with their run, which its driver
+settles itself. On a
+harness whose `backgroundStop` is `ends-with-turn` (none since then) the
+host ends what the roster still shows at work when its turn ends, as the
+turn ended (stopped, failed, or unknown for a turn that finished), and
+heals a journal a build before saved that way when it reads it
+(`endedTurnsOnRead`); `test-roster-turn-ends.ts` replays ten subagents over
+a stopped and a failed turn and a restart. A roster entry's progress shares the frame's flush;
 its start and end flush at once. `npm run test:background-work` replays
 Claude's captured messages and covers the state, the ranking and the
 conflation; Settings > Diagnostics lists each session's background work with
