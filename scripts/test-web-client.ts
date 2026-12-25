@@ -1313,6 +1313,30 @@ test("an open Session keeps its approval when one card that read it leaves and a
   }
 })
 
+test("a Session opened from its card takes the row's word that its Mac went quiet, which its stream can't say", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const waiting = row(78, { thread: uuid(780), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "waiting", waitingOn: "Approve: node test/payments.mjs", activityAt: at(78) })
+  const sessionOf = (quiet: Map<string, string>) => foldThreads({ rows: [waiting], devices, quiet, waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => waiting })
+  const stop = web.peek(sessionOf(new Map()))
+  let close: (() => void) | undefined
+  try {
+    const listed = sessionOf(new Map()).summary
+    applyLiveSnapshot({ ...listed, session: { ...listed.session, connection: "connected", status: "running" }, revision: 2, base: null, permissions: [], requests: [], blocks: [] })
+    // Its Mac went quiet after the card read it; the person opens it from the card's row as the list now says it.
+    const quiet = sessionOf(new Map([[STUDIO, at(79)]]))
+    close = web.open(quiet)
+    const held = acpStore.get().conversations[waiting.conversation]
+    assert.equal(held?.kind === "live" && held.quietSince, quiet.summary.quietSince, "the opened Thread says its Mac is quiet")
+  } finally {
+    close?.()
+    stop()
+    gateway.close()
+  }
+})
+
 test("a Session opened and closed again is listed by a card that reads it later", async (t) => {
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
   t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
