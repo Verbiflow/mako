@@ -1004,20 +1004,20 @@ for (const unwritable of ["its copies", "its copies or its withdrawals"]) test(`
     // Neither file takes the withdrawal its account asks of it as the listing applies: the cache closes, and with it
     // the copies it holds.
     assert.deepEqual(disabled.map(({ stage, why }) => ({ stage, why })), [{ stage: "account", why: "read-only" }])
-    assert.equal(await d.bridge.liveSnapshot(id).then(snapshot => snapshot?.blocks.length ?? 0, () => 0), 0)
+    assert.equal(await d.bridge.liveSnapshot(id).then(snapshot => snapshot?.copy, () => undefined), undefined, "no saved copy is read")
   } else {
-    // The withdrawals file takes what its account asks. (Its maintenance, which writes the copies, closes it once it
-    // runs, as any maintenance failure does.)
-    assert.deepEqual(disabled.filter(({ stage }) => stage !== "maintenance"), [])
+    // The withdrawals file takes what its account asks, and maintenance waits for the file: its copies still open.
+    assert.deepEqual(disabled, [])
+    assert.ok((await d.bridge.liveSnapshot(id))?.copy, "its saved copy still opens")
   }
 })
 
-for (const held of ["read-only", "busy"] as const) test(`a reading store an older build wrote that's ${held} on the first open after an upgrade leaves the desktop listing without it, saying why`, async t => {
+for (const held of ["read-only", "busy"] as const) test(`a reading store an older build wrote that's ${held} on the first open after an upgrade leaves the desktop listing with its cache closed, saying why`, async t => {
   const d = await pair(t, 0)
   await d.filled()
-  const opens: HostLogFields[] = []
+  const opens: Array<HostLogFields & { level: string }> = []
   t.after(followHostLog(line => {
-    if (line.message.startsWith("Could not open the local reading cache")) opens.push(line.fields ?? {})
+    if (line.message.startsWith("Could not open the local reading cache")) opens.push({ ...line.fields, level: line.level })
   }))
   const file = join(d.root, d.windows, "peer-reading.db")
   let holder: DatabaseSync | undefined
@@ -1033,7 +1033,8 @@ for (const held of ["read-only", "busy"] as const) test(`a reading store an olde
       holder.exec("BEGIN IMMEDIATE")
     }
   })
-  assert.deepEqual(opens.map(({ outcome, why }) => ({ outcome, why })), [{ outcome: "held", why: held }])
+  // It waits for the file, so it's said as information, not as a warning.
+  assert.deepEqual(opens.map(({ level, outcome, why }) => ({ level, outcome, why })), [{ level: "info", outcome: "held", why: held }])
 })
 
 test("an owner back after the listing was repaired while it was off has its copy checked again, once", async t => {
