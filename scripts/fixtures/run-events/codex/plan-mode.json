@@ -3,8 +3,8 @@
  "events": [
   {
    "v": 1,
-   "seq": 4,
-   "at": "2026-12-07T12:00:03.000Z",
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.started",
@@ -12,8 +12,8 @@
   },
   {
    "v": 1,
-   "seq": 4,
-   "at": "2026-12-07T12:00:03.000Z",
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",
@@ -105,8 +105,8 @@
   },
   {
    "v": 1,
-   "seq": 49,
-   "at": "2026-12-07T12:00:48.000Z",
+   "seq": 50,
+   "at": "2026-12-07T12:00:49.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.completed",
@@ -125,8 +125,8 @@
   },
   {
    "v": 1,
-   "seq": 49,
-   "at": "2026-12-07T12:00:48.000Z",
+   "seq": 50,
+   "at": "2026-12-07T12:00:49.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.result",
@@ -139,8 +139,8 @@
   },
   {
    "v": 1,
-   "seq": 49,
-   "at": "2026-12-07T12:00:48.000Z",
+   "seq": 50,
+   "at": "2026-12-07T12:00:49.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",
@@ -148,8 +148,8 @@
   },
   {
    "v": 1,
-   "seq": 50,
-   "at": "2026-12-07T12:00:49.000Z",
+   "seq": 51,
+   "at": "2026-12-07T12:00:50.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "turn.started",
@@ -157,32 +157,12 @@
   },
   {
    "v": 1,
-   "seq": 50,
-   "at": "2026-12-07T12:00:49.000Z",
+   "seq": 51,
+   "at": "2026-12-07T12:00:50.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "run.status",
    "status": "running"
-  },
-  {
-   "v": 1,
-   "seq": 61,
-   "at": "2026-12-07T12:01:00.000Z",
-   "run": "thread-run",
-   "turn": "request-2",
-   "type": "message.delta",
-   "message": "61.0",
-   "text": "Change "
-  },
-  {
-   "v": 1,
-   "seq": 64,
-   "at": "2026-12-07T12:01:03.000Z",
-   "run": "thread-run",
-   "turn": "request-2",
-   "type": "message.delta",
-   "message": "61.0",
-   "text": "Friday "
   },
   {
    "v": 1,
@@ -191,8 +171,8 @@
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.delta",
-   "message": "61.0",
-   "text": "to "
+   "message": "65.0",
+   "text": "Change "
   },
   {
    "v": 1,
@@ -201,8 +181,8 @@
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.delta",
-   "message": "61.0",
-   "text": "Monday "
+   "message": "65.0",
+   "text": "Friday "
   },
   {
    "v": 1,
@@ -211,8 +191,8 @@
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.delta",
-   "message": "61.0",
-   "text": "in "
+   "message": "65.0",
+   "text": "to "
   },
   {
    "v": 1,
@@ -221,23 +201,43 @@
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.delta",
-   "message": "61.0",
+   "message": "65.0",
+   "text": "Monday "
+  },
+  {
+   "v": 1,
+   "seq": 70,
+   "at": "2026-12-07T12:01:09.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "65.0",
+   "text": "in "
+  },
+  {
+   "v": 1,
+   "seq": 71,
+   "at": "2026-12-07T12:01:10.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "65.0",
    "text": "notes.md."
   },
   {
    "v": 1,
-   "seq": 80,
-   "at": "2026-12-07T12:01:19.000Z",
+   "seq": 82,
+   "at": "2026-12-07T12:01:21.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.completed",
-   "message": "61.0",
+   "message": "65.0",
    "text": "Change Friday to Monday in notes.md."
   },
   {
    "v": 1,
-   "seq": 80,
-   "at": "2026-12-07T12:01:19.000Z",
+   "seq": 82,
+   "at": "2026-12-07T12:01:21.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "turn.completed",
@@ -256,8 +256,8 @@
   },
   {
    "v": 1,
-   "seq": 80,
-   "at": "2026-12-07T12:01:19.000Z",
+   "seq": 82,
+   "at": "2026-12-07T12:01:21.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "run.result",
@@ -270,8 +270,8 @@
   },
   {
    "v": 1,
-   "seq": 80,
-   "at": "2026-12-07T12:01:19.000Z",
+   "seq": 82,
+   "at": "2026-12-07T12:01:21.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "run.status",

@@ -108,6 +108,8 @@ export function webHostProxy(socket, { refuse, clients, follow } = {}) {
         if (BINARY_ANSWERS.has(request.headers.accept ?? "")) headers.accept = request.headers.accept
         if (request.headers["x-mako-window"]) headers["x-mako-window"] = request.headers["x-mako-window"]
         if (request.headers["x-mako-history"] === "1") headers["x-mako-history"] = "1"
+        // A browser window says it holds drafts, so the host waits for it to save them before it stops.
+        if (request.headers["x-mako-window-stream"] === "1") headers["x-mako-window-stream"] = "1"
         // The host validates it and mints its own when it's missing or malformed.
         if (request.headers["x-mako-correlation-id"]) headers["x-mako-correlation-id"] = request.headers["x-mako-correlation-id"]
         if (preview && request.headers.range)
