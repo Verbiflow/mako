@@ -9,7 +9,7 @@ import { decodeRow, rowKeyOf } from "./record-rows.js"
 import { NativeStores } from "./read-only-sqlite.js"
 import { STREAMS_ROOT } from "./record-streams.js"
 import { DROPPED, repackStore, type RepackOptions, type RepackReport } from "./record-repack.js"
-import { planSupersede, supersededPage, supersededTable, type SupersedePlan } from "./record-supersede.js"
+import { planSupersede, type SupersedePlan } from "./record-supersede.js"
 import { EVIDENCE_RULES, mergeWriters, type RecordWriterRule, type SessionWriters, SessionWritersSchema, type WriterEvidence, type WriterSource } from "./record-writers.js"
 import { namesBuild } from "./runtime-version.js"
 import { beginWriting } from "./providers/sqlite-busy.js"
@@ -17,7 +17,7 @@ import { inSlices, SLICE_MS as TURN_MS, type Steps } from "./slices.js"
 import { type SchemaSnapshot, SchemaSnapshotSchema } from "./record-schema.js"
 import { Blob, collect, FingerprintSchema, KeySchema, SessionAtSchema, SessionLayoutSchema, SessionRowSchema, UnitRoleSchema, type VersionKind, VersionKindSchema, WRITERS } from "./record-units.js"
 import { type RestoreInput, type RestoreReport, type RestoreSource, StoreRestore } from "./record-restore.js"
-import { SCHEMA_VERSION } from "./record-format.js"
+import { MetaValueSchema, SCHEMA_VERSION, SUPERSEDED, SUPERSEDED_ALL } from "./record-format.js"
 import { type CaptureReport, ChunkPlaceSchema, ContentVersionSchema, DataVersionSchema, type RecordStoreOptions, STORE_WRITE_WAIT_MS } from "./record-store-core.js"
 import { capturePages, ChangedUnitsSchema, EXPORT_VERSION_COLUMNS, exportedVersion, ExportUnitSchema, HELD_STAMP, LastCaptureSchema, WholeVersionSchema } from "./record-store-crossing.js"
 import { type CaptureInput, CHILDREN_LINKED, LISTING, note, RecordStoreCapture } from "./record-store-capture.js"
@@ -94,8 +94,16 @@ export type RetiredSession = z.infer<typeof RetiredSchema>
 export type ColdMark = Omit<RetiredSession, "stub"> & Partial<Pick<RetiredSession, "stub">>
 const coldMarkOf = (row: z.infer<typeof ColdRowSchema>): ColdMark => ({ ...row, paths: PathListSchema.parse(JSON.parse(row.paths)), children: PathListSchema.parse(JSON.parse(row.children)) })
 
-/** Superseded versions one turn of `RecordStore.supersede` drops: a copy's chunk lists are a few KB to tens of KB each. */
-const SUPERSEDE_A_TURN = 500
+/**
+ * One turn of a sweep of superseded versions (`RecordStore.supersede`): versions it reads, by unit and seq without
+ * their chunk lists, and those it drops at most, each a copy's chunk list of a few KB to tens of KB made the repack's
+ * candidates. The loop turns between turns, so a backlog of 48,000 never holds it as one.
+ */
+const SWEEP_READ_A_TURN = 2_000
+const SWEEP_DROPS_A_TURN = 64
+const SweptRowSchema = z.lazy(() => z.object({ unit: z.number(), seq: z.number() }))
+/** What a sweep of superseded versions dropped. */
+export type SweepReport = { versions: number; units: number; ms: number }
 
 // Mako's index, as its rows read back.
 
@@ -153,6 +161,8 @@ const SessionWritersRowSchema = z.lazy(() => z.object({ id: z.number(), harness:
 const SessionIdentitySchema = z.lazy(() => z.object({ id: z.number(), harness: z.string(), nativeId: z.string() }).array())
 
 export class RecordStore extends RecordStoreCapture {
+  /** Whether `supersedeBacklog` has nothing left to do in this store. */
+  private backlogSwept = false
   private readonly preparedRetirements = new WeakMap<RetiredSession, string>()
   /** What a restore reads of this store (`record-restore.ts`). */
   private readonly source: RestoreSource = {
@@ -1060,52 +1070,66 @@ export class RecordStore extends RecordStoreCapture {
 
   /**
    * Drops the versions a newest-only store keeps no more (`record-supersede.ts`): each unit's before its newest whole
-   * one, but where a remote holds it. What a build that kept every version left; `newestOnly` drops what it
-   * supersedes itself as it goes. A page of versions to a transaction under the store's turn, each judged again as
-   * the store stands then, so a capture or push meanwhile is never undone, and a run cut short or run again drops
-   * only what's left. Their chunks become candidates for the repack, which drops those no version names (`repack`).
+   * one, but where a remote holds it or a push carries it (`remoteHeld`). What a build that kept every version left;
+   * `newestOnly` drops what it supersedes itself as it goes. The store's versions are walked in order, a turn of the
+   * store at a time (`SWEEP_READ_A_TURN`, `SWEEP_DROPS_A_TURN`), each version judged as the store stands in its turn,
+   * so a capture or push meanwhile is never undone, and the loop turns between turns. Their chunks become candidates
+   * for the repack, which drops those no version names (`repack`). Once at its end, the store is noted swept
+   * (`SUPERSEDED`). One cut short begins again from the first: what it dropped is gone, so it reads again only the
+   * versions it keeps, a copy's newest and the account's.
    */
-  async supersede(): Promise<{ versions: number; units: number; ms: number }> {
+  async supersede(): Promise<SweepReport> {
     this.writable()
     const started = Date.now()
-    const { DatabaseSync } = process.getBuiltinModule("node:sqlite")
-    // The list on a read-only connection of its own: its temporary table is never the store's.
-    const list = new DatabaseSync(join(this.folder, "records.sqlite"), { readOnly: true, timeout: STORE_WRITE_WAIT_MS })
     const units = new Set<number>()
+    let after = { unit: -1, seq: -1 }
     let versions = 0
-    try {
-      supersededTable(list)
-      let after = { unit: -1, seq: -1 }
-      for (;;) {
-        const page = supersededPage(list, after, SUPERSEDE_A_TURN)
-        const last = page.at(-1)
-        if (!last) break
-        after = last
-        versions += await this.serially(() => this.written(() => {
-          let dropped = 0
-          const wholes = new Map<number, { seq: number; chunks: Uint8Array } | null>()
-          const orphaned = new Map<number, Set<string>>()
-          for (const { unit, seq } of page) {
-            let whole = wholes.get(unit)
-            if (whole === undefined) {
-              whole = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(unit)) ?? null
-              wholes.set(unit, whole)
-            }
-            if (!whole || seq >= whole.seq || this.remoteHeld(unit, seq)) continue
-            const seen = orphaned.get(unit) ?? new Set<string>()
-            orphaned.set(unit, seen)
-            if (this.dropVersion(unit, seq, whole.chunks, seen)) {
-              dropped += 1
-              units.add(unit)
-            }
+    for (;;) {
+      const swept = await this.serially(() => this.written(() => {
+        const rows = SweptRowSchema.array().parse(this.prepared("SELECT unit, seq FROM versions WHERE (unit, seq) > (?, ?) ORDER BY unit, seq LIMIT ?").all(after.unit, after.seq, SWEEP_READ_A_TURN))
+        const wholes = new Map<number, { seq: number; chunks: Uint8Array } | null>()
+        let orphaned = { unit: -1, hashes: new Set<string>() }
+        let dropped = 0
+        let read = 0
+        for (const row of rows) {
+          read += 1
+          after = row
+          let whole = wholes.get(row.unit)
+          if (whole === undefined) {
+            whole = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(row.unit)) ?? null
+            wholes.set(row.unit, whole)
           }
-          return dropped
-        }))
-      }
-    } finally {
-      list.close()
+          if (!whole || row.seq >= whole.seq || this.remoteHeld(row.unit, row.seq)) continue
+          if (orphaned.unit !== row.unit) orphaned = { unit: row.unit, hashes: new Set() }
+          if (this.dropVersion(row.unit, row.seq, whole.chunks, orphaned.hashes)) {
+            dropped += 1
+            units.add(row.unit)
+          }
+          if (dropped === SWEEP_DROPS_A_TURN) break
+        }
+        const ended = rows.length < SWEEP_READ_A_TURN && read === rows.length
+        if (ended) this.prepared("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(SUPERSEDED, SUPERSEDED_ALL)
+        return { dropped, ended }
+      }))
+      versions += swept.dropped
+      if (swept.ended) break
+      await new Promise((resolve) => setImmediate(resolve))
     }
     return { versions, units: units.size, ms: Date.now() - started }
+  }
+
+  /**
+   * The versions a build before kept that a newest-only store keeps no more, dropped once in the store's life
+   * (`supersede`): a store this build made has none, and one swept to its end is never walked again. What a capture supersedes goes as it's captured (`addVersion`), what a push carried as the
+   * push ends (`pushEnded`): neither leaves anything for a later sweep but a version a quit or crash left pinned,
+   * which the unit's next capture judges.
+   */
+  async supersedeBacklog(): Promise<SweepReport> {
+    if (this.backlogSwept) return { versions: 0, units: 0, ms: 0 }
+    const at = MetaValueSchema.optional().parse(this.prepared("SELECT value FROM meta WHERE key = ?").get(SUPERSEDED))?.value
+    const swept = at === SUPERSEDED_ALL ? { versions: 0, units: 0, ms: 0 } : await this.supersede()
+    this.backlogSwept = true
+    return swept
   }
 
 }
