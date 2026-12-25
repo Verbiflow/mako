@@ -370,16 +370,17 @@ export async function endDevice({ list, end, task, deviceArgs }: { list: () => P
 /**
  * Processes that name folder `mark` (its path, or a remote device's folder by its name, its task's) in their command
  * line or program path, in any case: what its host started that outlived it. Only the folder itself, or a path in it:
- * `mark` followed by anything but a name's own characters (a letter, a digit, `_`, `.` or `-`), so a separator, a quote,
- * a space, `&`, `;`, `,`, `>`, `)` or nothing. Not the device's runner and log, named `<task>.cmd` and `<task>.log` beside
- * the checkout, which its task's console and the runner's cmd.exe name for as long as it runs, nor a longer name. Its
- * task's name, not its run's, which the run's tunnels and its other device name too. Two limits: Win32_Process doesn't
- * give a process's working folder, so one that only works in the folder, naming it nowhere, isn't seen; nor is one that
- * names it by its 8.3 alias (`MAKOSC~1`), which only the computer it's on could resolve, while the processes its host
- * starts take the long path they're given.
+ * `mark` followed by anything but more of a name (a letter, a digit, `_` or `-`, after any dots), so a separator, a
+ * quote, a space, `&`, `;`, `,`, `>`, `)`, trailing dots, which Windows drops from a name, or nothing. Not the device's
+ * runner and log, named `<task>.cmd` and `<task>.log` beside the checkout, which its task's console and the runner's
+ * cmd.exe name for as long as it runs, nor a longer name. Its task's name, not its run's, which the run's tunnels and its
+ * other device name too. Its limits, none of which a path its host is given takes: Win32_Process doesn't give a process's
+ * working folder, so one that only works in the folder, naming it nowhere, isn't seen; nor is one that names it by its
+ * 8.3 alias (`MAKOSC~1`), which only the computer it's on could resolve, nor by a spelling a shell would undo, such as a
+ * space escaped with `\` in a Mac path.
  */
 export function lingering(processes: RemoteProcess[], mark: string): RemoteProcess[] {
-  const named = new RegExp(`${mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "i")
+  const named = new RegExp(`${mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\.*[\\w-])`, "i")
   return processes.filter((process) => named.test(process.line) || named.test(process.path))
 }
 

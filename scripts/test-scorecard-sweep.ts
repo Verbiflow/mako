@@ -220,7 +220,9 @@ for (const [line, why] of [
   [`node.exe x.js --dirs=${deviceHome},C:\\other`, ","], [`cmd.exe /c dir ${deviceHome}>out.txt`, ">"], [`tool.exe (${deviceHome})`, ")"],
   [`python.exe -c "import os; os.chdir(r'${deviceHome}')"`, "'"], [`python.exe x.py ${deviceHome} --flag`, "a space"], [`python.exe x.py ${deviceHome}\tx`, "a tab"],
 ] as const) assert.deepEqual(pids(lingering([at(410, 4010, "x.exe", line)], dead)), [410], `its folder followed by ${why}`)
-for (const after of [".cmd", ".log", "-old", "_x", "2"]) assert.deepEqual(lingering([at(411, 4011, "x.exe", `x.exe ${deviceHome}${after}`)], dead), [], `not one followed by ${after}`)
+// Windows drops a name's trailing dots, so its folder named with one, or more, is still its folder.
+for (const line of [`x.exe ${deviceHome}.\\data\\x`, `x.exe "${deviceHome}."`, `x.exe ${deviceHome}..`]) assert.deepEqual(pids(lingering([at(418, 4018, "x.exe", line)], dead)), [418], `its folder with a trailing dot: ${line}`)
+for (const after of [".cmd", ".log", "..log", "-old", "_x", "2"]) assert.deepEqual(lingering([at(411, 4011, "x.exe", `x.exe ${deviceHome}${after}`)], dead), [], `not one followed by ${after}`)
 {
   // On the Mac, a device's folders are marked by their whole path, and what its host started names a path in it.
   const mac = "/tmp/mako-scorecard-x"
