@@ -126,7 +126,7 @@ if (process.argv.includes("--test")) {
 
 const dir = "src/state"
 let failures = 0
-for (const name of readdirSync(dir).filter((entry) => /\.ts$/.test(entry))) {
+for (const name of readdirSync(dir).filter((entry) => entry.endsWith(".ts"))) {
   const path = join(dir, name)
   for (const site of lateLandings(path, readFileSync(path, "utf8"))) {
     if (SOUND.has(`${name} ${site.in} ${site.call}`)) continue

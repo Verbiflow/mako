@@ -998,7 +998,7 @@ await test("the scorecard's restore time counts from the start's boot read, as a
 })
 
 /** The host names `owner` as the conversation that owns a Thread's record once `release` is called. */
-function ownerNamedLate(owner: LiveSnapshot): { release: () => void; restore: () => void } {
+function ownerNamedLate(owner: LiveSnapshot) {
   let answer: () => void = () => {}
   const resolving = mock.method(getMako(), "resolveOwner", async () => {
     await new Promise<void>((resolve) => { answer = resolve })
