@@ -335,6 +335,22 @@ async function check() {
   await until(outputRead, "the rest of its output read once the repair completed")
   console.log("The rest of a long output refused while the listing was repaired is read by itself once the repair completes")
 
+  // The host's read of the list stalls while that output waits: it says this computer couldn't catch up and offers to
+  // try again, which reads the list again and, once that completes the repair, the output.
+  await showLong()
+  await evaluate(`${group}.click(), true`)
+  await until(`Boolean(${run})`, "the newest turn's command")
+  await evaluate(`${run}.click(), true`)
+  await until(`${refusal}.test(${runWords})`, "the rest of its output refused while the listing is repaired")
+  await evaluate("window.longScene.stall(), true")
+  await until(`${stalledWords}.test(${runWords})`, "the rest of its output says the repair stalled")
+  const restAgain = `[...document.querySelectorAll('[data-transcript-tool$=":long-run"] button')].find((node) => node.innerText === "Try again")`
+  assert.ok(await evaluate(`Boolean(${restAgain})`), "and offers to try again")
+  await evaluate("window.longScene.heal(), true")
+  await evaluate(`${restAgain}.click(), true`)
+  await until(outputRead, "the rest of its output read once the list was read again")
+  console.log("The rest of a long output waiting on a repair that stalled offers to try again, which reads the list again, then reads")
+
   // Opened again while its read is out, the row joins that read, and asks again once it's refused after the telling.
   await showLong()
   await evaluate(`(() => {
@@ -669,6 +685,30 @@ async function check() {
     console.log("A drawn Thread whose repair stalled says so over it, and a press once the list can be read reads its view once")
   }
 
+  // Stalled, then this desk's host restarts: the new host's repair never stalled, so a refusal from it says the Thread
+  // is catching up, never that it couldn't.
+  {
+    await drawnWaits()
+    const mend = `[...document.querySelectorAll('[data-mend]')].find((node) => ${stalledWords}.test(node.innerText))`
+    await evaluate("window.longScene.stall(), true")
+    await until(`Boolean(${mend})`, "stalled before the restart")
+    await evaluate("(window.longScene.restarted(), true)")
+    await until(`!${mend}`, "the restart's read draws it")
+    await evaluate(`(() => {
+      const read = window.mako.liveRead
+      window.mako.liveRead = (id, input) => id === ${JSON.stringify(long)} && input?.kind === "snapshot"
+        ? Promise.reject(new Error("Error invoking remote method 'mako:live-read': Error: This computer couldn't read the account's Threads again after it missed an update, so it can't confirm this Session yet. Open it again once it's connected."))
+        : read(id, input)
+      return true
+    })()`)
+    const refused = viewsRefused()
+    await evaluate("(window.longScene.gap(), true)")
+    await untilHeld(async () => viewsRefused() > refused, "refused by the new host")
+    await wait(800)
+    assert.equal(await evaluate(`Boolean(${mend})`), false, "no line says this computer couldn't catch up")
+    console.log("A stall the old host said is forgotten when this desk's host restarts")
+  }
+
   // A turn the window let go of, read again as the reader scrolls back down to it during a repair.
   const releasedTurns = `import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[${JSON.stringify(long)}]?.releasedTurns?.length ?? 0)`
   await showLong("&release")
@@ -695,6 +735,9 @@ async function check() {
   // Every turn mounted is refused alike: the log says so once until the conversation is named.
   const said = warnings.slice(saidBefore).filter((line) => /Earlier turns wait for the account's list/.test(line)).length
   assert.equal(said, 1, `the refused turns are logged once (${said})`)
+  // The host's read of the list stalls: the turn offers to be loaded again, by the one press it has.
+  await evaluate("window.longScene.stall(), true")
+  await until(`/Try loading this turn again/.test(${released}?.innerText ?? "")`, "the turn let go of offers to load again once the repair stalled")
   await evaluate("window.longScene.repaired(), true")
   await until(`${released} && !${released}.hasAttribute('data-unloaded')`, "the turn read again once the repair completed")
   console.log("A turn the window let go of, refused while the listing was repaired, is read again by itself once the repair completes")
