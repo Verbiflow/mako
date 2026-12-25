@@ -20,6 +20,7 @@ import { threads } from "@/state/threads"
 import { threadsStore, useThreads } from "@/state/thread-store"
 import { threadGroupsStore } from "@/state/thread-groups"
 import { inboxView } from "@/state/inbox-view"
+import type { landsLater } from "@/state/screen-origin"
 
 const NO_CHILDREN: readonly NativeAgent[] = []
 
@@ -371,6 +372,18 @@ export function unaddress(conversation: string): void {
  * message, so a retry delivers it once. Undefined when it couldn't, the
  * person told why.
  */
+/**
+ * A message addressed to an Apex: `send` takes it to the Apex's conversation as the person's, and once it's taken the
+ * Apex opens. The send waits on the Apex's owner, seconds away on a slow link, so the open lands by `land`, taken as the
+ * person sent: as theirs while they opened nothing since, else as the window's, so an ask made meanwhile (one held for
+ * its listing) still stands and opens.
+ */
+export async function sendToApex(conversation: string, land: ReturnType<typeof landsLater>, send: () => Promise<boolean>): Promise<boolean> {
+  const sent = await send()
+  if (sent) land(() => acp.open(conversation))
+  return sent
+}
+
 export async function sendDirect(conversation: string, addressee: Addressee, request: string, text: string, attachments: PromptAttachment[]): Promise<AgentsDirected | undefined> {
   if (!hasBridge()) return undefined
   try {

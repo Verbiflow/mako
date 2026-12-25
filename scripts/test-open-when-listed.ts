@@ -1327,6 +1327,27 @@ await test("an automation made from a Thread, its draft answered after an ask, l
   }
 })
 
+await test("a message sent to an Apex, taken after an ask, opens the Apex as the window's and leaves the ask standing", async () => {
+  const { sendToApex } = await import("../src/state/apex-fins")
+  const { landsLater } = await import("../src/state/screen-origin")
+  const apex = elsewhere(2031)
+  list(apex)
+  let release: (sent: boolean) => void = () => {}
+  const asked = elsewhere(2032)
+  // The person sends: the send is theirs from the click, and slow on a slow link.
+  const land = landsLater()
+  const sending = sendToApex(apex.session.id, land, () => new Promise<boolean>((resolve) => { release = resolve }))
+  await settled()
+  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  release(true)
+  assert.equal(await sending, true)
+  await settled()
+  assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "the Apex, opened after the ask, let it go")
+  list(asked)
+  await settled()
+  assert.ok(shown(asked.session.id), "the ask opens once listed")
+})
+
 await test("the menu bar opens its conversation once it's listed, past 8 s", async () => {
   // The menu bar names a conversation the window doesn't list for longer than the 8 s it used to wait.
   let receive: (event: HostEvent) => void = () => {}
