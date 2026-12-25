@@ -23,7 +23,7 @@ import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { accepted, askStop, connected, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
+import { accepted, askStop, boundedCall, connected, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -281,23 +281,28 @@ function killHost(child: ChildProcess | undefined): void {
   }
 }
 
-/** What a connection to `socket` meets now: the code a refused one fails with (ENOENT, ECONNREFUSED), or that it's taken. */
-function connectFailure(socket: string): Promise<string> {
+/**
+ * What a connection to `socket` meets now, within `ms` (at most a second): the code a refused one fails with (ENOENT,
+ * ECONNREFUSED), or that something takes it.
+ */
+function connectFailure(socket: string, ms: number): Promise<string> {
   return new Promise((resolve) => {
     const probe = connect(socket)
     const met = (what: string) => {
+      clearTimeout(timer)
       probe.destroy()
       resolve(what)
     }
-    probe.once("connect", () => met("it accepts connections now")).once("error", (error: NodeJS.ErrnoException) => met(error.code ?? error.message))
-    setTimeout(() => met("no answer to a connection in 1 s"), 1_000).unref()
+    const waited = Math.max(1, Math.min(1_000, ms))
+    const timer = setTimeout(() => met(`no answer to a connection in ${(waited / 1000).toFixed(1)} s`), waited)
+    probe.once("connect", () => met("something takes connections there now, but didn't take the call's")).once("error", (error: NodeJS.ErrnoException) => met(error.code ?? error.message))
   })
 }
 
-/** Why a call to the host on `socket` failed, as what happened there rather than the desk's words for it. */
-async function callFailure(error: Error, socket: string): Promise<string> {
+/** Why a call to the host on `socket` failed, as what happened there rather than the desk's words for it, looked at within `ms`. */
+async function callFailure(error: Error, socket: string, ms: number): Promise<string> {
   if (error instanceof HostCallTimeoutError) return "it didn't answer in time"
-  if (error instanceof RuntimeDisconnectedError) return error.unconfirmed ? "it dropped the call" : `nothing took the connection: ${await connectFailure(socket)}`
+  if (error instanceof RuntimeDisconnectedError) return error.unconfirmed ? "it dropped the call" : `nothing took the connection: ${await connectFailure(socket, ms)}`
   return error.message
 }
 
@@ -318,15 +323,19 @@ async function quitHost({ child, location, listening, client, stays }: { child: 
   const sayStopped = (why = "") => void process.stderr.write(`host ${child.pid} stopped in ${((Date.now() - began) / 1000).toFixed(1)} s${why}\n`)
   let why = ""
   if (await Promise.race([listening.then(() => true), exited.then(() => false), sleep(HOST_STOP_MS.asked).then(() => false)])) {
-    // Each call has only what's left of the 30 s, so one the host is slow to answer doesn't hold its SIGTERM back.
-    const call = (channel: string, args: JsonValue[]) => invokeRuntime(location(), client, channel, args, 1, { timeoutMs: Math.max(1, askedBy - Date.now()) })
+    // Each call has only what's left of the 30 s, its connection's handshake included, so one the host is slow to take
+    // or answer doesn't hold its SIGTERM back.
+    const call = (channel: string, args: JsonValue[]) => {
+      const left = Math.max(1, askedBy - Date.now())
+      return boundedCall(invokeRuntime(location(), client, channel, args, 1, { timeoutMs: left }), left)
+    }
     try {
       const state = LifecycleStateSchema.parse(await call("mako:lifecycle-state", []))
       const after = LifecycleStateSchema.parse(await call("mako:lifecycle-command", [state.work.length ? { kind: "stop", action: "quit", revision: state.revision } : { kind: "wait", action: "quit" }]))
       if (after.operation.kind === "error") why = ` (its quit failed: ${after.operation.message})`
     } catch (error) {
       // One that quit as it answered is gone: whether it exits is what counts, and why the call failed is said if it doesn't.
-      why = ` (its quit call failed: ${await callFailure(error instanceof Error ? error : new Error(String(error)), location())})`
+      why = ` (its quit call failed: ${await callFailure(error instanceof Error ? error : new Error(String(error)), location(), askedBy - Date.now())})`
     }
   } else why = " (it never listened)"
   if (await within(Math.max(0, askedBy - Date.now()))) return sayStopped()

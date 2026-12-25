@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process"
 import { connect, createServer, type Socket } from "node:net"
 import { createInterface } from "node:readline"
 import { z } from "zod"
+import { HostCallTimeoutError } from "@mako/host/contracts/host-connection"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 
 /**
@@ -25,6 +26,16 @@ export type Stopped = z.infer<typeof StoppedSchema>
 export const DRIVER_SILENCE_MS = 120_000
 /** How long a device's host has to stop: 30 s from when it's asked, then a SIGTERM (not on Windows), then a kill, 10 s each. */
 export const HOST_STOP_MS = { asked: 30_000, signalled: 10_000, killed: 10_000 }
+/**
+ * A call to a device's host, bounded by `ms` as a whole: a call's own timeout starts only once it has connected, and a
+ * Windows pipe's handshake can take seconds before then. Past its bound it's a call not answered in time; the race still
+ * takes how it ends later, so that rejects nothing unheard.
+ */
+export function boundedCall<T>(calling: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_resolve, reject) => void (timer = setTimeout(() => reject(new HostCallTimeoutError(true)), ms)))
+  return Promise.race([calling, late]).finally(() => clearTimeout(timer))
+}
 /** How long a device's stop gives its folders once its host has stopped: for what that started to end, and each look. */
 export const FOLDERS_MS = 20_000
 /**

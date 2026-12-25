@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { connect, createServer, type Server } from "node:net"
 import { createInterface } from "node:readline"
 import { z } from "zod"
-import { accepted, connected, peer, spawned, watchSilence } from "./lib/scorecard-peer.ts"
+import { HostCallTimeoutError } from "@mako/host/contracts/host-connection"
+import { accepted, boundedCall, connected, peer, spawned, watchSilence } from "./lib/scorecard-peer.ts"
 
 // The scorecard driver's side of a device and the device's side of its port (scripts/scorecard-sync.ts).
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -108,4 +109,16 @@ assert.equal(fell, 0, "and what it hears restarts the count")
 await sleep(400)
 assert.equal(fell, 1, "while a silence it was running through ends it, once")
 
-console.log("scorecard peer: a device's asks are refused once it has ended; it's pinged while idle; one never ready, or a port that never says its run, is given up on without a word to it; a device takes only its own run's driver; it counts as silence only time it ran through")
+// A call to a device's host has its bound as a whole: one whose connection is never made (a Windows pipe's handshake
+// comes before the call's own timeout starts) fails in time as not answered, and its own end later is heard by nobody.
+let refuseLater: (error: Error) => void = () => undefined
+const neverConnected = new Promise<string>((_resolve, reject) => void (refuseLater = reject))
+const boundedAt = Date.now()
+assert.equal(await settled(boundedCall(neverConnected, 100), 1_000), `refused: ${new HostCallTimeoutError(true).message}`, "a call never connected fails at its bound")
+assert.ok(Date.now() - boundedAt < 900, "at its bound, not later")
+await assert.rejects(boundedCall(new Promise((_resolve, reject) => setTimeout(() => reject(new Error("never")), 10_000).unref()), 50), HostCallTimeoutError, "as a call not answered in time")
+refuseLater(new Error("its connection failed after its bound"))
+assert.equal(await boundedCall(Promise.resolve("answered"), 100), "answered", "while one answered within it is its answer")
+await sleep(150)
+
+console.log("scorecard peer: a device's asks are refused once it has ended; it's pinged while idle; one never ready, or a port that never says its run, is given up on without a word to it; a device takes only its own run's driver; it counts as silence only time it ran through; a call to its host fails at its bound, connected or not")
