@@ -6065,6 +6065,62 @@ test("a held cloud time whose read names a new time leaves no timer behind to re
   await router.dispose()
 })
 
+for (const [name, plan] of [
+  ["a newer, longer time from the person's read moves the promised read: none at the older time", [100, 400]],
+  ["a new run takes back the older run's promised read", [300, "unreachable", undefined]],
+] as const)
+  test(name, async () => {
+    const machine = await cloudMachine()
+    const myDevice = await machine.account.deviceId()
+    let reads = 0
+    machine.account.sessionListings = async () => {
+      reads += 1
+      const step = plan[reads - 1]
+      if (step === "unreachable") throw new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable")
+      throw new CloudAccountError("The Mako cloud is busy just now.", "busy", typeof step === "number" ? step : undefined)
+    }
+    machine.account.devices = async () => ({ devices: [], current: myDevice! })
+    machine.account.onThreadListings = () => () => {}
+    machine.account.onAccountAnswered = () => () => {}
+    machine.account.onCloudRequest = () => () => {}
+    const { router } = conversations(machine.account, join(testScratch("mako-list-time-taken-"), "conversations.json"))
+    await router.start()
+    await until("the first read", () => reads === 1)
+    for (let more = 1; more < plan.length; more++) await router.relist()
+    assert.equal(reads, plan.length, "the person's reads")
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.equal(reads, plan.length, "no read at the older time")
+    if (plan[1] === 400) await until("the read at the newer time", () => reads === plan.length + 1)
+    else {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      assert.equal(reads, plan.length, "no read for an older run's time")
+    }
+    await router.dispose()
+  })
+
+test("a cloud time that comes while a read is out, which fails busy with no time, is still read, at once", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  machine.account.sessionListings = async () => {
+    reads += 1
+    // The person's read is out as the 50 ms come, and is busy again with no time.
+    if (reads === 2) await new Promise((resolve) => setTimeout(resolve, 80))
+    throw new CloudAccountError("The Mako cloud is busy just now.", "busy", reads === 1 ? 50 : undefined)
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  machine.account.onThreadListings = () => () => {}
+  machine.account.onAccountAnswered = () => () => {}
+  machine.account.onCloudRequest = () => () => {}
+  const { router } = conversations(machine.account, join(testScratch("mako-list-time-held-"), "conversations.json"))
+  await router.start()
+  await until("the first read", () => reads === 1)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await router.relist()
+  await until("the promised read, held while the person's was out, then read", () => reads === 3)
+  await router.dispose()
+})
+
 test("another account's list starts afresh: the old account's spent signs and failures go with it", async () => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()
