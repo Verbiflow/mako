@@ -198,8 +198,7 @@ export class PlacedFins {
       }
     }
     const listed = await this.askPlace<Extract<AgentsListResult, { children: AgentStrip[] }>>(apex, edge, "mako:agents-list", cloud ? { ...input, ended: true } : input, "list")
-    // A fence closed its edge (`fencedOff`): there's nothing left there to confirm.
-    if ("refused" in listed) return listed.fence ? { unconfirmed: listed.why } : this.missedStanding(edge, listed.why)
+    if ("refused" in listed) return this.missedStanding(edge, listed.why)
     if (!Array.isArray(listed.children) || listed.children.some(strip => !strip?.child))
       return this.missedStanding(edge, "The owner returned no usable list.")
     if (cloud) {
@@ -592,9 +591,8 @@ export class PlacedFins {
     if (!shut) return
     this.unconfirmedCloud.delete(edge.child)
     hostLog("agents", "placed Fin closed: its cloud Thread ended there", { op: edge.op, child: edge.child, fence })
-    this.rows.forget(shut.parent)
-    // As any placed Fin's edge that moves: its Apex's conversations hear it, its record with the account ends
-    // (`recordPlaced`), and the place it held at work goes to a start waiting for one.
+    // As any placed Fin's edge that moves: its entry in its Apex's roster and what its conversations hear follow it,
+    // its record with the account ends (`recordPlaced`), and the place it held at work goes to a start waiting for one.
     this.rows.childMoved(shut, false)
   }
 }
