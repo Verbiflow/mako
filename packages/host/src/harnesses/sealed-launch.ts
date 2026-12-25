@@ -49,6 +49,23 @@ export interface HarnessFolder {
 }
 
 /**
+ * A variable that would put a harness's sign-in outside its home, which a test's launch guard keeps from naming the
+ * person's (`scripts/lib/harness-seal.mjs`, `docs/development.md`). By what it holds:
+ *
+ * - `home`: a folder derived from the launch's own home whenever it's missing or names the person's: `from`'s value
+ *   first when that is set (Claude's secure-storage folder follows its `CLAUDE_CONFIG_DIR`, which scopes each account's
+ *   sign-in), else `inHome` under the home.
+ * - `file`: one file, left missing so its default follows the home, and removed when it names one outside a test's
+ *   folders. A relative one is read from `relativeTo` (or `inHome` under the home), the way the harness reads it.
+ * - `value`: a setting every launch gets, which keeps the harness off a store outside its home (a keychain, an
+ *   instance's metadata).
+ */
+export type NoAccountEntry =
+  | { variable: string; kind: "home"; inHome: readonly string[]; from?: string }
+  | { variable: string; kind: "file"; relativeTo?: { variable: string; inHome: readonly string[] } }
+  | { variable: string; kind: "value"; value: string }
+
+/**
  * What tells a launch of a harness apart and what signs it in, declared by the harness (`HarnessDefinition.runsAs`):
  * the names its command goes by, the script it is when Node runs it, the variables that name its folders, and the
  * variables that sign it, or a model provider it uses, in or say where its model is. A script's launch guard knows a
@@ -70,6 +87,8 @@ export interface HarnessRunsAs {
   launchers?: readonly { program: string; subcommand: string }[]
   scripts?: RegExp
   folders: readonly HarnessFolder[]
+  /** What else would put its sign-in outside its home (`NoAccountEntry`). */
+  noAccount?: readonly NoAccountEntry[]
   accountVariables: RegExp
 }
 

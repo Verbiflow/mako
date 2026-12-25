@@ -5,7 +5,7 @@
  * and `MAKO_WEB_SOCKET`, attached its "profile" client to the installed
  * app's host instead of starting one.
  */
-const MAKO_RUNTIME_ENV = [
+export const MAKO_RUNTIME_ENV = [
   "MAKO_CUA_SOCKET",
   "MAKO_DATA_ROOT",
   "MAKO_PROFILE",

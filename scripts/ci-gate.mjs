@@ -27,6 +27,8 @@ export const STEPS = [
   [3, "tsx scripts/test-trash-claims.ts"],
   // The protocol's conformance suite, every host call over the socket and the gateway, the host as a cloud machine's runtime and the way back from the cloud.
   [8, "node scripts/generate-host-inputs.mjs --check"],
+  // The seal's declarations (scripts/lib/harness-seal.json) match each harness's runs-as.ts.
+  [1, "tsx --tsconfig tsconfig.scripts.json scripts/generate-harness-seal.ts --check"],
   [21, "npm run test:protocol"],
   [1, "npx tsx scripts/test-host-liveness.ts"],
   // A host without the desktop app holds none of browser and computer use until its first use (create-host's control domain).

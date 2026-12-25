@@ -7,6 +7,7 @@ import type { HarnessRunsAs } from "../sealed-launch.js"
 export const codexRunsAs: HarnessRunsAs = {
   executables: ["codex"],
   scripts: /[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js$/,
-  folders: [{ variable: "CODEX_HOME", inHome: [".codex"], named: true }],
+  // CODEX_SQLITE_HOME holds its state, not its sign-in; Mako's host names it on Windows (codex/accounts.ts).
+  folders: [{ variable: "CODEX_HOME", inHome: [".codex"], named: true }, { variable: "CODEX_SQLITE_HOME", inHome: [".codex"] }],
   accountVariables: /^(?:CODEX_|OPENAI_)/i,
 }

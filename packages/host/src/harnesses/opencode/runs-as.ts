@@ -11,6 +11,15 @@ export const openCodeRunsAs: HarnessRunsAs = {
     { variable: "OPENCODE_CONFIG_DIR", inHome: [".config", "opencode"] },
     { variable: "XDG_CONFIG_HOME", inHome: [".config"] },
     { variable: "XDG_DATA_HOME", inHome: [".local", "share"] },
+    { variable: "CLOUDSDK_CONFIG", inHome: [".config", "gcloud"] },
+    { variable: "AZURE_CONFIG_DIR", inHome: [".azure"] },
+  ],
+  noAccount: [
+    // A relative one is read from its data folder (sessions' opencode-location.ts); `:memory:` names no file.
+    { variable: "OPENCODE_DB", kind: "file", relativeTo: { variable: "XDG_DATA_HOME", inHome: [".local", "share", "opencode"] } },
+    { variable: "AWS_CONFIG_FILE", kind: "file" },
+    { variable: "AWS_SHARED_CREDENTIALS_FILE", kind: "file" },
+    { variable: "GOOGLE_APPLICATION_CREDENTIALS", kind: "file" },
   ],
   accountVariables: new RegExp(
     "^(?:OPENCODE_|ANTHROPIC_|OPENAI_|XAI_|GEMINI_|GOOGLE_(?:API_KEY|APPLICATION_CREDENTIALS|GENAI_|VERTEX|CLOUD_)|VERTEX|OPENROUTER_|"

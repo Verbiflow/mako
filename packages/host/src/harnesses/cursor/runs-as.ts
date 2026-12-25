@@ -11,6 +11,8 @@ export const cursorRunsAs: HarnessRunsAs = {
   executables: ["cursor-agent", "agent"],
   launchers: [{ program: "cursor", subcommand: "agent" }],
   scripts: /[\\/](?:cursor[\\/]sdk[\\/]child\.[cm]?js|cursor-agent[\\/]versions[\\/][^\\/]+[\\/]index\.js)$/,
-  folders: [],
+  folders: [{ variable: "CURSOR_CONFIG_DIR", inHome: [".cursor"] }, { variable: "CURSOR_DATA_DIR", inHome: [".cursor"] }],
+  // Without it the Cursor SDK reads a key from /run/cursor/secrets, outside any home (cursor/sdk/ambient-keys.ts).
+  noAccount: [{ variable: "CURSOR_API_KEY_FILE", kind: "value", value: "/dev/null" }],
   accountVariables: /^CURSOR_/i,
 }

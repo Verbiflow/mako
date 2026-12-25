@@ -1,0 +1,191 @@
+{
+  "generated": "npm run generate:host-inputs (scripts/generate-harness-seal.ts) writes this from each harness's runs-as.ts",
+  "folders": [
+    {
+      "variable": "AZURE_CONFIG_DIR",
+      "inHome": [
+        ".azure"
+      ]
+    },
+    {
+      "variable": "CLAUDE_CONFIG_DIR",
+      "inHome": [
+        ".claude"
+      ]
+    },
+    {
+      "variable": "CLOUDSDK_CONFIG",
+      "inHome": [
+        ".config",
+        "gcloud"
+      ]
+    },
+    {
+      "variable": "CODEX_HOME",
+      "inHome": [
+        ".codex"
+      ],
+      "named": true
+    },
+    {
+      "variable": "CODEX_SQLITE_HOME",
+      "inHome": [
+        ".codex"
+      ]
+    },
+    {
+      "variable": "CURSOR_CONFIG_DIR",
+      "inHome": [
+        ".cursor"
+      ]
+    },
+    {
+      "variable": "CURSOR_DATA_DIR",
+      "inHome": [
+        ".cursor"
+      ]
+    },
+    {
+      "variable": "GEMINI_HOME",
+      "inHome": [
+        ".gemini"
+      ]
+    },
+    {
+      "variable": "GROK_HOME",
+      "inHome": [
+        ".grok"
+      ],
+      "named": true
+    },
+    {
+      "variable": "OPENCODE_CONFIG_DIR",
+      "inHome": [
+        ".config",
+        "opencode"
+      ]
+    },
+    {
+      "variable": "XDG_CONFIG_HOME",
+      "inHome": [
+        ".config"
+      ]
+    },
+    {
+      "variable": "XDG_DATA_HOME",
+      "inHome": [
+        ".local",
+        "share"
+      ]
+    }
+  ],
+  "noAccount": [
+    {
+      "variable": "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+      "kind": "value",
+      "value": "1"
+    },
+    {
+      "variable": "AWS_CONFIG_FILE",
+      "kind": "file"
+    },
+    {
+      "variable": "AWS_EC2_METADATA_DISABLED",
+      "kind": "value",
+      "value": "true"
+    },
+    {
+      "variable": "AWS_SHARED_CREDENTIALS_FILE",
+      "kind": "file"
+    },
+    {
+      "variable": "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+      "kind": "home",
+      "from": "CLAUDE_CONFIG_DIR",
+      "inHome": [
+        ".claude"
+      ]
+    },
+    {
+      "variable": "CURSOR_API_KEY_FILE",
+      "kind": "value",
+      "value": "/dev/null"
+    },
+    {
+      "variable": "GCE_METADATA_HOST",
+      "kind": "value",
+      "value": "127.0.0.1:9"
+    },
+    {
+      "variable": "GOOGLE_APPLICATION_CREDENTIALS",
+      "kind": "file"
+    },
+    {
+      "variable": "GROK_AUTH_PATH",
+      "kind": "file"
+    },
+    {
+      "variable": "OPENCODE_DB",
+      "kind": "file",
+      "relativeTo": {
+        "variable": "XDG_DATA_HOME",
+        "inHome": [
+          ".local",
+          "share",
+          "opencode"
+        ]
+      }
+    }
+  ],
+  "accountVariables": [
+    {
+      "harness": "claude",
+      "source": "^(?:ANTHROPIC_|CLAUDE|AWS_|GOOGLE_(?:API_KEY|APPLICATION_CREDENTIALS|CLOUD_)|VERTEX|AZURE_)",
+      "flags": "i"
+    },
+    {
+      "harness": "codex",
+      "source": "^(?:CODEX_|OPENAI_)",
+      "flags": "i"
+    },
+    {
+      "harness": "cursor",
+      "source": "^CURSOR_",
+      "flags": "i"
+    },
+    {
+      "harness": "opencode",
+      "source": "^(?:OPENCODE_|ANTHROPIC_|OPENAI_|XAI_|GEMINI_|GOOGLE_(?:API_KEY|APPLICATION_CREDENTIALS|GENAI_|VERTEX|CLOUD_)|VERTEX|OPENROUTER_|GROQ_|MISTRAL_|DEEPSEEK_|TOGETHER_|FIREWORKS_|PERPLEXITY_|COHERE_|HUGGINGFACE|HF_|AWS_|AZURE_)",
+      "flags": "i"
+    },
+    {
+      "harness": "grok",
+      "source": "^(?:XAI_|GROK_)",
+      "flags": "i"
+    },
+    {
+      "harness": "devin",
+      "source": "^(?:DEVIN_|WINDSURF_)",
+      "flags": "i"
+    },
+    {
+      "harness": "antigravity",
+      "source": "^(?:AGY_|ANTIGRAVITY_|GEMINI_|GOOGLE_(?:API_KEY|APPLICATION_CREDENTIALS|GENAI_|VERTEX|CLOUD_)|VERTEX|MAKO_AGY_DATA_DIRECTORY$)",
+      "flags": "i"
+    }
+  ],
+  "runtimeVariables": [
+    "MAKO_CUA_SOCKET",
+    "MAKO_DATA_ROOT",
+    "MAKO_PROFILE",
+    "MAKO_WEB_SOCKET",
+    "MAKO_HOST_EXECUTABLE",
+    "MAKO_AGENT_VIEWS",
+    "MAKO_CLIENT_ID",
+    "MAKO_MACHINE_AGENT_FD",
+    "VITE_DEV_SERVER_URL",
+    "MAKO_SECRET_KEY_FILE",
+    "MAKO_COMPILE_CACHE_DIR",
+    "MAKO_DEV_BUILD"
+  ]
+}

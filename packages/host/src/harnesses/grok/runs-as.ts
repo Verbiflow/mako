@@ -10,5 +10,6 @@ export const grokRunsAs: HarnessRunsAs = {
   executables: ["grok", "agent"],
   installs: /[\\/]grok-\d[^\\/]*$/,
   folders: [{ variable: "GROK_HOME", inHome: [".grok"], named: true }],
+  noAccount: [{ variable: "GROK_AUTH_PATH", kind: "file" }],
   accountVariables: /^(?:XAI_|GROK_)/i,
 }
