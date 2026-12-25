@@ -206,9 +206,9 @@ function neverWatched(route: Route, what: string, known: number, count: number, 
  * Resolves once `watch` says the owner's host knows at least `count` of its conversations are watched, as it does
  * once the cloud tells it (or, over a direct route, once a watcher of its own listener has them): from then on, each of
  * its events goes to the watcher. Rejects within `withinMs`, each ask bounded by the time left, saying how many it
- * knew of. An ask that runs out at the deadline after another answered ends as the wait does, with what that one said:
- * it's the wait that ran out, not the owner that stopped answering, and on a far owner the last ask often has less than
- * a round trip left.
+ * knew of. An ask given less time than the slowest one answered took, which on a far owner the last ask often is, ends
+ * as the wait does, with what the owner last said: it's the wait that ran out, not the owner that stopped answering. One
+ * that had a round trip and more still names the owner's host as not saying, whatever it said before.
  *
  * A host's readings carry no event, so `watch` is asked again `everyMs` after each answer. The driver asks over its
  * own channel to the device, which no cloud delay slows, so the wait ends at most `everyMs` and one ask's round trip
@@ -219,12 +219,15 @@ export async function untilWatched(watch: OwnerWatch, count: number, withinMs: n
   const deadline = clock.now() + withinMs
   const bound = clock.bound ?? answeredWithin
   let known: number | undefined
+  let slowestMs = 0
   for (;;) {
-    const left = deadline - clock.now()
+    const asked = clock.now()
+    const left = deadline - asked
     known = await bound(watch.read(), left).catch((error: Error) => {
-      if (known !== undefined && error instanceof Unanswered) throw new Error(neverWatched(watch.route, what, known, count, withinMs))
+      if (known !== undefined && error instanceof Unanswered && error.withinMs < slowestMs) throw new Error(neverWatched(watch.route, what, known, count, withinMs))
       throw new Error(`the owner's host didn't say what it knew watched ${routeWords(watch.route)} (${watch.reading}): ${error.message}`)
     })
+    slowestMs = Math.max(slowestMs, clock.now() - asked)
     if (known >= count) return known
     await clock.pause(everyMs)
     if (clock.now() >= deadline) throw new Error(neverWatched(watch.route, what, known, count, withinMs))

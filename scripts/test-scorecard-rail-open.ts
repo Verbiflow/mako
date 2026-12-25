@@ -199,6 +199,24 @@ test("a direct route that never wins says so even when its last ask's timer fire
   assert.deepEqual([routeWords("direct"), routeWords("cloud")], ["over the direct route", "through the cloud"])
 })
 
+test("an owner that answered and then hung with a round trip and more left is named as not saying, not as a route that never won", async () => {
+  // It answered in 5 ms and then hung, its next ask given the 85 ms left: a host that stopped answering, said as one
+  // even though the driver's clock reads the deadline as the bound gives up.
+  const hung = clock()
+  let asks = 0
+  const hangs = () => {
+    asks += 1
+    if (asks === 1) {
+      hung.at.now += 5
+      return Promise.resolve(1)
+    }
+    hung.at.now = 100
+    return new Promise<number>(() => {})
+  }
+  await assert.rejects(untilWatched({ route: "direct", reading: "server.watching", read: hangs }, 2, 100, "main and approvals", hung, 10),
+    /^Error: the owner's host didn't say what it knew watched over the direct route \(server\.watching\): no answer within 85 ms$/)
+})
+
 test("the owner's count is read from the cloud's word through the cloud, and from its own listener's watchers over a direct route", async () => {
   const asked: string[] = []
   const readings = new Map<string, JsonValue>([
