@@ -101,7 +101,11 @@ export const StoreRefusal = z.lazy(() => z.union([
 const HELD_REFUSALS = "peer-refusals-held.db"
 /** At most 1 MiB, thousands of refusals: past it a refusal isn't kept, and that is logged (`holdRefusal` throws). */
 const HELD_PAGES = 256
-const PEER_REFUSALS: readonly string[] = ["sharing", "placement"] satisfies readonly PeerRefusal[]
+const HeldRow = z.lazy(() => z.object({ id: z.string(), account: z.string(), device: z.string(), reason: z.string() }))
+const KnownRefusal = z.lazy(() => z.enum(["sharing", "placement"]))
+/** SQLite's result code on an error, the only part of one that's logged: its message might include conversation text. */
+const SqliteCode = z.lazy(() => z.object({ errcode: z.int() }).transform(({ errcode }) => errcode))
+const sqliteCode = (error: unknown) => SqliteCode.safeParse(error).data ?? null
 
 function openHeld(path: string): DatabaseSync {
   const db = new DatabaseSync(path)
@@ -359,14 +363,16 @@ export class PeerReadingStore {
       try {
         if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='held'").get()) return true
         const keep = this.#db.prepare("INSERT OR REPLACE INTO temp.held VALUES (?,?,?,?)")
-        for (const { id, account, device, reason } of db.prepare("SELECT id, account, device, reason FROM held").all())
+        for (const row of db.prepare("SELECT id, account, device, reason FROM held").all()) {
+          const { id, account, device, reason } = HeldRow.parse(row)
           keep.run(id, account, device, reason)
+        }
         return true
       } finally { db.close() }
     } catch (error) {
       // Never log a database error that might include conversation text.
       hostWarn("peer-reading", "Could not read the owners' refusals kept beside the local reading cache.", {
-        correlationId: null, op: "peer-reading", stage: "held", outcome: "failed", code: z.object({ errcode: z.int() }).safeParse(error).data?.errcode ?? null,
+        correlationId: null, op: "peer-reading", stage: "held", outcome: "failed", code: sqliteCode(error),
       })
       return false
     }
@@ -377,14 +383,15 @@ export class PeerReadingStore {
    * stays held, its copy still left out of every read, for a later open to record.
    */
   #recordHeld(): void {
-    const held = this.#db.prepare("SELECT id, account, device, reason FROM temp.held").all()
+    const held = this.#db.prepare("SELECT id, account, device, reason FROM temp.held").all().map(row => HeldRow.parse(row))
     const recorded: Array<{ id: string; reason: string }> = []
     let waiting: unknown
     for (const { id, account, device, reason } of held) {
-      if (typeof id !== "string" || typeof account !== "string" || typeof device !== "string" || typeof reason !== "string") continue
-      if (!PEER_REFUSALS.includes(reason)) continue
+      // A reason a later build added: its copy stays hidden, and the hold stays for that build.
+      const known = KnownRefusal.safeParse(reason)
+      if (!known.success) continue
       try {
-        this.#refuse(id, account, device, reason === "sharing" ? "sharing" : "placement")
+        this.#refuse(id, account, device, known.data)
         recorded.push({ id, reason })
       } catch (error) { waiting = error }
     }
@@ -393,7 +400,7 @@ export class PeerReadingStore {
       // Never log a database error that might include conversation text.
       ;(failure?.outcome === "held" ? hostLog : hostWarn)("peer-reading", "Kept owners' refusals beside the local reading cache until its store can record them.", {
         correlationId: null, op: "peer-reading", stage: "held", outcome: failure?.outcome ?? "failed", why: failure?.why ?? "fault",
-        code: failure?.code ?? z.object({ errcode: z.int() }).safeParse(waiting).data?.errcode ?? null, count: held.length - recorded.length,
+        code: failure?.code ?? sqliteCode(waiting), count: held.length - recorded.length,
       })
     }
     if (!recorded.length || !this.#held) return
@@ -409,7 +416,7 @@ export class PeerReadingStore {
     } catch (error) {
       // Recorded already: the next open records them again, which changes nothing.
       hostLog("peer-reading", "Left recorded refusals beside the local reading cache for the next open.", {
-        correlationId: null, op: "peer-reading", stage: "held", outcome: "held", code: z.object({ errcode: z.int() }).safeParse(error).data?.errcode ?? null,
+        correlationId: null, op: "peer-reading", stage: "held", outcome: "held", code: sqliteCode(error),
       })
     }
     const settled = this.#db.prepare("DELETE FROM temp.held WHERE id=?")
@@ -628,7 +635,7 @@ export class PeerReadingStore {
       } catch (error) {
         // The next open records the older one over it: still refused, under its earlier reason.
         hostLog("peer-reading", "Left an earlier refusal beside the local reading cache for the next open.", {
-          correlationId: null, op: "peer-reading", stage: "held", outcome: "held", code: z.object({ errcode: z.int() }).safeParse(error).data?.errcode ?? null,
+          correlationId: null, op: "peer-reading", stage: "held", outcome: "held", code: sqliteCode(error),
         })
       }
     }
@@ -712,6 +719,11 @@ export class PeerReadingStore {
       `)
       const keep = this.#db.prepare("DELETE FROM missing WHERE id=?")
       for (const id of ids) keep.run(id)
+      // With nothing to withdraw it writes nothing, so a store that can't be written keeps serving.
+      if (!this.#db.prepare("SELECT 1 FROM missing LIMIT 1").get()) {
+        this.#resetOffers()
+        return
+      }
       this.#withdraw(() => this.#db.exec(`
         UPDATE copies SET retired=1 WHERE id IN (SELECT id FROM missing);
         DELETE FROM refusals WHERE id IN (SELECT id FROM missing);

@@ -1176,7 +1176,7 @@ test("a refusal held beside the store under a reason a later build added hides i
   db.prepare("INSERT INTO held VALUES (?, 'account', 'device', 'later')").run(readingId(row))
   db.close()
   // Holding another refusal keeps both.
-  holdRefusal(path, { ...listed(), online: false }, "placement")
+  holdRefusal(path, listed(), "placement")
   assert.equal(heldBeside(t, path).get(readingId(row)), "later")
   const cache = open(t, path, { authorized: () => true, read: async () => undefined })
   cache.update(row)

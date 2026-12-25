@@ -1000,16 +1000,10 @@ for (const unwritable of ["its copies", "its copies or its withdrawals"]) test(`
     .flatMap(name => ["", "-wal", "-shm", "-journal"].map(end => join(folder, name + end)))
   // The owner goes off and this desktop starts again with files it can only read; `offline` waits for the listing.
   await d.offline(undefined, () => { for (const file of files) if (existsSync(file)) chmodSync(file, 0o444) })
-  if (unwritable.includes("withdrawals")) {
-    // Neither file takes the withdrawal its account asks of it as the listing applies: the cache closes, and with it
-    // the copies it holds.
-    assert.deepEqual(disabled.map(({ stage, why }) => ({ stage, why })), [{ stage: "account", why: "read-only" }])
-    assert.equal(await d.bridge.liveSnapshot(id).then(snapshot => snapshot?.copy, () => undefined), undefined, "no saved copy is read")
-  } else {
-    // The withdrawals file takes what its account asks, and maintenance waits for the file: its copies still open.
-    assert.deepEqual(disabled, [])
-    assert.ok((await d.bridge.liveSnapshot(id))?.copy, "its saved copy still opens")
-  }
+  // The listing's account and its Threads ask nothing to be withdrawn, so neither file is written, and maintenance
+  // waits for the file: its copies still open.
+  assert.deepEqual(disabled, [])
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy, "its saved copy still opens")
 })
 
 for (const held of ["read-only", "busy"] as const) test(`a reading store an older build wrote that's ${held} on the first open after an upgrade leaves the desktop listing with its cache closed, saying why`, async t => {
