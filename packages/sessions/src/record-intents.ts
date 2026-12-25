@@ -232,18 +232,23 @@ export interface IntentStanding {
 
 export const droppable = (standing: IntentStanding | undefined): boolean => standing?.state === "failed" || standing?.state === "gone"
 
+/** Whether no process has `pid`. EPERM means another user's process has it: alive. */
+export function processGone(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ESRCH"
+  }
+}
+
 /**
  * Whether `pid` is the process that took the intent: alive and, where the
  * platform says when it started (Linux), started then. Null when only its
  * being alive is known.
  */
 function sameProcess(pid: number, start: number | null): boolean | null {
-  try {
-    process.kill(pid, 0)
-  } catch (error) {
-    // EPERM: another user's process holds the pid; alive, and told apart only by its start.
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false
-  }
+  if (processGone(pid)) return false
   const now = start === null ? null : processStart(pid)
   if (start === null || now === null) return null
   return now === start
