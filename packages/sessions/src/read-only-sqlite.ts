@@ -95,9 +95,15 @@ const PENDING_FRAMES = 4096
  *
  * A read of `-shm` with ReadFile isn't promised to agree with the mapping SQLite writes it through on Windows, so
  * nothing read here is taken as "nothing pending" unless it's consistent: both header copies equal and the index built,
- * its salts the WAL header's (or the index restarted, with no frame indexed since), and no frame past it a commit with
- * its salts. A header half written, an index not built, or one older than the WAL it's of counts as pending, so a torn
- * or stale read costs a check more, never a missed commit.
+ * its salts the WAL header's when it holds any frame, and no frame past it a commit with the WAL header's salts. A
+ * header half written, an index not built, or one older than the WAL it's of counts as pending, so a torn or stale
+ * read costs a check more, never a missed commit.
+ *
+ * Frames are matched to the WAL header's salts, not the index's. They are the same once the index holds a frame, but
+ * not while it holds none: a WAL made again after its last writer closed starts from an index recovery left with
+ * salts of zero, and its first writer picks new salts, writes them with the WAL header and the first commit's frames,
+ * and indexes them last. The other way an empty index's salts differ from the WAL header's is the moment a restart
+ * has set them and not yet written the header, when the old WAL's frames read as pending: one check more.
  *
  * `files`: a store's watched files; each `-wal` among them is checked against its `-shm`. Returns a key naming the
  * first pending commit found (where it is and its frame's checksum, so another commit in its place is another key),
@@ -135,10 +141,9 @@ function pendingCommitIn(database: string): string | null {
     if (headers.length < 96 || headers[12] !== 1 || !headers.subarray(0, 48).equals(headers.subarray(48, 96))) return "index"
     // In the machine's byte order: little-endian on every platform Mako runs on.
     const indexed = headers.readUInt32LE(16)
-    const salts = headers.subarray(32, 40)
-    // An index restarts (new salts, nothing indexed) before the WAL's header is written again; one with frames indexed
-    // but salts other than its WAL's is older than it, a read of a stale view.
-    if (indexed > 0 && !header.subarray(16, 24).equals(salts)) return "stale"
+    const salts = header.subarray(16, 24)
+    // An index with frames indexed but salts other than its WAL's is older than it, a read of a stale view.
+    if (indexed > 0 && !headers.subarray(32, 40).equals(salts)) return "stale"
     const frame = FRAME_HEADER + header.readUInt32BE(8)
     for (let next = indexed; next < indexed + PENDING_FRAMES; next++) {
       const at = read(log, FRAME_HEADER, WAL_HEADER + next * frame)

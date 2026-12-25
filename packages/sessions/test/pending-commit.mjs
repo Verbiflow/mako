@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { closeSync, copyFileSync, openSync, readSync, writeFileSync, writeSync } from "node:fs"
+import { closeSync, copyFileSync, existsSync, openSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -80,6 +80,32 @@ try {
   closeSync(fd)
   db.close()
 
+  // The first commit into a WAL made again after its last writer closed: recovery left the index with salts of zero
+  // and nothing indexed, and the writer's frames carry the salts it picked for the WAL header, which the index gets last.
+  const fresh = join(dir, "fresh.db")
+  const freshFiles = [fresh, `${fresh}-wal`]
+  {
+    const made = new DatabaseSync(fresh)
+    made.exec("PRAGMA journal_mode=WAL; CREATE TABLE t (x INTEGER)")
+    made.close()
+  }
+  assert.equal(existsSync(`${fresh}-wal`), false, "the last writer's close took its WAL away")
+  const reader = new DatabaseSync(fresh, { readOnly: true })
+  reader.prepare("SELECT count(*) FROM t").get()
+  const empty = readFileSync(`${fresh}-shm`).subarray(0, 96)
+  assert.equal(empty.readUInt32LE(16), 0, "the index recovery left holds no frame")
+  const writer = new DatabaseSync(fresh)
+  writer.exec("INSERT INTO t VALUES (1)")
+  const indexed = readFileSync(`${fresh}-shm`).subarray(0, 96)
+  const freshFd = openSync(`${fresh}-shm`, "r+")
+  writeSync(freshFd, empty, 0, 96, 0)
+  assert.ok(pendingCommit(freshFiles), "the first commit into a WAL made again, not yet indexed, is pending")
+  writeSync(freshFd, indexed, 0, 96, 0)
+  closeSync(freshFd)
+  assert.equal(pendingCommit(freshFiles), null, "and none once it's indexed")
+  writer.close()
+  reader.close()
+
   // WAL files a reader can meet as they're made: empty holds nothing; shorter than its header is being written.
   const other = join(dir, "other.db")
   copyFileSync(file, other)
@@ -92,4 +118,4 @@ try {
 } finally {
   await rm(dir, { recursive: true, force: true })
 }
-console.log("pending commit: one not yet indexed is found by its own key; a torn, unbuilt or stale index counts as pending; an older WAL's frames don't")
+console.log("pending commit: one not yet indexed is found by its own key, the first into a fresh WAL too; a torn, unbuilt or stale index counts as pending; an older WAL's frames don't")
