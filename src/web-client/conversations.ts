@@ -502,8 +502,7 @@ export class WebConversations {
   open(session: WebSession): () => void {
     const conversation = session.row.conversation
     threadsStore.set({ descriptors: webHarnessDescriptors() })
-    // One its Needs you card reads already holds what its stream said: listed again, it'd go back to its row's word.
-    if (!this.#held.has(conversation)) listLive([session.summary])
+    if (this.#lists(session)) listLive([session.summary])
     const stop = this.#hold(session.owner, conversation)
     // What this page kept of it paints at once; the read that catches it up says "Syncing…" while it runs.
     acp.activate(conversation, false)
@@ -525,16 +524,26 @@ export class WebConversations {
    */
   peek(session: WebSession): () => void {
     const conversation = session.row.conversation
-    // Open on screen already (a phone's list stays under its open Thread), or read for another card: its stream and
-    // the read that opened it hold it. Listed again, its asks would go and its model with them, the row carrying
-    // neither, until a read of its owner answered: never, while its Mac sleeps.
-    if (this.#held.has(conversation)) return this.#hold(session.owner, conversation)
+    if (!this.#lists(session)) return this.#hold(session.owner, conversation)
     threadsStore.set({ descriptors: webHarnessDescriptors() })
     listLive([session.summary])
     const stop = this.#hold(session.owner, conversation)
     const held = acpStore.get().conversations[conversation]
     if (held?.kind !== "live" || !held.hydrated) this.#sync(conversation, true)
     return stop
+  }
+
+  /**
+   * Whether `open` or `peek` lists a Session's row. One held already (open on screen, as a phone's list stays under its
+   * open Thread, or read for a card) is read from its stream: listed again, its asks would go and its model with them,
+   * the row carrying neither, until a read of its owner answered, never while its Mac sleeps. Only its Mac going quiet
+   * or coming back, which the stream can't say, lists it again, as the desk's list does (`listingChanges`).
+   */
+  #lists(session: WebSession): boolean {
+    const conversation = session.row.conversation
+    if (!this.#held.has(conversation)) return true
+    const held = acpStore.get().conversations[conversation]
+    return held?.kind !== "live" || held.quietSince !== session.summary.quietSince
   }
 
   /** Follows a conversation's owner for a Session open on screen or a card that reads it (`#held`). Returns how to let it go. */
