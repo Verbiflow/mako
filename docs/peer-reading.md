@@ -894,18 +894,22 @@ stops the host for that long, not seconds.
 
 A held file no launch will read may have named any copy and won't mend, so that open lets go of every
 saved copy (it's only a cache) and then the file: SQLite says it's malformed or not a database, a row
-isn't four strings, its table lacks this build's four columns (a later build renamed one), a directory
-sits at its path, or another user's mode keeps this one from reading or writing it. One this user's own
-mode keeps it from (a restore or a sudo run can leave it so) has its mode changed, and is read. A store
-that can't let the copies go yet reads none of them that launch, and one whose file can't be removed
-yet (Windows refuses while another program has it open) lets go of them again at the next open. A held
-file that can't be read for now (another host holds it past those 100 ms, an I/O error, no memory) is
-kept, and that launch reads no saved copy, since any could be refused; the next launch that reads it
-serves the rest. None of these closes the cache or
-drops the desktop's reading. A held file this desktop can't write (a restore or a sudo run can leave one
-read-only) has its mode changed, which on Windows clears the read-only attribute a rename over it would
-be refused for; one whose mode it can't change (another user's), in a folder it can write, is written
-again beside itself and renamed over it. Either way new holds are still kept and recorded ones still go.
+isn't four strings, its table lacks any of this build's four columns (a later build renamed one), a
+directory sits at its path, or another user's mode keeps this one from opening it. One this user's own
+mode keeps it from (a restore or a sudo run can leave it so) has its mode changed, and is read again;
+still refused, something the mode doesn't show refuses it (an ACL, a Windows DACL), and it goes too. A
+held file another host holds past those 100 ms is never damage, whatever its mode: it's kept, journal and
+all. One that can't be read for now (that, an I/O error, no memory) is kept, and that launch reads no
+saved copy, since any could be refused; the next launch that reads it serves the rest. A store that
+can't let the copies go yet reads none of them that launch, and one whose file can't be removed yet
+(Windows refuses while another program has it open) lets go of them again at the next open. None of
+these closes the cache or drops the desktop's reading. A held file this desktop can't write (a restore
+or a sudo run can leave one read-only) has its mode changed, which on Windows clears the read-only
+attribute a rename over it would be refused for; one whose mode it can't change (another user's), in a
+folder it can write, is written again beside itself and renamed over it. Either way new holds are still
+kept and recorded ones still go, except on Windows for a read-only file whose attribute this user can't
+clear, over which the rename is refused: the new hold is lost and logged, and a recorded one stays, to be
+recorded again by the next open.
 
 What still loses a refusal: a folder this desktop can't write at all and a full held file, each logged
 where it happens, and a crash before the hold is written and a rollback to a build before this one,

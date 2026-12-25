@@ -2,7 +2,7 @@ import { assetDigest, PEER_IMAGE } from "../contracts/retained-image.js"
 import { imageReference } from "./tool-images.js"
 import { journalId } from "../contracts/placed-view.js"
 import { createHash, randomUUID } from "node:crypto"
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs"
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -159,20 +159,22 @@ function remakeHeld(path: string, drop = "[]"): void {
 
 /**
  * What the file system says of a held file at `path` SQLite couldn't read: `directory`, never a file; `denied`, one
- * this user may not read and write and can't change (another user's); `fixed`, one it couldn't that is this user's, so
- * its mode now lets it (on Windows that clears the read-only attribute); nothing, when its mode isn't why.
+ * this user may not open to read and write and whose mode it can't change (another user's); `changed`, one it couldn't
+ * whose mode it has now changed (on Windows that clears the read-only attribute); nothing, when the file opens. It's
+ * opened as SQLite opens it, so whatever refuses SQLite (its mode, an ACL, Windows' read-only attribute or a DACL)
+ * refuses this too.
  */
-function heldAccess(path: string): "directory" | "denied" | "fixed" | undefined {
+function heldAccess(path: string): "directory" | "denied" | "changed" | undefined {
   try {
     if (statSync(path).isDirectory()) return "directory"
-    accessSync(path, constants.R_OK | constants.W_OK)
+    closeSync(openSync(path, "r+"))
     return undefined
   } catch (error) {
     if (!["EACCES", "EPERM"].includes(FileCode.safeParse(error).data ?? "")) return undefined
   }
   try {
     chmodSync(path, 0o600)
-    return "fixed"
+    return "changed"
   } catch { return "denied" }
 }
 
@@ -440,11 +442,15 @@ export class PeerReadingStore {
   /**
    * Reads the refusals kept beside the store (`holdRefusal`) into `temp.held`, which every read leaves out, saying
    * whether it could. One it couldn't read may have named any copy. A file no launch will read is damaged, and its
-   * copies are let go of (`#letGoOfAll`), after which it goes: SQLite's 11 or 26, a row that isn't four strings, a
-   * table without this build's four columns (a later build's), a directory at its path, or a file another user's mode
-   * keeps from this one. A mode of this user's that keeps it from reading or writing it is changed, and it's read
-   * again. Any other error (another host holding it past `HELD_WAIT_MS`, an I/O error, no memory) may pass, so the
-   * file is kept and this launch reads no copy.
+   * copies are let go of (`#letGoOfAll`), after which it goes; one whose failure may pass is kept, and this launch
+   * reads no copy. Read: a row that isn't four strings, or a table without this build's four columns (a later
+   * build's), is damage. Failed, in this order:
+   * 1. SQLite's code: another host holding it (5, 6, 15, past `HELD_WAIT_MS`) passes, whatever the file's mode;
+   *    11 or 26 is damage.
+   * 2. The file (`heldAccess`): a directory at its path, or one this user can't open whose mode it can't change
+   *    (another user's), is damage. One whose mode it could change is read again, once.
+   * 3. That second read: still refused once the mode was changed, it's something the mode doesn't show (an ACL, a
+   *    Windows DACL), so damage. Any other error (an I/O error, no memory) passes.
    */
   #readHeld(again = false): "read" | "damaged" | "unread" {
     if (!this.#held || !existsSync(this.#held)) return "read"
@@ -478,14 +484,15 @@ export class PeerReadingStore {
       // Another host holding it passes, whatever the file's mode: it's theirs to finish, journal and all.
       const busy = code !== null && [5, 6, 15].includes(code & 255)
       const access = busy ? undefined : heldAccess(this.#held)
-      if (access === "fixed" && !again) return this.#readHeld(true)
+      if (access === "changed" && !again) return this.#readHeld(true)
       const failure = StoreRefusal.safeParse(error).data
-      const unreadable = access === "directory" || access === "denied"
+      // Refused again though its mode was changed: what refuses it isn't the mode, and won't pass.
+      const unreadable = access === "directory" || access === "denied" || access === "changed"
       const damaged = unreadable || (code !== null && [11, 26].includes(code & 255))
       // Never log a database error that might include conversation text.
       ;(failure?.outcome === "held" && !unreadable ? hostLog : hostWarn)("peer-reading", "Could not read the owners' refusals kept beside the local reading cache.", {
         correlationId: null, op: "peer-reading", stage: "held", outcome: unreadable ? "failed" : failure?.outcome ?? "failed",
-        why: unreadable ? access : failure?.why ?? "fault", code,
+        why: unreadable ? access === "directory" ? "directory" : "denied" : failure?.why ?? "fault", code,
       })
       return damaged ? "damaged" : "unread"
     }

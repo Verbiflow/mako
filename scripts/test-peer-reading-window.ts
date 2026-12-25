@@ -1375,6 +1375,25 @@ test("a held file another user's mode keeps this one from reading lets every cop
   await lettingGoOf(t, path, row, other, "denied", 14)
 })
 
+test("a held file still refused once its mode was changed (an ACL, a Windows DACL) lets every copy go, and goes", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o000)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  try {
+    readFileSync(file)
+    t.skip("this user reads a file whatever its mode (root, or Windows)")
+    return
+  } catch {}
+  // The change is allowed, and something its mode doesn't show still refuses the file: here, it doesn't take.
+  const chmod = fs.chmodSync
+  t.mock.method(fs, "chmodSync", (target: fs.PathLike, mode: fs.Mode) => { if (target !== file) chmod(target, mode) })
+  syncBuiltinESMExports()
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  await lettingGoOf(t, path, row, other, "denied", 14)
+})
+
 test("a held file another host holds, whose mode this user can't change, is kept for a later launch, journal and all", async t => {
   const { path, row, other } = oneCopy(t)
   const options = { authorized: () => true, read: async () => undefined }
