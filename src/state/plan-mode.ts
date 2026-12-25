@@ -115,10 +115,13 @@ export function nativePlan(control: Exclude<PlanControl, { kind: "none" }>): Nat
 /**
  * The access mode a mode-backed plan returns to: the one the running session
  * says Plan replaced, else the level its process launched at, else the one
- * this window saw it leave, else the harness's saved or default level, else
- * its first level that is not planning. The session's own word comes first:
- * it holds after a reload, on the web or a phone, and a launch-only harness
- * (OpenCode, Grok) can only return to the level its process launched at.
+ * this window saw it leave, else the person's saved level, else the level the
+ * harness declares its default; none past that. The session's own word comes
+ * first: it holds after a reload, on the web or a phone, and a launch-only
+ * harness (OpenCode, Grok) can only return to the level its process launched
+ * at. A provider's list of modes is never read for its order: its first level
+ * that isn't planning can be its widest (bypass), and leaving plan mode must
+ * not hand out more access than anyone chose.
  */
 export function leavePlanMode(input: {
   modes: readonly LiveSessionMode[]
@@ -135,8 +138,7 @@ export function leavePlanMode(input: {
     usable(input.kept) ??
     usable(input.remembered) ??
     usable(input.saved) ??
-    usable(input.defaulted) ??
-    input.modes.find((mode) => mode.access !== "plan")?.id
+    usable(input.defaulted)
   )
 }
 
@@ -283,7 +285,7 @@ export async function setPlanMode(context: PlanContext, on: boolean): Promise<vo
   const next = on
     ? control.mode.id
     : leavePlanMode({ modes: context.modes, plan: control.mode.id, kept: context.kept, remembered: returnMode(target), saved: context.saved, defaulted: context.defaulted })
-  if (!next) throw new Error(`${harnessLabel(target.harness)} offers no other mode to leave plan mode for.`)
+  if (!next) throw new Error(`${harnessLabel(target.harness)} names no level to leave plan mode for. Pick one in the access picker.`)
   if (on && context.currentMode && context.currentMode !== control.mode.id) rememberReturnMode(target, context.currentMode)
   if (context.phase === "live" && context.conversation) {
     if (!hasBridge()) return

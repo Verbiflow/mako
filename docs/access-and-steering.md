@@ -934,7 +934,9 @@ only while plan mode is on, and clicking it turns plan mode off:
   Claude at `default` and every edit asked. `scripts/test-plan-return.ts`
   covers it. The desk leaves Plan for the running session's own word first
   (`leavePlanMode`: its `planReturn`, else its `launchMode`), then what this
-  window saw it leave, then the saved and default levels. A window that
+  window saw it leave, then the person's saved level, then the level the
+  harness declares its default, and no further: never the first level in the
+  provider's list, which can be its widest. A window that
   reloaded, the web and a phone have no memory of their own, and a
   launch-only harness (OpenCode, Grok) refuses any level but the one its
   process launched at, so a saved default there failed OpenCode's Build. Grok's access tiers are launch-only, but its Plan is
