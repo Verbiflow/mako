@@ -104,17 +104,20 @@ try {
 
   // Signed in to the account since an hour ago, on this device.
   const enrolled = new Date(clock - 60 * 60_000).toISOString()
-  const view = CloudAccountSchema.parse({
+  const device = { id: randomUUID(), kind: "desktop", name: "Desk", platform: "darwin", appVersion: null, enrolledBy: "browser", createdAt: enrolled, lastSeenAt: enrolled }
+  const signedInTo = (id: string) => CloudAccountSchema.parse({
     cloud: "example.com",
-    state: {
-      status: "signed-in", connection: "connected", kept: "memory",
-      account: { id: account, name: "Someone", email: "someone@example.com", image: null, entitlements: [] },
-      device: { id: randomUUID(), kind: "desktop", name: "Desk", platform: "darwin", appVersion: null, enrolledBy: "browser", createdAt: enrolled, lastSeenAt: enrolled },
-    },
+    state: { status: "signed-in", connection: "connected", kept: "memory", account: { id, name: "Someone", email: "someone@example.com", image: null, entitlements: [] }, device },
   })
-  const cloud = partOf<CloudAccount>({ cloudOrigin: () => origin, accountId: () => account, sessionAccount: () => view, sessionEnrollment: () => undefined })
-  /** A signed-in start on `store`, up to the end of its first idle pass. */
-  const startOn = async (store: ThreadStore) => {
+  const view = signedInTo(account)
+  let accountNow = account
+  let viewNow = view
+  const cloud = partOf<CloudAccount>({ cloudOrigin: () => origin, accountId: () => accountNow, sessionAccount: () => viewNow, sessionEnrollment: () => undefined })
+  const turns = async (count: number) => {
+    for (let at = 0; at < count; at++) await new Promise((resolve) => setImmediate(resolve))
+  }
+  /** A signed-in host's Sessions on `store`, and the first time its desk is idle. */
+  const open = (store: ThreadStore) => {
     const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
     let idle = () => {}
     const idled = new Promise<void>((resolve) => { idle = resolve })
@@ -134,9 +137,24 @@ try {
     const given = new Map(Object.entries(real))
     // SAFETY: every part the pass doesn't read is a stand-in that answers whatever `openSessions` reads of it as it starts.
     const parts = new Proxy(real, { get: (_target, key) => (given.has(String(key)) ? given.get(String(key)) : standIn), has: () => true }) as Parts
-    openSessions(parts).publication()
-    await idled
-    await new Promise((resolve) => setImmediate(resolve))
+    return { publication: openSessions(parts).publication, idled }
+  }
+  /** A signed-in start on `store`, up to the end of its first idle pass. */
+  const startOn = async (store: ThreadStore) => {
+    const opened = open(store)
+    opened.publication()
+    await opened.idled
+    await turns(5)
+  }
+  /** The accounts the core asks `store` to own launches for, in order. */
+  const owning = (store: ThreadStore) => {
+    const owners: string[] = []
+    const own = store.ownLaunches.bind(store)
+    store.ownLaunches = (proof, options) => {
+      owners.push(proof.owner)
+      return own(proof, options)
+    }
+    return owners
   }
   await startOn(here.store)
   assert.ok(listed().has(away.session) && listed().has(joined.session), "the core's pass points the account's row at where the journal is, and the Thread is listed whole")
@@ -149,8 +167,43 @@ try {
   assert.ok(looked.prepare("SELECT 1 FROM store_meta WHERE key = ?").get(JOURNAL_OWNERS_KEY), "the launches were looked at though following rows failed")
   looked.close()
   failing.store.close()
+
+  // A sign-in that only blinks while rows are followed asks for nothing new: its launches are still owned.
+  const blinking = storeAt("blinking", true)
+  const blinked = owning(blinking.store)
+  blinking.store.followArrivedOwners = async () => {
+    viewNow = CloudAccountSchema.parse({ cloud: "example.com", state: { status: "signed-out" } })
+    await turns(1)
+    return 0
+  }
+  await startOn(blinking.store)
+  viewNow = view
+  assert.deepEqual(blinked, [owner], "the launches are owned though the sign-in blinked while rows were followed")
+  blinking.store.close()
+
+  // Another account signed in to while rows are followed has its own pass: the earlier one owns nothing after it.
+  const switching = storeAt("switching", true)
+  const switched = owning(switching.store)
+  const opened = open(switching.store)
+  let follows = 0
+  switching.store.followArrivedOwners = async () => {
+    if (follows++ === 0) {
+      accountNow = "account-2"
+      viewNow = signedInTo(accountNow)
+      opened.publication()
+      await turns(3)
+    }
+    return 0
+  }
+  opened.publication()
+  await opened.idled
+  await turns(10)
+  assert.deepEqual(switched, [JSON.stringify([origin, "account-2"])], "only the account signed in to now has its launches owned")
+  accountNow = account
+  viewNow = view
+  switching.store.close()
   for (const each of [here, source]) each.store.close()
-  console.log("core owner pass: at the first idle pass of a signed-in start, a row a claim from before left behind follows its journal and the Thread it came back in is listed; a pass that fails to follow rows still owns launches")
+  console.log("core owner pass: at the first idle pass of a signed-in start, a row a claim from before left behind follows its journal and the Thread it came back in is listed; a pass that fails to follow rows still owns launches, and so does one whose sign-in blinked; one another sign-in has overtaken doesn't")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

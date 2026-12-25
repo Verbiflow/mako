@@ -138,8 +138,9 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
       } catch (error) {
         hostWarn("threads", "owner rows of arrivals will be followed again at the next start", { error: String(error) })
       }
-      // Following took turns of the event loop: the store or the sign-in may have changed since.
-      if (threads.store !== store || JSON.stringify(launchProof()) !== key) return
+      // Following took turns of the event loop. Another sign-in asked for since has its own pass, which owns its
+      // launches; a sign-in that only blinked meanwhile asked for nothing, so this one's launches are still owned.
+      if (threads.store !== store || launchesLooked !== key) return
       const plan = store.ownLaunches({ ...proof, journalHere: id => existsSync(join(journalRoot, `${id}.sqlite`)) }, { again })
       if (!plan) return
       hostLog("threads", "owned launches made before their owner was recorded", {
