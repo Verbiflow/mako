@@ -117,12 +117,14 @@ const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.jso
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing, checkpointRead }: {
+async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing, checkpointRead, reserving }: {
   preferences?: (device: string) => Promise<number>
   /** Answers each `GET /v1/sessions` itself (its `nth` from 0), as a slow path delivers it; an empty list at once without. */
   listing?: (response: ServerResponse, nth: number) => Promise<void>
   /** Answers a `GET` of a Thread's checkpoint itself, as a slow path delivers it. */
   checkpointRead?: (response: ServerResponse) => Promise<void>
+  /** Answers a `POST` reserving a cloud Fin itself, as a slow path delivers it. */
+  reserving?: (response: ServerResponse) => Promise<void>
   withdrawal?: () => Promise<number>
   variableReply?: (device: string) => Promise<number>
   runtimeEnrolled?: Promise<void>
@@ -272,6 +274,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
       const status = await preferences(caller.id)
       return send(status, JSON.stringify({ revision: 0, preferences: {} }))
     }
+    if (request.method === "POST" && url.pathname === "/v1/cloud/fins/reserve" && reserving) return reserving(response)
     if (request.method === "POST" && ["/v1/cloud/fins/reserve", "/v1/cloud/fins/cancel"].includes(url.pathname)) {
       const limits = await finLimits?.()
       return limits ? send(200, JSON.stringify({ ok: false, reason: "slots", limits })) : send(404)
@@ -1145,6 +1148,50 @@ test("a list answered after its sign-in ended is let go unread, so its connectio
   release()
   assert.ok(await listing instanceof Error, "the list read after sign-out is refused")
   await waitFor(() => socketClosed, "the refused list's connection let go")
+})
+
+test("a refused answer the call drops unread lets its connection go: one whose token lapsed, an admission after a sign-out", { timeout: 30_000 }, async () => {
+  // Each answer's body is large and arrives no further than its start, as on a slow link: undici holds its socket
+  // until it's read or let go, and the call reads neither. Unread, the body's own timer lets it go only 15 s later.
+  const closed = { lapsed: 0, admission: 0 }
+  const held: Array<() => void> = []
+  after(() => { for (const release of held) release() })
+  const hold = (response: ServerResponse, status: number, which: keyof typeof closed) => {
+    response.socket?.once("close", () => { closed[which] = performance.now() })
+    response.writeHead(status, { "content-type": "application/json" })
+    response.write(`{"pad":"${"x".repeat(64 * 1024)}`)
+    return new Promise<void>((resolve) => held.push(resolve))
+  }
+  let releaseAdmission: () => void = () => undefined
+  const admissionAnswered = new Promise<void>((resolve) => { releaseAdmission = resolve })
+  let admissionAsked = false
+  const cloud = await fakeCloud({
+    listing: async (response, nth) => {
+      if (nth === 0) return hold(response, 401, "lapsed")
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ sessions: [], seq: 3 }))
+    },
+    reserving: async (response) => {
+      admissionAsked = true
+      await admissionAnswered
+      return hold(response, 200, "admission")
+    },
+  })
+  const mac = await signedIn(cloud)
+  // The token lapsed on its way: the call asks again with a fresh one, and the first answer is let go at once.
+  const listedAt = performance.now()
+  assert.equal((await mac.accounts.sessionListings()).seq, 3)
+  await waitFor(() => closed.lapsed > 0, "the lapsed token's answer let go")
+  assert.ok(closed.lapsed - listedAt < 5_000, `let go ${Math.round(closed.lapsed - listedAt)} ms after it was asked, not when its timer ran out`)
+
+  // An admission answered after the person signed out may have reserved a machine; its answer isn't read for that.
+  const reserved = mac.accounts.reserveCloudFin({ op: "start:session:next", thread: "t-" + "a".repeat(16), inputSha256: "a".repeat(64) }).then(() => undefined, (error: Error) => error)
+  await waitFor(() => admissionAsked, "the admission asked for")
+  await mac.accounts.signOut()
+  const answeredAt = performance.now()
+  releaseAdmission()
+  assert.ok(await reserved instanceof CloudRecoveryError, "the admission is held for recovery, not read")
+  await waitFor(() => closed.admission > 0, "the admission's answer let go")
+  assert.ok(closed.admission - answeredAt < 5_000, `let go ${Math.round(closed.admission - answeredAt)} ms after it was answered`)
 })
 
 test("a call on a new connection seconds from the cloud waits for its handshakes before its answer's deadline starts", { timeout: 60_000 }, async () => {

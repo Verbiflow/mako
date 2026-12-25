@@ -199,6 +199,14 @@ export const CLOUD_FIN_LIMITS_MS = 30_000
 const FIN_LIMITS_RUNNING_MS = 10 * 60_000
 const FIN_LIMITS_IDLE_MS = 60 * 60_000
 
+/**
+ * An answer whose status is all its caller needs, let go at once: a body nobody reads holds its connection until its
+ * answer's unread timer lets it go (`timedByProgress`), and on a slow link the next call would wait for a new one.
+ */
+function letGo(response: CloudResponse): void {
+  void response.body?.cancel().catch(() => undefined)
+}
+
 function finAdmission(route: CloudRoute): boolean {
   return route === "cloud.fins.reserve" || route === "cloud.fins.start"
 }
@@ -1020,7 +1028,7 @@ export class CloudAccounts {
 
   /** The person ends a session lease, from any of their devices (Setup's Stop on what's lent): its device stops it. */
   async cancelBorrowLease(lease: string): Promise<void> {
-    await this.#call("borrow.cancel", "POST", `${BORROW_PATHS.lease(lease)}/cancel`)
+    letGo(await this.#call("borrow.cancel", "POST", `${BORROW_PATHS.lease(lease)}/cancel`))
   }
 
   /**
@@ -1040,7 +1048,7 @@ export class CloudAccounts {
 
   /** The person's revoke of a grant the account's broker holds: every lease under it ends. */
   async revokeBorrowGrant(grant: string): Promise<void> {
-    await this.#call("borrow.revoke", "DELETE", `${BORROW_PATHS.grants}/${encodeURIComponent(grant)}`)
+    letGo(await this.#call("borrow.revoke", "DELETE", `${BORROW_PATHS.grants}/${encodeURIComponent(grant)}`))
   }
 
   /** Keep the same enrollment from before the ledger read through delivery, even across token rotation. */
@@ -1265,7 +1273,7 @@ export class CloudAccounts {
 
   /** One automation taken back; one the account doesn't hold (404) is taken back already. */
   async unregisterAutomation(project: string, id: string): Promise<void> {
-    await this.#call("automations.unregister", "DELETE", `${AUTOMATIONS_PATH}/${encodeURIComponent(id)}?project=${encodeURIComponent(project)}`, undefined, false, [404])
+    letGo(await this.#call("automations.unregister", "DELETE", `${AUTOMATIONS_PATH}/${encodeURIComponent(id)}?project=${encodeURIComponent(project)}`, undefined, false, [404]))
   }
 
   /**
@@ -1291,7 +1299,7 @@ export class CloudAccounts {
 
   /** Declines an occurrence offered to this Mac, saying why. */
   async declineAutomationRun(input: { project: string; id: string; occurrence: string; why: string }): Promise<void> {
-    await this.#call("automations.decline", "POST", `${AUTOMATIONS_PATH}/decline`, input, false, [404])
+    letGo(await this.#call("automations.decline", "POST", `${AUTOMATIONS_PATH}/decline`, input, false, [404]))
   }
 
   /**
@@ -1307,7 +1315,7 @@ export class CloudAccounts {
 
   /** This device's pull requests, and what it read of others, reported to the account. */
   async reportAutomationPulls(pulls: ReportedPull[]): Promise<void> {
-    await this.#call("automations.pulls.report", "PUT", PULLS_PATH, { pulls })
+    letGo(await this.#call("automations.pulls.report", "PUT", PULLS_PATH, { pulls }))
   }
 
   /** Claims a failed head before this device handles it: this device's (200), or the run that holds it and why (409). */
@@ -1328,7 +1336,7 @@ export class CloudAccounts {
 
   /** Takes a shared sign-in back from one of the account's devices: it's rotated, so the pair that device holds stops working. */
   async takeSignInBack(harness: CloudSignInHarness, deviceId: string): Promise<void> {
-    await this.#call("sign-ins.take-back", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}/devices/${encodeURIComponent(deviceId)}`)
+    letGo(await this.#call("sign-ins.take-back", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}/devices/${encodeURIComponent(deviceId)}`))
   }
 
   async devices(): Promise<{ devices: CloudDevice[]; current: string }> {
@@ -1421,24 +1429,24 @@ export class CloudAccounts {
 
   /** This Mac no longer keeps the sign-in: the account's other devices that hold it keep it, and the last takes it away. */
   async disconnectSignIn(harness: CloudSignInHarness): Promise<void> {
-    await this.#call("sign-ins.disconnect", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}`)
+    letGo(await this.#call("sign-ins.disconnect", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}`))
   }
 
   async saveSignIn(signIn: CloudSignIn): Promise<void> {
-    await this.#call("sign-ins.save", "PUT", `${this.#signInsPath()}/${signIn.harness}`, signIn)
+    letGo(await this.#call("sign-ins.save", "PUT", `${this.#signInsPath()}/${signIn.harness}`, signIn))
   }
 
   async removeSignIn(harness: CloudSignInHarness): Promise<void> {
-    await this.#call("sign-ins.remove", "DELETE", `${this.#signInsPath()}/${harness}`)
+    letGo(await this.#call("sign-ins.remove", "DELETE", `${this.#signInsPath()}/${harness}`))
   }
 
   /** One of this Mac's accounts of a harness, by its name here, for the machines whose Thread is pinned to it. */
   async saveAccountSignIn(harness: CloudSignInHarness, account: string, signIn: CloudSignIn): Promise<void> {
-    await this.#call("sign-ins.save-account", "PUT", `${this.#signInsPath()}/${harness}/accounts/${encodeURIComponent(account)}`, signIn)
+    letGo(await this.#call("sign-ins.save-account", "PUT", `${this.#signInsPath()}/${harness}/accounts/${encodeURIComponent(account)}`, signIn))
   }
 
   async removeAccountSignIn(harness: CloudSignInHarness, account: string): Promise<void> {
-    await this.#call("sign-ins.remove-account", "DELETE", `${this.#signInsPath()}/${harness}/accounts/${encodeURIComponent(account)}`)
+    letGo(await this.#call("sign-ins.remove-account", "DELETE", `${this.#signInsPath()}/${harness}/accounts/${encodeURIComponent(account)}`))
   }
 
   /** The skills that follow the account; undefined from a cloud without them, or with no account here. */
@@ -1460,7 +1468,7 @@ export class CloudAccounts {
     try {
       const file = join(folder, sha256)
       await writeFile(file, bytes)
-      await this.#call("skills.file-put", "PUT", `${this.#accountPath()}/skill-files/${sha256}`, new FileBody(file, bytes.length))
+      letGo(await this.#call("skills.file-put", "PUT", `${this.#accountPath()}/skill-files/${sha256}`, new FileBody(file, bytes.length)))
     } finally {
       await rm(folder, { recursive: true, force: true })
     }
@@ -1621,12 +1629,12 @@ export class CloudAccounts {
   }
 
   async githubDeviceCancel(flow: string): Promise<void> {
-    await this.#call("github-account.device-cancel", "DELETE", `${this.#accountPath()}/github-account/device/${encodeURIComponent(flow)}`)
+    letGo(await this.#call("github-account.device-cancel", "DELETE", `${this.#accountPath()}/github-account/device/${encodeURIComponent(flow)}`))
   }
 
   /** Turns it off: the account removes the token, and each cloud machine its copy before its next pull request. */
   async removeGitHubToken(): Promise<void> {
-    await this.#call("github-token.remove", "DELETE", `${this.#accountPath()}/github-token`)
+    letGo(await this.#call("github-token.remove", "DELETE", `${this.#accountPath()}/github-token`))
   }
 
   /**
@@ -1652,7 +1660,7 @@ export class CloudAccounts {
 
   /** Removes one connection: new tokens stop within minutes, and what a machine already holds lapses within the hour. */
   async removeCloudAccess(id: string): Promise<void> {
-    await this.#call("cloud-access.remove", "DELETE", `${this.#accountPath()}/cloud-access/${encodeURIComponent(id)}`)
+    letGo(await this.#call("cloud-access.remove", "DELETE", `${this.#accountPath()}/cloud-access/${encodeURIComponent(id)}`))
   }
 
   /**
@@ -1862,7 +1870,7 @@ export class CloudAccounts {
 
   /** Revokes a key at once. One the account no longer has was revoked already, which is the end this asks for. */
   async revokeApiKey(id: string): Promise<void> {
-    await this.#call("api-keys.revoke", "DELETE", `${KEYS_PATH}/${encodeURIComponent(id)}`, undefined, false, [404])
+    letGo(await this.#call("api-keys.revoke", "DELETE", `${KEYS_PATH}/${encodeURIComponent(id)}`, undefined, false, [404]))
   }
 
   /**
@@ -1891,7 +1899,7 @@ export class CloudAccounts {
 
   /** This device keeps no cloud checkpoint of `thread` any more. */
   async dropCloudCheckpoint(thread: string): Promise<void> {
-    await this.#call("checkpoints.drop", "DELETE", deviceCheckpointPath(await this.#ownDevice(), thread))
+    letGo(await this.#call("checkpoints.drop", "DELETE", deviceCheckpointPath(await this.#ownDevice(), thread)))
   }
 
   /** Every Thread this device keeps a cloud checkpoint of, its newest record each; none from a cloud before the list. */
@@ -2119,7 +2127,7 @@ export class CloudAccounts {
    * background, and a Thread whose base isn't ready yet clones as before.
    */
   async askBases(repositories: CloudRepository[]): Promise<void> {
-    await this.#call("bases.ask", "POST", "/v1/bases", { repositories })
+    letGo(await this.#call("bases.ask", "POST", "/v1/bases", { repositories }))
   }
 
   /**
@@ -2152,7 +2160,7 @@ export class CloudAccounts {
    * are. A gateway from before notices doesn't know the route, and is left alone.
    */
   async attend(attending: boolean): Promise<void> {
-    await this.#call("attention.put", "PUT", "/v1/attention", { attending }, false, [404])
+    letGo(await this.#call("attention.put", "PUT", "/v1/attention", { attending }, false, [404]))
   }
 
   /**
@@ -2358,7 +2366,7 @@ export class CloudAccounts {
 
   /** One browser signed out of the account's pages at once; one already signed out counts as done. */
   async endBrowserSession(id: string): Promise<void> {
-    await this.#call("browsers.end", "DELETE", `/v1/browser-sessions/${encodeURIComponent(id)}`, undefined, false, [404])
+    letGo(await this.#call("browsers.end", "DELETE", `/v1/browser-sessions/${encodeURIComponent(id)}`, undefined, false, [404]))
   }
 
   /** Every browser signed out of the account's pages; the account's devices, this Mac included, stay signed in. */
@@ -2369,14 +2377,14 @@ export class CloudAccounts {
   /** A trusted peer asks this host to apply its own setting. Only this host's connection writes it. */
   async setDeviceApiRuns(id: string, accept: boolean): Promise<{ accept: boolean }> {
     if (id !== await this.deviceId()) throw new CloudAccountError("Only this device can set whether it accepts API runs.")
-    await this.#call("devices.api-runs", "PUT", `/v1/devices/${encodeURIComponent(id)}/api-runs`, { accept })
+    letGo(await this.#call("devices.api-runs", "PUT", `/v1/devices/${encodeURIComponent(id)}/api-runs`, { accept }))
     return { accept }
   }
 
   /** Removing this Mac is signing out; any other device of the account is cut off within seconds. */
   async removeDevice(id: string): Promise<CloudAccount> {
     if (this.#stored?.device.id === id) return this.signOut()
-    await this.#call("devices.remove", "DELETE", `/v1/devices/${encodeURIComponent(id)}`)
+    letGo(await this.#call("devices.remove", "DELETE", `/v1/devices/${encodeURIComponent(id)}`))
     return this.account()
   }
 
@@ -2393,7 +2401,7 @@ export class CloudAccounts {
       // Said first, so the account's other devices stop waiting on this one at once, whether or not the removal lands.
       this.#goingQuiet("sign-out")
       try {
-        await this.#call("devices.remove", "DELETE", `/v1/devices/${encodeURIComponent(stored.device.id)}`, undefined, false, [401, 404])
+        letGo(await this.#call("devices.remove", "DELETE", `/v1/devices/${encodeURIComponent(stored.device.id)}`, undefined, false, [401, 404]))
       } catch (error) {
         this.#options.log?.("cloud sign-out didn't reach the cloud; it's finished later", { error: errorMessage({ error }) })
         unfinished = { version: 1, cloud: stored.cloud, credential: stored.credential, device: stored.device.id }
@@ -2447,7 +2455,10 @@ export class CloudAccounts {
         redirect: "error",
         answerMs: REQUEST_MS,
       })
-      if (refreshed.status === 401) return await done()
+      if (refreshed.status === 401) {
+        letGo(refreshed)
+        return await done()
+      }
       if (!refreshed.ok) throw new CloudAccountError(await problemOf(refreshed, "The Mako cloud didn't answer."))
       const { connection } = RefreshSchema.parse(await refreshed.json())
       const removed = await this.#fetch("devices.remove", new URL(`/v1/devices/${encodeURIComponent(record.device)}`, cloud), {
@@ -2456,7 +2467,10 @@ export class CloudAccounts {
         redirect: "error",
         answerMs: REQUEST_MS,
       })
-      if (removed.ok || removed.status === 401 || removed.status === 404) return await done()
+      if (removed.ok || removed.status === 401 || removed.status === 404) {
+        letGo(removed)
+        return await done()
+      }
       throw new CloudAccountError(await problemOf(removed, "The Mako cloud didn't answer."))
     } catch (error) {
       this.#options.log?.("cloud sign-out still unfinished; asking again", { error: errorMessage({ error }) })
@@ -3002,22 +3016,19 @@ export class CloudAccounts {
     const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers, scope)
     // An answer dropped here is never read: its body is let go at once, so it holds no connection (a list on a slow
     // link answered after a sign-out kept its socket paused, and the pool's close waiting on it).
-    const drop = () => void response.body?.cancel().catch(() => undefined)
     if (finAdmission(route) && scope !== this.#enrollment) {
-      drop()
+      letGo(response)
       throw new CloudRecoveryError(true)
     }
     if (checkReply && scope !== this.#enrollment) {
-      drop()
+      letGo(response)
       throw new Removed()
     }
     // The token can lapse between being handed out and arriving; one fresh one settles it.
     if (response.status === 401 && !retried) {
-      drop()
+      letGo(response)
       this.#checkEnrollment(scope)
       if (this.#token?.token === token) this.#token = undefined
-      // Its body is never read: let it go, so it holds no connection.
-      void response.body?.cancel().catch(() => undefined)
       return this.#call(route, method, path, body, true, answers, correlationId, scope)
     }
     if (!response.ok && answers !== "any" && !answers.includes(response.status)) {
