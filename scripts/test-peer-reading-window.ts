@@ -1375,6 +1375,39 @@ test("a held file another user's mode keeps this one from reading lets every cop
   await lettingGoOf(t, path, row, other, "denied", 14)
 })
 
+test("a held file another host holds, whose mode this user can't change, is kept for a later launch, journal and all", async t => {
+  const { path, row, other } = oneCopy(t)
+  const options = { authorized: () => true, read: async () => undefined }
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  // Another host (a sudo run's) is writing a hold to it, read-only to this user, which may not change its mode.
+  const host = new DatabaseSync(file)
+  cleanup(t).defer(() => { if (host.isOpen) host.close() })
+  host.exec("BEGIN EXCLUSIVE")
+  host.prepare("INSERT INTO held SELECT ?, account, device, 'placement' FROM held WHERE id = ?").run(readingId(other), readingId(row))
+  chmodSync(file, 0o444)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  const chmod = fs.chmodSync
+  t.mock.method(fs, "chmodSync", (target: fs.PathLike, mode: fs.Mode) => {
+    if (target === file) throw Object.assign(new Error("not the owner"), { code: "EPERM" })
+    chmod(target, mode)
+  })
+  syncBuiltinESMExports()
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, options)
+  cache.update(row)
+  cache.update(other)
+  assert.equal(await capture(cache, other), null, "it may have named any copy")
+  assert.deepEqual(unread.map(({ level, why, code }) => ({ level, why, code })), [{ level: "info", why: "busy", code: 5 }])
+  assert.ok(existsSync(file), "the file is kept")
+  host.exec("COMMIT")
+  host.close()
+  cache.close()
+  const again = open(t, path, options)
+  assert.deepEqual([again.refusal(row), again.refusal(other)], ["sharing", "placement"], "the next launch records both")
+})
+
 test("a directory where the held file goes lets every copy go, and goes", async t => {
   const { path, row, other } = oneCopy(t)
   const file = join(path, "peer-refusals-held.db")

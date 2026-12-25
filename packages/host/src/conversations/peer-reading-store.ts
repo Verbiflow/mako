@@ -475,7 +475,9 @@ export class PeerReadingStore {
       } finally { db.close() }
     } catch (error) {
       const code = SqliteCode.safeParse(error).data ?? null
-      const access = heldAccess(this.#held)
+      // Another host holding it passes, whatever the file's mode: it's theirs to finish, journal and all.
+      const busy = code !== null && [5, 6, 15].includes(code & 255)
+      const access = busy ? undefined : heldAccess(this.#held)
       if (access === "fixed" && !again) return this.#readHeld(true)
       const failure = StoreRefusal.safeParse(error).data
       const unreadable = access === "directory" || access === "denied"
