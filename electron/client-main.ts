@@ -96,7 +96,7 @@ function logLaunch() {
   hostLog("desktop", "launch steps", launchSteps())
 }
 const launch = { dataRoot, executable: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()], cwd: process.cwd(), env: process.env }
-const clients = new Map<number, { id: string; link: HostLiveness; sent: () => number; reconnectNow(): Promise<void>; dispose(): void }>()
+const clients = new Map<number, { id: string; link: HostLiveness; sent: () => number; reconnectNow(): Promise<void>; resume(): void; dispose(): void }>()
 const DISCONNECTED_MESSAGE = HOST_OUTAGE_MESSAGE
 let runtime: Awaited<ReturnType<typeof ensureRuntime>>
 /**
@@ -377,6 +377,7 @@ function closeClient(how: "exit" | "menu-bar" | "relaunch" = "exit", beforeRelau
 /** A local close that didn't finish: the windows stay, each saying why. */
 function stayOpen(error: Error) {
   closingLocally = false
+  for (const client of clients.values()) client.resume()
   for (const window of BrowserWindow.getAllWindows()) sendEvent(window.webContents, { type: "notice", level: "error", message: error instanceof Error ? error.message : "A draft could not be saved. Mako stayed open." })
 }
 
@@ -674,7 +675,7 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
     later,
     wanted: () => !closed && !shuttingDown && !shutdownAction && !window.isDestroyed(),
   })
-  const client = { id, link, sent: () => sent, reconnectNow: () => reconnect.now(), dispose() { closed = true; reconnect.dispose(); subscription?.(); link.dispose(); earlyBoots.delete(id) } }
+  const client = { id, link, sent: () => sent, reconnectNow: () => reconnect.now(), resume: () => reconnect.resume(), dispose() { closed = true; reconnect.dispose(); subscription?.(); link.dispose(); earlyBoots.delete(id) } }
   const rendererId = window.webContents.id
   clients.set(rendererId, client)
   const connect = () => {

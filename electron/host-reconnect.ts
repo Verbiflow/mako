@@ -32,7 +32,8 @@ export function later(run: () => void, ms: number): () => void {
  * A window's way back to its host once its stream ends, as quiet as it can be: it tries again on a backoff, and says
  * there's no host to reach (`gone`) only when one couldn't be had, never while the host that owns the profile is still
  * leaving (`HostLeavingError`, a slow quit, an update or a restart) or doesn't answer, which the window's own stages
- * say as they go (`host-connection.ts`). Try now (`now`) runs the next try at once, or waits on the one under way.
+ * say as they go (`host-connection.ts`). Try now (`now`) runs the next try at once, or waits on the one under way. A
+ * loss heard while the window didn't want its host (Mako closing) is kept, and `resume` tries again once it does.
  */
 export class HostReconnect {
   readonly #deps: ReconnectDeps
@@ -41,6 +42,7 @@ export class HostReconnect {
   #goneSaid = false
   #delay = FIRST_TRY_MS
   #readyAt: number | undefined
+  #down = false
 
   constructor(deps: ReconnectDeps) {
     this.#deps = deps
@@ -48,6 +50,7 @@ export class HostReconnect {
 
   /** The stream ended: try again after a moment. */
   lost(): void {
+    this.#down = true
     if (this.#cancel || this.#attempt || !this.#deps.wanted()) return
     if (this.#readyAt !== undefined && Date.now() - this.#readyAt >= HOST_START_WINDOW_MS) this.#delay = FIRST_TRY_MS
     this.#readyAt = undefined
@@ -59,13 +62,18 @@ export class HostReconnect {
     this.dispose()
     this.#readyAt ??= Date.now()
     this.#goneSaid = false
+    this.#down = false
   }
 
-  /** Try now: the next try at once, or the one under way; settles when that try does. Nothing pending, nothing to do. */
+  /** The window wants its host again (a close of Mako's that didn't finish): a link lost meanwhile tries again. */
+  resume(): void {
+    if (this.#down) this.lost()
+  }
+
+  /** Try now: the one under way, or a try at once; settles when that try does. */
   now(): Promise<void> {
     if (this.#attempt) return this.#attempt
-    if (!this.#cancel) return Promise.resolve()
-    this.#cancel()
+    this.#cancel?.()
     this.#cancel = undefined
     return this.#try()
   }
