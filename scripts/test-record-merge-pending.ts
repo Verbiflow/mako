@@ -63,6 +63,12 @@ const outputAndWords: Late = {
   recorded: (entries) => lateWords.recorded(moreOutput.recorded(entries)),
   is: lateWords.is,
 }
+/** The turn's answer said again in other words: a block the merge covers, replaced in place. */
+const answerAgain: Late = {
+  updates: [{ kind: "text", id: "a0", text: "Answer 0, put better", replace: true }],
+  recorded: (entries) => entries.map((entry) => entry.type === "text" && entry.id === "a0" ? { ...entry, text: "Answer 0, put better" } : entry),
+  is: (entry) => entry.type === "text" && entry.text === "Answer 0, put better",
+}
 
 /**
  * The turn's answer withdrawn and another said in one batch, past an opening notice: the count of blocks stays, and
@@ -229,6 +235,11 @@ for (const [label, late] of [["withdrawn", withdrawnPastNotice], ["withdrawn as 
 for (const during of [false, true]) {
   const next = await sent(withdrawn, during, "next turn")
   assert.equal(next.next, 2, `after an answer withdrawn ${during ? "while" : "before"} the record is read, the next turn's prompt and answer are in the conversation as it runs (${JSON.stringify(next)})`)
+}
+{
+  const during = await sent(answerAgain, true)
+  assert.ok(during.landed && during.base === 1 && during.shown === 1,
+    `the answer said again while the record is read, in place, doesn't hold the merge back (${JSON.stringify(during)})`)
 }
 const before = await sent(moreOutput, false)
 assert.ok(before.landed && before.base === 1, `more output of a covered call, sent before the read, is merged (${JSON.stringify(before)})`)
