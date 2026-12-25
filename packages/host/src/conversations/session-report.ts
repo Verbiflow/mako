@@ -665,6 +665,12 @@ export function sessionOrderIn(sessions: readonly string[] | undefined, session:
 /** What `sameShown` compares by its JSON: a row's Fins and its ask. */
 type ShownJson = ReportedSession["fins"] | ReportedSession["asking"]
 
+/**
+ * What the gateway said is watched on `link`, and the live form each one's watchers read where that's above 1:
+ * `conversations` published here, and `withheld`, those it named that weren't, watched once they are.
+ */
+type GatewayWatch = { link: RuntimeLink; conversations: Set<string>; withheld: Set<string>; forms: Readonly<Record<string, LiveForm>> }
+
 /** A conversation's batch as its host emits it, in each form it has (`HostEvent`). */
 type LiveBatchEvent = Extract<HostEvent, { type: "live-batch" }>
 
@@ -1023,8 +1029,14 @@ export class SessionPublisher {
   #current: SessionLink | undefined
   /** The link the last report went out on: a link not reported on yet is told every row. */
   #reportedLink: RuntimeLink | undefined
-  /** What the gateway said is watched on `link`, and the live form each one's watchers read where that's above 1. */
-  #watching: { link: RuntimeLink; conversations: ReadonlySet<string>; forms: Readonly<Record<string, LiveForm>> } | undefined
+  /** What the gateway said is watched (`GatewayWatch`). */
+  #watching: GatewayWatch | undefined
+  /**
+   * Conversations the gateway watches whose watchers missed a batch while this host didn't publish them, or that a new
+   * link couldn't send them: the next batch goes to them as the notice to read the conversation again
+   * (`#admitPublished`, `event`, `#resend`).
+   */
+  readonly #rereadOwed = new Set<string>()
   #dirty = true
   /** Changes since the last report. Journal and native edits to one Thread share a single read. */
   readonly #touched = new Set<string>()
@@ -1609,7 +1621,9 @@ export class SessionPublisher {
     sink?.from({
       head: (conversation) => this.#kept.head(conversation),
       open: (conversation) => this.#kept.open(conversation),
-      since: (conversation, after, reads) => this.#kept.since(conversation, after, reads),
+      // A watcher resuming a conversation this host doesn't publish now is sent none of what was kept of it: it reads the
+      // conversation again, and that read asks whether it's published, as the gateway's resend and a direct tail do.
+      since: (conversation, after, reads) => this.published(conversation) ? this.#kept.since(conversation, after, reads) : undefined,
       unwatched: (conversation) => this.#keepFor(conversation),
     })
     // Direct routes stopped (or another listener took over): what was numbered and kept only for their watchers goes.
@@ -1649,9 +1663,25 @@ export class SessionPublisher {
    * that comes back from its last number is told it missed something, rather than that it missed nothing.
    */
   #passed(conversation: string): boolean {
+    this.#admitPublished(conversation)
     if (this.#watchedAnywhere(conversation)) return false
     this.#kept.pass(conversation)
     return true
+  }
+
+  /**
+   * A conversation the gateway watches that this host didn't publish when it said so (`watch`), published now: watched
+   * from its next update on, as the gateway said, which would otherwise wait for the gateway's next word on what it
+   * watches. Its watchers were sent nothing meanwhile, and the gateway's numbering doesn't show it, so its next batch
+   * goes to them as the notice to read the conversation again. Only a withheld conversation's publication is read.
+   */
+  #admitPublished(conversation: string): void {
+    const watching = this.#watching
+    if (!watching?.withheld.has(conversation) || !this.published(conversation)) return
+    watching.withheld.delete(conversation)
+    watching.conversations.add(conversation)
+    this.#rereadOwed.add(conversation)
+    this.#keepFor(conversation)
   }
 
   /**
@@ -1662,14 +1692,21 @@ export class SessionPublisher {
   watch(link: RuntimeLink, conversations: readonly string[], after?: Readonly<Record<string, number>>, forms: Readonly<Record<string, LiveForm>> = {}): void {
     if (this.#closed) return
     const publication = this.#publication?.()
+    // What isn't published here is withheld, and kept, so it's watched as the gateway said once it is
+    // (`#admitPublished`). One withheld before and published now owes its watchers the batches they missed meanwhile;
+    // one the gateway no longer names owes nothing.
+    const asked = new Set(conversations)
+    const withheld = new Set(publication ? conversations.filter((id) => !publication.conversations.has(id)) : [])
     if (publication) conversations = conversations.filter(id => publication.conversations.has(id))
+    for (const id of this.#watching?.withheld ?? []) if (asked.has(id) && !withheld.has(id)) this.#rereadOwed.add(id)
+    for (const id of this.#rereadOwed) if (!asked.has(id)) this.#rereadOwed.delete(id)
     const before = this.#watching?.link === link ? this.#watching.forms : {}
     for (const conversation of conversations) {
       const form = forms[conversation] ?? WHOLE_LIVE_FORM
       const was = before[conversation] ?? WHOLE_LIVE_FORM
       if (form !== was) hostLog("sync", "a watched conversation's watchers read another live form; its updates go in it from now", { conversation, form, was })
     }
-    this.#watching = { link, conversations: new Set(conversations), forms }
+    this.#watching = { link, conversations: new Set(conversations), withheld, forms }
     for (const conversation of this.#kept.conversations()) this.#keepFor(conversation)
     if (after) {
       // What the gateway relayed may be numbered past this host's numbers (`KeptUpdates.relayed`): they go on above it.
@@ -1690,7 +1727,7 @@ export class SessionPublisher {
     // A cloud Thread's readers follow its stream, not the conversation's: on its machine the same hint goes there too.
     this.#threadPassing?.({ type: hint.type, conversation: hint.conversationId, payload: JSON.stringify(hint) })
     const current = this.#watched(hint.conversationId)
-    const direct = this.#direct?.watches(hint.conversationId) ? this.#direct : undefined
+    const direct = this.#directWatching(hint.conversationId)
     // Older gateways would keep a normal live frame. Send none: the preview keeps polling until real delivery proves
     // the hint path. Passing state takes neither the host's n nor a gateway tail slot, including the ready handshake.
     const gateway = current && current.served.version >= EPHEMERAL_LIVE_VERSION ? current : undefined
@@ -1710,6 +1747,12 @@ export class SessionPublisher {
     for (const [conversation, last] of Object.entries(said.after)) {
       const kept = this.#watching.conversations.has(conversation) ? this.#kept.after(conversation, last) : undefined
       if (!kept) continue
+      // Watched, but not published here now: none of it goes, and its watchers read it again once it is if a batch went
+      // by meanwhile, kept or given up. Where only steps went by there's nothing to read again, as below.
+      if (!this.#watched(conversation)) {
+        if (kept.batch !== undefined) this.#rereadOwed.add(conversation)
+        continue
+      }
       // Kept still, past what the gateway relayed: a direct watcher further back is resumed from it.
       const { missed } = kept
       if (!missed.length) continue
@@ -1725,14 +1768,18 @@ export class SessionPublisher {
         const line = notice && gatewayEventLine("event", notice)
         if (line && line.fit !== "too-large") {
           current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
+          // The notice is to read it as it is now, so a reread owed for a batch skipped before it is paid with it too.
+          this.#rereadOwed.delete(conversation)
           this.#notices += 1
           hostLog("sync", "a watched conversation missed more than was kept on a new link; its watchers read it again", { conversation, missed: missed.length })
           continue
         }
         // No notice: what only direct watchers were sent can't go in its place, and the rest without it would leave a
-        // gap the gateway's numbering doesn't show. None of it goes, and the log says so. A kept direct update is a
-        // batch, whose line a notice is always made from, so this guards against what can't happen today.
+        // gap. None of it goes, the log says so, and its watchers read the conversation again at its next batch. A kept
+        // direct update is a batch, whose line a notice is always made from, so this guards against what can't happen
+        // today.
         if (missed.some((update) => update.direct)) {
+          this.#rereadOwed.add(conversation)
           hostWarn("sync", "a watched conversation's missed updates hold one only direct watchers read, and no notice could be made; none went again", { conversation, missed: missed.length })
           continue
         }
@@ -1794,8 +1841,15 @@ export class SessionPublisher {
     // went by; kept and sent only while watched through the gateway or directly, and sent now on the gateway's link if
     // that's the one up.
     if (this.#passed(conversation)) return
-    // A direct watch or a subscription from before an account change is not a history grant.
-    if (event.type === "live-batch" && this.#publication && !this.#publication().conversations.has(conversation)) return this.#kept.skip(conversation)
+    // A direct watch or a subscription from before an account change is not a history grant: nothing of a conversation
+    // not published here goes, a batch, a move's step or any other (nor a call's steps or an app's hint:
+    // `#directWatching`, `#watched`). It's numbered all the same, and the gateway's watchers, which missed a batch, read
+    // the conversation again at its next one once it's published again. A missed step alone needs no reread, as on a
+    // new link (`#resend`): a move's next step says where it stands.
+    if (!this.published(conversation)) {
+      if (event.type === "live-batch" && this.#watching?.conversations.has(conversation) === true) this.#rereadOwed.add(conversation)
+      return this.#kept.skip(conversation)
+    }
     const line = gatewayEventLine(channel, event)
     if (line.fit === "too-large") {
       this.#kept.skip(conversation)
@@ -1821,7 +1875,9 @@ export class SessionPublisher {
       // The gateway's line: a page only some of its watchers read goes there as the notice to read it again
       // (`relayedPage`); direct watchers, the person's own devices, get the page. A batch's line always goes, whole or
       // as the notice; one that didn't would go as an update too large for the gateway does, numbered and not kept.
-      const relayedEvent = relayed?.() ?? event
+      // Owed (`#admitPublished`): the batch goes to the gateway's watchers as the notice to read the conversation again.
+      const owed = event.type === "live-batch" && this.#rereadOwed.delete(conversation) ? historyChangedNotice(event) : null
+      const relayedEvent = owed ?? relayed?.() ?? event
       const relayedLine = relayedEvent === event ? line : gatewayEventLine(channel, relayedEvent)
       if (relayedLine.fit === "too-large") return
       const relayedLines = relayedEvent === event ? lines : liveLines(relayedEvent, gatewayForm)
@@ -1994,7 +2050,7 @@ export class SessionPublisher {
     // A cloud Thread's readers follow its stream, not the conversation's: on its machine the same steps go there too.
     this.#threadPassing?.(routed)
     const current = this.#watched(conversation)
-    const direct = this.#direct?.watches(conversation) ? this.#direct : undefined
+    const direct = this.#directWatching(conversation)
     if (!current && !direct) return
     const line = gatewayEventLine("event", routed)
     if (line.fit !== "whole") return
@@ -2002,11 +2058,20 @@ export class SessionPublisher {
     current?.served.ephemeral(conversation, Payload.encoded(line.text))
   }
 
-  /** The current link, when another device watches `conversation` on it. */
+  /** The device's direct watchers, when one watches `conversation` and this host publishes it now (`published`). */
+  #directWatching(conversation: string): DirectSink | undefined {
+    return this.#direct?.watches(conversation) === true && this.published(conversation) ? this.#direct : undefined
+  }
+
+  /**
+   * The current link, when another device watches `conversation` on it and this host publishes it now: the one way
+   * anything of a conversation goes to the gateway (a batch, a move's or a call's steps, an app's hint, what a new link
+   * sends again), so nothing of one unpublished since the gateway said what it watches goes.
+   */
   #watched(conversation: string | undefined): SessionLink | undefined {
     const current = this.#current
     if (!conversation || !current || this.#watching?.link !== current.link || !this.#watching.conversations.has(conversation)) return undefined
-    return current
+    return this.published(conversation) ? current : undefined
   }
 }
 

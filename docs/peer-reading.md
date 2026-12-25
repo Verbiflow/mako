@@ -852,6 +852,31 @@ the person's own devices. What only direct watchers were sent is never sent to t
 that watches the conversation again from an earlier update (a host that started again, a conversation
 published again) is told to read it again instead (`KeptUpdate.direct`).
 
+A conversation the gateway says another device watches, which this host doesn't publish yet (a launch
+whose owner isn't recorded yet, a Fin still pending), is withheld from the gateway and kept aside
+(`SessionPublisher.watch`). Its publication is read again only for it, at each of its updates: once it's
+published it's watched as the gateway said, and its next batch goes to the gateway's watchers as the
+numbered notice to read the conversation again, as they were sent nothing meanwhile and the gateway's
+numbering doesn't show it (`#admitPublished`). Before, it stayed silent to them until the gateway next
+said what it watches, which it does only when a watcher comes or goes or the link changes.
+
+Nothing of a conversation this host doesn't publish goes to the gateway or to the device's direct
+watchers, whenever it stopped being published: not a batch, a move's step, a running call's steps, an
+app's hint, what a new link sends again, or what a direct watcher resuming is sent of what it missed.
+Each of these is sent to the gateway only through the one check of whether it watches the conversation
+and this host publishes it at that moment (`#watched`). To direct watchers, batches and a move's steps
+stop at the same check of publication in `SessionPublisher.event`; a running call's steps and an app's
+hints go only while this host publishes it (`#directWatching`); and a watcher resuming is sent nothing
+kept of a conversation unpublished now, but told to read it again, which asks whether it's published, as
+a direct tail through the gateway (`mako:direct-tail`) is. Before, only batches were
+checked: a conversation unpublished between the gateway's watches still sent it the rest, and its direct
+watchers, devices of the same account, still heard its calls' steps and its app's hints. An update that
+isn't sent is still numbered. A conversation that missed a batch while unpublished, between the gateway's
+watches or across a new link, sends its next batch as the notice to read it again (`#rereadOwed`), once:
+a new link's notice settles it too. One that missed only a move's step doesn't, as a new link sends no
+notice for steps alone: the move's next step says where it stands. Before, its watchers missed the batches
+in between, and nothing told them. A conversation published after its last batch waits for its next one.
+
 For older journals the owner remembers up to 512 block positions from the pages it served.
 Each read checks the current row again. Without a position it checks only the last 80 blocks,
 with a 2 MiB budget on disk. No migration or background scan is needed.
