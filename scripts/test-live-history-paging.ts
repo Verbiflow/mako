@@ -236,9 +236,12 @@ const id = source.session.id
 const reader = new LiveHistoryReader()
 let gate: Promise<void> | undefined
 let arrived = () => {}
+let snapshotGate: Promise<void> | undefined
+let snapshotArrived = () => {}
 const liveRead: MakoBridge["liveRead"] = async (_id, input) => {
   const result = await reader.read(id, input, async () => source)
   if (input.kind === "earlier" && gate) { arrived(); await gate }
+  if (input.kind === "snapshot" && snapshotGate) { snapshotArrived(); await snapshotGate }
   return result
 }
 const bridge = mock.method(getMako(), "liveRead", liveRead)
@@ -403,6 +406,32 @@ try {
   assert.notEqual(changedNativeTool.historyVersion, nativeFull.historyVersion, "Changed native output invalidates its expanded cache")
   await tick()
   console.log("PASS: renderer page/stream merge, stable message identity, lazy detail and reconnect fencing")
+  // An earlier page asked for while the conversation is read again (an owner back, a repair completed) is put before
+  // what that read draws, not drawn and then taken away when the read lands over the window it began with.
+  source.epoch = startNamed((steers += 1))
+  source.base = null
+  source.baseCoveredBlocks = 0
+  source.blocks = Array.from({ length: 400 }, (_, n) => ({ type: "text" as const, id: `again-${n}`, text: `Again ${n}.` }))
+  await hydrateLive(id)
+  const newest = acpStore.get().conversations[id]!.history!.blockStart
+  assert.ok(newest > 0 && acpStore.get().conversations[id]!.history!.before, "the newest page has earlier ones")
+  source.revision++
+  source.blocks = [...source.blocks, { type: "text", id: "again-new", text: "Written while the owner was away." }]
+  const landed = Promise.withResolvers<void>()
+  const reading = Promise.withResolvers<void>()
+  snapshotGate = landed.promise
+  snapshotArrived = reading.resolve
+  const again = hydrateLive(id, false, false, false, "listed-again")
+  await reading.promise
+  snapshotGate = undefined
+  const page = loadEarlierLive(id)
+  for (let turn = 0; turn < 5; turn++) await tick()
+  landed.resolve()
+  await Promise.all([again, page])
+  const paged = acpStore.get().conversations[id]!
+  assert.ok(paged.history!.blockStart < newest, "the earlier page stays before the newest one")
+  assert.equal(paged.blocks.at(-1)?.id, "again-new", "and the read's news is drawn")
+  console.log("PASS: an earlier page asked for during a reread stays drawn once the reread lands")
 } finally { bridge.mock.restore(); Reflect.deleteProperty(globalThis, "window") }
 
 // A legacy retained native base with earlier pages still uses the original
