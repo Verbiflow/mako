@@ -216,22 +216,31 @@ Four rules hold this together, and each has a specific failure it prevents:
   the record holds at the start of a reply opens it under the place of the
   words that follow (a marker or prompt only the record holds takes none). A
   base page that begins after the live part is stamped as the whole base is,
-  so its items keep their names once the pages before it are read in; it is
-  aligned from its end, which is the stream's, so an item of the turn it begins
-  inside of stands for none of an earlier turn's that reads alike. The whole base
-  is aligned from its end too, so where two items alike could each be the other
-  side's, a page and the whole pick the same one. The stream's items before what
-  the page holds cost that alignment nothing, and it reads only as much of the
-  stream's end as it can reach: the page's items and the 2,000 differences an
-  alignment is attempted for, from a turn's start. A page of 200 entries of a
-  conversation of 180,000 blocks merges in about a millisecond, as one of 3,000
-  does; before, a page that began thousands of items after the live part
-  couldn't be aligned and named nothing, and then took time in proportion to
-  the stream and failed past about 125,000 blocks. From the page's first pair
-  back, its first items pair with the stream's before it, over what the harness
-  declares only its stream holds (Codex's warnings and retries), as the whole
-  pairs them: else leaving them unpaired was as short, and the page named its
-  first prompt by no block and left out its turn's warnings. A call
+  so its items keep their names once the pages before it are read in, and a
+  desk holds no name twice, whichever pages it read and in whatever order. Both
+  are aligned a turn at a time: the prompts first, then each turn's items from
+  the turn's end, so no item pairs with another turn's however its words read,
+  and where two items alike could each be the other side's, a page and the
+  whole pick the stream's latest. A page pairs the prompts it ends with alike,
+  as the whole does, and from the first of them on reads as the whole does.
+  What it holds before that prompt is the end of a turn whose start it doesn't
+  hold. That part pairs from the turn's end back, passing what the harness
+  declares only its stream holds (Codex's warnings and retries), a call the
+  turn was cut off under, a turn Devin failed and was sent again, and what only
+  the record holds of a kind the turn didn't stream. It stops at the first item
+  that differs otherwise, or at the turn's prompt. What it leaves unpaired keeps
+  its own name, and so do its first words and a reply's place that an entry
+  only the record holds would take, since the part of the turn before the page
+  could hold either. Before, a page's first item could pair with an earlier
+  turn's block, and a desk that read that page held the block's name twice.
+  The stream's items before what the page holds cost its alignment nothing,
+  and it reads only as much of the stream's end as it can reach: the page's
+  items and the 2,000 differences an alignment is attempted for, from a turn's
+  start. A page of 200 entries of a conversation of 180,000 blocks merges in
+  one to two milliseconds, as one of 3,000 does; before, a page that began
+  thousands of items after the live part couldn't be aligned and named
+  nothing, and then took time in proportion to the stream and failed past
+  about 125,000 blocks. A call
   keeps its live id beside its place where the record names it otherwise
   (OpenCode's `ses_…:call_1`, kept as `call_1`: `liveId`), and a steer names its
   prompt by the request it streamed with. A merge over a base it stamped before
