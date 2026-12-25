@@ -707,7 +707,8 @@ test("a machine that woke keeps a connection that survived its pause, and replac
   })
   const replacedMs = Date.now() - woke
   assert.ok(replacedMs >= 1_400, `replaced only once the probe went unanswered (${replacedMs} ms)`)
-  assert.ok(waits.includes(1_500), `the probe that ran out was its 1.5 s: ${waits.filter((ms) => ms >= 1_000).join(", ")} ms`)
+  // Its 1.5 s run past the connection's round trip, a few milliseconds on loopback.
+  assert.ok(waits.some((ms) => ms >= 1_500 && ms < 1_600), `the probe that ran out was its 1.5 s past the round trip: ${waits.filter((ms) => ms >= 1_000).join(", ")} ms`)
   assert.equal(cloud.upgrades(), before + 1, "by the successor opened at the wake, with no connection opened after the probe")
   await agent.until("the agent told the link is back", () => agent.state()?.lastWake?.how === "replaced")
 })
