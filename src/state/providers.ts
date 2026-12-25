@@ -151,11 +151,14 @@ function admit(profile: HarnessProfile, cwd: string): void {
   // A borrowed catalog answers while discovery runs; it never replaces the
   // workspace's own report if that has already landed.
   if (profile.pending && previous && !previous.pending) return
-  const failed = !profile.available || Boolean(profile.configurationError)
   const replacing = previousAccount.has(key)
   if (!profile.pending) previousAccount.delete(key)
+  const failed = !profile.available || Boolean(profile.configurationError)
+  // Only a failed report with no models keeps the last one. One with models is shown as it came: the host's own last
+  // discovered settings with its notice (adding this one said the same thing twice), or a discovery that answered
+  // with a warning, such as a harness with no default model, whose fresh list the old one used to hide.
   const observed =
-    previous?.available && failed && !replacing
+    previous?.available && failed && !profile.models.length && !replacing
       ? {
           ...previous,
           configurationError: `${profile.configurationError ?? profile.error ?? "Settings refresh failed."} Showing the last reported settings.`,
