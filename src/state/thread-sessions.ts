@@ -530,6 +530,8 @@ export interface SessionPlace {
   /** The agent the draft starts with, unless it already has a pick of its own. */
   harness?: string
   access?: SessionDraft["access"]
+  /** A mode the draft mustn't start in, a build's plan mode: a tab the Thread kept in it takes `access` instead. */
+  notIn?: SessionDraft["access"]
 }
 
 /**
@@ -567,10 +569,14 @@ export function placeOf(live: AcpConversation | undefined, ref: ThreadRef | unde
 }
 
 /** The draft beside `place`'s Thread: the one it has, else a fresh one, reusing an empty Session a failed start left. */
-function draftBeside({ thread, cwd, title, harness, access }: SessionPlace): SessionDraft {
+function draftBeside({ thread, cwd, title, harness, access, notIn }: SessionPlace): SessionDraft {
   const { drafts, groups } = threadGroupsStore.get()
   const kept = drafts[thread]
-  if (kept) return kept.harness || !harness ? kept : { ...kept, harness }
+  if (kept) {
+    const named = kept.harness || !harness ? kept : { ...kept, harness }
+    if (!notIn || kept.access?.harness !== notIn.harness || kept.access.mode !== notIn.mode) return named
+    return { ...named, access }
+  }
   const empty = groups[thread]?.sessions.find((session) => !session.started)
   return {
     id: crypto.randomUUID(),

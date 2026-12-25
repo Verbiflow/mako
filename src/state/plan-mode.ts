@@ -507,17 +507,18 @@ export async function buildPlan(source: PlanSource, plan: ProposedPlan): Promise
 }
 
 /**
- * The access a build's new tab starts under: its Thread's, except plan mode, which gives way to the mode leaving it
+ * A build's place, out of plan mode: its Thread's access, except plan mode, which gives way to the mode leaving it
  * returns to (`leavePlanMode`), or to the default for new conversations where there's none. The planning session runs
- * in plan mode, and a tab that started there would plan again.
+ * in plan mode, and so may a tab the Thread kept (pressed + while planning): a tab started there would plan again.
  */
-function outOfPlan(access: SessionPlace["access"], target: ComposerTarget, conversation: AcpConversation | undefined): SessionPlace["access"] {
-  if (!access || access.harness !== target.harness) return access
+function outOfPlan(place: SessionPlace, target: ComposerTarget, conversation: AcpConversation | undefined): SessionPlace {
   const context = planContextFor(target, conversation)
   const { control } = context
-  if (control.kind !== "mode" || access.mode !== control.mode.id) return access
+  if (control.kind !== "mode") return place
+  const notIn = { harness: target.harness, mode: control.mode.id }
+  if (place.access?.harness !== notIn.harness || place.access.mode !== notIn.mode) return { ...place, notIn }
   const mode = leavePlanMode({ modes: context.modes, plan: control.mode.id, kept: context.kept, remembered: returnMode(target), saved: context.saved, defaulted: context.defaulted })
-  return mode ? { harness: access.harness, mode } : undefined
+  return { ...place, access: mode ? { harness: notIn.harness, mode } : undefined, notIn }
 }
 
 /**
@@ -548,7 +549,7 @@ export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPl
   const thread = placeOf(conversation, ref)
   if (!thread) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
   const target = conversation ? liveSettingsTarget(conversation) : ref ? threadSettingsTarget(ref) : undefined
-  const place = target ? { ...thread, access: outOfPlan(thread.access, target, conversation) } : thread
+  const place = target ? outOfPlan(thread, target, conversation) : thread
   // Stopping a running turn takes seconds on a slow link. It stops that conversation by its key, so nothing here moves
   // the screen; whatever the person opens meanwhile stays, and the build waits as a new tab beside the plan's Thread.
   const person = personMoves()
