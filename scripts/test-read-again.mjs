@@ -23,6 +23,10 @@ import { atSize, capturedPage, navigate, wheelUntil, withMotion } from "./lib/te
  *   its view, opened again after the window let go of it, which says it's catching up and isn't asked for again on
  *   each batch meanwhile.
  *
+ * Once the host's read of the list stalls instead (`?…&repairing`, `stall()`), each says this computer couldn't catch up
+ * and offers the one action that reads the list again: a press once it can be read reads each thing once, and a stall
+ * the old host said is forgotten when this desk's host restarts.
+ *
  * Each also when it's shown or asked for again while its read is out, joining that read, and the refusal it shares
  * arrives after the repair completed. While a read waits it says so with nothing to press, a view refused meanwhile
  * raises no notice, and a row closed while it waits stops waiting; one still waiting when this desk's host restarts,
@@ -249,6 +253,11 @@ async function check() {
   assert.ok(await evaluate(`Boolean(${pageCard}.querySelector('button[aria-label="Retry preview of refunds-runbook.html"]'))`), "the page offers to try again")
   assert.ok(await evaluate(`Boolean(${table}.querySelector('[aria-label="Retry refunds.csv"]'))`), "the table offers to try again")
   assert.equal(await evaluate(`${table}.querySelectorAll('[aria-label="Retry refunds.csv"], [aria-label="Refresh refunds.csv"]').length`), 1, "and only that: one action")
+  // At 1280 px the page card's line is whole, not cut off.
+  assert.ok(await evaluate(`(() => {
+    const line = [...${pageCard}.querySelectorAll('span')].find((node) => !node.children.length && ${stalledWords}.test(node.textContent))
+    return Boolean(line) && line.scrollWidth <= line.clientWidth
+  })()`), "the page card says all of it")
   await wait(500)
   await capture("page-and-table-repair-stalled")
   // Tried again while the list still can't be read: stalled again, still offering it.
