@@ -687,7 +687,10 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
       if (window.isDestroyed()) return
       if (packet.channel === "ready") {
         if (sharedPreview && packet.runtime && packet.runtime.instanceId !== runtime.info.instanceId) {
-          void closeClient("exit")
+          void closeClient("exit").catch((error) => {
+            hostWarn("desktop", "a preview whose host changed couldn't close", { error: String(error) })
+            stayOpen(error)
+          })
           return
         }
         if (packet.runtime) runtime = { ...runtime, info: packet.runtime }
