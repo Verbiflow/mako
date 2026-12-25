@@ -1,11 +1,15 @@
 import type { FailureBoundary } from "../contracts/error-message.js"
 
 /**
- * How a call to the cloud failed, for a caller that decides what may cure it: `unreachable` (no answer, or none in
- * time) can be cured by the link answering again; `refused` (a 4xx) and `failed` (a 5xx) by the cloud changing; and
- * `unreadable` (an answer this build can't read) only by the cloud or this build changing.
+ * How a call to the cloud failed, for a caller that decides what may cure it:
+ * - `unreachable`: no answer, or none in time (a timeout here, or a 408, 504 or a proxy's 522/524 there). Cured by the
+ *   cloud answering again.
+ * - `busy`: the cloud said to try later (425, 429, 503). Cured the same way.
+ * - `failed`: any other 5xx, the cloud's own failure. Cured by its server working again.
+ * - `refused`: any other 4xx, a refusal of this request. Cured only by a change: a new link, a sign-in, a relist.
+ * - `unreadable`: an answer this build can't read. Cured only by the cloud or this build changing.
  */
-export type CloudFailure = "unreachable" | "refused" | "failed" | "unreadable"
+export type CloudFailure = "unreachable" | "busy" | "failed" | "refused" | "unreadable"
 
 export class CloudAccountError extends Error {
   readonly failure: CloudFailure
@@ -17,7 +21,32 @@ export class CloudAccountError extends Error {
   }
 }
 
-/** The kind of a call's failure. Anything else a call throws, such as a network's error, came with no answer. */
-export function cloudFailure({ error }: FailureBoundary): CloudFailure {
-  return error instanceof CloudAccountError ? error.failure : "unreachable"
+/** The account a call was for was signed out or switched while it went: no failure of the cloud's. */
+export class SignedOut extends Error {}
+
+/** A call's failure by its answer's status: transient ones apart, as they cure themselves. */
+export function answeredFailure(status: number): CloudFailure {
+  if (status === 408 || status === 504 || status === 522 || status === 524) return "unreachable"
+  if (status === 425 || status === 429 || status === 503) return "busy"
+  return status >= 500 ? "failed" : "refused"
+}
+
+/** What a failure of each kind says when the cloud's answer gives no words of its own. */
+export const FAILURE_WORDS = {
+  unreachable: "The Mako cloud didn't answer in time.",
+  busy: "The Mako cloud is busy just now.",
+  failed: "The Mako cloud couldn't do that just now.",
+  refused: "The Mako cloud refused that.",
+  unreadable: "This version of Mako can't read the Mako cloud's answer.",
+} satisfies Record<CloudFailure, string>
+
+/**
+ * The kind of a call's failure, or undefined for a sign-out or switch while it went. Anything else a call throws, such
+ * as a network's error, came with no answer.
+ */
+export function cloudFailure({ error }: FailureBoundary): CloudFailure | undefined {
+  if (error instanceof SignedOut) return undefined
+  if (error instanceof CloudAccountError) return error.failure
+  // An answer a schema read throws on, as a token's refresh reads its own.
+  return error instanceof Error && error.name === "ZodError" ? "unreadable" : "unreachable"
 }

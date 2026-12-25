@@ -148,7 +148,7 @@ import { accountEventClock, type AccountEventClock, type AccountEventCursors, ty
 import { RequestTraces } from "./request-trace.js"
 import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
-import { CloudAccountError, type CloudFailure } from "./cloud-failure.js"
+import { answeredFailure, CloudAccountError, FAILURE_WORDS, SignedOut } from "./cloud-failure.js"
 import { DIRECT_LIVE_FORM, directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { Agent as HttpsAgent } from "node:https"
 import type WebSocketClient from "ws"
@@ -453,6 +453,8 @@ export type CloudAccountOptions = {
   lending?: { advertisement(): Advertisement | undefined; frames: NonNullable<RuntimeOptions["lending"]>; enrolled(): void }
   /** A connection down this long shows as offline; a shorter blip isn't shown. For tests. */
   offlineAfterMs?: number
+  /** How long a call waits for its answer (`REQUEST_MS`). For tests. */
+  requestMs?: number
   /**
    * False for a command that signs in, reads or signs out and exits (`mako-host join`): no link to the account or as
    * its runtime opens, so it never stands beside a host's own.
@@ -504,10 +506,8 @@ const TakenKeySchema = z.lazy(() => z.object({
 /** The account's switch to move a quiet device's Threads to the cloud by itself (`/v1/handoff/auto-continue`). */
 const AutoContinueSchema = z.lazy(() => z.object({ on: z.boolean() }))
 
-/** A 4xx is the request's refusal, a 5xx the cloud's own failure. */
-const answered = (status: number): CloudFailure => status >= 500 ? "failed" : "refused"
-
-class Removed extends Error {}
+/** The account was signed out or switched under a call: no failure of the cloud's (`SignedOut`). */
+class Removed extends SignedOut {}
 
 type SignIn = {
   server: Server
@@ -2891,7 +2891,7 @@ export class CloudAccounts {
       await this.#removed(reused ? REUSED : REMOVED)
       throw new Removed()
     }
-    if (!response.ok) throw new CloudAccountError(await problemOf(response, "The Mako cloud didn't answer."), answered(response.status))
+    if (!response.ok) throw new CloudAccountError(await problemOf(response, "The Mako cloud didn't answer."), answeredFailure(response.status))
     const refreshed = RefreshSchema.parse(await response.json())
     let next: Stored = { ...stored, account: refreshed.account, device: refreshed.device }
     if (this.#stored !== stored || !this.#enrollment || !hasEventScope(next, this.#enrollment)) throw new Removed()
@@ -2941,7 +2941,7 @@ export class CloudAccounts {
       method,
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
       redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_MS),
+      signal: AbortSignal.timeout(this.#options.requestMs ?? REQUEST_MS),
     }
     // This build reads a borrower in no project (a cloud Thread in no repository): the broker leaves none out of its answers.
     if (path.startsWith("/v1/borrow/")) init.headers[PROJECTLESS_READER.header] = PROJECTLESS_READER.value
@@ -2974,7 +2974,8 @@ export class CloudAccounts {
         const problem = GatewayProblemSchema.safeParse(document).data
         if (problem && isRecoveryProblem(problem)) throw new CloudRecoveryError(problem.outcome === "unknown", problem.conversationId)
       }
-      throw new CloudAccountError(problemWords(ProblemSchema.safeParse(document).data, "The Mako cloud refused that."), answered(response.status))
+      const failure = answeredFailure(response.status)
+      throw new CloudAccountError(problemWords(ProblemSchema.safeParse(document).data, FAILURE_WORDS[failure]), failure)
     }
     return response
   }

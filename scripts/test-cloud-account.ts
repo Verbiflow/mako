@@ -69,7 +69,7 @@ import { GrantedSecrets } from "@mako/host/base/secret-grants"
 import { memorySecrets, secretGrantId } from "@mako/host/base/secrets"
 import { CloudAccounts, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
 import { declareCloudAccountMethods } from "@mako/host/usage/cloud-account-methods"
-import { cloudFailure } from "@mako/host/usage/cloud-failure"
+import { CloudAccountError, cloudFailure, SignedOut } from "@mako/host/usage/cloud-failure"
 import { RequestTraces } from "@mako/host/usage/request-trace"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
@@ -160,7 +160,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   let authorshipAnswers: number | undefined
   let authorshipUnreadable = false
   /** What the account's list is answered with instead of an empty list: a server error, a refusal, a body this build can't read. */
-  let listAnswer: { status: number; body: string } | undefined
+  let listAnswer: { status: number; body: string; holdMs?: number } | undefined
   /** The body of each ask for the heads of a Mac's history, as the cloud read it. */
   const askedHeads: unknown[] = []
   const account = { id: "u1", name: "Ada Lovelace", email: "ada@example.com", image: null, entitlements: ["cloud"] }
@@ -303,7 +303,12 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     if (withdrawal && request.method === "DELETE" && url.pathname === `/v1/accounts/${account.id}/sign-ins/claude/accounts/work`)
       return send(await withdrawal(), "")
     if (request.method === "GET" && url.pathname === `/v1/accounts/${account.id}/sign-ins`) return send(200, JSON.stringify({ signIns: [], kept: [] }))
-    if (url.pathname === "/v1/sessions" && request.method === "GET") return listAnswer ? send(listAnswer.status, listAnswer.body) : send(200, JSON.stringify({ sessions: [], seq: 0 }))
+    if (url.pathname === "/v1/sessions" && request.method === "GET") {
+      const answer = listAnswer
+      if (!answer) return send(200, JSON.stringify({ sessions: [], seq: 0 }))
+      if (answer.holdMs) return void setTimeout(() => send(answer.status, answer.body), answer.holdMs).unref()
+      return send(answer.status, answer.body)
+    }
     // A cloud without the history: the ask is read, as the cloud's strict reader does, and answered 404.
     if (url.pathname === "/v1/sessions/history/heads" && request.method === "POST") {
       askedHeads.push(await json(request))
@@ -528,7 +533,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     answerDisconnect: (status: number) => { disconnectStatus = status },
     offerDeviceLink: (enabled: boolean | null) => { deviceLink = enabled },
     answerAuthorship: (status: number) => { authorshipAnswers = status },
-    answerListings: (answer: { status: number; body: string } | undefined) => { listAnswer = answer },
+    answerListings: (answer: { status: number; body: string; holdMs?: number } | undefined) => { listAnswer = answer },
     askedHeads,
     loseAuthorshipAnswers: (lost: boolean) => { authorshipUnreadable = lost },
     url,
@@ -801,16 +806,32 @@ test("a write put on a kept connection the cloud closed as it arrived is never s
   } finally { await mac.accounts.close() }
 })
 
-test("a list read that fails says how: refused, the cloud's own failure, or an answer this build can't read", async () => {
+test("a list read that fails says how: no answer in time, busy, refused, the cloud's own failure, or an answer this build can't read", async () => {
   const cloud = await fakeCloud()
   const logged: Array<Record<string, string | number | boolean>> = []
-  const mac = await signedIn(cloud, { log: (message, fields) => message === "cloud request" && fields && void logged.push(fields) })
+  const mac = await signedIn(cloud, { requestMs: 300, log: (message, fields) => message === "cloud request" && fields && void logged.push(fields) })
   try {
-    const listed = () => mac.accounts.sessionListings().then(() => "listed", (error: Error) => cloudFailure({ error }))
+    const failed = () => mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+    const listed = () => failed().then((error) => error ? cloudFailure({ error }) : "listed")
     cloud.answerListings({ status: 503, body: JSON.stringify({ title: "Down for a moment" }) })
+    assert.equal(await listed(), "busy")
+    cloud.answerListings({ status: 500, body: JSON.stringify({ title: "Its database is down" }) })
     assert.equal(await listed(), "failed")
     cloud.answerListings({ status: 403, body: JSON.stringify({ title: "Not this account's" }) })
     assert.equal(await listed(), "refused")
+    // Statuses that say the answer will come, or that none came in time, aren't refusals.
+    for (const [status, kind] of [[408, "unreachable"], [425, "busy"], [429, "busy"], [504, "unreachable"], [522, "unreachable"], [524, "unreachable"], [502, "failed"], [404, "refused"]] as const) {
+      cloud.answerListings({ status, body: "" })
+      assert.equal(await listed(), kind, `${status} is ${kind}`)
+    }
+    // With no words of the cloud's own, each says what it is: a server's failure isn't called a refusal.
+    cloud.answerListings({ status: 500, body: "" })
+    assert.equal((await failed())?.message, "The Mako cloud couldn't do that just now.")
+    cloud.answerListings({ status: 403, body: "" })
+    assert.equal((await failed())?.message, "The Mako cloud refused that.")
+    // An answer slower than a call waits is no answer: what the slow link's read turns into.
+    cloud.answerListings({ status: 200, body: JSON.stringify({ sessions: [], seq: 1 }), holdMs: 1_000 })
+    assert.equal(await listed(), "unreachable")
     cloud.answerListings({ status: 200, body: JSON.stringify({ sessions: "not a list", seq: 1 }) })
     assert.equal(await listed(), "unreadable")
     assert.equal(await listed(), "unreadable")
@@ -822,6 +843,13 @@ test("a list read that fails says how: refused, the cloud's own failure, or an a
     assert.deepEqual(logged.filter((fields) => fields.stage === "answer").map((fields) => [fields.route, fields.outcome, fields.reason, fields.status, fields.at]),
       [["sessions.list", "failed", "unreadable", 200, "sessions"]])
   } finally { await mac.accounts.close() }
+})
+
+test("a failure says its kind: a refusal by default, none for a sign-out, and no answer for anything else", () => {
+  assert.equal(cloudFailure({ error: new CloudAccountError("Not this account's.") }), "refused", "an unclassified answer is a refusal")
+  assert.equal(cloudFailure({ error: new SignedOut() }), undefined, "a sign-out or switch under a call is no failure of the cloud's")
+  assert.equal(cloudFailure({ error: new TypeError("fetch failed") }), "unreachable", "a network's error came with no answer")
+  assert.equal(cloudFailure({ error: Object.assign(new Error("Invalid input"), { name: "ZodError" }) }), "unreadable", "an answer a schema couldn't read")
 })
 
 test("a read goes out twice at most, however many kept connections the cloud closed", async () => {

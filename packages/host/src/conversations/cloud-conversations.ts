@@ -4196,10 +4196,14 @@ export class CloudConversations {
           // read again: one that heard no answer, the link's next pong; a refusal, a server's failure or an answer this
           // build can't read, only a change: a new link, a wake, a gap, another account, or a relist.
           // Never on a timer. The sync area says it's failing meanwhile, a line each time how it fails changes.
-          const last = this.#listFailure
-          const failed = { kind: cloudFailure({ error }), since: last?.since ?? Date.now(), reads: (last?.reads ?? 0) + 1, pongTried: last?.pongTried ?? false }
-          this.#listFailure = failed
-          this.#options.readings?.listRead({ failed: failed.kind, error: errorMessage({ error }), reads: failed.reads, failingMs: Date.now() - failed.since })
+          // A sign-out or switch under it is no failure: the account's change reads the list again.
+          const kind = cloudFailure({ error })
+          if (kind !== undefined) {
+            const last = this.#listFailure
+            const failed = { kind, since: last?.since ?? Date.now(), reads: (last?.reads ?? 0) + 1, pongTried: last?.pongTried ?? false }
+            this.#listFailure = failed
+            this.#options.readings?.listRead({ failed: failed.kind, error: errorMessage({ error }), reads: failed.reads, failingMs: Date.now() - failed.since })
+          }
         }
         // A newer link or wake joined this read. Its own request is still due even when the old link failed.
         if (!this.#ownerCheck.behind(generation)) return
