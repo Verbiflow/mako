@@ -411,7 +411,8 @@ without being adopted, and a prompt it held that the window then holds, as a
 request, a transfer or a steer the host took, isn't staged again beside it
 (`holdsPrompt`). A capture or a conditional take that declines it, or takes
 less of it, still has it applied through the door wherever the door would take
-it (`behind`): over an older revision of the same start, an older start, the
+it (`behind`): over a window still starting the conversation or holding it at
+no revision, an older revision of the same start, an older start, the
 account's copy, or a start the window can't place. It goes through only once,
 never over a window already at it. The held batches start no read of their
 own while a permanent failure is on record, so nothing else would bring the
