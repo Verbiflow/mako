@@ -2,8 +2,7 @@ import { assetDigest, PEER_IMAGE } from "../contracts/retained-image.js"
 import { imageReference } from "./tool-images.js"
 import { journalId } from "../contracts/placed-view.js"
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs"
-import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -69,11 +68,12 @@ export const ReadingBusy = z.lazy(() => z.union([
 ]))
 
 /**
- * What SQLite refuses with for the state of the file, not of the statement: busy or locked (5, 6), read-only (8), an I/O
- * error (10), damaged (11, 26), full (13) or can't be opened (14). A statement's own error (1, a constraint, a mismatch)
- * is a fault in this code and is thrown where a test sees it.
+ * What SQLite refuses with for the state of the file or the machine, not of the statement: busy or locked (5, 6, and
+ * 15, a lock on the log it gave up on), refused access (3) or read-only (8), out of memory (7), an I/O error (10),
+ * damaged (11, 26), full (13) or can't be opened (14). A statement's own error (1, a constraint, a mismatch) is a fault
+ * in this code and is thrown where a test sees it.
  */
-const STORE_STATES: readonly number[] = [5, 6, 8, 10, 11, 13, 14, 26]
+const STORE_STATES: readonly number[] = [3, 5, 6, 7, 8, 10, 11, 13, 14, 15, 26]
 const StoreFailure = z.lazy(() => z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.int().refine(code => STORE_STATES.includes(code & 255)) }))
 
 /**
@@ -85,34 +85,48 @@ const StoreFailure = z.lazy(() => z.object({ code: z.literal("ERR_SQLITE_ERROR")
 export const StoreRefusal = z.lazy(() => z.union([
   z.instanceof(PinnedLog).transform(() => ({ why: "busy", outcome: "held", code: "pinned-log" }) as const),
   StoreFailure.transform(({ errcode: code }) => {
-    const why = [5, 6].includes(code & 255) ? "busy" : (code & 255) === 8 ? "read-only" : (code & 255) === 13 ? "full"
+    const why = [5, 6, 15].includes(code & 255) ? "busy" : [3, 8].includes(code & 255) ? "read-only" : (code & 255) === 13 ? "full"
       : [11, 26].includes(code & 255) ? "damaged" : "unusable"
     return { why, outcome: why === "busy" || why === "read-only" ? "held" : "failed", code } as const
   }),
 ]))
 
 /**
- * An owner's refusal neither file could take, kept beside them so the next open records it before anything is read.
- * Like a pending withdrawal it holds digests only: no display data, plaintext identity or grant.
+ * Owners' refusals neither of the store's files could take, kept in a database of their own beside them, which every
+ * open reads before anything else: their copies are left out of every read (`readable`) whether or not the store can
+ * record them yet. Like a pending withdrawal it holds digests only: no display data, plaintext identity or grant.
+ * SQLite keeps each hold whole and durable (`synchronous=EXTRA`), and two hosts on one folder add theirs in turn. A
+ * reason this build doesn't know (a later build's) still hides its copy, and stays for the build that knows it.
  */
-const HELD_REFUSALS = "peer-refusals-held.json"
-const HeldRefusals = z.lazy(() => z.array(z.object({
-  id: z.string(), account: z.string(), device: z.string(), reason: z.enum(["sharing", "placement"]),
-})))
+const HELD_REFUSALS = "peer-refusals-held.db"
+/** At most 1 MiB, thousands of refusals: past it a refusal isn't kept, and that is logged (`holdRefusal` throws). */
+const HELD_PAGES = 256
+const PEER_REFUSALS: readonly string[] = ["sharing", "placement"] satisfies readonly PeerRefusal[]
+
+function openHeld(path: string): DatabaseSync {
+  const db = new DatabaseSync(path)
+  try {
+    db.exec(`PRAGMA busy_timeout=5000; PRAGMA synchronous=EXTRA; PRAGMA max_page_count=${HELD_PAGES};`)
+    return db
+  } catch (error) {
+    db.close()
+    throw error
+  }
+}
 
 /**
  * Keeps an owner's refusal of `key` beside the store in `folder` for its next open, saying whether it wasn't kept already.
  * For when neither of the store's files can take it, or the cache is closed: nothing reads the copy this launch, and
- * the next open withdraws it before it reads.
+ * no later open reads it.
  */
 export function holdRefusal(folder: string, key: PeerReadingKey, reason: PeerRefusal): boolean {
-  const path = join(folder, HELD_REFUSALS)
-  const held = existsSync(path) ? HeldRefusals.safeParse(JSON.parse(readFileSync(path, "utf8"))).data ?? [] : []
-  const id = readingId(key)
-  if (held.some(each => each.id === id && each.reason === reason)) return false
-  writeFileAtomicallySync(path, JSON.stringify([...held.filter(each => each.id !== id),
-    { id, account: digest(key.account), device: digest(key.device), reason }]))
-  return true
+  const db = openHeld(join(folder, HELD_REFUSALS))
+  try {
+    db.exec("CREATE TABLE IF NOT EXISTS held (id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, reason TEXT NOT NULL) WITHOUT ROWID")
+    return db.prepare(`INSERT INTO held VALUES (?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET account=excluded.account, device=excluded.device, reason=excluded.reason
+      WHERE reason IS NOT excluded.reason`).run(readingId(key), digest(key.account), digest(key.device), reason).changes !== 0
+  } finally { db.close() }
 }
 
 const Stored = z.lazy(() => z.object({ body: z.string(), tail: z.number() }).optional())
@@ -316,9 +330,13 @@ export class PeerReadingStore {
     if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name='listed'").get())
       this.#write(() => this.#db.exec("ALTER TABLE copies ADD COLUMN listed TEXT"))
     this.#listOlderCopies()
-    this.#recordHeld()
+    this.#db.exec("CREATE TEMP TABLE held (id TEXT PRIMARY KEY, account TEXT, device TEXT, reason TEXT) WITHOUT ROWID")
+    const readable = this.#readHeld()
+    const noneRead = !readable && !this.#letGoOfAll()
     this.#db.exec(`CREATE TEMP VIEW readable AS SELECT * FROM copies
-      WHERE retired=0 AND NOT EXISTS (SELECT 1 FROM access.pending p WHERE p.id=copies.id)`)
+      WHERE retired=0 AND NOT EXISTS (SELECT 1 FROM access.pending p WHERE p.id=copies.id)
+      AND NOT EXISTS (SELECT 1 FROM temp.held h WHERE h.id=copies.id)${noneRead ? " AND 0" : ""}`)
+    if (readable) this.#recordHeld()
   }
 
   /**
@@ -331,14 +349,91 @@ export class PeerReadingStore {
    * revision (`copyListed`), and every other copy opens as it would.
    */
   /**
-   * Records the refusals kept beside the store (`holdRefusal`) as any other, then lets the file go. One the store can't
-   * take yet fails the open, so the cache reads nothing until a later one can.
+   * Reads the refusals kept beside the store (`holdRefusal`) into `temp.held`, which every read leaves out, saying
+   * whether it could: a file it can't read may have named any copy.
+   */
+  #readHeld(): boolean {
+    if (!this.#held || !existsSync(this.#held)) return true
+    try {
+      const db = openHeld(this.#held)
+      try {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='held'").get()) return true
+        const keep = this.#db.prepare("INSERT OR REPLACE INTO temp.held VALUES (?,?,?,?)")
+        for (const { id, account, device, reason } of db.prepare("SELECT id, account, device, reason FROM held").all())
+          keep.run(id, account, device, reason)
+        return true
+      } finally { db.close() }
+    } catch (error) {
+      // Never log a database error that might include conversation text.
+      hostWarn("peer-reading", "Could not read the owners' refusals kept beside the local reading cache.", {
+        correlationId: null, op: "peer-reading", stage: "held", outcome: "failed", code: z.object({ errcode: z.int() }).safeParse(error).data?.errcode ?? null,
+      })
+      return false
+    }
+  }
+
+  /**
+   * Records each refusal held beside the store as any other, then takes it from the file. One the store can't take yet
+   * stays held, its copy still left out of every read, for a later open to record.
    */
   #recordHeld(): void {
-    if (!this.#held || !existsSync(this.#held)) return
-    for (const { id, account, device, reason } of HeldRefusals.parse(JSON.parse(readFileSync(this.#held, "utf8"))))
-      this.#refuse(id, account, device, reason)
-    rmSync(this.#held, { force: true })
+    const held = this.#db.prepare("SELECT id, account, device, reason FROM temp.held").all()
+    const recorded: Array<{ id: string; reason: string }> = []
+    let waiting: unknown
+    for (const { id, account, device, reason } of held) {
+      if (typeof id !== "string" || typeof account !== "string" || typeof device !== "string" || typeof reason !== "string") continue
+      if (!PEER_REFUSALS.includes(reason)) continue
+      try {
+        this.#refuse(id, account, device, reason === "sharing" ? "sharing" : "placement")
+        recorded.push({ id, reason })
+      } catch (error) { waiting = error }
+    }
+    if (waiting !== undefined) {
+      const failure = StoreRefusal.safeParse(waiting).data
+      // Never log a database error that might include conversation text.
+      ;(failure?.outcome === "held" ? hostLog : hostWarn)("peer-reading", "Kept owners' refusals beside the local reading cache until its store can record them.", {
+        correlationId: null, op: "peer-reading", stage: "held", outcome: failure?.outcome ?? "failed", why: failure?.why ?? "fault",
+        code: failure?.code ?? z.object({ errcode: z.int() }).safeParse(waiting).data?.errcode ?? null, count: held.length - recorded.length,
+      })
+    }
+    if (!recorded.length || !this.#held) return
+    // Only the hold this open recorded: another host may have held it again since, for another reason.
+    try {
+      const db = openHeld(this.#held)
+      try {
+        const drop = db.prepare("DELETE FROM held WHERE id=? AND reason=?")
+        db.exec("BEGIN IMMEDIATE")
+        for (const { id, reason } of recorded) drop.run(id, reason)
+        db.exec("COMMIT")
+      } finally { db.close() }
+    } catch (error) {
+      // Recorded already: the next open records them again, which changes nothing.
+      hostLog("peer-reading", "Left recorded refusals beside the local reading cache for the next open.", {
+        correlationId: null, op: "peer-reading", stage: "held", outcome: "held", code: z.object({ errcode: z.int() }).safeParse(error).data?.errcode ?? null,
+      })
+    }
+    const settled = this.#db.prepare("DELETE FROM temp.held WHERE id=?")
+    for (const { id } of recorded) settled.run(id)
+  }
+
+  /**
+   * The refusals kept beside the store couldn't be read, so any copy may be one an owner refused: none is read, and
+   * every copy is let go of (it's only a cache), after which the file goes; saying whether they were. A store that
+   * can't let them go yet reads none of them this launch, and tries again on the next open.
+   */
+  #letGoOfAll(): boolean {
+    try {
+      this.#write(() => this.#db.exec("UPDATE copies SET retired=1 WHERE retired=0"))
+    } catch (error) {
+      const failure = StoreRefusal.safeParse(error)
+      if (!failure.success) throw error
+      ;(failure.data.outcome === "held" ? hostLog : hostWarn)("peer-reading", "The local reading cache reads no saved copy until it can let them go.", {
+        correlationId: null, op: "peer-reading", stage: "held", outcome: failure.data.outcome, why: failure.data.why, code: failure.data.code,
+      })
+      return false
+    }
+    if (this.#held) for (const each of [this.#held, `${this.#held}-journal`]) rmSync(each, { force: true })
+    return true
   }
 
   #listOlderCopies(): void {
@@ -502,6 +597,13 @@ export class PeerReadingStore {
   }
 
   #withdrawScope(where: "account<>?" | "device=?", hash: string): void {
+    // Each launch withdraws other accounts' copies: with none there, it writes nothing, so a store that can't be
+    // written still opens.
+    if (!this.#db.prepare(`SELECT 1 FROM copies WHERE retired=0 AND ${where} UNION ALL SELECT 1 FROM refusals WHERE ${where}
+      UNION ALL SELECT 1 FROM access.pending WHERE ${where} LIMIT 1`).get(hash, hash, hash)) {
+      this.#resetOffers()
+      return
+    }
     this.#withdraw(() => {
       this.#db.prepare(`DELETE FROM refusals WHERE ${where}`).run(hash)
       this.#db.prepare(`UPDATE copies SET retired=1 WHERE ${where}`).run(hash)
@@ -516,7 +618,20 @@ export class PeerReadingStore {
   /** A stale listing can outlive a refusal and still offer a queue even without a single page. */
   refuse(key: PeerReadingKey, reason: PeerRefusal): boolean {
     if (this.refusal(key) === reason) return false
-    this.#refuse(readingId(key), digest(key.account), digest(key.device), reason)
+    const id = readingId(key)
+    this.#refuse(id, digest(key.account), digest(key.device), reason)
+    // Recorded now, a hold of an earlier refusal of the same copy is older and goes, or the next open would record it.
+    if (this.#held && this.#db.prepare("DELETE FROM temp.held WHERE id=?").run(id).changes) {
+      try {
+        const db = openHeld(this.#held)
+        try { db.prepare("DELETE FROM held WHERE id=?").run(id) } finally { db.close() }
+      } catch (error) {
+        // The next open records the older one over it: still refused, under its earlier reason.
+        hostLog("peer-reading", "Left an earlier refusal beside the local reading cache for the next open.", {
+          correlationId: null, op: "peer-reading", stage: "held", outcome: "held", code: z.object({ errcode: z.int() }).safeParse(error).data?.errcode ?? null,
+        })
+      }
+    }
     return true
   }
 
@@ -530,20 +645,25 @@ export class PeerReadingStore {
   refusal(key: PeerReadingKey): PeerRefusal | undefined {
     const id = readingId(key)
     const row = this.#db.prepare(`SELECT reason FROM access.pending WHERE id=?
-      UNION ALL SELECT reason FROM refusals WHERE id=? LIMIT 1`).get(id, id)
+      UNION ALL SELECT reason FROM temp.held WHERE id=? AND reason IN ('sharing','placement')
+      UNION ALL SELECT reason FROM refusals WHERE id=? LIMIT 1`).get(id, id, id)
     if (row?.reason) return row.reason === "sharing" ? "sharing" : "placement"
   }
 
-  /** Read only listed identities. A pending withdrawal shadows the main row even when it clears the reason. */
+  /**
+   * Read only listed identities. A pending withdrawal shadows the main row even when it clears the reason, and a
+   * refusal held beside the store, newer than either, shadows the main row.
+   */
   refusals(ids: readonly string[]): Map<string, PeerRefusal> {
     const found = new Map<string, PeerRefusal>()
     if (!ids.length) return found
     const query = this.#db.prepare(`SELECT keys.value AS id,
-      CASE WHEN pending.id IS NULL THEN stored.reason ELSE pending.reason END AS reason
+      CASE WHEN pending.id IS NOT NULL THEN pending.reason WHEN held.id IS NOT NULL THEN held.reason ELSE stored.reason END AS reason
       FROM json_each(?) AS keys
       LEFT JOIN access.pending AS pending ON pending.id = keys.value
+      LEFT JOIN temp.held AS held ON held.id = keys.value AND held.reason IN ('sharing','placement')
       LEFT JOIN refusals AS stored ON stored.id = keys.value
-      WHERE pending.reason IS NOT NULL OR (pending.id IS NULL AND stored.reason IS NOT NULL)`)
+      WHERE pending.reason IS NOT NULL OR (pending.id IS NULL AND (held.id IS NOT NULL OR stored.reason IS NOT NULL))`)
     for (let start = 0; start < ids.length; start += 512) {
       for (const row of query.all(JSON.stringify(ids.slice(start, start + 512))))
         if (row.reason) found.set(String(row.id), row.reason === "sharing" ? "sharing" : "placement")
