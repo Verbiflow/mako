@@ -17,6 +17,7 @@ import { readRecording } from "./native-decoding.ts"
 const root = join(import.meta.dirname, "fixtures", "native-decoding")
 const names = (messages: ChatMessage[]) => messages.flatMap((message) => [message.id, ...message.blocks.flatMap((block) => block.type === "toolCall" && block.id ? [block.id] : [])])
 const lost: Record<string, string[]> = {}
+const doubled = new Map<string, string[]>()
 let pairs = 0
 for (const harness of (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name)) {
   const folder = join(root, harness, PAIRS_FOLDER)
@@ -33,13 +34,24 @@ for (const harness of (await readdir(root, { withFileTypes: true })).filter((ent
     pairs++
     const session = { status: "ready" as const, harness: pair.harness }
     const live = names(projectLive({ blocks, base: null, session }).messages)
-    const covered = new Set(names(projectLive({ blocks, base: merged.base, baseCoveredBlocks: blocks.length, session }).messages))
-    const gone = live.filter((each) => !covered.has(each))
+    const covered = names(projectLive({ blocks, base: merged.base, baseCoveredBlocks: blocks.length, session }).messages)
+    // Each live name kept is kept once, and where it was among the others kept: a name drawn twice, or one that moved
+    // past another, is a row drawn anew.
+    const twice = covered.filter((each, index) => covered.indexOf(each) !== index)
+    if (twice.length) doubled.set(`${harness}/${name}`, twice)
+    const gone: string[] = []
+    let at = 0
+    for (const each of live) {
+      const found = covered.indexOf(each, at)
+      if (found < 0) gone.push(each)
+      else at = found + 1
+    }
     if (gone.length) lost[`${harness}/${name}`] = gone
   }
 }
 const dropped = /^(?:grok\/rewound-(?:turn|past-marker)(?:@[\d.]+)?|devin\/server-error)$/
 assert.ok(pairs >= 281, `every recorded pair merges (${pairs})`)
-assert.deepEqual(Object.keys(lost).filter((pair) => !dropped.test(pair)), [], "every name the record still holds is kept")
+assert.deepEqual([...doubled], [], "no name is drawn twice")
+assert.deepEqual(Object.keys(lost).filter((pair) => !dropped.test(pair)), [], "every name the record still holds is kept, in its order")
 assert.ok(Object.keys(lost).every((pair) => lost[pair]!.every((name) => !name.includes(":"))), "a rewound or failed turn loses its messages, never a call it kept")
 console.log(`merged pair names: ${pairs} recorded pairs keep each live name once their record covers them; only turns the record dropped lose theirs`)
