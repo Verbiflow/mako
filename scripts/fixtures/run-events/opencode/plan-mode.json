@@ -26,7 +26,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "ses_d9ddef591ffeJbzD3hLYNCQL5F:call_1",
+   "tool": "ses_d54982713ffeI7Z2FzFQO5SONT:call_1",
    "name": "read",
    "kind": "read",
    "title": "read",
@@ -39,7 +39,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "ses_d9ddef591ffeJbzD3hLYNCQL5F:call_1",
+   "tool": "ses_d54982713ffeI7Z2FzFQO5SONT:call_1",
    "name": "read",
    "kind": "read",
    "title": "/tmp/mako-pair/project/notes.md",
@@ -54,18 +54,28 @@
    "turn": "request-1",
    "type": "message.delta",
    "message": "27.0",
-   "text": "1. Change Friday to Monday in notes.md.\n2. Tell QA the new day."
+   "text": "1. "
   },
   {
    "v": 1,
-   "seq": 35,
-   "at": "2026-12-07T12:00:34.000Z",
+   "seq": 29,
+   "at": "2026-12-07T12:00:28.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.0",
+   "text": "Change Friday to Monday in notes.md.\n2. Tell QA the new day."
+  },
+  {
+   "v": 1,
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.completed",
    "outcome": "completed",
    "spend": {
-    "usd": 0.0224,
+    "usd": 0.0056,
     "estimated": false,
     "harness": "opencode",
     "tokens": {
@@ -78,22 +88,22 @@
   },
   {
    "v": 1,
-   "seq": 35,
-   "at": "2026-12-07T12:00:34.000Z",
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.result",
    "outcome": "completed",
    "reply": null,
    "spend": {
-    "usd": 0.0224,
+    "usd": 0.0056,
     "estimated": false
    }
   },
   {
    "v": 1,
-   "seq": 35,
-   "at": "2026-12-07T12:00:34.000Z",
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",
@@ -101,8 +111,8 @@
   },
   {
    "v": 1,
-   "seq": 36,
-   "at": "2026-12-07T12:00:35.000Z",
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "turn.started",
@@ -110,8 +120,8 @@
   },
   {
    "v": 1,
-   "seq": 36,
-   "at": "2026-12-07T12:00:35.000Z",
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "run.status",
@@ -119,34 +129,44 @@
   },
   {
    "v": 1,
-   "seq": 47,
-   "at": "2026-12-07T12:00:46.000Z",
+   "seq": 49,
+   "at": "2026-12-07T12:00:48.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.delta",
-   "message": "47.0",
-   "text": "Change Friday to Monday in notes.md."
+   "message": "49.0",
+   "text": "Change "
   },
   {
    "v": 1,
-   "seq": 55,
-   "at": "2026-12-07T12:00:54.000Z",
+   "seq": 50,
+   "at": "2026-12-07T12:00:49.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "49.0",
+   "text": "Friday to Monday in notes.md."
+  },
+  {
+   "v": 1,
+   "seq": 57,
+   "at": "2026-12-07T12:00:56.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.completed",
-   "message": "47.0",
+   "message": "49.0",
    "text": "Change Friday to Monday in notes.md."
   },
   {
    "v": 1,
-   "seq": 55,
-   "at": "2026-12-07T12:00:54.000Z",
+   "seq": 57,
+   "at": "2026-12-07T12:00:56.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "turn.completed",
    "outcome": "completed",
    "spend": {
-    "usd": 0.0112,
+    "usd": 0.0028,
     "estimated": false,
     "harness": "opencode",
     "tokens": {
@@ -159,22 +179,22 @@
   },
   {
    "v": 1,
-   "seq": 55,
-   "at": "2026-12-07T12:00:54.000Z",
+   "seq": 57,
+   "at": "2026-12-07T12:00:56.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "run.result",
    "outcome": "completed",
    "reply": "Change Friday to Monday in notes.md.",
    "spend": {
-    "usd": 0.0336,
+    "usd": 0.0084,
     "estimated": false
    }
   },
   {
    "v": 1,
-   "seq": 55,
-   "at": "2026-12-07T12:00:54.000Z",
+   "seq": 57,
+   "at": "2026-12-07T12:00:56.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "run.status",

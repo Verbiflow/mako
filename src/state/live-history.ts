@@ -9,6 +9,7 @@ import { responseText, type Exchange } from "@/lib/exchanges"
 import type { LiveSnapshot } from "@/lib/types"
 import { readHistoryParts, type LiveHistoryCursor, type LiveHistoryRead, type LiveHistoryAddress, type LiveHistoryPage, type LiveHistorySnapshot } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
+import { readBegins } from "@/state/transcript-owner"
 import type { ReleasedTurn } from "@/state/transcript-residency"
 import { EntrySchema, type Entry } from "@mako/sessions/entries"
 import { locateShown, type ShownEntry } from "@/lib/entry-messages"
@@ -216,7 +217,7 @@ export function loadReleasedLiveTurn(id: string, turnId: string): Promise<void> 
     }
     finally { release(); unplacedReadAnswered() }
   })().finally(() => turnLoads.delete(key))
-  turnLoads.set(key, work)
+  turnLoads.set(key, readBegins(id, work))
   return work
 }
 
@@ -285,6 +286,6 @@ export function loadLiveHistoryDetail(id: string, token: string, at: LiveHistory
     }
     } finally { release() }
   })().finally(() => loading.delete(key))
-  loading.set(key, work)
+  loading.set(key, readBegins(id, work))
   return work
 }

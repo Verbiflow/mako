@@ -106,6 +106,9 @@ try {
   const observed = await client.session.form.create({ sessionID, title: "Observed answer", fields }, request())
   await client.session.form.reply({ sessionID, formID: observed.id, answer }, request())
   assert.deepEqual(await formState({ sessionID, formID: observed.id }), { status: "answered", answer })
+  // From 2.6.7 the event can come after the reply's response, so give the stream a moment to bring it.
+  for (let waited = 0; waited < 5_000 && !events.some(event => event.type === "form.replied" && event.data.id === observed.id); waited += 50)
+    await new Promise(done => setTimeout(done, 50))
   report.events = events.filter(event => event.type.startsWith("form.")).map(event => ({ type: event.type, data: event.data }))
   assert.ok(report.events.some(event => event.type === "form.created" && event.data.form.id === first.id))
   assert.ok(report.events.some(event => event.type === "form.replied" && event.data.id === observed.id))

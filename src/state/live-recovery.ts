@@ -14,7 +14,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { noteFinAsks, noteListedOutcome, syncThreadStatus } from "@/state/acp-live"
 import { threadsStore } from "@/state/thread-store"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
-import { changesSession, expandLiveBatch, isCompactBatch, requestsAfter, sameListedFolder, sessionAfter, splicePage, type HeardLiveBatch, type LiveAhead } from "@mako/host/contracts/live-conversations"
+import { changesSession, expandLiveBatch, isCompactBatch, requestsAfter, sameListedFolder, sessionAfter, splicePage, unrepairedRead, type HeardLiveBatch, type LiveAhead } from "@mako/host/contracts/live-conversations"
 import { laterPrompt, personPromptedAt, promptedAfter } from "@mako/host/contracts/worked-at"
 import { projectAcp, projectLive, shownBlocks } from "@/state/live-projection"
 import { windowShown } from "@/lib/window-shown"
@@ -23,14 +23,19 @@ import { toast } from "sonner"
 import { settleMessage } from "@/state/message-outbox"
 import { listedDraftKey } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
+import { openListed, openWhenListed } from "@/state/open-when-listed"
+import { asWindow } from "@/state/screen-origin"
 import type { LiveListing } from "@mako/host/contracts/host-events-boot"
-import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
+import { isHostReconnectingError, PEER_REFUSALS, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
 import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
+import { CATCHING_UP, readAgain, readAgainCount, whenReadAgain } from "@/state/transcript-owner"
 import { closeLive, currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, goneSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
-type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean }
+/** A read out, and how it went out. `waited`: sent while this window waited for the conversation's naming after a
+ * repair (`waitForNaming`), which the host answers only once it has repaired the conversation. */
+type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean; waited?: boolean }
 /**
  * Each conversation's read in flight, which a caller shares (`hydrateLive`) and what's asked again waits on (`rereads`).
  * One the person closed the conversation during is no longer it (`closeLiveConversation`).
@@ -255,8 +260,22 @@ export async function readBackLive(id: string): Promise<LiveSnapshot | null> {
 // Invalid/oversized snapshots cannot be repaired by refetching on every token.
 // Activation and reconnect retry them. Transient outages may recover on a later
 // batch even if the independent event stream stayed connected throughout.
-const failures = createStore({ byId: new Map<string, { description: string; transient: boolean }>() })
+/**
+ * Why each conversation's last view read failed. `waiting`: it was refused while this computer reads the account's
+ * list again (`UNREPAIRED_READ`), so it's asked for again once the host names it, and a batch meanwhile doesn't ask.
+ */
+const failures = createStore({ byId: new Map<string, { description: string; transient: boolean; waiting?: true }>() })
 export const useLiveFailures = createHook(failures)
+
+/**
+ * What the desk says of a conversation whose read failed or was refused, outside React (the scorecard's desk reads
+ * it). A refused read records no failure: its conversation holds the refusal, said here in its own words.
+ */
+export function liveFailure(id: string): string | undefined {
+  const held = acpStore.get().conversations[id]
+  if (held?.kind === "live" && held.readRefusal) return PEER_REFUSALS[held.readRefusal]
+  return failures.get().byId.get(id)?.description
+}
 
 export function retryLiveRead(id: string): void {
   if (failures.get().byId.get(id)?.transient) void hydrateLive(id, false, false, false, "retry")
@@ -273,7 +292,12 @@ const mergedSince = new Map<string, number>()
  */
 const stuck = new Map<string, { waiting: HeardLiveBatch | "listing"; tries: number }>()
 
+/** For each conversation whose view waits for the account's list (`waiting`), how to stop waiting for its naming. */
+const viewWaits = new Map<string, () => void>()
+
 function restoredLive(id: string): void {
+  viewWaits.get(id)?.()
+  viewWaits.delete(id)
   if (!failures.get().byId.has(id)) return
   const byId = new Map(failures.get().byId)
   byId.delete(id)
@@ -580,10 +604,15 @@ export function refreshOnOpen(id: string): void {
   else void hydrateLive(id, false, false, true, "open")
 }
 
-/** A read sent before the owner came back cannot confirm the state of the new connection. */
-function supersedeHydration(id: string): void {
+/**
+ * A read sent before the owner came back cannot confirm the state of the new connection. A repair's naming (`named`)
+ * is the exception for a read sent while this window waited for that very naming, and waits still: the host answers
+ * it only once the conversation is repaired, which is all the naming says, and refuses it otherwise, which asks
+ * again (`waitForNaming`). Reading it again would only read the same view twice.
+ */
+function supersedeHydration(id: string, named = false): void {
   const existing = fetching.get(id)
-  if (existing) existing.superseded = true
+  if (existing && !(named && existing.waited && failures.get().byId.get(id)?.waiting)) existing.superseded = true
 }
 
 export function refreshReconnectedOwner(id: string): Promise<boolean> {
@@ -621,11 +650,29 @@ export function previewKeptPage(id: string, page: LiveSnapshot): boolean {
   return true
 }
 
+/**
+ * Records that conversation `id`'s view waits for the account's list, until it's said readable again past `askedAt`
+ * (the count its read began at): then the wait ends, and a view still not held is asked for again.
+ */
+function waitForNaming(id: string, askedAt: number): void {
+  viewWaits.get(id)?.()
+  failures.set({ byId: new Map(failures.get().byId).set(id, { description: CATCHING_UP, transient: false, waiting: true }) })
+  viewWaits.set(id, whenReadAgain(id, askedAt, () => {
+    viewWaits.delete(id)
+    if (!failures.get().byId.get(id)?.waiting) return
+    restoredLive(id)
+    const held = acpStore.get().conversations[id]
+    if (held?.kind === "live" && !held.hydrated && acpStore.get().activeKey === id) void hydrateLive(id, false, false, false, "listing")
+  }))
+}
+
 export async function hydrateLive(id: string, quiet = false, checkHold = false, opening = false, why: LiveReadCause = "asked"): Promise<boolean> {
   if (!hasBridge() || (!checkHold && cloudHold(id))) return false
   const existing = fetching.get(id)
   if (existing) return existing.answer
   if (failures.get().byId.get(id)?.transient) restoredLive(id)
+  const askedAt = readAgainCount(id)
+  const waited = failures.get().byId.get(id)?.waiting === true
   let restored = false
   let missing: "listing" | undefined
   const covers = windowStart(acpStore.get().conversations[id])
@@ -688,6 +735,17 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       if (read.unlisted || read.closed || hydration.superseded) return false
       if (cloudHold(id)) {
         restoredLive(id)
+        return false
+      }
+      // Refused while this computer reads the account's list again (`UNREPAIRED_READ`): nothing failed that the person
+      // can mend. The window keeps what it holds, says it's catching up where it holds nothing, and asks again once the
+      // host names the conversation, or reaches a host again or changes account (`whenReadAgain`), not on each batch.
+      if (unrepairedRead(description)) {
+        console.warn(`A conversation's view waits for the account's list ${JSON.stringify({ id, why, error: description })}`)
+        // Named since it went out (a read sent while this window waited, which the naming left be): the naming it would
+        // wait for has come, so it's read again once this read settles, as one superseded is.
+        if (readAgainCount(id) !== askedAt) hydration.superseded = true
+        else waitForNaming(id, askedAt)
         return false
       }
       const refusal = peerReadRefusal(description)
@@ -765,7 +823,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       if (read.unlisted || !acpStore.get().conversations[id]) return false
       return hydrateLive(id, quiet && !hydration.reopened, false, false, "superseded")
     })
-  const hydration: Hydration = { answer }
+  const hydration: Hydration = { answer, ...waited && { waited } }
   fetching.set(id, hydration)
   return answer
 }
@@ -1234,17 +1292,23 @@ function notifyCompletion(
     playFeedback("complete")
 }
 
+/**
+ * The window lets go of conversation `id` whole, closed or no longer listed: with the batches it buffered for a read,
+ * and what it waited for (`waitForNaming`), which the host no longer names once its reader is gone.
+ */
+export function forgetLive(id: string): void {
+  pending.delete(id)
+  restoredLive(id)
+  mergedSince.delete(id)
+  stuck.delete(id)
+  removeAcpConversation(id)
+}
+
 /** Removal says only that this device no longer lists the conversation. Its owner may still be working. */
 export function unlistLive(ids: readonly string[]): void {
   const active = acpStore.get().activeKey
   for (const id of ids) {
-    receiveLive(id, { from: "said", unlisted: true }, () => {
-      pending.delete(id)
-      restoredLive(id)
-      mergedSince.delete(id)
-      stuck.delete(id)
-      removeAcpConversation(id)
-    })
+    receiveLive(id, { from: "said", unlisted: true }, () => forgetLive(id))
   }
   if (active && ids.includes(active))
     toast.info("This conversation is no longer listed here", { duration: ACTION_TOAST_MS })
@@ -1255,13 +1319,24 @@ export function unlistLive(ids: readonly string[]): void {
  * changed: in the rail, unopened. Never selected: one arriving while the person reads something else stays a row.
  */
 export function listLive(summaries: LiveListing[], ownerBack = false): void {
-  const refresh = admitLiveSummaries(summaries, ownerBack ? "reconnect" : "listing")
+  const refresh = admitLiveSummaries(summaries, ownerBack ? "named" : "listing")
+  if (ownerBack) readAgain(summaries.map(summary => summary.session.id))
   const { activeKey, conversations } = acpStore.get()
   const active = activeKey && conversations[activeKey]
   if (active && active.kind === "live" && !active.readRefusal && active.hydrated && active.key === refresh) rereadLive(active.key, "listed-again")
   else if (active && !active.hydrated && (ownerBack || active.kind !== "live" || !active.readRefusal) &&
       summaries.some(summary => summary.session.id === activeKey && summary.readRefusal === undefined))
     void hydrateLive(active.key, false, false, false, "listing")
+  openListed()
+}
+
+/** A conversation this window restores or was asked to open, opened as the window's start opens one it lists. */
+function openRestored(id: string): void {
+  const held = acpStore.get().conversations[id]
+  if (!held) return
+  acpStore.set({ activeKey: id })
+  threadsStore.set({ composerHarness: held.harness })
+  refreshOnOpen(id)
 }
 
 function samePeer(held: LiveAcpConversation, summary: LiveSummary): boolean {
@@ -1308,30 +1383,47 @@ export function hydrateLiveSummaries(
     void hydrateLive(active, false, false, !reconnect, reconnect ? "reconnect" : "open")
   // A remote Thread can be absent from this host's boot list. The reconnect still reads it by its saved route.
   else if (active && reconnect) supersedeHydration(active)
+  // An ask held before this listing, such as the menu bar's that reached the window before its boot did, opens now.
+  openListed()
   if (reconnect) return
-  const selection = reloadSelection(summaries, globalThis.sessionStorage?.getItem("mako:reload-conversation"), acpStore.get().activeKey, lastShown())
+  const requested = globalThis.sessionStorage?.getItem("mako:reload-conversation")
+  const shownLast = lastShown()
+  const chosen = acpStore.get().activeKey
+  const selection = reloadSelection(summaries, requested, chosen, shownLast)
   if (selection?.kind === "elsewhere") {
     // The selected conversation may belong to another host and therefore be
     // absent from this host's boot list. Its persisted route can restore it.
-    const requested = selection.key
-    acpStore.set({ activeKey: requested })
-    void hydrateLive(requested, false, false, false, "open").then(() => {
-      if (acpStore.get().activeKey !== requested) return
-      const restored = acpStore.get().conversations[requested]
+    const key = selection.key
+    asWindow(() => acpStore.set({ activeKey: key }))
+    void hydrateLive(key, false, false, false, "open").then(() => {
+      if (acpStore.get().activeKey !== key) return
+      const restored = acpStore.get().conversations[key]
       if (restored) threadsStore.set({ composerHarness: restored.harness })
-      else acpStore.set({ activeKey: null })
+      else {
+        // Another device's conversation this host doesn't list yet, on a slow link seconds after its owner did: the
+        // listing that names it opens it.
+        asWindow(() => acpStore.set({ activeKey: null }))
+        openWhenListed(key, "reload", openRestored)
+      }
     })
     return
   }
   if (selection?.kind === "listed") {
     const selected = selection.summary
-    acpStore.set({ activeKey: selected.session.id })
-    threadsStore.set({ composerHarness: selected.session.harness })
-    refreshOnOpen(selected.session.id)
+    asWindow(() => {
+      acpStore.set({ activeKey: selected.session.id })
+      threadsStore.set({ composerHarness: selected.session.harness })
+      refreshOnOpen(selected.session.id)
+    })
   }
+  // A first start whose last conversation this host doesn't list yet shows what it lists meanwhile, and that one once
+  // it's listed.
+  if (!chosen && !requested && shownLast && shownLast !== "new" && !summaries.some((summary) => summary.session.id === shownLast))
+    openWhenListed(shownLast, "launch", openRestored)
 }
 
-type ListingMode = "boot" | "reconnect" | "listing"
+/** Where a listing comes from: the host's first, one after it reconnected, a change, or a naming (`ownerBack`). */
+type ListingMode = "boot" | "reconnect" | "listing" | "named"
 
 /**
  * The host's summaries, each listed as a conversation this window holds: new ones unopened, ones it held updated, a
@@ -1456,7 +1548,7 @@ function admitSummary(summary: LiveListing, mode: ListingMode) {
   if (mode !== "boot" && previous?.kind === "live") {
     const readRefusal = previous.readRefusal && samePeer(previous, summary) ? previous.readRefusal : undefined
     // Repeating an old refusal beside a rename must not cancel an explicit Refresh.
-    if (mode !== "listing" || !readRefusal || readRefusal !== summary.listedRefusal) supersedeHydration(summary.session.id)
+    if (mode !== "listing" || !readRefusal || readRefusal !== summary.listedRefusal) supersedeHydration(summary.session.id, mode === "named")
     replaceAcpConversation(summary.session.id, {
       ...previous,
       readRefusal,
@@ -1649,6 +1741,9 @@ function placeToRead(id: string, held: LiveAcpConversation): LiveHistoryCursor |
 }
 
 async function readEarlierLive(id: string): Promise<void> {
+  // A read of the conversation in flight (an owner back reads it again) applies over the window it began with: a page
+  // put before it meanwhile would be drawn and then taken away. Asked once it has landed, the page goes before it.
+  await fetching.get(id)?.answer
   const held = acpStore.get().conversations[id]
   if (held?.kind === "live" && held.history) {
     const before = held.history.before
