@@ -17,12 +17,14 @@ import { baseKeptBecause, baseKeptOnceHeld, baseUnread, samePlace, sourceOfPage,
 import { cutOffRequests, firstLiveStartSteps, mergedBaseSteps } from "./stream-merging.js"
 import { sameEntries, samePage, sharedEntries } from "./shared-entries.js"
 import { forkHistory } from "./live-forks.js"
-import { type CompactionRecovery, ForkPointSchema } from "../contracts/conversation-control.js"
+import { type CompactionRecovery, ForkPointSchema, type ProviderBinding } from "../contracts/conversation-control.js"
 import type { Entry } from "@mako/sessions/entries"
 import { retainMismatches } from "../base/stream-mismatches.js"
 import { pagedOf, readBack } from "./paged-entries.js"
 import { inSlices, sliceTurn, SLICE_MS, type Steps } from "@mako/sessions/slices"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
+import { mergeStream } from "@mako/sessions/stream-merge"
+import { streamDifferences } from "@mako/sessions/harnesses"
 
 /**
  * Waits before reading an unread base again after an error: the catalog
@@ -936,6 +938,15 @@ export class LiveSources {
       hostLog("live", "native question refresh deferred", { conversation: id, error: errorMessage({ error }) })
     }
     this.access.flush(resident)
+    // A block the session said while it was quiet stands past what its record covers. A harness that writes a block
+    // before it says it can have had its record read in between, so the base may hold it already. Once the record holds
+    // every such block, the record covers them, as a turn's end would say (`checkpointIdle`), and the merge pairs each
+    // with its record entry; until then they stand after the base, as before.
+    const said = !completion && !recovery ? saidUncovered(resident) : undefined
+    if (said && await this.recordHolds(said)) {
+      await this.checkpointIdle(resident)
+      if (this.access.resident(id) !== resident) return this.access.snapshot(id)
+    }
     const base = resident.snapshot.base
     const bindings = resident.snapshot.control?.bindings ?? []
     const recovering = Boolean(recovery && resident.snapshot.control?.compactionRecovery?.id === recovery.id &&
@@ -1222,6 +1233,26 @@ export class LiveSources {
   }
 
   /**
+   * Whether the session's record holds every block of `uncovered`: its newest page aligned with those blocks, each is
+   * the same as a record entry. A block older than the newest page, or one the record words otherwise, isn't held.
+   */
+  private async recordHolds({ binding, blocks, covered }: Uncovered): Promise<boolean> {
+    const { dependencies } = this.access
+    const path = this.located({ harness: binding.provider, nativeId: binding.nativeId, path: binding.path })
+    const page = await this.historyPage(path, undefined, dependencies.history, false)
+    if (!page || page.ref.copyOnly || page.ref.nativeId !== binding.nativeId || page.ref.harness !== binding.provider) return false
+    // From the last covered turn's prompt, so the blocks fold into units as the record's entries do (a text after a
+    // text is one), and the merge's own alignment decides. Held is the same entry: a block the record lacks is said
+    // only by the stream, or pairs in order with another of its kind the record holds (`changed`).
+    let from = covered
+    while (from > 0 && blocks[from - 1]!.type !== "user") from--
+    from = Math.max(0, from - 1)
+    const merge = mergeStream(page.entries, blocks.slice(from), streamDifferences(page.ref.harness))
+    return !merge.unaligned && !merge.mismatches.some((mismatch) =>
+      (mismatch.kind === "stream-only" || mismatch.kind === "changed") && mismatch.at + mismatch.stream.length > covered - from)
+  }
+
+  /**
    * Records, once the session is quiet, which live blocks its record covers: they are what a refresh merges. Resolves
    * when that's settled. Never while the conversation closes: a turn Mako's quit, restart or update cuts short settles
    * as its harness's process is still going down and writing its record, so a checkpoint then covers the cut turn and
@@ -1330,6 +1361,26 @@ export function updateBinding(dependencies: Pick<Dependencies, "driver" | "nativ
       ),
     },
   }
+}
+
+/** A quiet session's blocks and the binding whose record covers them up to `covered`, past which it said more. */
+interface Uncovered { binding: ProviderBinding & { path: string; nativeId: string }; blocks: readonly Entry[]; covered: number }
+
+/**
+ * What a quiet session said past what its record covers, other than the notices a session gives as it opens; nothing
+ * while it runs, opens or moves, or with another binding or a parent's history in its base. Found without a read, so a
+ * refresh with nothing past the covered count reads its record as soon as it did.
+ */
+function saidUncovered(resident: Resident): Uncovered | undefined {
+  const snapshot = resident.snapshot
+  const bindings = snapshot.control?.bindings ?? []
+  const binding = bindings.length === 1 ? bindings[0] : undefined
+  if (!binding?.includesBase || !binding.path || !binding.nativeId || isFork(snapshot) || resident.opening || resident.transferring ||
+      !settled(snapshot.session.status) || snapshot.requests.some((request) => request.status === "dispatching")) return undefined
+  const { blocks } = snapshot
+  const covered = Math.min(binding.coveredBlocks, blocks.length)
+  if (blocks.slice(covered).every((block) => block.type === "event" && block.setup === true)) return undefined
+  return { binding: { ...binding, path: binding.path, nativeId: binding.nativeId }, blocks, covered }
 }
 
 function isFork(snapshot: LiveSnapshot): boolean {

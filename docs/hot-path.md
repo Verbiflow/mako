@@ -48,7 +48,13 @@ A batch that withdraws blocks takes what the base and each binding cover down
 by the ones it withdrew under them (`withdrawnUnder`, from the indexes
 `deliverLiveUpdates` names): left where it was, the count hid the blocks that
 moved into their places, an opening notice for good and the next turn's
-prompt until that turn ended (`scripts/test-record-merge-pending.ts`).
+prompt until that turn ended. A block said once the session is quiet, after a
+read whose record already held it, stood past what the record covers, so it
+showed twice: in the base and after it. A window's next read checks the
+record's newest page against those blocks (`recordHoldsUncovered`), and once
+each is the same as a record entry it marks them covered, as a turn's end
+would, so the merge pairs each with its entry. A block the record doesn't hold
+yet stays after the base until it does (`scripts/test-record-merge-pending.ts`).
 The conversation's history page the merge makes (`base`, up to 512 entries) is the
 page before with the turn's entries added: a window or another host over a
 direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)
