@@ -1196,14 +1196,23 @@ test("a refused answer the call drops unread lets its connection go: one whose t
 
 test("the product's slowest-read rule cuts a body trickling a byte at a time at its ceiling", { timeout: 20_000 }, async () => {
   // ANSWER_STALL_MS and ANSWER_SLOWEST as the product's calls use them, scaled through `answerScale` to a twentieth:
-  // a byte every 14 s becomes one every 700 ms, inside the stall's 750 ms, and the minute's grace 3 s. Without the
-  // rule the body is read whole, 14 s later.
+  // a byte every 14 s becomes one every 700 ms, inside the stall's 750 ms, the minute's grace 3 s, and 1 KB a second
+  // 20 KB a scaled second. Without the rule the trickle is read whole, 14 s later; a body moving at twice the slowest
+  // rate is read whole past the grace, as 5,000 rows at 64 kbit/s are.
   const scale = 0.05
   let sent = 0
   const cloud = await fakeCloud({
-    listing: async (response) => {
+    listing: async (response, nth) => {
       response.writeHead(200, { "content-type": "application/json" })
       response.write(`{"seq":7,"sessions":[],"pad":"`)
+      if (nth === 1) {
+        for (let at = 0; at < 120 && !response.destroyed; at += 1) {
+          await sleep(50)
+          response.write("x".repeat(2_000))
+        }
+        if (!response.destroyed) response.end(`"}`)
+        return
+      }
       for (let at = 0; at < 20 && !response.destroyed; at += 1) {
         await sleep(14_000 * scale)
         if (!response.destroyed) response.write("x")
@@ -1223,6 +1232,11 @@ test("the product's slowest-read rule cuts a body trickling a byte at a time at 
   assert.ok(sent < 8, `${sent} bytes came before it was cut`)
   assert.deepEqual(answers.map((answer) => [answer.outcome, answer.stall]), [["stalled", "slow"]])
   assert.equal(lines.find((line) => line.stage === "body")?.stall, "slow", "the line says a trickle, not a silence")
+
+  const movingAt = performance.now()
+  assert.equal((await mac.accounts.sessionListings()).seq, 7, "a body moving at twice the slowest rate is read whole")
+  assert.ok(performance.now() - movingAt > 5_500, "past the grace")
+  assert.equal(answers.length, 1)
 })
 
 /**
