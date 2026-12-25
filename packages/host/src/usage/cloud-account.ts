@@ -3077,7 +3077,8 @@ export class CloudAccounts {
         const dispatcher = fresh ?? (this.#pool ??= new Agent())
         // Authentication and local validation are complete. A dropped admission may have allocated a machine.
         admitting = finAdmission(route)
-        response = await timedByProgress((cut) => fetchWith(url, { ...request, signal: cut, headers: { ...request.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
+        // The host's stop ends the body as it ends the headers: `headersBy` is let go once the headers come.
+        response = await timedByProgress((cut) => fetchWith(url, { ...request, signal: stoppingSignal(cut), headers: { ...request.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
           headersBy: signal,
           stallMs: ANSWER_STALL_MS,
           rebuild: (body, from) => new Response(body, { status: from.status, statusText: from.statusText, headers: from.headers }),

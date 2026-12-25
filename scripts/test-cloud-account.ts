@@ -1200,6 +1200,31 @@ test("the account's list is read to its end however long it takes while it keeps
   assert.ok(stop.ms < 18_000, `it failed ${Math.round(stop.ms)} ms after it was asked, soon after its bytes stopped`)
 })
 
+test("the host stopping ends a cloud answer whose body is still arriving", { timeout: 40_000 }, async () => {
+  const { HostStopping } = await import("@mako/host/base/host-stopping")
+  const cloud = await fakeCloud({
+    listing: async (response) => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"seq":7,"sessions":[],"archived":[],"pad":"`)
+      // Bytes keep coming, more often than a stall: only the host's stop can end it.
+      for (let at = 0; at < 40; at++) {
+        await sleep(500)
+        if (response.destroyed) return
+        response.write("x")
+      }
+      response.end(`"}`)
+    },
+  })
+  const mac = await signedIn(cloud)
+  const host = new HostStopping()
+  const read = host.run(() => mac.accounts.sessionListings()).then(() => "read whole", (error: Error) => `failed: ${error.name}`)
+  await sleep(1_500)
+  void host.stop()
+  const outcome = await Promise.race([read, sleep(5_000).then(() => "still reading 5 s after the host stopped")])
+  assert.equal(outcome, "failed: HostStoppingError", "the stop ends its body as it ends its headers")
+  await mac.accounts.close()
+})
+
 test("an answer's body is timed by its progress: its headers by their deadline, a stall promptly, a slow reader never", async () => {
   const stallMs = 300
   const chunks: Array<{ wait: number; bytes: number } | "stall"> = []
