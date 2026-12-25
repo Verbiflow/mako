@@ -39,11 +39,11 @@ export function boundedCall<T>(calling: Promise<T>, ms: number): Promise<T> {
 /**
  * What a connection to `socket` meets now, within `ms`, what's left of a host's stop (at most a second): the code a
  * refused one fails with (ENOENT, ECONNREFUSED), or that something takes it. With nothing left it has one short look,
- * as a refused connection answers at once.
+ * as a refused connection answers at once. A test opens a connection of its own that never answers (`open`).
  */
-export function connectFailure(socket: string, ms: number): Promise<string> {
+export function connectFailure(socket: string, ms: number, open: (socket: string) => Socket = connect): Promise<string> {
   return new Promise((resolve) => {
-    const probe = connect(socket)
+    const probe = open(socket)
     const met = (what: string) => {
       clearTimeout(timer)
       probe.destroy()

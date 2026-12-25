@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { connect, createServer, type Server } from "node:net"
+import { connect, createServer, Socket, type Server } from "node:net"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import { HostCallTimeoutError } from "@mako/host/contracts/host-connection"
@@ -131,6 +131,11 @@ const absent = join(tmpdir(), `scorecard-peer-${process.pid}.sock`)
 assert.equal(await connectFailure(absent, 0), "ENOENT", "a look with no time left still says what a connection met")
 assert.equal(await connectFailure(absent, -250), "ENOENT", "as does one past the time")
 assert.equal(await connectFailure(absent, 1_000), "ENOENT", "and one with time")
+// A connection that never answers, as one on a host too busy to take it: its look ends with the time left, or a second.
+const unanswered = () => new Socket()
+assert.equal(await connectFailure(absent, 0, unanswered), "no answer to a connection before the stop's time ran out", "a look that outlasts the time left says the time ran out")
+assert.equal(await connectFailure(absent, 500, unanswered), "no answer to a connection before the stop's time ran out", "as does one given less than a second")
+assert.equal(await connectFailure(absent, 5_000, unanswered), "no answer to a connection in 1 s", "while one with more is given a second")
 const taker = createServer((socket) => socket.destroy())
 await new Promise<void>((resolve) => taker.listen(absent, resolve))
 assert.equal(await connectFailure(absent, 1_000), "something takes connections there now, but didn't take the call's", "or that something takes it now")
