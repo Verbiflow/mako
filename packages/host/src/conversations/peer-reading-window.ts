@@ -1,6 +1,6 @@
 import type { Json } from "@mako/protocol"
 import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
-import { hostWarn } from "../base/host-log.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
 import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import { peerReadRefusal, type PeerRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { HISTORY_READ_EXPIRED } from "../contracts/history-pages.js"
@@ -8,7 +8,7 @@ import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryCh
 import { maskReadingEntries, peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow, type PeerView } from "./peer-reading-page.js"
 import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn, type TurnDecision } from "./peer-reading-diagnostics.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
-import { PeerReadingStore, ReadingBusy, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
+import { PeerReadingStore, copyListed, holdRefusal, SqliteCode, StoreRefusal, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
 
 export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
 
@@ -28,6 +28,11 @@ function expiresAt(activity: number): number {
 // nested Fin goes through its parent, which the owner can't certify.
 function certifiable(row: PeerReadingRow): boolean {
   return !row.finPath && !row.rosterOnly && (!!row.parent || row.displayRevision !== undefined)
+}
+
+// A repair of this desktop's listing counts as a change for what is read now, as the owner's own revision does.
+function sameRevision(left: PeerReadingRow, right: PeerReadingRow): boolean {
+  return left.revision === right.revision && left.repair === right.repair
 }
 
 // These exceptions last only as long as the owner index reports them. Neither moves the disk clock.
@@ -179,17 +184,35 @@ export class PeerReadingWindow {
   #timer?: ReturnType<typeof setTimeout>
   #due = Infinity
 
+  /**
+   * A store that can't open (the first open after an upgrade needs to write it) leaves the window closed from the
+   * start, reading nothing this launch, rather than failing: the desktop's own membership and grant stay with it. A
+   * refusal kept beside it that it can't record yet doesn't keep it closed: that copy alone is never read.
+   */
   constructor(options: PeerReadingOptions) {
     this.#options = options
-    this.#store = new PeerReadingStore(options.folder)
+    try { this.#store = new PeerReadingStore(options.folder) }
+    catch (error) {
+      const parsed = StoreRefusal.safeParse(error)
+      if (!parsed.success) throw error
+      const failure = parsed.data
+      const log = failure.outcome === "held" ? hostLog : hostWarn
+      // Never log a database error that might include conversation text.
+      log("peer-reading", `Could not open the local reading cache: its store is ${failure.why}.`, {
+        correlationId: null, op: "peer-reading", stage: "open", outcome: failure.outcome, code: failure.code, why: failure.why,
+      })
+      this.#store = new PeerReadingStore()
+      this.close()
+    }
   }
 
   /** Undefined means confirmed sign-out. A network outage never changes the account. */
   account(account: string | undefined): void {
     if (this.#closed || (account && account === this.#account)) return
     this.#clear()
+    this.#stored("account", () => this.#store.account(account), undefined)
+    if (this.#closed) return
     this.#account = account
-    this.#store.account(account)
     this.#prune = 0
     this.#schedule()
   }
@@ -209,7 +232,8 @@ export class PeerReadingWindow {
       // Keep only the disk hashes. An uncertain membership cannot preserve a job or a reader.
       for (const key of suspended) if (key.account === account) yield readingId(key)
     }
-    this.#store.retain(retained())
+    this.#stored("retain", () => this.#store.retain(retained()), undefined)
+    if (this.#closed) return
     this.#suspended.clear()
     for (const job of missing.values()) this.#forget(job, "removed")
     this.#prune = 0
@@ -236,7 +260,8 @@ export class PeerReadingWindow {
     // An old reader or a delayed foreground answer must not cross a change of scope.
     if (changedScope) {
       this.#forget(existing, "scope")
-      this.#store.retire(id)
+      this.#stored("retire", () => this.#store.retire(id), undefined)
+      if (this.#closed) return
       this.#prune = 0
     }
     const job: Job = existing && !changedScope ? existing :
@@ -251,7 +276,7 @@ export class PeerReadingWindow {
     // One queued or running page can still extend its own immutable view during
     // the head cooldown. Only a dispatched frame can outlast a progress report.
     const streaming = row.online && row.live && (!live || live.epoch === row.live.epoch) &&
-      job.row.revision === row.revision && job.row.activity === row.activity && job.row.busy === row.busy
+      sameRevision(job.row, row) && job.row.activity === row.activity && job.row.busy === row.busy
     if (!streaming || job.earlier && job.earlier.epoch !== row.live?.epoch) {
       if (job.earlier && this.#canFinish(job, row)) job.earlier.finishing = true
       else {
@@ -267,7 +292,7 @@ export class PeerReadingWindow {
     // the owner decides on the next head whether it still holds.
     const epochChanged = live ? live.epoch !== row.live?.epoch : row.live && row.live.epoch !== job.prefix?.epoch
     if (!row.online || row.conversation !== job.row.conversation || epochChanged || !certifiable(row) ||
-        job.row.revision !== row.revision && row.displayRevision !== undefined &&
+        !sameRevision(job.row, row) && row.displayRevision !== undefined &&
         row.displayRevision < (job.row.displayRevision ?? Infinity)) job.prefix = undefined
     const previous = job.row
     job.row = row
@@ -402,25 +427,44 @@ export class PeerReadingWindow {
 
   /** An authorized head can restore access even when the quiet listing pauses cache work. */
   confirmAccess(row: PeerReadingRow): void {
-    if (this.#store.confirmed(readingId(row))) {
+    if (!this.#closed && this.#stored("confirm", () => this.#store.confirmed(readingId(row)), false)) {
       this.diagnostics.transition("restored", this.#jobs.get(readingId(row)))
       this.#options.accessChanged?.(row, null)
     }
   }
 
+  /** Only the listing's marks read these: a file another connection holds a moment leaves them off until the next. */
   refusals(ids: readonly string[]): Map<string, PeerRefusal> {
-    return this.#store.refusals(ids)
+    return this.#closed ? new Map() : this.#stored("refusals", () => this.#store.refusals(ids), new Map(), true)
   }
 
   refusal(key: PeerReadingKey) {
-    return this.#store.refusal(key)
+    return this.#closed ? undefined : this.#stored("refusal", () => this.#store.refusal(key), undefined)
   }
 
   /** The owner refused this identity. Retire its bytes and pre-refusal reads, but let a new
    * grant for the same listing repopulate it on a later read or reconnect. */
   refused(key: PeerReadingKey, reason: PeerRefusal): void {
-    if (this.#closed || key.account !== this.#account || !this.#options.authorized(key)) return
-    if (this.#store.refuse(key, reason)) this.#options.accessChanged?.(key, reason)
+    if (!this.#options.authorized(key) || (!this.#closed && key.account !== this.#account)) return
+    let refused = false
+    if (!this.#closed) {
+      try { refused = this.#stored("refuse", () => this.#store.refuse(key, reason), false) }
+      catch (error) {
+        // A fault in the withdrawal fails closed too: the copy must not open again, so the cache closes, the refusal is
+        // kept beside it, and the fault is logged here rather than thrown into whichever read the owner refused.
+        hostWarn("peer-reading", "Disabled the local reading cache: a refusal's withdrawal failed.", {
+          correlationId: null, op: "peer-reading", stage: "refuse", outcome: "failed", why: "fault", code: SqliteCode.safeParse(error).data ?? null,
+        })
+        this.close()
+      }
+    }
+    // Neither file took it, or the cache is closed: it's kept beside them, so no later launch reads the copy, and the
+    // views are told now.
+    if (this.#closed) {
+      if (this.#hold(key, reason)) this.#options.accessChanged?.(key, reason)
+      return
+    }
+    if (refused) this.#options.accessChanged?.(key, reason)
     const job = this.#jobs.get(readingId(key))
     this.diagnostics.transition("refusal", job)
     if (!job) return
@@ -460,7 +504,7 @@ export class PeerReadingWindow {
     const id = readingId(key)
     this.#suspended.delete(id)
     this.#withdraw(id, "removed")
-    this.#store.remove(id)
+    this.#stored("remove", () => this.#store.remove(id), undefined)
   }
 
   #withdraw(id: string, reason: "removed" | "suspended"): void {
@@ -475,7 +519,8 @@ export class PeerReadingWindow {
     for (const job of this.#jobs.values()) if (job.row.device === device) this.#forget(job, "revoked")
     this.#paused.delete(device)
     for (const [id, saved] of this.#suspended) if (saved.device === device) this.#suspended.delete(id)
-    this.#store.revoke(device)
+    this.#stored("revoke", () => this.#store.revoke(device), undefined)
+    if (this.#closed) return
     this.#prune = 0
     this.#schedule()
   }
@@ -525,7 +570,7 @@ export class PeerReadingWindow {
     // the requested entries, including reads from a previously opened view.
     const page = (before: number, limit: number) => {
       const saved = this.#store.page(id, key, head, before, limit,
-        head.revision === readingRevision(job.row) ? this.#options.enrollment?.() : undefined)
+        copyListed(head, job.row) ? this.#options.enrollment?.() : undefined)
       if (saved) maskReadingEntries(saved.entries)
       return saved
     }
@@ -556,6 +601,39 @@ export class PeerReadingWindow {
     this.#rankHeads = true
     this.#expiry = this.#prune = 0
     this.#schedule()
+  }
+
+  /**
+   * Runs `use` on the store, or answers `fallback` if it couldn't. A store that refuses even the withdrawals kept beside it (a damaged
+   * page, or neither file writable) closes the cache, as a maintenance failure does: what asked (the account's listing,
+   * a refusal) goes on as if there were none, and nothing is read from it again this launch. Anything but the store's
+   * refusal is a fault here and thrown.
+   */
+  #stored<Result>(stage: string, use: () => Result, fallback: Result, whileHeld = false): Result {
+    try { return use() }
+    catch (error) {
+      const parsed = StoreRefusal.safeParse(error)
+      if (!parsed.success) throw error
+      const failure = parsed.data
+      if (whileHeld && failure.outcome === "held") return fallback
+      // Never log a database error that might include conversation text.
+      hostWarn("peer-reading", `Disabled the local reading cache: its store is ${failure.why}.`, {
+        correlationId: null, op: "peer-reading", stage, outcome: "failed", code: failure.code, why: failure.why,
+      })
+      this.close()
+      return fallback
+    }
+  }
+
+  /** Keeps an owner's refusal for the next open (`holdRefusal`), saying whether it's new. */
+  #hold(key: PeerReadingKey, reason: PeerRefusal): boolean {
+    try { return holdRefusal(this.#options.folder, key, reason) }
+    catch {
+      hostWarn("peer-reading", "Could not keep an owner's refusal for the next launch.", {
+        correlationId: null, op: "peer-reading", stage: "refuse", outcome: "failed",
+      })
+      return true
+    }
   }
 
   close(): void {
@@ -618,7 +696,9 @@ export class PeerReadingWindow {
       this.#due = Infinity
       try { this.#tick() }
       catch (error) {
-        if (ReadingBusy.safeParse(error).success) {
+        // Another connection holding the file, or a file this desktop can't write to: the cache keeps serving what it
+        // holds, withdrawals go to the file beside it, and maintenance waits for the file.
+        if (StoreRefusal.safeParse(error).data?.outcome === "held") {
           this.diagnostics.transition("busy")
           // Only retry local maintenance. After a sustained lock, wait for new cache work.
           if (this.#blocked < 5) {

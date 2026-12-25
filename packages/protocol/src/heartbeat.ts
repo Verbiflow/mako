@@ -132,10 +132,12 @@ export class AnswerTime {
 
   /**
    * The round trip as it stands for the path now, for timing another connection's dial to the same place: none while a
-   * restart waits for its answer, or once the last measure is two heartbeats old.
+   * restart waits for its answer, once the last measure is two heartbeats old, or when it was taken before `since` (on
+   * this clock), as a dial that outlasted what it gave says it no longer describes the path.
    */
-  current(): number | undefined {
+  current(since?: number): number | undefined {
     if (this.#restarted !== undefined || this.#measured === undefined || !standsAt(this.#measured, this.#now())) return undefined
+    if (since !== undefined && this.#measured < since) return undefined
     return this.roundTrip()
   }
 
@@ -152,6 +154,16 @@ export class AnswerTime {
  */
 export function openingWithin(slackMs: number, roundTripMs: number | undefined): number {
   return slackMs + DIAL_EXTRA_MS + DIAL_ROUND_TRIPS * Math.min(roundTripMs ?? ROUND_TRIP_MOST_MS, ROUND_TRIP_MOST_MS)
+}
+
+/**
+ * How long a connection to the same place may take to be ready for a request: TCP's and TLS's round trips, each
+ * `roundTripMs` (or the most a round trip is taken to be when nothing has shown one), and what a dial costs besides.
+ * An HTTP request's wait for its answer starts once it went out on a connection, so a new one on a slow path isn't
+ * charged for its handshakes.
+ */
+export function connectingWithin(roundTripMs: number | undefined): number {
+  return DIAL_EXTRA_MS + (DIAL_ROUND_TRIPS - 1) * Math.min(roundTripMs ?? ROUND_TRIP_MOST_MS, ROUND_TRIP_MOST_MS)
 }
 
 /** What a heartbeat needs of a socket: to send on it, and to hear what comes back. */

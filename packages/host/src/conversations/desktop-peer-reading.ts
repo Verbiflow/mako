@@ -93,6 +93,10 @@ export class DesktopPeerReading {
     })
   }
 
+  /**
+   * Opens the desktop's reading. A store that can't open leaves its cache closed rather than this (the window says
+   * why), so membership still gates reads; only a fault here leaves the desktop without it.
+   */
   static open(options: DesktopOptions) {
     try { return new DesktopPeerReading(options) }
     catch {
@@ -248,7 +252,10 @@ export class DesktopPeerReading {
       if (old.revision === input.revision && old.activity === input.activity && old.online === input.online &&
           old.busy === input.busy && old.rosterOnly === input.rosterOnly && old.retained?.listedAt === input.retained?.listedAt) return
       if (input.rosterOnly && !old.rosterOnly) this.#release(input.conversation)
-      this.#publish({ ...input, live: old.live })
+      // A repair of this conversation's own (`gap(id)`) holds until the owner says something new: a listing that only
+      // says it woke or slept would otherwise drop it before its copy is checked again. (A Session's state, `moving`
+      // too, is part of the revision; only a listed `move` is busy with the same one, and keeps the mark too.)
+      this.#publish({ ...input, live: old.live, ...old.revision === input.revision && old.repair && { repair: old.repair } })
     } else {
       if (old) this.remove(old)
       this.#publish(input)
@@ -267,7 +274,7 @@ export class DesktopPeerReading {
   }
 
   #effective(row: PeerReadingRow) {
-    return this.#gap ? { ...row, revision: row.revision + this.#gap } : row
+    return this.#gap ? { ...row, repair: (row.repair ?? "") + this.#gap } : row
   }
 
   /** Only a history answer can supersede another window's refusal. Share the counter across
@@ -295,7 +302,7 @@ export class DesktopPeerReading {
     this.#window.diagnostics.transition("gap")
     if (id) {
       const held = this.#rows.get(id)
-      if (held) this.#publish({ ...held, revision: crypto.randomUUID() })
+      if (held) this.#publish({ ...held, repair: crypto.randomUUID() })
     } else {
       this.#repair = true
       this.#pending.clear()
@@ -384,10 +391,12 @@ export class DesktopPeerReading {
 
   refused(row: PeerReadingRow, client: string, reason: PeerRefusal): void {
     if (this.current(row.conversation) !== row || !this.authorized(row)) return
-    this.#window.refused(row, reason)
-    // A repeated refusal has no listing event but still fences an older foreground answer.
-    if (this.current(row.conversation) === row) this.#closeViews(row.conversation)
-    this.#remember(row.conversation, client, "recovering")
+    try { this.#window.refused(row, reason) }
+    finally {
+      // A repeated refusal has no listing event but still fences an older foreground answer, whatever the store did.
+      if (this.current(row.conversation) === row) this.#closeViews(row.conversation)
+      this.#remember(row.conversation, client, "recovering")
+    }
   }
 
   #closeViews(id: string): void {

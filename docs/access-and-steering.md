@@ -1587,8 +1587,25 @@ shows it, whether what it draws is what the owner draws (an image by its
 bytes, a long output once its row opens), how long after the owner it shows
 (p50 and p90), and whether it survives a cut link, a sleeping watcher and a
 sleeping owner. It also counts what the watcher was sent, how much of that
-was a whole history page, and its desk's rereads. `--direct` measures over a
-direct route, with `--cloud-delay` putting the cloud as far off as a real
+was a whole history page, and its desk's rereads. The watcher opens the
+owner's conversations as from its rail, each once its desk lists it, and the
+report says how long after the owner was asked to create it that was (its
+latest listing, said so when it was dropped and listed again, ± the clocks'
+bound): what a person waits before the row is there to click. A conversation
+whose read then failed or was refused is shown as not opened; a read that gave
+nothing without failing isn't a failure. Measuring starts once the owner's host
+knows both conversations are watched, rather than after a fixed pause: through
+the cloud, when the cloud has told it (`owner.watched` in its sync readings),
+which comes a cloud delay after the watcher's follow reached the cloud; over
+`--direct`, when a watcher of its own listener has both now (`server.watching`,
+not `server.watched`, which keeps a conversation 30 s after its watcher left for
+the cloud), so the route the report names is the one measured. One route value
+gives both, and the report names the reading it waited on (`watchedBy`). The
+driver reads these over its own channel to the owner, which the cloud's delay
+doesn't slow, each ask bounded by the minute's time left. A direct route that
+never wins (it must beat the cloud, so never with `--cloud-delay 0`) fails the
+run saying so. `--direct` measures
+over a direct route, with `--cloud-delay` putting the cloud as far off as a real
 one. `--write-while-down` makes the watcher's writes (its approval answer,
 its question answer and its message) while its link is down, a cut keeping
 the link refusing for as long as a stall lasts, and reports each write's
@@ -2697,7 +2714,9 @@ that drops again is never a candidate, nor is a turn something already
 continues, so the second drop leaves the manual offer. The timer re-checks
 eligibility when it fires; the user's own prompt, Stop, `close`, a pending
 transfer, a rewind, an open permission and a host that is leaving all
-decline it and clear the stamp, and a journal reopened by the next host
+decline it and clear the stamp, each as it happens: Stop declines before it
+pauses an active goal, which waits on the harness, so the wait can't run out
+under the Stop and send the turn on. A journal reopened by the next host
 loses the stamp with the host that made the promise. The renderer reads the
 stamp: the footer says "continuing automatically" with the live mark and
 offers no button, presence and the rail keep the row working, and no
