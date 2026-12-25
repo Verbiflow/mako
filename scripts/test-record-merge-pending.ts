@@ -39,6 +39,10 @@ interface Late {
   opening?: true
   /** A batch the harness sent, and its record gained, before `updates`: flushed before the read. */
   first?: Pick<Late, "updates" | "recorded">
+  /** What the record holds of the turn's answer, when it words it otherwise than the stream did. */
+  answer?: string
+  /** Said by Mako during the read after `updates` (a note no record holds), and flushed before that read ends. */
+  next?: LiveUpdate[]
 }
 
 /** A call the turn didn't make: a block past what the merge covers. */
@@ -103,6 +107,18 @@ const saidThenWithdrawn: Late = {
   is: (entry) => entry.type === "text" && entry.text === "Answer 0",
 }
 
+/** A note Mako gives in a quiet session, which no record holds, such as when a limit resets. */
+const resetNote: LiveUpdate = { kind: "event", label: "Usage resets at 5 pm" }
+const isResetNote = (entry: Entry) => entry.type === "event" && entry.label === "Usage resets at 5 pm"
+/** A late call the record holds, then a note it never will, in one batch. */
+const callThenNote: Late = { ...lateCall, updates: [...lateCall.updates, resetNote] }
+/** A late call the record holds, then a note said while a window reads the record afterwards. */
+const callThenNoteDuringRead: Late = { ...lateCall, next: [resetNote] }
+/** A late call the record holds, after a turn whose answer the record words otherwise. */
+const callAfterReworded: Late = { ...lateCall, answer: "Answer 0, as recorded" }
+/** Only a notice the session gave as it opened, past what the merge covers: no block a record could hold. */
+const openingOnly: Late = { updates: [], recorded: (entries) => entries, is: (entry) => notice(entry), opening: true }
+
 const notice = (entry: Entry) => entry.type === "event" && entry.label === "A server failed to start"
 /**
  * The turn's answer withdrawn past an opening notice, as its record drops it: the notice moves into the answer's place,
@@ -162,13 +178,13 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
         emit?.({ type: "live-update", id: bindingId, update: { kind: "tool", id: "watch", title: "Watch", name: "Watch", status: "in_progress", output: "first line" } })
         emit?.({ type: "live-update", id: bindingId, update: { kind: "text", id: "a0", text: "Answer 0" } })
         record([...entries, { type: "user", id: "u0", text }, { type: "tool", id: "watch", name: "Watch", status: "in_progress", input: "", output: "first line" },
-          { type: "text", id: "a0", text: "Answer 0" }])
+          { type: "text", id: "a0", text: late.answer ?? "Answer 0" }])
         emit?.({ type: "live-session", session: session(bindingId) })
       },
       permission: async () => {}, cancel: async () => {}, close: async () => {}, setMode: async () => {},
     }
     let binding: string | undefined
-    let underRead: (() => void) | undefined
+    let underRead: (() => void | Promise<void>) | undefined
     const host = new LiveConversations({
       appPath: root, root: join(root, "journals"), driver: () => driver, emit: () => {},
       checkpoint: async () => "checkpoint-0",
@@ -176,7 +192,7 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
         // The late update comes as the merge reads the record: the harness wrote it, then said it.
         const sending = underRead
         underRead = undefined
-        sending?.()
+        await sending?.()
         const end = before ?? entries.length
         return {
           ref: { harness: "test-provider", nativeId: "native-session", path, bytes: version },
@@ -209,13 +225,19 @@ async function sent(late: Late, when: Moment, then?: "next turn"): Promise<Held 
       if (when === "during") underRead = send
       else if (when === "before") {
         send()
-        await waitFor(() => host.snapshot(id)!.revision > flushed.revision, "the late update was not flushed")
+        if (late.updates.length) await waitFor(() => host.snapshot(id)!.revision > flushed.revision, "the late update was not flushed")
       } else {
         underRead = () => record(late.recorded(entries))
         await host.windowSnapshot(id)
         const read = host.snapshot(id)!
         emit?.({ type: "live-updates", id: binding!, updates: late.updates })
         await waitFor(() => host.snapshot(id)!.revision > read.revision, "the late update was not flushed")
+      }
+      const said = late.next
+      if (said) underRead = async () => {
+        const reading = host.snapshot(id)!
+        emit?.({ type: "live-updates", id: binding!, updates: said })
+        await waitFor(() => host.snapshot(id)!.revision > reading.revision, "the note was not flushed during the read")
       }
       await host.windowSnapshot(id)
       // Every batch out: the frame, and the long answer's pace, are well past.
@@ -265,6 +287,20 @@ for (const [label, late] of [["call", lateCall], ["message", lateWords]] as cons
   const unrecorded = await sent({ ...late, recorded: (entries) => entries }, "before")
   assert.ok(unrecorded.settled.shown === 1 && unrecorded.settled.covered === 3,
     `a late ${label} its record doesn't hold yet stays in the conversation, past what the record covers (${JSON.stringify(unrecorded)})`)
+}
+// What the record holds is covered up to the first block it doesn't: a note no record holds stays past the count.
+for (const [label, late] of [["in the same batch", callThenNote], ["while a window reads the record", callThenNoteDuringRead]] as const) {
+  const call = await sent(late, "after")
+  assert.ok(call.settled.shown === 1, `a late call the record held, with a note ${label} after it, is in the conversation once (${JSON.stringify(call)})`)
+  const note = await sent({ ...late, is: isResetNote }, "after")
+  assert.ok(note.shown === 1 && note.settled.shown === 1, `and the note ${label} stays in the conversation, once (${JSON.stringify(note)})`)
+}
+{
+  const reworded = await sent(callAfterReworded, "after")
+  assert.equal(reworded.settled.shown, 1, `a late call the record held, after an answer it words otherwise, is in the conversation once (${JSON.stringify(reworded)})`)
+  const opening = await sent(openingOnly, "before")
+  assert.ok(opening.settled.shown === 1 && opening.settled.covered === 3,
+    `an opening notice alone stays past what the merge covers, once (${JSON.stringify(opening)})`)
 }
 {
   const before = await sent(withdrawn, "before")
