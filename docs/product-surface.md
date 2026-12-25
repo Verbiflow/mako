@@ -823,7 +823,8 @@ needs the person (`needs-you-section.tsx`): Needs you, each waiting Thread a car
 approval's command, a question's words) with its answer under a thumb, Allow once and Deny or the question's two to
 four answers, sent to the Session's owner in place (`WebConversations.peek` reads the first three waiting Sessions
 without opening them; one already open, as the list stays under its open Thread, is only followed, never listed
-again over what its stream said, so its approval and model stay while its Mac sleeps); anything more (several questions, typed words, a sign-in) opens the Thread. The Fins asking
+again over what its stream said, so its approval and model stay while its Mac sleeps); anything more (several
+questions, typed words, a sign-in) opens the Thread. The Fins asking
 follow as the Inbox's cards, then Finished, the turns that ended unread, newest first, then everything running as one
 "Working · 2" line that names its Threads and unfolds to their rows; the projects below still list every Thread. A
 finished or failed Thread not yet read swipes left to Done beside Archive: Done marks it read here and on its owner
