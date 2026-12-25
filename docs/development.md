@@ -239,27 +239,19 @@ A host anywhere below is still sealed.
   every child); a harness's script run through a link of another name under `--preserve-symlinks`; and its source
   run with `new Function` or `vm`. A loader sees a module by its file, and these never name one.
 
-The test's static check keeps the first four out of the repository: it refuses a command in a script, a shell script or
-an npm script that changes its PATH (`env -i`, `env -u PATH`, `unset PATH` and Python's `os.environ['PATH']` among the
-ways) and then starts a harness, held or not, or that runs a harness in one of those shells (`zsh --norcs`, `bash
---rcfile`, busybox's, yash and nu as well), and says the line and the form. It reads a command as the shell does: single
-quotes, double quotes, escapes, `$(…)` (whose `case` patterns' `)` don't close it), backticks and the escaped ones
-inside them, `${…}`, `<(…)` and arrays nest as they do there, and each command at any depth is checked the same way, so
-`out="$(cd "$dir" && claude -p hi)"` is one. A harness counts where a command starts (after any `NAME=value`, keyword
-and redirection), or where a program that runs another starts it: `exec`, `env`, `sudo`, `doas`, `nohup`, `nice`,
-`time`, `timeout 30`, `xargs`, `find -exec`, `flock`, `chroot`, `unshare`, `runuser`, `su -c`, `strace`, `arch`,
-`sandbox-exec`, `caffeinate`, `stdbuf`, `setsid`, `script`, `chrt`, `ionice`, `taskset`, `watch`, `unbuffer`, `coproc`,
-`noglob`, `nocorrect`, `command`, `builtin`, `busybox`, `parallel`, `screen`, `npm exec`, `pnpm exec`, `eval`, `trap`,
-the tmux commands that start one (`new-session`, `split-window`, `run-shell` and the like), a shell's `-c`, PowerShell's
-`-Command` and cmd's `/c`, each past the options it knows take a value (`sudo -u me`, `screen -S name`). A lookup
-(`command -v` or `-pv`, after any `builtin`) starts none. Each quoted string an interpreter is given (`python3 -c`,
-`perl -e`) is code, where a harness is a string a call is given, so each string in it is read as a command. `npm run
-test:agent`, `curl -A agent`, `scripts/agent.ts`, `xargs grep claude`, `tmux kill-session -t claude`, `echo "…"`, `echo
-'$(…)'`, `echo "$((…))"` and a `#` comment start none. It reads each string and each call's program and arguments on its
-own, so a PATH change in one command doesn't flag a harness in another. It doesn't see a harness or a shell named by a
-variable, a command built from more than one string, one a program it doesn't list runs, one after an option it doesn't
-know takes a value, one `tmux send-keys` types, or one `ssh` hands the remote shell. A workflow's steps run in CI's own
-shell, which the guard never runs under; what they reach is the CI check's.
+The test's static check keeps the first four out of the repository, and fails closed rather than read a command as the
+shell would. A string in a script, an npm script, or a call's program and arguments read as one line, that changes its
+PATH (`PATH=`, zsh's `path=(…)`, `env -i`, `-P` or `-S`, `env -u PATH`, `unset PATH`, fish's `set PATH`, PowerShell's
+`$env:PATH =`, Python's `os.environ['PATH'] =`) or names one of those shells (`zsh --norcs`, `bash --rcfile`, `sh -l`,
+busybox's, yash and nu as well) is refused if any word in it is a harness's name, wherever it stands. In a shell script,
+where a PATH change lasts, each such word after the change or the shell is, its comment lines aside, and the hit names
+its line. A word is what lies between spaces and the shell's operators, its quotes and backslashes taken off, read once
+across its quotes and once with each quoted part on its own: `c"laude"`, `$'claude'`, `env -S"claude -p"` and
+`C:\tools\claude.exe` name claude, and `scripts/agent.ts`, `test:agent` and `agent-x` are words of their own. So a line
+that changes PATH and only echoes or greps a harness's name is refused too; split it in two. It reads each string and
+each call on its own, so a PATH change in one doesn't flag a harness in another, and a harness named only by a variable,
+or built from more than one string, it doesn't see. A workflow's steps run in CI's own shell, which the guard never runs
+under; what they reach is the CI check's.
 
 `pointAt` points each harness at a scripted model; a run that sends no prompt (listing servers, reading hooks,
 generating a schema) points it nowhere with `pointNowhere`, a closed port on this computer, so a prompt it sent anyway

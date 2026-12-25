@@ -464,378 +464,69 @@ assert.equal(bareImportsIn(`\`await import(${written}resolve(root, "x.mjs"))})\`
 assert.equal(bareImportsIn("`import { x } from ${JSON.stringify(pathToFileURL(join(scripts, \"x.mjs\")).href)}`"), 0, "an import of its URL")
 for (const [name, text] of texts) if (bareImportsIn(text)) faults.push(`scripts/${name}: code it writes imports a bare path, which Windows reads as a URL with scheme c:; import pathToFileURL(path).href`)
 
-// What the launch guard can't hold (docs/development.md), kept out of the repository's own scripts. Each command a
-// script builds (a string, or a call's program and its arguments) is read on its own:
-// - a command that changes its PATH (`PATH=`, zsh's `path=(…)`, `env -i`, `env -P`, `env -S`, fish's `set PATH`,
-//   PowerShell's `$env:PATH =`) and then names a harness: whatever runs it there (exec, env, nohup, timeout, a shell, an
-//   interpreter) can find it in the folder put first, past the shims and the guard's function;
+// What the launch guard can't hold (docs/development.md), kept out of the repository's own scripts:
+// - a command that changes its PATH (`PATH=`, zsh's `path=(…)`, `env -i`, `env -P`, `env -S`, `unset PATH`, fish's
+//   `set PATH`, PowerShell's `$env:PATH =`, Python's `os.environ['PATH'] =`) and names a harness: whatever runs it there
+//   can find it in the folder put first, past the shims and the guard's function;
 // - a harness in a shell that reads none of the guard's startup files: fish, dash, ksh, tcsh, csh, yash, nu, busybox's,
 //   PowerShell with its profile, `zsh -f` or `--norcs`, `sh` as a login shell (dash on Linux), and an interactive bash
 //   or one given its own startup file, whose alias comes before a function.
-// The command is read as the shell reads it: quotes, escapes, `$(…)`, backticks, `${…}`, `<(…)` and `case` patterns
-// nest as they do there, and every command at any depth is checked the same way. A harness counts where a command
-// starts (after any `NAME=value`, keyword and redirection), or where a program that runs another (`exec`, `env`,
-// `timeout 30`, `sudo -u me`, `find -exec`, a shell's `-c`, `eval`, `tmux new-session`) starts it, but for a lookup
-// (`command -v`); an interpreter's code (`python3 -c`, `perl -e`) holds a harness as a string a call is given, so each
-// string in it is read as a command. `npm run test:agent`, `curl -A agent`, `xargs grep claude` and `echo "…"` start
-// none. A harness or a shell named by a variable isn't seen. This file runs each form on purpose, on stand-ins.
+// It fails closed rather than read a command as the shell would, which no reader short of the shell does in full. A
+// string, an npm script, or a call's program and arguments as one line, that does either is refused if any word in it
+// is a harness's name, wherever it is; in a shell script, where a PATH change lasts, each word after the change or the
+// shell is. A word is what lies between spaces and the shell's operators, its quotes and backslashes taken off:
+// `c"laude"` and `$'claude'` are claude, and `scripts/agent.ts`, `test:agent` and `agent-x` are words of their own. A
+// harness named only by a variable, or built from more than one string, isn't seen. This file shows each form on
+// purpose, on stand-ins.
 const HARNESS_COMMANDS = new Set([...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables))
 const LAUNCHERS = [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.launchers ?? [])
+/** What ends a word: a space, one of the shell's operators, or a `$`, `=`, `,` or bracket next to a name. */
+const WORD_END = /[\s;&|()<>{}[\]`$=,]/
+/** The name a word goes by on any path, without the extension Windows adds: `/usr/bin/claude`, `claude.cmd` as `claude`. */
+const commandWord = (word: string) => word.replace(/^.*[\\/]/, "").replace(/\.(?:exe|cmd|bat|ps1)$/i, "")
 /**
- * How a program that runs another finds it among its arguments: the options whose value is the next word, the options
- * whose value is a command line, how many arguments come before the command (`timeout 30`, `chroot /`), the letter of a
- * short option that makes the first argument a command line (a shell's `-c`, `-lc`), and whether it runs a command
- * line alone, never its arguments as one (`su -c`, a shell given a script).
+ * Each word in `command` with where it starts, its quotes taken off and a backslash before a line's end with them: one
+ * word across its quotes (`c"laude"`), or with `quotesSplit` each quoted part a word of its own, as an option's value
+ * glued to it is (`env -S"claude …"`, `cmd /c"claude"`).
  */
-type Runner = { values?: readonly string[]; lines?: readonly string[]; positional?: number; lineFlag?: string; linesOnly?: boolean; assignments?: boolean }
-const SU: Runner = { values: ["-s", "--shell", "-g", "--group", "-G", "--supp-group", "-w", "--whitelist-environment"], lines: ["-c", "--command"], linesOnly: true }
-const POSIX_SHELL: Runner = { values: ["-o", "+o", "-O", "+O", "--rcfile", "--init-file", "--emulate"], lineFlag: "c", linesOnly: true }
-const RUNNERS = new Map(Object.entries({
-  ...Object.fromEntries(["sh", "bash", "zsh", "dash", "ksh", "mksh", "yash", "tcsh", "csh"].map((shell) => [shell, POSIX_SHELL])),
-  fish: { lines: ["-c", "--command", "-C", "--init-command"], linesOnly: true },
-  nu: { lines: ["-c", "--commands"], linesOnly: true },
-  su: SU,
-  exec: { values: ["-a"] },
-  command: {},
-  builtin: {},
-  busybox: {},
-  nohup: {},
-  setsid: {},
-  unbuffer: {},
-  coproc: {},
-  noglob: {},
-  nocorrect: {},
-  time: {},
-  env: { values: ["-u", "--unset", "-C", "--chdir", "-P"], lines: ["-S", "--split-string"], assignments: true },
-  sudo: { values: ["-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir", "-h", "--host", "-p", "--prompt", "-r", "--role", "-t", "--type", "-U", "--other-user", "-T", "--command-timeout", "-R", "--chroot"], assignments: true },
-  doas: { values: ["-u", "-C"] },
-  nice: { values: ["-n", "--adjustment"] },
-  timeout: { values: ["-s", "--signal", "-k", "--kill-after"], positional: 1 },
-  gtimeout: { values: ["-s", "--signal", "-k", "--kill-after"], positional: 1 },
-  caffeinate: { values: ["-w", "-t"] },
-  stdbuf: { values: ["-i", "-o", "-e"] },
-  xargs: { values: ["-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "--replace", "--max-args", "--max-procs", "--max-lines", "--max-chars", "--delimiter", "--eof", "--arg-file"] },
-  script: { values: ["-F", "-t", "-T", "-E", "-I", "-O", "-B"], lines: ["-c", "--command"], positional: 1 },
-  chrt: { positional: 1 },
-  ionice: { values: ["-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"] },
-  taskset: { positional: 1 },
-  watch: { values: ["-n", "--interval"] },
-  arch: { values: ["-arch"] },
-  "sandbox-exec": { values: ["-f", "-n", "-p", "-D"] },
-  chroot: { positional: 1 },
-  unshare: { values: ["-S", "--setuid", "-G", "--setgid", "-R", "--root", "-w", "--wd"] },
-  strace: { values: ["-o", "-e", "-p", "-s", "-u", "-P", "-a", "-E", "-I", "-b", "-X", "-O", "-S"] },
-  flock: { values: ["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"], lines: ["-c", "--command"], positional: 1 },
-  screen: { values: ["-S", "-c", "-e", "-h", "-p", "-s", "-T", "-t", "-X"] },
-  parallel: { values: ["-j", "--jobs", "-S", "--sshlogin", "-N", "-n", "--max-args", "-a", "--arg-file", "-I", "--colsep", "-C", "--delay", "--timeout", "--joblog", "--results", "--tmpdir", "-L", "--max-lines"] },
-} satisfies Record<string, Runner>))
-/** runuser runs a command line as su does, or with `-u` the command that follows, as sudo does. */
-const RUNUSER_AS_SUDO: Runner = { values: ["-u", "--user", "-g", "--group", "-G", "--supp-group"] }
-/** tmux's commands that start a shell command from their last arguments, and the options of theirs that take a value. */
-const TMUX_STARTS = new Set(["new-session", "new", "new-window", "neww", "split-window", "splitw", "respawn-pane", "respawnp", "respawn-window", "respawnw", "run-shell", "run", "display-popup", "popup", "pipe-pane", "pipep", "if-shell", "if"])
-const TMUX: Runner = { values: ["-c", "-e", "-f", "-F", "-n", "-s", "-t", "-x", "-y", "-l", "-T", "-S", "-w"] }
-const TMUX_GLOBAL: Runner = { values: ["-L", "-S", "-f", "-T"], lines: ["-c"] }
-/** find's options that start a command, which runs to the `;` or `+` that ends it. */
-const FIND_STARTS = new Set(["-exec", "-execdir", "-ok", "-okdir"])
-const INTERPRETERS = new Set(["perl", "python", "python2", "python3", "ruby", "node", "deno", "bun", "php", "lua", "osascript"])
-const KEYWORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "and", "or", "not", "{", "}"])
-/** A redirection alone (`>`, `2>`, `&>>`), whose target is the next word, or with its target (`>out`, `2>&1`, `>|out`). */
-const REDIRECTION = /^\d*(?:&?>>?|<<?|<>)(?<given>&\d*-?)?(?<target>.*)$/
-/** The name a word goes by on any path: `/usr/bin/claude` and `claude.exe` as `claude`. */
-const commandWord = (word: string) => word.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "")
-/** The harness `word` starts, given the word after it (`cursor agent`), by the name it goes by on any path. */
-function harnessWord(word: string, next: string | undefined): string | undefined {
-  const name = commandWord(word)
-  if (HARNESS_COMMANDS.has(name)) return name
-  return LAUNCHERS.some(({ program, subcommand }) => program === name && next === subcommand) ? `${name} ${next}` : undefined
-}
-/** Text with where each of its characters came from in the command first read. */
-type Source = { text: string; from: number[] }
-/** A word as the program is given it, quotes and escapes taken off, and the quoted strings it holds. */
-type Word = Source & { quoted: Source[] }
-type Found = { name: string; at: number }
-const sliced = (source: Source, start: number, end = source.text.length): Source => ({ text: source.text.slice(start, end), from: source.from.slice(start, end) })
-/** Words given to a program that joins them into one command line (`eval`, `tmux new-session`, `pwsh -Command`). */
-function joined(words: Word[]): Source {
-  const line: Source = { text: "", from: [] }
-  words.forEach((word, index) => {
-    if (index) {
-      line.text += " "
-      line.from.push(words[index - 1]!.from.at(-1) ?? 0)
-    }
-    line.text += word.text
-    line.from.push(...word.from)
-  })
-  return line
-}
-/** Whether a command looks a program up rather than runs it: `command -v`, `-pv`, `-p -V`, after any `builtin`. */
-function looksUp(words: Word[]): boolean {
+function wordsIn(command: string, quotesSplit: boolean): { word: string; at: number }[] {
+  const words: { word: string; at: number }[] = []
+  let word = ""
   let at = 0
-  while (words[at]?.text === "builtin") at += 1
-  if (words[at]?.text !== "command") return false
-  for (const { text } of words.slice(at + 1)) {
-    if (!text.startsWith("-") || text === "--") return false
-    if (/^-p*[vV][pvV]*$/.test(text)) return true
-  }
-  return false
-}
-/** What `runner` runs among `args`: the command that follows its options, and the command lines its options hold. */
-/** The command a runner starts and the command lines it runs. */
-type Ran = { command: Word[]; lines: Source[] }
-function ranBy(runner: Runner, args: Word[]): Ran {
-  const lines: Source[] = []
-  let positional = runner.positional ?? 0
-  let wantsLine = false
-  let at = 0
-  for (; at < args.length; at += 1) {
-    const { text } = args[at]!
-    if (text === "--") {
-      at += 1
-      break
+  for (let index = 0; index <= command.length; index += 1) {
+    const char = command[index] ?? " "
+    if (char === "\\" && command[index + 1] === "\n") index += 1
+    else if (WORD_END.test(char) || (quotesSplit && (char === "'" || char === '"'))) {
+      if (word) words.push({ word, at })
+      word = ""
+    } else if (char !== "'" && char !== '"') {
+      if (!word) at = index
+      word += char
     }
-    const line = runner.lines?.find((option) => text === option || text.startsWith(`${option}=`))
-    if (line) {
-      if (text !== line) lines.push(sliced(args[at]!, line.length + 1))
-      else if (args[at + 1]) lines.push(args[(at += 1)]!)
-      continue
-    }
-    if (/^-./.test(text) || (runner.lineFlag && /^\+./.test(text))) {
-      if (runner.lineFlag && /^-[a-zA-Z]+$/.test(text) && text.includes(runner.lineFlag)) wantsLine = true
-      if (runner.values?.includes(text)) at += 1
-      continue
-    }
-    if (runner.assignments && /^[A-Za-z_]\w*=/.test(text)) continue
-    if (wantsLine) return { command: [], lines: [...lines, args[at]!] }
-    if (positional > 0) positional -= 1
-    else if (!runner.linesOnly) break
   }
-  if (wantsLine && args[at]) return { command: [], lines: [...lines, args[at]!] }
-  return { command: runner.linesOnly ? [] : args.slice(at), lines }
+  return words
 }
-/** Each harness `words`, one simple command, starts, and each a command it runs starts; `code` for an interpreter's. */
-function readCommand(words: Word[], code: boolean, found: Found[]): void {
-  if (code) for (const piece of words.flatMap((word) => word.quoted)) readLine(piece, true, found)
-  let start = 0
-  while (start < words.length) {
-    const { text } = words[start]!
-    const redirection = REDIRECTION.exec(text)
-    if (/^[A-Za-z_]\w*\+?=/.test(text) || KEYWORDS.has(text)) start += 1
-    else if (redirection) start += redirection.groups?.["given"] || redirection.groups?.["target"] ? 1 : 2
-    else break
-  }
-  const [program, ...args] = words.slice(start)
-  if (!program) return
-  const harness = harnessWord(program.text, args[0]?.text)
-  if (harness) {
-    found.push({ name: harness, at: program.from[0] ?? 0 })
-    return
-  }
-  const name = commandWord(program.text)
-  // Each quoted argument an interpreter is given is code (`python3 -c '…'`); a bare one is a file or a flag.
-  if (INTERPRETERS.has(name)) {
-    if (!code) for (const arg of args) if (arg.quoted.length) readLine(arg, true, found)
-    return
-  }
-  if (looksUp(words.slice(start))) return
-  const runs = (command: Word[], lines: Source[] = []) => {
-    for (const line of lines) readLine(line, false, found)
-    // A program given one word with spaces in it (`parallel "claude -p {}"`, `screen -dm "…"`) runs it as a line.
-    if (command[0] && /\s/.test(command[0].text)) readLine(command[0], false, found)
-    else if (command.length) readCommand(command, false, found)
-  }
-  const runner = RUNNERS.get(name)
-  const flag = (word: Word | undefined, pattern: RegExp) => word !== undefined && pattern.test(word.text)
-  if (runner) {
-    const { command, lines } = ranBy(runner, args)
-    const end = name === "parallel" ? command.findIndex((word) => word.text.startsWith(":::")) : -1
-    runs(end === -1 ? command : command.slice(0, end), lines)
-  } else if (name === "runuser") {
-    const asSudo = args.some((arg) => /^(?:-u|--user)(?:=|$)/.test(arg.text))
-    const { command, lines } = ranBy(asSudo ? RUNUSER_AS_SUDO : SU, args)
-    runs(command, lines)
-  } else if ((name === "npm" && flag(args[0], /^(?:exec|x)$/)) || (name === "pnpm" && flag(args[0], /^exec$/))) {
-    const { command, lines } = ranBy({ lines: ["-c", "--call"] }, args.slice(1))
-    runs(command, lines)
-  } else if (name === "eval") runs([], args.length ? [joined(args)] : [])
-  else if (name === "trap") {
-    const action = args.find((arg) => !/^-[pl]$/.test(arg.text) && arg.text !== "--")
-    if (action && action.text !== "-") runs([], [action])
-  } else if (name === "tmux") {
-    const global = ranBy(TMUX_GLOBAL, args)
-    const [subcommand, ...rest] = global.command
-    const { command } = TMUX_STARTS.has(subcommand?.text ?? "") ? ranBy(TMUX, rest) : { command: [] }
-    runs([], [...global.lines, ...(command.length ? [joined(command)] : [])])
-  } else if (name === "pwsh" || name === "powershell" || name === "cmd") {
-    const at = args.findIndex((arg) => (name === "cmd" ? /^\/[ck]$/i : /^-(?:c|command)$/i).test(arg.text))
-    if (at !== -1 && args[at + 1]) runs([], [joined(args.slice(at + 1))])
-  } else if (name === "find") {
-    args.forEach((arg, at) => {
-      if (!FIND_STARTS.has(arg.text)) return
-      const end = args.findIndex((each, index) => index > at && (each.text === ";" || each.text === "+"))
-      runs(args.slice(at + 1, end === -1 ? undefined : end))
-    })
-  }
+/** The harness a word names, by its name on a path or with its backslashes taken off (`C:\tools\claude.exe`, `\claude`). */
+function harnessNamed(word: string): string | undefined {
+  return [commandWord(word), commandWord(word.replace(/\\/g, ""))].find((name) => HARNESS_COMMANDS.has(name))
 }
-/**
- * Reads `line` as the shell does, from `start`, to the `)` that closes it when `closes` (a `$(…)` or `<(…)` body), and
- * checks each command in it at any depth. Returns where it stopped.
- */
-function readLine(line: Source, code: boolean, found: Found[], start = 0, closes = false): number {
-  const { text, from } = line
-  let words: Word[] = []
-  let word: Word | undefined
-  /** Each `case` open here: its next `)` ends a pattern, or its commands run to `;;`. */
-  const cases: ("pattern" | "commands")[] = []
-  const into = () => (word ??= { text: "", from: [], quoted: [] })
-  const endOf = (char: string, after: number) => (text.indexOf(char, after) === -1 ? text.length : text.indexOf(char, after))
-  const add = (index: number, to: Source = into()) => {
-    to.text += text[index]
-    to.from.push(from[index]!)
-  }
-  const addRange = (first: number, last: number, to?: Source) => {
-    for (let index = first; index <= last && index < text.length; index += 1) add(index, to)
-  }
-  const close = () => {
-    if (word?.text === "esac" && !words.length && cases.length) cases.pop()
-    else if (word) words.push(word)
-    word = undefined
-  }
-  const segment = () => {
-    close()
-    const texts = words.map((each) => each.text)
-    const first = texts.findIndex((each) => !KEYWORDS.has(each))
-    if (texts[first] === "case" && texts.lastIndexOf("in") > first) cases.push("pattern")
-    else if (words.length) readCommand(words, code, found)
-    words = []
-  }
-  /** The end of what starts at `index` with `$`: `$(…)` read as commands, `$((…))` and `${…}` scanned past. */
-  const dollar = (index: number): number => {
-    if (text[index + 1] === "(" && text[index + 2] === "(") {
-      let depth = 0
-      for (let at = index + 1; at < text.length; at += 1) {
-        if (text[at] === "(") depth += 1
-        else if (text[at] === ")" && --depth === 0) return at
+/** Each harness `command` names as a word, read both ways, by its name and where it is; `cursor agent` once, by its launcher. */
+function harnessesIn(command: string): { name: string; at: number }[] {
+  const found: { name: string; at: number }[] = []
+  for (const words of [wordsIn(command, false), wordsIn(command, true)])
+    for (let index = 0; index < words.length; index += 1) {
+      const { word, at } = words[index]!
+      const name = commandWord(word.replace(/\\/g, ""))
+      const next = words[index + 1]?.word.replace(/\\/g, "")
+      if (LAUNCHERS.some(({ program, subcommand }) => program === name && next === subcommand)) {
+        found.push({ name: `${name} ${next}`, at })
+        index += 1
+      } else {
+        const harness = harnessNamed(word)
+        if (harness) found.push({ name: harness, at })
       }
-      return text.length
     }
-    if (text[index + 1] === "(") return readLine(line, false, found, index + 2, true)
-    let depth = 0
-    for (let at = index + 1; at < text.length; at += 1) {
-      const char = text[at]
-      if (char === "\\") at += 1
-      else if (char === "{") depth += 1
-      else if (char === "}" && --depth === 0) return at
-      else if (char === "'") at = endOf("'", at + 1)
-      else if (char === '"') at = doubleQuoted(at)
-      else if (char === "`") at = backticks(at)
-      else if (char === "$" && (text[at + 1] === "(" || text[at + 1] === "{")) at = dollar(at)
-    }
-    return text.length
-  }
-  /** The end of a backtick body that starts at `index`, read as commands once its escapes are taken off. */
-  const backticks = (index: number): number => {
-    const body: Source = { text: "", from: [] }
-    let at = index + 1
-    for (; at < text.length && text[at] !== "`"; at += 1) {
-      if (text[at] === "\\" && /[`$\\"]/.test(text[at + 1] ?? "")) at += 1
-      add(at, body)
-    }
-    readLine(body, false, found)
-    return at
-  }
-  /** The end of a double-quoted string that starts at `index`, its value added to `to` and what it runs read. */
-  const doubleQuoted = (index: number, to?: Word): number => {
-    const value: Source = { text: "", from: [] }
-    const put = (first: number, last = first) => {
-      addRange(first, last, value)
-      if (to) addRange(first, last, to)
-    }
-    let at = index + 1
-    for (; at < text.length && text[at] !== '"'; at += 1) {
-      const char = text[at]
-      if (char === "\\" && at + 1 < text.length) {
-        if (/[$`"\\]/.test(text[at + 1]!)) put(at + 1)
-        else if (text[at + 1] !== "\n") put(at, at + 1)
-        at += 1
-      } else if (char === "$" && (text[at + 1] === "(" || text[at + 1] === "{")) {
-        const end = dollar(at)
-        put(at, end)
-        at = end
-      } else if (char === "`") {
-        const end = backticks(at)
-        put(at, end)
-        at = end
-      } else put(at)
-    }
-    to?.quoted.push(value)
-    return at
-  }
-  for (let at = start; at < text.length; at += 1) {
-    const char = text[at]!
-    if (char === "'") {
-      const end = endOf("'", at + 1)
-      const value = sliced(line, at + 1, end)
-      const current = into()
-      addRange(at + 1, end - 1)
-      current.quoted.push(value)
-      at = end
-    } else if (char === '"') at = doubleQuoted(at, into())
-    else if (char === "\\") {
-      if (text[at + 1] !== "\n" && at + 1 < text.length) add(at + 1)
-      at += 1
-    } else if (char === "$" && (text[at + 1] === "(" || text[at + 1] === "{")) {
-      const end = dollar(at)
-      addRange(at, end)
-      at = end
-    } else if (char === "`") {
-      const end = backticks(at)
-      addRange(at, end)
-      at = end
-    } else if ((char === "<" || char === ">") && text[at + 1] === "(") {
-      const end = readLine(line, false, found, at + 2, true)
-      addRange(at, end)
-      at = end
-    } else if (char === "#" && !word) {
-      const end = text.indexOf("\n", at)
-      if (end === -1) break
-      at = end - 1
-    } else if ((char === "&" && (/[<>]/.test(text[at - 1] ?? "") || text[at + 1] === ">")) || (char === "|" && word && text[at - 1] === ">")) add(at)
-    else if (char === "(" && word?.text.endsWith("=")) {
-      // An array (`a=(claude codex)`) holds words, not a command.
-      const end = endOf(")", at)
-      addRange(at, end)
-      at = end
-    } else if (char === ")") {
-      const texts = [...words, ...(word ? [word] : [])].map((each) => each.text)
-      const first = texts.findIndex((each) => !KEYWORDS.has(each))
-      if (texts[first] === "case" && texts.lastIndexOf("in") > first) cases.push("commands")
-      else if (cases.at(-1) === "pattern") cases[cases.length - 1] = "commands"
-      else {
-        segment()
-        if (closes) return at
-        continue
-      }
-      words = []
-      word = undefined
-    } else if (char === "(" && cases.at(-1) === "pattern" && !word && !words.length) continue
-    else if (char === ";") {
-      segment()
-      if (text[at + 1] === ";" || text[at + 1] === "&") {
-        at += text[at + 2] === "&" ? 2 : 1
-        if (cases.length) cases[cases.length - 1] = "pattern"
-      }
-    } else if (/[&|(\n]/.test(char)) segment()
-    else if (/\s/.test(char)) close()
-    else add(at)
-  }
-  segment()
-  return text.length
-}
-/** Each harness `command` starts, by its name and where it is, in the order they come. */
-function harnessesIn(command: string): Found[] {
-  const found: Found[] = []
-  readLine({ text: command, from: Array.from({ length: command.length }, (_, index) => index) }, false, found)
-  return found.sort((a, b) => a.at - b.at)
+  return found
 }
 const PATH_CHANGES: [RegExp, string][] = [
   [/(?<![.\w$])PATH\+?=/, "PATH="],
@@ -857,20 +548,22 @@ function readsNoGuardFile(shell: string | undefined, flags: string): boolean {
   if (shell === "zsh") return /(?:^|\s)(?:-[a-zA-Z]*f|--no-?rcs|--emulate|-o\s+norcs|\+o\s+rcs)/.test(flags)
   return shell === "bash" && /(?:^|\s)(?:-[a-zA-Z]*i|--rcfile|--init-file)/.test(flags)
 }
-/** The first harness `command` starts after `from`, or undefined. */
-const harnessAfter = (harnesses: { name: string; at: number }[], from: number) => harnesses.find((harness) => harness.at >= from)
-/** What in `command` starts a harness in a form the guard can't hold, each as a form and the offset of the harness. */
-function unheldIn(command: string): { form: string; at: number }[] {
+/**
+ * What in `command` names a harness where the guard can't hold it, each as a form and the offset of the harness: in a
+ * command that changes its PATH or runs a shell that skips the guard's startup files, every harness word, or with
+ * `lasting` (a shell script, where a PATH change holds for the rest of it) each one after the change or the shell.
+ */
+function unheldIn(command: string, lasting = false): { form: string; at: number }[] {
   const found: { form: string; at: number }[] = []
+  const harnesses = harnessesIn(command)
+  const from = (index: number) => harnesses.filter((harness) => !lasting || harness.at >= index)
   const changes = PATH_CHANGES.map(([change, form]) => ({ match: change.exec(command), form })).filter((each) => each.match).sort((a, b) => a.match!.index - b.match!.index)
   const first = changes[0]
-  const harnesses = harnessesIn(command)
-  if (first) for (const after of harnesses.filter((harness) => harness.at >= first.match!.index))
-    found.push({ form: `changes its PATH (${first.form}) and then starts ${after.name}, which whatever runs it can find past the shims`, at: after.at })
+  if (first) for (const harness of from(first.match!.index))
+    found.push({ form: `changes its PATH (${first.form}) and names ${harness.name}, which whatever runs it can find past the shims`, at: harness.at })
   for (const shell of command.matchAll(A_SHELL)) {
     if (!readsNoGuardFile(shell[1], shell[2] ?? "")) continue
-    const harness = harnessAfter(harnesses, shell.index + shell[0].length)
-    if (harness) found.push({ form: `runs ${harness.name} in ${shell[1]}${shell[2] ?? ""}, which reads none of the guard's startup files`, at: harness.at })
+    for (const harness of from(shell.index)) found.push({ form: `names ${harness.name} with ${shell[1]}${shell[2] ?? ""}, which reads none of the guard's startup files`, at: harness.at })
   }
   return found
 }
@@ -896,14 +589,9 @@ function commandsOf(name: string, text: string): { at: number; command: string }
       const [program, list] = node.arguments
       const runs = program && literal(program)
       if (runs !== undefined && list && ts.isArrayLiteralExpression(list)) {
-        // Each argument one word, as the program is given it: quoted, unless it's plain, in quotes the shell reads none of.
-        const word = (arg: string) => {
-          if (/^[\w@%+=:,./-]+$/.test(arg)) return arg
-          if (!arg.includes("'")) return `'${arg}'`
-          return /["$`\\]/.test(arg) ? `'${arg.replace(/'/g, "'\\''")}'` : `"${arg}"`
-        }
         const args = list.elements.map((element) => literal(element) ?? "…")
-        commands.push({ at: node.getStart(source), command: [runs, ...args].map(word).join(" ") })
+        // As written: the check reads words, so quoting them would change nothing it reads.
+        commands.push({ at: node.getStart(source), command: [runs, ...args].join(" ") })
       }
     }
     ts.forEachChild(node, visit)
@@ -916,8 +604,10 @@ function unheldShellsIn(name: string, text: string): string[] {
   const found = new Set<string>()
   for (const { at, command } of commandsOf(name, text)) {
     const line = text.slice(0, at).split("\n").length
-    // A shell script's lines: where the harness is. A string's: where it starts.
-    for (const each of unheldIn(command)) found.add(`${at === 0 && !/\.(?:ts|tsx|mts|mjs|js)$/.test(name) ? command.slice(0, each.at).split("\n").length : line}: ${each.form}`)
+    // A shell script, one command from start to end, where a PATH change lasts: the harness's line. A string's: where it
+    // starts.
+    const script = at === 0 && !/\.(?:ts|tsx|mts|mjs|js)$/.test(name) && !name.endsWith("package.json")
+    for (const each of unheldIn(command, script)) found.add(`${script ? command.slice(0, each.at).split("\n").length : line}: ${each.form}`)
   }
   return [...found]
 }
@@ -954,25 +644,22 @@ assert.equal(unheld(`spawnSync("bash", ["-ic", "echo $TERM"])\nconst harness = "
 assert.equal(unheld(`spawn("fish", ["-c", "ls"])`), 0, "fish running no harness")
 assert.equal(unheld(`// spawn("fish", ["-c", "claude -p hi"])`), 0, "a comment")
 assert.equal(unheld(sample("PATH=/opt/x:$PATH ls packages/host/src/harnesses/claude/runs-as.ts ~/.claude @anthropic-ai/claude-code")), 0, "a harness's folder or package isn't the harness")
-for (const line of ["npm run test:agent", "node scripts/agent.ts --role agent", "curl -A agent https://example.com", "cursor ."])
-  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: a harness's name where no command starts, or the editor's cursor, starts none`)
-assert.equal(unheld(sample("PATH=/opt/x:$PATH cursor agent -p hi")), 1, "cursor agent, Cursor's agent by its launcher")
-for (const line of [">out claude -p hi", "2>/dev/null codex exec hi", "> out claude -p hi", "2>&1 claude -p hi", "&>out claude -p hi", "time -p claude -p hi", "< in claude -p hi", "<in claude -p hi", "<<<hi claude -p hi", "<<EOF claude -p hi"])
-  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 1, `${line}: a harness after a redirection or under time`)
-for (const line of ["command -v claude", "command -V codex", "command -pv claude", "command -p -v claude", "builtin command -v claude", "builtin command -pV codex", 'echo "cursor agent docs"', "echo 'run claude -p hi to start'", 'printf "%s" "claude"'])
-  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: a lookup, or words in quotes, starts none`)
-for (const line of ["command claude -v", "command -p claude -p hi", "builtin command claude -p hi"])
-  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 1, `${line}: a flag after the program is the program's, so this runs it`)
-assert.equal(unheld(sample("PATH=/opt/x:$PATH; if true; then nohup ~/.local/bin/agent -p hi; fi")), 1, "agent where a command starts, by its path")
-// The shell runs `$(…)` and backticks inside double quotes, and eval and trap run their string, whatever the program.
-for (const line of ['x="$(claude -p hi)"', 'echo "$(claude -p hi)"', 'echo "`claude -p hi`"', 'echo "out: $(cd /tmp && codex exec hi)"', 'eval "claude -p hi"', "eval 'codex exec hi'", "trap 'claude -p hi' EXIT"])
-  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 1, `${line}: a command the shell runs from a string`)
-for (const line of ['tmux new-session -d "claude -p hi"', 'screen -dm "claude"', 'su -c "claude -p hi" someone', 'flock /tmp/l "claude"', 'parallel "claude -p {}" ::: a'])
-  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 1, `${line}: a command another program runs`)
-for (const line of ["echo '$(claude -p hi)'", "echo 'claude -p hi'", 'echo "$HOME/claude"'])
-  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: words in single quotes, or a double-quoted string that runs nothing`)
-// Each line as the shell reads it, after a PATH change: 1 where it starts a harness at any depth (in quotes, `$(…)`,
-// backticks, `${…}`, `<(…)`, `case`, or through a program that runs another), 0 where nothing it runs is one.
+for (const line of ["npm run test:agent", "ls scripts/agent.ts", "echo agent-x claude-code", "cursor .", "cat claude.log"])
+  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: a harness's name inside another word isn't one`)
+assert.equal(unheld(sample("PATH=/opt/x:$PATH cursor agent -p hi")), 1, "cursor agent, Cursor's agent by its launcher, once")
+assert.equal(unheld(sample('echo "$(claude -p hi)"; PATH=/x:$PATH')), 1, "a string with a PATH change anywhere in it")
+assert.equal(unheld("claude -p hi\nexport PATH=/x:$PATH\necho done\n", "probe.sh"), 0, "a shell script's harness before its PATH change, which the shims hold")
+assert.deepEqual(unheldShellsIn("probe.sh", 'cd /tmp\nexport PATH=/x:$PATH\nout="$(cd "$dir" && claude -p hi)"\n').map((hit) => hit.split(":")[0]), ["3"], "the hit names the harness's line")
+assert.deepEqual(unheldShellsIn("probe.sh", "claude -p hi\nzsh -f -c 'echo hi'\ncodex exec hi\n").map((hit) => hit.split(":")[0]), ["3"], "and each harness after a shell that skips the guard's files")
+assert.equal(unheld(`spawnSync("env", ["PATH=/x:/usr/bin", "echo", "$(claude)"])`), 1, "a call's program and arguments, read as written")
+assert.equal(unheld(`spawnSync("env", ["-i", "sh", "-c", "c'la'ude -p hi"])`), 1, "a harness's name glued across quotes")
+assert.equal(unheld(sample("PATH=/opt/x:$PATH C:\\tools\\claude.exe -p hi")), 1, "by a Windows path")
+assert.equal(unheld(sample("PATH=/opt/x:$PATH \\claude -p hi")), 1, "with a backslash before it")
+for (const line of ["cl\\aude -p hi", "run --with=claude", "printf %s,claude", "echo $claude"])
+  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 1, `${line}: a harness's name after an escape, =, a comma or $`)
+// Each line, after a PATH change: 1 where any word in it is a harness's name, wherever it is (in quotes, `$(…)`, arrays,
+// arithmetic, heredocs, `"$@"`, a comment, or under any program), 0 where none is. With no PATH change, and no shell
+// that skips the guard's files, every one is 0.
 const SHELL_LINES: [string, number][] = [
   ["out=\"$(cd \"$dir\" && claude -p hi)\"", 1],
   ["out=\"$(echo \"$prompt\" | claude -p)\"", 1],
@@ -1038,52 +725,236 @@ const SHELL_LINES: [string, number][] = [
   ["test -n \"$(agy chat hi)\"", 1],
   ["local out=\"$(opencode run hi)\"", 1],
   ["export OUT=\"$(devin -p hi)\"", 1],
-  ["echo '$(claude -p hi)'", 0],
-  ["echo \"\\$(claude -p hi)\"", 0],
-  ["echo \"\\`claude -p hi\\`\"", 0],
+  ["echo '$(claude -p hi)'", 1],
+  ["echo \"\\$(claude -p hi)\"", 1],
+  ["echo \"\\`claude -p hi\\`\"", 1],
   ["echo \"$((1 + 2))\"", 0],
-  ["echo '\"$(claude -p hi)\"'", 0],
-  ["tmux kill-session -t claude", 0],
-  ["screen -S claude -dm true", 0],
-  ["su claude -c true", 0],
-  ["find . -name agent", 0],
-  ["xargs grep claude", 0],
-  ["timeout 30 grep -r claude docs", 0],
+  ["echo '\"$(claude -p hi)\"'", 1],
+  ["tmux kill-session -t claude", 1],
+  ["screen -S claude -dm true", 1],
+  ["su claude -c true", 1],
+  ["find . -name agent", 1],
+  ["xargs grep claude", 1],
+  ["timeout 30 grep -r claude docs", 1],
   ["trap 'rm -f claude.lock' EXIT", 0],
-  ["git commit -m \"fix: claude -p hi docs\"", 0],
-  ["echo \"run claude -p hi\"", 0],
-  ["echo \"cursor agent\"", 0],
-  ["command -v claude", 0],
-  ["command -pV claude", 0],
-  ["builtin command -v codex", 0],
-  ["command -v -- claude", 0],
-  ["echo \"${HOME}/claude\"", 0],
+  ["git commit -m \"fix: claude -p hi docs\"", 1],
+  ["echo \"run claude -p hi\"", 1],
+  ["echo \"cursor agent\"", 1],
+  ["command -v claude", 1],
+  ["command -pV claude", 1],
+  ["builtin command -v codex", 1],
+  ["command -v -- claude", 1],
+  ["echo \"${HOME}/claude\"", 1],
   ["echo \"$(echo hi)\"", 0],
   ["echo \"$(npm run test:agent)\"", 0],
-  ["a=(claude codex)", 0],
-  ["grep -c \"agent\" log | tee claude.txt", 0],
+  ["a=(claude codex)", 2],
+  ["grep -c \"agent\" log | tee claude.txt", 1],
   ["echo \"$(cat claude.log)\"", 0],
-  ["x=\"$(command -v claude)\"", 0],
-  ["x=\"$(which claude)\"", 0],
-  ["x=\"`command -v codex`\"", 0],
-  ["x=\"$(command -pv claude)\"", 0],
-  ["echo \"$(printf '%s' claude)\"", 0],
-  ["echo \"$(echo agent)\"", 0],
+  ["x=\"$(command -v claude)\"", 1],
+  ["x=\"$(which claude)\"", 1],
+  ["x=\"`command -v codex`\"", 1],
+  ["x=\"$(command -pv claude)\"", 1],
+  ["echo \"$(printf '%s' claude)\"", 1],
+  ["echo \"$(echo agent)\"", 1],
   ["echo \"$(echo $(date); claude -p hi)\"", 1],
   ["tmux split-window -h \"claude -p hi\"", 1],
-  ["echo hi # then; claude -p hi", 0],
+  ["echo hi # then; claude -p hi", 1],
   ["su someone -c \"claude -p hi\"", 1],
   ["find . -exec claude -p hi {} +", 1],
-  ["find . -iname claude", 0],
-  ["tmux rename-window claude", 0],
+  ["find . -iname claude", 1],
+  ["tmux rename-window claude", 1],
   ["echo \"$(cat <(echo a); claude -p hi)\"", 1],
   ["eval FOO=1 claude -p hi", 1],
-  ["echo \"$((claude + 1))\"", 0],
+  ["echo \"$((claude + 1))\"", 1],
+  [">out claude -p hi", 1],
+  ["2>/dev/null codex exec hi", 1],
+  ["> out claude -p hi", 1],
+  ["2>&1 claude -p hi", 1],
+  ["&>out claude -p hi", 1],
+  ["time -p claude -p hi", 1],
+  ["< in claude -p hi", 1],
+  ["<in claude -p hi", 1],
+  ["<<<hi claude -p hi", 1],
+  ["<<EOF claude -p hi", 1],
+  ["command -V codex", 1],
+  ["command -pv claude", 1],
+  ["command -p -v claude", 1],
+  ["builtin command -v claude", 1],
+  ["builtin command -pV codex", 1],
+  ["echo \"cursor agent docs\"", 1],
+  ["echo 'run claude -p hi to start'", 1],
+  ["printf \"%s\" \"claude\"", 1],
+  ["command claude -v", 1],
+  ["command -p claude -p hi", 1],
+  ["x=\"$(claude -p hi)\"", 1],
+  ["echo \"$(claude -p hi)\"", 1],
+  ["echo \"`claude -p hi`\"", 1],
+  ["echo \"out: $(cd /tmp && codex exec hi)\"", 1],
+  ["eval \"claude -p hi\"", 1],
+  ["eval 'codex exec hi'", 1],
+  ["trap 'claude -p hi' EXIT", 1],
+  ["tmux new-session -d \"claude -p hi\"", 1],
+  ["screen -dm \"claude\"", 1],
+  ["su -c \"claude -p hi\" someone", 1],
+  ["flock /tmp/l \"claude\"", 1],
+  ["parallel \"claude -p {}\" ::: a", 1],
+  ["echo 'claude -p hi'", 1],
+  ["echo \"$HOME/claude\"", 1],
+  ["node scripts/agent.ts --role agent", 1],
+  ["curl -A agent https://example.com", 1],
+  ["n=$(( $(claude -p hi | wc -l) + 1 ))", 1],
+  ["echo \"$(( $(codex exec hi | wc -l) ))\"", 1],
+  ["x=$((claude -p hi) | wc -l)", 1],
+  ["arr=($(opencode models))", 1],
+  ["arr=( \"$(claude -p hi)\" )", 1],
+  ["a=(x `claude -p hi`)", 1],
+  ["function f { claude -p hi; }; f", 1],
+  ["function f { claude -p hi; }", 1],
+  ["$'claude' -p hi", 1],
+  ["$\"claude\" -p hi", 1],
+  [">| out claude -p hi", 1],
+  ["<<< hi claude -p", 1],
+  ["{fd}>log claude -p hi", 1],
+  ["screen -dmS work claude -p hi", 1],
+  ["tmux new -ds work 'claude -p hi'", 1],
+  ["tmux new-session -ds work claude -p hi", 1],
+  ["sudo -Eu me claude -p hi", 1],
+  ["sudo -c class claude -p hi", 1],
+  ["xargs -tI {} claude -p {}", 1],
+  ["xargs -J % claude -p %", 1],
+  ["xargs -R 1 -I % claude -p %", 1],
+  ["env -a x claude -p hi", 1],
+  ["/usr/bin/time -o log claude -p hi", 1],
+  ["time -f %e claude -p hi", 1],
+  ["doas -a style claude -p hi", 1],
+  ["strace -f -ttt claude -p hi", 1],
+  ["strace -fo log claude -p hi", 1],
+  ["script -qc 'claude -p hi' /dev/null", 1],
+  ["parallel --env FOO claude -p {} ::: a", 1],
+  ["parallel --tagstring x claude -p {} ::: a", 1],
+  ["arch -x86_64 claude -p hi", 1],
+  ["sandbox-exec -f prof claude -p hi", 1],
+  ["chroot --userspec=me / claude -p hi", 1],
+  ["runuser -l me -c 'claude -p hi'", 1],
+  ["coproc NAME { claude -p hi; }", 1],
+  ["npm exec --yes claude -p hi", 1],
+  ["npm exec --package=x -- claude -p hi", 1],
+  ["npm x claude -p hi", 1],
+  ["npx claude -p hi", 1],
+  ["pnpm dlx claude", 1],
+  ["bunx claude -p hi", 1],
+  ["yarn exec claude -p hi", 1],
+  ["sh -c 'exec \"$@\"' sh claude -p hi", 1],
+  ["pwsh -NoProfile -CommandWithArgs 'claude -p $args' x", 1],
+  ["out=\"`echo \\`claude -p hi\\``\"", 1],
+  ["out=\"$(case $m in a) true;; esac; claude -p hi)\"", 1],
+  ["cl\\\naude -p hi", 1],
+  ["echo \"\\\"\"; claude -p hi", 1],
+  ["a=(\")\"); claude -p hi", 1],
+  ["a=( ')' ); claude -p hi", 1],
+  ["x=\"$(echo \"it's\")\"; claude -p hi", 1],
+  ["x=\"$(\"; claude -p hi", 1],
+  ["x=$'\\''; claude -p hi", 1],
+  ["x=$'it\\'s'; claude -p hi", 1],
+  ["env -S\"claude -p hi\"", 1],
+  ["sudo --preserve-env PATH claude -p hi", 1],
+  ["screen -L -Logfile x claude -p hi", 1],
+  ["tmux split-window -h -p 30 claude -p hi", 1],
+  ["tmux split-window -hl 30 claude -p hi", 1],
+  ["tmux run-shell -d 1 'claude -p hi'", 1],
+  ["tmux display-popup -w 80% -h 80% -E claude -p hi", 1],
+  ["tmux display-popup -d /tmp -E claude", 1],
+  ["tmux if-shell true 'run-shell \"claude -p hi\"'", 1],
+  ["tmux send-keys -t w 'claude -p hi' Enter", 1],
+  ["tmux new-session -d \\; split-window claude -p hi", 1],
+  ["tmux new-session -d ';' split-window claude -p hi", 1],
+  ["tmux new -d -s a \\; new-window claude -p hi", 1],
+  ["strace -e trace=open claude -p hi", 1],
+  ["strace -o log -f claude -p hi", 1],
+  ["ltrace claude -p hi", 1],
+  ["valgrind claude -p hi", 1],
+  ["gdb --args claude -p hi", 1],
+  ["lldb -- claude -p hi", 1],
+  ["systemd-run --user claude -p hi", 1],
+  ["python3 - <<'PY'\nimport subprocess\nsubprocess.run([\"claude\", \"-p\", \"hi\"])\nPY", 1],
+  ["expect -c 'spawn claude -p hi'", 1],
+  ["arr=(\"$(ls)\"); claude -p hi", 1],
+  ["files=(\"$(git ls-files)\")\nclaude -p hi", 1],
+  ["args=(\"--flag\" \"$(pwd)\")\nexec claude \"${args[@]}\"", 1],
+  ["arr=('x)y'); claude -p hi", 1],
+  ["arr=(\n  \"$(pwd)\"\n)\nclaude -p hi", 1],
+  ["local -a opts=(\"$(pwd)\"); claude -p hi", 1],
+  ["bash -c '\"$@\"' _ claude -p hi", 1],
+  ["sh -c 'cd /tmp && exec \"$@\"' -- codex exec hi", 1],
+  ["zsh -c '$@' x claude -p hi", 1],
+  ["sh -c 'exec \"$0\" \"$@\"' claude -p hi", 1],
+  ["printf $'a\\'b'; claude -p hi", 1],
+  ["coproc w { claude -p hi; }", 1],
+  ["function run { codex exec \"$1\"; }", 1],
+  ["echo $(( $(claude -p hi) ))", 1],
+  ["tmux new-session -d -s w \\; send-keys x \\; split-window claude -p hi", 1],
+  ["tmux split-window -p 30 'claude -p hi'", 1],
+  ["tmux split-window -v -p 30 'claude -p hi'", 1],
+  ["screen -dmS w bash -c 'claude -p hi'", 1],
+  ["screen -dmS w sh -c 'claude -p hi'", 1],
+  ["xargs -0 -J % claude -p %", 1],
+  ["sudo -nu me claude -p hi", 1],
+  ["sudo -iu me claude -p hi", 1],
+  ["script -qec 'claude -p hi' /dev/null", 1],
+  ["env -S'claude -p hi'", 1],
+  ["time -o log -a claude -p hi", 1],
+  ["unshare --mount-proc -f claude -p hi", 1],
+  ["unshare -U --map-root-user claude -p hi", 1],
+  ["unshare -S 0 -G 0 claude -p hi", 1],
+  ["strace -s 256 -f claude -p hi", 1],
+  ["strace -fe trace=open claude -p hi", 1],
+  ["arch -arch arm64 claude -p hi", 1],
+  ["arch -e FOO=1 claude -p hi", 1],
+  ["arch -d FOO claude -p hi", 1],
+  ["sandbox-exec -p '(version 1)' claude -p hi", 1],
+  ["sandbox-exec -D K=V -f p claude -p hi", 1],
+  ["watch -q 5 claude -p hi", 1],
+  ["parallel --halt now,fail=1 claude -p {} ::: a", 1],
+  ["parallel --retries 3 claude -p {} ::: a", 1],
+  ["doas -s", 0],
+  ["runuser -u me -g grp claude -p hi", 1],
+  ["runuser me -s /bin/sh -c 'claude -p hi'", 1],
+  ["su -c'claude -p hi' me", 1],
+  ["chroot --groups=a / claude -p hi", 1],
+  ["chroot --userspec me / claude -p hi", 1],
+  ["npm exec -c 'claude -p hi'", 1],
+  ["npm exec --call='claude -p hi'", 1],
+  ["npm exec -y -- claude -p hi", 1],
+  ["npm exec --package claude-code -- claude -p hi", 1],
+  ["npm --yes exec claude -p hi", 1],
+  ["npm -s exec claude -p hi", 1],
+  ["pnpm --silent exec claude -p hi", 1],
+  ["pnpm -r exec claude -p hi", 1],
+  ["pnpm exec -- claude -p hi", 1],
+  ["cmd /c\"claude -p hi\"", 1],
+  ["pwsh -NoProfile -Command \"Start-Process claude\"", 1],
+  ["echo hi; # claude -p hi", 1],
+  ["cat <<EOF\nit's\nEOF\nclaude -p hi", 1],
+  ["cat <<EOF\n\"\nEOF\nclaude -p hi", 1],
+  ["out=$(cat <<'EOF'\nit's\nEOF\n)\nclaude -p hi", 1],
+  ["echo \"$(case $x in a) echo hi;; esac)\"; claude -p hi", 1],
+  ["x=\"${y:-it's}\"; claude -p hi", 1],
+  ["x=${y:-it's}; claude -p hi", 1],
+  ["x=\"${y#*\\\"}\"; claude -p hi", 1],
+  ["x=`echo '`'`; claude -p hi", 1],
+  ["x=$(echo $'it\\'s'); claude -p hi", 1],
+  ["x=$(echo $'\\''); claude -p hi", 1],
+  ["echo a#b; claude -p hi", 1],
+  ["echo \"$(case x in\nx) claude -p hi;;\nesac)\"", 1],
+  ["echo \"$(case x in a) true;; b) claude -p hi;; esac)\"", 1],
+  ["echo \"$(case x in a) true;; esac; echo y)\"; claude -p hi", 1],
+  ["echo \"$(true)'\"; claude -p hi", 1],
+  ["echo ${x:-'}'}; claude -p hi", 1],
 ]
-for (const [line, count] of SHELL_LINES) assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), count, `${line}: ${count ? "starts a harness" : "starts none"} as the shell reads it`)
-assert.equal(unheld(sample('cd /tmp; PATH=/x:$PATH; echo "$(claude -p hi)"')), 1, "a PATH change after the line starts, and a harness in a substitution after it")
-assert.equal(unheld(sample('echo "$(claude -p hi)"; PATH=/x:$PATH')), 0, "and a harness before it")
-assert.deepEqual(unheldShellsIn("probe.sh", 'cd /tmp\nexport PATH=/x:$PATH\nout="$(cd "$dir" && claude -p hi)"\n').map((hit) => hit.split(":")[0]), ["3"], "the hit names the line of a harness in a substitution")
+for (const [line, count] of SHELL_LINES) {
+  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), count, `${line}: ${count ? "names a harness" : "names none"} after a PATH change`)
+  if (!PATH_CHANGES.some(([change]) => change.test(line))) assert.equal(unheld(sample(line)), 0, `${line}: and nothing with no PATH change of its own`)
+}
 const SHELL_SOURCES = [
   ...[...texts].map(([name, text]) => [`scripts/${name}`, text] as const),
   ...readdirSync(scripts).filter((name) => name.endsWith(".sh")).map((name) => [`scripts/${name}`, readFileSync(join(scripts, name), "utf8")] as const),
