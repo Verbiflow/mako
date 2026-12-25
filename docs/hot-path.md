@@ -37,8 +37,19 @@ window to its frame. A batch says `activityAt` only when
 it moved into another second, and carries a whole value (a control, a request,
 a roster) only when its content changed (`sharedFields`); a message whose
 record lands on what streamed travels as its frames alone
-(`deliverLiveUpdates`). A turn's end reads the harness's record back, and
-the conversation's history page (`base`, up to 512 entries) it makes is the
+(`deliverLiveUpdates`). A turn's end reads the harness's record back. The
+merge is kept only if nothing changed while the record was read, and an update
+still waiting for its batch that adds a block counts as a change, as a flushed
+one does: a block the harness sent during the read may already be in the
+record, and it would land after a base that holds it too. An update to a block
+the merge covers doesn't: the merge takes that block from the record, so a call
+streaming its output while a window reads doesn't hold the history back.
+A batch that withdraws blocks takes what the base and each binding cover down
+by the ones it withdrew under them (`withdrawnUnder`, from the indexes
+`deliverLiveUpdates` names): left where it was, the count hid the blocks that
+moved into their places, an opening notice for good and the next turn's
+prompt until that turn ended (`scripts/test-record-merge-pending.ts`).
+The conversation's history page the merge makes (`base`, up to 512 entries) is the
 page before with the turn's entries added: a window or another host over a
 direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)
 hears it as what changed (`BasePatch`, `basePatchedLiveBatch`): the index from

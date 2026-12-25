@@ -112,9 +112,11 @@ export async function installWebBridge(): Promise<void> {
     const correlationId = crypto.randomUUID()
     return invokeWithRecovery(channel, (attempt) => post(channel, args, attempt, correlationId), link)
   }
+  // This page draws the host and holds drafts, so it says it's a window: the host asks it to save them before it stops.
+  const eventHeaders = { "x-mako-client": "web", "x-mako-window": clientId, "x-mako-history": "1", "x-mako-window-stream": "1" }
   const response = await fetch("/__mako/events", {
     method: "POST",
-    headers: { "x-mako-client": "web", "x-mako-window": clientId, "x-mako-history": "1" },
+    headers: eventHeaders,
   })
   if (!response.ok) throw refusal(response)
   if (!response.body)
@@ -270,7 +272,7 @@ export async function installWebBridge(): Promise<void> {
       for (let attempt = 0; !stopped; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, Math.min(4_000, 500 * (attempt + 1))))
         try {
-          const next = await fetch("/__mako/events", { method: "POST", headers: { "x-mako-client": "web", "x-mako-window": clientId, "x-mako-history": "1" } })
+          const next = await fetch("/__mako/events", { method: "POST", headers: eventHeaders })
           if (!next.ok || !next.body) continue
           reader = next.body.pipeThrough(new TextDecoderStream()).getReader()
           stream = link.stream()

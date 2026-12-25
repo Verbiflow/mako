@@ -168,6 +168,53 @@ its own, so sent again they bought 1.8 KB of each 10 KB push of a busy
 Session's turn. They go whole where they changed, after a restart, where a
 unit begins, and after a gap, which is how a remote that lost the session says
 so (`test/push-retry-lean.mjs`).
+A device's reading copies are written again whole, with a new first line, at
+each write of a busy Session, so the copies' store cuts them as copies
+(`RecordStoreOptions.copyLayout`). The head is a chunk of its own, the body is
+cut as any file is, and the body's bytes past its last 16 KiB-average cut,
+which grow at every write, are cut finely, 3 to 4 KiB a chunk. A rewrite's
+capture reads again only the bytes from that last cut and hashes only what's
+new. Cut with the body, the new head made the copy's first chunk new at every
+write, and the copy's last chunk was cut again as it grew. The version a push
+carries is also kept while its push waits, a pin to each push
+(`RecordStoreCore.pushing`). A capture while the push waited used to drop it,
+and then the next push didn't know what the account held and carried every
+chunk again. However the push ends, it lets go of its own pin (`pushEnded`),
+and a version it carried that the account didn't take goes once a capture
+superseded it; one another push still carries stays. So a device offline for a
+day keeps two versions of a copy, the account's and the newest, not one for
+each push that failed. Pins live in memory: a version a quit or crash
+mid-push left goes at the copy's next capture, which judges the few versions
+before it. The versions a build before kept go once, a turn of the store at a
+time with the loop turning between (`supersedeBacklog`), and a store swept to
+its end, or made by this build, is never walked again (`test/copy-chunks.mjs`).
+Two things outlive that mark, both bounded: what an older build, keeping
+every version, writes to the store after it, of which each copy's next
+capture here judges the newest four, dropping each no account holds and no
+push carries; and the pinned versions a crash with several pushes under way
+leaves, one a push, past the four a capture judges.
+`records supersede` drops the backlog from a terminal. What a running Mako's
+pushes carry is only in its memory, so the store's owner holds its lock from
+its first push or stored chunk until it closes (`pushPin`), and the script
+refuses while another owner's lock is held, or can't be asked about
+(`heldByAnother`). It asks again before each turn of its sweep, which stops
+there, and before its repack and `--vacuum`. Asking the kernel can't be done
+in the turn's transaction, and a host's capture holding the write lock can
+keep the turn waiting seconds after the answer, so the turn also lists the
+owners' lock files in its transaction and stops on one named since
+(`OwnersWatch`): an owner's lock file exists before its first pin, and the
+capture that supersedes a pinned version commits before the turn begins
+(`supersedeOutside`). A push whose store can't hold the lock still pins: a
+sweep from outside can't see that push either way, and the pin keeps what it
+carries from the store's own captures meanwhile. One that only reads its
+store pins nothing, as it drops nothing. On Linux, where the lock is an
+abstract socket, the owner also leaves a file of the lock's name to be found
+by, and lets go of a lock whose file it can't make. In a burst of 180
+captures, a copy's 90 posts cost 1,483,302 bytes on main, 699,081 of them
+chunks the account held. They now cost 227,627, under twice what the
+original's posts cost for the same writes (`test/burst-cost.mjs`). Any build
+reads such a copy, as every version is its chunks laid end to end. A copy a
+build before cut is read whole once (`test/copy-chunks.mjs`).
 `test/loop-holds.mjs` times each on a 25MB Cursor chat, a push of 30,000
 versions, a push of 4,000 units past their first versions and an SDK run of
 23,400 events against a 50 ms budget of the
@@ -302,7 +349,7 @@ three days with no definition and no host able to see it. A loaded job with no
 plist is booted out by the installed app.
 
 A profile host (dev, sandbox, test, a throwaway `npm run dev:host`) stops itself 15 seconds after nothing
-holds it: no client, no lifecycle work and no launcher lease (`host-idle.ts`;
+holds it: no client (a desk window, or a script or the CLI following it; an observer such as another host doesn't count), no lifecycle work and no launcher lease (`host-idle.ts`;
 the dev launcher holds a pid-keyed lease beside the host socket). Its
 `host.log` records what holds it each time that changes (`lifecycle idle
 watch holds=…`). The installed
