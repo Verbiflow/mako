@@ -27,7 +27,6 @@ import {
   type ClientSessionOverSockets,
   type EventFrame,
   type LiveForm,
-  type WindowLiveForm,
   type MessageSocket,
   type Operation,
   type Reply,
@@ -346,7 +345,7 @@ test("direct watchers get an update in the compact form only while every one of 
 
 test("another host watching directly hears a roster as what changed, while every watcher reads that form", () => {
   const got: Array<[string, string]> = []
-  const forms = new Map<string, WindowLiveForm>([["mac", DIRECT_LIVE_FORM], ["phone", COMPACT_LIVE_FORM]])
+  const forms = new Map<string, LiveForm>([["mac", DIRECT_LIVE_FORM], ["phone", COMPACT_LIVE_FORM]])
   const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => forms.get(watcher) ?? WHOLE_LIVE_FORM, () => 1_000)
   watchers.watch("c", "mac", 0)
   watchers.live("c", "whole 1", { n: 1, compact: "compact 1", rostered: "rostered 1" })
@@ -359,7 +358,7 @@ test("another host watching directly hears a roster as what changed, while every
 
 test("another host watching directly hears a history page as what changed only while every watcher reads page patches", () => {
   const got: Array<[string, string]> = []
-  const forms = new Map<string, WindowLiveForm>([["mac", DIRECT_LIVE_FORM], ["older", ROSTER_LIVE_FORM]])
+  const forms = new Map<string, LiveForm>([["mac", DIRECT_LIVE_FORM], ["older", ROSTER_LIVE_FORM]])
   const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => forms.get(watcher) ?? WHOLE_LIVE_FORM, () => 1_000)
   assert.equal(DIRECT_LIVE_FORM, BASE_PATCH_LIVE_FORM)
   watchers.watch("c", "mac", 0)

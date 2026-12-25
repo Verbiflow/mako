@@ -381,8 +381,9 @@ A host says the live form it reads on its direct connection (`DIRECT_LIVE_FORM`,
 the newest form every direct watcher of the conversation reads, so a host from
 before page patches, which says 3, makes it write pages whole for every watcher
 while it watches. The reading host relays each update to its windows in the form
-it came in (`heardForm`). The gateway's link stays at form 2: it carries whole
-pages until the gateway reads form 4.
+it came in (`heardForm`). The gateway's link carries forms 3 and 4 too from
+link version 45 (`BASE_PATCH_LIVE_VERSION`), so a watcher on either route hears
+a page as what changed where every watcher of the conversation reads that.
 
 ## Turning it off
 

@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { COMPACT_LIVE_FORM, MAX_EVENT_BYTES, WHOLE_LIVE_FORM, serveRuntime, type Actor, type ConnectionCredential, type Operation, type Reply, type RuntimeLink, type RuntimeOptions, type ServedRuntime } from "@mako/protocol"
+import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, LIVE_FORM, MAX_EVENT_BYTES, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, serveRuntime, type LiveForm, type Actor, type ConnectionCredential, type Operation, type Reply, type RuntimeLink, type RuntimeOptions, type ServedRuntime } from "@mako/protocol"
 import { fromHostOperation, hostFailure, hostSuccess } from "../contracts/host-operations.js"
 import { runtimeEventRouting, runtimeFailure } from "../contracts/runtime.js"
 import { encodeRuntimeEvent, payloadFor, runtimeEventLine, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
@@ -198,25 +198,37 @@ export function gatewayCompactLine(sent: RuntimeEvent, maxBytes = MAX_EVENT_BYTE
   return text !== undefined && fits(text, maxBytes) ? text : undefined
 }
 
-/**
- * `sent` with its roster as what changed (`ROSTER_LIVE_FORM`), as another host reads it over a direct route; undefined
- * where it has no such form, or none under `MAX_EVENT_BYTES`, the size its whole and compact lines keep to: a direct
- * watcher then gets the next form every watcher reads, down to the whole line, which says to read the conversation
- * again where it can't carry the batch.
- */
-export function directRosteredLine(sent: RuntimeEvent, maxBytes = MAX_EVENT_BYTES): string | undefined {
-  const text = olderReadable(sent.rostered)
-  return text !== undefined && fits(text, maxBytes) ? text : undefined
-}
+/** An update's lines in the forms past 1 it has: compact, its roster as what changed, and its history page as what changed too. */
+export type LiveLines = { compact?: string; rostered?: string; patched?: string }
 
 /**
- * `sent` with its history page as what changed (`BASE_PATCH_LIVE_FORM`), as another host reads it over a direct route
- * (`directRosteredLine`). A page too large to go whole is patched with the newest turn's entries in full, which a turn
- * with a long output can take past the size: its watchers read the conversation again instead.
+ * `sent`'s lines in the forms past 1 it has, up to `reads`, as another device reads them, each where it fits in
+ * `maxBytes` (the gateway's limit, which a direct route keeps to as well). Each watcher is sent the newest one every
+ * watcher of its conversation reads (`writtenFor`), on either route; a form above `reads` isn't written. A page too
+ * large to go whole is patched with the newest turn's entries in full, which a turn with a long output can take past
+ * the size: its watchers then get the next form they read, down to the whole line, which says to read the conversation
+ * again where it can't carry the batch.
  */
-export function directPatchedLine(sent: RuntimeEvent, maxBytes = MAX_EVENT_BYTES): string | undefined {
-  const text = olderReadable(sent.patched)
-  return text !== undefined && fits(text, maxBytes) ? text : undefined
+export function liveLines(sent: RuntimeEvent, reads: LiveForm = LIVE_FORM, maxBytes = MAX_EVENT_BYTES): LiveLines {
+  const compact = readsLiveForm(reads, COMPACT_LIVE_FORM) ? gatewayCompactLine(sent, maxBytes) : undefined
+  const rostered = readsLiveForm(reads, ROSTER_LIVE_FORM) ? olderReadable(sent.rostered) : undefined
+  const patched = readsLiveForm(reads, BASE_PATCH_LIVE_FORM) ? olderReadable(sent.patched) : undefined
+  return {
+    ...(compact !== undefined && { compact }),
+    ...(rostered !== undefined && fits(rostered, maxBytes) && { rostered }),
+    ...(patched !== undefined && fits(patched, maxBytes) && { patched }),
+  }
+}
+
+/** An update's line as written for its watchers, and its form when above 1. */
+export type WrittenLine = { line: string; form?: LiveForm }
+
+/** `text`, or the newest of its other forms (`liveLines`) that `reads`, the form every watcher reads, takes. */
+export function writtenFor(text: string, lines: LiveLines, reads: LiveForm): WrittenLine {
+  if (lines.patched !== undefined && readsLiveForm(reads, BASE_PATCH_LIVE_FORM)) return { line: lines.patched, form: BASE_PATCH_LIVE_FORM }
+  if (lines.rostered !== undefined && readsLiveForm(reads, ROSTER_LIVE_FORM)) return { line: lines.rostered, form: ROSTER_LIVE_FORM }
+  if (lines.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM)) return { line: lines.compact, form: COMPACT_LIVE_FORM }
+  return { line: text }
 }
 
 /** An event as another device's build reads it, whatever it predates (`olderReadable`). */
