@@ -145,35 +145,57 @@ export function openedFor(kind: string): "main" | "approvals" {
   return kind === "approval" ? "approvals" : "main"
 }
 
+/** The route the watcher measures by: through the cloud, or direct to the owner. */
+export type Route = "cloud" | "direct"
+
+/** What the owner's host is asked of a route (`OwnerWatch`), as the report names it. */
+export const WATCHED_READING: Record<Route, string> = { cloud: "owner.watched", direct: "server.watching" }
+
+export function routeWords(route: Route): string {
+  return route === "direct" ? "over the direct route" : "through the cloud"
+}
+
+/** How many of its conversations the owner's host knows are watched on `route`, and the reading that says it. */
+export type OwnerWatch = { route: Route; reading: string; read: () => Promise<number> }
+
+// How many of the owner's conversations it knows are watched: through the cloud, and on its own direct listener.
+const OwnerWatchedSchema = z.object({ owner: z.object({ watched: z.number() }).optional() })
+const DirectWatchedSchema = z.object({ server: z.object({ watching: z.number() }).optional() })
+
 /**
- * Resolves once `watched` says the owner's host knows at least `count` of its conversations are watched, as it does
- * once the cloud tells it (or, over a direct route, once its own listener serves them): from then on, each of its
- * events goes to the watcher. Rejects within `withinMs`, saying how many it knew of.
- *
- * A host's readings carry no event, so `watched` is asked again `everyMs` after each answer. The driver asks over its
- * own channel to the device, which no cloud delay slows, so the wait ends at most `everyMs` after the owner knows.
+ * How many conversations the owner's host knows are watched on `route`, read by `call` (a host call on the owner, by
+ * channel): through the cloud, what the cloud told it (its sync readings' `owner.watched`); over a direct route, what a
+ * watcher of its own listener has now (`server.watching`), not what it keeps a while after the watcher left for the
+ * cloud. None where the reading has none yet.
  */
-export async function untilWatched(watched: () => Promise<number>, count: number, withinMs: number, what: string, clock: { now: () => number; pause: (ms: number) => Promise<void> }, everyMs = 50): Promise<number> {
+export function ownerWatched(route: Route, call: (channel: string) => Promise<JsonValue>): OwnerWatch {
+  const read = route === "direct"
+    ? async () => DirectWatchedSchema.parse(await call("mako:direct-routes-reading")).server?.watching ?? 0
+    : async () => OwnerWatchedSchema.parse(await call("mako:sync-readings")).owner?.watched ?? 0
+  return { route, reading: WATCHED_READING[route], read }
+}
+
+/** Why the owner's host never knew `count` of its conversations were watched on `route`, knowing of `known`. */
+function neverWatched(route: Route, what: string, known: number, count: number, withinMs: number): string {
+  return `the owner's host never knew the watcher followed ${what} ${routeWords(route)}: it knew of ${known} of ${count} within ${within(withinMs)}`
+}
+
+/**
+ * Resolves once `watch` says the owner's host knows at least `count` of its conversations are watched, as it does
+ * once the cloud tells it (or, over a direct route, once a watcher of its own listener has them): from then on, each of
+ * its events goes to the watcher. Rejects within `withinMs`, saying how many it knew of.
+ *
+ * A host's readings carry no event, so `watch` is asked again `everyMs` after each answer. The driver asks over its
+ * own channel to the device, which no cloud delay slows, so the wait ends at most `everyMs` after the owner
+ * knows.
+ */
+export async function untilWatched(watch: OwnerWatch, count: number, withinMs: number, what: string, clock: { now: () => number; pause: (ms: number) => Promise<void> }, everyMs = 50): Promise<number> {
   const deadline = clock.now() + withinMs
   for (;;) {
-    const known = await watched()
+    const known = await watch.read()
     if (known >= count) return known
-    if (clock.now() >= deadline) throw new Error(`the owner's host never knew the watcher followed ${what}: it knew of ${known} of ${count} within ${within(withinMs)}`)
+    if (clock.now() >= deadline) throw new Error(neverWatched(watch.route, what, known, count, withinMs))
     await clock.pause(everyMs)
   }
 }
 
-// How many of the owner's conversations it knows are watched: through the cloud, and on its own direct listener.
-const OwnerWatchedSchema = z.object({ owner: z.object({ watched: z.number() }).optional() })
-const DirectWatchedSchema = z.object({ server: z.object({ watched: z.number() }).optional() })
-
-/**
- * How many conversations the owner's host knows are watched, read by `call` (a host call on the owner, by channel):
- * through the cloud, what the cloud told it (its sync readings' `owner.watched`); over a direct route, what its own
- * listener serves (`server.watched`). None where the reading has none yet.
- */
-export function ownerWatched(direct: boolean, call: (channel: string) => Promise<JsonValue>): () => Promise<number> {
-  return direct
-    ? async () => DirectWatchedSchema.parse(await call("mako:direct-routes-reading")).server?.watched ?? 0
-    : async () => OwnerWatchedSchema.parse(await call("mako:sync-readings")).owner?.watched ?? 0
-}

@@ -1597,9 +1597,12 @@ nothing without failing isn't a failure. Measuring starts once the owner's host
 knows both conversations are watched, rather than after a fixed pause: through
 the cloud, when the cloud has told it (`owner.watched` in its sync readings),
 which comes a cloud delay after the watcher's follow reached the cloud; over
-`--direct`, when its own listener serves both (`server.watched`), so the route
-the report names is the one measured. The driver reads these over its own
-channel to the owner, which the cloud's delay doesn't slow. `--direct` measures
+`--direct`, when a watcher of its own listener has both now (`server.watching`,
+not `server.watched`, which keeps a conversation 30 s after its watcher left for
+the cloud), so the route the report names is the one measured. One route value
+gives both, and the report names the reading it waited on (`watchedBy`). The
+driver reads these over its own channel to the owner, which the cloud's delay
+doesn't slow. `--direct` measures
 over a direct route, with `--cloud-delay` putting the cloud as far off as a real
 one. Its cloud keeps each device's records apart as the account does, and the
 report says, for the owner and the watcher each, what their pushes of originals

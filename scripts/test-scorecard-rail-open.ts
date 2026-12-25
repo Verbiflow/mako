@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import type { JsonValue } from "@mako/host/contracts/json"
 import test from "node:test"
-import { listedAfter, listedWords, listingTimes, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched, within } from "./lib/scorecard-rail-open.ts"
+import { listedAfter, listedWords, listingTimes, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched, within, type OwnerWatch } from "./lib/scorecard-rail-open.ts"
 
 function store() {
   const listed = new Map<string, { kind: string }>()
@@ -129,11 +129,14 @@ function clock() {
   return { at, now: () => at.now, pause: async (ms: number) => { at.pauses += 1; at.now += ms } }
 }
 
+/** The owner's count through the cloud, read by `read`. */
+const throughCloud = (read: () => Promise<number>): OwnerWatch => ({ route: "cloud", reading: "owner.watched", read })
+
 test("measuring waits until the owner's host knows both are watched, asking again until it does, and no longer", async () => {
   const time = clock()
   const answers = [0, 1, 1, 2, 2]
   let asked = 0
-  const watched = async () => answers[asked++] ?? 2
+  const watched = throughCloud(async () => answers[asked++] ?? 2)
   assert.equal(await untilWatched(watched, 2, 1_000, "main and approvals", time), 2)
   assert.equal(asked, 4, "asked until it knew of both, and not once more")
   assert.equal(time.at.pauses, 3, "paused between asks only")
@@ -148,27 +151,31 @@ test("measuring waits until the owner's host knows both are watched, asking agai
 test("an owner that never knows it's watched fails once its deadline passes, saying how many it knew of", async () => {
   const time = clock()
   let asked = 0
-  await assert.rejects(untilWatched(async () => (asked++, 1), 2, 120, "main and approvals through the cloud", time),
+  await assert.rejects(untilWatched(throughCloud(async () => (asked++, 1)), 2, 120, "main and approvals", time),
     /^Error: the owner's host never knew the watcher followed main and approvals through the cloud: it knew of 1 of 2 within 120 ms$/)
   assert.equal(asked, 4, "asked at 0, 50, 100 and 150 ms: once past its deadline, no more")
 })
 
-test("the owner's count is read from the cloud's word through the cloud, and from its own listener over a direct route", async () => {
+test("the owner's count is read from the cloud's word through the cloud, and from its own listener's watchers over a direct route", async () => {
   const asked: string[] = []
   const readings = new Map<string, JsonValue>([
     ["mako:sync-readings", { at: 1, follows: [], owner: { watched: 2, compact: 0, negotiated: true, resent: 0, notices: 0 } }],
-    ["mako:direct-routes-reading", { on: true, lan: [], server: { connections: 1, watched: 1, updates: 0 } }],
+    // One kept from a watcher that left for the cloud: no watcher has it now.
+    ["mako:direct-routes-reading", { on: true, lan: [], server: { connections: 1, watched: 2, watching: 1, updates: 0 } }],
   ])
   const call = async (channel: string) => {
     asked.push(channel)
     return readings.get(channel) ?? null
   }
-  assert.equal(await ownerWatched(false, call)(), 2)
-  assert.equal(await ownerWatched(true, call)(), 1)
+  const cloud = ownerWatched("cloud", call)
+  const direct = ownerWatched("direct", call)
+  assert.equal(await cloud.read(), 2)
+  assert.equal(await direct.read(), 1, "the watcher it has now, not the one it keeps")
   assert.deepEqual(asked, ["mako:sync-readings", "mako:direct-routes-reading"])
+  assert.deepEqual([cloud.reading, direct.reading], ["owner.watched", "server.watching"], "each names the reading it asks")
   // A host with nothing watched yet says no count: none.
-  assert.equal(await ownerWatched(false, async () => ({ at: 1, follows: [] }))(), 0)
-  assert.equal(await ownerWatched(true, async () => ({ on: false, lan: [] }))(), 0)
+  assert.equal(await ownerWatched("cloud", async () => ({ at: 1, follows: [] })).read(), 0)
+  assert.equal(await ownerWatched("direct", async () => ({ on: false, lan: [] })).read(), 0)
 })
 
 test("a read that fails or is refused says the desk's words; one that read, or gave nothing without failing, says none", async () => {

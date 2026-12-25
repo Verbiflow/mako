@@ -19,7 +19,7 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
-import { listedAfter, listedWords, listingTimes, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched } from "./lib/scorecard-rail-open.ts"
+import { listedAfter, listedWords, listingTimes, openedFor, ownerWatched, railOpen, readFailure, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -867,7 +867,10 @@ async function driver(): Promise<void> {
   const conversation = randomUUID()
   const approvals = randomUUID()
   const kinds = KindsSchema.parse(values.only?.split(",") ?? KINDS)
-  const head = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route: values.direct ? "direct" : "cloud", records: values["records-absent"] ? "absent" : "kept", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
+  // One route, for what the report names and what measuring waits on, which it names too (`watchedBy`).
+  const route: Route = values.direct ? "direct" : "cloud"
+  const watch = ownerWatched(route, (channel) => owner.ask("call", { channel, args: [] }))
+  const head = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route, watchedBy: watch.reading, records: values["records-absent"] ? "absent" : "kept", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
 
   const idle = async (it: Peer, id: string, ms = 120_000) => {
     for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(100)) {
@@ -911,12 +914,11 @@ async function driver(): Promise<void> {
   // Each read starts the watcher's host following the owner's stream of it. Measuring waits until the owner's host
   // knows, so the first item measured isn't waiting on that: until then the owner relays nothing of it. Through the
   // cloud, that's the cloud telling it (its sync readings' `owner.watched`), one cloud delay after the watcher's
-  // subscribe reached the cloud; over `--direct`, its own listener serving them (`server.watched`), the route the
-  // report names. Only the watcher watches, so the count is enough. The driver asks over its own channel to the owner,
-  // which the cloud's delay doesn't slow.
-  const watchedBy = ownerWatched(values.direct, (channel) => owner.ask("call", { channel, args: [] }))
-  const watched = await untilWatched(watchedBy, 2, 60_000, `main and approvals ${values.direct ? "over the direct route" : "through the cloud"}`, { now, pause: sleep })
-  progress(`the owner's host knew ${watched} of its conversations watched ${values.direct ? "over the direct route" : "through the cloud"}; measuring`)
+  // subscribe reached the cloud; over `--direct`, a watcher of its own listener having them (`server.watching`), the
+  // route the report names. Only the watcher watches, so the count is enough. The driver asks over its own channel to
+  // the owner, which the cloud's delay doesn't slow.
+  const watched = await untilWatched(watch, 2, 60_000, "main and approvals", { now, pause: sleep })
+  progress(`the owner's host knew ${watched} of its conversations watched ${routeWords(route)} (${watch.reading}); measuring`)
   const notOpened = (kind: Kind) => opens[openedFor(kind)].failed !== undefined
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
