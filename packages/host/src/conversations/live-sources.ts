@@ -1343,9 +1343,11 @@ function isFork(snapshot: LiveSnapshot): boolean {
 }
 
 /**
- * Whether `now` moved from `before` only by frames that flushed updates into the first `covered` blocks: each changed
- * in place, every block past them the same, and nothing else but the revision and when it last showed work. A merge
- * takes those blocks from the record, so what such a frame changed is nothing the merge keeps.
+ * Whether `now` moved from `before` only by frames that flushed updates into the first `covered` blocks: however those
+ * blocks changed, as many blocks as before, every block past them the same, and nothing else but the revision and when
+ * it last showed work. A merge takes those blocks from the record, so what such a frame changed is nothing the merge
+ * keeps. A frame that withdrew one moves what the base and its binding cover (`withdrawnUnder`), so it is no such
+ * frame.
  */
 function movedUnder(before: LiveSnapshot, now: LiveSnapshot, covered: number): boolean {
   if (now.blocks.length !== before.blocks.length || covered > before.blocks.length) return false
