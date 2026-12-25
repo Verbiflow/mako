@@ -494,7 +494,7 @@ function apply(event: HostEvent) {
     // and it isn't an outage. One that fails says so itself.
     hostConnectionStore.set({ kind: "connected" })
     shownFollower?.renewed()
-    void actions.reconnect()
+    void actions.reconnect(personNow())
     return
   }
   if (event.type === "host-disconnected") {
@@ -1071,11 +1071,13 @@ async function openNewThread(by: Origin, folder: string, project?: ProjectTab): 
 }
 
 export const actions = {
-  /** `attempt`: how many tries in a row have failed since the host said it was back. */
-  async reconnect(attempt = 0) {
+  /**
+   * `by`: the origin taken as the host said it was back, which a start that failed and is begun again here puts back
+   * what it showed as, giving way to what the person opens meanwhile. `attempt`: how many tries in a row have failed
+   * since.
+   */
+  async reconnect(by: Origin, attempt = 0) {
     const epoch = ++connectionEpoch
-    // A start that failed is begun again here: what it puts back gives way to what the person opens meanwhile.
-    const by = personNow()
     const cwd = store.get().meta?.cwd
     try {
       const bridge = getMako()
@@ -1116,7 +1118,7 @@ export const actions = {
       hostDisconnected(error instanceof Error ? error.message : "The shared host could not be restored")
       // The host said it is back and nothing will say so again: a boot that failed on the way is tried again, not
       // left on the banner until the person reloads. A new outage or boot moves the epoch on and ends the retries.
-      setTimeout(() => { if (epoch === connectionEpoch) void actions.reconnect(attempt + 1) }, Math.min(30_000, 1_000 * 2 ** attempt))
+      setTimeout(() => { if (epoch === connectionEpoch) void actions.reconnect(by, attempt + 1) }, Math.min(30_000, 1_000 * 2 ** attempt))
     }
   },
   async boot() {
