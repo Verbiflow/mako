@@ -495,8 +495,11 @@ const liveModules = Promise.all([
  */
 const OWNER_PATIENCE_MS = 1_200
 
-/** Show the Mako conversation that owns `ref`; false when none took over. */
-async function adoptOwner(ref: ThreadRef, generation: number): Promise<boolean> {
+/**
+ * Show the Mako conversation that owns `ref`; false when none took over. Its owner is named seconds later on a slow
+ * link, so it lands as the view that asked lands (`land`).
+ */
+async function adoptOwner(ref: ThreadRef, generation: number, land: <T>(change: () => T) => T): Promise<boolean> {
   const version = nativeSessionRefs.version(ref.path)
   try {
     const { acp, acpStore, applyLiveSnapshot, readLiveFrom } = await liveModules
@@ -510,12 +513,14 @@ async function adoptOwner(ref: ThreadRef, generation: number): Promise<boolean> 
       taken = true
     })
     if (!owner || !taken) return false
-    if (acpStore.get().activeKey !== owner.snapshot.session.id)
-      acp.activate(owner.snapshot.session.id, false)
-    openThreadTab(ref.path)
-    // Always, even when activating cleared the viewer: the saved history
-    // read this view started must not land over the conversation.
-    leaveViewerForLive(owner.snapshot.session.harness)
+    land(() => {
+      if (acpStore.get().activeKey !== owner.snapshot.session.id)
+        acp.activate(owner.snapshot.session.id, false)
+      openThreadTab(ref.path)
+      // Always, even when activating cleared the viewer: the saved history
+      // read this view started must not land over the conversation.
+      leaveViewerForLive(owner.snapshot.session.harness)
+    })
     return true
   } catch (error) {
     if (generation === viewingGeneration)
@@ -588,10 +593,12 @@ export function freshViewedRef(path: string, ms: number): Promise<ThreadRef | nu
  * Read the opened conversation again when its read failed, as Retry
  * does: after the host comes back, a read the outage broke is retried
  * instead of leaving its error, or its saved messages unrefreshed, on screen.
+ * It's the window's recovery, not an open of the person's, so an ask held
+ * over the outage still opens once its listing names it.
  */
 export function rereadFailedOpening(): void {
   const { opening } = threadsStore.get()
-  if (opening?.kind === "failed") void threadViewingActions.view(opening.ref)
+  if (opening?.kind === "failed") void threadViewingActions.view(opening.ref, "conversation", true)
 }
 
 /**
@@ -638,7 +645,7 @@ export const threadViewingActions = {
     // One this window already holds is opened as it holds it, and its own read brings it current (`activate`): its
     // owner, asked as well, answered with the whole conversation a second time, parsed and projected under the open.
     const activated = mode === "conversation" && land(() => acp.openThread(ref))
-    const adopted = mode === "conversation" && !activated ? adoptOwner(ref, generation) : null
+    const adopted = mode === "conversation" && !activated ? adoptOwner(ref, generation, land) : null
     if (!activated) land(() => acp.deactivate())
     const liveHarness = activated
       ? (activeAcp(acpStore.get())?.harness ?? ref.harness)
