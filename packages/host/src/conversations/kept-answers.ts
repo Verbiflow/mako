@@ -7,8 +7,9 @@ import { HELD_ON_LOSS } from "./held-answers.js"
 /**
  * An answer to another device's or cloud Thread's approval or question, as this host was sending it: what it called
  * (`channel`, one held on loss, and `args`), as which operation (`operationId`, logged under `correlationId`), to which
- * runtime or cloud Thread (`owner`), for which account and device. What `HeldAnswers` names it by is made from these
- * (`answerKey`), so the person's words are kept once.
+ * runtime or cloud Thread (`owner`), for which account and device, and for a Fin, where it's opened from (`fin`: its
+ * parent's conversation and its own Thread). What `HeldAnswers` names it by is made from these (`answerKey`), so the
+ * person's words are kept once.
  */
 const KeptAnswerSchema = z.lazy(() => z.object({
   owner: z.string(),
@@ -19,6 +20,7 @@ const KeptAnswerSchema = z.lazy(() => z.object({
   args: z.array(z.unknown()),
   correlationId: z.string(),
   operationId: z.string(),
+  fin: z.object({ parent: z.string(), thread: z.string() }).optional(),
 }))
 
 export type KeptAnswer = z.infer<typeof KeptAnswerSchema>
