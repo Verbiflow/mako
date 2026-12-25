@@ -1380,9 +1380,10 @@ async function driver(): Promise<void> {
   const created = new Map([[conversation, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] }))]])
   // The watcher's desk starts on the conversation as its owner creates it, as a window opening on the one the app last
   // showed: on a slow link it isn't listed there yet, and the start holds it for the listing.
-  const restoring = watcher.ask("restore", { conversation })
+  // Not under `--fin`, whose proof has the watcher's desk open what it checks, and ends before this would be awaited.
+  const restoring = values.fin ? undefined : watcher.ask("restore", { conversation })
   // Awaited once the owner's first turn is done; a run that stops before then says why it stopped, not this.
-  restoring.catch(() => {})
+  restoring?.catch(() => {})
   await owner.ask("open", { conversation })
   // The owner's turn must reach the stand-in model: a harness that found a real sign-in stops the scorecard here.
   let heard = false
