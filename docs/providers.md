@@ -1446,11 +1446,16 @@ be cancelled, and the Fin stays as it was. `scripts/test-fins-cloud.ts`
 covers these.
 
 An Apex on a cloud machine doesn't see the fence. Its calls for a cloud Fin
-go through the account's relay (`machineCloudFinCallPath`), which asks the
-Fin's machine directly and never consults the Thread's returns. An archived
-or returned cloud Thread has no machine, so the relay answers that its owner
-is offline, as it answers for a machine that's asleep. That Fin's edge stays
-open and unconfirmed until the relay carries the fence.
+go through the account's relay, which asks the Fin's machine directly and
+never consults the Thread's returns. An archived or returned cloud Thread has
+no machine, so the relay answers that its owner is offline, as it answers for
+a machine that's asleep. That Fin's edge stays open and unconfirmed until the
+relay carries the fence, and it costs time for as long as it stays open. Each
+list, relink, send and stop from that Apex to the Fin waits out the cloud
+relay's whole call bound, close to a minute, before it answers offline, and
+every later call waits again. A stop sent from there is kept and sent again,
+and an hour later the Apex is told the Fin was never confirmed stopped, though
+nothing runs there to stop.
 
 A replacement opened from a save without its parent record cannot prove
 the relationship. The parent can still read a result it already received.
