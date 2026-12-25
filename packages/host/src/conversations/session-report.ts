@@ -1744,6 +1744,8 @@ export class SessionPublisher {
     for (const [conversation, last] of Object.entries(said.after)) {
       const kept = this.#watching.conversations.has(conversation) ? this.#kept.after(conversation, last) : undefined
       if (!kept) continue
+      // Watched, but not published here now: none of it goes.
+      if (!this.#watched(conversation)) continue
       // Kept still, past what the gateway relayed: a direct watcher further back is resumed from it.
       const { missed } = kept
       if (!missed.length) continue
@@ -1828,8 +1830,9 @@ export class SessionPublisher {
     // went by; kept and sent only while watched through the gateway or directly, and sent now on the gateway's link if
     // that's the one up.
     if (this.#passed(conversation)) return
-    // A direct watch or a subscription from before an account change is not a history grant.
-    if (event.type === "live-batch" && this.#publication && !this.#publication().conversations.has(conversation)) return this.#kept.skip(conversation)
+    // A direct watch or a subscription from before an account change is not a history grant: nothing of a conversation
+    // not published here goes, a batch, a move's step or any other. It's numbered all the same.
+    if (!this.published(conversation)) return this.#kept.skip(conversation)
     const line = gatewayEventLine(channel, event)
     if (line.fit === "too-large") {
       this.#kept.skip(conversation)
@@ -2038,11 +2041,15 @@ export class SessionPublisher {
     current?.served.ephemeral(conversation, Payload.encoded(line.text))
   }
 
-  /** The current link, when another device watches `conversation` on it. */
+  /**
+   * The current link, when another device watches `conversation` on it and this host publishes it now: the one way
+   * anything of a conversation goes to the gateway (a batch, a move's or a call's steps, an app's hint, what a new link
+   * sends again), so nothing of one unpublished since the gateway said what it watches goes.
+   */
   #watched(conversation: string | undefined): SessionLink | undefined {
     const current = this.#current
     if (!conversation || !current || this.#watching?.link !== current.link || !this.#watching.conversations.has(conversation)) return undefined
-    return current
+    return this.published(conversation) ? current : undefined
   }
 }
 
