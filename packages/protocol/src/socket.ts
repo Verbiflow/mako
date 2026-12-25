@@ -238,7 +238,10 @@ type Connection = {
    * already under suspicion.
    */
   check?: { deadline: number; timer: ReturnType<typeof setTimeout>; sent?: number; onPong?: (ms: number) => void; held?: Array<() => void> }
-  /** The calls held by a check and not yet written: a drop answers them `not-applied`, for their caller to repeat. */
+  /**
+   * The calls not written: held by a check, or refused by `write` as the connection ends. A drop answers them
+   * `not-applied`, for their caller to repeat.
+   */
   unsent: Set<string>
   discoveryRtt?: number
   stopping: boolean
@@ -645,7 +648,9 @@ export function clientSessionOverSockets(
             if (signal?.aborted) return
             // Exclude opening and shared credential refresh even on the first lookup.
             if (operation.passive && operation.op === "host.direct-routes") sent = Date.now()
-            if (!write(connection, frame) || !options.carried) return
+            // Refused, the connection is ending (`write`): its end answers the call as never sent, for its caller to repeat.
+            if (!write(connection, frame)) return void connection.unsent.add(id)
+            if (!options.carried) return
             const asked = { kind: operation.op, passive: operation.passive === true }
             connection.asked.set(id, asked)
             if (connection.asked.size > ASKED_MOST) connection.asked.delete(connection.asked.keys().next().value!)

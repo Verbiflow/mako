@@ -35,6 +35,19 @@ const DIAL_EXTRA_MS = 3_000
 const SHOWN_FRESH_MS = 60_000
 
 /**
+ * Whether a round trip this long measured the path, not a pause: one at `ROUND_TRIP_MOST_MS` or past it counts for
+ * nothing. Shared with what else times a round trip to the same place (a desktop's token requests).
+ */
+export function measuresPath(ms: number): boolean {
+  return ms < ROUND_TRIP_MOST_MS
+}
+
+/** Whether a measure taken at `at` still stands for the path at `now`: for two heartbeats (`SHOWN_FRESH_MS`). */
+export function standsAt(at: number, now: number): boolean {
+  return now - at <= SHOWN_FRESH_MS
+}
+
+/**
  * How far a connection is from what answers it, and how much that varies: until its first pong, the time it took to
  * open (a dial takes a round trip or more, so it bounds one); from then on, a smoothed round trip and its variation
  * over each ping's answer, the way TCP times its retransmissions (RFC 6298). A probe asking whether a connection is
@@ -98,7 +111,7 @@ export class AnswerTime {
     const sent = this.#pinged.shift()
     if (sent === undefined) return
     const ms = this.#now() - sent
-    if (ms >= ROUND_TRIP_MOST_MS) return
+    if (!measuresPath(ms)) return
     if (this.#restarted !== undefined && sent < this.#restarted) return
     this.#measured = this.#now()
     if (this.#smoothed === undefined || this.#restarted !== undefined) {
@@ -122,7 +135,7 @@ export class AnswerTime {
    * restart waits for its answer, or once the last measure is two heartbeats old.
    */
   current(): number | undefined {
-    if (this.#restarted !== undefined || this.#measured === undefined || this.#now() - this.#measured > SHOWN_FRESH_MS) return undefined
+    if (this.#restarted !== undefined || this.#measured === undefined || !standsAt(this.#measured, this.#now())) return undefined
     return this.roundTrip()
   }
 

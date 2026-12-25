@@ -638,8 +638,14 @@ test("a connection dropped while it opened writes nothing, though its socket ope
     }
   }
   const sockets = []
+  const dialed = []
   // The token's request took 100 ms: the quiet check gives each dial 8.3 s, and looks at 5 s and 10 s.
-  const session = clientSessionOverSockets(() => { const socket = new Late(); sockets.push(socket); return socket }, { heartbeatMs: 25_000, roundTrip: () => 100 })
+  const session = clientSessionOverSockets((endpoint) => {
+    dialed.push(`${endpoint.kind} ${endpoint.runtimeId ?? endpoint.threadId}`)
+    const socket = new Late()
+    sockets.push(socket)
+    return socket
+  }, { heartbeatMs: 25_000, roundTrip: () => 100 })
   const read = session.call({
     v: PROTOCOL_VERSION, id: crypto.randomUUID(), op: "files.read", input: Payload.of({}),
     target: { kind: "runtime", runtimeId: "device" }, actor: { kind: "client", client: "desktop", deviceId: "desktop" },
@@ -651,7 +657,7 @@ test("a connection dropped while it opened writes nothing, though its socket ope
   session.ssh({ threadId: "device", stream: "stream-s1" })
   await tick(0)
   await tick(10_000)
-  assert.ok(sockets.length > 0)
+  assert.deepEqual(dialed.sort(), ["runtime device", "thread device"], "one connection to the runtime and one to the Thread, each dialed once")
   assert.deepEqual(sockets.map((socket) => socket.closes), sockets.map(() => [4000]), "each dropped")
   const reply = await read
   assert.equal(!reply.ok && reply.problem.outcome, "not-applied", "the call said never sent")
@@ -661,6 +667,93 @@ test("a connection dropped while it opened writes nothing, though its socket ope
   assert.deepEqual(sockets.flatMap((socket) => socket.frames), [], "nothing written when the sockets open after all")
   assert.deepEqual(sockets.map((socket) => socket.pings), sockets.map(() => 0), "nor pinged")
   assert.deepEqual(sockets.map((socket) => socket.closes), sockets.map(() => [4000]), "and no heartbeat started on them")
+  session.close()
+})
+
+/** A socket whose close the far end hasn't finished: `close` begins it (or, `stays`, leaves it open), `end` finishes it. */
+class Ending extends Socket {
+  frames = []
+  stays = false
+  send(data) {
+    super.send(data)
+    if (data !== PING) this.frames.push(data)
+  }
+  close(code) {
+    this.closes.push(code)
+    if (!this.stays) this.readyState = 2
+  }
+  end() {
+    this.readyState = 3
+    this.dispatchEvent(new Event("close"))
+  }
+}
+
+const readCall = () => ({
+  v: PROTOCOL_VERSION, id: crypto.randomUUID(), op: "files.read", input: Payload.of({}),
+  target: { kind: "runtime", runtimeId: "device" }, actor: { kind: "client", client: "desktop", deviceId: "desktop" },
+  correlationId: crypto.randomUUID(), attempt: 1,
+})
+
+test("a call its connection refuses to write, as its socket closes or after the session closed, is answered as never sent", async (t) => {
+  const tick = clock(t)
+  for (const end of ["socket closing", "session closed"]) {
+    const socket = new Ending()
+    const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+    const first = session.call(readCall())
+    await tick(0)
+    assert.equal(socket.frames.length, 1, `the first is written (${end})`)
+    if (end === "socket closing") socket.readyState = 2
+    else session.close()
+    const second = session.call(readCall())
+    await tick(0)
+    assert.equal(socket.frames.length, 1, `the second isn't (${end})`)
+    socket.end()
+    const [written, refused] = await Promise.all([first, second])
+    assert.equal(!written.ok && written.problem.outcome, "unknown", `the written one may have run (${end})`)
+    assert.equal(!refused.ok && refused.problem.outcome, "not-applied", `the refused one never left (${end})`)
+    session.close()
+  }
+})
+
+test("an SSH stream's bytes go only while its connection can write: none as the socket closes, or once the session closed", async (t) => {
+  const tick = clock(t)
+  for (const end of ["socket closing", "session closed"]) {
+    const socket = new Ending()
+    // Its socket stays open after the session closes it, so only the connection's own state can refuse the bytes.
+    socket.stays = end === "session closed"
+    const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+    const ssh = session.ssh({ threadId: "device", stream: "stream-s1" })
+    await tick(0)
+    socket.hear(encodeGatewayClientFrame({ type: "ssh-opened", stream: "stream-s1" }))
+    await ssh.opened
+    const bytes = () => socket.frames.filter((frame) => typeof frame !== "string").length
+    ssh.send(new Uint8Array([1, 2, 3]))
+    await tick(0)
+    assert.equal(bytes(), 1, `written while it can (${end})`)
+    if (end === "socket closing") socket.readyState = 2
+    else session.close()
+    ssh.send(new Uint8Array([4, 5, 6]))
+    await tick(0)
+    assert.equal(bytes(), 1, `none once it can't (${end})`)
+    socket.end()
+    session.close()
+  }
+})
+
+test("a token's renewal goes only while its connection can write: none as the socket closes", async (t) => {
+  const tick = clock(t)
+  const socket = new Ending()
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000, credential: { token: async () => "t", renewInMs: () => 5_000 } })
+  session.subscribe({ stream, after: 0 })
+  await tick(0)
+  const renewals = () => socket.frames.filter((frame) => typeof frame === "string" && frame.includes('"renew"')).length
+  await tick(5_000)
+  assert.equal(renewals(), 1, "renewed while it can")
+  socket.hear(encodeGatewayClientFrame({ type: "renewed", expiresAt: Math.floor(Date.now() / 1000) + 300 }))
+  socket.readyState = 2
+  await tick(5_000)
+  assert.equal(renewals(), 1, "not once its socket is closing")
+  socket.end()
   session.close()
 })
 
