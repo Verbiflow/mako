@@ -1716,8 +1716,9 @@ export class SessionPublisher {
       const reads = linkLiveForm(this.#formOf(conversation), current.served.version)
       if (kept.gone || missed.some((update) => update.direct || !servedFor(update, reads))) {
         // More went by than was kept, or some was kept only in a form its watchers don't read (as only direct watchers
-        // read it), or as only direct watchers are sent it (`KeptUpdate.direct`): its watchers read the conversation again rather than miss part of it, at its newest batch, kept or
-        // given up, whatever went after it (a move's steps). Where only steps went by, there's nothing to read again:
+        // read it), or as only direct watchers were sent it (`KeptUpdate.direct`): its watchers read the conversation
+        // again rather than miss part of it, at its newest batch, kept or given up, whatever went after it (a move's
+        // steps). Where only steps went by, there's nothing to read again:
         // the steps still kept go again, below, so a move's progress shows where it stands.
         const head = kept.batch === undefined ? null : readEventLine(kept.batch)
         const notice = head?.type === "live-batch" ? historyChangedNotice({ type: head.type, conversation: head.conversation, payload: head.payload }) : null
@@ -1758,9 +1759,12 @@ export class SessionPublisher {
   /**
    * One update on `current`, in the form the gateway last said every watcher of its conversation reads: the newest one
    * it has that fits and that form takes (`writtenFor`), else whole. The same update sent again on a new link goes in
-   * what that link says, and never past what the link carries (`linkLiveForm`).
+   * what that link says, and never past what the link carries (`linkLiveForm`). One kept as only direct watchers were
+   * sent it (`KeptUpdate.direct`) never goes, whatever sends it: `#resend` sends the notice to read the conversation
+   * again in its place.
    */
   #send(current: SessionLink, conversation: string, update: KeptUpdate): void {
+    if (update.direct) return
     const served = servedFor(update, linkLiveForm(this.#formOf(conversation), current.served.version))
     if (!served) return
     current.served.live(conversation, Payload.encoded(served.line), { n: served.n, ...(served.correlationId && { correlationId: served.correlationId }), ...(served.form !== undefined && { form: served.form }) })
