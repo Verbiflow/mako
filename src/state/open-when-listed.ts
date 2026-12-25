@@ -97,7 +97,7 @@ export function openListed(): void {
   if (ask.current()) ask.open(ask.id)
 }
 
-/** The ask still held, for its tests. */
+/** The ask still held: what the window's own restore gives way to, and what its tests read. */
 export function heldOpen(): { id: string; cause: ListedOpenCause } | undefined {
   return held && { id: held.id, cause: held.cause }
 }
