@@ -418,6 +418,8 @@ const WORKER_GUARD = nodeOption(`--require=${GUARD_FILE}`)
 export const loadsWorkerGuard = (options = "") => options.includes(WORKER_GUARD)
 /** A worker thread's `NODE_OPTIONS`, with the guard in them (`harness-launch-guard.mjs`). */
 export const withWorkerGuard = (options = "") => (loadsWorkerGuard(options) ? options : `${options} ${WORKER_GUARD}`.trim())
+/** `NODE_OPTIONS` without the guard a worker thread loads: a thread's own keep it once it starts one, a child's don't. */
+const withoutWorkerGuard = (options = "") => (options.startsWith(WORKER_GUARD) ? options.slice(WORKER_GUARD.length) : options).split(` ${WORKER_GUARD}`).join("").trim()
 
 /**
  * The folders a child given no PATH searches anyway: a shell's own default (sh's and bash's, zsh's), where npm and
@@ -435,7 +437,7 @@ const searchedWithoutPath = () => onWindows
  * the shims before the folders its shell would search without one, so a harness there is found through its shim.
  */
 export function sealed(env) {
-  const next = { ...env, [SEALED_VARIABLE]: "1", NODE_OPTIONS: withGuard(env.NODE_OPTIONS) }
+  const next = { ...env, [SEALED_VARIABLE]: "1", NODE_OPTIONS: withGuard(withoutWorkerGuard(env.NODE_OPTIONS)) }
   const { folder } = shimFolder()
   // One folder of shims, first: a parent's (or another checkout's) is taken out, so no shim runs another.
   for (const key of pathKeys(env)) {

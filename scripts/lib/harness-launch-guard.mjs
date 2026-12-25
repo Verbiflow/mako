@@ -58,26 +58,22 @@ if (!globalThis[INSTALLED] && !realModelsAllowed()) {
   // A worker thread is a process of its own to the guard: it loads it first, from the `NODE_OPTIONS` of the environment
   // it's given (`--require`, as `--import` runs on a process's main thread alone). Never by an `execArgv` of the guard's:
   // Node refuses V8 and process-wide flags in one given (the host's `--max-semi-space-size`), and drops them quietly
-  // only when a worker inherits them. While the worker is made this thread's own `NODE_OPTIONS` reads the same, as Node
-  // takes the process-wide options in one (`--use-openssl-ca`) only from a worker whose `NODE_OPTIONS` is its parent's.
+  // only when a worker inherits them. And Node takes a process-wide option in a worker's `NODE_OPTIONS`
+  // (`--use-openssl-ca`) only when they read as this thread's own, so a worker given this thread's `NODE_OPTIONS` puts
+  // the guard in this thread's too, for good: a write that only ever adds it, never undone, so threads sharing the
+  // environment (`SHARE_ENV`) can't undo one another's. A child still gets them without it (`sealed`).
   const startedGuarded = loadsWorkerGuard(process.env.NODE_OPTIONS)
   workers.Worker = class GuardedWorker extends workers.Worker {
     constructor(filename, options = {}) {
-      const shared = options.env === workers.SHARE_ENV
+      const { env } = options
+      const shared = env === workers.SHARE_ENV
       // One sharing this environment and given no execArgv takes this thread's options as they are, and so the guard
       // only from a thread that started with it.
       if (shared && !Array.isArray(options.execArgv) && !startedGuarded) throw new Error("The launch guard can't load into a worker thread that shares this process's environment (SHARE_ENV) and its options: give the worker execArgv, or an environment of its own")
-      const given = shared ? process.env : options.env ?? process.env
-      const before = process.env.NODE_OPTIONS
-      const next = withWorkerGuard(given.NODE_OPTIONS)
-      const parents = given.NODE_OPTIONS === before
-      if (parents) process.env.NODE_OPTIONS = next
-      try {
-        super(filename, shared ? options : { ...options, env: { ...given, NODE_OPTIONS: next } })
-      } finally {
-        if (parents && before === undefined) delete process.env.NODE_OPTIONS
-        else if (parents) process.env.NODE_OPTIONS = before
-      }
+      const given = shared || env === undefined || env === null ? process.env : env
+      const guarded = withWorkerGuard(given.NODE_OPTIONS)
+      if (given.NODE_OPTIONS === process.env.NODE_OPTIONS && guarded !== process.env.NODE_OPTIONS) process.env.NODE_OPTIONS = guarded
+      super(filename, shared ? options : { ...options, env: { ...given, NODE_OPTIONS: guarded } })
     }
   }
   const original = cp.ChildProcess.prototype.spawn

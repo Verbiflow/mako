@@ -198,10 +198,13 @@ It holds a launch in two places (`scripts/lib/harness-launch-check.mjs`):
   loaded it: from the `NODE_OPTIONS` of the environment the worker is given (`--require`, as `--import` runs on a
   main thread alone). Never by an `execArgv` of the guard's: Node refuses V8 and process-wide flags in one given (the
   host runs with `HOST_NODE_OPTIONS`), and drops them quietly only when a worker inherits them, so a worker keeps the
-  flags and the module type it would have had. While a worker is made the process's own `NODE_OPTIONS` reads the same
-  as the worker's, as Node takes a process-wide option in one (`--use-openssl-ca`) only then. A worker that shares the
-  process's environment (`SHARE_ENV`) and its options, given no `execArgv`, can't be given the guard unless the process
-  started with it, and is refused.
+  flags and the module type it would have had. Node takes a process-wide option in a worker's `NODE_OPTIONS`
+  (`--use-openssl-ca`) only when they read as its parent's, so a worker given the process's own puts the guard in the
+  process's too, for good: a write that only ever adds it and is never undone, so threads sharing the environment
+  can't undo one another's. A child still gets them without it, and takes the guard as a process does. A worker that
+  shares the process's environment (`SHARE_ENV`) and its options, given no `execArgv`, can't be given the guard unless
+  the process started with it, and is refused, as is ESLint's `--concurrency` in a guarded process; an environment
+  that isn't one is Node's to refuse.
 
 The guard catches a script's mistakes; it isn't a sandbox, and a script that means to get past it can. What none of
 these sees, and isn't held by the guard, each left because it takes a deliberate step or a shell no script here uses.
