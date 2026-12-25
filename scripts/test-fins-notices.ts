@@ -107,6 +107,8 @@ interface Tree {
   /** Every cloud call the Apex's device made, with whether it was passive. */
   calls: Array<{ channel: string; thread: string; passive: boolean }>
   listReply?: { children: Json[] }
+  /** By channel: a cloud call on it waits for the promise before its machine is asked, so it is still on its way. */
+  holdCall?: Map<string, Promise<void>>
   evidence?(ask: TreeEvidenceAsk): Promise<TreeEvidence>
   apex?: { thread: string; session: string }
   close(): Promise<void>
@@ -249,6 +251,7 @@ function apexDevice(account: Tree, script: Script = () => "Noted."): ApexDevice 
       const there = [...account.machines.values()].find((each) => each.thread === target.thread) ?? account.next
       assert.ok(there, `no machine runs ${target.thread}`)
       account.calls.push({ channel, thread: target.thread, passive: how?.passive === true })
+      await account.holdCall?.get(channel)
       if (there.disconnected) throw new RuntimeDisconnectedError(true)
       if (there.asleep) {
         // A passive look leaves it asleep and answers at once that it is; anything else wakes it.
@@ -1193,6 +1196,48 @@ async function doneAfterLostMessage(): Promise<void> {
   } finally { await world.close() }
 }
 
+/**
+ * What a cloud Fin's notice is not taken for. One from before a message reached its machine is a reason to ask it,
+ * but not while a message is still on its way, since its answer says more.
+ */
+async function standingSetAside(): Promise<void> {
+  const world = await placed({ linked: false })
+  const { account, mac, cloud, child, there, apex } = world
+  try {
+    const report = await world.report("one", "The parser is ready.")
+    const notice = deliveryOf(there, report, cloud)
+    const post = (seq: number, heard: number, working: boolean) => mac.world.agents.notice({
+      ...notice, standing: { owner: 1, seq, heard, working },
+      from: { ...notice.from, place: { kind: "cloud", thread: cloud.thread, machine: cloud.name, generation: 1 } },
+    }, there.parent)
+    const edge = () => mac.world.store.edges().of(child)
+    const listed = () => account.calls.filter((call) => call.channel === "mako:agents-list").length
+
+    // A message lost on its way: this device counts it, its machine heard the start alone.
+    cloud.disconnected = true
+    const lost = await mac.world.agents.send(apex.caller, { to: child, text: "Also check the lexer.", clientKey: "lost" })
+    assert.ok("refused" in lost, JSON.stringify(lost))
+    cloud.disconnected = false
+    assert.equal(edge()?.placed?.epoch, 2)
+    // Another message, held on its way: the machine's notice from before both isn't asked about meanwhile.
+    const sends = () => account.calls.filter((call) => call.channel === "mako:agents-send").length
+    let release = () => {}
+    account.holdCall = new Map([["mako:agents-send", new Promise<void>((resolve) => { release = resolve })]])
+    const sending = mac.world.agents.send(apex.caller, { to: child, text: "And the tokens.", clientKey: "held" })
+    await until("the second message on its way", () => sends() === 2)
+    const before = listed()
+    assert.deepEqual(await post(2, 1, false), { heard: true })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(listed(), before, "a notice from before the messages asks nothing while one is on its way")
+    release()
+    account.holdCall = undefined
+    const sent = await sending
+    assert.ok(!("refused" in sent), JSON.stringify(sent))
+    console.log("set aside: a notice from before a message asked its machine nothing while another message was on its way")
+
+  } finally { await world.close() }
+}
+
 /** A Fin on another device, its Apex on this one: its notice still goes straight to the Apex's device's runtime, as a device's client, with its start's op. */
 async function deviceToDeviceUnchanged(): Promise<void> {
   const account = await tree()
@@ -1296,6 +1341,7 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["saved-list", () => savedStanding(true)],
   ["knock", knockLeavesMachinesAsleep],
   ["done-after-lost", doneAfterLostMessage],
+  ["set-aside", standingSetAside],
   ["devices", deviceToDeviceUnchanged],
 ]
 
