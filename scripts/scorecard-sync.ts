@@ -23,7 +23,7 @@ import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { accepted, askStop, boundedCall, connected, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
+import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -283,24 +283,6 @@ function killHost(child: ChildProcess | undefined): void {
       // Ended already.
     }
   }
-}
-
-/**
- * What a connection to `socket` meets now, within `ms` (at most a second): the code a refused one fails with (ENOENT,
- * ECONNREFUSED), or that something takes it.
- */
-function connectFailure(socket: string, ms: number): Promise<string> {
-  return new Promise((resolve) => {
-    const probe = connect(socket)
-    const met = (what: string) => {
-      clearTimeout(timer)
-      probe.destroy()
-      resolve(what)
-    }
-    const waited = Math.max(1, Math.min(1_000, ms))
-    const timer = setTimeout(() => met(`no answer to a connection in ${(waited / 1000).toFixed(1)} s`), waited)
-    probe.once("connect", () => met("something takes connections there now, but didn't take the call's")).once("error", (error: NodeJS.ErrnoException) => met(error.code ?? error.message))
-  })
 }
 
 /** Why a call to the host on `socket` failed, as what happened there rather than the desk's words for it, looked at within `ms`. */
