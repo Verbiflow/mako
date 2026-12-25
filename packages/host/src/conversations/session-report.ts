@@ -1718,8 +1718,8 @@ export class SessionPublisher {
         // More went by than was kept, or some was kept only in a form its watchers don't read (as only direct watchers
         // read it), or as only direct watchers were sent it (`KeptUpdate.direct`): its watchers read the conversation
         // again rather than miss part of it, at its newest batch, kept or given up, whatever went after it (a move's
-        // steps). Where only steps went by, there's nothing to read again:
-        // the steps still kept go again, below, so a move's progress shows where it stands.
+        // steps). Where only steps went by, there's nothing to read again: the steps still kept go again, below, so a
+        // move's progress shows where it stands.
         const head = kept.batch === undefined ? null : readEventLine(kept.batch)
         const notice = head?.type === "live-batch" ? historyChangedNotice({ type: head.type, conversation: head.conversation, payload: head.payload }) : null
         const line = notice && gatewayEventLine("event", notice)
@@ -1727,6 +1727,13 @@ export class SessionPublisher {
           current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
           this.#notices += 1
           hostLog("sync", "a watched conversation missed more than was kept on a new link; its watchers read it again", { conversation, missed: missed.length })
+          continue
+        }
+        // No notice: what only direct watchers were sent can't go in its place, and the rest without it would leave a
+        // gap the gateway's numbering doesn't show. None of it goes, and the log says so. A kept direct update is a
+        // batch, whose line a notice is always made from, so this guards against what can't happen today.
+        if (missed.some((update) => update.direct)) {
+          hostWarn("sync", "a watched conversation's missed updates hold one only direct watchers read, and no notice could be made; none went again", { conversation, missed: missed.length })
           continue
         }
       }
@@ -1760,8 +1767,9 @@ export class SessionPublisher {
    * One update on `current`, in the form the gateway last said every watcher of its conversation reads: the newest one
    * it has that fits and that form takes (`writtenFor`), else whole. The same update sent again on a new link goes in
    * what that link says, and never past what the link carries (`linkLiveForm`). One kept as only direct watchers were
-   * sent it (`KeptUpdate.direct`) never goes, whatever sends it: `#resend` sends the notice to read the conversation
-   * again in its place.
+   * sent it (`KeptUpdate.direct`) never goes: neither caller hands it one (`event` keeps none while the gateway
+   * watches, and `#resend` sends the notice to read the conversation again in its place, or nothing), and it stays
+   * here as the last guard.
    */
   #send(current: SessionLink, conversation: string, update: KeptUpdate): void {
     if (update.direct) return
