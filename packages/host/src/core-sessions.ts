@@ -149,7 +149,6 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
       }
       // Following took turns of the event loop: signed out since, or in to another account (which has its own pass).
       // Signing in again enrolls the device anew, a sign-in of its own; only a proof that blinked comes back the same.
-      if (threads.store !== store) return
       if (JSON.stringify(launchProof()) !== key) {
         lookAgain()
         return
