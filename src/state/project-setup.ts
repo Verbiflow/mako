@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { toast } from "sonner"
 import { ENVIRONMENT_SETUP_PROMPT } from "@mako/host/contracts/thread-environments"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
@@ -89,9 +90,10 @@ export function useThreadAgent(): SetupAgent | undefined {
  * recorded as a setup Thread; a Thread asked in place keeps what it was.
  */
 export async function setUpInThisThread(cwd: string, project: string): Promise<boolean> {
+  const by = personNow()
   const to = recipient(threadsStore.get().viewing?.ref, activeAcp(acpStore.get()))
-  if (to.kind === "reply") return threads.reply(to.ref, ENVIRONMENT_SETUP_PROMPT)
-  if (to.kind === "live") return acp.send(ENVIRONMENT_SETUP_PROMPT)
+  if (to.kind === "reply") return threads.reply(by, to.ref, ENVIRONMENT_SETUP_PROMPT)
+  if (to.kind === "live") return acp.send(by, ENVIRONMENT_SETUP_PROMPT)
   const agent = currentSetupAgent()
   if (!agent) return false
   return acp.startSetup(agent.harness, cwd, ENVIRONMENT_SETUP_PROMPT, setupTitle(project), false)

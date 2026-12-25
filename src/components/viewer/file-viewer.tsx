@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { LazyBoundary } from "@/components/ui/lazy-boundary"
 import { LazyFailed } from "@/components/ui/lazy-failed"
 import { PatientFallback } from "@/components/ui/patient-fallback"
@@ -268,7 +269,7 @@ const FilePane = memo(function FilePane({
         swallow.current =
           !focused && agent && Boolean(pane.session) && Boolean(target && chat.current?.contains(target)) && !resting
         if (resting) engageWorkbenchPane(pane.id)
-        else focusWorkbenchPane(pane.id)
+        else focusWorkbenchPane(personNow(), pane.id)
       }}
       className={cn(
         "workbench-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-surface",
@@ -306,7 +307,7 @@ function EmptyPane({ paneId, canClose }: { paneId: string; canClose: boolean }) 
     <div data-pane-empty className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-ui text-faint">
       <p>Nothing is open in this pane.</p>
       {canClose ? (
-        <Action tone="tonal" size="md" onClick={() => closeWorkbenchPane(paneId)}>
+        <Action tone="tonal" size="md" onClick={() => closeWorkbenchPane(personNow(), paneId)}>
           Close pane
         </Action>
       ) : null}

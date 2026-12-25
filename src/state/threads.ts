@@ -1,5 +1,5 @@
 import type { HarnessDescriptor } from "@/lib/types"
-import { asWindow } from "@/state/screen-origin"
+import { asWindow, type Origin } from "@/state/screen-origin"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { internalReviewSession, listedAsThread, listedSession, sameNativeSession, THREAD_LIST_CAP, threadList, withListedRef } from "@mako/host/contracts/thread-list"
@@ -336,8 +336,8 @@ export const threads = {
   ...threadViewingActions,
   ...threadContinuationActions,
   /** The person's open action; background reader recovery uses threadViewingActions directly. */
-  view(ref: ThreadRef, mode?: "conversation" | "native") {
-    inboxView.close()
-    return threadViewingActions.view(ref, mode)
+  view(by: Origin, ref: ThreadRef, mode?: "conversation" | "native") {
+    by.apply(() => inboxView.close())
+    return threadViewingActions.view(by, ref, mode)
   },
 }

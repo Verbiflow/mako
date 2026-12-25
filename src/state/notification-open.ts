@@ -14,24 +14,24 @@ export async function openNotificationSubject(subject: NotificationSubject): Pro
     case "thread": {
       const ref = threadsStore.get().threads.find((entry) => entry.path === target.path)
       if (!ref) return
-      const current = inboxView.beginOpen()
+      const by = inboxView.beginOpen()
       const { threads } = await import("@/state/threads")
-      if (current()) await threads.view(ref)
+      if (by.mine()) await threads.view(by, ref)
       return
     }
     case "live": {
       // The Inbox stays open until the conversation does: one this window doesn't list yet (another device's, on a
       // slow link) opens once the listing names it, and one it never lists leaves the person where they were.
-      const current = inboxView.pendingOpen()
+      const by = inboxView.pendingOpen()
       const { acp } = await import("@/state/acp")
-      openWhenListed(target.key, "notification", (key) => acp.open(key), current)
+      openWhenListed(target.key, "notification", (key, held) => acp.open(held, key), by)
       return
     }
     case "tab": {
       if (!tabsStore.get().tabs.some((tab) => tab.id === target.id)) return
-      const current = inboxView.beginOpen()
+      const by = inboxView.beginOpen()
       const { actions } = await import("@/state/session")
-      if (current()) await actions.switchTab(target.id)
+      if (by.mine()) await actions.switchTab(target.id)
     }
   }
 }

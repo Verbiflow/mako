@@ -167,7 +167,7 @@ async function checkWindow() {
   // 1b. Cloud registration refused says why on its row; a Thread whose run this window never heard of asks the host.
   assert.match(await text(`[data-automation-key$="#slack-questions"] [data-automation-fix]`), /didn’t register it: Slack isn't connected to Mako's cloud yet/)
   assert.equal(await store(`'a7000000-0003-4000-8000-0000000000a3' in state.byConversation`), false, "the Tuesday run isn't one this window heard of")
-  await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open('a7000000-0003-4000-8000-0000000000a3'); return true })`)
+  await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => { acp.open(personNow(), 'a7000000-0003-4000-8000-0000000000a3'); return true })`)
   await until(`document.querySelector('[data-automation-run-line="nightly-ci-triage"]') !== null`, "the host's run-of answers for an older run")
   assert.match(await text('[data-automation-run-line]'), /Run of Nightly CI triage/)
   await capture("thread-badge-run-of.png")

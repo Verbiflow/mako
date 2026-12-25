@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { NativeRequestNotice } from "./native-request-notice"
 import { NativeRunDropped } from "./native-run-dropped"
@@ -132,7 +133,7 @@ function RefreshFailedLine({ opening, error }: { opening: ThreadRef; error: stri
       <span aria-hidden>·</span>
       <button
         type="button"
-        onClick={() => void threads.view(opening)}
+        onClick={() => void threads.view(personNow(), opening)}
         className="pressable text-muted-foreground transition-colors duration-100 hover:text-foreground"
       >
         Retry
@@ -160,7 +161,7 @@ function ThreadLoadingShell({
             <Action
               tone="tonal"
               size="md"
-              onClick={() => void threads.view(opening)}
+              onClick={() => void threads.view(personNow(), opening)}
             >
               Retry loading
             </Action>

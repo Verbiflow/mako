@@ -3,6 +3,7 @@ import { AdmissionRefusedError, OwnerUnavailableError } from "@mako/host/contrac
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
+import { personNow } from "../src/state/screen-origin"
 
 /**
  * One door for what reaches the window about a live conversation (`receiveLive`, `src/state/live-door.ts`). The
@@ -153,7 +154,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   answer = (asked) => snapshot(asked, epoch, 8)
   // SAFETY: a transfer as the switch sends it; this bridge reads only its id.
   const transfer = { id: "transfer-1", provider: "claude" } as never
-  await through("a transfer's answer", id, async () => { await submitTransfer(id, transfer) })
+  await through("a transfer's answer", id, async () => { await submitTransfer(personNow(), id, transfer) })
   answer = (asked) => snapshot(asked, epoch, 9)
   await through("an action acknowledged, read back", id, () => acknowledgeLiveAction(id, "action-1"))
   answer = undefined
@@ -277,7 +278,7 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   const target = kind === "fork" ? fork : source
   recovery.applyLiveSnapshot(snapshot(source, epoch, 1))
   const pending = kind === "transfer"
-    ? submitTransfer(source, { id: "identity-transfer", provider: "codex", text: "", attachments: [] })
+    ? submitTransfer(personNow(), source, { id: "identity-transfer", provider: "codex", text: "", attachments: [] })
     : recovery.readLive(fork, () => legacy.liveFork(source, { id: fork }))
   await settle()
   assert.equal(reads.length, 1, `${kind}: the read is out`)

@@ -12,6 +12,7 @@ import {
 } from "../src/state/thread-viewing.ts"
 import { threadsStore } from "../src/state/thread-store.ts"
 import { draftText, rememberDraft } from "../src/state/drafts.ts"
+import { personNow } from "../src/state/screen-origin"
 
 const pending = new Map<
   string,
@@ -50,12 +51,12 @@ const waitFor = async (path: string) => {
     await new Promise((resolve) => setTimeout(resolve, 5))
   assert.ok(pending.has(path), "Page read must start")
 }
-const firstRead = threadViewingActions.view(first)
+const firstRead = threadViewingActions.view(personNow(), first)
 await waitFor(first.path)
 assert.deepEqual(threadsStore.get().opening, { kind: "loading", ref: first })
 assert.equal(threadsStore.get().composerHarness, "claude")
 rememberDraft(first.path, "Keep this paragraph while the thread loads")
-const secondRead = threadViewingActions.view(second)
+const secondRead = threadViewingActions.view(personNow(), second)
 await waitFor(second.path)
 pending
   .get(first.path)
@@ -86,7 +87,7 @@ assert.deepEqual(
   "Neither a superseded nor a failed read starts following"
 )
 pending.delete(second.path)
-const retry = threadViewingActions.view(second)
+const retry = threadViewingActions.view(personNow(), second)
 await waitFor(second.path)
 pending
   .get(second.path)
@@ -100,7 +101,7 @@ assert.deepEqual(
   "A successful retry follows exactly the requested session"
 )
 pending.delete(second.path)
-await threadViewingActions.view(second)
+await threadViewingActions.view(personNow(), second)
 await waitFor(second.path)
 pending.get(second.path)?.resolve(null)
 await new Promise((resolve) => setTimeout(resolve, 0))
@@ -131,7 +132,7 @@ const head = {
   outputLength: 41_394,
 }
 pending.delete(paged.path)
-const pagedRead = threadViewingActions.view(paged)
+const pagedRead = threadViewingActions.view(personNow(), paged)
 await waitFor(paged.path)
 pending.get(paged.path)?.resolve({
   ref: paged,
@@ -221,7 +222,7 @@ threadViewingActions.closeViewer()
 {
   const held: ThreadRef = { harness: "claude", nativeId: "held", path: "/held" }
   pending.delete(held.path)
-  const firstOpen = threadViewingActions.view(held)
+  const firstOpen = threadViewingActions.view(personNow(), held)
   await waitFor(held.path)
   assert.equal(openingHoldsSend(threadsStore.get())?.kind, "loading", "nothing of it is on screen yet")
   pending.get(held.path)!.resolve({ ref: held, entries: [{ type: "user", id: "u", text: "hello" }], start: 0, total: 1, hasEarlier: false })
@@ -229,7 +230,7 @@ threadViewingActions.closeViewer()
   threadViewingActions.closeViewer()
 
   pending.delete(held.path)
-  await threadViewingActions.view(held)
+  await threadViewingActions.view(personNow(), held)
   await waitFor(held.path)
   assert.equal(threadsStore.get().opening?.kind, "loading", "the fresh read is still under way")
   assert.equal(threadsStore.get().viewing?.ref.path, held.path, "the last read is on screen")
@@ -242,7 +243,7 @@ threadViewingActions.closeViewer()
   assert.equal(await freshViewedRef("/elsewhere", 5_000), null, "another conversation's view answers nothing")
 
   pending.delete(held.path)
-  await threadViewingActions.view(held)
+  await threadViewingActions.view(personNow(), held)
   await waitFor(held.path)
   const failing = freshViewedRef(held.path, 5_000)
   pending.get(held.path)!.reject(new Error("The host stopped answering"))
@@ -271,7 +272,7 @@ threadViewingActions.closeViewer()
   // Nothing read before: a failed read leaves nothing to send to, and holds a send with its reason.
   const cold: ThreadRef = { harness: "claude", nativeId: "cold", path: "/cold" }
   pending.delete(cold.path)
-  const coldOpen = threadViewingActions.view(cold)
+  const coldOpen = threadViewingActions.view(personNow(), cold)
   await waitFor(cold.path)
   pending.get(cold.path)!.reject(new Error("The host stopped answering"))
   await coldOpen

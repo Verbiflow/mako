@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mock } from "node:test"
 import type { ThreadPage, ThreadRef } from "@mako/sessions"
 import { auditSnapshot } from "./performance-audit-fixtures"
+import { personNow } from "../src/state/screen-origin"
 
 /**
  * A session whose record moves while it runs (Claude Code entering a
@@ -62,7 +63,7 @@ async function watchMove(nativeId: string, order: "added-first" | "removed-first
   const from = claude(nativeId, `${slug}/${nativeId}.jsonl`, 10)
   applyThreads([...threadsStore.get().threads, from])
   records.set(from.path, page(from, ["fix the flaky test"]))
-  await threads.view(from)
+  await threads.view(personNow(), from)
   assert.equal(threadsStore.get().viewing?.ref.path, from.path)
   setPref("titleOverrides", { ...prefsStore.get().titleOverrides, [from.path]: `Renamed ${nativeId}` })
   setPref("pinnedThreads", [from.path, ...prefsStore.get().pinnedThreads])

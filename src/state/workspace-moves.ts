@@ -30,9 +30,9 @@ export function projectName(project: string): string {
 
 async function show(conversationId: string): Promise<void> {
   if (!acpStore.get().conversations[conversationId]) return
-  const current = inboxView.beginOpen()
+  const by = inboxView.beginOpen()
   const { acp } = await import("@/state/acp")
-  if (current()) acp.open(conversationId)
+  if (by.mine()) acp.open(by, conversationId)
 }
 
 export function applyWorkspaceMoves(moves: WorkspaceMoves): void {

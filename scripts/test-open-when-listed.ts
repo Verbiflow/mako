@@ -47,7 +47,7 @@ const { tabsStore } = await import("../src/state/tabs")
 const { viewer, viewerStore } = await import("../src/state/viewer")
 const { closeWorkbenchPane, focusWorkbenchPane, openInPane, tabFor, watchSessionPanes } = await import("../src/state/session-panes")
 const { threadsStore } = await import("../src/state/thread-store")
-const { asWindow, windowChanging } = await import("../src/state/screen-origin")
+const { asWindow, windowChanging, personNow, WINDOW } = await import("../src/state/screen-origin")
 const { threads, applyThreads, applyThreadRef } = await import("../src/state/threads")
 const { threadGroupsStore } = await import("../src/state/thread-groups")
 installMockBridge()
@@ -146,7 +146,7 @@ await test("a conversation listed after the person opened another doesn't take t
   perWindow.setItem("mako:reload-conversation", own.session.id)
   hydrateLiveSummaries([])
   await settled()
-  acp.open(other.session.id)
+  acp.open(personNow(), other.session.id)
   list(own)
   await settled()
   assert.equal(acpStore.get().activeKey, other.session.id, "the person's own pick stays on screen")
@@ -185,7 +185,7 @@ await test("a notification and a link open their conversation once it's listed",
 await test("a reconnect's listing opens the ask it names", async () => {
   acpStore.set({ activeKey: null })
   const own = elsewhere(8)
-  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(own.session.id, "menu-bar", (key, by) => acp.open(by, key))
   listed.add(own.session.id)
   hydrateLiveSummaries([own], true)
   await settled()
@@ -196,7 +196,7 @@ await test("a listing of another conversation leaves the ask held", async () => 
   acpStore.set({ activeKey: null })
   const own = elsewhere(9)
   const other = elsewhere(10)
-  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(own.session.id, "menu-bar", (key, by) => acp.open(by, key))
   list(other)
   await settled()
   assert.deepEqual(heldOpen(), { id: own.session.id, cause: "menu-bar" }, "still held for its own listing")
@@ -234,10 +234,10 @@ await test("the person going to another conversation and back keeps the screen t
   const own = elsewhere(14)
   list(first)
   list(second)
-  acp.open(first.session.id)
-  openWhenListed(own.session.id, "reload", (key) => acp.open(key))
-  acp.open(second.session.id)
-  acp.open(first.session.id)
+  acp.open(personNow(), first.session.id)
+  openWhenListed(own.session.id, "reload", (key, by) => acp.open(by, key))
+  acp.open(personNow(), second.session.id)
+  acp.open(personNow(), first.session.id)
   list(own)
   await settled()
   assert.equal(acpStore.get().activeKey, first.session.id, "the person's own pick stays")
@@ -265,8 +265,8 @@ await test("closing the tab on screen counts as the person's move", async () => 
   const first = elsewhere(21)
   const own = elsewhere(22)
   list(first)
-  acp.open(first.session.id)
-  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  acp.open(personNow(), first.session.id)
+  openWhenListed(own.session.id, "menu-bar", (key, by) => acp.open(by, key))
   const tab = (id: string) => ({ id, title: id, cwd: "/tmp", working: false, streaming: false, unread: false })
   tabsStore.set({ tabs: [tab("tab-1"), tab("tab-2")], activeId: "tab-2" })
   await actions.closeTab("tab-2")
@@ -282,10 +282,10 @@ await test("a conversation the person activates without an open, as a shared lin
   const own = elsewhere(25)
   list(first)
   list(second)
-  acp.open(first.session.id)
-  openWhenListed(own.session.id, "notification", (key) => acp.open(key))
+  acp.open(personNow(), first.session.id)
+  openWhenListed(own.session.id, "notification", (key, by) => acp.open(by, key))
   // Settings › Account › Shared links activates directly (account-section.tsx).
-  acp.activate(second.session.id)
+  acp.activate(personNow(), second.session.id)
   list(own)
   await settled()
   assert.equal(acpStore.get().activeKey, second.session.id)
@@ -312,10 +312,10 @@ await test("the person going to another conversation and back without an open st
   const own = elsewhere(29)
   list(first)
   list(second)
-  acp.activate(first.session.id)
-  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
-  acp.activate(second.session.id)
-  acp.activate(first.session.id)
+  acp.activate(personNow(), first.session.id)
+  openWhenListed(own.session.id, "menu-bar", (key, by) => acp.open(by, key))
+  acp.activate(personNow(), second.session.id)
+  acp.activate(personNow(), first.session.id)
   list(own)
   await settled()
   assert.equal(acpStore.get().activeKey, first.session.id)
@@ -327,12 +327,12 @@ await test("typing in the composer, or sending, lets the held ask go", async () 
   const own = elsewhere(31)
   const later = elsewhere(32)
   list(first)
-  acp.open(first.session.id)
-  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  acp.open(personNow(), first.session.id)
+  openWhenListed(own.session.id, "menu-bar", (key, by) => acp.open(by, key))
   noteComposing("hello")
   assert.equal(heldOpen(), undefined, "typing lets it go")
-  openWhenListed(later.session.id, "menu-bar", (key) => acp.open(key))
-  await acp.send("hello")
+  openWhenListed(later.session.id, "menu-bar", (key, by) => acp.open(by, key))
+  await acp.send(personNow(), "hello")
   assert.equal(heldOpen(), undefined, "sending lets it go")
   list(own)
   list(later)
@@ -345,8 +345,8 @@ await test("a fork that opens at once, as a rewind's, stays the person's", async
   const own = elsewhere(34)
   const fork = elsewhere(35)
   list(first)
-  acp.open(first.session.id)
-  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  acp.open(personNow(), first.session.id)
+  openWhenListed(own.session.id, "menu-bar", (key, by) => acp.open(by, key))
   mock.method(getMako(), "liveRewind", async () => ({ ...fork, elsewhere: undefined }))
   await acp.rewind(first.session.id, { id: fork.session.id, requestId: auditId(7999), expectedId: first.session.id })
   assert.equal(acpStore.get().activeKey, fork.session.id, "the fork is on screen")
@@ -361,8 +361,8 @@ await test("opening a Fin in its Apex claims the person's open from the click", 
   const first = elsewhere(36)
   const own = elsewhere(37)
   list(first)
-  acp.open(first.session.id)
-  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  acp.open(personNow(), first.session.id)
+  openWhenListed(own.session.id, "menu-bar", (key, by) => acp.open(by, key))
   // Another device's Fin can take seconds to resolve; what's on screen hasn't changed yet when its ask is listed.
   openFinInApex(auditId(7998), "Apex", NativeAgentSchema.parse({ bindingId: "fin", provider: "claude", observedAt: 1, nativeId: "fin", title: "Fin", state: { kind: "working" } }))
   list(own)
@@ -377,13 +377,13 @@ await test("a restore held at a start leaves an open the person has under way al
   hydrateLiveSummaries([])
   await settled()
   assert.deepEqual(heldOpen(), { id: own.session.id, cause: "launch" })
-  assert.ok(theirs(), "the person's open still stands")
+  assert.ok(theirs.mine(), "the person's open still stands")
 })
 
 await test("an ask the person has left since doesn't hold back the window's restore", async () => {
   const asked = elsewhere(39)
   const own = elsewhere(40)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   inboxView.open()
   openWhenListed(own.session.id, "reload", () => {})
   assert.deepEqual(heldOpen(), { id: own.session.id, cause: "reload" })
@@ -425,10 +425,10 @@ function viewed(path: string) {
 async function besideIt(first: LiveSnapshot, beside: LiveSnapshot): Promise<void> {
   list(first)
   list(beside)
-  acp.open(first.session.id)
+  acp.open(personNow(), first.session.id)
   await settled()
   const tab = tabFor({ thread: beside.threadId!, tab: beside.sessionId! })
-  assert.ok(tab && openInPane(tab, beside.threadId!, "right"), "opened beside")
+  assert.ok(tab && openInPane(personNow(), tab, beside.threadId!, "right"), "opened beside")
   await settled()
 }
 
@@ -438,13 +438,13 @@ await test("a pane the person opens beside, with one pane, is their open from th
   const own = elsewhere(303)
   list(first)
   list(beside)
-  acp.open(first.session.id)
+  acp.open(personNow(), first.session.id)
   await settled()
-  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
-  const mine = inboxView.unmoved()
+  openWhenListed(own.session.id, "menu-bar", (key, by) => acp.open(by, key))
+  const before = inboxView.unmoved()
   const tab = tabFor({ thread: beside.threadId!, tab: beside.sessionId! })
-  assert.ok(tab && openInPane(tab, beside.threadId!, "right"), "opened beside")
-  assert.equal(mine(), false, "it claims the person's open")
+  assert.ok(tab && openInPane(personNow(), tab, beside.threadId!, "right"), "opened beside")
+  assert.equal(before.mine(), false, "it claims the person's open")
   assert.equal(viewerStore.get().panes.length, 2)
   list(own)
   await settled()
@@ -456,15 +456,15 @@ await test("closing the pane beside, or focusing it, is the person's change of s
   const beside = elsewhere(305)
   await besideIt(first, beside)
   const asked = elsewhere(306)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   const other = viewerStore.get().panes.find((pane) => pane.id !== viewerStore.get().focusedPaneId)!
-  closeWorkbenchPane(other.id)
+  closeWorkbenchPane(personNow(), other.id)
   assert.equal(heldOpen(), undefined, "closing it lets the ask go")
   const third = elsewhere(307)
   await besideIt(first, third)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   const was = acpStore.get().activeKey
-  focusWorkbenchPane(viewerStore.get().panes.find((pane) => pane.id !== viewerStore.get().focusedPaneId)!.id)
+  focusWorkbenchPane(personNow(), viewerStore.get().panes.find((pane) => pane.id !== viewerStore.get().focusedPaneId)!.id)
   await settled()
   assert.notEqual(acpStore.get().activeKey, was, "the click moved the window to the other pane's conversation")
   list(asked)
@@ -475,7 +475,7 @@ await test("closing the pane beside, or focusing it, is the person's change of s
 await test("a Thread coming into view in place of another is the person's change of screen", async () => {
   threadsStore.set({ viewing: viewed("/native/a.jsonl") })
   const asked = elsewhere(308)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   threadsStore.set({ viewing: viewed("/native/b.jsonl") })
   assert.equal(heldOpen(), undefined)
 })
@@ -484,7 +484,7 @@ await test("a Thread followed where its record moved is the window's doing, not 
   const { followMovedThread } = await import("../src/state/thread-viewing")
   threadsStore.set({ viewing: viewed("/native/c.jsonl") })
   const asked = elsewhere(309)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   followMovedThread("/native/c.jsonl", { harness: "claude", nativeId: "c", path: "/native/moved-c.jsonl" })
   assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" })
 })
@@ -493,7 +493,7 @@ await test("the window's own changes nest: an inner one ending leaves the outer 
   const shownFirst = elsewhere(310)
   list(shownFirst)
   const asked = elsewhere(311)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   asWindow(() => {
     asWindow(() => undefined)
     acpStore.set({ activeKey: shownFirst.session.id })
@@ -505,7 +505,7 @@ await test("the window's own changes nest: an inner one ending leaves the outer 
   acpStore.set({ activeKey: shownFirst.session.id })
   assert.equal(heldOpen(), undefined, "the person's own change lets it go")
   // The person's change a batch hasn't told of yet stays theirs, though the window changes something next.
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   acpStore.batch(() => {
     acpStore.set({ activeKey: null })
     asWindow(() => viewer.closePane("none"))
@@ -555,7 +555,7 @@ await test("the focused Session a reload puts back gives way to an ask held for 
   list(restored)
   await settled()
   acpStore.set({ activeKey: null })
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   perWindow.setItem("mako:chat-panes", JSON.stringify({ focused: { thread: restored.threadId, tab: restored.sessionId } }))
   const stop = watchSessionPanes(60_000)
   await settled()
@@ -573,7 +573,7 @@ await test("a pane beside closed because its Session went is the window's doing"
   const beside = elsewhere(399)
   await besideIt(first, beside)
   const asked = elsewhere(400)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   // Its Thread is known, so its Session going off the list is it gone, not still loading.
   const groups = threadGroupsStore.get()
   const loaded = threadsStore.get().loaded
@@ -607,8 +607,8 @@ await test("the window closing a gone pane beside, while the focused pane still 
   viewer.bindPanes({ [focused]: { thread: pending.threadId!, tab: pending.sessionId! } }, focused)
   await settled()
   const asked = elsewhere(912)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
-  const mine = inboxView.unmoved()
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
+  const before = inboxView.unmoved()
   const groups = threadGroupsStore.get()
   const loaded = threadsStore.get().loaded
   threadsStore.set({ loaded: true })
@@ -616,7 +616,7 @@ await test("the window closing a gone pane beside, while the focused pane still 
   unlistLive([beside.session.id])
   await settled()
   const panes = viewerStore.get().panes.length
-  const kept = mine()
+  const kept = before.mine()
   list(asked)
   await settled()
   const opened = shown(asked.session.id)
@@ -634,7 +634,7 @@ await test("a pane beside closed because its Session moved to another Thread is 
   const beside = elsewhere(402)
   await besideIt(first, beside)
   const asked = elsewhere(403)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   // The host says the Session now belongs to another Thread: its conversation stays listed, so only the panes' own
   // keeping closes the pane beside.
   const groups = threadGroupsStore.get()
@@ -710,7 +710,7 @@ await test("an ask made while the reload's focused Thread is read outranks it on
     await settled()
     // The restore is reading the focused Thread, seconds on a slow link; the person asks the menu bar meanwhile.
     const asked = elsewhere(901)
-    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
     await until("the restore's read landed", () => threadsStore.get().viewing?.ref.path === ref.path)
     assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "the restore landing late doesn't let the ask go")
     list(asked)
@@ -728,10 +728,10 @@ await test("an ask made while the person's earlier Thread open is read outranks 
   const answered = slowReads(150)
   threadsStore.set({ threads: [ref], loaded: true })
   try {
-    void threads.view(ref)
+    void threads.view(personNow(), ref)
     await settled()
     const asked = elsewhere(902)
-    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
     await until("the Thread's read landed", () => threadsStore.get().viewing?.ref.path === ref.path)
     assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "the older open landing doesn't let the newer ask go")
     list(asked)
@@ -747,7 +747,7 @@ await test("a Thread on screen the window learns is an internal review goes by t
   const ref = nativeThread(7)
   threadsStore.set({ threads: [ref], loaded: true, viewing: { ...viewed(ref.path), ref } })
   const asked = elsewhere(913)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   applyThreads([{ ...ref, nativeAgent: { kind: "internal-review" } }])
   await settled()
   const viewing = threadsStore.get().viewing?.ref.path ?? null
@@ -759,7 +759,7 @@ await test("a Thread on screen the window learns is an internal review goes by t
   const one = nativeThread(9)
   threadsStore.set({ threads: [one], loaded: true, viewing: { ...viewed(one.path), ref: one } })
   const again = elsewhere(914)
-  openWhenListed(again.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(again.session.id, "menu-bar", (key, by) => acp.open(by, key))
   applyThreadRef({ ...one, nativeAgent: { kind: "internal-review" } })
   await settled()
   const left = threadsStore.get().viewing?.ref.path ?? null
@@ -771,7 +771,7 @@ await test("a Thread on screen the window learns is an internal review goes by t
 
 await test("a change the window makes that throws leaves no scope behind: the person's next change counts", async () => {
   const asked = elsewhere(903)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   assert.throws(() => asWindow(() => asWindow(() => { throw new Error("the window's change failed") })))
   assert.equal(windowChanging(), false, "no change of the window's is under way")
   assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "nothing changed, so it's still held")
@@ -784,8 +784,8 @@ await test("a change the window makes that throws leaves no scope behind: the pe
 await test("the person stopping a conversation that's starting lets a held ask go", async () => {
   const { beginStart } = await import("../src/state/acp-start")
   beginStart({ harness: "claude", cwd: "/Users/someone/project", blocks: [], hiddenUserPrompt: null })
-  openWhenListed(elsewhere(905).session.id, "menu-bar", (key) => acp.open(key))
-  assert.equal(acp.close(), true)
+  openWhenListed(elsewhere(905).session.id, "menu-bar", (key, by) => acp.open(by, key))
+  assert.equal(acp.close(personNow()), true)
   assert.equal(heldOpen(), undefined, "a Stop is the person's")
 })
 
@@ -795,16 +795,16 @@ await test("replying, moving, starting a Thread, a Session, a fresh start or a h
   const ref = nativeThread(8)
   const draft = { id: auditId(9900), thread: auditId(9901), cwd: "/Users/someone/project", title: "A Thread" }
   const sends = [
-    ["a reply", () => threads.reply(ref, "go on")],
-    ["a move and send", () => threads.moveAndSend(ref, "codex", "go on")],
-    ["a new Thread", () => startNewThread("claude", "/Users/someone/project", "go", [])],
-    ["a Session in a Thread", () => startInThread(draft, "claude", { prompt: "go", attachments: [] })],
+    ["a reply", () => threads.reply(personNow(), ref, "go on")],
+    ["a move and send", () => threads.moveAndSend(personNow(), ref, "codex", "go on")],
+    ["a new Thread", () => startNewThread(personNow(), "claude", "/Users/someone/project", "go", [])],
+    ["a Session in a Thread", () => startInThread(personNow(), draft, "claude", { prompt: "go", attachments: [] })],
     // One refused before it starts anything: let go though nothing on screen moves.
-    ["a fresh start", () => acp.startFresh("claude", "/Users/someone/project", "go", [], "go", undefined, undefined, false, undefined, false, { device: "" })],
-    ["a handoff", () => acp.handoff("codex", "go on")],
+    ["a fresh start", () => acp.startFresh(personNow(), "claude", "/Users/someone/project", "go", [], "go", undefined, undefined, false, undefined, false, { device: "" })],
+    ["a handoff", () => acp.handoff(personNow(), "codex", "go on")],
   ] as const
   for (const [how, send] of sends) {
-    openWhenListed(elsewhere(906).session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(elsewhere(906).session.id, "menu-bar", (key, by) => acp.open(by, key))
     // Let go as it's sent, before anything it awaits.
     const sent = send().catch(() => false)
     assert.equal(heldOpen(), undefined, how)
@@ -816,10 +816,10 @@ await test("replying, moving, starting a Thread, a Session, a fresh start or a h
 await test("a steer, a queued message sent now and an interrupt let a held ask go, typed or not", async () => {
   const first = elsewhere(318)
   list(first)
-  acp.open(first.session.id)
+  acp.open(personNow(), first.session.id)
   await settled()
-  for (const [how, send] of [["a steer", () => acp.steer("now")], ["a queued message sent now", () => acp.steerQueued("queued")], ["an interrupt", () => acp.interruptWith("stop")]] as const) {
-    openWhenListed(elsewhere(319).session.id, "menu-bar", (key) => acp.open(key))
+  for (const [how, send] of [["a steer", () => acp.steer(personNow(), "now")], ["a queued message sent now", () => acp.steerQueued(personNow(), "queued")], ["an interrupt", () => acp.interruptWith(personNow(), "stop")]] as const) {
+    openWhenListed(elsewhere(319).session.id, "menu-bar", (key, by) => acp.open(by, key))
     await send().catch(() => false)
     assert.equal(heldOpen(), undefined, how)
   }
@@ -850,20 +850,20 @@ await test("every way a held ask is let go stops its watching", async () => {
     const second = elsewhere(321)
     list(first)
     list(second)
-    acp.open(first.session.id)
+    acp.open(personNow(), first.session.id)
     await settled()
     const base = live
     for (let n = 0; n < 40; n++) {
       const asked = elsewhere(330 + n)
-      openWhenListed(asked.session.id, n % 2 ? "menu-bar" : "notification", (key) => acp.open(key))
+      openWhenListed(asked.session.id, n % 2 ? "menu-bar" : "notification", (key, by) => acp.open(by, key))
       const way = n % 4
-      if (way === 0) acp.activate(n % 8 ? first.session.id : second.session.id)
-      else if (way === 1) personActed()
+      if (way === 0) acp.activate(personNow(), n % 8 ? first.session.id : second.session.id)
+      else if (way === 1) personActed(personNow())
       else if (way === 2) list(asked)
       // The fourth: replaced by the next ask.
       await settled()
     }
-    personActed()
+    personActed(personNow())
     assert.equal(live - base, 0, "nothing left watching")
   } finally {
     for (const restore of restores) restore()
@@ -875,9 +875,9 @@ await test("a rewind that takes a moment isn't overtaken by a held ask listed me
   const own = elsewhere(372)
   const fork = elsewhere(373)
   list(first)
-  acp.open(first.session.id)
+  acp.open(personNow(), first.session.id)
   await settled()
-  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(own.session.id, "menu-bar", (key, by) => acp.open(by, key))
   let answer: (value: LiveSnapshot) => void = () => {}
   const rewinds = mock.method(getMako(), "liveRewind", () => new Promise<LiveSnapshot>((resolve) => { answer = resolve }))
   const rewinding = acp.rewind(first.session.id, { id: fork.session.id, requestId: auditId(7997), expectedId: first.session.id })
@@ -896,9 +896,9 @@ await test("a fork that takes a moment: the held ask never takes the screen mean
   const own = elsewhere(382)
   const fork = elsewhere(383)
   list(first)
-  acp.open(first.session.id)
+  acp.open(personNow(), first.session.id)
   await settled()
-  openWhenListed(own.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(own.session.id, "menu-bar", (key, by) => acp.open(by, key))
   const seen: Array<string | null> = []
   const stop = acpStore.subscribe(() => {
     const key = acpStore.get().activeKey
@@ -927,7 +927,7 @@ await test("an ask made while a fork or a rewind is made outranks it: the fork s
     const asked = elsewhere(922 + n)
     const fork = elsewhere(923 + n)
     list(first)
-    acp.open(first.session.id)
+    acp.open(personNow(), first.session.id)
     await settled()
     let answer: (value: LiveSnapshot) => void = () => {}
     const made = () => new Promise<LiveSnapshot>((resolve) => { answer = resolve })
@@ -939,7 +939,7 @@ await test("an ask made while a fork or a rewind is made outranks it: the fork s
       : acp.rewind(first.session.id, { id: fork.session.id, requestId: auditId(7994 - n), expectedId: first.session.id })
     await settled()
     // Asked after the click, while the fork is on its way: the newer ask.
-    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
     answer({ ...fork, elsewhere: undefined })
     await making
     await settled()
@@ -959,9 +959,9 @@ await test("a Thread the window shows by itself lands as the window's, whenever 
   threadsStore.set({ threads: [ref], loaded: true })
   try {
     const asked = elsewhere(941)
-    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
     // What the window shows again (a pane it closed leaving this one, a restore): an ask made before it still stands.
-    openSessionTab({ kind: "session", id: ref.sessionId!, ref }, "restore")
+    openSessionTab(WINDOW, { kind: "session", id: ref.sessionId!, ref })
     await until("the Thread read and shown", () => threadsStore.get().viewing?.ref.path === ref.path)
     assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "showing it isn't the person's move")
     list(asked)
@@ -976,7 +976,7 @@ await test("a Thread the window shows by itself lands as the window's, whenever 
 await test("a reload of another device's conversation keeps a person's ask that reached the window before its boot", async () => {
   const asked = elsewhere(391)
   const own = elsewhere(392)
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   perWindow.setItem("mako:reload-conversation", own.session.id)
   hydrateLiveSummaries([])
   await settled()
@@ -1021,11 +1021,11 @@ await test("a Thread's owner named late lands as the open that asked for it: an 
     try {
       // The person opens a Thread row the window holds no conversation of, so its owner is asked; then, while that's
       // out, they ask for a conversation not listed yet. A restore is the window's own, with the ask made before it.
-      if (how === "the window's restore") openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
-      if (how === "the person's open") void threads.view(ref)
-      else openSessionTab({ kind: "session", id: ref.sessionId!, ref }, "restore")
+      if (how === "the window's restore") openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
+      if (how === "the person's open") void threads.view(personNow(), ref)
+      else openSessionTab(WINDOW, { kind: "session", id: ref.sessionId!, ref })
       await settled()
-      if (how === "the person's open") openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+      if (how === "the person's open") openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
       named.release()
       await until("the owner taken in", () => acpStore.get().activeKey === owner.session.id)
       await settled()
@@ -1052,7 +1052,7 @@ await test("the reconnect's reread of an open the outage broke is the window's: 
   threadsStore.set({ threads: [ref], loaded: true, viewing: null, opening: { kind: "failed", ref, error: "The host is reconnecting." } })
   try {
     const asked = elsewhere(1005)
-    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
     rereadFailedOpening()
     await until("the reread landed", () => threadsStore.get().viewing?.ref.path === ref.path)
     await settled()
@@ -1070,7 +1070,7 @@ await test("a fork landing after the person opened another listed conversation l
   const first = elsewhere(1011), other = elsewhere(1012), fork = elsewhere(1013)
   list(first)
   list(other)
-  acp.open(first.session.id)
+  acp.open(personNow(), first.session.id)
   await settled()
   let answer: (value: LiveSnapshot) => void = () => {}
   const slow = mock.method(getMako(), "liveFork", () => new Promise<LiveSnapshot>((resolve) => { answer = resolve }))
@@ -1078,7 +1078,7 @@ await test("a fork landing after the person opened another listed conversation l
   assert.ok(live?.kind === "live")
   const making = acp.fork({ kind: "run", requestId: auditId(7981) }, "parent", live)
   await settled()
-  acp.open(other.session.id)
+  acp.open(personNow(), other.session.id)
   await settled()
   answer({ ...fork, elsewhere: undefined })
   const made = await making
@@ -1095,10 +1095,10 @@ await test("a Thread read before paints at once, and its fresh read lands late, 
   threadsStore.set({ threads: [ref], loaded: true })
   rememberThread({ ...viewed(ref.path), ref })
   try {
-    void threads.view(ref)
+    void threads.view(personNow(), ref)
     // Asked in the same moment, before the last read paints.
     const asked = elsewhere(1014)
-    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
     await until("the fresh read landed", () => threadsStore.get().viewing?.ref.path === ref.path && !threadsStore.get().opening)
     await settled()
     assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "the last read's paint let the newer ask go")
@@ -1117,10 +1117,10 @@ await test("a Thread with no preview lands with its page, late, as the open that
   const previews = mock.method(getMako(), "previewThread", async () => null)
   const pages = mock.method(getMako(), "pageThread", async () => (await sleep(80), { ref, entries: [], start: 0, total: 0, hasEarlier: false }))
   try {
-    void threads.view(ref)
+    void threads.view(personNow(), ref)
     await settled()
     const asked = elsewhere(1015)
-    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
     await until("the page landed", () => threadsStore.get().viewing?.ref.path === ref.path)
     await settled()
     assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "the page landing let the newer ask go")
@@ -1141,10 +1141,10 @@ await test("a Thread still being read whose record moved is read where it went a
   const answered = slowReads(80)
   threadsStore.set({ threads: [ref, to], loaded: true })
   try {
-    void threads.view(ref)
+    void threads.view(personNow(), ref)
     await settled()
     const asked = elsewhere(1016)
-    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
     followMovedThread(ref.path, to)
     await until("the moved record's read landed", () => threadsStore.get().viewing?.ref.path === to.path)
     await settled()
@@ -1163,8 +1163,8 @@ await test("what the person began before an ask, landing after it, leaves the as
   const { openIndexedThread } = await import("../src/state/thread-index")
   const tab = (id: string) => ({ id, title: id, cwd: "/tmp", working: false, streaming: false, unread: false })
   const cases = [
-    ["a move and send", "liveCapture", (n: number) => ({ ...elsewhere(n), elsewhere: undefined }), () => threads.moveAndSend(nativeThread(37), "claude", "go on")],
-    ["a continue with", "liveCapture", (n: number) => ({ ...elsewhere(n), elsewhere: undefined }), () => threads.continueWith(nativeThread(38), "claude", "Claude")],
+    ["a move and send", "liveCapture", (n: number) => ({ ...elsewhere(n), elsewhere: undefined }), () => threads.moveAndSend(personNow(), nativeThread(37), "claude", "go on")],
+    ["a continue with", "liveCapture", (n: number) => ({ ...elsewhere(n), elsewhere: undefined }), () => threads.continueWith(personNow(), nativeThread(38), "claude", "Claude")],
     ["a tab closed", "closeTab", () => ({ activeId: "tab-1" }), () => {
       tabsStore.set({ tabs: [tab("tab-1"), tab("tab-2")], activeId: "tab-2" })
       return actions.closeTab("tab-2")
@@ -1182,7 +1182,7 @@ await test("what the person began before an ask, landing after it, leaves the as
     const n = 1021 + 2 * i
     const shownBefore = elsewhere(1041 + i)
     list(shownBefore)
-    acp.open(shownBefore.session.id)
+    acp.open(personNow(), shownBefore.session.id)
     await settled()
     const value = answer(n)
     let release: () => void = () => {}
@@ -1191,7 +1191,7 @@ await test("what the person began before an ask, landing after it, leaves the as
     try {
       const began = Promise.resolve(begin(elsewhere(n).session.id)).catch(() => undefined)
       await settled()
-      openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+      openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
       release()
       await began
       await settled()
@@ -1217,7 +1217,7 @@ await test("a plan's build that sends once it's claimed, after an ask, leaves th
     const n = how === "in its conversation" ? 1051 : 1053
     const source = elsewhere(n)
     list(source)
-    acp.open(source.session.id)
+    acp.open(personNow(), source.session.id)
     await settled()
     const ref = nativeThread(40 + n - 1051)
     if (how === "in its Thread") threadsStore.set({ threads: [ref], loaded: true })
@@ -1230,7 +1230,7 @@ await test("a plan's build that sends once it's claimed, after an ask, leaves th
     try {
       const building = buildPlan(how === "in its conversation" ? { liveId: source.session.id } : { threadPath: ref.path }, plan).catch(() => undefined)
       await settled()
-      openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+      openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
       release()
       await building
       await settled()
@@ -1250,13 +1250,13 @@ await test("an open or a covering pane the window makes keeps a held ask, which 
   // would, dropped the ask though `heldOpen()` still named it.
   const wrong: string[] = []
   for (const [n, how, change] of [
-    [2001, "an open", (other: string) => acp.open(other)],
+    [2001, "an open", (other: string) => acp.open(personNow(), other)],
     [2003, "a covering pane", () => automationsPane.open()],
-    [2005, "an activate", (other: string) => acp.activate(other)],
+    [2005, "an activate", (other: string) => acp.activate(personNow(), other)],
   ] as const) {
     const other = elsewhere(n), asked = elsewhere(n + 1)
     list(other)
-    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
     asWindow(() => change(other.session.id))
     await settled()
     list(asked)
@@ -1272,7 +1272,7 @@ await test("a plan built in a new session, its cancel answered after an ask, lea
   const { proposedPlanBlock } = await import("@mako/sessions/content")
   const source = elsewhere(2011)
   list(source)
-  acp.open(source.session.id)
+  acp.open(personNow(), source.session.id)
   await settled()
   const live = acpStore.get().conversations[source.session.id]
   assert.ok(live?.kind === "live")
@@ -1286,7 +1286,7 @@ await test("a plan built in a new session, its cancel answered after an ask, lea
     const building = buildPlanInNewSession({ liveId: source.session.id }, plan).catch((error: Error) => error.message)
     await settled()
     assert.equal(slow.mock.callCount(), 1, "its running turn was stopped first")
-    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
     release()
     const outcome = await building
     await settled()
@@ -1303,7 +1303,7 @@ await test("an automation made from a Thread, its draft answered after an ask, l
   const { automationFromThread } = await import("../src/state/automations-view")
   const source = elsewhere(2021)
   list(source)
-  acp.open(source.session.id)
+  acp.open(personNow(), source.session.id)
   await settled()
   const draft = getMako().draftAutomation.bind(getMako())
   let release: () => void = () => {}
@@ -1313,7 +1313,7 @@ await test("an automation made from a Thread, its draft answered after an ask, l
   try {
     const making = automationFromThread(source.session.id, "Scorecard")
     await settled()
-    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
     release()
     await making
     await settled()
@@ -1329,16 +1329,15 @@ await test("an automation made from a Thread, its draft answered after an ask, l
 
 await test("a message sent to an Apex, taken after an ask, opens the Apex as the window's and leaves the ask standing", async () => {
   const { sendToApex } = await import("../src/state/apex-fins")
-  const { landsLater } = await import("../src/state/screen-origin")
   const apex = elsewhere(2031)
   list(apex)
   let release: (sent: boolean) => void = () => {}
   const asked = elsewhere(2032)
   // The person sends: the send is theirs from the click, and slow on a slow link.
-  const land = landsLater()
-  const sending = sendToApex(apex.session.id, land, () => new Promise<boolean>((resolve) => { release = resolve }))
+  const by = personNow()
+  const sending = sendToApex(by, apex.session.id, () => new Promise<boolean>((resolve) => { release = resolve }))
   await settled()
-  openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   release(true)
   assert.equal(await sending, true)
   await settled()

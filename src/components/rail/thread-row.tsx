@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { useApexes, useIsMadeApex } from "@/state/apexes"
@@ -304,7 +305,7 @@ export const ThreadRow = memo(function ThreadRow({
 
   const open = () => {
     if (folded) openFoldedThread(folded.thread, folded.members)
-    else void threads.view(ref)
+    else void threads.view(personNow(), ref)
   }
   // Opening on press, not release, lights the row a click's length sooner.
   const openedOnPress = useRef(false)

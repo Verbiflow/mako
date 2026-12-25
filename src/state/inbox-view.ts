@@ -1,4 +1,4 @@
-import { claimIntent, moveIntent, unmoved } from "@/state/screen-origin"
+import { claimOpen, moveIntent, personNow, type Origin } from "@/state/screen-origin"
 import { createHook, createStore } from "@/state/store"
 
 /**
@@ -9,18 +9,18 @@ export const inboxViewStore = createStore<{ open: boolean; automations: boolean;
 export const useInboxView = createHook(inboxViewStore)
 
 /**
- * Claim an explicit open before resolving its target, without hiding Inbox for an invalid target. The person's intent
- * is counted in `screen-origin.ts`, where an open the window makes is told from theirs.
+ * Claim an explicit open before resolving its target, without hiding Inbox for an invalid target: the origin its open
+ * lands as, the person's while they open nothing else (`claimOpen` in `screen-origin.ts`).
  */
-function pendingOpen(): () => boolean {
-  return claimIntent()
+function pendingOpen(): Origin {
+  return claimOpen()
 }
 
-/** Leave at input time; a delayed completion must still own this intent before changing selection. */
-function beginOpen(): () => boolean {
-  const current = pendingOpen()
+/** Leave at input time; a delayed completion lands as this origin, and drops its open once it isn't theirs. */
+function beginOpen(): Origin {
+  const by = pendingOpen()
   inboxViewStore.set({ open: false, automations: false, pulls: false })
-  return current
+  return by
 }
 
 export const inboxView = {
@@ -33,8 +33,8 @@ export const inboxView = {
   },
   beginOpen,
   pendingOpen,
-  /** True while nothing has been opened since: what the window does on its own, which claims no intent of the person's. */
-  unmoved,
+  /** The person's as of now, claiming nothing: what the window does on its own at a start, which no open of theirs made. */
+  unmoved: personNow,
   toggle: () => {
     moveIntent()
     inboxViewStore.set({ open: !inboxViewStore.get().open, automations: false, pulls: false })

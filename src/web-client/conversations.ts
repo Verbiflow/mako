@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { RemoteAppHintSchema, type RemoteAppHint } from "@mako/host/contracts/remote-app"
 import { macCall, type Owner } from "./start"
 import { BELONGING_CALLS } from "@mako/host/contracts/apex-belonging"
@@ -503,7 +504,7 @@ export class WebConversations {
     listLive([session.summary])
     const stop = this.#follow(session.owner, conversation)
     // What this page kept of it paints at once; the read that catches it up says "Syncing…" while it runs.
-    acp.activate(conversation, false)
+    acp.activate(personNow(), conversation, false)
     this.#sync(conversation, false)
     // Nothing held (a cold start): the page this browser kept on its last visit draws as soon as it's read from
     // storage, until the owner's answer replaces it.
@@ -511,7 +512,7 @@ export class WebConversations {
       void keptPage(this.#account, conversation).then((page) => page && previewKeptPage(conversation, page), () => undefined)
     return () => {
       stop()
-      if (acpStore.get().activeKey === conversation) acp.deactivate()
+      if (acpStore.get().activeKey === conversation) acp.deactivate(personNow())
     }
   }
 

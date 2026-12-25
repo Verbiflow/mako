@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { MediaGalleryScope } from "@/components/viewer/media-gallery"
 import { PlanContextChips } from "@/components/composer/plan-context"
@@ -1648,7 +1649,7 @@ function ForkButton({ exchange }: { exchange: ExchangeData }) {
             type="button"
             onClick={() => {
               setOpen(false)
-              void threads.forkAt(viewing, anchor, target)
+              void threads.forkAt(personNow(), viewing, anchor, target)
             }}
             className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-ui text-foreground/90 transition-colors duration-100 hover:bg-fill-hover"
           >

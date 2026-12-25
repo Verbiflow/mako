@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { byCause, type InboxRow } from "@/components/inbox/inbox-causes"
@@ -133,12 +134,12 @@ export function InboxPane() {
   const openPlan = (ask: PlanAsk) => {
     if (!ask.apex.conversation) return
     inboxView.close()
-    acp.open(ask.apex.conversation)
+    acp.open(personNow(), ask.apex.conversation)
   }
   const openApexOverview = (apex: ApexEntry) => {
     if (!apex.conversation) return
     inboxView.close()
-    acp.open(apex.conversation)
+    acp.open(personNow(), apex.conversation)
   }
   const openAutomation = (each: FailedAutomation) => {
     inboxView.close()

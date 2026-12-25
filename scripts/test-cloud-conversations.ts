@@ -83,6 +83,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
 import { machineNoticeText, type ThreadMachineNotice } from "@mako/protocol/saves"
 import { FIX_CHECKS } from "@mako/host/workspaces/automation-defaults"
 import { PullChecks } from "@mako/host/workspaces/pull-checks"
+import { personNow } from "../src/state/screen-origin"
 
 const AppAnswer = z.custom<ThreadAppView>()
 
@@ -1955,7 +1956,7 @@ test("the desktop composer hands one draft to the cloud through Send", async (t)
     if (which === "changed") accessChoicesStore.set({ modes: { [harness]: "other" } })
     if (which === "account") chooseStartAccount(harness, { name: "work", label: "Work" })
     if (which !== "abandoned") {
-      const sending = startNewThread(harness, cwd, text, [])
+      const sending = startNewThread(personNow(), harness, cwd, text, [])
       if (held || which === "creating") await until("Send took the Thread", () => !router.preparedMachine(REPOSITORY))
       resume.resolve()
       assert.equal(await sending, true, which)

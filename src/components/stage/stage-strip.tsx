@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { IconAction } from "@/components/ui/kit"
 import { ShareButton } from "@/components/share/share-button"
 import { StillMark } from "@/components/transcript/message-avatar"
@@ -115,7 +116,7 @@ export function StageStrip({
               label="Close pane"
               size="xs"
               className="m-1"
-              onClick={() => closeWorkbenchPane(pane.id)}
+              onClick={() => closeWorkbenchPane(personNow(), pane.id)}
             >
               <XIcon />
             </IconAction>

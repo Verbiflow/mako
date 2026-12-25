@@ -277,7 +277,7 @@ async function checkWindow() {
   // A second send would come from what the presses queued: once the page has run all of it, there's none.
   await pageIdle(page)
   assert.equal(await evaluate("window.fixtureSendCount"), 1)
-  await evaluate(`(async () => { const {acp} = await import('/src/state/acp.ts'); const {actions} = await import('/src/state/session.ts'); acp.deactivate(); await actions.openWorkspace('/fixture/project-a'); await actions.newConversationIn('/fixture/project-a'); })()`)
+  await evaluate(`(async () => { const {acp} = await import('/src/state/acp.ts'); const {personNow} = await import('/src/state/screen-origin.ts'); const {actions} = await import('/src/state/session.ts'); acp.deactivate(personNow()); await actions.openWorkspace('/fixture/project-a'); await actions.newConversationIn('/fixture/project-a'); })()`)
   await click(".composer-input")
   await type("Draft A survives New and navigation")
   await evaluate(`(async () => { const {actions} = await import('/src/state/session.ts'); await actions.openWorkspace('/fixture/project-b'); await actions.newConversationIn('/fixture/project-b'); })()`)
@@ -286,7 +286,7 @@ async function checkWindow() {
   await type("Draft B stays separate")
   await evaluate(`(async () => { const {actions} = await import('/src/state/session.ts'); await actions.openWorkspace('/fixture/project-a'); await actions.newConversationIn('/fixture/project-a'); })()`)
   await until(`document.querySelector('.composer-input').value === 'Draft A survives New and navigation'`)
-  await evaluate(`import('/src/state/acp.ts').then(({acp}) => acp.activate('11111111-1111-4111-8111-111111111111'))`)
+  await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => acp.activate(personNow(), '11111111-1111-4111-8111-111111111111'))`)
   await until(`document.querySelector('.composer-input').value === ''`)
   await evaluate(`window.dispatchEvent(new CustomEvent('mako:compose', {detail:{text:'Keep this paragraph through reload'}}))`)
   await until(`document.querySelector('.composer-input').value === 'Keep this paragraph through reload'`)
@@ -350,7 +350,7 @@ async function checkWindow() {
   await page.debugger.sendCommand('Input.dispatchKeyEvent', {type:'keyDown',key:'j',code:'KeyJ',windowsVirtualKeyCode:74,modifiers:4})
   await page.debugger.sendCommand('Input.dispatchKeyEvent', {type:'keyUp',key:'j',code:'KeyJ',windowsVirtualKeyCode:74,modifiers:4})
   await until(`document.querySelector('[aria-label="Resize terminal dock"]') === null`)
-  await evaluate(`(async () => { const {prefsStore} = await import('/src/state/prefs.ts'); const {applyLiveSnapshot} = await import('/src/state/live-recovery.ts'); const {acp} = await import('/src/state/acp.ts'); prefsStore.set({railGrouping:'project'}); const id = '99999999-9999-4999-8999-999999999999'; applyLiveSnapshot({session:{id,harness:'devin',cwd:'/fixture/only-live-project',title:'Regression live thread',status:'running',connection:'connected',modes:[],currentMode:null,configOptions:[]},revision:1,createdAt:Date.now(),blocks:[],requests:[],permissions:[],base:null}); acp.activate(id); })()`)
+  await evaluate(`(async () => { const {prefsStore} = await import('/src/state/prefs.ts'); const {applyLiveSnapshot} = await import('/src/state/live-recovery.ts'); const {acp} = await import('/src/state/acp.ts'); const {personNow} = await import('/src/state/screen-origin.ts'); prefsStore.set({railGrouping:'project'}); const id = '99999999-9999-4999-8999-999999999999'; applyLiveSnapshot({session:{id,harness:'devin',cwd:'/fixture/only-live-project',title:'Regression live thread',status:'running',connection:'connected',modes:[],currentMode:null,configOptions:[]},revision:1,createdAt:Date.now(),blocks:[],requests:[],permissions:[],base:null}); acp.activate(personNow(), id); })()`)
   await until(`document.querySelector('.thread-jump-scope [data-folder-toggle][data-tip^="/fixture/only-live-project"]')?.closest('section')?.textContent.includes('Regression live thread')`)
   // A reply streams its first token alone, then the rest and a tool call.
   // The prose is rate-limited while the turn runs, so what is on screen must

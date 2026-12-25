@@ -106,6 +106,7 @@ import type {
   Entry,
   ThreadRef,
 } from "../src/lib/types.ts"
+import { personNow } from "../src/state/screen-origin"
 
 const providerHost = createHarnessHost(detachedHarnessContext(nativeStores))
 
@@ -715,7 +716,7 @@ assert.equal(
   "needs-permission"
 )
 assert.equal(acpStore.get().activeKey, backgroundB.key)
-assert.equal(acp.activateThread({ path: "/background-a" }), true)
+assert.equal(acp.activateThread(personNow(), { path: "/background-a" }), true)
 assert.equal(acpStore.get().activeKey, backgroundA.key)
 assert.equal(
   threadsStore.get().attention["/background-a"]?.kind,
@@ -1420,7 +1421,7 @@ console.log(
   })
   assert.equal(threadStatus(failedRef).kind, "failed")
 
-  acp.activate(failing.key)
+  acp.activate(personNow(), failing.key)
   assert.equal(
     threadStatus(failedRef).kind,
     "idle",
@@ -1431,7 +1432,7 @@ console.log(
     { running: 1, failed: 0 },
     "the folder chip reports the working thread once the failure is seen"
   )
-  acp.activate(elsewhere.key)
+  acp.activate(personNow(), elsewhere.key)
   applyLiveBatch({
     id: failing.key,
     revision: (acpStore.get().conversations[failing.key]?.revision ?? 0) + 1,
@@ -1457,7 +1458,7 @@ console.log(
   )
 
   // A failure you watched happen is already seen.
-  acp.activate(failing.key)
+  acp.activate(personNow(), failing.key)
   applySession({ ...failing.session, status: "running" })
   applySession({ ...failing.session, status: "failed", error: "Watched" })
   assert.equal(
@@ -1487,13 +1488,13 @@ console.log(
   const presenceOf = (key: string) =>
     selectAcpPresence(acpStore.get()).find((presence) => presence.key === key)
   assert.equal(presenceOf(unbound.key)?.status, "failed")
-  acp.activate(unbound.key)
+  acp.activate(personNow(), unbound.key)
   assert.equal(
     presenceOf(unbound.key)?.status,
     "ready",
     "opening an unbound failed conversation stands its row down"
   )
-  acp.activate(elsewhere.key)
+  acp.activate(personNow(), elsewhere.key)
   applySession({ ...unbound.session, status: "running" })
   applySession({ ...unbound.session, status: "failed", error: "Again" })
   assert.equal(

@@ -1,4 +1,5 @@
 // Explicit isolated fixture for Continue in the cloud in the web app; never imported by the application entry point.
+import { personNow } from "@/state/screen-origin"
 import { useState } from "react"
 import { createRoot } from "react-dom/client"
 import type { ContinueOffer, ContinueState } from "@mako/protocol/continues"
@@ -147,9 +148,9 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
       const snapshot = opened(session)
       mock.setLiveSnapshot(snapshot)
       applyLiveSnapshot(snapshot)
-      acp.activate(session.row.conversation, false)
+      acp.activate(personNow(), session.row.conversation, false)
       return () => {
-        if (acpStore.get().activeKey === session.row.conversation) acp.deactivate()
+        if (acpStore.get().activeKey === session.row.conversation) acp.deactivate(personNow())
       }
     },
     followSteps: () => () => undefined,

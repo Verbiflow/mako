@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useEffect } from "react"
 import { openPullsPage } from "@/components/pulls/open-pulls-page"
 import { openNewApex } from "@/state/apexes"
@@ -182,7 +183,7 @@ const DESK_COMMANDS: DeskCommand[] = [
     hint: "A new session in the Thread on screen, any agent; outside a Thread, another attached session",
     keys: "mod+t",
     run: () => {
-      if (!newSessionInThread()) void actions.openTab()
+      if (!newSessionInThread(personNow())) void actions.openTab()
     },
   },
   {

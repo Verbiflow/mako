@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { ThreadMark } from "../src/components/rail/thread-status"
 import { threadStatus } from "../src/state/thread-status"
 import { threadsStore } from "../src/state/thread-store"
+import { personNow } from "../src/state/screen-origin"
 
 // A process probe must not turn Mako's own warm session into an external app.
 const registeredProviders = process.argv.slice(2)
@@ -140,10 +141,10 @@ applyLiveSnapshot({
   },
 })
 assert.equal(
-  await threadContinuationActions.reply(ref, "Continue from desktop"),
+  await threadContinuationActions.reply(personNow(), ref, "Continue from desktop"),
   true
 )
-assert.equal(await acp.resumeAndSend(ref, "And another message"), true)
+assert.equal(await acp.resumeAndSend(personNow(), ref, "And another message"), true)
 assert.deepEqual(
   sent.map((item) => [item.id, item.text]),
   [
@@ -203,10 +204,10 @@ bridge.openThread = async path => {
   if (!saved) return null
   return { ...saved, ref: { ...saved.ref, path, nativeId: path === ref.path ? ref.nativeId : second.session.nativeId, harness: ref.harness } }
 }
-const firstView = threadViewingActions.view(ref)
+const firstView = threadViewingActions.view(personNow(), ref)
 while (!waiting.has(ref.path))
   await new Promise((resolve) => setTimeout(resolve, 1))
-const secondView = threadViewingActions.view({
+const secondView = threadViewingActions.view(personNow(), {
   ...ref,
   path: second.threadPath,
   nativeId: "native-second",
@@ -275,7 +276,7 @@ const asked = async (path: string) => {
   while (!answers.has(path))
     await new Promise((resolve) => setTimeout(resolve, 1))
 }
-const ownedView = threadViewingActions.view(owned)
+const ownedView = threadViewingActions.view(personNow(), owned)
 await asked(owned.path)
 await new Promise((resolve) => setTimeout(resolve, 20))
 assert.deepEqual(
@@ -308,7 +309,7 @@ const unowned = {
   path: "/fixture/unowned.jsonl",
   nativeId: "native-unowned",
 }
-const unownedView = threadViewingActions.view(unowned)
+const unownedView = threadViewingActions.view(personNow(), unowned)
 await asked(unowned.path)
 answers.get(unowned.path)!(null)
 await unownedView
@@ -324,7 +325,7 @@ const silent = {
   nativeId: "native-silent",
 }
 const openedAt = Date.now()
-const silentView = threadViewingActions.view(silent)
+const silentView = threadViewingActions.view(personNow(), silent)
 await asked(silent.path)
 await silentView
 assert.ok(
@@ -409,9 +410,9 @@ bridge.liveContinue = async (
   targetSends.push({ binding, request, tuning })
   return bound
 }
-assert.equal(await acp.openInteractive(ref), true)
+assert.equal(await acp.openInteractive(personNow(), ref), true)
 assert.equal(resolves, 1, "opening uses one host resolution")
-assert.equal(await acp.send("Continue the selected Codex session"), true)
+assert.equal(await acp.send(personNow(), "Continue the selected Codex session"), true)
 assert.equal(targetSends[0].binding, bindingId)
 assert.deepEqual(
   targetSends[0].tuning,
@@ -466,7 +467,7 @@ assert.ok(
   acpStore.get().conversations[starting.key]?.kind === "starting",
   "uncertain redirected starts remain staged"
 )
-const followup = acp.send("Reply queued during owner recovery")
+const followup = acp.send(personNow(), "Reply queued during owner recovery")
 const deadline = Date.now() + 8_000
 foundStart = true
 while (acpStore.get().conversations[starting.key]) {
@@ -660,7 +661,7 @@ const racingStart = beginStart({
   hiddenUserPrompt: null,
 })
 const capturedSettings = await settingsForSend(racingStart.settingsTarget)
-const settingsRace = acp.send("Follow-up during settings resolution")
+const settingsRace = acp.send(personNow(), "Follow-up during settings resolution")
 applyLiveSnapshot(bound, bindingId)
 updateAcpConversation(bound.session.id, (current) => ({
   ...current,
@@ -698,7 +699,7 @@ bridge.liveStart = async (_h, _c, input) => {
 }
 const startingPromise = launch(sameStart, {}, "first")
 while (!releaseStart) await new Promise((resolve) => setTimeout(resolve, 1))
-const queuedPromise = acp.send("same id followup")
+const queuedPromise = acp.send(personNow(), "same id followup")
 while (!pendingMessages().some((command) => command.kind === "queued"))
   await new Promise((resolve) => setTimeout(resolve, 1))
 const sameSnapshot = {

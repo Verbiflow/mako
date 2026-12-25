@@ -42,6 +42,7 @@ import { actions, store } from "../src/state/session"
 import { legacyProjectDraft } from "../src/state/project-draft"
 import { draftsStore, draftText, projectDraftKey, rememberDraft } from "../src/state/drafts"
 import { FirstProject } from "../src/components/rail/first-project"
+import { personNow } from "../src/state/screen-origin"
 
 /**
  * Open project (⌘O) below its window: the rows each query lists and what choosing one does (`projectRows`), the order
@@ -596,9 +597,9 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.equal(idle, undefined, "leaving the window cancels queued preparation")
   const previous = acp.open
   const opened: string[] = []
-  acp.open = key => !!opened.push(key)
-  openConversation({ ...first, status: "ready" })
-  openConversation({ ...second, status: "ready" })
+  acp.open = (_by, key) => !!opened.push(key)
+  openConversation(personNow(), { ...first, status: "ready" })
+  openConversation(personNow(), { ...second, status: "ready" })
   acp.open = previous
   assert.deepEqual(opened, ["remote", "second"], "existing worktrees open by conversation, never by project")
   assert.equal(await actions.newConversationIn(foreign, "remote"), true)
@@ -615,7 +616,7 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   rememberDraft(remoteKey, "An earlier message")
   cloudAccountStore.set({ account })
   assert.equal(composerDraftKey(chat), "", "a signed-out composer cannot read the device draft")
-  assert.equal(await startNewThread("fixture", chat, "signed out", []), false)
+  assert.equal(await startNewThread(personNow(), "fixture", chat, "signed out", []), false)
   cloudAccountStore.set({ account: signedIn })
   assert.equal(composerDraftKey(chat), remoteKey)
   await actions.newConversationIn(foreign, "remote")
@@ -627,23 +628,23 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   const launches: Parameters<typeof acp.startFresh>[] = []
   acp.startFresh = async (...args) => { launches.push(args); return true }
   assert.equal(launches.length, 0)
-  assert.equal(await startNewThread("fixture", chat, "start", []), true)
-  assert.equal(launches[0]?.[1], foreign)
-  assert.deepEqual(launches[0]?.[10], { device: source.device, listedProject: source })
+  assert.equal(await startNewThread(personNow(), "fixture", chat, "start", []), true)
+  assert.equal(launches[0]?.[2], foreign)
+  assert.deepEqual(launches[0]?.[11], { device: source.device, listedProject: source })
   // A refusal clears the quiet clock. A saved page can also be waiting for its first live answer.
   for (const condition of [{ readRefusal: "sharing" }, { copy: { at: 1, recovering: true } }]) {
     // SAFETY: the draft start reads the listed owner and its availability, without any transcript.
     const held = { ...first, kind: "live", session: { status: "ready" }, ...condition } as never
     acpStore.set({ conversations: { remote: held } })
-    assert.equal(await startNewThread("fixture", chat, "keep this draft", []), false)
+    assert.equal(await startNewThread(personNow(), "fixture", chat, "keep this draft", []), false)
     assert.equal(launches.length, 1)
   }
   acpStore.set({ conversations: { remote: first } })
   assert.equal(availableProject(selected, acpStore.get(), signedIn.state), true)
   acpStore.set({ conversations: { remote: { ...first, quietSince: 1 } } })
-  assert.equal(await startNewThread("fixture", chat, "offline", []), false)
+  assert.equal(await startNewThread(personNow(), "fixture", chat, "offline", []), false)
   acpStore.set({ conversations: { remote: { ...first, rail: { ...first.rail, source: { ...source, generation: 2 } } } } })
-  assert.equal(await startNewThread("fixture", chat, "changed", []), false)
+  assert.equal(await startNewThread(personNow(), "fixture", chat, "changed", []), false)
   const closed = projectTab(remoteKey)!
   assert.notEqual(closed, remoteKey)
   forgetTabPlace(closed)
@@ -653,22 +654,22 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.ok(await actions.resumeProjectDraft(reopen))
   assert.equal(composerDraftKey(chat), remoteKey)
   assert.equal(draftText(remoteKey), "An earlier message")
-  assert.equal(await startNewThread("fixture", chat, "changed after close", []), false)
+  assert.equal(await startNewThread(personNow(), "fixture", chat, "changed after close", []), false)
   const legacy = legacyProjectDraft("listed:" + JSON.stringify([source.account, source.device, foreign]))!
   rememberDraft(legacy.key, "From the older picker")
   assert.ok(await actions.resumeProjectDraft(legacy))
   assert.equal(composerDraftKey(chat), legacy.key)
   assert.equal(runPlaceStore.get().device, undefined, "an old path alone cannot choose a newer owner")
-  assert.equal(await startNewThread("fixture", chat, "legacy", []), false)
+  assert.equal(await startNewThread(personNow(), "fixture", chat, "legacy", []), false)
   rememberDraft(legacy.key, "")
   const other = { ...second, rail: { ...second.rail, source: { ...second.rail.source, device: "other" } } }
   acpStore.set({ conversations: { remote: first, second: other } })
   await actions.newConversationIn(foreign, "remote")
   assert.equal(runPlaceStore.get().device, undefined)
-  assert.equal(await startNewThread("fixture", chat, "ambiguous", []), false)
+  assert.equal(await startNewThread(personNow(), "fixture", chat, "ambiguous", []), false)
   chooseRunPlace("other")
-  assert.equal(await startNewThread("fixture", chat, "choice", []), true)
-  assert.equal(launches[1]?.[10]?.listedProject, other.rail.source)
+  assert.equal(await startNewThread(personNow(), "fixture", chat, "choice", []), true)
+  assert.equal(launches[1]?.[11]?.listedProject, other.rail.source)
   assert.equal(launches.length, 2)
   const chosenTab = runPlaceStore.get().project!.tab
   const localFolder = "C:/local/other"

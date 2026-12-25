@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
@@ -197,7 +198,7 @@ export function openProject(path: string): Promise<boolean> {
 /** The project's newest Thread, or a new one when it has none. */
 export function openLatestThread(project: RecentProject): void {
   closeProjectPalette()
-  if (project.latest) threads.view(project.latest)
+  if (project.latest) void threads.view(personNow(), project.latest)
   else void actions.newConversationIn(project.path)
 }
 

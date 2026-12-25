@@ -119,7 +119,7 @@ import {
 } from "@/state/threads"
 import { acp, acpStore, activeAcp, activeLiveAcp } from "@/state/acp"
 import { openWhenListed } from "@/state/open-when-listed"
-import { landsLater } from "@/state/screen-origin"
+import { personNow } from "@/state/screen-origin"
 import { cloudStepped, worktreeMade, worktreeStepped } from "@/state/acp-start"
 import { awayHeld, checkoutStayed, followStopped, threadMoveStepped, threadReturnStepped } from "@/state/cloud-moves"
 import { threadContinueStepped } from "@/state/cloud-continues"
@@ -700,7 +700,7 @@ function followEdits(git: GitStatus) {
  * only once the account's word reaches this host, seconds later on a slow link.
  */
 function openConversationFromMenuBar(id: string): void {
-  openWhenListed(id, "menu-bar", (key) => acp.open(key))
+  openWhenListed(id, "menu-bar", (key, by) => acp.open(by, key))
 }
 
 function applyToActive(event: HostEvent) {
@@ -1029,9 +1029,9 @@ async function chooseWorkspace(defaultPath?: string) {
     toast(machine.missing ?? "No folder chooser is available here.", { id: "machine-missing" })
     return
   }
-  const currentOpen = inboxView.pendingOpen()
+  const by = inboxView.pendingOpen()
   const folder = await guard(() => getMako().pickFolder(defaultPath))
-  if (folder && currentOpen() && (platform === "unknown" || localProjectPath(folder, platform === "win32"))) return folder
+  if (folder && by.mine() && (platform === "unknown" || localProjectPath(folder, platform === "win32"))) return folder
 }
 
 /** A delayed attachment belongs only to the new tab that asked for it. */
@@ -1057,9 +1057,9 @@ async function openNewThread(folder: string, project?: ProjectTab): Promise<bool
   revealFolder(project?.folder ?? folder, tabsStore.get().activeId || null)
   viewer.close()
   stage.close()
-  const current = inboxView.pendingOpen()
+  const by = inboxView.pendingOpen()
   requestAnimationFrame(() => {
-    if (current()) window.dispatchEvent(new CustomEvent("mako:focus-composer"))
+    if (by.mine()) window.dispatchEvent(new CustomEvent("mako:focus-composer"))
   })
   return true
 }
@@ -1181,7 +1181,7 @@ export const actions = {
    * screen rather than replacing it.
    */
   async switchTab(id: string) {
-    inboxView.close()
+    const by = inboxView.beginOpen()
     const { activeId } = tabsStore.get()
     if (id === activeId) return
     workspaceGeneration += 1
@@ -1189,8 +1189,8 @@ export const actions = {
     cacheActiveTab()
     const next = cacheOf(id)
     threads.closeViewer()
-    if (!next.meta?.sessionFile || !acp.activateThread({ path: next.meta.sessionFile }))
-      acp.deactivate()
+    if (!next.meta?.sessionFile || !acp.activateThread(by, { path: next.meta.sessionFile }))
+      acp.deactivate(by)
     showTabPlace(id)
     tabsStore.set({ activeId: id })
     patchTab(id, { unread: false })
@@ -1212,18 +1212,18 @@ export const actions = {
 
   /** Open another conversation beside this one. */
   async openTab(options: { cwd?: string; sessionPath?: string } = {}, project?: ProjectTab) {
-    const currentOpen = inboxView.beginOpen()
+    const by = inboxView.beginOpen()
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
     cacheActiveTab()
     const tab = await guard(() => getMako().openTab(options))
-    if (!tab || !currentOpen()) return false
+    if (!tab || !by.mine()) return false
     threads.closeViewer()
     if (
       !tab.session.meta.sessionFile ||
-      !acp.activateThread({ path: tab.session.meta.sessionFile })
+      !acp.activateThread(by, { path: tab.session.meta.sessionFile })
     )
-      acp.deactivate()
+      acp.deactivate(by)
     showTabPlace(tab.id, options.cwd, project)
     addTab(tab)
     window.dispatchEvent(new CustomEvent("mako:close-settings"))
@@ -1244,7 +1244,7 @@ export const actions = {
 
   async closeTab(id: string) {
     // The host closes it, seconds later on a slow link: what it leaves on screen is the person's while they opened nothing since.
-    const land = landsLater()
+    const by = personNow()
     const result = await guard(() => getMako().closeTab(id))
     if (!result) return
     const wasActive = tabsStore.get().activeId === id
@@ -1254,7 +1254,7 @@ export const actions = {
     stage.drop(id)
     if (result.opened) addTab(result.opened)
     if (!wasActive) return
-    land(() => threads.closeViewer())
+    by.apply(() => threads.closeViewer())
     const opened = result.opened?.id === result.activeId ? result.opened : null
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
@@ -1268,9 +1268,7 @@ export const actions = {
           capabilities: opened.capabilities,
         }
       : cacheOf(result.activeId)
-    land(() => {
-      if (!next.meta?.sessionFile || !acp.activateThread({ path: next.meta.sessionFile })) acp.deactivate()
-    })
+    if (!next.meta?.sessionFile || !acp.activateThread(by, { path: next.meta.sessionFile })) acp.deactivate(by)
     store.set({
       elsewhere: next.elsewhere,
       workspaceOwner: undefined,
@@ -1329,7 +1327,7 @@ export const actions = {
       (!active || viewing.path !== active.threadPath)
     )
     if (viewingOwnsComposer && viewing) return threads.abortReply(viewing)
-    if (active?.kind === "starting") return acp.close()
+    if (active?.kind === "starting") return acp.close(personNow())
     if (live?.session.status === "running") return acp.cancel()
     if (store.get().meta?.isStreaming) {
       await actions.abort()
@@ -1378,9 +1376,9 @@ export const actions = {
       // A device's path must never become this host's workspace. Keep the blank tab in the
       // projectless space until a local folder is explicitly opened. The composer owns its route.
       if (!local && !chatFoldersStore.get().root) {
-        const current = inboxView.pendingOpen()
+        const by = inboxView.pendingOpen()
         await guard(() => refreshChatFolders())
-        if (!current()) return false
+        if (!by.mine()) return false
       }
       const workspace = local ?? chatFoldersStore.get().root
       if (!workspace) return false
@@ -1439,9 +1437,9 @@ export const actions = {
 
   /** A new Thread outside any project; its first send gives it a folder of its own under Chats. */
   async newChat() {
-    const currentOpen = inboxView.pendingOpen()
+    const by = inboxView.pendingOpen()
     if (!chatFoldersStore.get().root) await guard(() => refreshChatFolders())
-    if (!currentOpen()) return false
+    if (!by.mine()) return false
     const root = chatFoldersStore.get().root
     return root ? actions.newConversationIn(root) : false
   },
@@ -1459,14 +1457,14 @@ export const actions = {
       .tabs.find((tab) => sessionFileOf(tab.id) === path)
     if (existing) return actions.switchTab(existing.id)
     if (inNewTab) return actions.openTab({ sessionPath: path })
-    const currentOpen = inboxView.beginOpen()
-    acp.deactivate()
+    const by = inboxView.beginOpen()
+    acp.deactivate(by)
     threads.closeViewer()
     // Picking a thread means "show me that thread" — so any full-window view
     // standing in front of the transcript steps aside first.
     window.dispatchEvent(new CustomEvent("mako:close-settings"))
     const next = await guard(() => getMako().openSession(path))
-    if (!next || !currentOpen()) return
+    if (!next || !by.mine()) return
     adoptState(next)
   },
 

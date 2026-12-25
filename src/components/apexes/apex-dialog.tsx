@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { APEX_NAME_CHARS, descriptionRefusal } from "@mako/host/contracts/apexes"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
@@ -110,9 +111,11 @@ function submitKeys(submit: () => void) {
 
 /** Opens a conversation the host just started, once this window has heard of it, its composer ready for the first task. */
 async function openWhenHeard(conversation: string): Promise<void> {
+  // Taken as the person made it: heard a few tries later, it opens as theirs only while they opened nothing since.
+  const by = personNow()
   for (let tries = 0; tries < 40; tries += 1) {
     if (acpStore.get().conversations[conversation]) {
-      acp.open(conversation)
+      acp.open(by, conversation)
       requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("mako:focus-composer")))
       return
     }

@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useExit } from "@/components/ui/exit-motion"
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { FileDiffIcon, GitBranchIcon, GitCommitHorizontalIcon, ScanSearchIcon, XIcon } from "lucide-react"
@@ -111,7 +112,7 @@ function ReviewChoices({ cwd }: { cwd?: string }) {
   async function pick(choice: Choice) {
     if (!choice.target || starting) return
     setStarting(choice.id)
-    if (await startReview(choice.target, cwd)) closeReviewPicker()
+    if (await startReview(personNow(), choice.target, cwd)) closeReviewPicker()
     else setStarting(undefined)
   }
 

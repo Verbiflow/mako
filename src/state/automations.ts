@@ -195,9 +195,9 @@ function announceRun(run: AutomationRun): void {
 export async function openRunThread(run: Pick<AutomationRun, "thread">): Promise<void> {
   const conversation = run.thread?.conversation
   if (!conversation) return
-  const current = inboxView.pendingOpen()
+  const by = inboxView.pendingOpen()
   const { acp } = await import("@/state/acp")
-  if (current()) acp.open(conversation)
+  if (by.mine()) acp.open(by, conversation)
 }
 
 function failure(error: Error | string): string {

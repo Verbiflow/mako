@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { childStateOf, childWord, finLine, landingLine } from "@mako/host/contracts/children"
 import { placeDevice } from "@mako/host/contracts/agents"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -17,10 +18,10 @@ import { FinContextMenu } from "@/components/apexes/fin-menu"
 /** Opens the Apex's own conversation and, beside it, its Overview: every Fin by where it stands. */
 function openApexOverview(apex: string): void {
   const conversation = apexConversation(acpStore.get(), apex)
-  if (conversation) acp.open(conversation.key)
+  if (conversation) acp.open(personNow(), conversation.key)
   else {
     const ref = threadsStore.get().threads.find((each) => each.threadId === apex)
-    if (ref) void threads.view(ref)
+    if (ref) void threads.view(personNow(), ref)
   }
   stage.open("agents")
 }

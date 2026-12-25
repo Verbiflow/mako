@@ -631,9 +631,9 @@ async function openConversation(id: string): Promise<void> {
     toast("That Thread isn't open in this window")
     return
   }
-  const current = inboxView.beginOpen()
+  const by = inboxView.beginOpen()
   const { acp } = await import("@/state/acp")
-  if (current() && !acp.open(id)) toast("That Thread isn't open in this window")
+  if (by.mine() && !acp.open(by, id)) toast("That Thread isn't open in this window")
 }
 
 function ReadyMenu({ cwd, view, target }: { cwd: string; view: Ready; target: string | undefined }) {

@@ -17,7 +17,7 @@ import { apexesStore, useApexes } from "@/state/apexes"
 import { shallowEqual } from "@/state/store"
 import { tabsStore } from "@/state/tabs"
 import { personActed } from "@/state/open-when-listed"
-import { landsLater } from "@/state/screen-origin"
+import { apply, personNow, WINDOW, type Origin } from "@/state/screen-origin"
 import { toast } from "sonner"
 import {
   discardSessionDraft,
@@ -284,7 +284,7 @@ export function useApexHistory(): string | undefined {
  * nothing of it.
  */
 export function openThreadById(thread: string): boolean {
-  inboxView.close()
+  const by = inboxView.beginOpen()
   const groups = threadGroupsStore.get()
   const tabs = threadSessionTabs({
     thread,
@@ -295,7 +295,7 @@ export function openThreadById(thread: string): boolean {
   }).filter((tab): tab is Extract<SessionTab, { kind: "session" }> => tab.kind === "session")
   const tab = tabs.find((each) => each.id === groups.groups[thread]?.live) ?? tabs.find((each) => each.id === groups.lastViewed[thread]) ?? tabs[0]
   if (!tab) return false
-  openSessionTab(tab)
+  openSessionTab(by, tab)
   return true
 }
 
@@ -452,15 +452,17 @@ export function useMinute(): number {
   return now
 }
 
-function showDraft(draft: SessionDraft): void {
-  const harness = draft.harness ?? threadsStore.get().composerHarness
-  acp.deactivate()
-  threads.closeViewer()
-  // Closing the viewer puts back the agent chosen before it opened; the new
-  // tab keeps its own pick, else the agent of the Session you were on.
-  threadsStore.set({ composerHarness: harness })
-  putSessionDraft(draft, true)
-  window.dispatchEvent(new CustomEvent("mako:focus-composer"))
+function showDraft(by: Origin, draft: SessionDraft): void {
+  apply(by, () => {
+    const harness = draft.harness ?? threadsStore.get().composerHarness
+    acp.deactivate(by)
+    threads.closeViewer()
+    // Closing the viewer puts back the agent chosen before it opened; the new
+    // tab keeps its own pick, else the agent of the Session you were on.
+    threadsStore.set({ composerHarness: harness })
+    putSessionDraft(draft, true)
+    window.dispatchEvent(new CustomEvent("mako:focus-composer"))
+  })
 }
 
 /**
@@ -480,26 +482,32 @@ export function noteOpenedByScreen(session: string | undefined): void {
   openedByScreen = session
 }
 
-/** A restored pane chooses its Session without leaving the page the person opened while it loaded. */
-export function openSessionTab(tab: SessionTab, intent: "person" | "restore" = "person"): void {
-  if (intent === "person") inboxView.close()
-  openedByScreen = undefined
-  const here = currentOnScreen()
-  if (tab.id === onScreenTab(here)) return
-  if (tab.kind === "draft") {
-    showDraft(tab.draft)
-    return
-  }
-  const { ref, presence } = tab
-  const owns = presence && ref && (presence.threadPath === ref.path || presence.nativePaths?.includes(ref.path))
-  if (ref && (!presence || owns)) {
-    // The window's own: what it shows when the read lands is the window's too, so an ask made meanwhile stands.
-    if (intent === "restore") void threadViewingActions.view(ref, "conversation", true)
-    else void threads.view(ref)
-  } else if (presence) {
-    if (intent === "restore") acp.activate(presence.key)
-    else openConversation(presence)
-  }
+/**
+ * Puts `tab` on screen as `by`. The window's own (`WINDOW`) is a restored pane choosing its Session, without leaving the
+ * page the person opened while it loaded.
+ */
+export function openSessionTab(by: Origin, tab: SessionTab): void {
+  const restoring = by === WINDOW
+  apply(by, () => {
+    if (!restoring) inboxView.close()
+    openedByScreen = undefined
+    const here = currentOnScreen()
+    if (tab.id === onScreenTab(here)) return
+    if (tab.kind === "draft") {
+      showDraft(by, tab.draft)
+      return
+    }
+    const { ref, presence } = tab
+    const owns = presence && ref && (presence.threadPath === ref.path || presence.nativePaths?.includes(ref.path))
+    if (ref && (!presence || owns)) {
+      // The window's own: what it shows when the read lands is the window's too, so an ask made meanwhile stands.
+      if (restoring) void threadViewingActions.view(by, ref, "conversation")
+      else void threads.view(by, ref)
+    } else if (presence) {
+      if (restoring) acp.activate(by, presence.key)
+      else openConversation(by, presence)
+    }
+  })
 }
 
 /**
@@ -507,7 +515,11 @@ export function openSessionTab(tab: SessionTab, intent: "person" | "restore" = "
  * becomes a new Thread in the same place on its first send; on an Apex, a new conversation of the Apex, reusing an
  * empty Session a start that failed left. Nothing is created until the first message is sent.
  */
-export function newSessionInThread(): boolean {
+export function newSessionInThread(by: Origin): boolean {
+  return apply(by, () => newSessionNow(by))
+}
+
+function newSessionNow(by: Origin): boolean {
   inboxView.close()
   const { routes } = windowRoutesStore.get()
   if (routes) return routes.newSession()
@@ -520,7 +532,7 @@ export function newSessionInThread(): boolean {
   const { drafts, groups } = threadGroupsStore.get()
   const empty = groups[here.thread]?.sessions.find((session) => !session.started)
   const access = accessOnScreen()
-  showDraft(drafts[here.thread] ?? {
+  showDraft(by, drafts[here.thread] ?? {
     id: crypto.randomUUID(),
     thread: here.thread,
     cwd: here.cwd ?? "",
@@ -560,7 +572,7 @@ export function closeSessionDraft(): boolean {
   const tabs = currentThreadTabs(draft.thread)
   const last = threadGroupsStore.get().lastViewed[draft.thread]
   const back = tabs.find((tab) => tab.id === last) ?? tabs.at(-1)
-  if (back) openSessionTab(back)
+  if (back) openSessionTab(personNow(), back)
   if (kept) toast(draftWords(threadIsApex(draft.thread)).putAway)
   return true
 }
@@ -584,7 +596,7 @@ export function stepThreadSession(delta: 1 | -1): boolean {
   if (tabs.length < 2) return false
   const index = tabs.findIndex((tab) => tab.id === onScreenTab(here))
   const next = tabs[(index + delta + tabs.length) % tabs.length]
-  if (next) openSessionTab(next)
+  if (next) openSessionTab(personNow(), next)
   return true
 }
 
@@ -619,8 +631,8 @@ export function openFoldedThread(thread: string, members: readonly FoldRow[]): v
     members[0]
   if (!target) return
   openedByScreen = remembered ? undefined : foldRowSession(target)
-  if (target.kind === "native") void threads.view(target.ref)
-  else openConversation(target.presence)
+  if (target.kind === "native") void threads.view(personNow(), target.ref)
+  else openConversation(personNow(), target.presence)
 }
 
 /**
@@ -630,12 +642,12 @@ export function openFoldedThread(thread: string, members: readonly FoldRow[]): v
  * message restored.
  */
 export async function startInThread(
+  by: Origin,
   draft: SessionDraft,
   harness: string,
   first: { prompt: string; attachments: PromptAttachment[] } | StartFirst
 ): Promise<boolean> {
-  personActed()
-  const land = landsLater()
+  personActed(by)
   // What the host says now, not what this window heard when it opened (`currentDescriptor`).
   if ((await currentDescriptor(harness))?.live !== true) {
     sayUnavailable(harness)
@@ -649,11 +661,11 @@ export async function startInThread(
   // It starts where the Thread it was opened beside runs (its access, or plan mode), with that Thread's harness.
   const mode = draft.access?.harness === harness ? draft.access.mode : undefined
   const where = { ...placement, ...(mode && { modeId: mode }) }
-  const started = await land(() => "prompt" in first
-    ? acp.startFresh(harness, draft.cwd, first.prompt, first.attachments, first.prompt, undefined, where)
-    : acp.startWith(harness, draft.cwd, first, where))
+  const started = await ("prompt" in first
+    ? acp.startFresh(by, harness, draft.cwd, first.prompt, first.attachments, first.prompt, undefined, where)
+    : apply(by, () => acp.startWith(harness, draft.cwd, first, where)))
   if (started) discardSessionDraft(draft.thread)
-  else if (!activeAcp(acpStore.get()) && !viewSlot(threadsStore.get())) land(() => showDraft(placed))
+  else if (!activeAcp(acpStore.get()) && !viewSlot(threadsStore.get())) showDraft(by, placed)
   else putSessionDraft(placed, false)
   return started
 }
