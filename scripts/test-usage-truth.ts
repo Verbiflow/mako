@@ -136,7 +136,8 @@ try {
     near(estimateUsageCost("claude-fable-5.2-high-fast", m({ input: 1e6 })), 16, "Devin's id naming effort and fast mode")
     assert.equal(estimateUsageCost("claude-fable-5-1", m({ input: 1e6, fast: true })), null, "Fable 5.1 has no fast price")
   }
-  near(estimateUsageCost("gpt-5.6-sol", m({ input: 1e5, output: 1e5, cacheRead: 1e5 })), 0.4 + 2 + 0.04, "GPT-5.6 Sol at its promotional $4 and $20")
+  near(estimateUsageCost("gpt-5.6-sol", m({ input: 1e5, output: 1e5, cacheRead: 1e5 }), Date.parse("2026-11-21T12:00:00Z")), 0.4 + 2 + 0.04, "GPT-5.6 Sol at its promotional $4 and $20 through 2026-11-21")
+  near(estimateUsageCost("gpt-5.6-sol", m({ input: 5e4, output: 5e4, cacheRead: 5e4, cacheWrite: 5e4 }), Date.parse("2026-12-25T12:00:00Z")), (5 + 30 + 0.5 + 6.25) / 20, "and at $5 and $30, $0.50 cached and $6.25 a write once the promotion ended")
   near(estimateUsageCost("gpt-5.5", m({ input: 3e5 })), 3, "GPT-5.5 past 272K input is long-context")
   near(estimateUsageCost("gpt-5.4", m({ input: 3e5, output: 1e6 })), 1.5 + 22.5, "GPT-5.4 past 272K input is long-context")
   near(estimateUsageCost("gpt-6.1-sol", m({ input: 1e5, fast: true })), 0.4, "Codex's fast tier is OpenAI's Fast price")

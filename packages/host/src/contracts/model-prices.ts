@@ -90,8 +90,8 @@ const OPENAI_PRICES = new Map<string, ModelPrice>([
   ["gpt-6.1-terra", openai(1, 5, 0.05, { long: true, writes: true, fast: 2 })],
   ["gpt-6-sol", openai(2, 10, 0.2, { long: true, writes: true, fast: 2 })],
   ["gpt-6-luna", openai(0.1, 0.5, 0.01, { long: true, writes: true, fast: 2 })],
-  // GPT-5.6 Sol's promotional price, which OpenAI says holds at least through 2026-11-21.
-  ["gpt-5.6-sol", openai(4, 20, 0.4, { long: true, writes: true, fast: 2 })],
+  // GPT-5.6 Sol's promotional price held through 2026-11-21; OpenAI has listed it at $5 and $30 since.
+  ["gpt-5.6-sol", { ...openai(4, 20, 0.4, { long: true, writes: true, fast: 2 }), from: [{ at: Date.UTC(2026, 10, 22), price: openai(5, 30, 0.5, { long: true, writes: true, fast: 2 }) }] }],
   ["gpt-5.6-terra", openai(2, 12, 0.2, { long: true, writes: true, fast: 2 })],
   ["gpt-5.6-luna", openai(0.2, 1.2, 0.02, { long: true, writes: true, fast: 2 })],
   ["gpt-5.5-pro", uncached(30, 180, true)],
