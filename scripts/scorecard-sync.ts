@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { createRequire } from "node:module"
 import { connect, createServer, type Server, type Socket } from "node:net"
 import { constants, tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { delimiter, join, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import { parseArgs } from "node:util"
 import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks"
@@ -125,6 +125,8 @@ if (values["hold-start"] && (values.role !== "device" || values.listen !== undef
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
 // A silence that isn't a number of milliseconds would end the device at its first tick, or never.
 if (values["driver-silence"] !== undefined && !(Number(values["driver-silence"]) > 0)) throw new Error(`--driver-silence is milliseconds, not ${JSON.stringify(values["driver-silence"])}`)
+/** The checkout its hosts start from: a test's stand-in, or this one, as an absolute path, which is how a host's command line names it. */
+const hostCheckout = resolve(values["host-folder"] ?? process.cwd())
 
 const now = () => performance.timeOrigin + performance.now()
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -479,7 +481,7 @@ async function device(): Promise<void> {
       }
       for (const variable of ["CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
       const electron = TextSchema.parse(createRequire(import.meta.url)("electron"))
-      const command = hostCommand({ executable: electron, args: [values["host-folder"] ?? process.cwd()], env })
+      const command = hostCommand({ executable: electron, args: [hostCheckout], env })
       // Its own process group, so a Ctrl-C at the terminal reaches this device, which stops the host through its own stop.
       child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore", detached: process.platform !== "win32" })
       // So a driver on this computer can stop it should this device be killed outright (on Windows its tree goes with it).
@@ -798,7 +800,7 @@ async function device(): Promise<void> {
  */
 async function endHost(pid: number): Promise<boolean> {
   // The entry its devices start their hosts from (`--host-folder`, a test's stand-in), so the check is the same one.
-  const entry = join(values["host-folder"] ?? process.cwd(), "dist-electron", "entry.js")
+  const entry = join(hostCheckout, "dist-electron", "entry.js")
   const alive = () => spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes(entry)
   const signal = (name: NodeJS.Signals) => {
     try {
@@ -1127,7 +1129,7 @@ async function driver(): Promise<void> {
     // Node itself rather than the tsx CLI, which relays only some signals and kills a child slow to take one: a device
     // has to get Ctrl-C and stop its host before it ends.
     if (!remote) {
-      const channel = spawned(process.execPath, ["--import", "tsx", ...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : []), ...(values["host-folder"] ? ["--host-folder", values["host-folder"]] : []), ...(values["fail-stop"] ? ["--fail-stop"] : [])], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" })
+      const channel = spawned(process.execPath, ["--import", "tsx", ...script, ...(values.root ? ["--root", values.root] : []), ...(values.codex ? ["--codex", values.codex] : []), ...(values.keep ? ["--keep"] : []), ...(values["host-folder"] ? ["--host-folder", hostCheckout] : []), ...(values["fail-stop"] ? ["--fail-stop"] : [])], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" })
       const reachBy = Date.now() + 120_000
       const reaching = peer(name, channel, { readyWithinMs: reachBy - Date.now() })
       cleanups.push(async () => {
