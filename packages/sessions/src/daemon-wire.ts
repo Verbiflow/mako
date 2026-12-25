@@ -432,6 +432,9 @@ export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
       const preview = readBoolean(record, "preview")
       const stale = readBoolean(record, "stale")
       const asOf = readNumber(record, "asOf")
+      // A time it can't read is refused, never read as "now": the current page in place of one as Mako had captured it
+      // is the history the read was asked to go back past.
+      if (record.asOf !== undefined && (asOf === undefined || asOf < 0)) return null
       return path ? { id, op, path, before, limit, toolOutput, maxChars, preview, stale, asOf } : null
     }
     case "entry":
