@@ -49,6 +49,13 @@ export class SocketArrivals {
     return connection && !connection.destroyed ? connection.bytesRead : undefined
   }
 
+  /** How many connections it watches now: each from when the HTTP client opened it until it closed. */
+  get watched(): number {
+    let count = 0
+    for (const at of this.#connections.values()) count += at.size
+    return count
+  }
+
   close(): void {
     for (const [name, listener] of this.#listeners) unsubscribe(name, listener)
   }
