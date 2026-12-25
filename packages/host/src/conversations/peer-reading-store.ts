@@ -2,7 +2,8 @@ import { assetDigest, PEER_IMAGE } from "../contracts/retained-image.js"
 import { imageReference } from "./tool-images.js"
 import { journalId } from "../contracts/placed-view.js"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdirSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -67,14 +68,19 @@ export const ReadingBusy = z.lazy(() => z.union([
   z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.int().refine(code => (code & 255) === 5) }),
 ]))
 
-/** What SQLite refuses with, whatever the reason: busy, read-only, full or damaged. */
-const StoreFailure = z.lazy(() => z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.int() }))
+/**
+ * What SQLite refuses with for the state of the file, not of the statement: busy or locked (5, 6), read-only (8), an I/O
+ * error (10), damaged (11, 26), full (13) or can't be opened (14). A statement's own error (1, a constraint, a mismatch)
+ * is a fault in this code and is thrown where a test sees it.
+ */
+const STORE_STATES: readonly number[] = [5, 6, 8, 10, 11, 13, 14, 26]
+const StoreFailure = z.lazy(() => z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.int().refine(code => STORE_STATES.includes(code & 255)) }))
 
 /**
  * What kept the store from a read or write, for its log line: another connection holding the file (`busy`, or its log
  * pinned past what it may grow to), a file this desktop can't write to (`read-only`), a full disk, or a damaged page.
- * The first two wait for the file (`held`), the rest broke it (`failed`). Anything but SQLite's own refusal is a fault in
- * this code, and doesn't parse.
+ * The first two wait for the file (`held`), the rest broke it (`failed`). Anything else, a statement's own error
+ * included, is a fault in this code, and doesn't parse.
  */
 export const StoreRefusal = z.lazy(() => z.union([
   z.instanceof(PinnedLog).transform(() => ({ why: "busy", outcome: "held", code: "pinned-log" }) as const),
@@ -84,6 +90,30 @@ export const StoreRefusal = z.lazy(() => z.union([
     return { why, outcome: why === "busy" || why === "read-only" ? "held" : "failed", code } as const
   }),
 ]))
+
+/**
+ * An owner's refusal neither file could take, kept beside them so the next open records it before anything is read.
+ * Like a pending withdrawal it holds digests only: no display data, plaintext identity or grant.
+ */
+const HELD_REFUSALS = "peer-refusals-held.json"
+const HeldRefusals = z.lazy(() => z.array(z.object({
+  id: z.string(), account: z.string(), device: z.string(), reason: z.enum(["sharing", "placement"]),
+})))
+
+/**
+ * Keeps an owner's refusal of `key` beside the store in `folder` for its next open, saying whether it wasn't kept already.
+ * For when neither of the store's files can take it, or the cache is closed: nothing reads the copy this launch, and
+ * the next open withdraws it before it reads.
+ */
+export function holdRefusal(folder: string, key: PeerReadingKey, reason: PeerRefusal): boolean {
+  const path = join(folder, HELD_REFUSALS)
+  const held = existsSync(path) ? HeldRefusals.safeParse(JSON.parse(readFileSync(path, "utf8"))).data ?? [] : []
+  const id = readingId(key)
+  if (held.some(each => each.id === id && each.reason === reason)) return false
+  writeFileAtomicallySync(path, JSON.stringify([...held.filter(each => each.id !== id),
+    { id, account: digest(key.account), device: digest(key.device), reason }]))
+  return true
+}
 
 const Stored = z.lazy(() => z.object({ body: z.string(), tail: z.number() }).optional())
 const Entries = z.lazy(() => z.array(EntrySchema).max(PAGE_ITEMS))
@@ -172,7 +202,8 @@ export function copyListed(head: { revision: string; listed: string | null } | u
  */
 export class PeerReadingStore {
   readonly #db: DatabaseSync
-  readonly #wal: string
+  readonly #wal: string | undefined
+  readonly #held: string | undefined
   #floor = 0
   // Only a successful commit can acknowledge a show. A lost reply or a fresh installation
   // sends no hint. Limit this to two recent digests for the same personal device.
@@ -190,18 +221,28 @@ export class PeerReadingStore {
       receipt.until > Date.now() ? receipt.known : true
   }
 
-  constructor(folder: string) {
-    mkdirSync(folder, { recursive: true, mode: 0o700 })
-    const path = join(folder, "peer-reading.db")
-    this.#wal = path + "-wal"
+  /** The store in `folder`; with none, an empty one in memory, for a cache that couldn't open its own and reads nothing. */
+  constructor(folder?: string) {
+    if (folder) mkdirSync(folder, { recursive: true, mode: 0o700 })
+    const path = folder ? join(folder, "peer-reading.db") : ":memory:"
+    this.#wal = folder && path + "-wal"
+    this.#held = folder && join(folder, HELD_REFUSALS)
     this.#db = new DatabaseSync(path)
+    try { this.#open(folder ? join(folder, "peer-withdrawals.db") : ":memory:") }
+    catch (error) {
+      this.#db.close()
+      throw error
+    }
+  }
+
+  #open(withdrawals: string): void {
     if (this.#db.prepare("PRAGMA page_count").get()?.page_count === 0)
       this.#db.exec("PRAGMA page_size=4096; PRAGMA auto_vacuum=FULL")
     // A query-only reader must not prevent a withdrawal. A reader already holding
     // the old rollback journal can prevent the mode switch until the next open.
     try { this.#db.exec("PRAGMA journal_mode=WAL") }
     catch (error) { if (!ReadingBusy.safeParse(error).success) throw error }
-    this.#db.prepare("ATTACH ? AS access").run(join(folder, "peer-withdrawals.db"))
+    this.#db.prepare("ATTACH ? AS access").run(withdrawals)
     this.#db.exec(`
       PRAGMA max_page_count=${FILE_BYTES / 4096};
       PRAGMA secure_delete=ON;
@@ -275,6 +316,7 @@ export class PeerReadingStore {
     if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name='listed'").get())
       this.#write(() => this.#db.exec("ALTER TABLE copies ADD COLUMN listed TEXT"))
     this.#listOlderCopies()
+    this.#recordHeld()
     this.#db.exec(`CREATE TEMP VIEW readable AS SELECT * FROM copies
       WHERE retired=0 AND NOT EXISTS (SELECT 1 FROM access.pending p WHERE p.id=copies.id)`)
   }
@@ -288,6 +330,17 @@ export class PeerReadingStore {
    * a full disk, a damaged page) is logged and left to the next open: meanwhile such a copy counts only by its own
    * revision (`copyListed`), and every other copy opens as it would.
    */
+  /**
+   * Records the refusals kept beside the store (`holdRefusal`) as any other, then lets the file go. One the store can't
+   * take yet fails the open, so the cache reads nothing until a later one can.
+   */
+  #recordHeld(): void {
+    if (!this.#held || !existsSync(this.#held)) return
+    for (const { id, account, device, reason } of HeldRefusals.parse(JSON.parse(readFileSync(this.#held, "utf8"))))
+      this.#refuse(id, account, device, reason)
+    rmSync(this.#held, { force: true })
+  }
+
   #listOlderCopies(): void {
     try {
       if (!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='unlisted'").get())
@@ -333,11 +386,14 @@ export class PeerReadingStore {
 
   // A local hit may fill a free protected slot. It must never evict a different open file
   // or renew the original grant. When all slots are full the reference stays passive.
+  /** Keeps an opened output past the passive ones' turnover. A file that can't be written now leaves it passive. */
   #promote(id: string, name: string) {
-    this.#checkLog()
-    const result = this.#db.prepare(`DELETE FROM passive WHERE id=? AND name=? AND
-        (SELECT count(*) FROM outputs) - (SELECT count(*) FROM passive) < ${OUTPUTS}`).run(id, name)
-    if (result.changes) this.#floor = 0
+    try {
+      this.#checkLog()
+      const result = this.#db.prepare(`DELETE FROM passive WHERE id=? AND name=? AND
+          (SELECT count(*) FROM outputs) - (SELECT count(*) FROM passive) < ${OUTPUTS}`).run(id, name)
+      if (result.changes) this.#floor = 0
+    } catch (error) { if (StoreRefusal.safeParse(error).data?.outcome !== "held") throw error }
   }
 
   close(): void {
@@ -460,14 +516,15 @@ export class PeerReadingStore {
   /** A stale listing can outlive a refusal and still offer a queue even without a single page. */
   refuse(key: PeerReadingKey, reason: PeerRefusal): boolean {
     if (this.refusal(key) === reason) return false
-    const id = readingId(key)
-    const account = digest(key.account)
-    const device = digest(key.device)
+    this.#refuse(readingId(key), digest(key.account), digest(key.device), reason)
+    return true
+  }
+
+  #refuse(id: string, account: string, device: string, reason: PeerRefusal): void {
     this.#withdraw(() => {
       this.#retire(id)
       this.#db.prepare("INSERT OR REPLACE INTO refusals VALUES (?,?,?,?)").run(id, account, device, reason)
     }, () => this.#db.prepare("INSERT OR REPLACE INTO access.pending VALUES (?,?,?,?)").run(id, account, device, reason))
-    return true
   }
 
   refusal(key: PeerReadingKey): PeerRefusal | undefined {
@@ -501,7 +558,8 @@ export class PeerReadingStore {
       if (!this.#db.isTransaction) this.#checkLog()
       return this.#db.prepare("DELETE FROM refusals WHERE id=?").run(id).changes !== 0
     } catch (error) {
-      if (!ReadingBusy.safeParse(error).success || this.#db.isTransaction) throw error
+      // A file another connection holds, or one this desktop can't write to, takes it in the withdrawals file.
+      if (StoreRefusal.safeParse(error).data?.outcome !== "held" || this.#db.isTransaction) throw error
       return this.#db.prepare("INSERT INTO access.pending(id) SELECT id FROM refusals WHERE id=?").run(id).changes !== 0
     }
   }
@@ -1056,7 +1114,7 @@ export class PeerReadingStore {
   #checkLog(): void {
     // An old snapshot can pin WAL frames indefinitely. Stop admitting batches at
     // the high water mark until SQLite can recycle the log without waiting.
-    if ((statSync(this.#wal, { throwIfNoEntry: false })?.size ?? 0) >= 16 * MIB &&
+    if (this.#wal && (statSync(this.#wal, { throwIfNoEntry: false })?.size ?? 0) >= 16 * MIB &&
         this.#db.prepare("PRAGMA main.wal_checkpoint(TRUNCATE)").get()?.busy)
       throw new PinnedLog()
   }
