@@ -30,8 +30,17 @@ import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHi
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
-type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean }
+type Hydration = { answer: Promise<boolean>; read: ReadOut; reopened?: boolean; superseded?: boolean }
 const fetching = new Map<string, Hydration>()
+
+/**
+ * The read of conversation `id` out now that a caller may share (`hydrateLive`). One the person closed the conversation
+ * during (`closeLive`) answers for nothing, so a caller opening it again reads it itself.
+ */
+function sharedHydration(id: string): Hydration | undefined {
+  const hydration = fetching.get(id)
+  return hydration?.read.closed ? undefined : hydration
+}
 const pending = new Map<string, HeardLiveBatch[]>()
 
 function readGoesOut(id: string): ReadOut {
@@ -538,7 +547,7 @@ export async function checkCloudStatus(id: string): Promise<void> {
 
 /** A return to a Thread can share a successful read. If that read fails, the new open still needs its own. */
 export function refreshOnOpen(id: string): void {
-  const existing = fetching.get(id)
+  const existing = sharedHydration(id)
   if (existing) existing.reopened = true
   else void hydrateLive(id, false, false, true, "open")
 }
@@ -586,7 +595,7 @@ export function previewKeptPage(id: string, page: LiveSnapshot): boolean {
 
 export async function hydrateLive(id: string, quiet = false, checkHold = false, opening = false, why: LiveReadCause = "asked"): Promise<boolean> {
   if (!hasBridge() || (!checkHold && cloudHold(id))) return false
-  const existing = fetching.get(id)
+  const existing = sharedHydration(id)
   if (existing) return existing.answer
   if (failures.get().byId.get(id)?.transient) restoredLive(id)
   let restored = false
@@ -676,7 +685,9 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
     })
     .finally(() => {
       readAnswered(id, read, null)
-      fetching.delete(id)
+      if (fetching.get(id) === hydration) fetching.delete(id)
+      // Closed while it was out: what reads the Session now, if it was opened again, is another read's to settle.
+      if (read.closed) return
       const shown = acpStore.get().conversations[id]
       if (shown?.kind === "live" && shown.copy?.preview && !read.unlisted)
         replaceAcpConversation(id, { ...shown, copy: { ...shown.copy, preview: undefined } })
@@ -723,7 +734,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       if (read.unlisted || !acpStore.get().conversations[id]) return false
       return hydrateLive(id, quiet && !hydration.reopened, false, false, "superseded")
     })
-  const hydration: Hydration = { answer }
+  const hydration: Hydration = { answer, read }
   fetching.set(id, hydration)
   return answer
 }

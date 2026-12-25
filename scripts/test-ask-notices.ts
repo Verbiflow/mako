@@ -708,6 +708,31 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     acpStore.set({ activeKey: null })
   }
 
+  // The person opens a Session again (a link to it, `openRelated`) while the read they closed it during is still out:
+  // that read speaks for nothing now, so the open reads the Session itself rather than share it, and the Session opens.
+  {
+    const key = "reopened-while-closed-read", epoch = "g1.reopenroot.a"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    const closedRead = hydrateLive(key)
+    await turn()
+    assert.ok(acp.close(), "the person closes the Session")
+    const opening = acp.openRelated(key)
+    await turn()
+    assert.equal(bridgeReads.length, 2, "the open reads the Session itself")
+    bridgeReads.shift()!(state(key, epoch, 4, [fin]))
+    assert.equal(await closedRead, false, "the closed read's answer isn't taken")
+    bridgeReads.shift()!(state(key, epoch, 4, [fin], [approval]))
+    await opening
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    assert.equal(acpStore.get().activeKey, key, "the Session opens")
+    assert.equal(acpStore.get().conversations[key]?.revision, 4)
+    assert.equal(approvalShown(key), "approve", "with its ask")
+    assert.equal(bridgeReads.length, 0, "and nothing more is read")
+    acpStore.set({ activeKey: null })
+  }
+
   // Two reads out when the stream moves on in another start and the window loses the Session: the first's answer is
   // past, and what waited on it goes with the Session; the second's, of the stream's start but behind a batch the stream
   // sent while it was out, is past too, though the window holds nothing to set it against.
