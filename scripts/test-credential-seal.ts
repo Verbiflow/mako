@@ -5,11 +5,15 @@
  */
 import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
-import { SEAL_FILE, sealDeclarations } from "./generate-harness-seal.ts"
+import { SEAL_FILE, STARTS_THE_APP, inertScript, sealDeclarations } from "./generate-harness-seal.ts"
 import { HARNESS_FOLDERS } from "./lib/sealed-profile.ts"
+import { HARNESSES } from "@mako/host/harnesses/harness-list"
+import { packageTestReach } from "./lib/package-test-graph.mjs"
+import { NOT_TESTS, firstImportsGuard, startsAProcess, workflowEntries } from "./lib/workflow-entries.mjs"
 import { MARKER_VARIABLE, allowed, installTop, sealAt, sealChild, sealRefusal } from "./lib/harness-seal.mjs"
 
 // The declarations the seal reads are each harness's own, and current.
@@ -99,4 +103,97 @@ import { MARKER_VARIABLE, allowed, installTop, sealAt, sealChild, sealRefusal } 
     rmSync(seal.marker, { recursive: true, force: true })
     rmSync(scratch, { recursive: true, force: true })
   }
+}
+
+// Which scripts are inert is decided by what each runs (R-M1): a nested `npm run` decides for itself, and a script that
+// starts the person's app is inert, or it would run sealed.
+{
+  for (const command of ["npm run web", "npm run build:electron && node electron/start.mjs --web", "node scripts/dev-host.mjs", "tsgo -b && node scripts/build-preload.mjs", "npm run build && npm run test:renderer-assets && node scripts/package-mac.mjs"]) assert.ok(inertScript(command), `inert: ${command}`)
+  for (const command of ["node scripts/test-x.mjs", "npm run build && node scripts/test-x.mjs", "tsx scripts/prove-y.ts", "npx tsx scripts/test-x.ts", "build/make-icns x", "npm exec tsx scripts/x.ts"]) assert.ok(!inertScript(command), `a test's: ${command}`)
+  const { scripts } = JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8")) as { scripts: Record<string, string> }
+  const inert = sealDeclarations().inertScripts["mako"] ?? []
+  const sealedApps = Object.entries(scripts).filter(([name, command]) => STARTS_THE_APP.test(command) && !inert.includes(name)).map(([name]) => name)
+  assert.deepEqual(sealedApps, [], "every script that starts the person's app, packages or releases it is inert")
+  for (const name of ["dev", "web", "dev:hot", "dev:host", "dev:desk", "desktop"]) assert.ok(inert.includes(name), `${name} is inert`)
+}
+
+// Entry points through npm (proof 12): the root .npmrc loads the guard into what npm starts, by its package name. A
+// test's script is sealed; a script that only builds or starts the person's app (`dev`, which runs `web`) isn't, and
+// leaves no `.npmrc` entry behind for a Node it starts in a folder outside the checkout (R-M2). A workspace laid out as
+// this one, with this repository's `.npmrc` and name, so its scripts are classed as this one's are.
+if (process.platform !== "win32") {
+  const work = realpathSync(mkdtempSync(join(tmpdir(), "mako-seal-npm-")))
+  try {
+    const probe = `
+      import { spawnSync } from "node:child_process"
+      import { tmpdir, userInfo } from "node:os"
+      const child = spawnSync(process.execPath, ["-e", "console.log('started')"], { cwd: tmpdir(), encoding: "utf8" })
+      console.log(JSON.stringify({ marker: process.env.MAKO_SEALED_HOME ?? null, home: process.env.HOME, options: process.env.NODE_OPTIONS ?? "", child: child.stdout.trim() || child.stderr.split("\\n").find((line) => /Error/.test(line)) || "" }))
+    `
+    mkdirSync(join(work, "electron"))
+    mkdirSync(join(work, "node_modules", "@mako"), { recursive: true })
+    symlinkSync(join(import.meta.dirname, "..", "packages", "seal"), join(work, "node_modules", "@mako", "seal"))
+    writeFileSync(join(work, ".npmrc"), readFileSync(join(import.meta.dirname, "..", ".npmrc")))
+    writeFileSync(join(work, "electron", "start.mjs"), probe)
+    writeFileSync(join(work, "probe.mjs"), probe)
+    writeFileSync(join(work, "package.json"), JSON.stringify({ name: "mako", private: true, type: "module", scripts: { dev: "npm run web", web: "node electron/start.mjs --web", "test:probe": "node probe.mjs" } }))
+    // Started as from a person's shell, outside this sealed tree: `env -u` drops the marker, the guard this process's
+    // children load and the npm script this runs under.
+    const npm = (...args: string[]) => {
+      const ran = spawnSync("env", ["-u", MARKER_VARIABLE, "-u", "NODE_OPTIONS", "-u", "npm_lifecycle_event", "-u", "npm_package_name", "npm", ...args], { cwd: work, encoding: "utf8" })
+      assert.equal(ran.status, 0, `npm ${args.join(" ")}: ${ran.stderr}`)
+      return JSON.parse(ran.stdout.trim().split("\n").at(-1)!) as { marker: string | null; home: string; options: string; child: string }
+    }
+    const test = npm("run", "-s", "test:probe")
+    assert.ok(test.marker && test.marker !== process.env[MARKER_VARIABLE], "a test's script is the top of a sealed tree of its own")
+    assert.ok(!test.options.includes("@mako/seal") && test.options.includes("harness-launch-guard.mjs"), "its children load the guard by its file")
+    assert.equal(test.child, "started", "a child in a folder outside the checkout starts, guarded")
+    const execed = npm("exec", "--", "node", "probe.mjs")
+    assert.ok(execed.marker, "npm exec (npx) is sealed")
+    const dev = npm("run", "-s", "dev")
+    assert.equal(dev.marker, null, "the person's dev app, through its nested npm run web, isn't sealed (R-M1)")
+    assert.equal(dev.home, process.env.HOME, "and keeps the home it was given")
+    assert.ok(!dev.options.includes("@mako/seal"), "and its NODE_OPTIONS no longer name the guard by its package (R-M2)")
+    assert.equal(dev.child, "started", "so a Node it starts in a folder outside the checkout starts")
+    // From inside this sealed tree, the same script stays sealed: a test that runs a build keeps it in its home.
+    const within = spawnSync("npm", ["run", "-s", "dev"], { cwd: work, encoding: "utf8" })
+    assert.equal(within.status, 0, within.stderr)
+    const inside = JSON.parse(within.stdout.trim().split("\n").at(-1)!) as { marker: string; options: string }
+    assert.equal(inside.marker, process.env[MARKER_VARIABLE], "inside a sealed tree, an inert script stays in it")
+    assert.ok(inside.options.includes("harness-launch-guard.mjs"), "and its guard installed, passing itself on by its file")
+    console.log("npm seals a test's script and npm exec, and leaves the dev app, through its nested script, unsealed and startable anywhere")
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+
+// What CI starts with Node directly, past the .npmrc (addition 2, S-F): each seals itself first, or is in the table of
+// those that start no test; inline Node can't take an import, and starts no process.
+{
+  const { entries, inline } = workflowEntries()
+  const unsealed = [...entries.keys()].filter((path) => !NOT_TESTS.has(path) && !firstImportsGuard(path))
+  assert.deepEqual(unsealed, [], "every workflow's direct Node entry loads the guard first, or starts no test")
+  assert.deepEqual([...NOT_TESTS.keys()].filter((path) => !entries.has(path)), [], "the table names only what a workflow runs")
+  for (const runner of ["scripts/ci-gate.mjs", "scripts/ci-suites.mjs", "scripts/ci-ui-warm.mjs", "scripts/lib/run-suite.mjs"]) assert.ok(firstImportsGuard(runner), `${runner} seals every suite it runs`)
+  const spawning = inline.filter(({ block }) => startsAProcess(block)).map(({ file, line }) => `${file}: ${line}`)
+  assert.deepEqual(spawning, [], "a workflow's inline Node starts no process")
+  // A step that sets NODE_OPTIONS around npm loses it to the .npmrc's: it sets npm_config_node_options instead.
+  const root = join(import.meta.dirname, "..")
+  const workflows = readdirSync(join(root, ".github", "workflows")).map((name) => readFileSync(join(root, ".github", "workflows", name), "utf8"))
+  assert.deepEqual(workflows.flatMap((text) => text.match(/^\s*NODE_OPTIONS:.*$/gm) ?? []), [], "no workflow step sets NODE_OPTIONS, which npm would replace")
+  assert.equal(readFileSync(join(root, ".npmrc"), "utf8").match(/^node-options=.*$/m)?.[0], "node-options=--import=@mako/seal", "the .npmrc loads the guard")
+  console.log(`CI's ${entries.size} direct Node entries: ${entries.size - NOT_TESTS.size} seal themselves first, ${NOT_TESTS.size} start no test; ${inline.length} inline lines start no process`)
+}
+
+// A package test run straight with node is past npm's .npmrc (addition 1): none may reach the host's launch code, a
+// sandbox or host-start helper, or start a harness by name. The two that import a computed name can't be followed,
+// and are named in limit 7 of docs/development.md's seal.
+{
+  const names = [...new Set(HARNESSES.flatMap(({ runsAs }) => [...runsAs.executables, ...(runsAs.launchers ?? []).map(({ program }) => program)]))]
+  const reach = packageTestReach(names)
+  assert.deepEqual(reach.filter(({ reaches }) => reaches.length).map(({ test, reaches }) => `${test}: ${reaches.join(", ")}`), [], "no package test reaches launch code or starts a harness")
+  assert.deepEqual([...new Set(reach.flatMap(({ computed }) => computed))].sort(), ["packages/sessions/test/catalog-identity.mjs", "packages/sessions/test/record-locks.mjs"], "only these two import a computed name")
+  // The walk follows a package's own imports into another's sources, as a launch would.
+  assert.ok(packageTestReach(names, ["packages/sessions/src/index.ts"]).some(({ test }) => test === "packages/sessions/test/thread-references.mjs"), "the walk reaches sessions' sources")
+  console.log(`${reach.length} package tests reach no launch code, helper or harness`)
 }
