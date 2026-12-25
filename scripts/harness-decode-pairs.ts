@@ -1251,8 +1251,11 @@ const DevinTerminalPreview = z.object({
 const DevinAppUpdate = z.object({ method: z.literal("session/update"), params: z.object({ sessionId: z.string(), update: z.record(z.string(), z.json()) }) })
 const DevinAppJournalRun = z.object({ problems: z.array(z.string()) })
 
-/** Cursor's own agent model, which follows the scenarios' prompts and costs little. */
-const CURSOR_MODEL = "composer-2.5"
+/**
+ * The cheapest model Cursor offers by Mako's list prices (`model-prices.ts`), which follows the scenarios' prompts:
+ * 1.7.0's pairs were recorded on it, 1.6.0's on Cursor's own composer-2.5.
+ */
+const CURSOR_MODEL = "claude-haiku-5-5"
 const CURSOR_CHILD = join(process.cwd(), "node_modules", ".tmp", "decode-pairs", "cursor-child.js")
 
 /** The SDK child as Mako ships it, bundled privately: the app's own build belongs to whoever runs the app. */
