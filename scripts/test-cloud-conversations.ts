@@ -367,6 +367,8 @@ function conversations(account: CloudAccount, file: string, copies?: CloudCopies
 
 /** A hang guard: a link the probe or a wake replaced is back well before the 25 s heartbeat would have found it dead. */
 const BEFORE_HEARTBEAT_MS = 20_000
+/** The most a connection's round trip on loopback adds to a probe's answer time, on a loaded runner. */
+const LOOPBACK_MS = 100
 
 async function until(what: string, check: () => boolean, ms = 3_000) {
   const deadline = Date.now() + ms
@@ -1060,8 +1062,8 @@ test("another device's conversation followed here picks up where it was: a dropp
     await until("the stalled link replaced, and the batch from during the stall heard", () => revisions().includes(701), BEFORE_HEARTBEAT_MS)
   })
   // Found by the probe, not by the heartbeat. These are the design's numbers, written out: read from the product, a longer
-  // wait there would lengthen what's allowed here.
-  assert.ok(stallWaits.includes(3_000) && stallWaits.includes(1_500), `the stream's 3 s of silence, then the probe's 1.5 s, ran out: ${stallWaits.filter((ms) => ms >= 1_000).join(", ")} ms`)
+  // wait there would lengthen what's allowed here. The probe's runs past its connection's round trip, here on loopback.
+  assert.ok(stallWaits.includes(3_000) && stallWaits.some((ms) => ms >= 1_500 && ms < 1_500 + LOOPBACK_MS), `the stream's 3 s of silence, then the probe's 1.5 s past the round trip, ran out: ${stallWaits.filter((ms) => ms >= 1_000).join(", ")} ms`)
   assert.equal(rereads(), 1, "picked up from what the gateway kept")
   // Diagnostics' readings of it: what went by, what was read again, and why it was followed again each time.
   const reading = readings.readings().follows.find((follow) => follow.stream.endsWith(conversation))
@@ -2251,8 +2253,9 @@ test("a Mac woken on a network the sleep didn't keep follows on at once: every e
   const ms = performance.now() - woke
   assert.deepEqual(revisions(), Array.from({ length: 1 + MISSED }, (_, index) => index + 2), "each event once, in order")
   console.log(`  woke to ${MISSED} missed events relayed: ${ms.toFixed(0)} ms`)
-  // Without the wake's 100 ms probe, the stream's own silence would find the dead socket.
-  assert.ok(wakeWaits.includes(100) && wakeWaits.every((ms) => ms < 3_000),
+  // Without the wake's 100 ms probe (past its connection's round trip, here on loopback), the stream's own silence would
+  // find the dead socket.
+  assert.ok(wakeWaits.some((ms) => ms >= 100 && ms < 100 + LOOPBACK_MS) && wakeWaits.every((ms) => ms < 3_000),
     `caught up by the wake's probe, before the working stream's 3 s of silence could: ${ms.toFixed(0)} ms; ran out: ${wakeWaits.join(", ")}`)
   // Following on: the next event comes on the new connection.
   machine.batch(threadId, conversationId, 3 + MISSED, "ready")

@@ -24,8 +24,9 @@ import { heavy } from "../base/heavy-packages.js"
 import type { ProjectVariableOwner } from "../contracts/project-variables.js"
 import { AdmissionRefusedError, CloudRecoveryError, OwnerUnavailableError } from "../contracts/host-connection.js"
 import { isRecoveryProblem } from "../contracts/host-operations.js"
-import { stoppingSignal } from "../base/host-stopping.js"
+import { hostStopping, stoppingSignal } from "../base/host-stopping.js"
 import { fileSpan } from "../base/file-span.js"
+import { timedByProgress, type AnswerEnd } from "../base/answer-progress.js"
 import { X509Certificate, createHash, randomBytes, randomUUID } from "node:crypto"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -98,6 +99,9 @@ import {
   APEX_TREE_MOVE_LINK_VERSION,
   APEX_CLOUD_CONTROL_LINK_VERSION,
   portTunnelPath,
+  measuresPath,
+  standsAt,
+  connectingWithin,
 } from "@mako/protocol"
 import {
   CloudBrowserSessionSchema,
@@ -151,6 +155,7 @@ import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type Cloud
 import { localWords } from "@mako/protocol/computer-words"
 import { DIRECT_LIVE_FORM, directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { Agent as HttpsAgent } from "node:https"
+import { rootCertificates } from "node:tls"
 import type WebSocketClient from "ws"
 import { askDirectRoutes } from "../contracts/direct-routes.js"
 import { GitHubCloudAccountAnswerSchema, GitHubDevicePollSchema, GitHubDeviceStartSchema, type GitHubCloudAccount, type GitHubDisconnect, type GitHubDisconnectResult, type GitHubDevicePoll, type GitHubDeviceStart } from "../contracts/github-sign-in.js"
@@ -160,7 +165,29 @@ const PullsPageSchema = z.lazy(() => z.object({ pulls: z.array(z.unknown()) }).l
 
 /** How long a browser sign-in may take; the cloud's sign-in request lasts as long. */
 const SIGN_IN_MS = 10 * 60_000
+/**
+ * How long a call waits for the cloud's answer to begin (its status and headers) once it went out on a connection.
+ * Before that it waits as long as a new connection's handshakes take on the path (`connectingWithin`), never less than
+ * this. One deadline from the call's start failed every call that needed a new connection seconds from the cloud: at
+ * 3 s each way TCP and TLS take 12 s, and the answer comes 6 s later.
+ */
 const REQUEST_MS = 15_000
+/** The longest a new connection's handshakes are given, past undici's own 10 s, which a 12 s handshake outlasts. */
+const CONNECT_MOST_MS = connectingWithin(undefined)
+/**
+ * How long an answer's body may go without a byte arriving. A body that keeps arriving is read to its end however long
+ * it takes, so the account's list of a few hundred Threads reads on a slow link (64 kbit/s, or seconds each way) where
+ * one deadline over headers and body failed it every time.
+ */
+const ANSWER_STALL_MS = 15_000
+/**
+ * The slowest an answer's body is read at: its time waiting on the network may reach a minute, and as long again as
+ * its bytes take at 1 KB a second. A server trickling a byte at a time, each within `ANSWER_STALL_MS`, fails within
+ * about a minute. The slowest moving list measured (5,000 rows, 5.8 MB, at 64 kbit/s: about 8 KB a second, 12
+ * minutes) earns eight times the time it needs, so no slow link is cut however large its answer. A ceiling from the
+ * length the answer gives can't serve: the cloud's edge compresses JSON and then says none.
+ */
+const ANSWER_SLOWEST = { graceMs: 60_000, bytesPerSecond: 1_000 }
 const NETWORK_BURST_MS = 200
 /** Freshness for background refreshes; the last account reading survives this deadline. */
 export const CLOUD_FIN_LIMITS_MS = 30_000
@@ -171,6 +198,22 @@ export const CLOUD_FIN_LIMITS_MS = 30_000
  */
 const FIN_LIMITS_RUNNING_MS = 10 * 60_000
 const FIN_LIMITS_IDLE_MS = 60 * 60_000
+
+/**
+ * A call that gave up before it went out: its own deadline (a `TimeoutError`), or undici's for a connection that didn't
+ * open (`UND_ERR_CONNECT_TIMEOUT`, the same 23 s at the most a round trip is taken to be).
+ */
+function connectTimedOut(error: Error): boolean {
+  return error.name === "TimeoutError" || (error.cause instanceof Error && "code" in error.cause && error.cause.code === "UND_ERR_CONNECT_TIMEOUT")
+}
+
+/**
+ * An answer whose status is all its caller needs, let go at once: a body nobody reads holds its connection until its
+ * answer's unread timer lets it go (`timedByProgress`), and on a slow link the next call would wait for a new one.
+ */
+function letGo(response: CloudResponse): void {
+  void response.body?.cancel().catch(() => undefined)
+}
 
 function finAdmission(route: CloudRoute): boolean {
   return route === "cloud.fins.reserve" || route === "cloud.fins.start"
@@ -184,8 +227,11 @@ function finLimitsRefreshAt(status: CloudFinStatus, now: number): number {
 }
 /** The slowest upload a move waits for before giving up: 100 KB a second. */
 const UPLOAD_BYTES_PER_MS = 100
-/** A call to the cloud: JSON in and out, never redirected, bounded in time. */
-type CloudRequest = { method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body?: string | Readable | ReadableStream<Uint8Array>; duplex?: "half"; redirect: "error"; signal: AbortSignal }
+/**
+ * A call to the cloud: JSON in and out, never redirected, bounded in time. `answerMs`: how long its answer may take to
+ * begin once it went out on a connection.
+ */
+type CloudRequest = { method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body?: string | Readable | ReadableStream<Uint8Array>; duplex?: "half"; redirect: "error"; answerMs: number }
 
 /**
  * A file's bytes as a request's body, such as a move's checkpoint: read afresh for each attempt, its length given.
@@ -427,8 +473,15 @@ export type CloudAccountOptions = {
   /** Whether local work is waiting for an authoritative account ownership answer. */
   waitingForAccount?: () => boolean
   log?: (message: string, fields?: Record<string, string | number | boolean>) => void
-  /** Every call to the cloud, as it ends, for error reports. */
+  /** Every call to the cloud, as its answer begins (or as it fails without one), for error reports. */
   onRequest?: (call: DiagnosticEvents["cloud.request"]) => void
+  /** An answer's body that stalled or broke off, after its call was reported (`onRequest`). */
+  onAnswer?: (body: DiagnosticEvents["cloud.answer"]) => void
+  /**
+   * How much faster than the product's own a test's answers' bodies are timed (their stall, and the slowest they're read
+   * at): the same clocks, scaled, so a test proves them without waiting a minute. 1 outside tests.
+   */
+  answerScale?: number
   /** With the cloud entitlement, this Mac is reachable from the cloud as a runtime, `d-<device>`. */
   runtime?: CloudRuntime
   /** Where its runtime's API run logs outlive the link and the process (`RuntimeOutbox`); without it, nothing does. */
@@ -442,6 +495,8 @@ export type CloudAccountOptions = {
   lending?: { advertisement(): Advertisement | undefined; frames: NonNullable<RuntimeOptions["lending"]>; enrolled(): void }
   /** A connection down this long shows as offline; a shorter blip isn't shown. For tests. */
   offlineAfterMs?: number
+  /** A certificate the cloud's HTTPS is trusted with besides the system's roots: a test's cloud over TLS. */
+  cloudCertificate?: string
   /**
    * False for a command that signs in, reads or signs out and exits (`mako-host join`): no link to the account or as
    * its runtime opens, so it never stands beside a host's own.
@@ -564,6 +619,20 @@ export class CloudAccounts {
   #joining = false
   #token: HeldToken | undefined
   #tokenRequest: Promise<string> | undefined
+  /**
+   * How long the last request that was given a connection token took (a refresh, an enrolment or a code's poll), and
+   * when: a round trip to the cloud and what the request cost besides. None once the network changes or the Mac wakes
+   * (`#checkLinks`), as a link's own round trip is measured afresh then.
+   */
+  #tokenTime: { ms: number; at: number } | undefined
+  /**
+   * When a call to the cloud began whose new connection didn't open within what the path's measure then gave it: every
+   * measure taken before is of a path that has since slowed, and times no dial (`dialRoundTrip`). The links themselves
+   * are left alone, their own heartbeats watching them, and a measure taken since (a link's next pong) counts.
+   */
+  #measuresFrom = 0
+  /** When the links were last told the path may have changed: a token asked for before then timed the old path. */
+  #pathAt = 0
   #networkWatch: AbortController | undefined
   #networkBurst: NodeJS.Timeout | undefined
   #networkQuietUntil = 0
@@ -760,7 +829,7 @@ export class CloudAccounts {
           app_version: device.appVersion.slice(0, 40),
         }).toString(),
         redirect: "error",
-        signal: AbortSignal.timeout(REQUEST_MS),
+        answerMs: REQUEST_MS,
       })
       if (!asked.ok) throw new CloudAccountError(await oauthProblem(asked, "The Mako cloud didn't give a sign-in code."))
       const grant = DeviceAuthorizationSchema.parse(await asked.json())
@@ -778,12 +847,13 @@ export class CloudAccounts {
       for (;;) {
         await delay(interval * 1000, undefined, { signal: stoppingSignal(signal) })
         if (Date.now() >= deadline) return this.#joinEnded({ kind: "timed-out", message: "The code expired before it was confirmed. Join again for a new one." })
+        const asked = performance.now()
         const polled = await this.#fetch("devices.code-token", new URL("/oauth/token", cloud), {
           method: "POST",
           headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
           body: new URLSearchParams({ grant_type: DEVICE_CODE_GRANT, device_code: grant.device_code, client_id: DEVICE_CLIENT }).toString(),
           redirect: "error",
-          signal: AbortSignal.timeout(REQUEST_MS),
+          answerMs: REQUEST_MS,
         }).catch((error: Error) => {
           // The network, or the cloud not answering: the code still stands, so the next poll asks again.
           this.#options.log?.("cloud sign-in code not checked; asking again", { error: errorMessage({ error }) })
@@ -791,6 +861,7 @@ export class CloudAccounts {
         })
         if (!polled) continue
         if (polled.ok) {
+          this.#tokenAnswered(asked)
           const token = DeviceTokenSchema.parse(await polled.json())
           await this.#signedIn({
             credential: token.refresh_token,
@@ -976,7 +1047,7 @@ export class CloudAccounts {
 
   /** The person ends a session lease, from any of their devices (Setup's Stop on what's lent): its device stops it. */
   async cancelBorrowLease(lease: string): Promise<void> {
-    await this.#call("borrow.cancel", "POST", `${BORROW_PATHS.lease(lease)}/cancel`)
+    letGo(await this.#call("borrow.cancel", "POST", `${BORROW_PATHS.lease(lease)}/cancel`))
   }
 
   /**
@@ -996,7 +1067,7 @@ export class CloudAccounts {
 
   /** The person's revoke of a grant the account's broker holds: every lease under it ends. */
   async revokeBorrowGrant(grant: string): Promise<void> {
-    await this.#call("borrow.revoke", "DELETE", `${BORROW_PATHS.grants}/${encodeURIComponent(grant)}`)
+    letGo(await this.#call("borrow.revoke", "DELETE", `${BORROW_PATHS.grants}/${encodeURIComponent(grant)}`))
   }
 
   /** Keep the same enrollment from before the ledger read through delivery, even across token rotation. */
@@ -1221,7 +1292,7 @@ export class CloudAccounts {
 
   /** One automation taken back; one the account doesn't hold (404) is taken back already. */
   async unregisterAutomation(project: string, id: string): Promise<void> {
-    await this.#call("automations.unregister", "DELETE", `${AUTOMATIONS_PATH}/${encodeURIComponent(id)}?project=${encodeURIComponent(project)}`, undefined, false, [404])
+    letGo(await this.#call("automations.unregister", "DELETE", `${AUTOMATIONS_PATH}/${encodeURIComponent(id)}?project=${encodeURIComponent(project)}`, undefined, false, [404]))
   }
 
   /**
@@ -1247,7 +1318,7 @@ export class CloudAccounts {
 
   /** Declines an occurrence offered to this Mac, saying why. */
   async declineAutomationRun(input: { project: string; id: string; occurrence: string; why: string }): Promise<void> {
-    await this.#call("automations.decline", "POST", `${AUTOMATIONS_PATH}/decline`, input, false, [404])
+    letGo(await this.#call("automations.decline", "POST", `${AUTOMATIONS_PATH}/decline`, input, false, [404]))
   }
 
   /**
@@ -1263,7 +1334,7 @@ export class CloudAccounts {
 
   /** This device's pull requests, and what it read of others, reported to the account. */
   async reportAutomationPulls(pulls: ReportedPull[]): Promise<void> {
-    await this.#call("automations.pulls.report", "PUT", PULLS_PATH, { pulls })
+    letGo(await this.#call("automations.pulls.report", "PUT", PULLS_PATH, { pulls }))
   }
 
   /** Claims a failed head before this device handles it: this device's (200), or the run that holds it and why (409). */
@@ -1284,7 +1355,7 @@ export class CloudAccounts {
 
   /** Takes a shared sign-in back from one of the account's devices: it's rotated, so the pair that device holds stops working. */
   async takeSignInBack(harness: CloudSignInHarness, deviceId: string): Promise<void> {
-    await this.#call("sign-ins.take-back", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}/devices/${encodeURIComponent(deviceId)}`)
+    letGo(await this.#call("sign-ins.take-back", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}/devices/${encodeURIComponent(deviceId)}`))
   }
 
   async devices(): Promise<{ devices: CloudDevice[]; current: string }> {
@@ -1377,24 +1448,24 @@ export class CloudAccounts {
 
   /** This Mac no longer keeps the sign-in: the account's other devices that hold it keep it, and the last takes it away. */
   async disconnectSignIn(harness: CloudSignInHarness): Promise<void> {
-    await this.#call("sign-ins.disconnect", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}`)
+    letGo(await this.#call("sign-ins.disconnect", "DELETE", `${this.#accountPath()}/cloud-sign-ins/${harness}`))
   }
 
   async saveSignIn(signIn: CloudSignIn): Promise<void> {
-    await this.#call("sign-ins.save", "PUT", `${this.#signInsPath()}/${signIn.harness}`, signIn)
+    letGo(await this.#call("sign-ins.save", "PUT", `${this.#signInsPath()}/${signIn.harness}`, signIn))
   }
 
   async removeSignIn(harness: CloudSignInHarness): Promise<void> {
-    await this.#call("sign-ins.remove", "DELETE", `${this.#signInsPath()}/${harness}`)
+    letGo(await this.#call("sign-ins.remove", "DELETE", `${this.#signInsPath()}/${harness}`))
   }
 
   /** One of this Mac's accounts of a harness, by its name here, for the machines whose Thread is pinned to it. */
   async saveAccountSignIn(harness: CloudSignInHarness, account: string, signIn: CloudSignIn): Promise<void> {
-    await this.#call("sign-ins.save-account", "PUT", `${this.#signInsPath()}/${harness}/accounts/${encodeURIComponent(account)}`, signIn)
+    letGo(await this.#call("sign-ins.save-account", "PUT", `${this.#signInsPath()}/${harness}/accounts/${encodeURIComponent(account)}`, signIn))
   }
 
   async removeAccountSignIn(harness: CloudSignInHarness, account: string): Promise<void> {
-    await this.#call("sign-ins.remove-account", "DELETE", `${this.#signInsPath()}/${harness}/accounts/${encodeURIComponent(account)}`)
+    letGo(await this.#call("sign-ins.remove-account", "DELETE", `${this.#signInsPath()}/${harness}/accounts/${encodeURIComponent(account)}`))
   }
 
   /** The skills that follow the account; undefined from a cloud without them, or with no account here. */
@@ -1416,7 +1487,7 @@ export class CloudAccounts {
     try {
       const file = join(folder, sha256)
       await writeFile(file, bytes)
-      await this.#call("skills.file-put", "PUT", `${this.#accountPath()}/skill-files/${sha256}`, new FileBody(file, bytes.length))
+      letGo(await this.#call("skills.file-put", "PUT", `${this.#accountPath()}/skill-files/${sha256}`, new FileBody(file, bytes.length)))
     } finally {
       await rm(folder, { recursive: true, force: true })
     }
@@ -1577,12 +1648,12 @@ export class CloudAccounts {
   }
 
   async githubDeviceCancel(flow: string): Promise<void> {
-    await this.#call("github-account.device-cancel", "DELETE", `${this.#accountPath()}/github-account/device/${encodeURIComponent(flow)}`)
+    letGo(await this.#call("github-account.device-cancel", "DELETE", `${this.#accountPath()}/github-account/device/${encodeURIComponent(flow)}`))
   }
 
   /** Turns it off: the account removes the token, and each cloud machine its copy before its next pull request. */
   async removeGitHubToken(): Promise<void> {
-    await this.#call("github-token.remove", "DELETE", `${this.#accountPath()}/github-token`)
+    letGo(await this.#call("github-token.remove", "DELETE", `${this.#accountPath()}/github-token`))
   }
 
   /**
@@ -1608,7 +1679,7 @@ export class CloudAccounts {
 
   /** Removes one connection: new tokens stop within minutes, and what a machine already holds lapses within the hour. */
   async removeCloudAccess(id: string): Promise<void> {
-    await this.#call("cloud-access.remove", "DELETE", `${this.#accountPath()}/cloud-access/${encodeURIComponent(id)}`)
+    letGo(await this.#call("cloud-access.remove", "DELETE", `${this.#accountPath()}/cloud-access/${encodeURIComponent(id)}`))
   }
 
   /**
@@ -1818,7 +1889,7 @@ export class CloudAccounts {
 
   /** Revokes a key at once. One the account no longer has was revoked already, which is the end this asks for. */
   async revokeApiKey(id: string): Promise<void> {
-    await this.#call("api-keys.revoke", "DELETE", `${KEYS_PATH}/${encodeURIComponent(id)}`, undefined, false, [404])
+    letGo(await this.#call("api-keys.revoke", "DELETE", `${KEYS_PATH}/${encodeURIComponent(id)}`, undefined, false, [404]))
   }
 
   /**
@@ -1847,7 +1918,7 @@ export class CloudAccounts {
 
   /** This device keeps no cloud checkpoint of `thread` any more. */
   async dropCloudCheckpoint(thread: string): Promise<void> {
-    await this.#call("checkpoints.drop", "DELETE", deviceCheckpointPath(await this.#ownDevice(), thread))
+    letGo(await this.#call("checkpoints.drop", "DELETE", deviceCheckpointPath(await this.#ownDevice(), thread)))
   }
 
   /** Every Thread this device keeps a cloud checkpoint of, its newest record each; none from a cloud before the list. */
@@ -2075,7 +2146,7 @@ export class CloudAccounts {
    * background, and a Thread whose base isn't ready yet clones as before.
    */
   async askBases(repositories: CloudRepository[]): Promise<void> {
-    await this.#call("bases.ask", "POST", "/v1/bases", { repositories })
+    letGo(await this.#call("bases.ask", "POST", "/v1/bases", { repositories }))
   }
 
   /**
@@ -2108,7 +2179,7 @@ export class CloudAccounts {
    * are. A gateway from before notices doesn't know the route, and is left alone.
    */
   async attend(attending: boolean): Promise<void> {
-    await this.#call("attention.put", "PUT", "/v1/attention", { attending }, false, [404])
+    letGo(await this.#call("attention.put", "PUT", "/v1/attention", { attending }, false, [404]))
   }
 
   /**
@@ -2314,7 +2385,7 @@ export class CloudAccounts {
 
   /** One browser signed out of the account's pages at once; one already signed out counts as done. */
   async endBrowserSession(id: string): Promise<void> {
-    await this.#call("browsers.end", "DELETE", `/v1/browser-sessions/${encodeURIComponent(id)}`, undefined, false, [404])
+    letGo(await this.#call("browsers.end", "DELETE", `/v1/browser-sessions/${encodeURIComponent(id)}`, undefined, false, [404]))
   }
 
   /** Every browser signed out of the account's pages; the account's devices, this Mac included, stay signed in. */
@@ -2325,14 +2396,14 @@ export class CloudAccounts {
   /** A trusted peer asks this host to apply its own setting. Only this host's connection writes it. */
   async setDeviceApiRuns(id: string, accept: boolean): Promise<{ accept: boolean }> {
     if (id !== await this.deviceId()) throw new CloudAccountError("Only this device can set whether it accepts API runs.")
-    await this.#call("devices.api-runs", "PUT", `/v1/devices/${encodeURIComponent(id)}/api-runs`, { accept })
+    letGo(await this.#call("devices.api-runs", "PUT", `/v1/devices/${encodeURIComponent(id)}/api-runs`, { accept }))
     return { accept }
   }
 
   /** Removing this Mac is signing out; any other device of the account is cut off within seconds. */
   async removeDevice(id: string): Promise<CloudAccount> {
     if (this.#stored?.device.id === id) return this.signOut()
-    await this.#call("devices.remove", "DELETE", `/v1/devices/${encodeURIComponent(id)}`)
+    letGo(await this.#call("devices.remove", "DELETE", `/v1/devices/${encodeURIComponent(id)}`))
     return this.account()
   }
 
@@ -2349,7 +2420,7 @@ export class CloudAccounts {
       // Said first, so the account's other devices stop waiting on this one at once, whether or not the removal lands.
       this.#goingQuiet("sign-out")
       try {
-        await this.#call("devices.remove", "DELETE", `/v1/devices/${encodeURIComponent(stored.device.id)}`, undefined, false, [401, 404])
+        letGo(await this.#call("devices.remove", "DELETE", `/v1/devices/${encodeURIComponent(stored.device.id)}`, undefined, false, [401, 404]))
       } catch (error) {
         this.#options.log?.("cloud sign-out didn't reach the cloud; it's finished later", { error: errorMessage({ error }) })
         unfinished = { version: 1, cloud: stored.cloud, credential: stored.credential, device: stored.device.id }
@@ -2401,18 +2472,24 @@ export class CloudAccounts {
         method: "POST",
         headers: { authorization: `Bearer ${record.credential}`, accept: "application/json" },
         redirect: "error",
-        signal: AbortSignal.timeout(REQUEST_MS),
+        answerMs: REQUEST_MS,
       })
-      if (refreshed.status === 401) return await done()
+      if (refreshed.status === 401) {
+        letGo(refreshed)
+        return await done()
+      }
       if (!refreshed.ok) throw new CloudAccountError(await problemOf(refreshed, "The Mako cloud didn't answer."))
       const { connection } = RefreshSchema.parse(await refreshed.json())
       const removed = await this.#fetch("devices.remove", new URL(`/v1/devices/${encodeURIComponent(record.device)}`, cloud), {
         method: "DELETE",
         headers: { authorization: `Bearer ${connection.token}`, accept: "application/json" },
         redirect: "error",
-        signal: AbortSignal.timeout(REQUEST_MS),
+        answerMs: REQUEST_MS,
       })
-      if (removed.ok || removed.status === 401 || removed.status === 404) return await done()
+      if (removed.ok || removed.status === 401 || removed.status === 404) {
+        letGo(removed)
+        return await done()
+      }
       throw new CloudAccountError(await problemOf(removed, "The Mako cloud didn't answer."))
     } catch (error) {
       this.#options.log?.("cloud sign-out still unfinished; asking again", { error: errorMessage({ error }) })
@@ -2438,6 +2515,8 @@ export class CloudAccounts {
 
   /** A viewer can lose its socket while both of this device's own links keep answering. */
   #checkLinks(reason: "path" | "network"): void {
+    this.#tokenTime = undefined
+    this.#pathAt = performance.now()
     this.#accountLink?.wake(reason)
     this.#runtimeLink?.wake(reason)
     for (const session of this.#sessions) session.wake()
@@ -2463,6 +2542,20 @@ export class CloudAccounts {
     void stale?.destroy().catch(() => undefined)
     this.#resetNetworkBurst()
     this.#checkLinks("network")
+  }
+
+  /**
+   * The round trip a viewer's dial to the cloud is timed at before its connection shows its own: the longest the
+   * account's links show for the path now, or, while neither does (before they open, or between a pause and their
+   * first answer), what asking for the connection's token took. That request reached the same cloud just before, but it
+   * also paid for its own connection and the cloud's work, so it stands in only when nothing closer does. It stands for
+   * a minute, as a link's round trip does, and a wake or a network change drops it: none from then until a link
+   * answers or a token is asked for afresh.
+   */
+  dialRoundTrip(): number | undefined {
+    const from = this.#measuresFrom
+    const token = this.#tokenTime && this.#tokenTime.at >= from && standsAt(this.#tokenTime.at, performance.now()) ? this.#tokenTime.ms : undefined
+    return longest([this.#accountLink?.roundTrip(from), this.#runtimeLink?.roundTrip(from)]) ?? token
   }
 
   /** Whether the account's link is open and heard from within a ping (`CloudLink.heard`). */
@@ -2535,14 +2628,17 @@ export class CloudAccounts {
 
   async #enroll(code: string, verifier: string): Promise<void> {
     const cloud = this.#require()
+    // The enrolment brings the first connection token: what it took times the first dial, as a refresh's would.
+    const asked = performance.now()
     const response = await this.#fetch("devices.enroll", new URL("/v1/devices/enroll", cloud), {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({ code, codeVerifier: verifier }),
       redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_MS),
+      answerMs: REQUEST_MS,
     })
     if (!response.ok) throw new CloudAccountError(await problemOf(response, "Mako couldn't finish signing in. Try again."))
+    this.#tokenAnswered(asked)
     await this.#signedIn(EnrollmentSchema.parse(await response.json()))
   }
 
@@ -2773,6 +2869,8 @@ export class CloudAccounts {
       {
         credential: this.#credential(),
         heartbeatMs: PING_MS,
+        // Its connections are dialed to the address its token comes from, with that token.
+        roundTrip: () => this.dialRoundTrip(),
         onClosing: (_endpoint, reason) => {
           const ending = endingOf(reason)
           if (ending === "removed") void this.#removed()
@@ -2840,14 +2938,27 @@ export class CloudAccounts {
     return this.#tokenRequest
   }
 
+  /**
+   * A request for a connection token, asked at `asked`, was given one now: timed, unless the path changed since. It's
+   * held to a link's round trip's bounds (`measuresPath`, `standsAt`): one that took as long as a pause measured
+   * nothing. Unlike a link, which keeps its earlier measure past a stalled answer, the time before it is dropped too, so
+   * a dial falls back to the most a round trip is taken to be rather than to a time from before the stall.
+   */
+  #tokenAnswered(asked: number): void {
+    if (asked < this.#pathAt) return
+    const now = performance.now()
+    this.#tokenTime = measuresPath(now - asked) ? { ms: now - asked, at: now } : undefined
+  }
+
   async #refresh(): Promise<string> {
     const stored = this.#stored
     if (!stored) throw new Removed()
+    const asked = performance.now()
     const response = await this.#fetch("devices.token", new URL("/v1/devices/token", this.#require()), {
       method: "POST",
       headers: { authorization: `Bearer ${stored.credential}`, accept: "application/json" },
       redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_MS),
+      answerMs: REQUEST_MS,
     })
     if (response.status === 401) {
       const reused = /used somewhere else/.test(await problemOf(response, ""))
@@ -2856,6 +2967,7 @@ export class CloudAccounts {
       throw new Removed()
     }
     if (!response.ok) throw new CloudAccountError(await problemOf(response, "The Mako cloud didn't answer."))
+    this.#tokenAnswered(asked)
     const refreshed = RefreshSchema.parse(await response.json())
     let next: Stored = { ...stored, account: refreshed.account, device: refreshed.device }
     if (this.#stored !== stored || !this.#enrollment || !hasEventScope(next, this.#enrollment)) throw new Removed()
@@ -2905,7 +3017,7 @@ export class CloudAccounts {
       method,
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
       redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_MS),
+      answerMs: REQUEST_MS,
     }
     // This build reads a borrower in no project (a cloud Thread in no repository): the broker leaves none out of its answers.
     if (path.startsWith("/v1/borrow/")) init.headers[PROJECTLESS_READER.header] = PROJECTLESS_READER.value
@@ -2916,16 +3028,25 @@ export class CloudAccounts {
       if (body.span) Object.assign(init.headers, body.span.headers)
       init.body = body.span ? fileSpan(body.file, body.span.start, body.bytes) : body.sent ? Readable.from(countedFile(body.file, body.sent)) : createReadStream(body.file)
       init.duplex = "half"
-      init.signal = AbortSignal.timeout(REQUEST_MS + Math.ceil(body.bytes / UPLOAD_BYTES_PER_MS))
+      init.answerMs = REQUEST_MS + Math.ceil(body.bytes / UPLOAD_BYTES_PER_MS)
     } else if (body !== undefined) {
       init.headers["content-type"] = "application/json"
       init.body = JSON.stringify(body)
     }
     const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers, scope)
-    if (finAdmission(route) && scope !== this.#enrollment) throw new CloudRecoveryError(true)
-    if (checkReply && scope !== this.#enrollment) throw new Removed()
+    // An answer dropped here is never read: its body is let go at once, so it holds no connection (a list on a slow
+    // link answered after a sign-out kept its socket paused, and the pool's close waiting on it).
+    if (finAdmission(route) && scope !== this.#enrollment) {
+      letGo(response)
+      throw new CloudRecoveryError(true)
+    }
+    if (checkReply && scope !== this.#enrollment) {
+      letGo(response)
+      throw new Removed()
+    }
     // The token can lapse between being handed out and arriving; one fresh one settles it.
     if (response.status === 401 && !retried) {
+      letGo(response)
       this.#checkEnrollment(scope)
       if (this.#token?.token === token) this.#token = undefined
       return this.#call(route, method, path, body, true, answers, correlationId, scope)
@@ -2940,6 +3061,16 @@ export class CloudAccounts {
       throw new CloudAccountError(problemWords(ProblemSchema.safeParse(document).data, "The Mako cloud refused that."))
     }
     return response
+  }
+
+  /**
+   * The HTTP client's connections to the cloud: given as long as the slowest path's handshakes take, since a call's own
+   * deadline (`#fetch`) times them by the path's round trip; and trusting the cloud's certificate where its options name
+   * one besides the system's (a test's cloud over TLS).
+   */
+  #agentOptions() {
+    const trust = this.#options.cloudCertificate
+    return { connect: { timeout: CONNECT_MOST_MS, ...(trust && { ca: [...rootCertificates, trust] }) } }
   }
 
   /**
@@ -2963,30 +3094,82 @@ export class CloudAccounts {
       }
     }
     const trace = this.#traces.follow(correlationId)
+    const stopping = hostStopping()?.signal
+    // Until it goes out, it waits as long as a new connection's handshakes take on this path; once out, `answerMs`.
+    const answering = new AbortController()
+    const giveUp = (ms: number) => setTimeout(() => answering.abort(new DOMException("The Mako cloud didn't answer in time.", "TimeoutError")), ms)
+    let deadline = giveUp(Math.max(init.answerMs, connectingWithin(this.dialRoundTrip())))
+    let sent = false
+    trace.onSent = () => {
+      sent = true
+      clearTimeout(deadline)
+      deadline = giveUp(init.answerMs)
+    }
     let response: CloudResponse
     let fresh: Agent | undefined
     let admitting = false
     try {
-      const { Agent, fetch: fetchWith } = await heavy.undici.load("a cloud request")
+      const { Agent, fetch: fetchWith, Response } = await heavy.undici.load("a cloud request")
       if (this.#closed) throw new CloudAccountError("The account connection is closed.")
       this.#checkEnrollment(scope)
       // A refused dial after a switch needs a token. An idle HTTP socket can be as stranded as the
       // links themselves. Isolate this one refresh without interrupting any call already in flight.
       if (route === "devices.token" && this.#freshRefresh) {
         this.#freshRefresh = false
-        fresh = new Agent()
+        fresh = new Agent(this.#agentOptions())
       }
-      const dispatcher = fresh ?? (this.#pool ??= new Agent())
+      const dispatcher = fresh ?? (this.#pool ??= new Agent(this.#agentOptions()))
       // Authentication and local validation are complete. A dropped admission may have allocated a machine.
       admitting = finAdmission(route)
-      response = await fetchWith(url, { ...init, signal: stoppingSignal(init.signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher })
+      // `answering` bounds the wait for the answer's headers; its body is read for as long as it keeps arriving.
+      let status = 0
+      // The call was reported as its answer began, by its status: a caller that reads only that never reads the body,
+      // and would be reported only when the body is let go, fifteen seconds late. A body that then stalls or breaks off
+      // is its own event under the call's ID (`cloud.answer`), so a call is counted once and `failed` stays a 5xx; one
+      // read whole or cancelled slowly says how long it took, which its answer's beginning didn't. A body let go unread
+      // says nothing more.
+      const ended = (end: AnswerEnd) => {
+        const ms = Math.round(performance.now() - started)
+        // A body cut because this host is stopping isn't the cloud's failure.
+        if (end.how === "failed" && stopping?.aborted) return
+        let outcome: "ok" | "stalled" | "failed" = "ok"
+        if (end.how === "stalled" || end.how === "failed") {
+          outcome = end.how
+          this.#options.onAnswer?.({ route, outcome, ...(end.how === "stalled" && { stall: end.stall }), status, receivedBytes: end.received, ms, correlationId })
+        } else if (end.how === "unread" || ms < SLOW_REQUEST_MS) return
+        const said = this.#requestLines.say([route, "body", end.how, status].join("/"))
+        const id = safeCorrelation(correlationId)
+        if (said) this.#options.log?.("cloud request", { route, stage: "body", outcome, body: end.how, ...(end.how === "stalled" && { stall: end.stall }), status,
+          elapsedMs: ms, bodyMs: end.elapsedMs, receivedBytes: end.received, ...(id && { correlationId: id }), repeats: said.repeats })
+      }
+      const scale = this.#options.answerScale ?? 1
+      response = await timedByProgress((signal) => fetchWith(url, { ...init, signal: stoppingSignal(signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher }), {
+        headersBy: answering.signal,
+        stallMs: ANSWER_STALL_MS * scale,
+        slowest: { graceMs: ANSWER_SLOWEST.graceMs * scale, bytesPerSecond: ANSWER_SLOWEST.bytesPerSecond / scale },
+        rebuild: (body, from) => {
+          status = from.status
+          return new Response(body, { status: from.status, statusText: from.statusText, headers: from.headers })
+        },
+        unread: () => new CloudAccountError("The Mako cloud's answer wasn't read in time."),
+        // What it stalled on stays in the call's line (`ended`); the words its caller may show say only what happened.
+        stalled: () => new CloudAccountError("The Mako cloud's answer stopped arriving."),
+        ended,
+      })
     } catch (error) {
       // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.
       report("unreachable", undefined, { reached: trace.describe() })
+      // A connection that didn't open within what the path's measure gave it says the measure is stale: the path slowed
+      // under it. Measures taken before this call began time no more dials, so the next call is given a new connection's
+      // most until one is taken afresh, rather than failing by the same measure for the minute it stands. Nothing is
+      // woken: a working link on the slowed path would fail a wake's short probe and be replaced for nothing.
+      if (!sent && error instanceof Error && connectTimedOut(error)) this.#measuresFrom = Math.max(this.#measuresFrom, started)
       if (admitting) throw new CloudRecoveryError(true)
       if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`)
       throw error
     } finally {
+      clearTimeout(deadline)
+      trace.onSent = undefined
       void fresh?.close().catch(() => undefined)
       trace.end()
     }
@@ -3314,4 +3497,11 @@ async function directSocket(route: DirectRoute, url: URL, token: string, signal:
 
 function routeFields(state: DirectRouteState): Record<string, string | number> {
   return state.via === "direct" ? { via: "direct", kind: state.kind } : { via: "gateway", why: state.why, failures: state.failures }
+}
+
+/** The longest of the round trips that stand, if any does. */
+function longest(roundTrips: Array<number | undefined>): number | undefined {
+  let most: number | undefined
+  for (const ms of roundTrips) if (ms !== undefined && (most === undefined || ms > most)) most = ms
+  return most
 }

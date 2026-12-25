@@ -15,6 +15,8 @@ import { projectLive } from "../src/state/live-projection.ts"
 
 const harness = "codex"
 const frames = (from: number, to: number): RecordRef => ({ file: "mako-streams:codex/rollout-identity.jsonl", ranges: [[from, to]] })
+// The record's place of its `n`th entry, in a record of entries ten bytes apart.
+const recordAt = (n: number): RecordRef => ({ ranges: [[n * 10, n * 10 + 10]] })
 const blocks: Entry[] = [
   { type: "user", requestId: "r1", text: "Look at the image", stream: frames(0, 100) },
   { type: "text", id: "msg_1", text: "On it.", stream: frames(100, 200) },
@@ -350,6 +352,11 @@ const holding = (messages: ChatMessage[], text: string) => messages.find((messag
 
 /** Each entry's block, from where the record's entry `id` is in `entries`: what a reader of them names it by. */
 const blocksFrom = (entries: readonly Entry[], id: string) => entries.slice(entries.findIndex((entry) => entry.id === id)).map((entry) => [entry.id, entry.block])
+/**
+ * The whole record's names from `first` on, as a page beginning there gives them: words it begins at keep their own
+ * name, as thinking only the record holds could open their reply before the page, and take it.
+ */
+const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, first.id!).map(([id, block], index) => [id, index === 0 && first.type === "text" ? undefined : block])
 {
   // Codex streams warnings and retry markers its rollout never keeps, two or three in each turn after its first
   // reply. A later page beginning at a turn's prompt, or inside its reply, names each item as the whole does, and holds
@@ -379,7 +386,7 @@ const blocksFrom = (entries: readonly Entry[], id: string) => entries.slice(entr
     const whole = mergedBase({ ...page, entries: kept, total: kept.length }, turns, turns.length, 0)
     for (const start of [4, 5, 6, 8, 16]) {
       const later = mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: true }, turns, turns.length, 0)
-      assert.deepEqual(blocksFrom(later.base.entries, kept[start]!.id!), blocksFrom(whole.base.entries, kept[start]!.id!),
+      assert.deepEqual(blocksFrom(later.base.entries, kept[start]!.id!), pagedFrom(whole.base.entries, kept[start]!),
         `${warnings} warnings a turn, a page from ${kept[start]!.id}: named as the whole is, with what only the stream holds of its turn`)
     }
   }
@@ -401,7 +408,7 @@ const blocksFrom = (entries: readonly Entry[], id: string) => entries.slice(entr
   const whole = mergedBase({ ...page, entries: kept, total: kept.length }, turns, turns.length, 0)
   for (let start = 1; start < kept.length; start++) {
     const later = mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: true }, turns, turns.length, 0)
-    assert.deepEqual(blocksFrom(later.base.entries, kept[start]!.id!), blocksFrom(whole.base.entries, kept[start]!.id!), `a page from ${kept[start]!.id} names the events the whole does`)
+    assert.deepEqual(blocksFrom(later.base.entries, kept[start]!.id!), pagedFrom(whole.base.entries, kept[start]!), `a page from ${kept[start]!.id} names the events the whole does`)
   }
 }
 {
@@ -420,6 +427,250 @@ const blocksFrom = (entries: readonly Entry[], id: string) => entries.slice(entr
   const later = mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: true }, turns, turns.length, 0)
   assert.ok(later.merge && !later.merge.unaligned, "a later page of 180,000 blocks aligns")
   assert.deepEqual(later.base.entries.map((entry) => entry.block), kept.slice(start).map((_, index) => start + index), "each item named by its block")
+}
+
+{
+  // A page beginning inside a turn, the end of a turn whose start it doesn't hold.
+  const pageOf = (entries: Entry[], start: number, total: number): ThreadPage => ({ ...page, entries, start, total, hasEarlier: start > 0 })
+  const named = (entries: readonly Entry[]) => entries.map((entry) => `${entry.id ?? entry.type}=${entry.block ?? "-"}`).join(" ")
+  // Its item pairs with nothing across the stream's prompt after it: the turn before kept one of its two warnings, this
+  // turn both of its one, and the whole names the second by no block.
+  const warned = (n: number): Entry => ({ type: "event", label: "MCP server failed", detail: "same", stream: turnFrames(n) })
+  const stream: Entry[] = [{ type: "user", requestId: "q0", text: "Ask 0", stream: turnFrames(0) }, warned(1), warned(2),
+    { type: "user", requestId: "q1", text: "Ask 1", stream: turnFrames(3) }, warned(4)]
+  const record: Entry[] = [{ type: "user", id: "@u0", text: "Ask 0", record: recordAt(0) }, { type: "event", id: "@e1", label: "MCP server failed", detail: "same", record: recordAt(1) },
+    { type: "user", id: "@u1", text: "Ask 1", record: recordAt(2) }, { type: "event", id: "@e3", label: "MCP server failed", detail: "same", record: recordAt(3) },
+    { type: "event", id: "@e4", label: "MCP server failed", detail: "same", record: recordAt(4) }]
+  const whole = mergedBase(pageOf(record, 0, 5), stream, stream.length, 0).base.entries
+  assert.equal(named(whole), "@u0=0 @e1=2 @u1=3 @e3=- @e4=4")
+  assert.equal(named(mergedBase(pageOf(record.slice(3), 3, 5), stream, stream.length, 0).base.entries), "@e3=- @e4=4", "a page from the second names no block of the turn before")
+}
+{
+  // Thinking only the record holds begins the page, and a warning only the stream holds follows it: the page holds the
+  // warning, after the thinking, as the whole does.
+  const stream: Entry[] = [{ type: "user", requestId: "q0", text: "Ask 0", stream: turnFrames(0) }, { type: "text", id: "s1", text: "Done 0.", stream: turnFrames(1) },
+    { type: "user", requestId: "q1", text: "Ask 1", stream: turnFrames(2) }, { type: "event", label: "Warning", detail: "server busy", stream: turnFrames(3) },
+    { type: "text", id: "s4", text: "Done 1.", stream: turnFrames(4) }]
+  const record: Entry[] = [{ type: "user", id: "@u0", text: "Ask 0", record: recordAt(0) }, { type: "text", id: "@t0", text: "Done 0.", record: recordAt(1) },
+    { type: "user", id: "@u1", text: "Ask 1", record: recordAt(2) }, { type: "thinking", id: "@k1", text: "Thought", record: recordAt(3) }, { type: "text", id: "@t1", text: "Done 1.", record: recordAt(4) }]
+  const shown = (entries: readonly Entry[]) => entries.map((entry) => entry.id ?? `${entry.type}:${entry.type === "event" ? entry.label : ""}`)
+  const whole = mergedBase({ ...page, entries: record, total: 5 }, stream, stream.length, 0).base.entries
+  const later = mergedBase({ ...page, entries: record.slice(3), start: 3, total: 5, hasEarlier: true }, stream, stream.length, 0).base.entries
+  assert.deepEqual(shown(later), shown(whole.slice(3)), "the page holds the warning after its thinking")
+}
+{
+  // A turn cut off under a call that never returned, which Codex's rollout never keeps: a page beginning inside it
+  // names the calls before it as the whole does, and holds the cut call where the whole does.
+  const call = (id: string, n: number, unfinished?: true): Entry => ({ type: "tool", id, name: "exec_command", status: unfinished ? "in_progress" : "completed", input: "ls", output: "ok", stream: turnFrames(n), ...unfinished && { unfinished } })
+  const stream: Entry[] = [{ type: "user", requestId: "k0", text: "Ask 0", stream: turnFrames(0) }, { type: "text", id: "s1", text: "Done 0.", stream: turnFrames(1) },
+    { type: "user", requestId: "k1", text: "Ask 1", stream: turnFrames(2) }, call("k1a", 3), call("k1b", 4), call("k1c", 5, true)]
+  const kept = (entry: Entry, n: number): Entry => ({ ...entry, stream: undefined, record: recordAt(n) })
+  const record: Entry[] = [{ type: "user", id: "@u0", text: "Ask 0", record: recordAt(0) }, { type: "text", id: "@t0", text: "Done 0.", record: recordAt(1) },
+    { type: "user", id: "@u1", text: "Ask 1", record: recordAt(2) }, kept(call("k1a", 3), 3), kept(call("k1b", 4), 4)]
+  const cutOff = new Set(["k1"])
+  const whole = mergedBase({ ...page, entries: record, total: 5 }, stream, stream.length, 0, { cutOff }).base.entries
+  const later = mergedBase({ ...page, entries: record.slice(3), start: 3, total: 5, hasEarlier: true }, stream, stream.length, 0, { cutOff }).base.entries
+  assert.deepEqual(later.map((entry) => [entry.id, entry.block]), whole.slice(3).map((entry) => [entry.id, entry.block]), "the page names the calls before the cut one, and holds it")
+  assert.equal(later.at(-1)?.id, "k1c")
+}
+{
+  // A turn its record splits where its stream doesn't, at a turn the provider began that only the record holds: a page
+  // beginning before the split names what came on both sides of it, as the whole does.
+  const stream: Entry[] = [{ type: "user", requestId: "p0", text: "Ask 0", stream: turnFrames(0) }, { type: "event", label: "Note", detail: "A", stream: turnFrames(1) },
+    { type: "event", label: "Note", detail: "B", stream: turnFrames(2) }, { type: "user", requestId: "p1", text: "Ask 1", stream: turnFrames(3) },
+    { type: "text", id: "s1", text: "Done 1.", stream: turnFrames(4) }]
+  const record: Entry[] = [{ type: "user", id: "@u0", text: "Ask 0", record: recordAt(0) }, { type: "event", id: "@ta", label: "Note", detail: "A", record: recordAt(1) },
+    { type: "provider-turn", id: "@p", reason: "A background command finished", record: recordAt(2) }, { type: "event", id: "@tb", label: "Note", detail: "B", record: recordAt(3) },
+    { type: "user", id: "@u1", text: "Ask 1", record: recordAt(4) }, { type: "text", id: "@t1", text: "Done 1.", record: recordAt(5) }]
+  const named = (entries: readonly Entry[]) => entries.map((entry) => [entry.id, entry.block])
+  const whole = mergedBase({ ...page, entries: record, total: 6 }, stream, stream.length, 0).base.entries
+  assert.deepEqual(whole.find((entry) => entry.id === "@ta")?.block, 1, "the whole names what came before the split")
+  const later = mergedBase({ ...page, entries: record.slice(1), start: 1, total: 6, hasEarlier: true }, stream, stream.length, 0).base.entries
+  assert.deepEqual(named(later), named(whole.slice(1)), "and so does a page beginning with it")
+  // The walk pairs the turn's prompt, and ends there: what the page holds before it is another turn's, whose items it
+  // can't pair from the turn's end. A note the turn before streamed and the one before that kept pairs with neither.
+  const prior: Entry[] = [{ type: "user", requestId: "py", text: "Ask Y" }, { type: "user", requestId: "pz", text: "Ask Z" }, { type: "event", label: "Note", detail: "N" }]
+  const before: Entry[] = [{ type: "user", id: "@uy", text: "Ask Y" }, { type: "event", id: "@n", label: "Note", detail: "N" }, { type: "user", id: "@uz", text: "Ask Z" }]
+  const longer = [...prior, ...stream].map((entry, index): Entry => ({ ...entry, stream: turnFrames(index) }))
+  const kept = [...before, ...record].map((entry, index): Entry => ({ ...entry, record: recordAt(index) }))
+  const all = mergedBase({ ...page, entries: kept, total: kept.length }, longer, longer.length, 0).base.entries
+  assert.equal(all.find((entry) => entry.id === "@n")?.block, undefined, "the whole names the note by no block")
+  const from = mergedBase({ ...page, entries: kept.slice(1), start: 1, total: kept.length, hasEarlier: true }, longer, longer.length, 0).base.entries
+  assert.equal(from.find((entry) => entry.id === "@n")?.block, undefined, "nor does a page beginning with it")
+}
+{
+  // What streamed between the page's first item and its turn's end that its record never holds, so the page walks over
+  // it to pair what came before: Mako's /review prompt, which Codex never keeps, inside the turn; a turn Devin failed
+  // before its model answered, sent again, right after it. The page names what the whole does.
+  const note = (detail: string, n: number): Entry => ({ type: "event", label: "Note", detail, stream: turnFrames(n) })
+  const kept = (entry: Entry, id: string, n: number): Entry => ({ ...entry, id, stream: undefined, record: recordAt(n) })
+  const named = (entries: readonly Entry[]) => entries.map((entry) => [entry.id, entry.block])
+  const cases: [string, Entry[], ReadonlySet<string>][] = [
+    ["codex", [{ type: "user", requestId: "r0", text: "Ask 0", stream: turnFrames(0) }, note("A", 1),
+      { type: "user", requestId: "r1", text: "Review the change", command: "review", stream: turnFrames(2) }, note("B", 3)], new Set()],
+    ["devin", [{ type: "user", requestId: "r0", text: "Ask 0", stream: turnFrames(0) }, note("A", 1), note("B", 3),
+      { type: "user", requestId: "r1", text: "Ask 1", stream: turnFrames(4) }], new Set(["r1"])],
+  ]
+  for (const [harness, before, cutOff] of cases) {
+    const stream: Entry[] = [...before, { type: "user", requestId: "r2", text: "Ask 1", stream: turnFrames(5) }, note("C", 6)]
+    const record: Entry[] = [{ type: "user", id: "@u0", text: "Ask 0", record: recordAt(0) }, kept(note("A", 0), "@a", 1), kept(note("B", 0), "@b", 2),
+      { type: "user", id: "@u1", text: "Ask 1", record: recordAt(3) }, kept(note("C", 0), "@c", 4)]
+    const pageOf = (start: number): ThreadPage => ({ ...page, ref: { ...page.ref, harness }, entries: record.slice(start), start, total: record.length, hasEarlier: start > 0 })
+    const whole = mergedBase(pageOf(0), stream, stream.length, 0, { cutOff }).base.entries
+    assert.deepEqual(named(whole.filter((entry) => entry.record)), [["@u0", 0], ["@a", 1], ["@b", stream.findIndex((entry) => entry.type === "event" && entry.detail === "B")], ["@u1", stream.length - 2], ["@c", stream.length - 1]], `${harness}: the whole names each`)
+    assert.deepEqual(named(mergedBase(pageOf(1), stream, stream.length, 0, { cutOff }).base.entries), named(whole.slice(whole.findIndex((entry) => entry.id === "@a"))),
+      `${harness}: a page from the first note names both, as the whole does`)
+  }
+}
+{
+  // A turn Devin failed before its model answered, sent again, whose record words the prompt otherwise: the record's
+  // prompt is the retry's, never the failed request's, though both said it alike.
+  const stream: Entry[] = [{ type: "user", requestId: "v0", text: "Ask 0", stream: turnFrames(0) }, { type: "event", label: "Note", detail: "A", stream: turnFrames(1) },
+    { type: "user", requestId: "v1", text: "Ask 1", stream: turnFrames(2) }, { type: "user", requestId: "v2", text: "Ask 1", stream: turnFrames(3) }]
+  const record: Entry[] = [{ type: "user", id: "@vu0", text: "Ask 0", record: recordAt(0) }, { type: "event", id: "@va", label: "Note", detail: "A", record: recordAt(1) },
+    { type: "user", id: "@vu1", text: "Ask one", record: recordAt(2) }]
+  const whole = mergedBase({ ...page, ref: { ...page.ref, harness: "devin" }, entries: record, total: record.length }, stream, stream.length, 0, { cutOff: new Set(["v1"]) }).base.entries
+  assert.equal(whole.find((entry) => entry.id === "@vu1")?.block, 3, "the record's prompt is the retry")
+}
+{
+  // A long turn cut off under a call that never returned, which a later page begins inside, past where its alignment
+  // reaches back to: the page names the calls before the cut one as the whole does, and holds it.
+  const calls = 2_100
+  const call = (n: number, unfinished?: true): Entry => ({ type: "tool", id: `lc${n}`, name: "exec_command", status: unfinished ? "in_progress" : "completed", input: "ls", output: "ok", ...unfinished && { unfinished } })
+  const stream: Entry[] = [{ type: "user", requestId: "l0", text: "Ask 0", stream: turnFrames(0) }]
+  const record: Entry[] = [{ type: "user", id: "@lu0", text: "Ask 0", record: { ranges: [[0, 10]] } }]
+  for (let n = 0; n < calls; n++) {
+    stream.push({ ...call(n), stream: turnFrames(n + 1) })
+    record.push({ ...call(n), record: recordAt(n + 1) })
+  }
+  stream.push({ ...call(calls, true), stream: turnFrames(calls + 1) })
+  const cutOff = new Set(["l0"])
+  const start = calls - 50
+  const later = mergedBase({ ...page, entries: record.slice(start), start, total: record.length, hasEarlier: true }, stream, stream.length, 0, { cutOff }).base.entries
+  assert.deepEqual(later.map((entry) => entry.block), [...record.slice(start).map((_, index) => start + index), calls + 1], "the page names its calls, and holds the cut one")
+}
+{
+  // Pages read in every order, under each harness's declared differences, against the whole record: random turns whose
+  // record keeps fewer copies of what streamed, changes its words, adds thinking and markers, and lacks what the
+  // harness declares only its stream holds or a turn cut off under it, prompts saying the same again. However a page
+  // begins, and whichever pages a desk read before it, the desk holds no name twice, and every name a page gives is the
+  // whole's or the page's own (`native-…`): no item of a page stands for a block the whole record names otherwise.
+  // What each harness declares its record never keeps: the labels of events only its stream holds, whether retries are
+  // among them, whether its record marks a stop, and what of a turn cut off its record lacks.
+  interface Declared { only: string[]; retries: boolean; stop: boolean; cut: Entry["type"][]; failed: boolean }
+  const declares = {
+    codex: { only: ["Warning"], retries: true, stop: true, cut: ["tool"], failed: false },
+    claude: { only: ["Warning", "Notice", "Rate limited"], retries: true, stop: true, cut: ["tool", "text"], failed: false },
+    devin: { only: [], retries: true, stop: false, cut: ["tool", "text", "user"], failed: true },
+    grok: { only: [], retries: true, stop: true, cut: ["tool", "text"], failed: false },
+    opencode: { only: [], retries: true, stop: true, cut: [], failed: false },
+    cursor: { only: [], retries: false, stop: true, cut: [], failed: false },
+    antigravity: { only: [], retries: false, stop: false, cut: [], failed: false },
+  } satisfies Record<string, Declared>
+  const TRIALS = 24
+  let seed = 3
+  const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
+  const below = (n: number) => Math.floor(random() * n)
+  const desk = (name: string, entries: readonly Entry[], stream: readonly Entry[]) => projectLive({ blocks: [...stream], baseCoveredBlocks: stream.length,
+    base: { ...page, ref: { ...page.ref, harness: name }, entries: [...entries], start: 0, total: entries.length }, session: { status: "ready", harness: name } }).messages
+  const identity = (entry: Entry) => `${entry.type}:${entry.id ?? ""}`
+  // A desk holds no message or call named twice; each item it was given a block for is the item the whole names by it.
+  const checked = (what: string, entries: readonly Entry[], stream: readonly Entry[], name: string, whole: ReadonlyMap<number, string>) => {
+    for (const entry of entries) if (entry.block !== undefined)
+      assert.equal(whole.get(entry.block), identity(entry), `${what}: ${identity(entry)} stands for block ${entry.block} as on the whole record`)
+    const messages = desk(name, entries, stream)
+    const ids = messages.map((message) => message.id)
+    const calls = messages.flatMap((message) => message.blocks.flatMap((block) => block.type === "toolCall" ? [block.id] : []))
+    assert.equal(new Set(ids).size, ids.length, `${what}: no message named twice (${ids.join(" ")})`)
+    assert.equal(new Set(calls).size, calls.length, `${what}: no call named twice`)
+  }
+  let pages = 0
+  for (const [name, declared] of Object.entries<Declared>(declares)) for (let trial = 0; trial < TRIALS; trial++) {
+    const stream: Entry[] = [], kept: Entry[] = []
+    const cutOff = new Set<string>()
+    let block = 0
+    const streamed = (entry: Entry) => stream.push({ ...entry, stream: turnFrames(block++) })
+    const recorded = (entry: Entry) => kept.push({ ...entry, record: recordAt(kept.length) })
+    for (let turn = 0, turns = 2 + below(6); turn < turns; turn++) {
+      const ask = `Ask ${below(3)}`
+      // A turn that failed before its model answered, sent again: the record keeps nothing of it.
+      if (declared.failed && random() < 0.15) {
+        cutOff.add(`f${turn}`)
+        streamed({ type: "user", requestId: `f${turn}`, text: ask })
+      }
+      const cut = declared.cut.length > 0 && random() < 0.12
+      if (cut) cutOff.add(`q${turn}`)
+      streamed({ type: "user", requestId: `q${turn}`, text: ask })
+      recorded({ type: "user", id: `@u${turn}`, text: ask })
+      for (let item = 0, items = 1 + below(6); item < items; item++) {
+        const kind = random()
+        if (kind < 0.25) {
+          const words = `Done ${below(3)}.`
+          // Thinking that streamed empty, which the record keeps or not.
+          if (random() < 0.1) {
+            streamed({ type: "thinking", text: "" })
+            if (random() < 0.5) recorded({ type: "thinking", id: `@z${kept.length}`, text: "" })
+          }
+          streamed({ type: "text", id: `s${block}`, text: words })
+          if (random() < 0.92) recorded({ type: "text", id: `@t${kept.length}`, text: random() < 0.06 ? `${words} more` : words })
+        } else if (kind < 0.45) {
+          const id = `c${turn}.${item}`
+          streamed({ type: "tool", id, name: "exec_command", status: "completed", input: "ls", output: "ok" })
+          recorded({ type: "tool", id, name: "exec_command", status: "completed", input: "ls", output: "ok" })
+        } else if (kind < 0.55) {
+          // What the harness declares only its stream holds.
+          const only = [...declared.only.map((label) => ({ label })), { label: "MCP server failed", detail: "docs", setup: true as const },
+            ...declared.retries ? [{ label: "Retrying", retries: { count: 1, outcome: "recovered" as const } }] : []]
+          streamed({ type: "event", ...only[below(only.length)]! })
+        } else if (kind < 0.78) {
+          const label = random() < 0.5 ? "Note" : "MCP server failed"
+          for (let copy = 0, copies = 1 + below(3); copy < copies; copy++) streamed({ type: "event", label, detail: "same" })
+          for (let copy = 0, copies = below(3); copy < copies; copy++) recorded({ type: "event", id: `@e${kept.length}`, label, detail: "same" })
+        } else if (kind < 0.92) recorded({ type: "thinking", id: `@k${kept.length}`, text: `Thought ${below(2)}` })
+        else if (declared.stop) recorded({ type: "event", id: `@s${kept.length}`, label: "Interrupted" })
+      }
+      // Cut off under a call that never returned: the record keeps neither it nor, where declared, the words before it.
+      if (cut) {
+        if (declared.cut.includes("text")) streamed({ type: "text", id: `s${block}`, text: "Looking" })
+        streamed({ type: "tool", id: `cut${turn}`, name: "exec_command", status: "in_progress", input: "sleep", unfinished: true })
+      }
+    }
+    const merged = (start: number) => mergedBase({ ...page, ref: { ...page.ref, harness: name }, entries: kept.slice(start), start, total: kept.length, hasEarlier: start > 0 },
+      stream, stream.length, 0, { cutOff })
+    const whole = merged(0)
+    assert.ok(whole.merge && !whole.merge.unaligned, `${name} trial ${trial}: the whole record aligns`)
+    const stamps = new Map(whole.base.entries.flatMap((entry) => entry.block === undefined ? [] : [[entry.block, identity(entry)] as const]))
+    assert.equal(stamps.size, whole.base.entries.filter((entry) => entry.block !== undefined).length, `${name} trial ${trial}: the whole names no block twice`)
+    checked(`${name} trial ${trial}, the whole`, whole.base.entries, stream, name, stamps)
+    const read = [whole.base.entries]
+    for (let start = 1; start < kept.length; start++) {
+      read.push(merged(start).base.entries)
+      pages++
+    }
+    // Each page alone, and each read after the ones it began after: a later page, then one before it, then another. A
+    // page read in adds its entries before the first of the page after it, which keeps its own.
+    const upTo = (entries: readonly Entry[], start: number) => entries.slice(0, entries.findIndex((entry) => entry.id === kept[start]!.id))
+    const from = (entries: readonly Entry[], start: number) => entries.slice(entries.findIndex((entry) => entry.id === kept[start]!.id))
+    for (let start = 1; start < kept.length; start++) {
+      const what = `${name} trial ${trial}, the page from ${start}`
+      assert.deepEqual(read[start]!.filter((entry) => entry.record).map((entry) => entry.id), kept.slice(start).map((entry) => entry.id), `${what}: every entry of the page, in order`)
+      checked(what, read[start]!, stream, name, stamps)
+      // Each prompt here is said alike on both sides, so a page's prompts pair back to one its stream's never does (a
+      // turn cut off under Devin), and from the first after it the page reads as the whole does.
+      const prompts = kept.flatMap((entry, index) => index >= start && entry.type === "user" ? [index] : [])
+      const unpaired = prompts.findLastIndex((index) => declared.cut.includes("user") && cutOff.has(`q${kept[index]!.id!.slice(2)}`))
+      const prompt = prompts[unpaired + 1] ?? -1
+      if (prompt >= 0) assert.deepEqual(from(read[start]!, prompt).map((entry) => [entry.id, entry.block]), from(whole.base.entries, prompt).map((entry) => [entry.id, entry.block]),
+        `${what}: from its first prompt on, named as the whole is`)
+      const earlier = below(start)
+      const then = [...upTo(read[earlier]!, start), ...read[start]!]
+      checked(`${what} then from ${earlier}`, then, stream, name, stamps)
+      if (!earlier) continue
+      const earliest = below(earlier)
+      checked(`${what}, ${earlier} and ${earliest}`, [...upTo(read[earliest]!, earlier), ...from(then, earlier)], stream, name, stamps)
+    }
+  }
+  assert.ok(pages > 2000, "the pages read")
 }
 
 // The stamp crosses builds either way, as the journal, the daemon's copies and the wire carry entries: a build from

@@ -61,12 +61,12 @@ test("a copy written from its first changed byte, and captured hashing only what
     const file = join(root, "claude", "a.copy")
     const temporary = `${file}.tmp`
     await mkdir(join(root, "claude"), { recursive: true })
-    const options = { newestOnly: true, fileDigests: false }
+    const options = { newestOnly: true, fileDigests: false, copyLayout: true }
     const store = new RecordStore(join(folder, "store"), new NativeStores(true, join(folder, "restored")), options)
     // The same file captured whole each time, into a store of its own: a capture that can't take the writer's word.
     const whole = new RecordStore(join(folder, "whole"), new NativeStores(true, join(folder, "restored-whole")), options)
     // And into a store that keeps digests, as every store did before: it reads the file whole, writer's word or not.
-    const digested = new RecordStore(join(folder, "digested"), new NativeStores(true, join(folder, "restored-digested")), { newestOnly: true })
+    const digested = new RecordStore(join(folder, "digested"), new NativeStores(true, join(folder, "restored-digested")), { newestOnly: true, copyLayout: true })
     const records = { roots: [{ name: "copy", path: root }], files: [file], databases: [] }
     const capture = (target, rewritten) => target.capture({ harness: "claude", nativeId: "a", home: root, records, ...rewritten && { rewritten } })
 
@@ -165,7 +165,7 @@ test("a capture takes a writer's word on what it kept only for the file it last 
     const file = join(root, "claude", "b.copy")
     const temporary = `${file}.tmp`
     await mkdir(join(root, "claude"), { recursive: true })
-    const store = new RecordStore(join(folder, "store"), new NativeStores(true, join(folder, "restored")), { newestOnly: true, fileDigests: false })
+    const store = new RecordStore(join(folder, "store"), new NativeStores(true, join(folder, "restored")), { newestOnly: true, fileDigests: false, copyLayout: true })
     const records = { roots: [{ name: "copy", path: root }], files: [file], databases: [] }
     const entries = Array.from({ length: 300 }, (_, n) => Buffer.from(JSON.stringify({ n, text: randomBytes(1500).toString("hex") })))
     const header = (n) => JSON.stringify({ copy: 1, stamp: `n:${n}` })

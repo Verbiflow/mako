@@ -52,6 +52,20 @@ const STREAM_BEHIND_BYTES = 8 * 1024 * 1024
  * batches add only a notice, so only a reader that has stopped reading gets here.
  */
 const STREAM_LOST_BYTES = 64 * 1024 * 1024
+
+/** Who to tell a client's moment to: `add` returns what removes the listener again. */
+function clientListeners() {
+  const listeners = new Set<(client: string) => void>()
+  return {
+    add(listener: (client: string) => void): () => void {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    tell(client: string) {
+      for (const listener of listeners) listener(client)
+    },
+  }
+}
 /**
  * What a window's stream may hold unsent and still be told what waits ahead of a batch (`windowEvent`). A window that
  * reads as it's written holds nothing; one that doesn't hears the batches alone, at their own pace, until it has caught
@@ -69,9 +83,21 @@ const proofOf = (request: IncomingMessage): SocketCall => {
 /** One client's subscription to `/events`. */
 type EventStream = {
   id: string
-  /** Only the newest non-observer stream may own this window's sampling demand; older streams never regain it. */
+  /** Only the newest window stream may own this window's sampling demand; older streams never regain it. */
   current: boolean
   client: string
+  /**
+   * A desk window: it holds drafts, so a stopping host asks it to save them and waits for its word (`windows`). Its
+   * reader said so (`x-mako-window-stream`), or it's an older desk (`older`).
+   */
+  window: boolean
+  /**
+   * A desk from before readers said what they are: it said nothing, and asked for history, as every desk did. So did a
+   * few older dev scripts (docs/updates-and-exit.md). A stopping host waits for its word, or for the desk to end its
+   * last stream itself (`olderLeft`).
+   */
+  older: boolean
+  /** Its reader said it only watches for another (`x-mako-observer`: another host, an agent view): it holds nothing. */
   observer: boolean
   history: boolean
   eventLimit: number
@@ -172,6 +198,8 @@ export async function startWebHost(
   const subscribersChanged = () => subscribed.set(streams.size > 0 || outlet !== undefined)
   subscribersChanged()
   const releases = new Map<string, ReturnType<typeof setTimeout>>()
+  const olderLeft = clientListeners()
+  const windowStarted = clientListeners()
   const pending = new Set<ServerResponse>()
   const media = new Map<ServerResponse, string>()
   const videoReads = new Map<ServerResponse, string>()
@@ -305,22 +333,32 @@ export async function startWebHost(
       const requestedLimit = Number(request.headers["x-mako-event-limit"])
       const eventLimit = Number.isSafeInteger(requestedLimit) && requestedLimit >= 64 * 1024 && requestedLimit <= 32 * 1024 * 1024
         ? requestedLimit : 512 * 1024
-      const observer = request.headers["x-mako-observer"] === "1"
-      if (!observer) for (const previous of streams.values()) if (previous.client === clientId) previous.current = false
-      const stream: EventStream = { id: randomUUID(), current: !observer, client: clientId, observer,
-        history: request.headers["x-mako-history"] === "1", eventLimit,
+      // Every reader of this build says what it is (`subscribeRuntime`'s `role`): a window, a follower (a script, the
+      // CLI, an agent's tool: it holds the host up and is never waited for) or an observer. One that says nothing is
+      // from an older build: a desk if it asked for history, else a script, which is followed.
+      const history = request.headers["x-mako-history"] === "1"
+      const observer = request.headers["x-mako-window-stream"] !== "1" && request.headers["x-mako-observer"] === "1"
+      const older = history && !["x-mako-window-stream", "x-mako-follower", "x-mako-observer"].some((said) => request.headers[said] === "1")
+      const isWindow = older || request.headers["x-mako-window-stream"] === "1"
+      if (isWindow) for (const previous of streams.values()) if (previous.client === clientId) previous.current = false
+      const stream: EventStream = { id: randomUUID(), current: isWindow, client: clientId, window: isWindow, older, observer, history, eventLimit,
         live: saidLiveForm(request.headers[LIVE_FORM_HEADER]?.toString()), openedAt: Date.now(), missedBytes: 0 }
       streams.set(response, stream)
       subscribersChanged()
+      if (isWindow) windowStarted.tell(clientId)
       response.once("close", () => {
         streams.delete(response)
         // After the host's close it's the host leaving, which every client hears; any other end is a window re-attaching.
-        const said = { client: clientId, observer: stream.observer, livedMs: Date.now() - stream.openedAt,
+        const said = { client: clientId, window: stream.window, older: stream.older, observer: stream.observer, livedMs: Date.now() - stream.openedAt,
           why: stream.ending?.why ?? (closed ? "the host closed" : "the client left"),
           queuedBytes: stream.ending?.queuedBytes ?? response.writableLength, ...stream.missed && { missedConversations: stream.missed.size } }
         if (stream.ending) hostWarn("stream", "a client's event stream ended", said)
         else hostLog("stream", "a client's event stream ended", said)
         subscribersChanged()
+        // Only the desk's own going is its word. A stream the host ended, closing or letting go a reader that stopped
+        // reading, says nothing of the desk, which may still be saving or reconnect and hear the request again.
+        if (stream.older && !stream.ending && !closed && ![...streams.values()].some((entry) => entry.client === clientId && entry.window))
+          olderLeft.tell(clientId)
         if (!closed && client.data && ![...streams.values()].some((entry) => entry.client === clientId)) {
           const timer = setTimeout(() => { releases.delete(clientId); disconnected?.(clientId) }, 5_000)
           timer.unref()
@@ -393,6 +431,10 @@ export async function startWebHost(
         // that a dropped call was settled rather than repeated.
         if (attempt !== undefined && attempt > 1) hostLog("rpc", "replayed call", { channel: isHostChannel(channel) ? channel : "unknown", attempt, correlationId: origin })
         reached = true
+        // A desk that boots has only now begun to listen, though its stream may have been open for a while (a window
+        // still loading, or reloaded with its stream kept): told before the boot is answered, so a stopping host's
+        // request reaches it.
+        if (channel === "mako:boot") windowStarted.tell(clientId)
         const value = await invoke(
           channel,
           args,
@@ -525,13 +567,26 @@ export async function startWebHost(
   }
   return {
     windowEvent: sendWindows,
+    /** The clients reading as more than observers, windows and followers alike: what holds a profile host up. */
     clients: () => [...new Set([...streams.values()].filter((entry) => !entry.observer).map((entry) => entry.client))],
+    /** The clients with a desk window open, older desks included: the ones a stopping host waits for to save their drafts. */
+    windows: () => [...new Set([...streams.values()].filter((entry) => entry.window).map((entry) => entry.client))],
+    /**
+     * Calls `left` with an older desk's client once it ends its last window stream itself: it can't answer a stopping
+     * host now. A stream the host ended (its close, or a reader let go for not reading) is never told.
+     */
+    olderLeft: olderLeft.add,
+    /**
+     * Calls `started` with a client each time it may have begun to listen without hearing what came before: a window
+     * opening a stream (a reconnect or a reload included), or any client's desk booting.
+     */
+    windowStarted: windowStarted.add,
     /** The newest real window stream for this client, replaced even when a reload reuses its client ID. */
     windowStream: (client: string): string | undefined => {
       // Anonymous readers share "web"; they cannot own one another's persistent demand.
       if (client === "web") return undefined
       let id: string | undefined
-      for (const stream of streams.values()) if (stream.client === client && stream.current && !stream.observer) id = stream.id
+      for (const stream of streams.values()) if (stream.client === client && stream.current && stream.window) id = stream.id
       return id
     },
     /**
@@ -542,7 +597,7 @@ export async function startWebHost(
       // Anonymous readers share "web": one of them hidden says nothing of the others.
       if (client === "web") return false
       let found: EventStream | undefined
-      for (const stream of streams.values()) if (stream.client === client && stream.current && !stream.observer) found = stream
+      for (const stream of streams.values()) if (stream.client === client && stream.current && stream.window) found = stream
       if (!found) return false
       found.hidden = !shown
       return true

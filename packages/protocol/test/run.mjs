@@ -1592,6 +1592,8 @@ describe("direct route selection", () => {
 
   async function measured(t, gatewayMs) {
     t.mock.timers.enable({ apis: ["setTimeout", "Date"] })
+    // Round trips are read on the monotonic clock, which the mock timers don't move.
+    t.mock.method(performance, "now", () => Date.now())
     const tick = async (ms) => {
       t.mock.timers.tick(ms)
       await turn()
@@ -1706,7 +1708,11 @@ describe("direct route selection", () => {
     t.mock.method(local, "close", () => {})
     session.wake()
     await turn()
-    await tick(3_000)
+    // The wake's 3 s run past the round trip the route's two probes measured on its socket, answered in 3 and 4 ms:
+    // smoothed 3.125 ms, varying by 1.375 ms (RFC 6298), so 8.625 ms.
+    await tick(3_000 + 8.6)
+    assert.notEqual(session.routeOf(laptop.runtimeId).why, "unreachable")
+    await tick(0.05)
     assert.equal(session.routeOf(laptop.runtimeId).why, "unreachable")
     assert.equal((await pending).problem.outcome, "unknown")
     peer.send(encodeGatewayClientFrame({ type: "reply", reply: answer(operation, "late") }))

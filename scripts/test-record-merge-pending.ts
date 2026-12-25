@@ -1,0 +1,273 @@
+/**
+ * A turn's record merge never keeps a base over a live block still waiting for its batch. An update the harness sends
+ * while the record is read waits in the conversation's queue for its frame, not in its blocks, so a merge that checks
+ * only the snapshot can't see it. Past what the record covers, a block from a turn means the record may already hold
+ * it: the merge would keep a base with it, and the queued block would then land after that base, twice in the
+ * conversation. Sent before the read, the same update makes the merge wait, and the conversation holds it once. An
+ * update to a block the merge covers changes nothing it keeps, so that merge lands, as it does when the update is sent
+ * before the read: a call streaming its output while a window reads doesn't hold the history where it was.
+ */
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import type { ThreadPage } from "@mako/sessions"
+import type { Entry } from "@mako/sessions/entries"
+import type { LiveUpdate } from "@mako/sessions/live-content"
+import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import { capturedThread } from "@mako/host/conversations/live-context"
+import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
+import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
+import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
+import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
+import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
+import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
+
+const waitFor = async (check: () => boolean, message: string) => {
+  for (let i = 0; i < 400 && !check(); i++) await delay(5)
+  assert.ok(check(), message)
+}
+
+/** What the harness sends after the turn, as its record gains it, and the entries of it a reader looks for. */
+interface Late {
+  updates: LiveUpdate[]
+  recorded(entries: Entry[]): Entry[]
+  is(entry: Entry): boolean
+  /** A notice the session gave as it opened stands past what the merge covers, as a merge allows. */
+  opening?: true
+  /** A batch the harness sent, and its record gained, before `updates`: flushed before the read. */
+  first?: Pick<Late, "updates" | "recorded">
+}
+
+/** A call the turn didn't make: a block past what the merge covers. */
+const lateCall: Late = {
+  updates: [{ kind: "tool", id: "call-late", title: "Note", name: "Note", status: "completed", output: "noted" }],
+  recorded: (entries) => [...entries, { type: "tool", id: "call-late", name: "Note", status: "completed", input: "" }],
+  is: (entry) => entry.type === "tool" && entry.id === "call-late",
+}
+/** A message the turn didn't say: a block past what the merge covers. */
+const lateWords: Late = {
+  updates: [{ kind: "text", id: "late", text: "One more thing." }],
+  recorded: (entries) => [...entries, { type: "text", id: "late", text: "One more thing." }],
+  is: (entry) => entry.type === "text" && entry.text === "One more thing.",
+}
+/** More output of the turn's call, still running: a block the merge covers. */
+const moreOutput: Late = {
+  updates: [{ kind: "tool-update", id: "watch", output: "first line\nsecond line" }],
+  recorded: (entries) => entries.map((entry) => entry.type === "tool" && entry.id === "watch" ? { ...entry, output: "first line\nsecond line" } : entry),
+  is: (entry) => entry.type === "tool" && entry.id === "watch",
+}
+/** More output of the turn's call and a message it didn't say, in one batch: the message is past what the merge covers. */
+const outputAndWords: Late = {
+  updates: [{ kind: "tool-update", id: "watch", output: "first line\nsecond line" }, ...lateWords.updates],
+  recorded: (entries) => lateWords.recorded(moreOutput.recorded(entries)),
+  is: lateWords.is,
+}
+/** The turn's answer said again in other words: a block the merge covers, replaced in place. */
+const answerAgain: Late = {
+  updates: [{ kind: "text", id: "a0", text: "Answer 0, put better", replace: true }],
+  recorded: (entries) => entries.map((entry) => entry.type === "text" && entry.id === "a0" ? { ...entry, text: "Answer 0, put better" } : entry),
+  is: (entry) => entry.type === "text" && entry.text === "Answer 0, put better",
+}
+
+/**
+ * The turn's answer withdrawn and another said in one batch, past an opening notice: the count of blocks stays, and
+ * the new one lands past what the merge covers.
+ */
+const saidInstead: Late = {
+  updates: [{ kind: "retract", ids: ["a0"] }, { kind: "text", id: "late", text: "One more thing." }],
+  recorded: (entries) => [...entries, { type: "text", id: "late", text: "One more thing." }],
+  is: (entry) => entry.type === "text" && entry.text === "One more thing.",
+  opening: true,
+}
+
+/** The turn's answer withdrawn, as its record drops it: blocks only go, so nothing can land after the base twice. */
+const withdrawn: Late = {
+  updates: [{ kind: "retract", ids: ["a0"] }],
+  recorded: (entries) => entries.filter((entry) => !(entry.type === "text" && entry.id === "a0")),
+  is: (entry) => entry.type === "text" && entry.text === "Answer 0",
+}
+
+/**
+ * A message past what the merge covers, then withdrawn in a later batch as its record drops it: nothing the merge covers
+ * went, so what it covers stays, and the turn's answer stays under it.
+ */
+const saidThenWithdrawn: Late = {
+  first: lateWords,
+  updates: [{ kind: "retract", ids: ["late"] }],
+  recorded: (entries) => entries.filter((entry) => !(entry.type === "text" && entry.id === "late")),
+  is: (entry) => entry.type === "text" && entry.text === "Answer 0",
+}
+
+const notice = (entry: Entry) => entry.type === "event" && entry.label === "A server failed to start"
+/**
+ * The turn's answer withdrawn past an opening notice, as its record drops it: the notice moves into the answer's place,
+ * and what the merge covers goes down with the answer, so the notice stays past it.
+ */
+const withdrawnPastNotice: Late = { ...withdrawn, is: notice, opening: true }
+
+/**
+ * One turn, merged; then the harness sends `late` and its record gains it, `during` the merge's read of the record or
+ * before it. Says, once every batch has gone out, how many times the conversation and its base hold it, and whether
+ * the merge landed: the base is the record as it read it.
+ */
+async function sent(late: Late, during: boolean, then?: "next turn"): Promise<{ shown: number; base: number; landed: boolean; covered: number; blocks: number; next?: number }> {
+  const root = mkdtempSync(join(tmpdir(), "mako-record-merge-pending-"))
+  try {
+    const id = randomUUID()
+    const nativePath = join(root, "native-session")
+    let entries: Entry[] = []
+    let version = 0
+    const record = (next: Entry[]) => { entries = next; version++ }
+    let emit: ((event: LiveDriverEvent) => void) | undefined
+    const session = (bindingId: string, status: LiveSessionState["status"] = "ready", nativeRunId?: string): LiveSessionState => ({
+      id: bindingId, nativeId: "native-session", nativePath, harness: "test-provider", cwd: root,
+      status, connection: "connected", modes: [], currentMode: null, configOptions: [], nativeRunId,
+    })
+    const driver: ProviderLiveDriver = {
+      ...noCapabilities,
+      resume: fixtureResume(),
+      approvalEvidence: { kind: "submission-only", reason: "Injected driver fixture" },
+      launchEnvironment: { kind: "unavailable", reason: "Injected driver fixture" },
+      nativeIdentity: { kind: "unavailable", reason: "Injected driver fixture" },
+      nativeExclusion: NO_NATIVE_EXCLUSION,
+      nativePromptIdentity: NO_NATIVE_PROMPT_IDENTITY,
+      planning: { via: "setting", option: "plan", proposal: "Injected driver fixture", feedback: { kind: "next-message", reason: "Injected driver fixture" } },
+      backgroundStop: { kind: "ends-with-turn", evidence: "Injected driver fixture" },
+      turnRecovery: { kind: "manual", reason: "Injected driver fixture" },
+      provider: "test-provider", available: () => true,
+      start: async (_cwd, options) => {
+        emit = options.emit
+        return session(options.conversationId)
+      },
+      prompt: async (bindingId, text, _attachments, _settings, dispatch) => {
+        dispatch.report({ kind: "submitted", source: "transport-call" })
+        binding = bindingId
+        if (text === "Question 1") {
+          // The next turn runs on: what it says stands past the base until its end merges it.
+          emit?.({ type: "live-session", session: session(bindingId, "running", "run-1") })
+          emit?.({ type: "live-update", id: bindingId, update: { kind: "text", id: "a1", text: "Answer 1" } })
+          return
+        }
+        emit?.({ type: "live-session", session: session(bindingId, "running", "run-0") })
+        emit?.({ type: "live-update", id: bindingId, update: { kind: "tool", id: "watch", title: "Watch", name: "Watch", status: "in_progress", output: "first line" } })
+        emit?.({ type: "live-update", id: bindingId, update: { kind: "text", id: "a0", text: "Answer 0" } })
+        record([...entries, { type: "user", id: "u0", text }, { type: "tool", id: "watch", name: "Watch", status: "in_progress", input: "", output: "first line" },
+          { type: "text", id: "a0", text: "Answer 0" }])
+        emit?.({ type: "live-session", session: session(bindingId) })
+      },
+      permission: async () => {}, cancel: async () => {}, close: async () => {}, setMode: async () => {},
+    }
+    let binding: string | undefined
+    let underRead: (() => void) | undefined
+    const host = new LiveConversations({
+      appPath: root, root: join(root, "journals"), driver: () => driver, emit: () => {},
+      checkpoint: async () => "checkpoint-0",
+      history: async (path, before): Promise<ThreadPage> => {
+        // The late update comes as the merge reads the record: the harness wrote it, then said it.
+        const sending = underRead
+        underRead = undefined
+        sending?.()
+        const end = before ?? entries.length
+        return {
+          ref: { harness: "test-provider", nativeId: "native-session", path, bytes: version },
+          entries: entries.slice(0, end), start: 0, total: entries.length, hasEarlier: false, checkpoint: version, translator: "t-1",
+        }
+      },
+    })
+    try {
+      await host.start("test-provider", root, { conversationId: id })
+      host.submit(id, "00000000-0000-4000-8000-000000000000", "Question 0")
+      await waitFor(() => host.snapshot(id)?.requests[0]?.status === "completed", "the turn did not complete")
+      await host.windowSnapshot(id)
+      assert.equal(host.snapshot(id)!.baseCoveredBlocks, host.snapshot(id)!.blocks.length, "the turn's merge covers its blocks")
+      if (late.opening) {
+        const covered = host.snapshot(id)!.blocks.length
+        emit?.({ type: "live-update", id: binding!, update: { kind: "event", label: "A server failed to start", setup: true } })
+        await waitFor(() => host.snapshot(id)!.blocks.length === covered + 1, "the opening notice was not flushed")
+      }
+      if (late.first) {
+        const said = host.snapshot(id)!
+        record(late.first.recorded(entries))
+        emit?.({ type: "live-updates", id: binding!, updates: late.first.updates })
+        await waitFor(() => host.snapshot(id)!.revision > said.revision, "the first batch was not flushed")
+      }
+      const flushed = host.snapshot(id)!
+      const send = () => {
+        record(late.recorded(entries))
+        emit?.({ type: "live-updates", id: binding!, updates: late.updates })
+      }
+      if (during) underRead = send
+      else {
+        send()
+        await waitFor(() => host.snapshot(id)!.revision > flushed.revision, "the late update was not flushed")
+      }
+      await host.windowSnapshot(id)
+      // Every batch out: the frame, and the long answer's pace, are well past.
+      await delay(300)
+      const snapshot = host.snapshot(id)!
+      const measured = {
+        shown: capturedThread(snapshot, 0, true).entries.filter(late.is).length,
+        base: snapshot.base?.entries.filter(late.is).length ?? 0,
+        landed: snapshot.base?.ref.bytes === version,
+        covered: snapshot.baseCoveredBlocks ?? 0, blocks: snapshot.blocks.length,
+      }
+      if (!then) return measured
+      host.submit(id, "00000000-0000-4000-8000-000000000001", "Question 1")
+      await waitFor(() => host.snapshot(id)!.blocks.some((block) => block.type === "text" && block.text === "Answer 1"), "the next turn's answer was not flushed")
+      const next = capturedThread(host.snapshot(id)!, 0, true).entries
+        .filter((entry) => (entry.type === "user" && entry.text === "Question 1") || (entry.type === "text" && entry.text === "Answer 1")).length
+      return { ...measured, next }
+    } finally {
+      await host.close(id)
+      await host.stop()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+for (const [label, late] of [["call", lateCall], ["message", lateWords], ["message said in place of the answer", saidInstead],
+  ["message sent with more output of a covered call", outputAndWords]] as const) {
+  const before = await sent(late, false)
+  assert.equal(before.shown, 1, `a late ${label} sent before the read is in the conversation once (${JSON.stringify(before)})`)
+  const during = await sent(late, true)
+  assert.equal(during.shown, 1, `a late ${label} sent while the record is read is in the conversation once, as one sent before it (${JSON.stringify(during)})`)
+  assert.deepEqual(during, before, `a late ${label} sent while the record is read leaves the conversation as one sent before it`)
+}
+{
+  const before = await sent(withdrawn, false)
+  const during = await sent(withdrawn, true)
+  assert.ok(during.landed && during.shown === 0, `an answer withdrawn while the record is read doesn't hold the merge back (${JSON.stringify(during)})`)
+  assert.deepEqual(during, before, "and leaves the conversation as one withdrawn before the read")
+  assert.ok(during.covered <= during.blocks, `what the merge covers goes down with the answer (${JSON.stringify(during)})`)
+}
+for (const [label, late] of [["withdrawn", withdrawnPastNotice], ["withdrawn as another is said", { ...saidInstead, is: notice }]] as const) {
+  const before = await sent(late, false)
+  assert.equal(before.shown, 1, `an opening notice past an answer ${label} before the read stays in the conversation (${JSON.stringify(before)})`)
+  const during = await sent(late, true)
+  assert.equal(during.shown, 1, `an opening notice past an answer ${label} while the record is read stays in the conversation (${JSON.stringify(during)})`)
+  assert.deepEqual(during, before, `an opening notice past an answer ${label} while the record is read stays as one before it`)
+}
+for (const during of [false, true]) {
+  const past = await sent(saidThenWithdrawn, during)
+  assert.ok(past.shown === 1 && past.covered === 3,
+    `a message past what the merge covers, withdrawn in a later batch ${during ? "while" : "before"} the record is read, leaves the answer under it once (${JSON.stringify(past)})`)
+}
+for (const during of [false, true]) {
+  const next = await sent(withdrawn, during, "next turn")
+  assert.equal(next.next, 2, `after an answer withdrawn ${during ? "while" : "before"} the record is read, the next turn's prompt and answer are in the conversation as it runs (${JSON.stringify(next)})`)
+}
+{
+  const during = await sent(answerAgain, true)
+  assert.ok(during.landed && during.base === 1 && during.shown === 1,
+    `the answer said again while the record is read, in place, doesn't hold the merge back (${JSON.stringify(during)})`)
+}
+const before = await sent(moreOutput, false)
+assert.ok(before.landed && before.base === 1, `more output of a covered call, sent before the read, is merged (${JSON.stringify(before)})`)
+const during = await sent(moreOutput, true)
+assert.ok(during.landed && during.base === 1 && during.shown === 1,
+  `more output of a covered call, sent while the record is read, doesn't hold the merge back (${JSON.stringify(during)})`)
+console.log(`Record merge pending: a block waiting for its batch as the record is read is in the conversation once, and an update to a block the merge covers doesn't hold it back (during ${JSON.stringify(during)})`)

@@ -1,4 +1,4 @@
-import { CLOSE_CODES, PING, subprotocols } from "@mako/protocol"
+import { answerTime, CLOSE_CODES, sendPing, subprotocols, type AnswerTime } from "@mako/protocol"
 
 /**
  * One live connection from this Mac to the Mako cloud, kept open for as long as it's wanted: opened with the
@@ -10,6 +10,8 @@ import { CLOSE_CODES, PING, subprotocols } from "@mako/protocol"
  *   connection that answered and stayed up a while starts the backoff over.
  * - An expired token is fetched fresh and the link reconnects at once; a removed device stops it.
  * - Idle links retain their silence bound. An account with ownership work waiting is probed at once, with a short deadline.
+ * - Every probe's deadline is its slack past its connection's round trip as its pings have shown it (`AnswerTime`), so a
+ *   healthy connection seconds from the cloud answers in time and is kept, as one tens of milliseconds away always was.
  * - Going away on purpose (`quiet`, as the Mac goes to sleep or shuts down), it closes at once and waits for `wake`.
  * - It reports "offline" only once it has been down for `offlineAfterMs`. A reconnect that's over in seconds, after
  *   a deploy or a network change, is never shown.
@@ -51,8 +53,8 @@ const SILENT_MS = 60_000
 /** A link answered at least once a ping, quieter than this when woken, missed its heartbeat while asleep. */
 const WOKEN_QUIET_MS = PING_MS + 5_000
 /**
- * After the machine this runs on was paused, how long its connection has to answer a ping before it's replaced. The
- * cloud's edge answers a ping in tens of milliseconds; a connection that survived the pause answers well within this.
+ * After the machine this runs on was paused, how long past its own round trip its connection has to answer a ping
+ * before it's replaced. A connection that survived the pause answers well within this.
  */
 const RESUME_PROBE_MS = 1_500
 /**
@@ -61,6 +63,7 @@ const RESUME_PROBE_MS = 1_500
  */
 const STABLE_MS = 5_000
 const WAITING_PING_MS = 5_000
+/** How long past its own round trip a connection has to answer the probe ownership work waiting sends. */
 const WAITING_ANSWER_MS = 3_000
 /**
  * After a drop, connect again this soon, then back off while it keeps failing. The first is a quarter second: what the
@@ -72,7 +75,7 @@ const BACKOFF_MS = [250, 1_000, 2_000, 5_000, 10_000, 30_000] as const
 export const QUIET_HOLD_MS = 30_000
 const OFFLINE_AFTER_MS = 15_000
 
-type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; received: number; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
+type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; received: number; answer: AnswerTime; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
 
 /**
  * A wake's probe of its connection (`reconnect`): who waits to hear how the link came back, and the connection opened
@@ -146,15 +149,16 @@ export class CloudLink {
     if (!open.waiting && !open.probe) {
       // Only a frame after this ping counts, even if both arrived in the same millisecond.
       const received = open.received
-      const deadline = this.#afterIO(WAITING_ANSWER_MS, () => {
+      const answerMs = open.answer.within(WAITING_ANSWER_MS)
+      const deadline = this.#afterIO(answerMs, () => {
         if (open !== this.#open || open.waiting !== deadline) return
         open.waiting = undefined
         if (open.received !== received || !this.#options.waiting?.()) return
-        this.#options.log?.(`cloud ${this.#options.name}: unanswered while ownership waits; reconnecting`, { answerMs: WAITING_ANSWER_MS })
+        this.#options.log?.(`cloud ${this.#options.name}: unanswered while ownership waits; reconnecting`, { answerMs })
         this.#closed(open, 1006, "unanswered")
       })
       open.waiting = deadline
-      try { open.socket.send(PING) } catch { this.#closed(open, 1006, "unanswered"); return }
+      try { this.#ping(open) } catch { this.#closed(open, 1006, "unanswered"); return }
     }
     this.#waitingTimer = this.#after(WAITING_PING_MS, () => this.checkWaiting())
   }
@@ -181,6 +185,8 @@ export class CloudLink {
     if (open?.opened && open.socket.readyState === WebSocket.OPEN) {
       if (reason !== "reach") {
         this.#clearProbe(open, "watched")
+        // The network changed under it: its next answer measures its round trip afresh.
+        open.answer.restart()
         return this.#probe(open, RESUME_PROBE_MS)
       }
       if (open.probe || Date.now() - open.lastHeard < WOKEN_QUIET_MS) return
@@ -218,12 +224,15 @@ export class CloudLink {
     return new Promise<WokenLink>((done) => {
       const waking: Waking = { open, asked, done }
       this.#waking = waking
-      open.socket.send(PING)
+      const probeMs = open.answer.within(RESUME_PROBE_MS)
+      // What was measured before the pause may describe a path it no longer takes: its answer measures it afresh.
+      open.answer.restart()
+      this.#ping(open)
       this.#openSpare(waking)
-      this.#afterIO(RESUME_PROBE_MS, () => {
+      this.#afterIO(probeMs, () => {
         if (this.#waking !== waking) return
         this.#waking = undefined
-        this.#options.log?.(`cloud ${this.#options.name}: its connection didn't survive the pause; replacing it`, { probeMs: RESUME_PROBE_MS })
+        this.#options.log?.(`cloud ${this.#options.name}: its connection didn't survive the pause; replacing it`, { probeMs })
         this.#replaceWoken(waking)
       })
     })
@@ -307,10 +316,20 @@ export class CloudLink {
     this.#probe(open, answerMs, silentMs)
   }
 
+  /**
+   * Its open connection's round trip as it stands for the path now (`AnswerTime.current`): none while a wake or a
+   * reconnect waits for an answer that measures the path afresh, or for one measured before `since`
+   * (`performance.now()`).
+   */
+  roundTrip(since?: number): number | undefined {
+    return this.#open?.opened ? this.#open.answer.current(since) : undefined
+  }
+
   /** A wake and any watched sends share one ping and the original deadline. */
-  #probe(open: Open, answerMs: number, silentMs?: number): void {
+  #probe(open: Open, slackMs: number, silentMs?: number): void {
     if (open.probe || this.#waking) return
     const asked = Date.now()
+    const answerMs = open.answer.within(slackMs)
     const deadline = this.#afterIO(answerMs, () => {
       if (open !== this.#open || open.probe !== deadline) return
       const reason = silentMs === undefined ? "unanswered after a wake" : "silent while sending what's watched, and unanswered"
@@ -319,7 +338,12 @@ export class CloudLink {
       this.#reconnect(0)
     })
     open.probe = deadline
-    try { open.socket.send(PING) } catch { this.#closed(open, 1006, "unanswered") }
+    try { this.#ping(open) } catch { this.#closed(open, 1006, "unanswered") }
+  }
+
+  /** A ping on `open`, counted so its answer measures the connection's round trip. */
+  #ping(open: Open): void {
+    sendPing(open.socket)
   }
 
   /**
@@ -365,8 +389,10 @@ export class CloudLink {
     const url = new URL(this.#options.url)
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
     const socket = new WebSocket(url, subprotocols(token))
-    const open: Open = { socket, token, opened: false, openedAt: 0, lastHeard: Date.now(), detach: undefined, received: 0 }
+    const open: Open = { socket, token, opened: false, openedAt: 0, lastHeard: Date.now(), detach: undefined, received: 0, answer: answerTime(socket) }
+    open.answer.dialed()
     socket.addEventListener("open", () => {
+      open.answer.opened()
       if (open === this.#open) return this.#opened(open)
       if (this.#waking?.spare !== open) return
       open.opened = true
@@ -471,7 +497,7 @@ export class CloudLink {
           this.#closed(open, 1006, "unanswered")
           return
         }
-        if (open.socket.readyState === WebSocket.OPEN) open.socket.send(PING)
+        if (open.socket.readyState === WebSocket.OPEN) this.#ping(open)
       }
       this.#afterIO(PING_MS, tick)
     }
