@@ -31,9 +31,8 @@ import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading
 import { CATCHING_UP, readAgain, readAgainCount, whenReadAgain } from "@/state/transcript-owner"
 import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
-/** A read out, and how it went out. `waited`: sent while this window waited for the conversation's naming after a
- * repair (`waitForNaming`), which the host answers only once it has repaired the conversation. */
-type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean; waited?: boolean }
+/** A read out, and how it went out. */
+type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean }
 const fetching = new Map<string, Hydration>()
 const pending = new Map<string, HeardLiveBatch[]>()
 
@@ -599,13 +598,14 @@ export function refreshOnOpen(id: string): void {
 
 /**
  * A read sent before the owner came back cannot confirm the state of the new connection. A repair's naming (`named`)
- * is the exception for a read sent while this window waited for that very naming, and waits still: the host answers
+ * is the exception for a read out while this window waits for that very naming (`waitForNaming`): the host answers
  * it only once the conversation is repaired, which is all the naming says, and refuses it otherwise, which asks
- * again (`waitForNaming`). Reading it again would only read the same view twice.
+ * again. Reading it again would only read the same view twice. Such a read was sent while it waited: the wait begins
+ * in the refusal of the one read out before, and reads go out one at a time.
  */
 function supersedeHydration(id: string, named = false): void {
   const existing = fetching.get(id)
-  if (existing && !(named && existing.waited && failures.get().byId.get(id)?.waiting)) existing.superseded = true
+  if (existing && !(named && failures.get().byId.get(id)?.waiting)) existing.superseded = true
 }
 
 export function refreshReconnectedOwner(id: string): Promise<boolean> {
@@ -665,7 +665,6 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
   if (existing) return existing.answer
   if (failures.get().byId.get(id)?.transient) restoredLive(id)
   const askedAt = readAgainCount(id)
-  const waited = failures.get().byId.get(id)?.waiting === true
   let restored = false
   let missing: "listing" | undefined
   const covers = windowStart(acpStore.get().conversations[id])
@@ -812,7 +811,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       if (read.unlisted || !acpStore.get().conversations[id]) return false
       return hydrateLive(id, quiet && !hydration.reopened, false, false, "superseded")
     })
-  const hydration: Hydration = { answer, ...waited && { waited } }
+  const hydration: Hydration = { answer }
   fetching.set(id, hydration)
   return answer
 }
