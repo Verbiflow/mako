@@ -74,16 +74,14 @@ if (!globalThis[INSTALLED] && !realModelsAllowed()) {
   }
   // The binding a synchronous spawn goes through, reached directly (`process.binding("spawn_sync")`).
   const binding = process.binding
-  if (typeof binding === "function") {
-    process.binding = function guardedBinding(name) {
-      const found = binding.call(this, name)
-      if (name !== "spawn_sync") return found
-      return { ...found, spawn(options) {
-        const env = environmentOf(options.envPairs)
-        check(options.file, (options.args ?? []).slice(1).map(String), env, options.cwd)
-        return found.spawn({ ...options, envPairs: sealedPairs(env) })
-      } }
-    }
+  process.binding = function guardedBinding(name) {
+    const found = binding.call(this, name)
+    if (name !== "spawn_sync") return found
+    return { ...found, spawn(options) {
+      const env = environmentOf(options.envPairs)
+      check(options.file, (options.args ?? []).slice(1).map(String), env, options.cwd)
+      return found.spawn({ ...options, envPairs: sealedPairs(env) })
+    } }
   }
   const guarded = (run, shell) => function guardedSync(file, maybeArgs, maybeOptions) {
     const { args, options } = shell ? { args: [], options: maybeArgs ?? {} } : normalized(maybeArgs, maybeOptions)
