@@ -14,6 +14,9 @@ import { watchRendererHealth } from "../electron/renderer-health.js"
 import { z } from "zod"
 import "../electron/client-main.js"
 
+/** What the desktop answered the fixture host's ask to open live video. */
+const VideoOpenedSchema = z.object({ encoder: z.string() })
+
 async function until(test: () => boolean | Promise<boolean>, message: string, timeoutMs = 8_000) {
   const deadline = Date.now() + timeoutMs
   while (!(await test())) {
@@ -143,7 +146,7 @@ async function check() {
     // This desktop answers the host for its own pages and their video (`pageAnswers`), and a host gone ends the video it
     // asked for: a session left open would keep encoding for nobody, and take a new host's pictures as its own.
     await until(async () => { const { desktop } = await status(); return desktop.pages && desktop.video }, "the desktop answers its host for its pages and their video", 15_000)
-    assert.ok(z.object({ encoder: z.string() }).parse(JSON.parse(await ask("/video-open"))).encoder, "a live video session opens")
+    assert.ok(VideoOpenedSchema.parse(JSON.parse(await ask("/video-open"))).encoder, "a live video session opens")
 
     // A host outage must not swallow renderer reports, or prevent reading them.
     await control("/offline")
