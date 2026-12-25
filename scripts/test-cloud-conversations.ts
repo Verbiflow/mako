@@ -5618,7 +5618,8 @@ test("the read's own devices call answering as the list fails spends no sign", a
 test("a call whose answer began and then stalled is the cloud down, so the call that answers after it reads a list that failed with it", async () => {
   // The commonest slow-link failure: another call's answer begins, and is heard answering, then its body stops. The list's
   // own calls stall with it and say nothing of the rest of the cloud.
-  for (const [route, again] of [["rules.read", true], ["devices.list", false]] as const) {
+  // A body that broke off is as much no answer as one that stalled.
+  for (const [route, outcome, again] of [["rules.read", "stalled", true], ["rules.read", "failed", true], ["devices.list", "stalled", false]] as const) {
     const machine = await cloudMachine()
     const myDevice = await machine.account.deviceId()
     let reads = 0
@@ -5633,26 +5634,28 @@ test("a call whose answer began and then stalled is the cloud down, so the call 
     machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
     machine.account.onAccountAnswered = () => () => {}
     machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
-    machine.account.onCloudAnswer = (listener) => ((stalled = listener), () => {})
+    let stoppedAnswers = false
+    machine.account.onCloudAnswer = (listener) => ((stalled = listener), () => { stoppedAnswers = true })
     const { router } = conversations(machine.account, join(testScratch("mako-list-stalled-"), "conversations.json"))
     await router.start()
-    await until(`${route}: the first read`, () => reads === 1)
+    await until(`${route} ${outcome}: the first read`, () => reads === 1)
     await new Promise((resolve) => setTimeout(resolve, 5))
     // Spend the answer and the word: two reads.
     requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
-    await until(`${route}: the answer's read`, () => reads === 2)
+    await until(`${route} ${outcome}: the answer's read`, () => reads === 2)
     tell?.({ seq: 2, event: { type: "device-quiet", deviceId: "3b7d9f1a-2c4e-4a6b-8d0f-1e3a5c7e9b2d", since: "2026-12-24T09:00:00.000Z" } })
-    await until(`${route}: the word's read`, () => reads === 3)
+    await until(`${route} ${outcome}: the word's read`, () => reads === 3)
     // A call answers as its answer begins, then its body stalls; the list's next read fails while it does.
     requested?.({ route, outcome: "ok", status: 200, ms: 0 })
-    stalled?.({ route, outcome: "stalled" })
+    stalled?.({ route, outcome })
     tell?.("linked")
-    await until(`${route}: the new link's read`, () => reads === 4)
+    await until(`${route} ${outcome}: the new link's read`, () => reads === 4)
     await new Promise((resolve) => setTimeout(resolve, 5))
     requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
     await new Promise((resolve) => setTimeout(resolve, 50))
-    assert.equal(reads, again ? 5 : 4, `${route}: ${again ? "read again as the cloud answered after the stall" : "the list's own stall says nothing"}`)
+    assert.equal(reads, again ? 5 : 4, `${route} ${outcome}: ${again ? "read again as the cloud answered after it" : "the list's own stall says nothing"}`)
     await router.dispose()
+    assert.ok(stoppedAnswers, "it stops hearing the account's answers once disposed")
   }
 })
 
