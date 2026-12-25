@@ -397,11 +397,12 @@ try {
   const good = await profiles.get(profile.id, true, workspace("flaky"))
   assert.equal(good.available, true)
   now += ASKED_AGAIN_MS + 1
-  failWith = new Error("cursor-agent discovery timed out during cursor/list_available_models after 30000 ms")
+  failWith = new Error("cursor-agent discovery timed out during cursor/list_available_models after 30000 ms\n")
   const kept = await profiles.get(profile.id, true, workspace("flaky"))
   assert.equal(kept.available, true, "the last discovered models still answer")
   assert.deepEqual(kept.models, profile.models)
   assert.match(kept.configurationError ?? "", /timed out.*Showing the last discovered settings/)
+  assert.equal(kept.configurationError, "cursor-agent discovery timed out during cursor/list_available_models after 30000 ms. Showing the last discovered settings.", "the failure and what is shown read as two sentences")
   const afterFailure = new HarnessProfiles(providerHost, new ProviderProfileCache(storePath))
   assert.equal((await afterFailure.snapshots(workspace("flaky")))[0]?.configurationError, undefined, "a failed discovery is never persisted")
   await afterFailure.stop()

@@ -354,7 +354,6 @@ for (const harness of (await readdir(FIXTURE_ROOT)).sort()) {
     // A harness that reported no tokens or cost (Cursor's stopped call reads only its context) leaves a turn's spend unknown.
     const metered = owner.session.usage?.tokens !== undefined || owner.session.usage?.cost !== undefined
     for (const end of ends) if (end.type === "turn.completed" && metered && end.spend.usd === null && !end.spend.tokens) fail(where, "a turn ends with no spend")
-    if (!types.includes("message.delta")) fail(where, "no message streams")
     const calls = owner.blocks.filter((block) => block.type === "tool")
     const started = events.filter((event) => event.type === "tool.started")
     const completed = events.filter((event) => event.type === "tool.completed")
@@ -369,6 +368,9 @@ for (const harness of (await readdir(FIXTURE_ROOT)).sort()) {
     const deltas = new Map<string, string>()
     for (const event of events) if (event.type === "message.delta") deltas.set(event.message, event.replace ? event.text : (deltas.get(event.message) ?? "") + event.text)
     const texts = owner.blocks.filter((block) => block.type === "text" && block.text.trim()).map((block) => block.type === "text" ? block.text : "")
+    // A turn stopped before its model said anything (Cursor 1.7.0's stopped-shell on claude-haiku-5-5 calls the shell
+    // first, in every take) has nothing to stream; one the host holds words of streams them.
+    if (texts.length && !types.includes("message.delta")) fail(where, "no message streams")
     const said = [...finals.values()]
     if (!isDeepStrictEqual(said, texts)) fail(where, `messages read ${JSON.stringify(said).slice(0, 300)}, the host holds ${JSON.stringify(texts).slice(0, 300)}`)
     for (const [message, text] of deltas) if (finals.has(message) && finals.get(message) !== text) fail(where, `message ${message}'s deltas add up to other text than its completion`)

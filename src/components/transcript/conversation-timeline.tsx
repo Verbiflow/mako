@@ -71,6 +71,8 @@ import { wokeAfterRest, type WokeAfterRest } from "@/lib/woke-after-rest"
 import { keptEntries } from "@/lib/kept-entries"
 import { RowHeights, estimateRow, sameFacts, type KeptRow, type RowFacts } from "@/lib/row-heights"
 import { whenIdle } from "@/lib/idle"
+import { firstRefusalSince, readAgainCount, readBeganAt, useReadAgain, useRepairStalled, whenReadAgain } from "@/state/transcript-owner"
+import { unrepairedRead } from "@mako/host/contracts/live-conversations"
 
 /** Room to show the jump button, independent of the pixel rounding at the actual end. */
 const JUMP_DISTANCE = 96
@@ -580,19 +582,41 @@ function HistoryEdge({
   )
 }
 
-function ReleasedExchange({ id, label, height, viewport, load }: {
-  id: string; label: string; height: number; viewport: HTMLDivElement | null; load: () => Promise<void>
+function ReleasedExchange({ id, label, height, viewport, liveId, load }: {
+  id: string; label: string; height: number; viewport: HTMLDivElement | null; liveId?: string; load: () => Promise<void>
 }) {
   const element = useRef<HTMLElement>(null)
   const [failed, setFailed] = useState(false)
+  /**
+   * Refused while the host couldn't confirm the conversation (`unrepairedRead`): the count (`readAgainCount`) its read
+   * began at, to ask again by itself once the host says it can (`whenReadAgain`).
+   */
+  const [again, setAgain] = useState<number>()
+  // Waiting for a naming, it offers to load again once the host's read of the list stalled (`repairStalled`).
+  const stalled = useRepairStalled()
   const fetch = useCallback(() => {
     setFailed(false)
+    setAgain(undefined)
+    let askedAt = 0
     // Asked again once by itself; still failing, the row offers to load it again, and the host's words go to its log.
-    void quietly("an earlier turn", load).catch(error => {
+    void quietly("an earlier turn", () => {
+      const read = load()
+      askedAt = readBeganAt(liveId, read)
+      return read
+    }).catch(error => {
+      const message = error instanceof Error ? error.message : String(error)
       setFailed(true)
-      console.warn(`An earlier turn didn't load ${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}`)
+      if (!unrepairedRead(message)) {
+        console.warn(`An earlier turn didn't load ${JSON.stringify({ error: message })}`)
+        return
+      }
+      setAgain(askedAt)
+      // Every turn mounted is refused at once while the host can't confirm the conversation: said once per naming.
+      if (!firstRefusalSince(liveId, askedAt)) return
+      console.warn(`Earlier turns wait for the account's list ${JSON.stringify({ id: liveId, error: message })}`)
     })
-  }, [load])
+  }, [load, liveId])
+  useEffect(() => again === undefined ? undefined : whenReadAgain(liveId, again, fetch), [again, liveId, fetch])
   useEffect(() => {
     const node = element.current
     if (!node || !viewport || failed) return
@@ -607,7 +631,7 @@ function ReleasedExchange({ id, label, height, viewport, load }: {
   return (
     <article ref={element} data-exchange={id} data-unloaded className="scroll-mt-6" style={{ height: Math.max(28, height) }}>
       <button type="button" className="pressable text-ui text-faint" onClick={fetch}>
-        {failed ? "Try loading this turn again" : "Loading turn…"}
+        {failed && (again === undefined || stalled) ? "Try loading this turn again" : "Loading turn…"}
       </button>
       <span className="sr-only">{label}</span>
     </article>
@@ -936,6 +960,14 @@ function Timeline({
   const flight = useRef(0)
   /** The latest proximity check, for callers that outlive one render. */
   const wake = useRef<() => void>(() => {})
+  // An earlier page refused while the host couldn't confirm the conversation (its listing was being read again) is
+  // asked for once more when the host says it can (`readAgain`), as a reader reaching the top again would ask.
+  const readableAgain = useReadAgain(source.liveId)
+  useEffect(() => {
+    if (!stalled.current) return
+    stalled.current = false
+    wake.current()
+  }, [readableAgain])
   const [showJump, setShowJump] = useState(false)
   // Where the transcript ended when the reader left its end, so the way back says how much arrived since.
   const [leftAt, setLeftAt] = useState<LeftAt | null>(null)
@@ -2212,6 +2244,7 @@ function Timeline({
     if (!onLoadEarlier) return
     begin()
     const id = ++flight.current
+    const askedAt = readAgainCount(source.liveId)
     void onLoadEarlier()
       .catch(() => {})
       .finally(() => {
@@ -2219,11 +2252,17 @@ function Timeline({
         // shows — an empty page, a refused request — so nothing above will
         // settle this request; end it here, after any render it did cause.
         setTimeout(() => {
-          if (awaitingEarlier.current && flight.current === id)
-            endEarlier(false)
+          if (!awaitingEarlier.current || flight.current !== id) return
+          endEarlier(false)
+          // Said readable again since it was asked, before this stalled (`readAgain`): asked once more, not left
+          // stalled until the reader scrolls.
+          if (readAgainCount(source.liveId) === askedAt) return
+          stalled.current = false
+          requestAnimationFrame(() => wake.current())
         }, 0)
       })
   }, [
+    source.liveId,
     more,
     hidden,
     hasEarlier,
@@ -2548,7 +2587,7 @@ function Timeline({
   const findMoves = useCallback(() => movesNow.current(true), [])
   const renderExchange = (exchange: ExchangeData) => exchange.unloaded !== undefined ? (
     <ReleasedExchange key={keys.get(exchange.id) ?? exchange.id} id={exchange.id} label={exchange.unloaded}
-      height={heights.current.get(`${readingSource}:${exchange.id}`) ?? 360} viewport={viewport.current}
+      height={heights.current.get(`${readingSource}:${exchange.id}`) ?? 360} viewport={viewport.current} liveId={source.liveId}
       load={() => source.liveId ? loadReleasedLiveTurn(source.liveId, exchange.id)
         : source.threadPath ? loadReleasedThreadTurn(source.threadPath, exchange.id) : Promise.resolve()} />
   ) : exchange.run ? (
