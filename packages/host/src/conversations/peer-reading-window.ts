@@ -183,9 +183,9 @@ export class PeerReadingWindow {
   #due = Infinity
 
   /**
-   * A store that can't open (the first open after an upgrade needs to write it, or a refusal kept beside it can't be
-   * recorded yet) leaves the window closed from the start, reading nothing this launch, rather than failing: the
-   * desktop's own membership and grant stay with it.
+   * A store that can't open (the first open after an upgrade needs to write it) leaves the window closed from the
+   * start, reading nothing this launch, rather than failing: the desktop's own membership and grant stay with it. A
+   * refusal kept beside it that it can't record yet doesn't keep it closed: that copy alone is never read.
    */
   constructor(options: PeerReadingOptions) {
     this.#options = options
@@ -431,11 +431,22 @@ export class PeerReadingWindow {
    * grant for the same listing repopulate it on a later read or reconnect. */
   refused(key: PeerReadingKey, reason: PeerRefusal): void {
     if (!this.#options.authorized(key) || (!this.#closed && key.account !== this.#account)) return
-    const refused = !this.#closed && this.#stored("refuse", () => this.#store.refuse(key, reason), false)
-    // Neither file took it, or the cache is closed: it's kept beside them, so the next launch withdraws the copy before
-    // it reads, and the views are told now.
+    let refused = false
+    let fault: unknown
+    if (!this.#closed) {
+      try { refused = this.#stored("refuse", () => this.#store.refuse(key, reason), false) }
+      catch (error) {
+        // A fault in the withdrawal fails closed too: the copy must not open again, so the cache closes, and the fault
+        // is thrown once the refusal is kept.
+        fault = error
+        this.close()
+      }
+    }
+    // Neither file took it, or the cache is closed: it's kept beside them, so no later launch reads the copy, and the
+    // views are told now.
     if (this.#closed) {
       if (this.#hold(key, reason)) this.#options.accessChanged?.(key, reason)
+      if (fault !== undefined) throw fault
       return
     }
     if (refused) this.#options.accessChanged?.(key, reason)
