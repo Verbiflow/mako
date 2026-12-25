@@ -629,6 +629,27 @@ for (const since of ["the gateway said it's watched", "it was published while wa
   rig.publisher.close()
 })
 
+for (const since of ["the gateway said it's watched", "it was published while watched"]) test(`a conversation unpublished and published again between the gateway's watches, ${since}: its next batch tells its watchers to read it again`, () => {
+  const rig = publishedRig(since === "the gateway said it's watched")
+  rig.publisher.watch(rig.link, ["c"])
+  rig.batch()
+  if (since === "it was published while watched") {
+    rig.published.add("c")
+    rig.batch()
+  }
+  rig.published.delete("c")
+  rig.batch()
+  rig.batch()
+  rig.published.add("c")
+  rig.batch()
+  rig.batch()
+  const batches = rig.sent.filter((heard) => heard.type === "live-batch")
+  const revisions = since === "the gateway said it's watched" ? [{ revision: 1 }, { revision: 4, reread: true }, { revision: 5 }]
+    : [{ revision: 2, reread: true }, { revision: 5, reread: true }, { revision: 6 }]
+  assert.deepEqual(batches, revisions.map((batch) => ({ type: "live-batch", ...batch })), "the batches it missed are read again, not skipped")
+  rig.publisher.close()
+})
+
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
   const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })

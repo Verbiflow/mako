@@ -1032,8 +1032,9 @@ export class SessionPublisher {
   /** What the gateway said is watched (`GatewayWatch`). */
   #watching: GatewayWatch | undefined
   /**
-   * Conversations the gateway watches whose watchers missed batches while this host didn't publish them: the next batch
-   * goes to them as the notice to read the conversation again (`#admitPublished`).
+   * Conversations the gateway watches whose watchers missed updates while this host didn't publish them, or that a new
+   * link couldn't send them: the next batch goes to them as the notice to read the conversation again
+   * (`#admitPublished`, `event`, `#resend`).
    */
   readonly #rereadOwed = new Set<string>()
   #dirty = true
@@ -1744,8 +1745,11 @@ export class SessionPublisher {
     for (const [conversation, last] of Object.entries(said.after)) {
       const kept = this.#watching.conversations.has(conversation) ? this.#kept.after(conversation, last) : undefined
       if (!kept) continue
-      // Watched, but not published here now: none of it goes.
-      if (!this.#watched(conversation)) continue
+      // Watched, but not published here now: none of it goes, and its watchers read it again once it is.
+      if (!this.#watched(conversation)) {
+        if (kept.missed.length) this.#rereadOwed.add(conversation)
+        continue
+      }
       // Kept still, past what the gateway relayed: a direct watcher further back is resumed from it.
       const { missed } = kept
       if (!missed.length) continue
@@ -1766,9 +1770,11 @@ export class SessionPublisher {
           continue
         }
         // No notice: what only direct watchers were sent can't go in its place, and the rest without it would leave a
-        // gap the gateway's numbering doesn't show. None of it goes, and the log says so. A kept direct update is a
-        // batch, whose line a notice is always made from, so this guards against what can't happen today.
+        // gap. None of it goes, the log says so, and its watchers read the conversation again at its next batch. A kept
+        // direct update is a batch, whose line a notice is always made from, so this guards against what can't happen
+        // today.
         if (missed.some((update) => update.direct)) {
+          this.#rereadOwed.add(conversation)
           hostWarn("sync", "a watched conversation's missed updates hold one only direct watchers read, and no notice could be made; none went again", { conversation, missed: missed.length })
           continue
         }
@@ -1831,8 +1837,12 @@ export class SessionPublisher {
     // that's the one up.
     if (this.#passed(conversation)) return
     // A direct watch or a subscription from before an account change is not a history grant: nothing of a conversation
-    // not published here goes, a batch, a move's step or any other. It's numbered all the same.
-    if (!this.published(conversation)) return this.#kept.skip(conversation)
+    // not published here goes, a batch, a move's step or any other. It's numbered all the same, and the gateway's
+    // watchers, which missed it, read the conversation again at its next batch once it's published again.
+    if (!this.published(conversation)) {
+      if (this.#watching?.conversations.has(conversation) === true) this.#rereadOwed.add(conversation)
+      return this.#kept.skip(conversation)
+    }
     const line = gatewayEventLine(channel, event)
     if (line.fit === "too-large") {
       this.#kept.skip(conversation)
