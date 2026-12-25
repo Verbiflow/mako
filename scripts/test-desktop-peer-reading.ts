@@ -46,7 +46,7 @@ import { CloudConversations } from "@mako/host/conversations/cloud-conversations
 import { DesktopPeerReading } from "@mako/host/conversations/desktop-peer-reading"
 import { peerLocation, readPeerChunk, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
-import { AdmissionRefusedError, PEER_FILES_DENIED, PEER_REFUSALS } from "@mako/host/contracts/host-connection"
+import { AdmissionRefusedError, OwnerUnavailableError, PEER_FILES_DENIED, PEER_REFUSALS, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { QueuedPromptEditSchema } from "@mako/host/contracts/live-queue"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
@@ -159,6 +159,8 @@ async function pair(t: TestContext, count = 1, options: {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
     account: "a", unreachable: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
     published: !options.unpublished, beforeReply: async () => {},
+    /** Whether an operation's reply is lost on this desktop's link, after its owner answered it. */
+    replyLost: (_operation: { op: string }) => false,
     before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, epoch: "owner", revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
   const hidden = new Set<string>()
@@ -211,6 +213,7 @@ async function pair(t: TestContext, count = 1, options: {
           return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
             problem: problem("unavailable", "Reconnecting", operation.correlationId, "not-applied", { status: 503 }) }
         const response = await client.call(operation, signal)
+        if (state.replyLost(operation)) throw new Error("The link dropped before the reply came")
         if (!response.ok) state.failures++
         if (options.unpublished && !operation.passive && operation.op === "host.live-read") await state.beforeReply()
         state.bytes += Buffer.byteLength(JSON.stringify(response))
@@ -1118,6 +1121,31 @@ test("a tool image of an owner that's off, asked for while the listing's repair 
   const answer = d.bridge.readLiveFile(d.row.conversation, imageReference(path), "preview")
   repaired.resolve()
   await assert.rejects(answer, /couldn't read the account's Threads again/)
+})
+
+test("a newest page whose reply is lost while the listing is repaired isn't answered from the copy", async t => {
+  const { d } = await heldImage(t)
+  const id = d.row.conversation
+  // The page is out to its owner when a repair begins, and its reply is lost on this desktop's link meanwhile.
+  const asked = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  d.state.before = async () => {
+    asked.resolve()
+    await answer.promise
+  }
+  d.state.replyLost = operation => operation.op === "host.live-read"
+  let settled: unknown
+  const page = d.bridge.liveRead(id, { kind: "snapshot" }).then(() => "answered", (error: unknown) => error)
+  void page.then(outcome => (settled = outcome))
+  await asked.promise
+  const repaired = await repairing(d)
+  answer.resolve()
+  // Whether the person may still read this Session is what the repair decides: until it has, the window hears the
+  // loss as it came, rather than wait on the repair for the copy (`authorized`, not only `refusable`).
+  await t.waitFor(() => assert.ok(settled !== undefined, "the page settles while the listing is repaired"), { timeout: 3_000 })
+  assert.ok(settled instanceof RuntimeDisconnectedError && !(settled instanceof OwnerUnavailableError), `the loss reaches the window, not ${String(settled)}`)
+  d.state.replyLost = () => false
+  await repairCompletes(t, repaired)
 })
 
 /**
