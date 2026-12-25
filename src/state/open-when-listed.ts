@@ -1,6 +1,6 @@
 import { acpStore } from "@/state/acp-state"
 import { inboxView } from "@/state/inbox-view"
-import { onWindowChange, windowChanging } from "@/state/screen-origin"
+import { onWindowChange, unmoved, windowChanging } from "@/state/screen-origin"
 import { threadsStore } from "@/state/thread-store"
 import { viewerStore } from "@/state/viewer"
 
@@ -49,22 +49,41 @@ function letGo(): void {
 /** Holds `ask`, and lets it go at the first change to what's on screen that the window didn't make itself. */
 function hold(ask: HeldOpen): void {
   held = ask
-  if (unwatch) return
+  if (!unwatch) unwatch = watchScreen(letGo)
+}
+
+/**
+ * Calls `changed` at the first change to what's on screen that the window didn't make itself, and at each after until
+ * stopped: the active conversation, the Thread viewed or the panes, even if it changes back. Returns what stops it.
+ */
+function watchScreen(changed: () => void): () => void {
   let shown = screen()
-  const changed = () => {
+  const compare = () => {
     const now = screen()
     if (now === shown) return
     shown = now
-    if (!windowChanging()) letGo()
+    if (!windowChanging()) changed()
   }
   const window = onWindowChange({
     starting: () => {
-      if (screen() !== shown) letGo()
+      if (screen() !== shown) changed()
     },
     settled: () => void (shown = screen()),
   })
-  const stops = [acpStore.subscribe(changed), threadsStore.subscribe(changed), viewerStore.subscribe(changed), window]
-  unwatch = () => stops.forEach((stop) => stop())
+  const stops = [acpStore.subscribe(compare), threadsStore.subscribe(compare), viewerStore.subscribe(compare), window]
+  return () => stops.forEach((stop) => stop())
+}
+
+/**
+ * Whether the person moves the screen from here before an action that waits lands: an explicit open, or any change to
+ * what's on screen the window didn't make, by the same rule that lets a held ask go. `moved` stays true once they did;
+ * `stop` ends the watch once the wait is over.
+ */
+export function personMoves(): { moved: () => boolean; stop: () => void } {
+  const mine = unmoved()
+  let changed = false
+  const stop = watchScreen(() => (changed = true))
+  return { moved: () => changed || !mine(), stop }
 }
 
 /**
