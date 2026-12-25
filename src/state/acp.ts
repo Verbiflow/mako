@@ -727,6 +727,9 @@ export const acp = {
         ? { kind: "native" as const, index: answer.anchor.index, revision: JSON.stringify([base.ref.revision, base.ref.bytes, base.ref.updatedAt]), anchor: answer.anchor }
         : undefined
     if (!point) return undefined
+    // The person's open, from the click: a conversation held for its listing doesn't take the screen while the fork is
+    // made (`open-when-listed.ts`).
+    if (open) inboxView.pendingOpen()
     try {
       const fork = crypto.randomUUID()
       const snapshot = await readLive(fork, () => getMako().liveFork(current.key, {
@@ -802,6 +805,9 @@ export const acp = {
   },
 
   async rewind(sourceId: string, input: RewindInput): Promise<void> {
+    // The person's open, from the click, as a fork's: a conversation held for its listing doesn't take the screen while
+    // the rewind is made, which on a slow link is seconds.
+    inboxView.pendingOpen()
     // Its answer is the fork the rewind makes (`input.id`), which the read is of.
     const snapshot = await readLive(input.id, () => getMako().liveRewind(sourceId, input))
     if (activeLiveAcp(acpStore.get())?.key === sourceId)
