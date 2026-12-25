@@ -164,6 +164,11 @@ process then doesn't find the thread "open in another Codex client".
   The automatic way back (`goBack` under continue) is removed.
 - **What moves a Thread:** the person's click on a limit, on a login failure ("Continue on work · personal is signed
   out"), or on the model picker. Nothing else.
+- **Only a sign-in change restarts a session's account.** Each prompt and steer checks that the launch's sign-in is
+  still the one it started on (`assertLaunch`, compared by `credentialRevision`). A harness's revision covers who is
+  signed in and what chooses the sign-in or backend, never its other preferences: Claude Code's reads only the env
+  keys, key helpers and login policy in `settings.json`, since it writes its theme there itself, and a theme written
+  by a CLI run by hand once refused every live Claude session's next prompt as another account.
 
 ## The one-click flows
 
