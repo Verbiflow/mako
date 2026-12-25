@@ -159,7 +159,7 @@ Object.defineProperty(globalThis, "sessionStorage", {
   value: { getItem: () => snapshot.session.id, removeItem: () => {} },
   configurable: true,
 })
-hydrateLiveSummaries([])
+hydrateLiveSummaries([], { restore: personNow() })
 for (
   let attempt = 0;
   attempt < 100 && !acpStore.get().conversations[snapshot.session.id]?.hydrated;

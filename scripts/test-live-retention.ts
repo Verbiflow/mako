@@ -30,8 +30,7 @@ fixture.setLiveSnapshot(snapshot)
 const reads = mock.method(getMako(), "liveSnapshot", async () => snapshot)
 acpStore.set({ activeKey: null, conversations: {} })
 hydrateLiveSummaries(
-  [{ session: snapshot.session, revision: 1, createdAt: 1 }],
-  true
+  [{ session: snapshot.session, revision: 1, createdAt: 1 }], "reconnect"
 )
 applyLiveBatch({
   id: snapshot.session.id,

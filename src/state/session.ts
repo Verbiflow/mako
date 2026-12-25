@@ -947,12 +947,13 @@ let stopThreadWatch: (() => void) | undefined
 let stopLeadWatch: (() => void) | undefined
 let stopPaneWatch: (() => void) | undefined
 let stopResidencyWatch: (() => void) | undefined
-function adoptBoot(boot: BootPayload) {
+/** The host's first boot, taken in; `by`: the origin the window's start took as it began, which its restore lands as. */
+function adoptBoot(boot: BootPayload, by: Origin) {
   const active = boot.tabs.find((tab) => tab.id === boot.activeTabId) ?? boot.tabs[0]
   if (!active) throw new Error("The host started without a conversation")
   hydrate(boot.tabs, boot.activeTabId)
   if (boot.archives) applyThreadArchives(boot.archives)
-  hydrateLiveSummaries(boot.live)
+  hydrateLiveSummaries(boot.live, { restore: by })
   stopOutboxWatch ??= watchPendingMessages(() => { void restorePendingMessages() })
   stopThreadWatch ??= watchThreadSessions()
   stopLeadWatch ??= watchApexView()
@@ -1073,6 +1074,8 @@ export const actions = {
   /** `attempt`: how many tries in a row have failed since the host said it was back. */
   async reconnect(attempt = 0) {
     const epoch = ++connectionEpoch
+    // A start that failed is begun again here: what it puts back gives way to what the person opens meanwhile.
+    const by = personNow()
     const cwd = store.get().meta?.cwd
     try {
       const bridge = getMako()
@@ -1081,11 +1084,11 @@ export const actions = {
       const boot = await bridge.boot()
       if (epoch !== connectionEpoch) return
       if (store.get().phase !== "ready") {
-        adoptBoot(boot)
+        adoptBoot(boot, by)
         return
       }
       if (boot.archives) applyThreadArchives(boot.archives)
-      hydrateLiveSummaries(boot.live, true)
+      hydrateLiveSummaries(boot.live, "reconnect")
       const conversation = acpStore.get().activeKey
       const hydrated = conversation && await hydrateLive(conversation, false, false, false, "reconnect") ? conversation : undefined
       if (epoch !== connectionEpoch) return
@@ -1149,6 +1152,8 @@ export const actions = {
       if (shownFollower === following) shownFollower = undefined
     }
     const epoch = ++connectionEpoch
+    // The window's start: what it puts back once the host answers gives way to what the person opens meanwhile.
+    const by = personNow()
     void providers.loadAll()
     // Settings paints versions the moment it opens; the host has been reading them since it started.
     void providers.loadRuntimeUpdates()
@@ -1157,7 +1162,7 @@ export const actions = {
         bridge.boot().then((boot) => {
           // A timeout is a warning, not cancellation. Accept a late answer
           // unless a newer connection attempt has superseded this one.
-          if (epoch === connectionEpoch) adoptBoot(boot)
+          if (epoch === connectionEpoch) adoptBoot(boot, by)
         }),
         45_000,
         "Mako is still waiting for the agent host after 45 seconds. This window will recover when it answers. You can also retry."

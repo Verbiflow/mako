@@ -13,6 +13,7 @@ import { threadRollup } from "../src/state/fin-rollup"
 import { overviewSection } from "../src/state/apex-overview"
 import { apexPips } from "../src/state/fin-pips"
 import { applyLiveBatch, applyLiveSnapshot, hydrateLiveSummaries, listLive, markLiveOwnerDisconnected, unlistLive } from "../src/state/live-recovery"
+import { personNow } from "../src/state/screen-origin"
 import { foldThreads, placedUnder, threadById } from "../src/web-client/threads"
 import { waitingThreads, webInboxCount } from "../src/web-client/inbox"
 
@@ -276,17 +277,17 @@ test("a remote Overview follows the newest Session from the account row through 
   assert.equal(counts().total, 130)
   applyLiveSnapshot({ ...snapshot, nativeAgents })
   assert.equal(source().action, id)
-  hydrateLiveSummaries([{ ...structuredClone(compact), quietSince: undefined }])
+  hydrateLiveSummaries([{ ...structuredClone(compact), quietSince: undefined }], { restore: personNow() })
   assert.equal(counts().total, 130, "an equivalent compact relist leaves the full roster in place")
   // The publishing owner reserves space for busy Fins, then the most recent results. Its
   // 100 rows need not be the first 100 in the live roster's display order.
   const recent = listedFins(agents.slice(-100))
   assert.notDeepEqual(recent, compact.fins)
-  hydrateLiveSummaries([{ ...compact, quietSince: undefined, fins: recent }])
+  hydrateLiveSummaries([{ ...compact, quietSince: undefined, fins: recent }], { restore: personNow() })
   assert.equal(counts().total, 130, "a different capped subset leaves the full live roster intact")
   assert.equal(source().action, id)
   const changed = listedFins([placedChild(), ...agents.slice(-99)])
-  hydrateLiveSummaries([{ ...compact, quietSince: undefined, fins: changed }])
+  hydrateLiveSummaries([{ ...compact, quietSince: undefined, fins: changed }], { restore: personNow() })
   assert.equal(counts().total, 100, "an incompatible listing still has its own details")
   assert.equal(source().action, undefined, "the old owner's controls leave with its roster")
   assert.equal(threadChildren(acpStore.get(), APEX_THREAD).length, 100)
@@ -310,8 +311,8 @@ test("counts alone reach a hydrated remote parent, including when the owner clea
   const empty = { ...summary, fins: undefined, children: undefined }
   listLive([empty])
   applyLiveSnapshot({ ...empty, base: null, requests: [], permissions: [], blocks: [] })
-  hydrateLiveSummaries([{ ...empty, children: summary.children }])
+  hydrateLiveSummaries([{ ...empty, children: summary.children }], { restore: personNow() })
   assert.equal(agentsRowReading(acpStore.get(), empty.session.id).needs, 1)
-  hydrateLiveSummaries([empty])
+  hydrateLiveSummaries([empty], { restore: personNow() })
   assert.equal(agentsOffered(acpStore.get(), empty.session.id), false)
 })

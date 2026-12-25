@@ -56,6 +56,7 @@ import { readingLive, receivingLive } from "../src/state/live-door"
 import { failAroundTheDoor } from "./live-door-watch"
 import { threadFolderKey, threadBelongsToWorkspace } from "../src/lib/thread-folders"
 import { applyLiveSnapshot, hydrateLiveSummaries, listLive } from "../src/state/live-recovery"
+import { personNow } from "../src/state/screen-origin"
 import type { ToolCall } from "../src/extend/slots"
 import { diagnose, diagnosisText, lastSeen, type ReachInput } from "../src/web-client/diagnosis"
 import { longestWaitingFirst, type WebFinAsk } from "../src/web-client/inbox"
@@ -2487,13 +2488,13 @@ test("a single open Session takes its owner's project when an older listing only
   assert.equal(threadFolderKey(presence()), folder, "without an owner's project, never guess from a worktree name")
   applyLiveSnapshot({ ...old!, session: { ...old!.session, connection: "connected", status: "running" }, revision: 2, base: null, permissions: [], requests: [], blocks: [] })
   const corrected = listedSummaries({ ...list, rows: [{ ...entry, project: { folder: project }, worktree: { branch: "fix/retry" } }] })
-  hydrateLiveSummaries(corrected)
+  hydrateLiveSummaries(corrected, { restore: personNow() })
   const live = presence()
   assert.deepEqual([live.cwd, live.workspace, live.worktreeBranch, live.status], [folder, project, "fix/retry", "running"])
   assert.equal(threadFolderKey(live, () => "D:/unrelated"), project, "a local mapping cannot reinterpret a remote project")
   assert.equal(threadBelongsToWorkspace(live, project), true)
   assert.equal(threadBelongsToWorkspace(live, "/home/someone/suite"), false)
-  hydrateLiveSummaries(corrected, true)
+  hydrateLiveSummaries(corrected, "reconnect")
   assert.equal(threadFolderKey(presence()), project, "a reconnect keeps the owner's project")
 })
 

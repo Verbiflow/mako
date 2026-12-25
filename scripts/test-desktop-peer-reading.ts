@@ -2559,7 +2559,7 @@ test("a later window and a restarted desktop see the exact refusal until a confi
     acpStore.set({ activeKey })
     unlistLive([id])
   })
-  hydrateLiveSummaries([first])
+  hydrateLiveSummaries([first], { restore: personNow() })
   const held = () => acpStore.get().conversations[id]
   const closed = held()
   assert.ok(closed?.kind === "live" && closed.readRefusal === "sharing" && !closed.hydrated)
@@ -3129,7 +3129,7 @@ test("only an uninterrupted owner view can answer repeated desktop selections lo
   d.state.before = async () => { arrivals.resolve(); await release.promise }
   const at = performance.now()
   acpStore.set({ activeKey: null })
-  hydrateLiveSummaries(d.router.summaries().filter(row => row.session.id === parent))
+  hydrateLiveSummaries(d.router.summaries().filter(row => row.session.id === parent), { restore: personNow() })
   assert.equal(acpStore.get().activeKey, parent)
   const first = hydrateLive(parent)
   await arrivals.promise

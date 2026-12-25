@@ -1,9 +1,14 @@
 import type { LiveListing } from "@mako/host/contracts/host-events-boot"
+import type { Origin } from "../../src/state/screen-origin"
 
-/** What a desk's start needs: its listing at boot, what it holds, and what it was asked to open but doesn't list yet. */
+/**
+ * What a desk's start needs: the origin it takes as it begins (`personNow`), its listing at boot, what it holds, and
+ * what it was asked to open but doesn't list yet.
+ */
 export interface StartingDesk {
+  personNow: () => Origin
   boot: () => Promise<{ live: LiveListing[] }>
-  hydrateLiveSummaries: (summaries: LiveListing[]) => void
+  hydrateLiveSummaries: (summaries: LiveListing[], how: { restore: Origin }) => void
   store: { get: () => { activeKey: string | null; conversations: Record<string, { kind: string; hydrated?: boolean } | undefined> }; subscribe: (listener: () => void) => () => void }
   heldOpen: () => { id: string } | undefined
 }
@@ -29,13 +34,14 @@ export async function restoreAtStart(desk: StartingDesk, conversation: string, w
   }
   // From the start's boot read, as the scorecard has always timed it.
   const began = now()
+  const by = desk.personNow()
   const live = (await desk.boot()).live
   const stores = ["localStorage", "sessionStorage"] as const
   const before = stores.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
   const said = new Map([["mako:last-conversation", conversation]])
   stores.forEach((name, n) => Object.defineProperty(globalThis, name, { configurable: true, value: { getItem: (key: string) => (n ? null : said.get(key) ?? null), setItem: () => {}, removeItem: () => {} } }))
   try {
-    desk.hydrateLiveSummaries(live)
+    desk.hydrateLiveSummaries(live, { restore: by })
   } finally {
     stores.forEach((name, n) => {
       const was = before[n]

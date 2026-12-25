@@ -1619,8 +1619,7 @@ console.log(
         createdAt: 1,
         threadPath: ref.path,
       },
-    ],
-    true
+    ], "reconnect"
   )
   assert.equal(
     threadStatus(ref).kind,

@@ -233,7 +233,7 @@ const window = (id: string) => {
   const opening = hydrateLive(id)
   await checked.promise
   owner.revision++
-  hydrateLiveSummaries([owner], true)
+  hydrateLiveSummaries([owner], "reconnect")
   release.resolve()
   assert.ok(await opening)
   await tick()
@@ -444,7 +444,7 @@ const window = (id: string) => {
   assert.equal(calls.length, 4, "a burst needs at most one trailing queue check")
   calls.length = 0
   const changed = { ...summary, revision: owner.revision, fins: fins?.slice(0, 1) }
-  hydrateLiveSummaries([changed], true)
+  hydrateLiveSummaries([changed], "reconnect")
   await tick()
   assert.deepEqual(calls, [id], "a reconnect refreshes even with a different roster")
   applyLiveSnapshot({ ...owner, copy: { at: 1 }, nativeAgents: undefined })

@@ -158,7 +158,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   answer = (asked) => snapshot(asked, epoch, 9)
   await through("an action acknowledged, read back", id, () => acknowledgeLiveAction(id, "action-1"))
   answer = undefined
-  await through("a reconnect's summary", id, () => recovery.hydrateLiveSummaries([summary(id, epoch, 7, { waitingOn: "Approve" })], true))
+  await through("a reconnect's summary", id, () => recovery.hydrateLiveSummaries([summary(id, epoch, 7, { waitingOn: "Approve" })], "reconnect"))
   await through("its owner gone", id, () => recovery.markLiveOwnerDisconnected([id]))
   // SAFETY: each step as its host event says it, with only the fields its handler reads for the conversation.
   await through("a move's step", id, () => threadMoveStepped(id, "move-1", { kind: "moved", conversations: [id] } as never))
@@ -167,7 +167,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   // SAFETY: as above.
   await through("a continue's step", id, () => threadContinueStepped(id, "op-1", { kind: "continued", cloudThread: "t-door" } as never))
   await through("a listing", id, () => recovery.listLive([summary(id, epoch, 8, { elsewhere: "another Mac", waitingOn: "Approve: run" })]))
-  await through("a boot's summary", "door-boot", () => recovery.hydrateLiveSummaries([summary("door-boot", epoch, 1)]))
+  await through("a boot's summary", "door-boot", () => recovery.hydrateLiveSummaries([summary("door-boot", epoch, 1)], { restore: personNow() }))
   acpStore.set({ activeKey: null })
   await through("an unlisting", id, () => recovery.unlistLive([id]))
   answer = undefined

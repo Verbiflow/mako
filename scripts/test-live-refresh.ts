@@ -175,7 +175,7 @@ try {
     requests.mock.mockImplementationOnce(() => offline.promise)
     acp.activate(personNow(), id)
     if (listed) listLive([owner])
-    else hydrateLiveSummaries([], true)
+    else hydrateLiveSummaries([], "reconnect")
     const reconnect = hydrateLive(id)
     offline.reject(new Error(interruptionWords({ interruption: "device", unconfirmed: false })))
     assert.ok(await reconnect, "a remote conversation survives reconnect even outside the local boot list")

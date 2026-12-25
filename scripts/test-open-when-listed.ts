@@ -111,7 +111,7 @@ await test("a first start opens the conversation it last showed once it's listed
   // First start: the conversation the app last showed, not yet listed, opens once it is.
   const own = elsewhere(1)
   local.setItem("mako:last-conversation", own.session.id)
-  hydrateLiveSummaries([])
+  hydrateLiveSummaries([], { restore: personNow() })
   await settled()
   assert.equal(acpStore.get().activeKey, null, "nothing listed, nothing shown")
   list(own)
@@ -127,7 +127,7 @@ await test("a reload opens its conversation once it's listed, though its first r
   const own = elsewhere(2)
   perWindow.setItem("mako:reload-conversation", own.session.id)
   const before = reads.length
-  hydrateLiveSummaries([])
+  hydrateLiveSummaries([], { restore: personNow() })
   await settled()
   assert.ok(reads.slice(before).includes(own.session.id), "the reload reads it at once")
   assert.equal(acpStore.get().activeKey, null, "unread, it isn't shown")
@@ -146,7 +146,7 @@ await test("a reload whose read is slow gives way to the Inbox the person opened
   let asked = false
   const slow = mock.method(getMako(), "liveRead", async (...args: Parameters<typeof read>) => (asked = true, await gate, read(...args)))
   try {
-    hydrateLiveSummaries([])
+    hydrateLiveSummaries([], { restore: personNow() })
     for (let n = 0; !asked && n < 200; n++) await tick()
     assert.ok(asked, "the reload reads its conversation")
     inboxView.open()
@@ -169,7 +169,7 @@ await test("a conversation listed after the person opened another doesn't take t
   const other = elsewhere(4)
   list(other)
   perWindow.setItem("mako:reload-conversation", own.session.id)
-  hydrateLiveSummaries([])
+  hydrateLiveSummaries([], { restore: personNow() })
   await settled()
   acp.open(personNow(), other.session.id)
   list(own)
@@ -212,7 +212,7 @@ await test("a reconnect's listing opens the ask it names", async () => {
   const own = elsewhere(8)
   openWhenListed(inboxView.pendingOpen(), own.session.id, "menu-bar", (key, by) => acp.open(by, key))
   listed.add(own.session.id)
-  hydrateLiveSummaries([own], true)
+  hydrateLiveSummaries([own], "reconnect")
   await settled()
   assert.ok(shown(own.session.id), "the host coming back lists it, and that opens it")
 })
@@ -321,7 +321,7 @@ await test("a Thread the person starts from New isn't replaced by the launch's r
   // First start: the conversation the app last showed isn't listed yet, and nothing else is: the window shows New.
   const own = elsewhere(26)
   local.setItem("mako:last-conversation", own.session.id)
-  hydrateLiveSummaries([])
+  hydrateLiveSummaries([], { restore: personNow() })
   await settled()
   assert.deepEqual(heldOpen(), { id: own.session.id, cause: "launch" }, "the launch holds the last-shown conversation")
   // The person types into New and sends: a Thread starts and is on screen.
@@ -399,7 +399,7 @@ await test("a restore held at a start leaves an open the person has under way al
   const own = elsewhere(38)
   const theirs = inboxView.pendingOpen()
   local.setItem("mako:last-conversation", own.session.id)
-  hydrateLiveSummaries([])
+  hydrateLiveSummaries([], { restore: personNow() })
   await settled()
   assert.deepEqual(heldOpen(), { id: own.session.id, cause: "launch" })
   assert.ok(theirs.mine(), "the person's open still stands")
@@ -416,7 +416,7 @@ await test("an ask the person has left since doesn't hold back the window's rest
 
 await test("the scorecard's start measures the held open, and leaves the window's storage as it was", async () => {
   const { restoreAtStart } = await import("./lib/scorecard-restore")
-  const desk = (live: LiveSnapshot[]) => ({ boot: async () => ({ live }), hydrateLiveSummaries, store: acpStore, heldOpen })
+  const desk = (live: LiveSnapshot[]) => ({ personNow, boot: async () => ({ live }), hydrateLiveSummaries, store: acpStore, heldOpen })
   // Made as the owner creates it: not listed yet, so held until the listing names it.
   acpStore.set({ activeKey: null })
   const own = elsewhere(15)
@@ -543,7 +543,7 @@ await test("a reload's pane beside, put back before its conversation is listed, 
   const beside = elsewhere(313)
   perWindow.setItem("mako:reload-conversation", own.session.id)
   perWindow.setItem("mako:chat-panes", JSON.stringify({ resting: { split: "right", first: false, session: { thread: beside.threadId, tab: beside.sessionId } } }))
-  hydrateLiveSummaries([])
+  hydrateLiveSummaries([], { restore: personNow() })
   const stop = watchSessionPanes(60_000)
   await settled()
   assert.deepEqual(heldOpen(), { id: own.session.id, cause: "reload" }, "the reload holds its conversation")
@@ -561,7 +561,7 @@ await test("a reload's pane beside listed together with its conversation leaves 
   const beside = elsewhere(315)
   perWindow.setItem("mako:reload-conversation", own.session.id)
   perWindow.setItem("mako:chat-panes", JSON.stringify({ resting: { split: "right", first: false, session: { thread: beside.threadId, tab: beside.sessionId } } }))
-  hydrateLiveSummaries([])
+  hydrateLiveSummaries([], { restore: personNow() })
   const stop = watchSessionPanes(60_000)
   await settled()
   // The same slow device's, both: one listing names them.
@@ -687,7 +687,7 @@ await test("the conversation shown meanwhile going off the list doesn't let the 
   const own = elsewhere(317)
   local.setItem("mako:last-conversation", own.session.id)
   listed.add(newest.session.id)
-  hydrateLiveSummaries([newest])
+  hydrateLiveSummaries([newest], { restore: personNow() })
   await settled()
   assert.equal(acpStore.get().activeKey, newest.session.id, "the window shows what it lists meanwhile")
   // Archived on its own device: this window no longer lists it.
@@ -1003,7 +1003,7 @@ await test("a reload of another device's conversation keeps a person's ask that 
   const own = elsewhere(392)
   openWhenListed(inboxView.pendingOpen(), asked.session.id, "menu-bar", (key, by) => acp.open(by, key))
   perWindow.setItem("mako:reload-conversation", own.session.id)
-  hydrateLiveSummaries([])
+  hydrateLiveSummaries([], { restore: personNow() })
   await settled()
   assert.deepEqual(heldOpen(), { id: asked.session.id, cause: "menu-bar" }, "the person's ask still stands")
   list(asked)
@@ -1017,7 +1017,7 @@ await test("the scorecard's restore time counts from the start's boot read, as a
   list(own)
   await settled()
   acpStore.set({ activeKey: null })
-  const slowBoot = { boot: async () => (await sleep(80), { live: [own] }), hydrateLiveSummaries, store: acpStore, heldOpen }
+  const slowBoot = { personNow, boot: async () => (await sleep(80), { live: [own] }), hydrateLiveSummaries, store: acpStore, heldOpen }
   const restored = await restoreAtStart(slowBoot, own.session.id, 5_000)
   assert.ok(restored.ms >= 80, `${restored.ms} ms includes the 80 ms boot`)
 })
@@ -1609,6 +1609,33 @@ await test("a message sent to an Apex, taken after an ask, opens the Apex as the
   list(asked)
   await settled()
   assert.ok(shown(asked.session.id), "the ask opens once listed")
+})
+
+await test("a first start on a slow host gives way to the Inbox the person opened while it booted", async () => {
+  const own = elsewhere(1261)
+  local.setItem("mako:last-conversation", own.session.id)
+  const events = mock.method(getMako(), "onEvent", () => () => {})
+  const boot = getMako().boot.bind(getMako())
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  let asked = false
+  const slow = mock.method(getMako(), "boot", async () => (asked = true, await gate, boot()))
+  try {
+    const starting = actions.boot()
+    for (let n = 0; !asked && n < 200; n++) await tick()
+    assert.ok(asked, "the start asked the host for its boot")
+    inboxView.open()
+    release()
+    const dispose = await starting
+    await settled()
+    list(own)
+    await settled()
+    assert.notEqual(acpStore.get().activeKey, own.session.id, "the conversation the app last showed doesn't open under the Inbox the person opened")
+    dispose()
+  } finally {
+    slow.mock.restore()
+    events.mock.restore()
+  }
 })
 
 await test("the menu bar opens its conversation once it's listed, past 8 s", async () => {

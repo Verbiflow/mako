@@ -393,6 +393,7 @@ async function device(): Promise<void> {
   let deskBridge: ReturnType<typeof createMakoBridge> | undefined
   let acp: typeof import("../src/state/acp-state.ts") | undefined
   let held: typeof import("../src/state/open-when-listed.ts") | undefined
+  let origin: typeof import("../src/state/screen-origin.ts") | undefined
   let listings: ReturnType<typeof listingTimes> | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
 
@@ -551,6 +552,7 @@ async function device(): Promise<void> {
       state = await import("../src/state/live-recovery.ts")
       acp = await import("../src/state/acp-state.ts")
       held = await import("../src/state/open-when-listed.ts")
+      origin = await import("../src/state/screen-origin.ts")
       listings = listingTimes(acp.acpStore, now)
       projection = await import("../src/state/live-projection.ts")
       const desk = state
@@ -589,10 +591,10 @@ async function device(): Promise<void> {
     restore: async (args) => {
       const conversation = TextSchema.parse(args.conversation)
       followed.add(conversation)
-      if (!state || !acp || !held || !deskBridge) throw new Error("no desk")
+      if (!state || !acp || !held || !origin || !deskBridge) throw new Error("no desk")
       const bridge = deskBridge
       const from = rereads.length
-      const restored = await restoreAtStart({ boot: () => bridge.boot(), hydrateLiveSummaries: state.hydrateLiveSummaries, store: acp.acpStore, heldOpen: held.heldOpen }, conversation)
+      const restored = await restoreAtStart({ personNow: origin.personNow, boot: () => bridge.boot(), hydrateLiveSummaries: state.hydrateLiveSummaries, store: acp.acpStore, heldOpen: held.heldOpen }, conversation)
       for (const read of rereads.slice(from)) read.why = `restore:${read.why}`
       scan()
       return { ms: restored.ms, held: restored.held }

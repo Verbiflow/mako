@@ -150,7 +150,7 @@ assert.equal(
   assert.deepEqual(await settingsForSend(currentSettingsTarget()), tuned)
   acpStore.set({ activeKey: null })
   const resumed = { model: "resumed", options: { effort: "low" } }
-  hydrateLiveSummaries([{ ...reported, revision: 3, session: { ...reported.session, settings: resumed } }], true)
+  hydrateLiveSummaries([{ ...reported, revision: 3, session: { ...reported.session, settings: resumed } }], "reconnect")
   assert.deepEqual(await settingsForSend(target), resumed)
 }
 
