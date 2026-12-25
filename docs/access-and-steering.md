@@ -2678,7 +2678,9 @@ that drops again is never a candidate, nor is a turn something already
 continues, so the second drop leaves the manual offer. The timer re-checks
 eligibility when it fires; the user's own prompt, Stop, `close`, a pending
 transfer, a rewind, an open permission and a host that is leaving all
-decline it and clear the stamp, and a journal reopened by the next host
+decline it and clear the stamp, each as it happens: Stop declines before it
+pauses an active goal, which waits on the harness, so the wait can't run out
+under the Stop and send the turn on. A journal reopened by the next host
 loses the stamp with the host that made the promise. The renderer reads the
 stamp: the footer says "continuing automatically" with the live mark and
 offers no button, presence and the rail keep the row working, and no
