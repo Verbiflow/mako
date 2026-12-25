@@ -43,6 +43,78 @@ export function asWindow<T>(change: () => T): T {
   }
 }
 
+/**
+ * Where a change to what's on screen comes from, which every change to it takes: the window's own (`WINDOW`), or the
+ * person's as of when it was taken (`personNow`, `claimOpen`). A change made by the person's lands as theirs while
+ * they've opened nothing since, and as the window's once they have, so an ask held for its listing since then still
+ * stands. It's taken where the person acts, in the click or the sync start of an action, and carried past every await:
+ * one taken after an await would claim the person's newer intent for an older action.
+ */
+class Origin {
+  readonly #window: boolean
+  #at: number
+  #applying = 0
+
+  private constructor(window: boolean, at: number) {
+    this.#window = window
+    this.#at = at
+  }
+
+  /** Made only here: the class's value isn't exported, so an origin comes from `WINDOW`, `personNow` or `claimOpen`. */
+  static made(window: boolean): Origin {
+    return new Origin(window, intent)
+  }
+
+  /** Whether a change made by this now is the person's: taken from them, and nothing opened since. */
+  mine(): boolean {
+    return !this.#window && this.#at === intent
+  }
+
+  /**
+   * Runs `change` as where it came from. Made by the person's, it's theirs while they opened nothing since, and what it
+   * opens is counted as theirs from then on, so the action's own next change is theirs too. A change it makes inside
+   * one it's already making is part of that one.
+   */
+  apply<T>(change: () => T): T {
+    if (this.#applying > 0) return change()
+    if (!this.mine()) return asWindow(change)
+    this.#applying += 1
+    try {
+      return change()
+    } finally {
+      this.#applying -= 1
+      this.#at = intent
+    }
+  }
+}
+
+export type { Origin }
+
+/** The window's own changes: its start, a reload's restore, a pane closed because its Session went. */
+export const WINDOW: Origin = Origin.made(true)
+
+/**
+ * The person's change, as of now: taken in their click or the sync start of an action, never after an await. Taken
+ * inside the window's own change (a reply an older build sends as it lands), it's the window's.
+ */
+export function personNow(): Origin {
+  return Origin.made(windowChanging())
+}
+
+/**
+ * The person's explicit open, claimed before its target is resolved: the intent moves now, so an ask held before it
+ * lets go, and the open lands as theirs while nothing else was opened since.
+ */
+export function claimOpen(): Origin {
+  moveIntent()
+  return personNow()
+}
+
+/** Runs `change` as `by` says it came from (`Origin.apply`). */
+export function apply<T>(by: Origin, change: () => T): T {
+  return by.apply(change)
+}
+
 /** Whether the change being made now is the window's own. */
 export function windowChanging(): boolean {
   return depth > 0
