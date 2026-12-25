@@ -1077,10 +1077,11 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
   }
 
   // A stray batch of a start the window can't order while two reads of the Session are out, the host still the one it
-  // holds: the batch's own read answers the start held, taken without saying it's current, so the stray batch still
-  // waits and reads once more. That read went out after the batch, so its answer says the start held is current, and
-  // the stray batch is past. The older read's answer of that start is then the stream's word again, and is taken
-  // without another read.
+  // holds. The batch's own read answers the start held, and its take says that start is current, but the stray batch
+  // goes on after it and reads once more: the take checks the batch against the start last said before it says its
+  // own (`takeSnapshot`), and that was the stray start. The second answer then leaves the stray batch past. Neither
+  // is a left take; only the older read's answer, given last, is one (the stream had left the start held when it
+  // went out), and it is taken without another read.
   {
     const key = "stray-start-said", held = "g1.saidroot.a", stray = "LegacySaid01"
     fresh()
