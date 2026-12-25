@@ -519,9 +519,9 @@ export const HARNESS_CONTRACT = {
   },
   sealedLaunch: {
     area: "install", label: "Sealed launches",
-    asks: "Where its model is, read from a launch's environment, command line and the files it reads, and what tells its launch apart (its command's names, its installs' files, its scripts, its folders and which a launch must name, its account variables), so a sealed host (a test's, a bench's or a development world's, `MAKO_SEALED=1`) and a script's launch guard start it only on a stand-in on this computer and outside the user's own home.",
-    declared: "`runsAs` in `HARNESSES` (`harnesses/harness-list.ts`), and `modelEndpoint` in `harnesses/model-endpoints.ts`, keyed by that list",
-    proof: "`test:real-model-guard`",
+    asks: "Where its model is, read from a launch's environment, command line and the files it reads, and what tells its launch apart (its command's names, its installs' files, its scripts, its folders and which a launch must name, its account variables, and `noAccount`: what else would put its sign-in outside its home, a folder derived from the home, a credential file, or a setting every launch gets), so a sealed host (a test's, a bench's or a development world's, `MAKO_SEALED=1`) and a script's launch guard start it only on a stand-in on this computer and outside the user's own home, and the guard's seal keeps every sign-in it reads in a test's own home (docs/development.md, \"The seal\").",
+    declared: "`runsAs` in `HARNESSES` (`harnesses/harness-list.ts`), and `modelEndpoint` in `harnesses/model-endpoints.ts`, keyed by that list; `npm run generate:host-inputs` writes the seal's copy",
+    proof: "`test:real-model-guard`, `test:credential-seal`",
     read: ({ definition }) => implemented(`${definition.modelEndpoint.via} Runs as ${definition.runsAs.executables.map((name) => `\`${name}\``).join(" or ")}${definition.runsAs.folders.length ? `, its folders ${definition.runsAs.folders.map(({ variable, named }) => `\`${variable}\`${named ? " (named on every launch)" : ""}`).join(", ")}` : ""}.`),
   },
   pinnedBuild: {
