@@ -135,6 +135,8 @@ export type SessionPublishing = {
   watch(link: RuntimeLink, conversations: readonly string[], after?: Readonly<Record<string, number>>, forms?: Readonly<Record<string, LiveForm>>): void
   /** Where the device's direct watchers are (`DirectSink`), or none: a Mac's and a Linux machine's, never a cloud machine's. */
   direct?(sink: DirectSink | undefined): void
+  /** Whether `conversation` may be read elsewhere now: false once it's no longer published from here (unpublished, archived). */
+  published?(conversation: string): boolean
 }
 
 /** A stream's frames come as often as its acks; they change nothing the agent hears about. */

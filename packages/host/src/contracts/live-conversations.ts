@@ -4,7 +4,7 @@ import type { RequestRetry } from "./delivery-retry.js"
 import type { Notice } from "./agents.js"
 import type { ListedFin, QuietWhy, ReportedSession } from "@mako/protocol/thread-listing"
 import { TRACE_PREFIX } from "@mako/protocol/live-tail"
-import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, type WindowLiveForm } from "@mako/protocol/live-form"
+import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, type LiveForm } from "@mako/protocol/live-form"
 import type { AttentionKind, WaitingFor } from "@mako/protocol/attention"
 import type {
   NativeAgent,
@@ -1403,7 +1403,7 @@ export function basePatchedLiveBatch(batch: CompactLiveBatch, held: ThreadPage |
 }
 
 /** The form a batch line is in, as each reader is sent it: what the newest of its fields says. */
-export function heardForm(batch: CompactLiveBatch): WindowLiveForm {
+export function heardForm(batch: CompactLiveBatch): LiveForm {
   return batch.basePatch ? BASE_PATCH_LIVE_FORM : batch.rosterPatch ? ROSTER_LIVE_FORM : COMPACT_LIVE_FORM
 }
 
