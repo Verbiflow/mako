@@ -7,7 +7,8 @@ import { after, test } from "node:test"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { AdmissionRefusedError } from "@mako/host/contracts/host-connection"
 import type { JsonValue } from "@mako/host/contracts/json"
-import { takeResent, type ResentArgument } from "@mako/host/contracts/live-resend"
+import type { LiveResent, ResentArgument, ResentChannel } from "@mako/host/contracts/live-resend"
+import { declareConversationMethods } from "@mako/host/conversations/index"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
@@ -16,8 +17,8 @@ import { assessProviderResume } from "@mako/host/harnesses/provider-recovery"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 
 /**
- * The owner's side of `mako:live-resend` over a real `LiveConversations`: what it took (`took`) decides whether a
- * refusal of a resend says the first never reached it. A message and a steer it took are refused now, as a rewind
+ * The owner's side of `mako:live-resend` over a real `LiveConversations`, through the handler the host registers for
+ * it: what it took (`took`) decides whether a refusal of a resend says the first never reached it. A message and a steer it took are refused now, as a rewind
  * under way refuses every message, and that refusal says nothing of the first, so each is `unproven` and its sender
  * reads its receipt. One it never took is refused as itself. The cloud-conversations suite stubs `took`, so only this
  * holds the real one: were it to miss a steer or a message it holds, a resend would be said as refused, the desk would
@@ -111,16 +112,23 @@ test("a resend refused for a message or a steer its owner took is unproven; for 
   const never = randomUUID()
   assert.equal(owner.took(conversation, never), false)
 
-  // Every resend is refused now, as a rewind under way refuses every message.
-  const refusing = async (): Promise<undefined> => {
-    throw new AdmissionRefusedError("A rewind is under way.")
-  }
+  // The host's own handler, as it registers it, with every call it makes here refused, as a rewind under way refuses
+  // every message.
+  type Resend = (id: string, epoch: string, channel: ResentChannel, carried: ResentArgument[]) => Promise<LiveResent>
+  let handler: Resend | undefined
+  // SAFETY: only the live-resend handler runs, over the real live conversations, with stand-ins for what it doesn't use.
+  declareConversationMethods({ handle(channel: string, registered: Resend) { if (channel === "mako:live-resend") handler = registered } } as never, {
+    conversations: { live: owner, native: {}, runs: {}, history: {}, continuation: {} },
+    profiles: {}, threads: { catalog: {} }, workspaces: {}, movers: {}, lifecycle: {}, telemetry: {}, files: {}, emit() {},
+    invokeHere: async () => {
+      throw new AdmissionRefusedError("A rewind is under way.")
+    },
+  } as never)
+  assert.ok(handler, "the host registers it")
+  const resend = handler
   // The first call's arguments as a resend carries them (`runtimeArgs`), each one given.
-  const resent = (args: JsonValue[]) => {
-    const carried: ResentArgument[] = args.map((value) => ({ kind: "value", value }))
-    return takeResent(owner.epoch, conversation, owner.epoch, carried, refusing, (requestId) => owner.took(conversation, requestId))
-  }
-  assert.deepEqual(await resent([conversation, message, "the first message"]), { kind: "unproven" }, "the message")
-  assert.deepEqual(await resent([conversation, { ...steer, requestId: never }]), { kind: "unproven" }, "the steer held under its own id")
-  assert.deepEqual(await resent([conversation, never, "never sent"]), { kind: "refused", reason: "A rewind is under way." })
+  const resent = (channel: ResentChannel, args: JsonValue[]) => resend(conversation, owner.epoch, channel, args.map((value) => ({ kind: "value", value })))
+  assert.deepEqual(await resent("mako:live-prompt", [conversation, message, "the first message"]), { kind: "unproven" }, "the message")
+  assert.deepEqual(await resent("mako:live-action", [conversation, { ...steer, requestId: never }]), { kind: "unproven" }, "the steer held under its own id")
+  assert.deepEqual(await resent("mako:live-prompt", [conversation, never, "never sent"]), { kind: "refused", reason: "A rewind is under way." })
 })
