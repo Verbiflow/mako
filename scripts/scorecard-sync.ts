@@ -1170,7 +1170,9 @@ async function driver(): Promise<void> {
   } else directPort = await freePort()
   let saidPort: number | undefined
   if (values.direct && !values.remote && values["disturb-direct"]) {
-    saidPort = await freePort()
+    // Drawn once the other's probe has let go of it, so it could be that one again.
+    do saidPort = await freePort()
+    while (saidPort === directPort)
     directLink = link("direct", directPort)
     cleanups.push(async () => {
       directLink?.close()
