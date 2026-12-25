@@ -128,10 +128,10 @@ const NoticedSchema = z.lazy(() => z.union([z.object({ heard: z.literal(true), d
  * Why a Fin's cloud Thread answers nothing more, by the return that ended it there: what its Apex is told, and why its
  * edge closed (`PlacedFins.fencedOff`). Which device took a Thread back isn't said by the gateway, so neither is it here.
  */
-const RETURN_FENCE_WHY: Record<ReturnFence, string> = {
+const RETURN_FENCE_WHY = {
   archived: "Its cloud Thread was archived, so it runs nowhere now and its delegation here is closed. Restoring that Thread brings its work back.",
   returned: "Its cloud Thread went back to a device, which runs it now, so it no longer runs in the cloud and its delegation here is closed.",
-}
+} satisfies Record<ReturnFence, string>
 
 const NO_SUCH_CALL = "This host has no such call"
 
