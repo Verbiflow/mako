@@ -358,9 +358,19 @@ function closeClient(how: "exit" | "menu-bar" | "relaunch" = "exit", beforeRelau
       return
     }
     shuttingDown = true
-    if (how === "relaunch") await beforeRelaunch?.()
-    if (how === "relaunch") relaunch()
-    app.quit()
+    try {
+      if (how === "relaunch") {
+        // Every window has saved: the restart goes on though its step before (ending a hung host) failed, so the
+        // client comes back rather than staying, unusable, in a close it can't finish.
+        await beforeRelaunch?.().catch((error: Error) => hostWarn("desktop", "restart went on past a step that failed", { error: error.message }))
+        relaunch()
+      }
+      app.quit()
+    } catch (error) {
+      // It didn't go: the app stays usable, and the next Restart can work.
+      shuttingDown = false
+      throw error
+    }
   })
 }
 
