@@ -155,7 +155,7 @@ let shutdownAction: "quit" | "install" | "restart" | null = null
 const draftShutdown = new WindowShutdown()
 let closingLocally = false
 /** Closing locally's ask, said again to a page booting meanwhile: it was loading. */
-let asked: HostEvent | undefined
+let asked: Extract<HostEvent, { type: "app-shutdown" }> | undefined
 
 /**
  * Notifications and the badge belong to this client, not the shared host: the
@@ -713,7 +713,8 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
     if (documentStarted) void hostReady.then(connect)
     documentStarted = true
   })
-  window.once("closed", () => { client.dispose(); clients.delete(rendererId); agentViews.delete(rendererId); watchAgentViewsIdle(); finishClientShutdown() })
+  // A window gone can't save any more: its close is its word to a close of this app's waiting on it.
+  window.once("closed", () => { if (asked) draftShutdown.acknowledge(asked.requestId, String(rendererId)); client.dispose(); clients.delete(rendererId); agentViews.delete(rendererId); watchAgentViewsIdle(); finishClientShutdown() })
   window.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) void shell.openExternal(url); return { action: "deny" } })
   if (!agentView) installDevEval(window, isDev)
   const query = new URLSearchParams()
