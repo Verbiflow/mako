@@ -20,7 +20,7 @@ import { onLinux, onMac, onWindows } from "./platform.js"
  *   purpose still has SQLite's lock on every write, keeps another
  *   namespace's capture intents unjudged (`record-intents.ts`), and a
  *   repack's switch moves a chunk only from where it copied it.
- * - Windows: a named pipe named for `path`.
+ * - Windows: the file at `path`, opened with no sharing (`exclusiveFileLock`).
  *
  * Where none can be had (no `AF_UNIX` under a sandbox's policy, a lock file
  * that can't be made), `takeLock` throws `LockUnavailableError` and the work

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
+import { createConnection } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { IntentOwner, intentStanding, processScope } from "../dist/record-intents.js"
+import { IntentOwner, intentStanding, processScope, takingPath } from "../dist/record-intents.js"
 import { lockName, LockUnavailableError, probeLock, processStart, takeLock } from "../dist/record-locks.js"
 import { claimStreamWriter, streamWriterGone } from "../dist/record-streams.js"
 
@@ -128,6 +129,49 @@ try {
     assert.deepEqual(readdirSync(join(folder, "owners")).filter((name) => name.startsWith(owner.id)), [`${owner.id}.lock`], "under its own name only")
     await owner.release()
     assert.equal(await probeLock(lock), "free")
+  }
+
+  // macOS: an owner whose taking file can't be given its lock's name (a folder is there) holds no lock, and leaves
+  // neither the taking file nor its lock behind. A second name for the taking file shows its lock let go.
+  if (process.platform === "darwin") {
+    const owner = new IntentOwner(folder)
+    const lock = join(folder, "owners", `${owner.id}.lock`)
+    mkdirSync(lock, { recursive: true })
+    const taking = takingPath(folder, owner.id)
+    writeFileSync(taking, "")
+    const other = join(folder, "taking-other-name")
+    linkSync(taking, other)
+    assert.equal(await owner.locked(), false, "an owner whose lock can't be named holds none")
+    assert.deepEqual(readdirSync(join(folder, "owners")).filter((name) => name.startsWith(owner.id)), [`${owner.id}.lock`], "its taking file is gone")
+    assert.equal(await probeLock(other), "free", "and its lock let go")
+    rmSync(lock, { recursive: true })
+    rmSync(other)
+    await owner.release()
+  }
+
+  // Linux: a holder too busy to take connections, its backlog full, refuses a probe's with EAGAIN; it's held all the
+  // same. The holder is stopped once listening, so none of its connections is taken.
+  if (process.platform === "linux") {
+    const path = join(folder, "backlogged.lock")
+    const listening = `require("node:net").createServer().listen({ path: ${JSON.stringify(lockName(path))}, backlog: 1 }, () => process.stdout.write("listening"))`
+    const holder = spawn(process.execPath, ["-e", listening], { stdio: ["ignore", "pipe", "inherit"] })
+    await once(holder.stdout, "data")
+    holder.kill("SIGSTOP")
+    const queued = []
+    let answer = "connect"
+    while (answer === "connect" && queued.length < 16) {
+      const socket = createConnection(lockName(path))
+      queued.push(socket)
+      answer = await new Promise((resolve) => {
+        socket.once("connect", () => resolve("connect"))
+        socket.once("error", (error) => resolve(error.code))
+      })
+    }
+    assert.equal(answer, "EAGAIN", `the holder's backlog fills after ${queued.length} connections`)
+    assert.equal(await probeLock(path), "held", "a holder whose backlog is full holds its lock")
+    for (const socket of queued) socket.destroy()
+    holder.kill("SIGKILL")
+    await once(holder, "exit")
   }
 
   // An intent's owner: running while its process holds its lock, gone once that process is killed.
