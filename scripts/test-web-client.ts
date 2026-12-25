@@ -55,7 +55,7 @@ import { acpStore } from "../src/state/acp-state"
 import { readingLive, receivingLive } from "../src/state/live-door"
 import { failAroundTheDoor } from "./live-door-watch"
 import { threadFolderKey, threadBelongsToWorkspace } from "../src/lib/thread-folders"
-import { applyLiveSnapshot, hydrateLiveSummaries, listLive } from "../src/state/live-recovery"
+import { applyLiveSnapshot, hydrateLiveSummaries, listLive, unlistLive } from "../src/state/live-recovery"
 import type { ToolCall } from "../src/extend/slots"
 import { diagnose, diagnosisText, lastSeen, type ReachInput } from "../src/web-client/diagnosis"
 import { longestWaitingFirst, type WebFinAsk } from "../src/web-client/inbox"
@@ -1288,6 +1288,28 @@ test("a Session listed before, that only a move's card follows now, is listed ag
   } finally {
     stop()
     steps()
+    gateway.close()
+  }
+})
+
+test("a Session held while it was no longer listed is listed again when a card reads its row", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const asking = row(79, { thread: uuid(790), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "working", activityAt: at(79) })
+  const waiting = { ...asking, state: "waiting" as const, waitingOn: "Approve: node test/payments.mjs", activityAt: at(80) }
+  const sessionOf = (entry: ListedSession) => foldThreads({ rows: [entry], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => asking })
+  const close = web.open(sessionOf(asking))
+  // The desk's list stopped listing it while it's open (`followListing` unlists a row that left), and the store let it go.
+  unlistLive([asking.conversation])
+  const stop = web.peek(sessionOf(waiting))
+  try {
+    const held = acpStore.get().conversations[asking.conversation]
+    assert.equal(held?.kind === "live" && held.waitingOn, waiting.waitingOn, "held still, but the store holds nothing of it: its row is listed")
+  } finally {
+    stop()
+    close()
     gateway.close()
   }
 })
