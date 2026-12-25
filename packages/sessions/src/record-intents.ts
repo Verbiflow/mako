@@ -71,7 +71,7 @@ export class IntentOwner {
    * abstract socket): the intent says so, and its pid is all that answers.
    */
   async locked(): Promise<boolean> {
-    this.lock ??= takeLock(ownerLockPath(this.folder, this.id)).then(named(this.folder, this.id)).catch(() => null)
+    this.lock ??= taken(ownerLockPath(this.folder, this.id)).then(named(this.folder, this.id)).catch(() => null)
     return (await this.lock) !== null
   }
 
@@ -82,6 +82,22 @@ export class IntentOwner {
     if (!held) return
     await held.release()
     if (onMac() || onLinux()) await rm(ownerLockPath(this.folder, this.id), { force: true })
+  }
+}
+
+/** The longest an owner waits, all told, for a probe holding its lock to let go (`taken`). */
+const PROBED_WAIT_MS = 127
+
+/**
+ * This owner's lock at `path`. Its name is this open's alone, so what holds it before it's taken is a probe asking
+ * about it (`probeLock`, which takes what it asks about and lets go at once): taken again shortly after, rather than
+ * left untaken for the store's life, unseen by a sweep from outside (`heldByAnother`).
+ */
+async function taken(path: string): Promise<HeldLock | null> {
+  for (let waited = 0, wait = 1; ; waited += wait, wait *= 2) {
+    const lock = await takeLock(path)
+    if (lock || waited + wait > PROBED_WAIT_MS) return lock
+    await new Promise((resolve) => setTimeout(resolve, wait))
   }
 }
 
