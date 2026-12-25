@@ -176,10 +176,23 @@ export function ownerWatched(route: Route, call: (channel: string) => Promise<Js
   return { route, reading: WATCHED_READING[route], read }
 }
 
-/** `asking`, or a rejection once `ms` pass without its answer. */
+/**
+ * An ask that `answeredWithin` gave up on, with the time it was given: the wait decides by this, not by its own clock,
+ * since a timer can fire a little before that clock reads the deadline.
+ */
+export class Unanswered extends Error {
+  readonly withinMs: number
+
+  constructor(withinMs: number) {
+    super(`no answer within ${within(withinMs)}`)
+    this.withinMs = withinMs
+  }
+}
+
+/** `asking`, or an `Unanswered` rejection once `ms` pass without its answer. */
 export function answeredWithin<T>(asking: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined
-  const late = new Promise<never>((_resolve, reject) => void (timer = setTimeout(() => reject(new Error(`no answer within ${within(ms)}`)), ms)))
+  const late = new Promise<never>((_resolve, reject) => void (timer = setTimeout(() => reject(new Unanswered(ms)), ms)))
   return Promise.race([asking, late]).finally(() => clearTimeout(timer))
 }
 
@@ -209,7 +222,7 @@ export async function untilWatched(watch: OwnerWatch, count: number, withinMs: n
   for (;;) {
     const left = deadline - clock.now()
     known = await bound(watch.read(), left).catch((error: Error) => {
-      if (known !== undefined && clock.now() >= deadline) throw new Error(neverWatched(watch.route, what, known, count, withinMs))
+      if (known !== undefined && error instanceof Unanswered) throw new Error(neverWatched(watch.route, what, known, count, withinMs))
       throw new Error(`the owner's host didn't say what it knew watched ${routeWords(watch.route)} (${watch.reading}): ${error.message}`)
     })
     if (known >= count) return known

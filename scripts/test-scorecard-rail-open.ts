@@ -178,22 +178,21 @@ test("a direct route that never wins says so: the watcher followed through the c
     /^Error: the direct route never won: the watcher followed main and approvals through the cloud, and the owner's listener had a watcher of 0 of 2 within 120 ms$/)
 })
 
-test("a direct route that never wins says so even when its last ask runs out at the deadline", async () => {
-  // A round trip of 30 ms and 100 ms to wait: asked at 0, answered at 30, asked again at 80 with 20 ms left, which no
-  // answer comes back in. The owner answered all along; what ran out is the wait, and the direct route never won.
+test("a direct route that never wins says so even when its last ask's timer fires before the driver's clock reads the deadline", async () => {
+  // A round trip of 30 ms and 100 ms to wait, through the real bound: asked at 0, answered at 30, again at 40 and 70,
+  // then at 80 with 20 ms left, which no answer comes back in. The driver's clock moves only as the owner answers, so it
+  // reads 80 when the bound gives up, as a timer that fires a little early leaves it: the wait still ends as one that
+  // ran out, since the owner answered all along.
   const time = clock()
   const roundTripMs = 30
-  const bound = async <T>(asking: Promise<T>, ms: number): Promise<T> => {
-    if (ms < roundTripMs) {
-      time.at.now += ms
-      throw new Error(`no answer within ${within(ms)}`)
-    }
+  const read = () => new Promise<number>((resolve) => setTimeout(() => {
     time.at.now += roundTripMs
-    return asking
-  }
-  const direct: OwnerWatch = { route: "direct", reading: "server.watching", read: async () => 1 }
-  await assert.rejects(untilWatched(direct, 2, 100, "main and approvals", { ...time, bound }),
+    resolve(1)
+  }, roundTripMs))
+  const direct: OwnerWatch = { route: "direct", reading: "server.watching", read }
+  await assert.rejects(untilWatched(direct, 2, 100, "main and approvals", time, 10),
     /^Error: the direct route never won: the watcher followed main and approvals through the cloud, and the owner's listener had a watcher of 1 of 2 within 100 ms$/)
+  assert.equal(time.at.now < 100, true, "the driver's clock hadn't read the deadline when the bound gave up")
   // One that never answered at all is an owner that didn't say, on either route, named as its route.
   await assert.rejects(untilWatched({ ...direct, read: () => new Promise<number>(() => {}) }, 2, 30, "main and approvals", { now: Date.now, pause: async () => {} }),
     /^Error: the owner's host didn't say what it knew watched over the direct route \(server\.watching\): no answer within 30 ms$/)
