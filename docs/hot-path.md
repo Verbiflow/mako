@@ -77,7 +77,14 @@ hid it. The duplicate goes only at that refresh, a window's read or the
 background sweep of journals (`settleBases`), not as the block arrives in a
 window already open; the record entries the cover pairs were reported as the
 record's own by the merge that read the base, so the cover reports nothing of
-its own. The base can't tell a block from one said in its place, though: a
+its own. A refresh that finds a read of the record in flight leaves the cover
+to the next: covering under that read changed the conversation it read, so
+its merge never landed, and a compaction recovery's deadline read, which
+covers every block itself, waited 30 s for its next try
+(`scripts/test-compaction-reconciliation.ts`, `window-read`). Every read is
+begun by a refresh that found none in flight and covered first, unless it's a
+completion's or a recovery's, so the cover lands at the latest with the first
+refresh after the read in flight ends. The base can't tell a block from one said in its place, though: a
 batch that withdraws an answer the base covers and says another left the base
 holding the one withdrawn, shown with the new one after it, and no refresh
 merged while the new one stood past the count. The host marks such a batch

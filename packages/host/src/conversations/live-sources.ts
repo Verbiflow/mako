@@ -943,7 +943,11 @@ export class LiveSources {
     // before it says it can have had its record read in between, so the base holds it already, and it showed twice. The
     // blocks the base holds, up to the first it doesn't, are covered now, by the base and the record alike, in one step
     // with nothing awaited between the check and the cover (`heldByBase`); the rest stand after the base, as before.
-    if (!completion && !recovery) {
+    // While a read is in flight the cover waits: it changes the conversation under that read, which would then never
+    // land, and a compaction recovery's would wait 30 s for the next. Every read is begun by a refresh that found none
+    // in flight, and covered first unless it's a completion's or a recovery's, which cover every block themselves; so
+    // the cover lands at the latest with the first refresh after the read in flight ends.
+    if (!completion && !recovery && !this.refreshes.has(id)) {
       const held = heldByBase(resident)
       if (held !== undefined) {
         resident.snapshot = coveredTo(resident.snapshot, held)
