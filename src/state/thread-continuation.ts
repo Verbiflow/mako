@@ -14,6 +14,7 @@ import {
   removeOptimisticReply,
 } from "@/state/thread-queue"
 import { threadsStore } from "@/state/thread-store"
+import { personActed } from "@/state/open-when-listed"
 import { toast } from "sonner"
 
 
@@ -54,6 +55,7 @@ export const threadContinuationActions = {
     prompt: string,
     attachments: PromptAttachment[] = []
   ): Promise<boolean> {
+    personActed()
     if (!hasBridge()) return false
     revealWorkedProject(ref.cwd)
     // Paint the message NOW. The plan, provider startup, session translation,
@@ -123,6 +125,7 @@ export const threadContinuationActions = {
     prompt: string,
     attachments: PromptAttachment[] = []
   ): Promise<boolean> {
+    personActed()
     if (!hasBridge()) return false
     try {
       const { acp } = await import("@/state/acp")

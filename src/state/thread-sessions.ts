@@ -16,6 +16,7 @@ import { currentDescriptor, sayUnavailable } from "@/state/new-thread-start"
 import { apexesStore, useApexes } from "@/state/apexes"
 import { shallowEqual } from "@/state/store"
 import { tabsStore } from "@/state/tabs"
+import { personActed } from "@/state/open-when-listed"
 import { toast } from "sonner"
 import {
   discardSessionDraft,
@@ -631,6 +632,7 @@ export async function startInThread(
   harness: string,
   first: { prompt: string; attachments: PromptAttachment[] } | StartFirst
 ): Promise<boolean> {
+  personActed()
   // What the host says now, not what this window heard when it opened (`currentDescriptor`).
   if ((await currentDescriptor(harness))?.live !== true) {
     sayUnavailable(harness)

@@ -167,6 +167,7 @@ export const acp = {
    * uncertain outcome. A refused steer leaves the message in line.
    */
   async steerQueued(requestId: string): Promise<boolean> {
+    personActed()
     const live = activeLiveAcp(acpStore.get())
     const queued = live?.requests?.find(
       (item) =>
@@ -194,6 +195,7 @@ export const acp = {
     attachments: PromptAttachment[] = [],
     requestId?: string
   ): Promise<boolean> {
+    personActed()
     const live = activeLiveAcp(acpStore.get())
     if (!live) return false
     return steerTo(live.key, text, attachments, requestId)
@@ -201,6 +203,7 @@ export const acp = {
 
   /** The person's "interrupt and send": the running turn stops and these words start the next one. */
   async interruptWith(text: string, attachments: PromptAttachment[] = []): Promise<boolean> {
+    personActed()
     const live = activeLiveAcp(acpStore.get())
     if (!live) return false
     return steerTo(live.key, text, attachments, undefined, true)
@@ -511,6 +514,7 @@ export const acp = {
     /** Run it on another of the account's devices, by its ID, in its checkout of `cwd`'s remote; only a new Thread asks. */
     destination?: { device: string; listedProject?: AcpStartOptions["listedProject"] }
   ): Promise<boolean> {
+    personActed()
     if (!hasBridge()) return false
     const { device, listedProject } = destination ?? {}
     if (destination && (!device || threadPath || placement || cloud || (listedProject && listedProject.device !== device))) return false
@@ -838,6 +842,7 @@ export const acp = {
     attachments: PromptAttachment[] = [],
     tuning?: TransferInput["tuning"]
   ): Promise<boolean> {
+    personActed()
     const current = activeLiveAcp(acpStore.get())
     if (!current || !hasBridge()) return false
     const id = messageRequestId(attachments)
