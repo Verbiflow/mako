@@ -6,6 +6,7 @@ import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-ide
 import { NativeAgentSchema, type NativeAgent } from "@mako/host/contracts/native-agents"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
+import type { ContinuationResolution } from "@mako/host/contracts/thread-continuation"
 import { toast } from "sonner"
 
 /**
@@ -29,7 +30,9 @@ import { toast } from "sonner"
  */
 /** The window's bridge: each read of a Session waits in the run's queue to be answered, late and in any order. */
 let readSnapshot: (id: string) => Promise<LiveSnapshot> = async () => { throw new Error("no run") }
-Object.defineProperty(globalThis, "window", { value: { mako: { liveSnapshot: (id: string) => readSnapshot(id), livePermission: async () => {}, answerAgentAsk: async () => {}, liveClose: async () => {} } }, configurable: true })
+/** How the bridge goes on with a Thread opened by its path (`readContinuation`), answered when a case says. */
+let resolveContinuation: (path: string) => Promise<ContinuationResolution> = async () => { throw new Error("no run") }
+Object.defineProperty(globalThis, "window", { value: { mako: { liveSnapshot: (id: string) => readSnapshot(id), resolveContinuation: (path: string) => resolveContinuation(path), livePermission: async () => {}, answerAgentAsk: async () => {}, liveClose: async () => {} } }, configurable: true })
 /**
  * The renderer's timers on a clock the run moves (a read's backoff, an animation frame), not the wall's: a step
  * moves it a frame, and the end of a run moves it as far as the last backoff asks. On real time every run waited out
@@ -812,10 +815,9 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
   // too, so neither brings the Session back with its ask. One asked once it's open again is taken.
   {
     const key = "closed-while-unkeyed-read", epoch = "g1.unkeyedroot.a", path = "/fixture/closed-while-unkeyed.jsonl"
-    // SAFETY: the bridge's continuation and rewinds as the window calls them, each answered when the case says.
-    const bridge = (globalThis as unknown as { window: { mako: Record<string, unknown> } }).window.mako
-    let continued: (resolved: unknown) => void = () => {}
-    bridge.resolveContinuation = () => new Promise((done) => { continued = done })
+    let continued: (resolved: ContinuationResolution) => void = () => {}
+    resolveContinuation = () => new Promise((done) => { continued = done })
+    const attached = (snapshot: LiveSnapshot): ContinuationResolution => ({ transport: "attached", provider: "codex", conversationId: key, snapshot })
     fresh()
     acpStore.set({ activeKey: key })
     applyLiveSnapshot(state(key, epoch, 3, [fin]))
@@ -824,7 +826,7 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     const rewinding = readLives(() => new Promise((done) => { rewound = done }))
     await turn()
     assert.ok(acp.close(), "the person closes the Session")
-    continued({ transport: "attached", snapshot: state(key, epoch, 4, [fin], [approval]) })
+    continued(attached(state(key, epoch, 4, [fin], [approval])))
     await continuing
     rewound([state(key, epoch, 5, [fin], [approval])])
     await rewinding
@@ -833,10 +835,10 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     assert.equal(unseen(), 0, "nor asks what it says")
     const again = readContinuation(path)
     await turn()
-    continued({ transport: "attached", snapshot: state(key, epoch, 6, [fin]) })
+    continued(attached(state(key, epoch, 6, [fin])))
     await again
     assert.equal(acpStore.get().conversations[key]?.revision, 6, "a Thread opened by its path once more is taken")
-    delete bridge.resolveContinuation
+    resolveContinuation = async () => { throw new Error("no run") }
     acpStore.set({ activeKey: null })
   }
 
