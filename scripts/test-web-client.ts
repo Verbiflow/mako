@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { zstdCompressSync } from "node:zlib"
 import { readdirSync, readFileSync } from "node:fs"
-import { test } from "node:test"
+import { test, type TestContext } from "node:test"
 import type { ListedFin, ListedSession } from "@mako/protocol/thread-listing"
 import { answerVariables, setVariablesWriter } from "../src/state/project-variables"
 import { webVariablesWriter } from "../src/web-client/variables-writer"
@@ -17,8 +17,9 @@ import { typedRepository } from "../src/web-client/account"
 import { applyPreferenceWrites, PreferenceWritesSchema, type PreferencesAnswer } from "@mako/protocol/preferences"
 import { WebPreferences, webPreference, webPreferencesStore } from "../src/web-client/account-preferences"
 import { WebClient } from "../src/web-client/client"
-import { Gateway, GatewayError, SignedOutError, type WebConnection } from "../src/web-client/gateway"
+import { Gateway, GatewayError, SignedOutError, browserEndpointPath, type WebConnection } from "../src/web-client/gateway"
 import { renewAtMs } from "@mako/protocol"
+import { DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { endedUnread, rowDetail } from "../src/web-client/rows"
 import { awakeMacs, CLOUD_PLACE, defaultPlace, draftProject, macOfFolder, macProjects, orderedHarnesses, placeKey, places, projectPlace, readStartMemory, rememberStart, startable } from "../src/web-client/places"
@@ -87,7 +88,7 @@ import { encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { WebConversations } from "../src/web-client/conversations"
 import { cloudHold } from "../src/state/cloud-recovery"
 import { gatewayHostCalls } from "@mako/host/contracts/gateway-host-calls"
-import { JsonSchema, Payload, problem, type ClientSession, type Json, type Operation, type Reply } from "@mako/protocol"
+import { JsonSchema, LinkClosedError, Payload, RouteMovedError, problem, streamNoticeText, type ClientSession, type EventFrame, type Json, type Operation, type Reply, type Subscription } from "@mako/protocol"
 import { connectStep, macConnection } from "../src/web-client/mac-connection"
 import { reachLog, reachStore } from "../src/web-client/reach"
 import { chipReading, effortControl, modeLabel, modeSummary, type SettingsReading } from "../src/web-client/thread-settings"
@@ -1256,6 +1257,133 @@ test("the web bridge preserves both hold outcomes and typing cannot wake the hel
   } finally {
     gateway.close()
     Reflect.deleteProperty(globalThis, "window")
+  }
+})
+
+/**
+ * A browser following one of a Mac's conversations whose every subscription opens at its head and ends `ends()` a moment
+ * later; `heard`, whether its link is heard while each is open. When each subscription began, and each ask to hear of
+ * its link: how many frames its subscription had handed out by then, and how many times it was stopped.
+ */
+function webFollower(t: TestContext, ends: { error: () => Error; heard: boolean }) {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => undefined })
+  const subscribedAt: number[] = []
+  const hearings: Array<{ handed: number; stops: number }> = []
+  let handed = 0
+  t.mock.method(gateway.session, "subscribe", (request: { stream: string }): Subscription => {
+    subscribedAt.push(performance.now())
+    handed = 0
+    let opened = false
+    return {
+      next: async () => {
+        if (!opened) {
+          opened = true
+          handed++
+          return { v: 1, stream: request.stream, seq: 1_000, at: new Date().toISOString(), event: Payload.encoded(streamNoticeText({ streamNotice: "head", head: 1_000 })) } satisfies EventFrame
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        throw ends.error()
+      },
+      close: () => {},
+    }
+  })
+  // A fresh gateway's own session: nothing to restore afterwards.
+  gateway.session.heardOn = (_stream, heard) => {
+    const hearing = { handed, stops: 0 }
+    hearings.push(hearing)
+    const timer = ends.heard ? setTimeout(heard, 5) : undefined
+    return () => {
+      hearing.stops++
+      clearTimeout(timer)
+    }
+  }
+  const quiet = console.warn
+  console.warn = () => undefined
+  const stop = web.followMac(STUDIO, crypto.randomUUID())
+  const waits = () => subscribedAt.slice(1).map((at, index) => Math.round(at - subscribedAt[index]!))
+  const until = async (count: number, ms: number) => {
+    const deadline = performance.now() + ms
+    while (subscribedAt.length < count && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  return {
+    subscribedAt, hearings, waits, until,
+    close: async () => {
+      stop()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      console.warn = quiet
+      gateway.close()
+    },
+  }
+}
+
+test("a browser following a Mac's conversation whose route moves follows it again at once each time, its backoff never growing", async (t) => {
+  const follower = webFollower(t, { error: () => new RouteMovedError(), heard: false })
+  try {
+    await follower.until(7, 3_000)
+    const waits = follower.waits()
+    assert.ok(follower.subscribedAt.length >= 7 && Math.max(...waits) < 600, `followed again at once after each move: ${waits.join(", ")} ms`)
+  } finally {
+    await follower.close()
+  }
+})
+
+test("a browser following a Mac's conversation starts its backoff over once its link is heard while open, and only then", async (t) => {
+  const dropping = webFollower(t, { error: () => new LinkClosedError(), heard: false })
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 3_000))
+    assert.ok(dropping.subscribedAt.length <= 5, `a link that drops right after it opens is followed on the backoff: ${dropping.waits().join(", ")} ms`)
+  } finally {
+    await dropping.close()
+  }
+  assert.deepEqual(dropping.hearings.filter((hearing) => hearing.stops !== 1), [], "each ask to hear of its link stopped once its subscription ended")
+  assert.ok(dropping.hearings.length >= dropping.subscribedAt.length - 1, `${dropping.hearings.length} asks for ${dropping.subscribedAt.length} subscriptions`)
+  assert.deepEqual(dropping.hearings.filter((hearing) => hearing.handed < 1), [], "none before its subscription's opening notice, which says only that the route is up")
+  const heard = webFollower(t, { error: () => new LinkClosedError(), heard: true })
+  try {
+    await heard.until(7, 3_000)
+    const waits = heard.waits()
+    assert.ok(heard.subscribedAt.length >= 7 && Math.max(...waits) < 600, `a link heard while open is a sound one, its next drop followed again at once: ${waits.join(", ")} ms`)
+  } finally {
+    await heard.close()
+  }
+})
+
+test("a browser asks the gateway and a Mac's direct route alike for the owner's numbers and passing state", () => {
+  const path = new URL(browserEndpointPath({ kind: "runtime", runtimeId: "d-studio" }), "https://example.test")
+  assert.equal(path.searchParams.get("numbered"), "1", "placed on either route by the owner's numbers")
+  assert.equal(path.searchParams.get("ephemeral"), "1")
+})
+
+test("a browser whose first subscription went through the gateway resumes a Mac's direct route by its owner's numbers, reading nothing again", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => undefined })
+  const frame = (stream: string, seq: number, text: string, n: number): EventFrame => ({ v: 1, stream, seq, at: new Date().toISOString(), n, event: Payload.encoded(text) })
+  // The gateway numbers by its clock; the Mac's direct route by its owner's numbers, which the gateway relays too.
+  const routes = [
+    (stream: string) => [frame(stream, 5_000, streamNoticeText({ streamNotice: "head", head: 5_000, n: 7 }), 7), frame(stream, 5_001, JSON.stringify({ u: 8 }), 8)],
+    (stream: string) => [frame(stream, DIRECT_SEQ_BASE + 9, streamNoticeText({ streamNotice: "head", head: DIRECT_SEQ_BASE + 9, n: 9 }), 9)],
+  ]
+  const asked: number[] = []
+  t.mock.method(gateway.session, "subscribe", (request: { stream: string; after: number }): Subscription => {
+    asked.push(request.after)
+    const frames = routes.shift()?.(request.stream) ?? []
+    return {
+      next: async () => frames.shift() ?? Promise.reject(new RouteMovedError()),
+      close: () => {},
+    }
+  })
+  const quiet = console.warn
+  console.warn = () => undefined
+  const stop = web.followMac(STUDIO, crypto.randomUUID())
+  try {
+    const deadline = performance.now() + 2_000
+    while (asked.length < 3 && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.deepEqual(asked.slice(0, 3), [0, 5_001, DIRECT_SEQ_BASE + 8], "on the direct route it's asked again after the owner's number it last heard, not read again")
+  } finally {
+    stop()
+    console.warn = quiet
+    gateway.close()
   }
 })
 

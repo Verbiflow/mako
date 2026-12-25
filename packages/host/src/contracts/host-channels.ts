@@ -238,6 +238,7 @@ export const HOST_CHANNELS = [
   "mako:diff-comments",
   "mako:direct-routes",
   "mako:direct-routes-reading",
+  "mako:direct-tail",
   "mako:element-pick-cancel",
   "mako:element-pick-check",
   "mako:element-pick-freeze",
