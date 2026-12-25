@@ -417,14 +417,25 @@ in memory. It requires zero owner calls and zero repeated copy reads across 128 
 A desktop follows another device's conversation once the account's list names it. On a slow link that list reaches
 it seconds after the owner reported the conversation, so a read made before then goes to this host, which has none,
 and the desk reads it again when it's listed only if it's still the one on screen. A read of the list that fails is
-read again on what can cure it, never on a timer (`#readList`, `usage/cloud-failure.ts`). One that heard no answer, or
-none in time, is read once more when the cloud next answers the account's link's heartbeat; if that fails too, the
-link answering wasn't what it lacked. A refusal, the cloud's own failure (a 5xx) or an answer this build can't read
-waits for a change: a new link, a wake, the network changing, a gap, another account or a relist. Meanwhile the
-`thread-list` sync area stands as failing, with a line when it starts, when how it fails changes and when it's read
-again, saying how many reads failed (`docs/tracing.md`). A read the heartbeat alone repeated would go every 5 s
-while this Mac's ownership waits. Its calls are reads, so one that a kept HTTP connection lost is first sent once more
-on a new connection (`docs/cloud-experience.md`, section 4).
+read again on a sign that what it lacked may be back, never on a timer (`#cure` in `cloud-conversations.ts`,
+`usage/cloud-failure.ts`). There are three signs:
+- the cloud answering the account's link's heartbeat, for no answer or a busy cloud;
+- the cloud answering another of this Mac's calls begun after the read failed;
+- the account relaying a change on its stream.
+
+Each gives one read for each way the list fails in a row. A read a sign gave that fails the same way says the sign
+wasn't what it lacked, so a cloud that answers everything but the list is read a few times, not on every answer. The
+cloud answering again, after another call of its own went unanswered or failed, gives each sign its read back. Failing
+another way starts a new run with its own reads. A change reads the list too, whatever the kind: a new link, a wake, the
+network changing, a gap, another account or a relist. A read the heartbeat alone repeated would go every 5 s while this
+Mac's ownership waits, and one on every answer would go as often as the host calls the cloud.
+
+Meanwhile the `thread-list` sync area stands as failing, in words for each kind. Reads that fail the same way again
+write no line: Diagnostics counts them. There's a line when it starts failing, each time how it fails changes, and when
+it's read whole again, saying how many reads failed (`docs/tracing.md`). An answer this build can't read is fixed only
+by a newer Mako, and Diagnostics offers the update. A snapshot older than a gap's repair isn't the list read whole, so
+the area stands as it did until a later link brings the missing range. The list's calls are reads, so one that a kept
+HTTP connection lost is first sent once more on a new connection (`docs/cloud-experience.md`, section 4).
 
 When a device stream has lost updates that the gateway can no longer replay, the desktop host tells its
 windows which conversation missed them. Each open view checks its history with the owner, who can confirm
