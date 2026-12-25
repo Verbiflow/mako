@@ -2102,7 +2102,7 @@ test("a viewer connection whose upgrade the cloud never answers is given up a di
   const cloud = await fakeCloud()
   const mac = await signedIn(cloud, { direct: false })
   try {
-    while (cloud.subscribes.length === 0) await sleep(10)
+    await waitFor(() => cloud.subscribes.length > 0, "the account link's subscription")
     cloud.held.clientUpgrades = true
     const session = mac.accounts.session()
     const stream = sessionStream("elsewhere", "first")
@@ -2133,20 +2133,19 @@ test("a viewer's dial is timed at the links' round trip; at what its token's req
   const mac = await signedIn(cloud, { direct: false })
   cloud.options.tokenDelayMs = 0
   try {
-    while (cloud.subscribes.length === 0) await sleep(10)
+    await waitFor(() => cloud.subscribes.length > 0, "the account link's subscription")
     const linked = mac.accounts.dialRoundTrip()
     assert.ok(linked !== undefined && linked < 100, `the account link's loopback round trip, not the request's second: ${linked}`)
     // The links go, and their next upgrades aren't answered: nothing closer shows the path than the token's request.
     cloud.held.linkUpgrades = true
     cloud.dropAll()
-    while (mac.accounts.accountHeard()) await sleep(10)
+    await waitFor(() => !mac.accounts.accountHeard(), "the account link gone")
     const token = mac.accounts.dialRoundTrip()
     assert.ok(token !== undefined && token >= TOKEN_DELAY_MS && token < TOKEN_DELAY_MS + 500, `the enrolment's request while no link shows one: ${token}`)
     mac.accounts.wake()
     assert.equal(mac.accounts.dialRoundTrip(), undefined, "a wake drops what the request took on the path before it")
     cloud.releaseLinks()
-    const began = performance.now()
-    while (mac.accounts.dialRoundTrip() === undefined && performance.now() - began < 10_000) await sleep(10)
+    await waitFor(() => mac.accounts.dialRoundTrip() !== undefined, "a link back, showing its round trip")
     const back = mac.accounts.dialRoundTrip()
     assert.ok(back !== undefined && back < 100, `the links' round trip again: ${back}`)
   } finally { await mac.accounts.close() }
@@ -2157,7 +2156,7 @@ test("a token asked for before the network changed doesn't time a dial after it:
   let notify = () => {}
   const mac = await signedIn(cloud, { direct: false, watchNetwork: async (changed, signal) => { notify = changed; await once(signal, "abort") } })
   try {
-    while (cloud.subscribes.length === 0) await sleep(10)
+    await waitFor(() => cloud.subscribes.length > 0, "the account link's subscription")
     // The links' tokens expire, and their next upgrades aren't answered, so only the refresh could show a round trip.
     const TOKEN_DELAY_MS = 1_000
     cloud.options.tokenDelayMs = TOKEN_DELAY_MS
@@ -2165,10 +2164,11 @@ test("a token asked for before the network changed doesn't time a dial after it:
     const refreshes = () => cloud.calls.filter((call) => call === "POST /v1/devices/token").length
     const before = refreshes()
     cloud.closeAll(4001)
-    while (refreshes() === before) await sleep(10)
-    // The network changes while the refresh is out; the links are told after the burst's 200 ms.
+    await waitFor(() => refreshes() > before, "the links' refresh after their tokens expired")
+    // The network changes while the refresh is out; the links are told after the burst's 200 ms. The refresh is timed,
+    // or not, before the link dials with its token, so the dial, held, says the answer was taken.
     notify()
-    await sleep(TOKEN_DELAY_MS + 300)
+    await waitFor(() => cloud.heldLinks() > 0, "the link's dial with the refreshed token")
     assert.equal(mac.accounts.dialRoundTrip(), undefined, "the refresh answered after the change times nothing")
     cloud.releaseLinks()
   } finally { await mac.accounts.close() }
@@ -2178,14 +2178,12 @@ test("a viewer's dial is timed at the longer of the two links' round trips, not 
   const cloud = await fakeCloud()
   const mac = await signedIn(cloud, { runtime: laptop, direct: false })
   try {
-    while (cloud.enrolments.length === 0) await sleep(10)
+    await waitFor(() => cloud.enrolments.length > 0, "the runtime link's enrolment")
     // The runtime link's path is slower: a wake measures both links afresh from their answers.
     const PONG_MS = 300
     cloud.options.runtimePongMs = PONG_MS
     mac.accounts.wake()
-    const began = performance.now()
-    while (cloud.pings.runtime === 0 && performance.now() - began < 5_000) await sleep(10)
-    await sleep(PONG_MS + 200)
+    await waitFor(() => (mac.accounts.dialRoundTrip() ?? 0) >= PONG_MS, "the runtime link's late answer to the wake's probe, as the dial's round trip")
     const timed = mac.accounts.dialRoundTrip()
     assert.ok(timed !== undefined && timed >= PONG_MS, `the runtime link's ${PONG_MS} ms and its variation, past the account link's loopback: ${timed}`)
     cloud.options.runtimePongMs = 0
@@ -2196,20 +2194,18 @@ test("a token refused by a busy cloud times no dial: only a request given a toke
   const cloud = await fakeCloud()
   const mac = await signedIn(cloud, { direct: false })
   try {
-    while (cloud.subscribes.length === 0) await sleep(10)
+    await waitFor(() => cloud.subscribes.length > 0, "the account link's subscription")
     // The links' tokens expire and every refresh is answered 503; their upgrades wouldn't be answered either.
     cloud.held.linkUpgrades = true
     cloud.options.failRefreshes = 1_000
     const refreshes = () => cloud.calls.filter((call) => call === "POST /v1/devices/token").length
     cloud.closeAll(4001)
-    while (mac.accounts.accountHeard()) await sleep(10)
+    await waitFor(() => !mac.accounts.accountHeard(), "the account link gone")
     // A wake drops the enrolment's time; the refreshes asked after it are refused.
     mac.accounts.wake()
     const before = refreshes()
-    const began = performance.now()
-    while (refreshes() === before && performance.now() - began < 5_000) await sleep(10)
-    await sleep(200)
-    assert.ok(refreshes() > before, "refreshed after the wake")
+    // A second refresh is asked only once the first's 503 was taken.
+    await waitFor(() => refreshes() >= before + 2, "a second refresh after the wake, once the first was refused")
     assert.equal(mac.accounts.dialRoundTrip(), undefined, "the 503s time nothing")
     cloud.options.failRefreshes = 0
     cloud.releaseLinks()
