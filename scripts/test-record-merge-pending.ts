@@ -109,6 +109,17 @@ const saidThenWithdrawn: Late = {
   is: (entry) => entry.type === "text" && entry.text === "Answer 0",
 }
 
+/**
+ * The turn's answer withdrawn and another said in its place in one batch, as its record already holds the new one: the
+ * batch takes what the merge covers down with the answer, under a base that still holds it.
+ */
+const answerReplaced: Late = {
+  updates: [{ kind: "retract", ids: ["a0"] }, { kind: "text", id: "a1", text: "Answer 1 instead" }],
+  recorded: (entries) => entries.map((entry) => entry.type === "text" && entry.id === "a0" ? { type: "text", id: "a1", text: "Answer 1 instead" } : entry),
+  is: (entry) => entry.type === "text" && entry.text === "Answer 0",
+}
+const isReplacement = (entry: Entry) => entry.type === "text" && entry.text === "Answer 1 instead"
+
 /** A note Mako gives in a quiet session, which no record holds, such as when a limit resets. */
 const resetNote: LiveUpdate = { kind: "event", label: "Usage resets at 5 pm" }
 const isResetNote = (entry: Entry) => entry.type === "event" && entry.label === "Usage resets at 5 pm"
@@ -294,6 +305,15 @@ for (const [label, late] of [["call", lateCall], ["message", lateWords]] as cons
   const unrecorded = await sent({ ...late, recorded: (entries) => entries }, "before")
   assert.ok(unrecorded.settled.shown === 1 && unrecorded.settled.covered === 3,
     `a late ${label} its record doesn't hold yet stays in the conversation, past what the record covers (${JSON.stringify(unrecorded)})`)
+}
+// An answer withdrawn under what the merge covers leaves a base that holds it: the next read merges the record again.
+for (const when of ["before", "during"] as const) {
+  const withdrawnAnswer = await sent(answerReplaced, when)
+  assert.equal(withdrawnAnswer.settled.shown, 0,
+    `an answer withdrawn ${when === "during" ? "while" : "before"} the record is read, with another said in its place that the record holds, is gone from the conversation (${JSON.stringify(withdrawnAnswer)})`)
+  const replacement = await sent({ ...answerReplaced, is: isReplacement }, when)
+  assert.ok(replacement.settled.shown === 1 && replacement.settled.covered === replacement.settled.blocks,
+    `and the answer said in its place is in the conversation once, covered (${JSON.stringify(replacement)})`)
 }
 // What the record holds is covered up to the first block it doesn't: a note no record holds stays past the count.
 for (const [label, late] of [["in the same batch", callThenNote], ["while a window reads the record", callThenNoteDuringRead]] as const) {
