@@ -3,6 +3,7 @@
 // re-listing, says whether the read then failed or was refused, waits for the owner's host to know it's watched, and
 // turns the watcher's clock into the driver's.
 import assert from "node:assert/strict"
+import type { JsonValue } from "@mako/host/contracts/json"
 import test from "node:test"
 import { listedAfter, listedWords, listingTimes, openedFor, ownerWatched, railOpen, readFailure, stampedBefore, untilWatched, within } from "./lib/scorecard-rail-open.ts"
 
@@ -154,13 +155,13 @@ test("an owner that never knows it's watched fails once its deadline passes, say
 
 test("the owner's count is read from the cloud's word through the cloud, and from its own listener over a direct route", async () => {
   const asked: string[] = []
-  const readings: Record<string, unknown> = {
-    "mako:sync-readings": { at: 1, follows: [], owner: { watched: 2, compact: 0, negotiated: true, resent: 0, notices: 0 } },
-    "mako:direct-routes-reading": { on: true, lan: [], tailnet: undefined, server: { connections: 1, watched: 1, updates: 0 } },
-  }
+  const readings = new Map<string, JsonValue>([
+    ["mako:sync-readings", { at: 1, follows: [], owner: { watched: 2, compact: 0, negotiated: true, resent: 0, notices: 0 } }],
+    ["mako:direct-routes-reading", { on: true, lan: [], server: { connections: 1, watched: 1, updates: 0 } }],
+  ])
   const call = async (channel: string) => {
     asked.push(channel)
-    return readings[channel]
+    return readings.get(channel) ?? null
   }
   assert.equal(await ownerWatched(false, call)(), 2)
   assert.equal(await ownerWatched(true, call)(), 1)

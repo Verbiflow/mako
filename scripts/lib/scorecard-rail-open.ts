@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { JsonValue } from "@mako/host/contracts/json"
 
 /** The part of a desk's store a rail open reads: which conversations it lists, and word of each change. */
 export interface ListingStore {
@@ -120,7 +121,7 @@ export async function readFailure(read: () => Promise<boolean>, said: () => stri
  * When `start` was asked for, on `now`'s clock: stamped before it's sent, so a wait counted from it includes the ask's
  * own trip, as a person's does from when they asked.
  */
-export async function stampedBefore(now: () => number, start: () => Promise<unknown>): Promise<number> {
+export async function stampedBefore<T>(now: () => number, start: () => Promise<T>): Promise<number> {
   const at = now()
   await start()
   return at
@@ -171,7 +172,7 @@ const DirectWatchedSchema = z.object({ server: z.object({ watched: z.number() })
  * through the cloud, what the cloud told it (its sync readings' `owner.watched`); over a direct route, what its own
  * listener serves (`server.watched`). None where the reading has none yet.
  */
-export function ownerWatched(direct: boolean, call: (channel: string) => Promise<unknown>): () => Promise<number> {
+export function ownerWatched(direct: boolean, call: (channel: string) => Promise<JsonValue>): () => Promise<number> {
   return direct
     ? async () => DirectWatchedSchema.parse(await call("mako:direct-routes-reading")).server?.watched ?? 0
     : async () => OwnerWatchedSchema.parse(await call("mako:sync-readings")).owner?.watched ?? 0
