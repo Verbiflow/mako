@@ -7,7 +7,7 @@ import { chunkHash, HASH_BYTES } from "./record-chunks.js"
 import type { RecordRoot, RecordRow } from "./harness-records.js"
 import { decodeRow, rowKeyOf } from "./record-rows.js"
 import { NativeStores } from "./read-only-sqlite.js"
-import { heldByAnother } from "./record-intents.js"
+import { heldByAnother, type OwnerLock } from "./record-intents.js"
 import { STREAMS_ROOT } from "./record-streams.js"
 import { DROPPED, repackStore, type RepackOptions, type RepackReport } from "./record-repack.js"
 import { planSupersede, type SupersedePlan } from "./record-supersede.js"
@@ -106,7 +106,8 @@ const SWEEP_READ_A_TURN = 256
 const SWEEP_DROPS_A_TURN = 16
 const SweptRowSchema = z.lazy(() => z.object({ unit: z.number(), seq: z.number() }))
 /** What a sweep of superseded versions dropped. */
-export type SweepReport = { versions: number; units: number; ms: number }
+/** What a sweep dropped; `stopped` when its `until` said to stop before its end (`RecordStore.supersede`). */
+export type SweepReport = { versions: number; units: number; ms: number; stopped?: true }
 
 // Mako's index, as its rows read back.
 
@@ -1067,10 +1068,10 @@ export class RecordStore extends RecordStoreCapture {
   }
 
   /**
-   * Whether another open store of this one may hold what its pushes carry (`heldByAnother`): a running host keeps that
+   * Another open store of this one that may hold what its pushes carry (`heldByAnother`): a running host keeps that
    * only in its own memory, so a sweep from outside it (`records supersede`) would drop it.
    */
-  heldElsewhere(): Promise<boolean> {
+  heldElsewhere(): Promise<OwnerLock | null> {
     return heldByAnother(this.folder, this.owner.id)
   }
 
@@ -1088,15 +1089,19 @@ export class RecordStore extends RecordStoreCapture {
    * for the repack, which drops those no version names (`repack`). Once at its end, the store is noted swept
    * (`SUPERSEDED`). One cut short begins again from the first: what it dropped is gone, so it reads again only the
    * versions it keeps, a copy's newest and the account's.
+   *
+   * `until`, asked in the store's turn before each of the sweep's, stops it there when true: a sweep from outside a
+   * running host (`records supersede`) can't see what that host's pushes carry, so it stops once one holds the store
+   * (`heldElsewhere`), whenever in the sweep it opens.
    */
-  async supersede(): Promise<SweepReport> {
+  async supersede(options: { until?: () => Promise<boolean> } = {}): Promise<SweepReport> {
     this.writable()
     const started = Date.now()
     const units = new Set<number>()
     let after = { unit: -1, seq: -1 }
     let versions = 0
     for (;;) {
-      const swept = await this.serially(() => this.written(() => {
+      const swept = await this.serially(async () => (await options.until?.()) ? null : this.written(() => {
         const rows = SweptRowSchema.array().parse(this.prepared("SELECT unit, seq FROM versions WHERE (unit, seq) > (?, ?) ORDER BY unit, seq LIMIT ?").all(after.unit, after.seq, SWEEP_READ_A_TURN))
         // A unit's newest whole version, and what of it stays, indexed only once something of the unit is dropped.
         const wholes = new Map<number, { seq: number; chunks: Uint8Array; staying?: ChunkListIndex } | null>()
@@ -1122,6 +1127,7 @@ export class RecordStore extends RecordStoreCapture {
         if (ended) this.prepared("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(SUPERSEDED, SUPERSEDED_ALL)
         return { dropped, ended }
       }))
+      if (!swept) return { versions, units: units.size, ms: Date.now() - started, stopped: true }
       versions += swept.dropped
       if (swept.ended) break
       await new Promise((resolve) => setImmediate(resolve))
@@ -1136,7 +1142,8 @@ export class RecordStore extends RecordStoreCapture {
    * anything for a later sweep but a version a quit or crash left pinned, which the unit's next capture judges.
    *
    * The mark misses two things, both bounded. An older build that writes to the store after it, keeping every version,
-   * leaves what it wrote while it ran: each unit's next capture here drops the newest `JUDGED_A_CAPTURE` of those.
+   * leaves what it wrote while it ran: each unit's next capture here judges the newest `JUDGED_A_CAPTURE` of those, and
+   * drops each no account holds and no push carries.
    * And a crash with several pushes under way can leave a unit several pinned versions, one a push: those deeper than
    * `JUDGED_A_CAPTURE` below its next capture stay, as many as there were pushes.
    */

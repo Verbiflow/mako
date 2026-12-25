@@ -10,6 +10,7 @@ import type { RecordRoot } from "../packages/sessions/src/harness-records.ts"
 import { RecordStore, taggedRow } from "../packages/sessions/src/record-store.ts"
 import { makoRecords, streamFiles, streamsOf, streamsRoot, STREAMS_ROOT, withStreams } from "../packages/sessions/src/record-streams.ts"
 import { newestWriter, outdatedText, writersOf } from "../packages/sessions/src/record-writers.ts"
+import type { OwnerLock } from "../packages/sessions/src/record-intents.ts"
 import type { SupersedePlan } from "../packages/sessions/src/record-supersede.ts"
 import { storeReader } from "./decode-compare.ts"
 
@@ -53,9 +54,10 @@ import { storeReader } from "./decode-compare.ts"
  *                                          then repacks: what only they named is dropped and mostly dead packs
  *                                          rewritten; --dry-run reads the store read-only and says what that would
  *                                          drop and give back; --vacuum gives the index's freed pages back to the disk.
- *                                          Refused while a running Mako has the store open: its push keeps what it
- *                                          carries only in its own memory, and this would drop it (Mako drops the
- *                                          rest itself, once)
+ *                                          Refused while a running Mako that captured or pushed since it opened the
+ *                                          store holds its owner's lock, and stopped at the next turn once one does:
+ *                                          its push keeps what it carries only in its own memory, and this would drop
+ *                                          it (Mako drops the rest itself, once)
  *   stats                                  units, versions, chunks, bytes before and after compression
  *   verify                                 read every chunk back and check its hash
  *
@@ -159,19 +161,22 @@ if (command === "supersede") {
     }
     process.exit(0)
   }
-  // A running host keeps what its pushes carry only in its own memory: while one holds the store, nothing here drops.
-  const running = "A running Mako has this store open, and a push of its may carry a version this would drop: quit Mako and run this again"
+  // A running host keeps what its pushes carry only in its own memory: while one holds the store, nothing here drops,
+  // and the sweep stops at its next turn once one opens it (`RecordStore.supersede`). `--vacuum` asks the same first.
+  const { heldByAnother } = await import("../packages/sessions/src/record-intents.ts")
+  const held = (lock: OwnerLock) => lock.standing === "held"
+    ? `A running Mako has this store open (${lock.path}): a push of its may carry a version this would drop. Quit Mako and run this again`
+    : `${lock.path} can't be opened to ask whether a running Mako holds it (it may be another account's): this drops nothing until it can`
   const copiesStore = new RecordStore(copies, new NativeStores(false), { newestOnly: true })
+  let stopped: OwnerLock | null = null
   try {
-    if (await copiesStore.heldElsewhere()) {
-      console.error(running)
-      process.exitCode = 1
-    } else {
-      const dropped = await copiesStore.supersede()
-      console.log(`${dropped.versions} superseded versions of ${dropped.units} units dropped in ${dropped.ms} ms`)
-      // One that opened it meanwhile repacks it itself, once a day; a repack now could drop what its push carries.
-      if (await copiesStore.heldElsewhere()) console.log("A running Mako opened the store meanwhile: it repacks it itself")
-      else {
+    stopped = await copiesStore.heldElsewhere()
+    if (!stopped) {
+      const dropped = await copiesStore.supersede({ until: async () => (stopped = await copiesStore.heldElsewhere()) !== null })
+      console.log(`${dropped.versions} superseded versions of ${dropped.units} units dropped in ${dropped.ms} ms${dropped.stopped ? ", then stopped" : ""}`)
+      // The chunks only what was dropped named: a repack now could drop what a push of a host that opened meanwhile carries.
+      stopped ??= await copiesStore.heldElsewhere()
+      if (!stopped) {
         const report = await copiesStore.repack({ group: false })
         if (!report.ran) console.log("Another repack holds the store's repack lock: the chunks wait for the next")
         else console.log(`${report.dropped} chunks dropped (${size(report.droppedBytes)}), ${report.copied} copied (${size(report.copiedBytes)}), ${report.packsRemoved} packs removed; packs ${size(report.packBytesBefore)} → ${size(report.packBytesAfter)} in ${report.ms} ms`)
@@ -180,8 +185,13 @@ if (command === "supersede") {
   } finally {
     await copiesStore.close()
   }
-  if (process.exitCode) process.exit()
-  if (flag("--vacuum")) {
+  const vacuum = flag("--vacuum")
+  if (!stopped && vacuum) stopped = await heldByAnother(copies, "")
+  if (stopped) {
+    console.error(held(stopped))
+    process.exit(1)
+  }
+  if (vacuum) {
     const { DatabaseSync } = await import("node:sqlite")
     const db = new DatabaseSync(join(copies, "records.sqlite"), { timeout: 60_000 })
     try {

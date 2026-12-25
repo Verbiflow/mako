@@ -658,6 +658,41 @@ test("a host whose captures stored no chunk holds its lock while its push carrie
   }
 })
 
+test("a sweep from outside a host stops at its next turn once the host opens the store", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-mid-sweep-"))
+  try {
+    const remote = new Gated("account/devices/d1/copies")
+    const copy = new Copy(folder)
+    await keptEvery(folder, copy, remote, 40, 0)
+    // The terminal's sweep, asking before each turn whether a host holds the store, as `records supersede` does.
+    const terminal = openStore(folder, "store", COPIES)
+    let host
+    let pushing
+    let asked = 0
+    const until = async () => {
+      // After the sweep's first turn, a host opens: its push carries the newest version, and a capture supersedes it.
+      if ((asked += 1) === 2) {
+        host = openStore(folder, "store", COPIES)
+        pushing = await heldPush(new RecordSync(host, remote, { soleWriter: true }), remote)
+        await copy.write(host, 1)
+      }
+      return (await terminal.heldElsewhere()) !== null
+    }
+    const swept = await terminal.supersede({ until })
+    assert.equal(swept.stopped, true, "stopped at the turn after the host opened")
+    assert.equal(swept.versions, 16, "one turn's drops")
+    const held = versionsHeld(host)
+    assert.ok(held.includes(39) && held.includes(40), `the version the push carries and the newest stay (${held})`)
+    await terminal.close()
+    pushing.door.go()
+    assert.ok((await pushing.push).report)
+    assert.deepEqual(await host.verify(), [])
+    await host.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
 test("records supersede refuses a store a running host holds, and drops nothing a push of its carries", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-refused-"))
   const supersede = () => recordsSupersede(join(folder, "store"))

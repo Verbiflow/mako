@@ -98,20 +98,29 @@ function named(folder: string, owner: string): (lock: HeldLock | null) => Promis
   }
 }
 
+/** An owner's lock another open store holds (`held`), or one the kernel can't be asked about (`unknown`). */
+export interface OwnerLock {
+  readonly path: string
+  readonly standing: "held" | "unknown"
+}
+
 /**
- * Whether another open store of the store in `folder`, but owner `except`, may hold its owner's lock now: a host whose
- * captures wrote to it, in this process or another, until it closes. Its pushes keep what they carry only in its own
- * memory (`RecordStoreCore.pushing`), so a sweep of superseded versions from outside it (`records supersede`) would
- * drop a version one carries. A lock the kernel can't be asked about counts as held. A lock file its owner left is
- * free, and stays: taking it again makes the same file, so removing it could part a holder from its name.
+ * The first owner's lock of the store in `folder`, but owner `except`'s, that another open store may hold now: a host
+ * that captured or pushed, in this process or another, holds it until it closes (`IntentOwner.locked`). Its pushes
+ * keep what they carry only in its own memory (`RecordStoreCore.pushing`), so a sweep of superseded versions from
+ * outside it (`records supersede`) would drop a version one carries. A lock the kernel can't be asked about (a file
+ * this account can't open) may be held, and is said as such. A lock file its owner left is free, and stays: taking it
+ * again makes the same file, so removing it could part a holder from its name.
  */
-export async function heldByAnother(folder: string, except: string): Promise<boolean> {
+export async function heldByAnother(folder: string, except: string): Promise<OwnerLock | null> {
   const names = await readdir(join(folder, OWNERS)).catch(() => [])
   for (const name of names) {
     if (!name.endsWith(".lock") || name === `${except}.lock`) continue
-    if (await probeLock(join(folder, OWNERS, name)) !== "free") return true
+    const path = join(folder, OWNERS, name)
+    const standing = await probeLock(path)
+    if (standing !== "free") return { path, standing }
   }
-  return false
+  return null
 }
 
 export const IntentRowSchema = z.lazy(() => z.object({
