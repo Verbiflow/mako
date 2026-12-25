@@ -18,6 +18,8 @@ import {
 } from "@/state/thread-sessions"
 import type { ViewedThread } from "@/state/thread-state"
 import { threadsStore } from "@/state/thread-store"
+import { heldOpen } from "@/state/open-when-listed"
+import { asWindow } from "@/state/screen-origin"
 import { readThreadForPane, useRememberedThreads } from "@/state/thread-viewing"
 import { AGENT_TAB_ID, viewer, viewerStore, type PaneSession, type PaneSide, type ViewerState } from "@/state/viewer"
 
@@ -177,7 +179,8 @@ export function closeWorkbenchPane(paneId: string): void {
  * follows the rail again.
  */
 export function watchSessionPanes(restoreWaitMs = RESTORE_WAIT_MS): () => void {
-  const settle = () => {
+  // What this does to the panes is the window's keeping, not the person's doing (`asWindow`).
+  const settle = () => asWindow(() => {
     const state = viewerStore.get()
     // A pane beside the focused one whose Session is gone (its Thread closed, archived or moved) goes with it, rather
     // than staying on screen to say so.
@@ -194,7 +197,7 @@ export function watchSessionPanes(restoreWaitMs = RESTORE_WAIT_MS): () => void {
       pendingFrom = undefined
       viewer.bindPanes({ [focused.id]: undefined }, focused.id)
     }
-  }
+  })
   const stops = [viewerStore, threadsStore, acpStore, threadGroupsStore].map((store) => store.subscribe(settle))
   const stopLayout = keepPaneLayout(restoreWaitMs)
   return () => {
@@ -269,9 +272,12 @@ function keepPaneLayout(waitMs: number): () => void {
       save()
     }, waitMs)
   }
-  const restore = () => {
+  // The window putting back what it showed is its own doing (`asWindow`), so a conversation it holds for its listing
+  // (`open-when-listed.ts`) still opens. The focused Thread is read after a wait, past any scope, so it gives way to a
+  // held open instead, as to anything opened first: that open is what the focused pane shows next.
+  const restore = () => asWindow(() => {
     // Anything you open first wins over what the window showed before.
-    if (focused && (onScreenSession() || acpStore.get().activeKey || threadsStore.get().opening)) focused = undefined
+    if (focused && (onScreenSession() || acpStore.get().activeKey || threadsStore.get().opening || heldOpen())) focused = undefined
     if (resting && viewerStore.get().panes.length > 1) resting = undefined
     if (focused) {
       const state = arrived(focused)
@@ -293,7 +299,7 @@ function keepPaneLayout(waitMs: number): () => void {
       const added = viewer.openAgentPane(split === "right" ? (first ? "left" : "right") : first ? "up" : "down", session)
       if (added && only) apply({ [only.id]: undefined, [added]: session }, only.id)
     }
-  }
+  })
   // Recomputed only when what's on screen or the panes change, never per token.
   let seen = ""
   let seenViewer: ViewerState | undefined

@@ -26,6 +26,7 @@ import { historyTurns, releaseEntries } from "@/state/transcript-residency"
 import { entriesToMessages } from "@/lib/entry-messages"
 import { toExchanges } from "@/lib/exchanges"
 import { foldTools } from "@/lib/tools"
+import { asWindow } from "@/state/screen-origin"
 import { nativeHistoryRevision } from "@mako/host/contracts/native-history"
 
 /** The composer harness to give back when the viewer closes. */
@@ -604,8 +605,11 @@ export function followMovedThread(from: string, to: ThreadRef): void {
   }
   const { viewing, opening } = threadsStore.get()
   if (viewing?.ref.path === from) {
-    threadsStore.set({ viewing: { ...viewing, ref: to } })
-    if (opening?.ref.path === from) threadsStore.set({ opening: { ...opening, ref: to } })
+    // The same Thread, where it lives now: the window's doing, not a move of the person's.
+    asWindow(() => {
+      threadsStore.set({ viewing: { ...viewing, ref: to } })
+      if (opening?.ref.path === from) threadsStore.set({ opening: { ...opening, ref: to } })
+    })
     void recoverThreadReader(to.path)
   } else if (opening?.ref.path === from) void threadViewingActions.view(to)
 }
