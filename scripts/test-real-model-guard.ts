@@ -1068,7 +1068,13 @@ const SHELL_LINES: [string, number][] = [
   ["echo \"$(echo agent)\"", 0],
   ["echo \"$(echo $(date); claude -p hi)\"", 1],
   ["tmux split-window -h \"claude -p hi\"", 1],
-  ["echo hi # claude -p hi", 0],
+  ["echo hi # then; claude -p hi", 0],
+  ["su someone -c \"claude -p hi\"", 1],
+  ["find . -exec claude -p hi {} +", 1],
+  ["find . -iname claude", 0],
+  ["tmux rename-window claude", 0],
+  ["echo \"$(cat <(echo a); claude -p hi)\"", 1],
+  ["eval FOO=1 claude -p hi", 1],
   ["echo \"$((claude + 1))\"", 0],
 ]
 for (const [line, count] of SHELL_LINES) assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), count, `${line}: ${count ? "starts a harness" : "starts none"} as the shell reads it`)
