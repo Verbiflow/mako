@@ -124,6 +124,8 @@ export class OpenCodeProvider implements SessionProvider {
   private readonly databases: string[]
   private snapshots = new Map<string, Snapshot>()
   private held = new Map<string, { database: DatabaseSync; identity: string }>()
+  /** By database, each session `statShared` last stamped: the gate it was stamped at, and the stamp. */
+  private shared = new Map<string, Map<string, { identity: string; gate: string; file: NativeFile }>>()
 
   private readonly stores: NativeStores
 
@@ -222,7 +224,9 @@ export class OpenCodeProvider implements SessionProvider {
 
   /**
    * `stat` for several sessions at once, one query a database: the same session query, its sessions picked by key, so
-   * a write to one session is told only to the run watching it, at a cost set by the sessions asked about.
+   * a write to one session is told only to the run watching it. That query reads every message of each session (its
+   * newest `time_updated`, which no index holds), so where the store keeps each session's event sequence it first
+   * reads a gate by key (`sessionGates`), and stamps again only the sessions whose gate moved.
    */
   async statShared(paths: string[]): Promise<Map<string, NativeFile> | null> {
     const groups = new Map<string, { database: string; table: "session" | "session_v2"; ids: Map<string, string> }>()
@@ -240,15 +244,35 @@ export class OpenCodeProvider implements SessionProvider {
       const opened = await this.connection(file)
       if (!opened) return null
       const { database, info } = opened
+      const identity = this.held.get(file)?.identity ?? ""
+      const kept = this.shared.get(file)
+      const next = new Map<string, { identity: string; gate: string; file: NativeFile }>()
       try {
         const kind = table === "session_v2" ? "current" : storeKind(database, file)
         if (!kind) continue
-        for (const row of sessionRowsOf(database, kind, [...ids.keys()], table)) {
-          const path = ids.get(row.id)
-          // The newest write the stamp takes in, a message's as much as the row's: `revisionOf` keeps it in thousands.
-          if (path) found.set(path, { path, bytes: row.revision, mtimeMs: Math.max(row.updatedAt ?? 0, Math.floor(row.revision / 1000)), revision: rowState(row), storeBytes: info.size })
+        const gates = kind === "current" && hasTable(database, "event_sequence") ? sessionGates(database, table, [...ids.keys()]) : null
+        const stale: string[] = []
+        for (const [id, path] of ids) {
+          const gate = gates?.get(id)
+          const last = kept?.get(path)
+          if (gate !== undefined && last?.identity === identity && last.gate === gate) {
+            found.set(path, last.file)
+            next.set(path, last)
+          } else stale.push(id)
         }
+        for (const row of stale.length > 0 ? sessionRowsOf(database, kind, stale, table) : []) {
+          const path = ids.get(row.id)
+          if (!path) continue
+          // The newest write the stamp takes in, a message's as much as the row's: `revisionOf` keeps it in thousands.
+          const stamped = { path, bytes: row.revision, mtimeMs: Math.max(row.updatedAt ?? 0, Math.floor(row.revision / 1000)), revision: rowState(row), storeBytes: info.size }
+          found.set(path, stamped)
+          // The gate read before the stamp: a write between the two moves the gate again, so it's stamped again.
+          const gate = gates?.get(row.id)
+          if (gate !== undefined) next.set(path, { identity, gate, file: stamped })
+        }
+        this.shared.set(file, next)
       } catch {
+        this.shared.delete(file)
         this.drop(file)
         return null
       }
@@ -275,6 +299,7 @@ export class OpenCodeProvider implements SessionProvider {
   }
 
   private drop(path: string): void {
+    this.shared.delete(path)
     this.held.get(path)?.database.close()
     this.held.delete(path)
   }
@@ -282,6 +307,7 @@ export class OpenCodeProvider implements SessionProvider {
   close(): void {
     for (const { database } of this.held.values()) database.close()
     this.held.clear()
+    this.shared.clear()
   }
 
   async peek(file: NativeFile): Promise<ThreadRef | null> {
@@ -563,6 +589,30 @@ function sessionRows(
   return rows
     .map(parseSessionRow)
     .filter((row): row is SessionRow => row !== null)
+}
+
+/**
+ * A gate on each session's stamp, read by key: its row's own columns, its event sequence and its newest message's
+ * sequence number. OpenCode writes a session's messages and row only from the projector of one of its events, in the
+ * transaction that moves the session's `event_sequence` row (`commitDurableEvent`), so a stamp can't move while its
+ * gate stays. The newest sequence number, read through `session_message(session_id, seq)`, moves with a message added
+ * or taken off the end whichever way it was written.
+ */
+function sessionGates(database: DatabaseSync, sessionTable: string, ids: string[]): Map<string, string> {
+  const gates = new Map<string, string>()
+  const rows = database
+    .prepare(
+      `SELECT s.id AS id, s.time_updated AS updated, s.title AS title, s.directory AS directory, s.time_archived AS archived,
+              (SELECT e.seq FROM event_sequence e WHERE e.aggregate_id = s.id) AS events,
+              (SELECT MAX(m.seq) FROM session_message m WHERE m.session_id = s.id) AS newest
+       FROM ${sessionTable} s WHERE s.id IN (SELECT value FROM json_each(?))`
+    )
+    .all(JSON.stringify(ids))
+  for (const row of rows) {
+    const id = stringValue(row.id)
+    if (id) gates.set(id, JSON.stringify([row.updated, row.title, row.directory, row.archived, row.events, row.newest]))
+  }
+  return gates
 }
 
 /** The sessions of `ids` in the store, by the query `sessionRow` reads one with. */
