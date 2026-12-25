@@ -300,7 +300,7 @@ await test("a Thread the person starts from New isn't replaced by the launch's r
   await settled()
   assert.deepEqual(heldOpen(), { id: own.session.id, cause: "launch" }, "the launch holds the last-shown conversation")
   // The person types into New and sends: a Thread starts and is on screen.
-  const started = beginStart({ harness: "claude", cwd: "/tmp/open-when-listed", blocks: [], hiddenUserPrompt: null })
+  const started = beginStart(personNow(), { harness: "claude", cwd: "/tmp/open-when-listed", blocks: [], hiddenUserPrompt: null })
   list(own)
   await settled()
   assert.equal(acpStore.get().activeKey, started.key, "the Thread the person started stays on screen")
@@ -783,7 +783,7 @@ await test("a change the window makes that throws leaves no scope behind: the pe
 
 await test("the person stopping a conversation that's starting lets a held ask go", async () => {
   const { beginStart } = await import("../src/state/acp-start")
-  beginStart({ harness: "claude", cwd: "/Users/someone/project", blocks: [], hiddenUserPrompt: null })
+  beginStart(personNow(), { harness: "claude", cwd: "/Users/someone/project", blocks: [], hiddenUserPrompt: null })
   openWhenListed(elsewhere(905).session.id, "menu-bar", (key, by) => acp.open(by, key))
   assert.equal(acp.close(personNow()), true)
   assert.equal(heldOpen(), undefined, "a Stop is the person's")

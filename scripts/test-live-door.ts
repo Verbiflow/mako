@@ -355,7 +355,7 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   let starts = 0
   const send = async (failure: Error, requestId?: string) => {
     Object.assign(legacy, { liveStart: async () => { starts++; throw failure } })
-    const starting = beginStart({ cwd, harness: "fixture", projectDraft, blocks: [{ type: "user", text }], hiddenUserPrompt: null })
+    const starting = beginStart(personNow(), { cwd, harness: "fixture", projectDraft, blocks: [{ type: "user", text }], hiddenUserPrompt: null })
     answer = id => snapshot(id, "g1.project.a", 1)
     const files: import("../src/lib/types").PromptAttachment[] = []
     if (requestId) identifyMessage(files, requestId)

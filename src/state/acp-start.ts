@@ -1,4 +1,5 @@
 import { cloudHold, holdCloud, releaseCloud } from "./cloud-recovery"
+import type { Origin } from "@/state/screen-origin"
 import { MARKER, readMessage } from "@/lib/context/wire"
 import { takeStartAccount } from "@/state/start-account"
 import { readLiveSnapshot } from "@/state/live-history"
@@ -95,7 +96,8 @@ interface BeginStartInput {
   goal?: StartingAcpConversation["goal"]
 }
 
-export function beginStart(input: BeginStartInput): StartingAcpConversation {
+/** A conversation starting, shown at once as `by`'s change: it addresses the composer until the host has it. */
+export function beginStart(by: Origin, input: BeginStartInput): StartingAcpConversation {
   const now = Date.now()
   revealWorkedProject(input.cwd)
   const key = crypto.randomUUID()
@@ -124,10 +126,12 @@ export function beginStart(input: BeginStartInput): StartingAcpConversation {
   if (input.goal) conversation.goal = input.goal
   conversation.projection = projectAcp(conversation)
   replaceAcpConversation(key, conversation)
-  acpStore.set({ activeKey: key })
-  // The composer now addresses this conversation, so its pickers read this
-  // agent's settings, not the one the composer had picked before.
-  if (threadsStore.get().composerHarness !== input.harness) threadsStore.set({ composerHarness: input.harness })
+  by.apply(() => {
+    acpStore.set({ activeKey: key })
+    // The composer now addresses this conversation, so its pickers read this
+    // agent's settings, not the one the composer had picked before.
+    if (threadsStore.get().composerHarness !== input.harness) threadsStore.set({ composerHarness: input.harness })
+  })
   return conversation
 }
 

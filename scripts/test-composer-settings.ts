@@ -32,6 +32,7 @@ const {
   threadSettingsTarget,
 } = await import("../src/state/composer-settings.ts")
 const { beginStart } = await import("../src/state/acp-start.ts")
+const { personNow } = await import("../src/state/screen-origin.ts")
 const { acpStore } = await import("../src/state/acp-state.ts")
 const { threadsStore } = await import("../src/state/thread-store.ts")
 type HarnessProfile = import("../src/lib/types.ts").HarnessProfile
@@ -82,7 +83,7 @@ assert.equal(label(fresh), "Opus 5")
 // resolved with, and the composer keeps resolving through that target, so the
 // label cannot change between pressing Enter and the provider's first report.
 threadsStore.set({ composerHarness: "claude" })
-const starting = beginStart({
+const starting = beginStart(personNow(), {
   harness: "claude",
   cwd,
   blocks: [{ type: "user", text: "hello" }],
@@ -192,7 +193,7 @@ const ref: ThreadRef = {
   cwd,
   model: "opus",
 }
-const resumed = beginStart({
+const resumed = beginStart(personNow(), {
   settingsTarget: threadSettingsTarget(ref),
   harness: "claude",
   cwd,

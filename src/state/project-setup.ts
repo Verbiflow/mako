@@ -96,7 +96,7 @@ export async function setUpInThisThread(cwd: string, project: string): Promise<b
   if (to.kind === "live") return acp.send(by, ENVIRONMENT_SETUP_PROMPT)
   const agent = currentSetupAgent()
   if (!agent) return false
-  return acp.startSetup(agent.harness, cwd, ENVIRONMENT_SETUP_PROMPT, setupTitle(project), false)
+  return acp.startSetup(by, agent.harness, cwd, ENVIRONMENT_SETUP_PROMPT, setupTitle(project), false)
 }
 
 /** Start setting a project up at once: a new Thread in a worktree of its own, with the plain request as its first message. */
@@ -104,7 +104,8 @@ export async function startProjectSetup(root: string, project: string): Promise<
   const agent = currentSetupAgent()
   if (!agent) return
   if (!(await actions.newConversationIn(root))) return
-  await acp.startSetup(agent.harness, root, ENVIRONMENT_SETUP_PROMPT, setupTitle(project), true)
+  // The new Thread's own open has just landed as the person's, with nothing awaited since: what starts in it is theirs.
+  await acp.startSetup(personNow(), agent.harness, root, ENVIRONMENT_SETUP_PROMPT, setupTitle(project), true)
 }
 
 function setupTitle(project: string): string {

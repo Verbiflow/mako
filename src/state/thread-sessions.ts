@@ -456,7 +456,7 @@ function showDraft(by: Origin, draft: SessionDraft): void {
   apply(by, () => {
     const harness = draft.harness ?? threadsStore.get().composerHarness
     acp.deactivate(by)
-    threads.closeViewer()
+    threads.closeViewer(by)
     // Closing the viewer puts back the agent chosen before it opened; the new
     // tab keeps its own pick, else the agent of the Session you were on.
     threadsStore.set({ composerHarness: harness })
@@ -663,7 +663,7 @@ export async function startInThread(
   const where = { ...placement, ...(mode && { modeId: mode }) }
   const started = await ("prompt" in first
     ? acp.startFresh(by, harness, draft.cwd, first.prompt, first.attachments, first.prompt, undefined, where)
-    : apply(by, () => acp.startWith(harness, draft.cwd, first, where)))
+    : acp.startWith(by, harness, draft.cwd, first, where))
   if (started) discardSessionDraft(draft.thread)
   else if (!activeAcp(acpStore.get()) && !viewSlot(threadsStore.get())) showDraft(by, placed)
   else putSessionDraft(placed, false)

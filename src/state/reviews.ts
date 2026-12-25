@@ -48,7 +48,7 @@ export async function startReview(by: Origin, target: ReviewTarget, cwd: string 
     case "tab":
       return startInThread(by, route.draft, route.harness, { review: target })
     case "new":
-      return acp.startWith(route.harness, route.cwd, { review: target })
+      return acp.startWith(by, route.harness, route.cwd, { review: target })
   }
 }
 

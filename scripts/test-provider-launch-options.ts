@@ -196,7 +196,7 @@ try {
     assert.deepEqual(last(provider).dispatched.initialRequest?.attachments, savedRequest.attachments)
     assert.equal(acpStore.get().conversations[sourceId], failedSource, "fresh recovery preserves the original conversation")
     reset()
-    const empty = beginStart({
+    const empty = beginStart(personNow(), {
       harness: provider,
       cwd: root,
       settingsTarget: { kind: "new", harness: provider, cwd: root },
@@ -207,7 +207,7 @@ try {
     assert.equal(last(provider).dispatched.initialRequest, undefined)
     reset()
     accessChoicesStore.set({ modes: { [provider]: "saved-fixture-mode" } })
-    const configured = beginStart({
+    const configured = beginStart(personNow(), {
       harness: provider,
       cwd: root,
       blocks: [{ type: "user", text: "Configured prompt" }],
@@ -238,7 +238,7 @@ try {
     )
     reset()
     accessChoicesStore.set({ modes: { [provider]: "saved-fixture-mode" } })
-    const explicit = beginStart({
+    const explicit = beginStart(personNow(), {
       harness: provider,
       cwd: root,
       blocks: [],

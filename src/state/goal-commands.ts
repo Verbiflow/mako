@@ -120,7 +120,7 @@ export async function sendGoalLine(by: Origin, line: GoalLine, route: CommandRou
     case "tab":
       return startInThread(by, route.draft, route.harness, { goal })
     case "new":
-      return acp.startWith(route.harness, route.cwd, { goal })
+      return acp.startWith(by, route.harness, route.cwd, { goal })
   }
 }
 

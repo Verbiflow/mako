@@ -93,8 +93,8 @@ async function check() {
       try {
         result = await reader.webContents.executeJavaScript(`(async () => {
         const {installMockBridge}=await import('/src/dev/mock-bridge.ts');installMockBridge();
-        const t=await import('/src/state/threads.ts'),v=await import('/src/state/thread-viewing.ts'),tabs=await import('/src/state/thread-tabs.ts');
-        const f={t,v,tabs,unknown:{harness:'codex',cwd:'/fixture/project',updatedAt:new Date().toISOString(),title:'Unknown source conversation'}};
+        const t=await import('/src/state/threads.ts'),v=await import('/src/state/thread-viewing.ts'),tabs=await import('/src/state/thread-tabs.ts'),{personNow}=await import('/src/state/screen-origin.ts');
+        const f={t,v,tabs,personNow,unknown:{harness:'codex',cwd:'/fixture/project',updatedAt:new Date().toISOString(),title:'Unknown source conversation'}};
         const d=await import('/src/state/drafts.ts'),owners=await import('/src/state/thread-store.ts');
         const before=window.mako.pageThread,results=[],races=[];
         const setup=(kind,suffix,sessionId)=>{
@@ -153,7 +153,7 @@ async function check() {
           const oldToken=f.t.threadsStore.get().viewing.loadingEarlier;
           if(mode==='retire')f.t.applyThreadRef({...placed,nativeAgent:{kind:'internal-review',source:'guardian_review',role:'guardian'}});
           else if(mode!=='failure'&&mode!=='same-overlap')await f.v.loadReleasedThreadTurn(ref.path,'released');
-          if(mode==='offscreen')f.v.threadViewingActions.closeViewer();
+          if(mode==='offscreen')f.v.threadViewingActions.closeViewer(f.personNow());
           let newer,newToken;
           if((mode==='overlap'||mode==='same-overlap')){
             await f.v.readThreadForPane(ref.path);phase='new';

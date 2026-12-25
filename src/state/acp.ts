@@ -378,7 +378,7 @@ export const acp = {
       return false
     }
     const harness = canResume ? ref.harness : threadsStore.get().composerHarness
-    const starting = apply(by, () => beginStart({
+    const starting = beginStart(by, {
       settingsTarget: canResume
         ? threadSettingsTarget(ref)
         : { kind: "new", harness, cwd: ref.cwd ?? "" },
@@ -388,7 +388,7 @@ export const acp = {
       threadPath: ref.path,
       blocks: [],
       hiddenUserPrompt: null,
-    }))
+    })
     try {
       let contextPrompt: string | null = null
       if (!canResume) {
@@ -442,7 +442,7 @@ export const acp = {
       return false
     }
     setThreadRunning(ref.path, true)
-    const starting = apply(by, () => beginStart({
+    const starting = beginStart(by, {
       settingsTarget: threadSettingsTarget(ref),
       harness: ref.harness,
       cwd: ref.cwd ?? "",
@@ -450,7 +450,7 @@ export const acp = {
       threadPath: ref.path,
       blocks: [{ type: "user", text: prompt }],
       hiddenUserPrompt: null,
-    }))
+    })
     // The tier the thread last ran under travels with the reply; the host
     // applies its own memory of it too, so a stale ref cannot lose it.
     const modeId = threadAccessMode(
@@ -487,7 +487,7 @@ export const acp = {
     }
     setThreadRunning(ref.path, true)
     const now = Date.now()
-    const starting = apply(by, () => beginStart({
+    const starting = beginStart(by, {
       settingsTarget: threadSettingsTarget(ref),
       harness: ref.harness,
       cwd: ref.cwd ?? "",
@@ -496,7 +496,7 @@ export const acp = {
       blocks: [],
       hiddenUserPrompt: null,
       ...("goal" in first && { goal: startingGoal(first.goal, goalKeeper(ref.harness), now) }),
-    }))
+    })
     const modeId = threadAccessMode(ref, providerAccessModes(threadsStore.get(), ref.harness), ref.harness)
     const options: AcpStartOptions = { title: ref.title, resume: ref.nativeId, ...first }
     if (modeId) options.modeId = modeId
@@ -547,7 +547,7 @@ export const acp = {
     // provider's own title replaces it once the session file reports one.
     // The start says the title is only that, so the harness still writes its own.
     const title = titleFromPrompt(displayPrompt, attachments.map((item) => item.name))
-    const starting = apply(by, () => beginStart({
+    const starting = beginStart(by, {
       harness,
       cwd,
       title,
@@ -559,7 +559,7 @@ export const acp = {
       blocks: displayPrompt ? [{ type: "user", text: displayPrompt }] : [],
       hiddenUserPrompt: displayPrompt === prompt ? null : prompt,
       worktree,
-    }))
+    })
     const options: AcpStartOptions = title ? { title, placeholderTitle: true } : {}
     if (placement?.modeId) options.modeId = placement.modeId
     if (worktree) options.worktree = true
@@ -577,12 +577,12 @@ export const acp = {
    * recorded as a setup Thread; in a worktree of its own when asked,
    * whatever the choice for new Threads.
    */
-  async startSetup(harness: string, cwd: string, prompt: string, title: string, worktree: boolean): Promise<boolean> {
+  async startSetup(by: Origin, harness: string, cwd: string, prompt: string, title: string, worktree: boolean): Promise<boolean> {
     if (!hasBridge()) return false
     // Setup runs on the harness's defaults for new conversations, never on a
     // model picked for some open conversation.
     const settingsTarget: ComposerTarget = { kind: "new", harness, cwd: "" }
-    const starting = beginStart({ harness, cwd, title, blocks: [{ type: "user", text: prompt }], hiddenUserPrompt: null, worktree, purpose: "setup", settingsTarget })
+    const starting = beginStart(by, { harness, cwd, title, blocks: [{ type: "user", text: prompt }], hiddenUserPrompt: null, worktree, purpose: "setup", settingsTarget })
     const options: AcpStartOptions = { title, purpose: "setup" }
     if (worktree) options.worktree = true
     const sent = await launch(starting, options, prompt)
@@ -622,7 +622,7 @@ export const acp = {
   },
 
   /** A new conversation that starts with a goal or a review in place of a first message; `placement` puts it in a `+` tab's Thread. */
-  async startWith(harness: string, cwd: string, first: StartFirst, placement?: StartPlacement): Promise<boolean> {
+  async startWith(by: Origin, harness: string, cwd: string, first: StartFirst, placement?: StartPlacement): Promise<boolean> {
     if (!hasBridge()) return false
     const { project, device } = runPlaceStore.get()
     if (!placement && project && (device || !project.local || project.workspace !== cwd)) return false
@@ -630,7 +630,7 @@ export const acp = {
     const chosen = worktree ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const title = "goal" in first ? titleFromPrompt(first.goal.objective, []) : `Review ${reviewTargetLabel(first.review)}`
     const now = Date.now()
-    const starting = beginStart({
+    const starting = beginStart(by, {
       harness,
       cwd,
       title,

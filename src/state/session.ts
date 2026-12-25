@@ -1188,7 +1188,7 @@ export const actions = {
     workspaceTransitionStore.set({ kind: "ready" })
     cacheActiveTab()
     const next = cacheOf(id)
-    threads.closeViewer()
+    threads.closeViewer(by)
     if (!next.meta?.sessionFile || !acp.activateThread(by, { path: next.meta.sessionFile }))
       acp.deactivate(by)
     showTabPlace(id)
@@ -1220,7 +1220,7 @@ export const actions = {
     cacheActiveTab()
     const tab = await guard(() => getMako().openTab(options))
     if (!tab || !by.mine()) return false
-    threads.closeViewer()
+    threads.closeViewer(by)
     if (
       !tab.session.meta.sessionFile ||
       !acp.activateThread(by, { path: tab.session.meta.sessionFile })
@@ -1256,7 +1256,7 @@ export const actions = {
     stage.drop(id)
     if (result.opened) addTab(result.opened)
     if (!wasActive) return
-    by.apply(() => threads.closeViewer())
+    threads.closeViewer(by)
     const opened = result.opened?.id === result.activeId ? result.opened : null
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
@@ -1461,7 +1461,7 @@ export const actions = {
     if (inNewTab) return actions.openTab({ sessionPath: path })
     const by = inboxView.beginOpen()
     acp.deactivate(by)
-    threads.closeViewer()
+    threads.closeViewer(by)
     // Picking a thread means "show me that thread" — so any full-window view
     // standing in front of the transcript steps aside first.
     window.dispatchEvent(new CustomEvent("mako:close-settings"))

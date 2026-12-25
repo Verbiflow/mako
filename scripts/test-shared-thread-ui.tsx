@@ -339,7 +339,7 @@ assert.equal(
 )
 answers.get(silent.path)!(null)
 bridge.pageThread = pageThread
-threadViewingActions.closeViewer()
+threadViewingActions.closeViewer(personNow())
 acpStore.set(liveBefore)
 console.log(
   "Owned rows: another host's conversation opens without a saved copy first; a missing or silent owner falls back to the transcript"
@@ -452,7 +452,7 @@ bridge.liveContinue = async (
   targetSends.push({ binding, request: requestId, tuning })
   return { ...bound, session: { ...bound.session, id } }
 }
-const starting = beginStart({
+const starting = beginStart(personNow(), {
   harness: "codex",
   cwd: "/fixture",
   threadPath: ref.path,
@@ -653,7 +653,7 @@ const { removeAcpConversation, updateAcpConversation } =
   await import("../src/state/acp-state")
 const { providers } = await import("../src/state/providers")
 await providers.load("codex", true, "/fixture")
-const racingStart = beginStart({
+const racingStart = beginStart(personNow(), {
   harness: "codex",
   cwd: "/fixture",
   settingsTarget: { kind: "new", harness: "codex", cwd: "/fixture" },
@@ -682,7 +682,7 @@ console.log(
 
 // A same-ID promotion must enrich the existing staged follow-up, not only storage.
 acpStore.set({ activeKey: null, conversations: {} })
-const sameStart = beginStart({
+const sameStart = beginStart(personNow(), {
   harness: "codex",
   cwd: "/fixture",
   blocks: [],

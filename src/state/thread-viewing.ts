@@ -40,17 +40,18 @@ export function viewerHandedOff(path: string | undefined): boolean {
   return path !== undefined && path === handedOff
 }
 
-export function leaveViewerForLive(harness: string) {
+/** The viewer gives way to the live panel, which continues the transcript it showed in place, as `by`'s change. */
+export function leaveViewerForLive(by: Origin, harness: string) {
   viewingGeneration += 1
   harnessBeforeViewing = null
   handedOff = threadsStore.get().viewing?.ref.path ?? null
-  threadsStore.set({
+  by.apply(() => threadsStore.set({
     viewing: null,
     opening: null,
 
     run: null,
     composerHarness: harness,
-  })
+  }))
   if (hasBridge()) void getMako().unfollowThread()
 }
 
@@ -246,7 +247,7 @@ export function retireInternalReview(ref: ThreadRef, notify = false): boolean {
   }
   if (viewed || asked) {
     const otherView = viewing && !viewed, otherOpening = opening && !asked
-    if (!otherView && !otherOpening) threadViewingActions.closeViewer()
+    if (!otherView && !otherOpening) threadViewingActions.closeViewer(WINDOW)
     else {
       if (asked) viewingGeneration += 1
       threadsStore.set({ ...(viewed && { viewing: null }), ...(asked && { opening: null }), ...(asked && viewing && !viewed && { composerHarness: viewing.ref.harness }) })
@@ -518,7 +519,7 @@ async function adoptOwner(ref: ThreadRef, generation: number, by: Origin): Promi
       openThreadTab(ref.path)
       // Always, even when activating cleared the viewer: the saved history
       // read this view started must not land over the conversation.
-      leaveViewerForLive(owner.snapshot.session.harness)
+      leaveViewerForLive(by, owner.snapshot.session.harness)
     })
     return true
   } catch (error) {
@@ -649,7 +650,7 @@ export const threadViewingActions = {
       : ref.harness
     by.apply(() => openThreadTab(ref.path))
     if (activated) {
-      by.apply(() => leaveViewerForLive(liveHarness))
+      leaveViewerForLive(by, liveHarness)
       return
     }
     if (harnessBeforeViewing === null)
@@ -878,7 +879,8 @@ export const threadViewingActions = {
     }
   },
 
-  closeViewer() {
+  /** Nothing viewed or opening, as `by`'s change. */
+  closeViewer(by: Origin) {
     viewingGeneration += 1
     handedOff = null
     const restore = harnessBeforeViewing
@@ -890,7 +892,7 @@ export const threadViewingActions = {
       run: null,
     }
     if (restore !== null) patch.composerHarness = restore
-    threadsStore.set(patch)
+    by.apply(() => threadsStore.set(patch))
     if (hasBridge()) void getMako().unfollowThread()
   },
 }

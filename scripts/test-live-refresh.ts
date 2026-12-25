@@ -755,7 +755,7 @@ try {
       if (calls === 2) throw new Error("The conversation's record is unreadable")
       return Promise.withResolvers<LiveSnapshot | null>().promise
     })
-    const starting = beginStart({ cwd: "/fixture", harness: providers[0]!, blocks: [{ type: "user", text: "Start here" }], hiddenUserPrompt: null })
+    const starting = beginStart(personNow(), { cwd: "/fixture", harness: providers[0]!, blocks: [{ type: "user", text: "Start here" }], hiddenUserPrompt: null })
     const id = starting.key
     const launched = launch(starting, {}, "Start here")
     for (let i = 0; i < 400 && calls < 1; i++) await new Promise((resolve) => setTimeout(resolve, 5))
@@ -876,7 +876,7 @@ try {
       asked = options
       return answer.promise
     })
-    const starting = beginStart({ cwd: "/fixture", harness, blocks: [{ type: "user", text: "Start here" }], hiddenUserPrompt: null })
+    const starting = beginStart(personNow(), { cwd: "/fixture", harness, blocks: [{ type: "user", text: "Start here" }], hiddenUserPrompt: null })
     const id = starting.key
     stagePrompt(id, { id: "follow-up", text: "And then this", attachments: [] })
     const launched = launch(starting, {}, "Start here")
@@ -933,7 +933,7 @@ try {
       asked = options
       return answer.promise
     })
-    const starting = beginStart({ cwd: "/fixture", harness, blocks: [{ type: "user", text: "Steer here" }], hiddenUserPrompt: null })
+    const starting = beginStart(personNow(), { cwd: "/fixture", harness, blocks: [{ type: "user", text: "Steer here" }], hiddenUserPrompt: null })
     const id = starting.key
     const steerId = "00000000-0000-4000-8000-00000000057e"
     stagePrompt(id, { id: steerId, text: "Steer it this way", attachments: [] })

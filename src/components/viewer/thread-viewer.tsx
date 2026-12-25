@@ -81,7 +81,7 @@ export function ThreadViewer() {
       if (event.defaultPrevented) return
       if (event.key === "Escape") {
         event.preventDefault()
-        threads.closeViewer()
+        threads.closeViewer(personNow())
       }
     }
     window.addEventListener("keydown", onKey)
@@ -168,7 +168,7 @@ function ThreadLoadingShell({
             <Action
               tone="tonal"
               size="md"
-              onClick={() => threads.closeViewer()}
+              onClick={() => threads.closeViewer(personNow())}
             >
               Close
             </Action>
