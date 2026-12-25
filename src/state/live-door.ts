@@ -83,8 +83,9 @@ export function readingLive(id?: string): boolean {
 /**
  * Takes in what reached this window about conversation `id` (`take` writes it into its state). What its host said goes
  * on the record of every read of it out first, whatever it is or becomes (taken, waiting on a read, of another start,
- * or nothing new): the read no longer speaks alone, and an answer behind a batch it heard is past. One that names its
- * start says the start the conversation is of now.
+ * or nothing new): the read no longer speaks alone, and an answer behind a batch it heard is older, unless every batch
+ * after it through the newest heard waits on it here (`readVerdict`). One that names its start says the start the
+ * conversation is of now.
  */
 export function receiveLive<T>(id: string, received: Received, take: () => T): T {
   if (received.from === "said") {
