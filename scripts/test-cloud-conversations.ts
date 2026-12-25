@@ -5938,6 +5938,10 @@ for (const [name, retryMs] of [["now", 0], ["in a day", 86_400_000]] as const)
       await router.start()
       await new Promise((resolve) => setTimeout(resolve, 300))
       assert.equal(reads, retryMs === 0 ? 2 : 1, "its time is one sign: the read it gave failing busy again doesn't wait on the next")
+      // Its time spent, the words promise no read at a time the cloud said: none is coming.
+      const said = areas.readings().areas.find((each) => each.area === "thread-list")?.failing?.said ?? ""
+      if (retryMs === 0) assert.equal(said, "The Mako cloud is busy, so your other devices' Threads aren't listed yet. Mako reads the list again once it answers.")
+      else assert.match(said, /asked to be asked again later/, "a time still to come is said")
       await router.dispose()
     } finally {
       stopKeeping()
