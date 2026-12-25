@@ -117,7 +117,7 @@ const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.jso
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing, checkpointRead, reserving }: {
+async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing, checkpointRead, reserving, answering }: {
   preferences?: (device: string) => Promise<number>
   /** Answers each `GET /v1/sessions` itself (its `nth` from 0), as a slow path delivers it; an empty list at once without. */
   listing?: (response: ServerResponse, nth: number) => Promise<void>
@@ -125,6 +125,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   checkpointRead?: (response: ServerResponse) => Promise<void>
   /** Answers a `POST` reserving a cloud Fin itself, as a slow path delivers it. */
   reserving?: (response: ServerResponse) => Promise<void>
+  /** Answers any request itself where it gives a promise (by its method and path), before the fake's own routes. */
+  answering?: (method: string, path: string, response: ServerResponse) => Promise<void> | undefined
   withdrawal?: () => Promise<number>
   variableReply?: (device: string) => Promise<number>
   runtimeEnrolled?: Promise<void>
@@ -212,6 +214,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     const url = new URL(request.url ?? "/", "http://cloud")
     calls.push(`${request.method} ${url.pathname}`)
     correlations.push(request.headers["x-mako-correlation-id"])
+    const answered = answering?.(request.method ?? "GET", url.pathname, response)
+    if (answered) return answered
     const send = (status: number, body?: string) => {
       response.writeHead(status, { "content-type": "application/json" }).end(body)
     }
@@ -1328,6 +1332,27 @@ test("a call whose answer is late after it went out leaves the path's measure st
   const late = await mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
   assert.match(String(late?.message), /^The Mako cloud didn't answer within 1[5-6] seconds\.$/)
   assert.equal(mac.accounts.dialRoundTrip(), fast, "the measure stands")
+})
+
+test("a key revoked lets the cloud's answer go unread, so its connection doesn't wait on the body", { timeout: 20_000 }, async () => {
+  // The answer's body is large and arrives no further than its start, as on a slow link; the caller needs its status.
+  let closedAt = 0
+  const held: Array<() => void> = []
+  after(() => { for (const release of held) release() })
+  const cloud = await fakeCloud({
+    answering: (method, path, response) => {
+      if (method !== "DELETE" || !path.startsWith("/v1/keys/")) return undefined
+      response.socket?.once("close", () => { closedAt = performance.now() })
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"pad":"${"x".repeat(64 * 1024)}`)
+      return new Promise<void>((resolve) => held.push(resolve))
+    },
+  })
+  const mac = await signedIn(cloud)
+  const askedAt = performance.now()
+  await mac.accounts.revokeApiKey("k-1")
+  await waitFor(() => closedAt > 0, "the answer let go")
+  assert.ok(closedAt - askedAt < 5_000, `let go ${Math.round(closedAt - askedAt)} ms after it was asked, not when its timer ran out`)
 })
 
 test("a call on a new connection seconds from the cloud waits for its handshakes before its answer's deadline starts; a measure they outlast is dropped", { timeout: 90_000 }, async () => {
