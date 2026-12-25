@@ -1269,18 +1269,22 @@ test("a Session open on the phone keeps its approval when the list's Needs you c
   }
 })
 
-test("a Session a move's card follows is still listed for its Needs you card, which reads what it asks", async (t) => {
+test("a Session listed before, that only a move's card follows now, is listed again for its Needs you card", async (t) => {
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
   t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
   t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
-  const waiting = row(73, { thread: uuid(730), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "waiting", waitingOn: "Approve: node test/payments.mjs", activityAt: at(73) })
-  const session = foldThreads({ rows: [waiting], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
-  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => waiting })
-  // A move's card follows only its steps: nothing of the Session is listed or read for it.
-  const steps = web.followSteps(session)
-  const stop = web.peek(session)
+  const asking = row(73, { thread: uuid(730), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "working", activityAt: at(73) })
+  const waiting = { ...asking, state: "waiting" as const, waitingOn: "Approve: node test/payments.mjs", activityAt: at(74) }
+  const sessionOf = (entry: ListedSession) => foldThreads({ rows: [entry], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => asking })
+  // Opened and left: the store still holds it as it was listed then.
+  web.open(sessionOf(asking))()
+  // A move's card follows only its steps: nothing of the Session is listed or read for it, so it holds nothing.
+  const steps = web.followSteps(sessionOf(asking))
+  const stop = web.peek(sessionOf(waiting))
   try {
-    assert.equal(acpStore.get().conversations[waiting.conversation]?.kind, "live", "the card's Session is listed, to be read for what it asks")
+    const held = acpStore.get().conversations[asking.conversation]
+    assert.equal(held?.kind === "live" && held.waitingOn, waiting.waitingOn, "the card lists the row's word, to read what it asks")
   } finally {
     stop()
     steps()
