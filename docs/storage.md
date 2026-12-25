@@ -499,21 +499,7 @@ was. A journal that already has a row of the signed-in account's follows its Ses
 now, since publication reads a row only where it names the journal's Session and Thread, and a stale one would withhold
 the whole Thread. A row of another account's, or of a Fin still being vouched for, stays as it is. Rows a claim from
 before left stale are pointed the same way by the owner pass at sign-in (`followArrivedOwners`), from the handoffs this
-store recorded as it took each move; that pass owns nothing new. It reads each arrival once per account: where it
-stopped is kept in `store_meta` for each account (`arrived-owners <account>`), so a start with nothing new since reads
-two rows, and only an account it hasn't read for, or a copy of the store that numbered its rows again, reads every
-arrival again. A store runs one pass at a time: a second for the same account waits for the one under way, and one for
-another account (the person signed in to it) stops the one under way at its next batch and begins once it has ended.
-After the pass the launches are owned for the sign-in it was for unless another has been asked for since; a sign-in
-that only blinked meanwhile asked for nothing. It reads them a batch at a
-time (250 arrivals), each batch in a write transaction of its own that moves the mark past it, with a turn of the
-event loop between, so a store with many arrivals doesn't hold the host, and a pass the host quit part way through goes
-on from the mark at the next start. Each batch reads the store as it is then, and a row is only ever pointed at where
-its journal is now, so a claim between batches stands. A Session that came back inside another Thread is split into a
-Thread of its own at the next open of a store with one conversation per Thread (`splitThreads`); its row is followed
-there, from the move that laid it into the Thread it was split from (`thread_splits`). A recorded handoff that can't
-be read is left as it is and said once in the log; the rest are followed, and launches are owned (`ownLaunches`) in the same
-pass even if following fails, which is tried again at the next start. From a cloud machine, which no account signs in to,
+store recorded as it took each move; that pass owns nothing new. From a cloud machine, which no account signs in to,
 it's the device's own record of the Thread's departure there, never the machine's word. A Thread that left held for no
 one account, or arrives where another account is signed in, is owned by none there, as before. Here the
 Fin is the account's from its start, as a Thread the person starts here is (`startFin`), when the account the call
@@ -528,6 +514,27 @@ admitted under one account never starts under another. If the person switches th
 asked or its checkout is being made, the start is refused with why, and one that reaches its launch under another
 account fails there before anything is written. A mark left by a host that stopped between it and its start goes at
 the next open, as does any whose start has an edge, and one a day old.
+
+The owner pass at sign-in (`followArrivedOwners`) reads each arrival once per account. Where it stopped is kept in
+`store_meta`, one mark per account (`arrived-owners <account>`), so a start with nothing new since reads two rows. Only
+an account it hasn't read for, or a copy of the store that numbered its rows again, reads every arrival again. The mark
+of an account no longer signed in stays, one small row, so signing in to it again reads only what arrived since.
+
+It reads the arrivals 250 at a time, each batch in a write transaction of its own that moves the mark past it, with a
+turn of the event loop between. A store with many arrivals doesn't hold the host, and a pass the host quit part way
+through goes on from the mark at the next start. Each batch reads the store as it is then, and a row is only ever
+pointed at where its journal is now, so a claim between batches stands. A Session that came back inside another Thread
+is split into a Thread of its own at the next open of a store with one conversation per Thread (`splitThreads`); its row
+is followed there, from the move that laid it into the Thread it was split from (`thread_splits`). A recorded handoff
+that can't be read is left as it is and said once in the log; the rest are followed.
+
+A store runs one pass at a time. A second call for the account of the pass under way waits for it. A call for another
+account (the person signed in to it) stops the pass under way at its next batch and begins once that pass has ended, and
+so does a call for an account whose pass was stopped that way: signed in to A, then B, then A again, A's pass follows
+from its mark what the stopped one left. After the pass, launches are owned (`ownLaunches`) for the sign-in it was for,
+even if following failed (which is tried again at the next start), but only if this device is still signed in to it. If
+it was signed out of, or in to another account, meanwhile, nothing is owned for it, and should it come back (it only
+blinked), the next ask looks again.
 
 Only a placement starts a Fin here for an Apex on another device, and only the calls its grant holds reach those Fins:
 `mako:agents-start`, `mako:agents-link`, `mako:agents-report`, `mako:agents-settle`, `mako:agents-wait`,
