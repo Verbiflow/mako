@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { createServer } from "node:net"
 import { join } from "node:path"
@@ -19,8 +19,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /** What this test started besides its devices' own stops, ended however it goes. */
 const children: ReturnType<typeof spawn>[] = []
 
-async function start(): Promise<{ it: Peer; folder: string }> {
-  const it = await peer("device", spawned(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--role", "device", "--root", base], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" }))
+async function start(more: string[] = []): Promise<{ it: Peer; folder: string }> {
+  const it = await peer("device", spawned(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--role", "device", "--root", base, ...more], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" }))
   // It says its folder on stderr just before it's ready, which may be read just after.
   for (const deadline = Date.now() + 5_000; !it.folders.size && Date.now() < deadline; ) await sleep(50)
   const [folder] = [...it.folders]
@@ -76,6 +76,21 @@ try {
     assert.deepEqual(await askStop(() => it.ask("stop"), sleep), { left: [] }, "a remote device, whose own command line names its folder, answers that nothing stayed")
     assert.equal(existsSync(folder), false, "having removed it")
     assert.ok(await ended(it), "and it ends")
+  }
+  {
+    // A stop that comes while an owner's start waits for its stand-in model: that start goes no further, so no host is
+    // started after its folders were taken. Its host is a stand-in that only says it ran, never a real one.
+    const host = join(base, "host")
+    const ran = join(base, "host-ran")
+    mkdirSync(join(host, "dist-electron"), { recursive: true })
+    writeFileSync(join(host, "dist-electron", "entry.js"), `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "ran")\n`)
+    const { it, folder } = await start(["--host-folder", host])
+    const starting = it.ask("start", { name: "owner", cloud: "http://127.0.0.1:9", owner: true }).then(() => "started", (error: Error) => error.message)
+    assert.deepEqual(await askStop(() => it.ask("stop"), sleep), { left: [] }, "a device stopped as its owner's start waits answers that nothing stayed")
+    assert.match(await starting, /this device is stopping, so its host isn't started/, "and its start goes no further")
+    assert.ok(await ended(it), "and it ends")
+    assert.equal(existsSync(ran), false, "no host was started")
+    assert.equal(existsSync(folder), false, "and its folder, with the owner's home made in it, is gone")
   }
 } finally {
   for (const child of children) child.kill("SIGKILL")

@@ -386,6 +386,9 @@ async function device(): Promise<void> {
         mkdirSync(process.env.APPDATA, { recursive: true })
         mkdirSync(process.env.LOCALAPPDATA, { recursive: true })
       }
+      // A stop that came as this waited for the stand-in model has its folders already: a host started now would be no
+      // one's to stop, and its runtime folder no one's to remove.
+      if (finished) throw new Error("this device is stopping, so its host isn't started")
       ;({ socket } = runtimeLocation(dataRoot))
       if (process.platform !== "win32") process.stderr.write(`its folder is ${(hostFolder = runtimeLocation(dataRoot).directory)}\n`)
       const env: NodeJS.ProcessEnv = {
