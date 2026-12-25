@@ -1214,17 +1214,23 @@ function notifyCompletion(
     playFeedback("complete")
 }
 
+/**
+ * The window lets go of conversation `id` whole, closed or no longer listed: with the batches it buffered for a read,
+ * and what it waited for (`waitForNaming`), which the host no longer names once its reader is gone.
+ */
+export function forgetLive(id: string): void {
+  pending.delete(id)
+  restoredLive(id)
+  mergedSince.delete(id)
+  stuck.delete(id)
+  removeAcpConversation(id)
+}
+
 /** Removal says only that this device no longer lists the conversation. Its owner may still be working. */
 export function unlistLive(ids: readonly string[]): void {
   const active = acpStore.get().activeKey
   for (const id of ids) {
-    receiveLive(id, { from: "said", unlisted: true }, () => {
-      pending.delete(id)
-      restoredLive(id)
-      mergedSince.delete(id)
-      stuck.delete(id)
-      removeAcpConversation(id)
-    })
+    receiveLive(id, { from: "said", unlisted: true }, () => forgetLive(id))
   }
   if (active && ids.includes(active))
     toast.info("This conversation is no longer listed here", { duration: ACTION_TOAST_MS })
