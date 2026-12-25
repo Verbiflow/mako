@@ -917,13 +917,41 @@ A frame counts only if it arrived after the probe began, even when the timestamp
 an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
 probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.
 
-A call to the cloud over HTTP waits 15 seconds for its answer to begin (`REQUEST_MS`, its status and headers; an
-upload more, by its size). Its body is then read for as long as it keeps arriving, and fails once nothing of it has
-come for 15 seconds (`ANSWER_STALL_MS`, `timedByProgress`), logged as `cloud answer stalled` with the bytes it got.
-The stall clock runs only while the body is read and waits on the network, so a reader slower than the network isn't
-failed. One deadline over headers and body failed the account's list on every read on a slow path: measured through
-a proxy modelling the path (TCP's slow start, and the handshakes of a new connection), 500 rows (about 575 KB) failed
-at 1.5 s each way, at 3 s each way on a kept connection, and at 64 or 128 kbit/s, and now arrive in 15 to 73 seconds.
+A call to the cloud over HTTP waits 15 seconds for its answer to begin once it went out on a connection
+(`REQUEST_MS`, its status and headers; an upload more, by its size). Until it goes out, it waits as long as a new
+connection's TCP and TLS handshakes take on the path (`connectingWithin`: 3 seconds and two round trips at the links'
+round trip, as a dial's are timed, or at 10 seconds each with none measured), and never less than `REQUEST_MS`;
+undici's own 10-second limit on a handshake is raised to the slowest path's (23 seconds) so it doesn't cut first.
+Timed from the call's start, every call needing a new connection at 3 seconds each way failed before it went out (its
+handshakes take 12 seconds, its answer 6 more), and undici closes a connection idle for 4 seconds, so most calls at that
+delay need one. A call whose connection didn't open within what the path's measure gave it says the path slowed under
+that measure: no measure taken before the call began times a dial again (`dialRoundTrip`), so the next call is given the
+most until a link's next answer measures the path afresh, rather than failing the same way for the minute a measure
+stands. Nothing is woken for it: a wake probes each link and viewer socket with a second and a half past its old round
+trip, and on the slowed path that would replace connections that still work. Past about 5.75 seconds each way (two
+round trips over 23 seconds) no call's new connection opens: that's the most a round trip is taken to be (10 seconds),
+as a link's dial is capped. The slowest path measured, 3 seconds each way, opens in 12.
+
+Its body is then read for as long as it keeps arriving, and fails once nothing of it has come for 15 seconds
+(`ANSWER_STALL_MS`, `timedByProgress`), or once it comes slower than the slowest a body is read at (`ANSWER_SLOWEST`):
+its waiting may reach a minute and as long again as its bytes take at 1 KB a second, so a server trickling a byte at a
+time fails in about a minute while 5,000 rows at 64 kbit/s (5.8 MB in 12 minutes) earn eight times what they need. A
+ceiling from the answer's length can't serve: the cloud's edge compresses JSON and says none. A body nobody begins to
+read within 15 seconds of its headers is let go, and a call that doesn't read its answer lets it go at once (a call
+that needs only the status, or refuses an answer because the sign-in changed meanwhile): an unread body otherwise held
+its connection paused for as long as the process ran. Both clocks run only while the body is read and waits on the
+network, so a reader slower than the network isn't failed.
+
+A call is reported once, as its answer begins (`cloud.request`, by its status): a caller that reads only the status
+never reads the body, and would otherwise be reported only when the body is let go. A body that then stalls or breaks
+off is its own event under the call's correlation ID (`cloud.answer`: `stalled`, `silent` or `slow`, or `failed`, with
+the bytes it got), so each call is counted once and `failed` on a call stays a 5xx; a body cut because the host is
+stopping is neither. Its `cloud request` line
+(`stage: body`) says the same, and a body read whole or cancelled after `SLOW_REQUEST_MS` says how long it took, so a
+list that took 73 seconds reads as slow. The words a stall gives its caller say only that the answer stopped. One
+deadline over headers and body failed the account's list on every read on a slow path: measured through a proxy
+modelling the path (TCP's slow start, and the handshakes of a new connection), 500 rows (about 575 KB) failed at 1.5 s
+each way, at 3 s each way on a kept connection, and at 64 or 128 kbit/s, and now arrive in 15 to 73 seconds.
 
 A device's version of moves is its own word (`AgentsCapabilities.moves`), read as the picker opens, never guessed from
 the app's version: an older device's answer has none, and it reads "needs Mako's update".

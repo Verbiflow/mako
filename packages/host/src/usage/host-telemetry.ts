@@ -129,6 +129,11 @@ export class HostTelemetry {
     this.telemetry.report("cloud.request", call)
   }
 
+  /** A cloud answer's body stalled or broke off, after its call was reported. */
+  cloudAnswer(answer: DiagnosticEvents["cloud.answer"]): void {
+    this.telemetry.report("cloud.answer", answer)
+  }
+
   readonly #lagAt: number[] = []
   /** A traced update from another device heard here (`sync.live-lag`), a few a minute at most. */
   liveLag(heard: DiagnosticEvents["sync.live-lag"]): void {
