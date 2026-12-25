@@ -8,6 +8,7 @@ import type { Notice } from "./agent-wakes.js"
 import { namedUuid } from "./cloud-moves.js"
 import type { ApexMessages } from "./apex-messages.js"
 import type { AgentPlaces, AwayRefused, OutboxNotice, PlacedAsk } from "./agent-places.js"
+import type { ReturnFence } from "@mako/protocol/moves"
 import { createHash } from "node:crypto"
 import { TreeEvidenceAskSchema, sameTreeEdge, noticeIdOf, treeNoticeIdentity, TreeEdgeSchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import type { AgentsDeps } from "./agent-deps.js"
@@ -228,7 +229,7 @@ export class PlacedFins {
       const store = this.store()
       const kept = store?.edges().of(edge.child)
       const current = kept?.placed
-      if (store && kept?.op === edge.op && current?.target.kind === "cloud" && current.target.thread === edge.placed.target.thread &&
+      if (store && kept?.op === edge.op && kept.closedAt === undefined && current?.target.kind === "cloud" && current.target.thread === edge.placed.target.thread &&
           current.epoch === edge.placed.epoch && current.said?.owner === edge.placed.said?.owner && current.said?.seq === edge.placed.said?.seq) {
         const epoch = current.epoch ?? 1
         this.unconfirmedCloud.set(edge.child, { epoch, why })
@@ -566,6 +567,34 @@ export class PlacedFins {
       target = location === "cloud" ? { kind: "cloud", thread: route.thread } : current.placed.target
     }
     const passive = target.kind === "cloud" && (channel === "mako:agents-list" || channel === "mako:agents-read")
-    return this.places.ask<Answer>(target, channel, caller, input, what, passive, edge.child)
+    const answer = await this.places.ask<Answer>(target, channel, caller, input, what, passive, edge.child)
+    if ("refused" in answer && answer.fence && target.kind === "cloud") this.fencedOff(edge, target.thread, answer.fence, answer.why)
+    return answer
+  }
+
+  /**
+   * A return ended a Fin's cloud Thread for good: it went back to a device, or was archived (`finalReturnFence`).
+   * The gateway refuses every call for it from then, so its edge closes here, saying why, and no relink asks that
+   * Thread again (`placedTargets`); its record with the account ends with it (`recordPlaced`). Left open, each
+   * relink asked it again and the Fin read as unconfirmed for good. The refusal doesn't name the device a returned
+   * Thread went to, so the edge can't follow it there.
+   */
+  private fencedOff(edge: ThreadParent, thread: string, fence: ReturnFence, why: string): void {
+    const store = this.store()
+    const current = store?.edges().of(edge.child)
+    const placed = current?.placed
+    if (!store || !current || !placed || current.op !== edge.op || current.closedAt !== undefined || placed.moving ||
+        placed.target.kind !== "cloud" || placed.target.thread !== thread) return
+    if (store.keepEdge({ ...current, closedAt: this.now(), closedReason: why }).closedAt === undefined) return
+    // It holds no place in the cloud now, and nothing there is left to confirm.
+    const shut = store.keepPlaced(edge.child, { working: false, unconfirmedAt: undefined })
+    if (!shut) return
+    this.unconfirmedCloud.delete(edge.child)
+    hostLog("agents", "placed Fin closed: its cloud Thread ended there", { op: edge.op, child: edge.child, fence })
+    this.rows.forget(shut.parent)
+    this.rows.childMoved(shut, false)
+    this.recordPlaced(edge.child)
+    // It held one of the cloud's places while it read as at work: a start waiting for one may go.
+    if (placed.working) void this.queue.drain()
   }
 }

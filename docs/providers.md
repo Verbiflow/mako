@@ -1430,6 +1430,16 @@ and takes none of the cloud's room. Only one direct row for that Fin with a newe
 can confirm the list. Regaining confirmation counts as a change for a
 list's `since` mark.
 
+A cloud Fin whose Thread went back to a device, or was archived, is no
+passing failure. The gateway refuses every call for that Thread as
+`fenced`, and only its title says which (`RETURN_FENCE_TITLES` in
+`@mako/protocol/moves`). On either answer the Apex's device closes the
+Fin's edge with the reason, so no relink or list asks that Thread again
+(`PlacedFins.fencedOff`). The refusal doesn't name the device a returned
+Thread went to, so the edge can't follow it there. A fence while a return
+is still under way isn't final, since that return can be cancelled, and
+the Fin stays as it was. `scripts/test-fins-cloud.ts` covers all three.
+
 A replacement opened from a save without its parent record cannot prove
 the relationship. The parent can still read a result it already received.
 The replacement grants no transcript access on that basis. Only a newer

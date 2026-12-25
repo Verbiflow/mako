@@ -24,7 +24,8 @@ import {
   type ThreadParent,
 } from "../contracts/agents.js"
 import type { AgentsAnswerInput, AgentsListInput, AgentsMoveInput, AgentsReadInput, AgentsSendInput, AgentsStopInput } from "../contracts/agent-tools.js"
-import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { OwnerUnavailableError, RuntimeDisconnectedError, ThreadFencedError } from "../contracts/host-connection.js"
+import { finalReturnFence, type ReturnFence } from "@mako/protocol/moves"
 
 /** A device of the person's account, as a place is resolved among them. */
 export interface PlaceDevice {
@@ -69,7 +70,11 @@ interface Room {
 }
 
 /** A refusal for a call to another place; `lost` when the call left and no answer came, so what it did there isn't known. */
-export type AwayRefused = AgentRefused & { lost?: true }
+/**
+ * `fence`: a cloud Thread a return ended for good, as the gateway refused the call (`finalReturnFence`). It runs
+ * nowhere in the cloud from then, so its Fin's edge there is over (`PlacedFins.fencedOff`).
+ */
+export type AwayRefused = AgentRefused & { lost?: true; fence?: ReturnFence }
 
 /**
  * The one device of the account a name names, whatever its case: this one (`here`), another, or why none does (no
@@ -119,6 +124,15 @@ const CancelledSchema = z.lazy(() => z.object({ cancelled: z.literal(true), fin:
 const NoticedSchema = z.lazy(() => z.union([z.object({ heard: z.literal(true), deduped: z.literal(true).optional() }), RefusedSchema]))
 
 /** What an old host answers a call it doesn't have (`fromHostOperation`). */
+/**
+ * Why a Fin's cloud Thread answers nothing more, by the return that ended it there: what its Apex is told, and why its
+ * edge closed (`PlacedFins.fencedOff`). Which device took a Thread back isn't said by the gateway, so neither is it here.
+ */
+const RETURN_FENCE_WHY: Record<ReturnFence, string> = {
+  archived: "Its cloud Thread was archived, so it runs nowhere now and its delegation here is closed. Restoring that Thread brings its work back.",
+  returned: "Its cloud Thread went back to a device, which runs it now, so it no longer runs in the cloud and its delegation here is closed.",
+}
+
 const NO_SUCH_CALL = "This host has no such call"
 
 /** A notice not taken is sent again after this long, doubling to `OUTBOX_RETRY_MAX_MS`. */
@@ -413,6 +427,8 @@ export class AgentPlaces {
         return { refused: "place-unavailable", why: "No connected owner answered the passive check. A sleeping machine stays asleep." }
       if (passive && error instanceof RuntimeDisconnectedError && error.unconfirmed)
         return { refused: "unavailable", why: "The connection was lost before the cloud owner confirmed the reading.", lost: true }
+      const fence = target.kind === "cloud" && error instanceof ThreadFencedError ? finalReturnFence(error.title) : undefined
+      if (fence) return { refused: "unavailable", why: RETURN_FENCE_WHY[fence], fence }
       return awayRefusal({ error }, placeName(target), what)
     }
   }
