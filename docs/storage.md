@@ -500,8 +500,12 @@ now, since publication reads a row only where it names the journal's Session and
 the whole Thread. A row of another account's, or of a Fin still being vouched for, stays as it is. Rows a claim from
 before left stale are pointed the same way by the owner pass at sign-in (`followArrivedOwners`), from the handoffs this
 store recorded as it took each move; that pass owns nothing new. It reads each arrival once per account: where it
-stopped is kept in `store_meta` (`arrived-owners`), so a start with nothing new since reads two rows, and only another
-account, or a copy of the store that numbered its rows again, reads every arrival again. It reads them a batch at a
+stopped is kept in `store_meta` for each account (`arrived-owners <account>`), so a start with nothing new since reads
+two rows, and only an account it hasn't read for, or a copy of the store that numbered its rows again, reads every
+arrival again. A store runs one pass at a time: a second for the same account waits for the one under way, and one for
+another account (the person signed in to it) stops the one under way at its next batch and begins once it has ended.
+After the pass the launches are owned for the sign-in it was for unless another has been asked for since; a sign-in
+that only blinked meanwhile asked for nothing. It reads them a batch at a
 time (250 arrivals), each batch in a write transaction of its own that moves the mark past it, with a turn of the
 event loop between, so a store with many arrivals doesn't hold the host, and a pass the host quit part way through goes
 on from the mark at the next start. Each batch reads the store as it is then, and a row is only ever pointed at where

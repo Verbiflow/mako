@@ -278,7 +278,7 @@ test("a Session that comes back in another Thread than it left in is listed ther
   assert.equal(await stale.here.store.followArrivedOwners(owner), 0, "the next pass reads no arrival again")
   assert.equal(rowOf(stale.here.path, stale.away.conversation)?.thread, stale.away.thread, "so the row put back stays put")
   assert.equal(await stale.here.store.followArrivedOwners("other"), 0, "another account's pass moves nothing of this one's")
-  assert.equal(await stale.here.store.followArrivedOwners(owner), 1, "and after it, this account's reads every arrival again")
+  assert.equal(await stale.here.store.followArrivedOwners(owner), 0, "nor this account's mark: its next pass still reads nothing again")
   // A copy of the store that numbered its rows again isn't the one the pass read: it reads every arrival again.
   const renumbered = new DatabaseSync(stale.here.path)
   renumbered.prepare("UPDATE journal_accounts SET thread = ? WHERE conversation = ?").run(stale.away.thread, stale.away.conversation)
@@ -363,15 +363,44 @@ test("a Session that comes back in another Thread than it left in is listed ther
   renamed.close()
   assert.equal(await splitElsewhere.here.store.followArrivedOwners(owner), 0, "a move into another Thread than the one split isn't followed")
 
+  // Nor from a split recorded for another Session of that Thread.
+  const splitOther = await many("split-other-session")
+  const respliced = new DatabaseSync(splitOther.here.path)
+  for (const each of splitOther.made) {
+    const split = splitOther.here.store.journalPlacement(each.away.conversation)!.thread
+    respliced.prepare("UPDATE thread_splits SET session_id = ? WHERE thread_id = ?").run(each.joined.session, split)
+  }
+  respliced.close()
+  assert.equal(await splitOther.here.store.followArrivedOwners(owner), 0, "a split made for another Session isn't followed")
+
+  // A batch is a whole number of arrivals from 1.
+  for (const batch of [0, -1, 1.5]) await assert.rejects(splitOther.here.store.followArrivedOwners(owner, { batch }), RangeError, `a batch of ${batch}`)
+
+  // One pass at a time: the person signing in to another account part way through stops the pass at its next batch,
+  // and the new account's pass then reads every arrival; a pass for the same account waits for the one under way.
+  const switched = await many("switched")
+  let turnsLeft = 50
+  const turn = async () => {
+    if (--turnsLeft < 0) throw new Error("the passes never end")
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  const earlier = switched.here.store.followArrivedOwners("earlier", { batch: 1, turn })
+  const signedIn = switched.here.store.followArrivedOwners(owner, { batch: 1, turn })
+  const waiting = switched.here.store.followArrivedOwners(owner, { batch: 1, turn })
+  assert.deepEqual(await Promise.all([earlier, signedIn, waiting]), [0, 5, 0], "the earlier account's pass stopped, the signed-in one's followed every row, and the second call waited for it")
+  assert.equal(switched.healed(), 5)
+  // One turn for the earlier pass's one batch, five for the signed-in one's: the earlier pass read no further.
+  assert.equal(50 - turnsLeft, 6, "the earlier account's pass stopped at its next batch")
+
   // A pass stopped between batches (the host quit) goes on from its mark at the next.
   const stopped = await many("stopped")
   let turns = 0
   await assert.rejects(stopped.here.store.followArrivedOwners(owner, { batch: 2, turn: async () => { turns++; throw new Error("the host quit") } }), /quit/)
   assert.equal(stopped.healed(), 2, "the first batch stands")
   // Put back as it was, a row of that batch shows the next pass doesn't start over.
-  const before = new DatabaseSync(stopped.here.path)
-  before.prepare("UPDATE journal_accounts SET thread = ? WHERE conversation = ?").run(stopped.made[0]!.away.thread, stopped.made[0]!.away.conversation)
-  before.close()
+  const putBack = new DatabaseSync(stopped.here.path)
+  putBack.prepare("UPDATE journal_accounts SET thread = ? WHERE conversation = ?").run(stopped.made[0]!.away.thread, stopped.made[0]!.away.conversation)
+  putBack.close()
   assert.equal(await stopped.here.store.followArrivedOwners(owner, { batch: 2, turn: async () => { turns++ } }), 3, "the rest are followed")
   assert.equal(turns, 2, "in two more batches")
   assert.equal(stopped.healed(), 4, "and the batch already read isn't read again")
@@ -425,5 +454,5 @@ test("a Session that comes back in another Thread than it left in is listed ther
   split.store.claim({ operationId: randomUUID(), handoff: folded, actor: split.store.person(), owner })
   assert.equal(rowOf(split.path, first.conversation)?.owner, owner, "the journal under the Session it's named under is the account's")
   assert.equal(rowOf(split.path, second.conversation), undefined, "the one filed under a Session the handoff doesn't name stays as it was")
-  for (const each of [source, unowned.here, owned.here, others.here, stale.here, corrupt.here, signedOut.here, batched.here, splitElsewhere.here, stopped.here, raced, split]) each.store.close()
+  for (const each of [source, unowned.here, owned.here, others.here, stale.here, corrupt.here, signedOut.here, batched.here, splitElsewhere.here, splitOther.here, switched.here, stopped.here, raced, split]) each.store.close()
 })

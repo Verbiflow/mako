@@ -287,8 +287,9 @@ const ArrivalRowSchema = z.lazy(() => z.object({ at: z.number().int(), id: z.str
 /** A row of `moves`, by where it sits. */
 const LastMoveRowSchema = z.lazy(() => z.object({ at: z.number().int(), id: z.string() }).optional())
 /**
- * How far `followArrivedOwners` has read this store's moves for an account: the account, and the row it read last, by
- * where it sits and its ID (which says a copy of the store that numbered its rows again isn't the one read).
+ * How far `followArrivedOwners` has read this store's moves for an account, kept under this key and the account: the
+ * row it read last, by where it sits and its ID (which says a copy of the store that numbered its rows again isn't the
+ * one read). Each account has its own, so a pass for one never moves another's.
  */
 const ARRIVED_OWNERS_KEY = "arrived-owners"
 /** Arrivals `followArrivedOwners` reads in one write transaction: a few milliseconds of the event loop at most. */
@@ -297,6 +298,12 @@ const ARRIVALS_PER_TURN = 250
 interface ArrivalsFollowed {
   wrote: number
   more: boolean
+}
+/** The one pass of `followArrivedOwners` a store runs at a time: for which account, whether to stop, and its end. */
+interface ArrivalsPass {
+  owner: string
+  stopping: boolean
+  done: Promise<number>
 }
 /** The next turn of the event loop, after what's waiting in it. */
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -309,7 +316,7 @@ const JsonText = z.string().transform((text, context) => {
     return z.NEVER
   }
 })
-const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.string(), z.number().int(), z.string()])))
+const ArrivedOwnersSchema = z.lazy(() => JsonText.pipe(z.tuple([z.number().int(), z.string()])))
 const ArrivedHandoffSchema = z.lazy(() => JsonText.pipe(HandoffSchema))
 /**
  * A placement's mark: the device whose Apex placed it, the account this device was signed in to as it admitted it, and
@@ -540,6 +547,8 @@ export class ThreadStore {
   /** Whether this turn of the loop has looked for other processes' commits already (`versionPerTurn`). */
   private versionRead = false
   private published?: { owner: string; value: SessionPublication }
+  /** The pass of `followArrivedOwners` under way, if one is. */
+  private following?: ArrivalsPass
   /**
    * Counts the commits this store has seen, this host's and every other's. What's read of many Sessions or Threads at
    * once (`executionsOf`, `titlesOf`, `groups`) is answered from memory until it moves; never inside a write.
@@ -4559,16 +4568,37 @@ export class ThreadStore {
    * then, and a row is pointed only at where its journal is now, so a claim between batches stands. A handoff that
    * can't be read is left as it is, said once, and the rest still followed. Answers how many rows it wrote. Nothing new
    * is owned here: only a row the account already had follows its journal.
+   *
+   * One pass at a time: a call for the account a pass is under way for waits for that pass (and answers 0, its rows
+   * counted there), and a call for another account (the person signed in to it) stops that pass at its next batch and
+   * waits for it to end before it begins.
    */
   async followArrivedOwners(owner: string, options: { batch?: number; turn?: () => Promise<void> } = {}): Promise<number> {
     const batch = options.batch ?? ARRIVALS_PER_TURN
-    let wrote = 0
-    for (;;) {
-      const read = this.followArrivals(owner, batch)
-      wrote += read.wrote
-      if (!read.more) return wrote
-      await (options.turn ?? nextTurn)()
+    if (!Number.isInteger(batch) || batch < 1) throw new RangeError(`A batch of arrivals is a whole number from 1, not ${batch}`)
+    for (let running = this.following; running; running = this.following) {
+      if (running.owner === owner) return running.done.then(() => 0, () => 0)
+      running.stopping = true
+      await running.done.catch(() => 0)
     }
+    const pass: ArrivalsPass = { owner, stopping: false, done: Promise.resolve(0) }
+    this.following = pass
+    pass.done = this.followInTurns(pass, batch, options.turn ?? nextTurn).finally(() => {
+      if (this.following === pass) this.following = undefined
+    })
+    return pass.done
+  }
+
+  /** `pass`'s batches, a turn of the event loop between, until none is left or it's stopped. */
+  private async followInTurns(pass: ArrivalsPass, batch: number, turn: () => Promise<void>): Promise<number> {
+    let wrote = 0
+    while (!pass.stopping) {
+      const read = this.followArrivals(pass.owner, batch)
+      wrote += read.wrote
+      if (!read.more) break
+      await turn()
+    }
+    return wrote
   }
 
   /** Up to `batch` of the arrivals past `owner`'s mark followed (`followArrivedOwners`), and whether there are more. */
@@ -4577,10 +4607,11 @@ export class ThreadStore {
     if (!this.writable || this.self.kind !== "device" || !owner) return none
     // Rows sit in `moves` in the order they were written: none is ever deleted, and an arrival is written arrived.
     const last = () => LastMoveRowSchema.parse(this.sql("SELECT rowid AS at, id FROM moves ORDER BY rowid DESC LIMIT 1").get())
+    const markKey = `${ARRIVED_OWNERS_KEY} ${owner}`
     const readTo = () => {
-      const mark = ArrivedOwnersSchema.safeParse(this.meta(ARRIVED_OWNERS_KEY)).data
-      if (mark?.[0] !== owner) return 0
-      return LastMoveRowSchema.parse(this.sql("SELECT rowid AS at, id FROM moves WHERE rowid = ?").get(mark[1]))?.id === mark[2] ? mark[1] : 0
+      const mark = ArrivedOwnersSchema.safeParse(this.meta(markKey)).data
+      if (!mark) return 0
+      return LastMoveRowSchema.parse(this.sql("SELECT rowid AS at, id FROM moves WHERE rowid = ?").get(mark[0]))?.id === mark[1] ? mark[0] : 0
     }
     const newest = last()
     if (!newest || readTo() === newest.at) return none
@@ -4601,7 +4632,7 @@ export class ThreadStore {
       }
       const more = rows.length === batch
       const mark = more ? rows[rows.length - 1]! : to
-      this.sql("INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)").run(ARRIVED_OWNERS_KEY, JSON.stringify([owner, mark.at, mark.id]))
+      this.sql("INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)").run(markKey, JSON.stringify([mark.at, mark.id]))
       if (unread) hostWarn("threads", "arrivals whose recorded handoff couldn't be read keep their owner rows as they are", { unread })
       return { wrote, more }
     })
