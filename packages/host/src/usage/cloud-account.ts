@@ -151,7 +151,7 @@ import { accountEventClock, type AccountEventClock, type AccountEventCursors, ty
 import { RequestTraces } from "./request-trace.js"
 import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
-import { answeredFailure, CloudAccountError, FAILURE_WORDS, SignedOut } from "./cloud-failure.js"
+import { answeredFailure, CloudAccountError, FAILURE_WORDS, retryAfterMs, SignedOut } from "./cloud-failure.js"
 import { DIRECT_LIVE_FORM, directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { Agent as HttpsAgent } from "node:https"
 import type WebSocketClient from "ws"
@@ -2937,8 +2937,9 @@ export class CloudAccounts {
     return refreshed.connection.token
   }
 
+  /** A call for an account signed out or switched since it began: no failure of the cloud's (`SignedOut`). */
   #checkEnrollment(scope: AccountEventScope | undefined): void {
-    if (scope && scope !== this.#enrollment) throw new CloudAccountError("The account changed.")
+    if (scope && scope !== this.#enrollment) throw new SignedOut("The account changed.")
   }
 
   /**
@@ -2953,7 +2954,7 @@ export class CloudAccounts {
     if (guarded && (!scope || this.#closed)) throw new Removed()
     this.#checkEnrollment(scope)
     const token = await this.#connectionToken().catch((error) => {
-      throw error instanceof Removed ? new CloudAccountError(localWords("This Mac isn't signed in to Mako.")) : error
+      throw error instanceof Removed ? new SignedOut(localWords("This Mac isn't signed in to Mako.")) : error
     })
     // A sign-out while acquiring the token invalidates it even before the first dispatch.
     if (scope && this.#token?.token !== token) throw new Removed()
@@ -2995,7 +2996,9 @@ export class CloudAccounts {
         if (problem && isRecoveryProblem(problem)) throw new CloudRecoveryError(problem.outcome === "unknown", problem.conversationId)
       }
       const failure = answeredFailure(response.status)
-      throw new CloudAccountError(problemWords(ProblemSchema.safeParse(document).data, FAILURE_WORDS[failure]), failure)
+      // A busy cloud's own time to ask again is kept for whoever waits on it: an event, not a guess.
+      const after = failure === "busy" ? retryAfterMs(response.headers.get("retry-after")) : undefined
+      throw new CloudAccountError(problemWords(ProblemSchema.safeParse(document).data, FAILURE_WORDS[failure]), failure, after)
     }
     return response
   }
@@ -3005,7 +3008,11 @@ export class CloudAccounts {
    * the request line alone would say it went well.
    */
   async #answer<T>(route: CloudRoute, response: CloudResponse, schema: z.ZodType<T>): Promise<T> {
-    const text = await response.text()
+    // The body is read under the request's own time. One that runs out of it was answered, too slowly to arrive whole.
+    const text = await response.text().catch((error: unknown) => {
+      if (!(error instanceof Error && error.name === "TimeoutError")) throw error
+      throw new CloudAccountError(`The Mako cloud answered, but its answer didn't arrive whole within ${Math.round((this.#options.requestMs ?? REQUEST_MS) / 1000)} seconds.`, "unreachable")
+    })
     let document: unknown
     try {
       document = JSON.parse(text)
@@ -3071,6 +3078,8 @@ export class CloudAccounts {
           continue
         }
         // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.
+        // A sign-out or switch since the call began is no call the cloud failed: nothing is reported of it.
+        if (error instanceof SignedOut) throw error
         report("unreachable", undefined, { reached: trace.describe() })
         if (admitting) throw new CloudRecoveryError(true)
         if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`, "unreachable")
@@ -3367,7 +3376,7 @@ function base64url(bytes: Uint8Array): string {
 
 /** Only the cloud's own sentences and timeouts reach people; anything else becomes `fallback`. */
 function messageOf(error: Error | undefined, fallback: string): string {
-  return error instanceof CloudAccountError ? error.message : error instanceof Error && error.name === "TimeoutError" ? "The Mako cloud didn't answer in time." : fallback
+  return error instanceof CloudAccountError || (error instanceof SignedOut && error.message) ? error.message : error instanceof Error && error.name === "TimeoutError" ? "The Mako cloud didn't answer in time." : fallback
 }
 
 function sameJson(a: CloudPerson | CloudDevice, b: CloudPerson | CloudDevice): boolean {

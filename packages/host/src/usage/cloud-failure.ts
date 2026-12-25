@@ -13,16 +13,31 @@ export type CloudFailure = "unreachable" | "busy" | "failed" | "refused" | "unre
 
 export class CloudAccountError extends Error {
   readonly failure: CloudFailure
+  /** A busy cloud's own word on when to ask again (`Retry-After`), in ms from when it answered. */
+  readonly retryAfterMs: number | undefined
 
-  constructor(message: string, failure: CloudFailure = "refused") {
+  constructor(message: string, failure: CloudFailure = "refused", retryAfterMs?: number) {
     super(message)
     this.name = "CloudAccountError"
     this.failure = failure
+    this.retryAfterMs = retryAfterMs
   }
 }
 
 /** The account a call was for was signed out or switched while it went: no failure of the cloud's. */
 export class SignedOut extends Error {}
+
+/**
+ * When a busy answer says to ask again (RFC 9110, section 10.2.3): seconds, or a date. Undefined for none, or one that
+ * can't be read; a date already past is now.
+ */
+export function retryAfterMs(header: string | null, now = Date.now()): number | undefined {
+  if (header === null) return undefined
+  const trimmed = header.trim()
+  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000
+  const at = Date.parse(trimmed)
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined
+}
 
 /** A call's failure by its answer's status: transient ones apart, as they cure themselves. */
 export function answeredFailure(status: number): CloudFailure {
@@ -49,4 +64,9 @@ export function cloudFailure({ error }: FailureBoundary): CloudFailure | undefin
   if (error instanceof CloudAccountError) return error.failure
   // An answer a schema read throws on, as a token's refresh reads its own.
   return error instanceof Error && error.name === "ZodError" ? "unreadable" : "unreachable"
+}
+
+/** When a failure's own answer said to ask again, in ms from when it answered; undefined when it didn't say. */
+export function failureRetryAfterMs({ error }: FailureBoundary): number | undefined {
+  return error instanceof CloudAccountError ? error.retryAfterMs : undefined
 }

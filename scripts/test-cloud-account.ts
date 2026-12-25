@@ -77,7 +77,8 @@ import { GrantedSecrets } from "@mako/host/base/secret-grants"
 import { memorySecrets, secretGrantId } from "@mako/host/base/secrets"
 import { CloudAccounts, sessionUrls, type CloudAccountOptions, type CloudRuntime } from "@mako/host/usage/cloud-account"
 import { declareCloudAccountMethods } from "@mako/host/usage/cloud-account-methods"
-import { CloudAccountError, cloudFailure, SignedOut } from "@mako/host/usage/cloud-failure"
+import { CloudAccountError, cloudFailure, retryAfterMs, SignedOut } from "@mako/host/usage/cloud-failure"
+import { ACCOUNT_USAGE_PATH } from "@mako/protocol/account-usage"
 import { RequestTraces } from "@mako/host/usage/request-trace"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
@@ -114,6 +115,9 @@ const secrets = (wrapping: WrappingKeys = keychain) => fileSecrets(vault, aesSea
 const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.json`.split("/"))
 
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
+
+/** How the fake cloud answers the list: `headers` beside it, and a body held back `bodyHoldMs` after its headers. */
+type ListAnswer = { status: number; body: string; holdMs?: number; bodyHoldMs?: number; headers?: Record<string, string> }
 
 /** The gateway's identity API, in memory. */
 async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply }: {
@@ -175,7 +179,9 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   let authorshipAnswers: number | undefined
   let authorshipUnreadable = false
   /** What the account's list is answered with instead of an empty list: a server error, a refusal, a body this build can't read. */
-  let listAnswer: { status: number; body: string; holdMs?: number } | undefined
+  let listAnswer: ListAnswer | undefined
+  /** An answer for one path, held as a list answer may be: what a call elsewhere meets. */
+  const pathAnswers = new Map<string, ListAnswer>()
   /** The body of each ask for the heads of a Mac's history, as the cloud read it. */
   const askedHeads: unknown[] = []
   const account = { id: "u1", name: "Ada Lovelace", email: "ada@example.com", image: null, entitlements: ["cloud"] }
@@ -318,10 +324,21 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     if (withdrawal && request.method === "DELETE" && url.pathname === `/v1/accounts/${account.id}/sign-ins/claude/accounts/work`)
       return send(await withdrawal(), "")
     if (request.method === "GET" && url.pathname === `/v1/accounts/${account.id}/sign-ins`) return send(200, JSON.stringify({ signIns: [], kept: [] }))
+    const pathAnswer = pathAnswers.get(url.pathname)
+    if (pathAnswer) {
+      if (pathAnswer.holdMs) return void setTimeout(() => send(pathAnswer.status, pathAnswer.body), pathAnswer.holdMs).unref()
+      return send(pathAnswer.status, pathAnswer.body)
+    }
     if (url.pathname === "/v1/sessions" && request.method === "GET") {
       const answer = listAnswer
       if (!answer) return send(200, JSON.stringify({ sessions: [], seq: 0 }))
       if (answer.holdMs) return void setTimeout(() => send(answer.status, answer.body), answer.holdMs).unref()
+      // Headers at once, the body's rest only after `bodyHoldMs`: an answer that comes, too slowly to arrive whole.
+      if (answer.bodyHoldMs) {
+        response.writeHead(answer.status, { "content-type": "application/json", ...answer.headers }).write(answer.body.slice(0, 1))
+        return void setTimeout(() => response.end(answer.body.slice(1)), answer.bodyHoldMs).unref()
+      }
+      if (answer.headers) return void response.writeHead(answer.status, { "content-type": "application/json", ...answer.headers }).end(answer.body)
       return send(answer.status, answer.body)
     }
     // A cloud without the history: the ask is read, as the cloud's strict reader does, and answered 404.
@@ -553,7 +570,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     answerDisconnect: (status: number) => { disconnectStatus = status },
     offerDeviceLink: (enabled: boolean | null) => { deviceLink = enabled },
     answerAuthorship: (status: number) => { authorshipAnswers = status },
-    answerListings: (answer: { status: number; body: string; holdMs?: number } | undefined) => { listAnswer = answer },
+    answerListings: (answer: ListAnswer | undefined) => { listAnswer = answer },
+    answerPath: (path: string, answer: ListAnswer | undefined) => void (answer ? pathAnswers.set(path, answer) : pathAnswers.delete(path)),
     askedHeads,
     loseAuthorshipAnswers: (lost: boolean) => { authorshipUnreadable = lost },
     url,
@@ -859,6 +877,23 @@ test("a list read that fails says how: no answer in time, busy, refused, the clo
     // An answer slower than a call waits is no answer: what the slow link's read turns into.
     cloud.answerListings({ status: 200, body: JSON.stringify({ sessions: [], seq: 1 }), holdMs: 1_000 })
     assert.equal(await listed(), "unreachable")
+    // An answer that comes but doesn't arrive whole in time says so, apart from no answer at all.
+    cloud.answerListings({ status: 200, body: JSON.stringify({ sessions: [], seq: 1 }), bodyHoldMs: 1_000 })
+    const slow = await failed()
+    assert.equal(slow && cloudFailure({ error: slow }), "unreachable")
+    assert.match(slow?.message ?? "", /^The Mako cloud answered, but its answer didn't arrive whole within \d+ seconds\.$/)
+    // A busy cloud's own time to ask again is kept, in seconds or as a date; none for any other kind.
+    const retry = async () => {
+      const error = await failed()
+      return error instanceof CloudAccountError ? error.retryAfterMs : "no cloud error"
+    }
+    cloud.answerListings({ status: 429, body: "", headers: { "retry-after": "7" } })
+    assert.equal(await retry(), 7_000)
+    cloud.answerListings({ status: 503, body: "", headers: { "retry-after": new Date(Date.now() + 60_000).toUTCString() } })
+    const dated = await retry()
+    assert.ok(typeof dated === "number" && dated > 55_000 && dated <= 60_000, `a date is the time until it (${dated})`)
+    cloud.answerListings({ status: 500, body: "", headers: { "retry-after": "7" } })
+    assert.equal(await retry(), undefined, "a server's failure isn't busy")
     cloud.answerListings({ status: 200, body: JSON.stringify({ sessions: "not a list", seq: 1 }) })
     assert.equal(await listed(), "unreadable")
     assert.equal(await listed(), "unreadable")
@@ -872,11 +907,51 @@ test("a list read that fails says how: no answer in time, busy, refused, the clo
   } finally { await mac.accounts.close() }
 })
 
+test("a sign-out under a call, or before one, is a sign-out to its caller, never the cloud refusing", async () => {
+  // M23: what a real sign-out throws through the account is a SignedOut, so no failure of the cloud's is counted.
+  const cloud = await fakeCloud()
+  const reported: string[] = []
+  const mac = await signedIn(cloud, { onRequest: (call) => void reported.push(`${call.route} ${call.outcome}`) })
+  cloud.answerListings({ status: 200, body: JSON.stringify({ sessions: [], seq: 1 }), holdMs: 300 })
+  const under = mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  await delay(50)
+  await mac.accounts.signOut()
+  const signedOutUnder = await under
+  assert.ok(signedOutUnder instanceof SignedOut, `a sign-out under the list's read: ${String(signedOutUnder)}`)
+  assert.equal(cloudFailure({ error: signedOutUnder }), undefined)
+  const before = await mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  assert.ok(before instanceof SignedOut, `a guarded call after it: ${String(before)}`)
+  const devices = await mac.accounts.devices().then(() => undefined, (error: Error) => error)
+  assert.ok(devices instanceof SignedOut, `a call that needs a token after it: ${String(devices)}`)
+  assert.equal(devices.message, "This Mac isn't signed in to Mako.", "its words still reach whoever shows them")
+  assert.deepEqual(reported.filter((call) => !call.endsWith(" ok")), [], "none is reported as a call the cloud failed")
+  await mac.accounts.close()
+})
+
+test("a call whose account was signed out while its answer came back is a sign-out, however the cloud answered", async () => {
+  // A scoped read the cloud answers 401 after the sign-out: its account changed under it, no refusal of the cloud's.
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud)
+  cloud.answerPath(ACCOUNT_USAGE_PATH, { status: 401, body: "", holdMs: 300 })
+  const read = mac.accounts.accountUsage().then(() => undefined, (error: Error) => error)
+  await delay(50)
+  await mac.accounts.signOut()
+  const error = await read
+  assert.ok(error instanceof SignedOut, `the account changed under it: ${String(error)}`)
+  assert.equal(cloudFailure({ error }), undefined)
+  await mac.accounts.close()
+})
+
 test("a failure says its kind: a refusal by default, none for a sign-out, and no answer for anything else", () => {
   assert.equal(cloudFailure({ error: new CloudAccountError("Not this account's.") }), "refused", "an unclassified answer is a refusal")
   assert.equal(cloudFailure({ error: new SignedOut() }), undefined, "a sign-out or switch under a call is no failure of the cloud's")
   assert.equal(cloudFailure({ error: new TypeError("fetch failed") }), "unreachable", "a network's error came with no answer")
   assert.equal(cloudFailure({ error: Object.assign(new Error("Invalid input"), { name: "ZodError" }) }), "unreadable", "an answer a schema couldn't read")
+  assert.equal(retryAfterMs("12"), 12_000)
+  assert.equal(retryAfterMs(new Date(Date.parse("2026-12-24T09:01:00.000Z")).toUTCString(), Date.parse("2026-12-24T09:00:00.000Z")), 60_000)
+  assert.equal(retryAfterMs(new Date(Date.parse("2026-12-24T08:00:00.000Z")).toUTCString(), Date.parse("2026-12-24T09:00:00.000Z")), 0, "a date already past is now")
+  assert.equal(retryAfterMs("soon"), undefined)
+  assert.equal(retryAfterMs(null), undefined)
 })
 
 test("a read goes out twice at most, however many kept connections the cloud closed", async () => {
@@ -2835,6 +2910,38 @@ test("another device removed from the account is never reached directly again by
   cloud.announce({ type: "device-removed", deviceId: macId, reason: "removed", by: null })
   await waitFor(() => routes.some((route) => route.runtime === undefined && route.via === "gateway" && route.why === "removed"), "the removed device held to the gateway")
   session.close()
+})
+
+test("every listener of the account's calls hears each call, until it stops listening", async () => {
+  // M29: the fan-out the list's cures hear the cloud answering through.
+  const cloud = await fakeCloud()
+  delete process.env.MAKO_CLOUD_URL
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  const opened: string[] = []
+  const unused = async (): Promise<never> => {
+    throw new Error("Not used by the account")
+  }
+  const machine: Machine = { kind: "present", offer: unused, reveal: unused, open: unused, openUrl: async (url) => void opened.push(url), chooseFolder: unused, defaultBrowser: unused, thumbnail: unused }
+  const account = declareCloudAccountMethods(methods, {
+    environment: { dataRoot: join(scratch, randomUUID()), version: "0.4.0", build: { makoCloud: cloud.url } },
+    secrets: { secrets: secrets(), adoptLegacy: () => {} },
+    machine,
+    emit: () => {},
+    fixture: false,
+    jobs: new HostJobs(),
+  })
+  after(() => account.stop())
+  await methods.invoke("mako:cloud-sign-in", [])
+  await cloud.approve(opened[0] ?? "")
+  const heard: string[] = []
+  const stopFirst = account.onCloudRequest?.((call) => { if (call.route === "devices.list") heard.push(`first ${call.outcome}`) })
+  account.onCloudRequest?.((call) => { if (call.route === "devices.list") heard.push(`second ${call.outcome}`) })
+  await account.devices?.()
+  assert.deepEqual(heard, ["first ok", "second ok"])
+  stopFirst?.()
+  heard.length = 0
+  await account.devices?.()
+  assert.deepEqual(heard, ["second ok"], "one that stopped hears nothing more")
 })
 
 test("another device removed from the account loses its direct connections to this Mac at once", async () => {
