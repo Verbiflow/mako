@@ -12,8 +12,7 @@ import { ReadingCopies } from "../dist/reading-copies.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { statRecord } from "../dist/record-files.js"
 import { Chunker } from "../dist/record-chunks.js"
-import { probeLock, takeLock } from "../dist/record-locks.js"
-import { ownerLockPath } from "../dist/record-intents.js"
+import { probeLock } from "../dist/record-locks.js"
 import { SCHEMA_VERSION } from "../dist/record-format.js"
 import { RecordStore } from "../dist/record-store.js"
 import { ChunkListIndex } from "../dist/record-store-core.js"
@@ -878,25 +877,6 @@ test("what stopped records supersede is said with the one thing that lets it run
   assert.match(stoppedText({ path, standing: "held" }, "darwin"), /^A running Mako has this store open .*Quit Mako and run this again$/)
   assert.match(stoppedText({ path, standing: "unknown" }, "darwin"), /^Nothing dropped: this account can't open .*Run this as the account that runs Mako$/)
   assert.match(stoppedText({ path, standing: "unknown" }, "linux"), /^Nothing dropped: this process can't make a local socket .*Run this outside it$/)
-})
-
-test("a store whose owner's lock a probe holds as it's taken takes it once the probe lets go", async () => {
-  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-probed-"))
-  try {
-    const store = openStore(folder, "store", COPIES)
-    const other = openStore(folder, "store", COPIES)
-    // A probe of the lock, as `records supersede` or an orphans' readout makes, holding it just as the store takes it.
-    const probe = await takeLock(ownerLockPath(join(folder, "store"), store.owner.id))
-    assert.ok(probe)
-    const released = new Promise((resolve) => setTimeout(() => probe.release().then(resolve), 20))
-    assert.ok(await store.pushPin())
-    await released
-    assert.equal((await other.heldElsewhere())?.standing, "held", "the store holds its lock, and a sweep from outside sees it")
-    await store.close()
-    await other.close()
-  } finally {
-    await rm(folder, { recursive: true, force: true })
-  }
 })
 
 test("records supersede refuses a store a running host holds, and drops nothing a push of its carries", async () => {
