@@ -108,6 +108,54 @@ export interface CaptureIntent {
  */
 type CaptureStep = "written" | "synced" | "sliced" | "versioned" | "stamped" | "committed"
 
+/**
+ * A chunk list's hashes, to ask whether a hash in another list is among them without a string or a view for each
+ * (`dropVersion`): looked up by its first six bytes, then its eight words compared. A string for each hash made a
+ * sweep of 48,000 superseded versions allocate about 400 MB, and the collector held the loop up to 142 ms at a time;
+ * `Buffer.compare` with offsets spent a quarter of the sweep checking its arguments.
+ */
+export class ChunkListIndex {
+  /** Each hash's eight words, in the list's order. */
+  readonly #words: Uint32Array
+  /** The hashes by their first six bytes: the first's index, and any others' after it. */
+  readonly #byPrefix = new Map<number, number | number[]>()
+  constructor(list: Uint8Array) {
+    const bytes = Buffer.from(list.buffer, list.byteOffset, list.byteLength)
+    const count = Math.floor(bytes.length / HASH_BYTES)
+    this.#words = new Uint32Array(count * WORDS)
+    for (let each = 0; each < count; each++) {
+      const at = each * HASH_BYTES
+      for (let word = 0; word < WORDS; word++) this.#words[each * WORDS + word] = bytes.readUInt32BE(at + word * 4)
+      const prefix = prefixOf(bytes, at)
+      const found = this.#byPrefix.get(prefix)
+      if (found === undefined) this.#byPrefix.set(prefix, each)
+      else if (typeof found === "number") this.#byPrefix.set(prefix, [found, each])
+      else found.push(each)
+    }
+  }
+
+  /** Whether the hash at `at` in `other` is one of this list's. */
+  has(other: Buffer, at: number): boolean {
+    const found = this.#byPrefix.get(prefixOf(other, at))
+    if (found === undefined) return false
+    if (typeof found === "number") return this.#same(found, other, at)
+    return found.some((each) => this.#same(each, other, at))
+  }
+
+  #same(each: number, other: Buffer, at: number): boolean {
+    for (let word = 0; word < WORDS; word++) if (this.#words[each * WORDS + word] !== other.readUInt32BE(at + word * 4)) return false
+    return true
+  }
+}
+
+/** A hash's 32-bit words. */
+const WORDS = HASH_BYTES / 4
+
+/** A hash's first six bytes, as a number. */
+function prefixOf(bytes: Buffer, at: number): number {
+  return bytes.readUInt32BE(at) * 0x10000 + bytes.readUInt16BE(at + 4)
+}
+
 /** One push's hold on the versions it carries (`RecordStoreCore.pushing`): its version of each unit, by unit id. */
 export interface PushPin {
   readonly carried: Map<number, number>
@@ -458,9 +506,9 @@ export class RecordStoreCore {
     // A whole version supersedes those before it: each kept only while a remote holds it, or a push carries it
     // (`newestOnly`). Not only the one before: one a push carried when the host quit or crashed stays below it.
     if (this.newestOnly && kind !== "append" && seq > 0) {
-      const orphaned = new Set<string>()
+      let staying: ChunkListIndex | undefined
       for (const older of SeqRowsSchema.parse(this.prepared("SELECT seq FROM versions WHERE unit = ? AND seq < ? ORDER BY seq DESC LIMIT ?").all(unit.id, seq, JUDGED_A_CAPTURE)))
-        if (!this.remoteHeld(unit.id, older.seq)) this.dropVersion(unit.id, older.seq, chunks, orphaned)
+        if (!this.remoteHeld(unit.id, older.seq)) this.dropVersion(unit.id, older.seq, (staying ??= new ChunkListIndex(chunks)))
     }
   }
 
@@ -476,20 +524,12 @@ export class RecordStoreCore {
    * does a forgotten session's (`forget`). No drop generation is raised: a capture that names one again takes it out
    * of the candidates (`namedAgain`), and the repack raises it when it drops. False when there was no such version.
    */
-  protected dropVersion(unit: number, seq: number, staying: Uint8Array, orphaned: Set<string> = new Set()): boolean {
+  protected dropVersion(unit: number, seq: number, staying: ChunkListIndex): boolean {
     const found = ContentVersionSchema.optional().parse(this.prepared("SELECT seq, kind, chunks FROM versions WHERE unit = ? AND seq = ?").get(unit, seq))
     if (!found) return false
-    // `orphaned`: hashes made candidates already, by a version dropped before this one in the same transaction.
-    if (!orphaned.size) for (let at = 0; at < staying.length; at += HASH_BYTES) orphaned.add(Buffer.from(staying.buffer, staying.byteOffset + at, HASH_BYTES).toString("latin1"))
     const orphan = this.prepared("INSERT OR IGNORE INTO orphans (hash) VALUES (?)")
-    const list = Buffer.from(found.chunks)
-    for (let at = 0; at < list.length; at += HASH_BYTES) {
-      const hash = list.subarray(at, at + HASH_BYTES)
-      const named = hash.toString("latin1")
-      if (orphaned.has(named)) continue
-      orphaned.add(named)
-      orphan.run(hash)
-    }
+    const list = Buffer.from(found.chunks.buffer, found.chunks.byteOffset, found.chunks.byteLength)
+    for (let at = 0; at < list.length; at += HASH_BYTES) if (!staying.has(list, at)) orphan.run(list.subarray(at, at + HASH_BYTES))
     this.prepared("DELETE FROM versions WHERE unit = ? AND seq = ?").run(unit, seq)
     return true
   }

@@ -9,7 +9,7 @@ import { mergeWriters, SessionWritersSchema } from "./record-writers.js"
 import { beginWriting } from "./providers/sqlite-busy.js"
 import { atOnce, type Steps } from "./slices.js"
 import { Blob, type SessionLayout, SessionLayoutSchema, SessionRowSchema, VersionKindSchema, WRITERS } from "./record-units.js"
-import { type CaptureIntent, type CaptureReport, ChunkPlaceSchema, type PushPin, RecordStoreCore, STORE_WRITE_WAIT_MS } from "./record-store-core.js"
+import { type CaptureIntent, type CaptureReport, ChunkListIndex, ChunkPlaceSchema, type PushPin, RecordStoreCore, STORE_WRITE_WAIT_MS } from "./record-store-core.js"
 
 /**
  * The record store's side of crossing between stores (`record-sync.ts` drives it): what it exports of a session and
@@ -566,7 +566,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
     return this.serially(() => this.written(() => {
       for (const [unit, seq] of superseded()) {
         const whole = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND seq > ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(unit, seq))
-        if (whole) this.dropVersion(unit, seq, whole.chunks)
+        if (whole) this.dropVersion(unit, seq, new ChunkListIndex(whole.chunks))
       }
     }))
   }
@@ -618,7 +618,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
     const whole = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND seq > ? AND seq <= ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(before.unit, before.head, now.head))
     if (!whole) return
     if (this.prepared("SELECT 1 FROM remote_session_units WHERE unit = ? AND head = ? AND NOT (remote = ? AND session = ?) LIMIT 1").get(before.unit, before.head, remote, session)) return
-    this.dropVersion(before.unit, before.head, whole.chunks)
+    this.dropVersion(before.unit, before.head, new ChunkListIndex(whole.chunks))
   }
 
   /** `head` in this store's numbers; `shift`, how the remote numbers what's past it (`rebased`). */

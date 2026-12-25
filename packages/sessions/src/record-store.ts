@@ -18,7 +18,7 @@ import { type SchemaSnapshot, SchemaSnapshotSchema } from "./record-schema.js"
 import { Blob, collect, FingerprintSchema, KeySchema, SessionAtSchema, SessionLayoutSchema, SessionRowSchema, UnitRoleSchema, type VersionKind, VersionKindSchema, WRITERS } from "./record-units.js"
 import { type RestoreInput, type RestoreReport, type RestoreSource, StoreRestore } from "./record-restore.js"
 import { MetaValueSchema, SCHEMA_VERSION, SUPERSEDED, SUPERSEDED_ALL } from "./record-format.js"
-import { type CaptureReport, ChunkPlaceSchema, ContentVersionSchema, DataVersionSchema, type RecordStoreOptions, STORE_WRITE_WAIT_MS } from "./record-store-core.js"
+import { type CaptureReport, ChunkListIndex, ChunkPlaceSchema, ContentVersionSchema, DataVersionSchema, type RecordStoreOptions, STORE_WRITE_WAIT_MS } from "./record-store-core.js"
 import { capturePages, ChangedUnitsSchema, EXPORT_VERSION_COLUMNS, exportedVersion, ExportUnitSchema, HELD_STAMP, LastCaptureSchema, WholeVersionSchema } from "./record-store-crossing.js"
 import { type CaptureInput, CHILDREN_LINKED, LISTING, note, RecordStoreCapture } from "./record-store-capture.js"
 
@@ -97,9 +97,11 @@ const coldMarkOf = (row: z.infer<typeof ColdRowSchema>): ColdMark => ({ ...row, 
 /**
  * One turn of a sweep of superseded versions (`RecordStore.supersede`): versions it reads, by unit and seq without
  * their chunk lists, and those it drops at most, each a copy's chunk list of a few KB to tens of KB made the repack's
- * candidates. The loop turns between turns, so a backlog of 48,000 never holds it as one.
+ * candidates. The loop turns between turns, so a backlog of 48,000 never holds it as one. Read past the drops a turn
+ * makes, enough to pass over what a store of copies keeps, two versions a copy: what's read past the last drop is
+ * read again in the next turn.
  */
-const SWEEP_READ_A_TURN = 2_000
+const SWEEP_READ_A_TURN = 256
 const SWEEP_DROPS_A_TURN = 64
 const SweptRowSchema = z.lazy(() => z.object({ unit: z.number(), seq: z.number() }))
 /** What a sweep of superseded versions dropped. */
@@ -1087,8 +1089,7 @@ export class RecordStore extends RecordStoreCapture {
     for (;;) {
       const swept = await this.serially(() => this.written(() => {
         const rows = SweptRowSchema.array().parse(this.prepared("SELECT unit, seq FROM versions WHERE (unit, seq) > (?, ?) ORDER BY unit, seq LIMIT ?").all(after.unit, after.seq, SWEEP_READ_A_TURN))
-        const wholes = new Map<number, { seq: number; chunks: Uint8Array } | null>()
-        let orphaned = { unit: -1, hashes: new Set<string>() }
+        const wholes = new Map<number, { seq: number; staying: ChunkListIndex } | null>()
         let dropped = 0
         let read = 0
         for (const row of rows) {
@@ -1096,12 +1097,12 @@ export class RecordStore extends RecordStoreCapture {
           after = row
           let whole = wholes.get(row.unit)
           if (whole === undefined) {
-            whole = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(row.unit)) ?? null
+            const newest = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(row.unit))
+            whole = newest ? { seq: newest.seq, staying: new ChunkListIndex(newest.chunks) } : null
             wholes.set(row.unit, whole)
           }
           if (!whole || row.seq >= whole.seq || this.remoteHeld(row.unit, row.seq)) continue
-          if (orphaned.unit !== row.unit) orphaned = { unit: row.unit, hashes: new Set() }
-          if (this.dropVersion(row.unit, row.seq, whole.chunks, orphaned.hashes)) {
+          if (this.dropVersion(row.unit, row.seq, whole.staying)) {
             dropped += 1
             units.add(row.unit)
           }
