@@ -384,14 +384,19 @@ connection, a move's, a return's or a continue's step, a snapshot (a read's or
 an action's answer) and a history page. What its host says unasked goes on the
 record of every read of it out (`moved`, `heard`), so no answer of a read
 speaks for what came after it was asked. The person closing a conversation is
-no word of its host's, so it goes on that record itself (`closeLive`): a read of
-it still out when they close it, and one out that names no conversation (a
-Thread opened by its path, the rewinds a host recovers) whose answer turns out
-to be of it, is answered for nothing held, where a late answer used to bring the
-closed Session back, its asks with it. A read asked once it's open again is
-taken as ever, and one the person opens it again by reads it itself rather than
-share the closed one. A reconnect's summary carries no permission, so a Session
-of this host keeps the one it had and is read again.
+no word of its host's, so it goes on that record itself (`closeLive`). Three
+kinds of read are answered for nothing held, where a late answer used to bring
+the closed Session back, its asks with it: a read of it still out when they
+close it; one out that names no conversation (a Thread opened by its path, the
+rewinds a host recovers); and one keyed by another conversation, when either
+answer turns out to be of it. The closed read is no longer the Session's read
+in flight (`closeLiveConversation`), and what was asked again of it goes with
+it. So once the Session is listed or opened again, every reader goes on as if
+no read were out: an open or a return to it reads the Session itself, a batch
+merges on the listed row, and a reread or a fresh read goes out. The closed
+read's end settles nothing of those reads, and a read asked once it's open
+again is taken as ever. A reconnect's summary carries no permission, so a
+Session of this host keeps the one it had and is read again.
 A reconnect or a new listing supersedes a snapshot still in flight. Its
 callers share one fresh read after it settles, even if the old connection
 answered that the cached view was unchanged. This includes a remote Thread
