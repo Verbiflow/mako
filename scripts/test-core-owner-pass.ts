@@ -105,9 +105,9 @@ try {
   // Signed in to the account since an hour ago, on this device.
   const enrolled = new Date(clock - 60 * 60_000).toISOString()
   const device = { id: randomUUID(), kind: "desktop", name: "Desk", platform: "darwin", appVersion: null, enrolledBy: "browser", createdAt: enrolled, lastSeenAt: enrolled }
-  const signedInTo = (id: string) => CloudAccountSchema.parse({
+  const signedInTo = (id: string, enrolledAs = device) => CloudAccountSchema.parse({
     cloud: "example.com",
-    state: { status: "signed-in", connection: "connected", kept: "memory", account: { id, name: "Someone", email: "someone@example.com", image: null, entitlements: [] }, device },
+    state: { status: "signed-in", connection: "connected", kept: "memory", account: { id, name: "Someone", email: "someone@example.com", image: null, entitlements: [] }, device: enrolledAs },
   })
   const view = signedInTo(account)
   let accountNow = account
@@ -217,6 +217,33 @@ try {
   await turns(10)
   assert.deepEqual([waitedFor, followedFor], [[owner], 1], "signed in again, the next ask follows its rows and owns its launches")
   waited.store.close()
+
+  // Signed in to the same account again while rows are followed: the device is enrolled anew, a sign-in of its own that
+  // owns its launches, and the earlier one, whose proof reaches back to its older enrollment, owns nothing after it.
+  const reenrolled = storeAt("re-enrolled", true)
+  const provenSince: number[] = []
+  const ownReenrolled = reenrolled.store.ownLaunches.bind(reenrolled.store)
+  reenrolled.store.ownLaunches = (proof, options) => {
+    provenSince.push(proof.enrolledAt)
+    return ownReenrolled(proof, options)
+  }
+  const signedInAgain = open(reenrolled.store)
+  const anew = new Date(clock).toISOString()
+  let reenrolls = 0
+  reenrolled.store.followArrivedOwners = async () => {
+    if (reenrolls++ === 0) {
+      viewNow = signedInTo(account, { ...device, id: randomUUID(), createdAt: anew, lastSeenAt: anew })
+      signedInAgain.publication()
+      await turns(3)
+    }
+    return 0
+  }
+  signedInAgain.publication()
+  await signedInAgain.idled
+  await turns(10)
+  assert.deepEqual(provenSince, [Date.parse(anew)], "only the sign-in enrolled anew owns launches")
+  viewNow = view
+  reenrolled.store.close()
 
   // Another account signed in to while rows are followed has its own pass: the earlier one owns nothing after it.
   const switching = storeAt("switching", true)
