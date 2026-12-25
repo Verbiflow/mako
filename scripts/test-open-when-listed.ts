@@ -1245,6 +1245,28 @@ await test("a plan's build that sends once it's claimed, after an ask, leaves th
   assert.deepEqual(wrong, [], "each sends as the window's once the person asked since")
 })
 
+await test("an open or a covering pane the window makes keeps a held ask, which opens once listed", async () => {
+  // The window's own changes (`asWindow`) claim nothing of the person's: an open that moves their intent, as the person's
+  // would, dropped the ask though `heldOpen()` still named it.
+  const wrong: string[] = []
+  for (const [n, how, change] of [
+    [2001, "an open", (other: string) => acp.open(other)],
+    [2003, "a covering pane", () => automationsPane.open()],
+    [2005, "an activate", (other: string) => acp.activate(other)],
+  ] as const) {
+    const other = elsewhere(n), asked = elsewhere(n + 1)
+    list(other)
+    openWhenListed(asked.session.id, "menu-bar", (key) => acp.open(key))
+    asWindow(() => change(other.session.id))
+    await settled()
+    list(asked)
+    await settled()
+    if (!shown(asked.session.id)) wrong.push(`${how}: the ask didn't open once listed`)
+    inboxViewStore.set({ open: false, automations: false, pulls: false })
+  }
+  assert.deepEqual(wrong, [], "each was the window's, so the ask still opens")
+})
+
 await test("the menu bar opens its conversation once it's listed, past 8 s", async () => {
   // The menu bar names a conversation the window doesn't list for longer than the 8 s it used to wait.
   let receive: (event: HostEvent) => void = () => {}

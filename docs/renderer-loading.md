@@ -256,7 +256,9 @@ screen in `src/state` made after an await without `land`, `asWindow` or an inten
 it gives way to an ask held before it starts, and one asked while it's read outranks it the same way. An open the
 person starts (a conversation, a Thread, a pane beside, a Fin in its Apex, the Inbox, Automations or Pulls, a rewind,
 a fork) moves `inboxView`'s intent at the click, so going elsewhere and back before the screen settles still counts,
-and a fork or rewind that takes seconds isn't overtaken by a listing meanwhile. Typing in a composer, sending,
+and a fork or rewind that takes seconds isn't overtaken by a listing meanwhile. The same open made as the window's
+(inside `asWindow`, a late one landing as the window's among them) moves no intent: it claims nothing of the person's,
+so it never drops a held ask that `heldOpen()` would still name. Typing in a composer, sending,
 replying, a steer, a queued message sent now, an interrupt, a fresh start, a handoff or a Stop lets it go though
 nothing moved. A person's ask outranks the window's own restore, which never replaces it while that ask still stands,
 and the Inbox a notice was opened from stays open until its conversation does. There's no timer: the menu bar's open used to give up after 8 s, which a link 3 s off each way

@@ -8,9 +8,14 @@
  * Only the window's own bookkeeping may use it, never an action the person takes: a person's change run here would be
  * hidden from what waits on them.
  */
-import { inboxView } from "@/state/inbox-view"
-
 let depth = 0
+
+/**
+ * The person's explicit opens, counted: what an ask held for its listing, or an action that lands late, checks to see
+ * they opened nothing since. Only the person's move it. One the window makes (`asWindow`), an open or a covering pane
+ * among them, claims nothing of theirs: counted, it would drop a held ask that nothing the person did let go of.
+ */
+let intent = 0
 
 /** One who waits on the person's changes: told as the window starts a change of its own, and as it ends. */
 export interface WindowChangeWatch {
@@ -43,6 +48,26 @@ export function windowChanging(): boolean {
   return depth > 0
 }
 
+/** True while the person has opened nothing since this was taken. */
+export function unmoved(): () => boolean {
+  const at = intent
+  return () => at === intent
+}
+
+/** The person opened something, or covered the conversation: what was asked before is no longer what they want. */
+export function moveIntent(): void {
+  if (depth === 0) intent += 1
+}
+
+/**
+ * Claims the person's intent for an open, before resolving its target: true while nothing else was opened since. One
+ * the window makes claims nothing, so it goes ahead only while the person opened nothing since either.
+ */
+export function claimIntent(): () => boolean {
+  moveIntent()
+  return unmoved()
+}
+
 /**
  * Hears each outermost `asWindow` start and end. A store can hold its word until a batch ends, so the watcher can't
  * tell a change by when it hears of it: one made before the window's began is the person's, one made during it is
@@ -70,5 +95,5 @@ export function landing(mine: () => boolean): <T>(change: () => T) => T {
  * intent check.
  */
 export function landsLater(): <T>(change: () => T) => T {
-  return landing(inboxView.unmoved())
+  return landing(unmoved())
 }
