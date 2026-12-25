@@ -57,6 +57,12 @@ const moreOutput: Late = {
   recorded: (entries) => entries.map((entry) => entry.type === "tool" && entry.id === "watch" ? { ...entry, output: "first line\nsecond line" } : entry),
   is: (entry) => entry.type === "tool" && entry.id === "watch",
 }
+/** More output of the turn's call and a message it didn't say, in one batch: the message is past what the merge covers. */
+const outputAndWords: Late = {
+  updates: [{ kind: "tool-update", id: "watch", output: "first line\nsecond line" }, ...lateWords.updates],
+  recorded: (entries) => lateWords.recorded(moreOutput.recorded(entries)),
+  is: lateWords.is,
+}
 
 /**
  * The turn's answer withdrawn and another said in one batch, past an opening notice: the count of blocks stays, and
@@ -198,7 +204,8 @@ async function sent(late: Late, during: boolean, then?: "next turn"): Promise<{ 
   }
 }
 
-for (const [label, late] of [["call", lateCall], ["message", lateWords], ["message said in place of the answer", saidInstead]] as const) {
+for (const [label, late] of [["call", lateCall], ["message", lateWords], ["message said in place of the answer", saidInstead],
+  ["message sent with more output of a covered call", outputAndWords]] as const) {
   const before = await sent(late, false)
   assert.equal(before.shown, 1, `a late ${label} sent before the read is in the conversation once (${JSON.stringify(before)})`)
   const during = await sent(late, true)
