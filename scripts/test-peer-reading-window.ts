@@ -1394,6 +1394,54 @@ test("a held file still refused once its mode was changed (an ACL, a Windows DAC
   await lettingGoOf(t, path, row, other, "denied", 14)
 })
 
+test("a held file of this user's whose mode kept SQLite from rolling back its journal (776) is made writable, and read", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o444)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  // A read-only file with a hot journal: SQLite can read it only once it can write it.
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.includes("AS bad FROM rows") && !(statSync(file).mode & 0o200))
+      throw Object.assign(new Error("readonly rollback"), { code: "ERR_SQLITE_ERROR", errcode: 776 })
+    return prepare.call(this, sql)
+  })
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  t.mock.restoreAll()
+  cache.update(other)
+  assert.equal(cache.refusal(row), "sharing", "its refusal is recorded")
+  assert.ok(await capture(cache, other), "and the other copy served")
+  assert.deepEqual(unread, [])
+})
+
+test("a held file that can't be opened for a reason that passes (too many open files) is kept, not taken as damage", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  const openFile = fs.openSync
+  t.mock.method(fs, "openSync", (target: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
+    if (target === file) throw Object.assign(new Error("too many open files"), { code: "EMFILE" })
+    return openFile(target, flags, mode)
+  })
+  syncBuiltinESMExports()
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.includes("AS bad FROM rows")) throw Object.assign(new Error("unable to open"), { code: "ERR_SQLITE_ERROR", errcode: 14 })
+    return prepare.call(this, sql)
+  })
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  t.mock.restoreAll()
+  syncBuiltinESMExports()
+  cache.update(other)
+  assert.equal(await capture(cache, other), null, "it may have named any copy")
+  assert.deepEqual(unread.map(({ why, code }) => ({ why, code })), [{ why: "unusable", code: 14 }])
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"]]), "the file is kept")
+})
+
 test("a held file another host holds, whose mode this user can't change, is kept for a later launch, journal and all", async t => {
   const { path, row, other } = oneCopy(t)
   const options = { authorized: () => true, read: async () => undefined }
@@ -1433,6 +1481,15 @@ test("a directory where the held file goes lets every copy go, and goes", async 
   mkdirSync(file)
   writeFileSync(join(file, "inside"), "")
   await lettingGoOf(t, path, row, other, "directory", 14)
+})
+
+test("a held table with none of this build's columns is never read as empty: every copy goes, and so does the file", async t => {
+  const { path, row, other } = oneCopy(t)
+  const held = new DatabaseSync(join(path, "peer-refusals-held.db"))
+  held.exec("CREATE TABLE held (refusal TEXT)")
+  held.prepare("INSERT INTO held VALUES (?)").run(readingId(row))
+  held.close()
+  await lettingGoOf(t, path, row, other, "schema", null)
 })
 
 test("a held file without this build's columns (a later build's) lets every copy go, and goes", async t => {
