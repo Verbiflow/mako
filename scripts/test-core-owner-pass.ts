@@ -117,7 +117,7 @@ try {
     for (let at = 0; at < count; at++) await new Promise((resolve) => setImmediate(resolve))
   }
   /** A signed-in host's Sessions on `store`, and the first time its desk is idle. */
-  const open = (store: ThreadStore) => {
+  const open = (store: ThreadStore, beforeIdle?: () => Promise<void>) => {
     const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
     let idle = () => {}
     const idled = new Promise<void>((resolve) => { idle = resolve })
@@ -129,7 +129,10 @@ try {
       threads: partOf<Parts["threads"]>({ store }),
       late: partOf<Parts["late"]>({ cloud, conversations: undefined, sessions: undefined, lifecycle: undefined, cloudConversations: undefined, movers: undefined }),
       shell: partOf<Parts["shell"]>({
-        foreground: partOf<Parts["shell"]["foreground"]>({ busy: true, idle: async () => { idle() } }),
+        foreground: partOf<Parts["shell"]["foreground"]>({ busy: true, idle: async () => {
+          await beforeIdle?.()
+          idle()
+        } }),
         owner: partOf<Parts["shell"]["owner"]>({ workers: undefined }),
         reportMachineSessions: undefined,
       }),
@@ -188,6 +191,32 @@ try {
   await turns(10)
   assert.deepEqual(blinked, [owner], "signed in again, its launches are owned at the next ask")
   blinking.store.close()
+
+  // Signed out while the desk is busy, before rows are followed: nothing for it then, and signed in again with the same
+  // enrollment (the proof only blinked), the next ask follows its rows and owns its launches.
+  const waited = storeAt("waited", true)
+  const waitedFor = owning(waited.store)
+  let followedFor = 0
+  waited.store.followArrivedOwners = async () => {
+    followedFor++
+    return 0
+  }
+  let signedOutOnce = false
+  const busy = open(waited.store, async () => {
+    if (signedOutOnce) return
+    signedOutOnce = true
+    viewNow = CloudAccountSchema.parse({ cloud: "example.com", state: { status: "signed-out" } })
+    await turns(1)
+  })
+  busy.publication()
+  await busy.idled
+  await turns(5)
+  assert.deepEqual([waitedFor, followedFor], [[], 0], "nothing is followed or owned for an account signed out of while the desk was busy")
+  viewNow = view
+  busy.publication()
+  await turns(10)
+  assert.deepEqual([waitedFor, followedFor], [[owner], 1], "signed in again, the next ask follows its rows and owns its launches")
+  waited.store.close()
 
   // Another account signed in to while rows are followed has its own pass: the earlier one owns nothing after it.
   const switching = storeAt("switching", true)

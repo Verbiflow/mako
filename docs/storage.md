@@ -533,8 +533,9 @@ account (the person signed in to it) stops the pass under way at its next batch 
 so does a call for an account whose pass was stopped that way: signed in to A, then B, then A again, A's pass follows
 from its mark what the stopped one left. After the pass, launches are owned (`ownLaunches`) for the sign-in it was for,
 even if following failed (which is tried again at the next start), but only if this device is still signed in to it. If
-it was signed out of, or in to another account, meanwhile, nothing is owned for it, and should it come back (it only
-blinked), the next ask looks again.
+it was signed out of, or in to another account, while the desk was busy or while rows were followed, nothing is
+followed or owned for it then. Signing in again enrolls the device anew, a sign-in of its own that is looked at; should
+the same sign-in come back (it only blinked), the next ask looks again.
 
 Only a placement starts a Fin here for an Apex on another device, and only the calls its grant holds reach those Fins:
 `mako:agents-start`, `mako:agents-link`, `mako:agents-report`, `mako:agents-settle`, `mako:agents-wait`,
