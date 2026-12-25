@@ -27,7 +27,7 @@ import cp from "node:child_process"
 import module, { syncBuiltinESMExports } from "node:module"
 import workers from "node:worker_threads"
 import { check, checkThisProcess, loadCheck, loadsWorkerGuard, sealed, SEALED_VARIABLE, withGuard, withWorkerGuard } from "./harness-launch-check.mjs"
-import { inertHere, installSeal, withoutNpmGuard } from "./harness-seal.mjs"
+import { inertHere, installSeal, loadsNpmGuard, withoutNpmGuard } from "./harness-seal.mjs"
 import { realModelsAllowed } from "./real-models.mjs"
 
 export { SEALED_VARIABLE }
@@ -35,6 +35,8 @@ export { SEALED_VARIABLE }
 const INSTALLED = Symbol.for("mako.harnessLaunchGuard")
 /** This instance is the seal alone (`?seal-only`): the host's check on each launch is the script's own to ask for. */
 const sealOnly = new URL(import.meta.url).searchParams.has("seal-only")
+/** The `NODE_OPTIONS` this thread started with, which a worker sharing its options loads as they were. */
+const startOptions = process.env.NODE_OPTIONS ?? ""
 
 /** A launch's environment from the `NAME=value` pairs Node hands its spawn. */
 const environmentOf = (pairs) => Object.fromEntries((pairs ?? []).map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]))
@@ -83,8 +85,9 @@ if (!globalThis[INSTALLED]) {
   // only when a worker inherits them. And Node takes a process-wide option in a worker's `NODE_OPTIONS`
   // (`--use-openssl-ca`) only when they read as this thread's own, so a worker given this thread's `NODE_OPTIONS` puts
   // the guard in this thread's too, for good: a write that only ever adds it, never undone, so threads sharing the
-  // environment (`SHARE_ENV`) can't undo one another's. A child still gets them without it (`sealed`).
-  const startedGuarded = loadsWorkerGuard(process.env.NODE_OPTIONS)
+  // environment (`SHARE_ENV`) can't undo one another's. A child still gets them without it (`sealed`). A thread that
+  // started with the guard in its own options (the `.npmrc`'s `--require`, or a parent's) passes it to each worker.
+  const startedGuarded = loadsWorkerGuard(startOptions) || loadsNpmGuard(startOptions)
   workers.Worker = class GuardedWorker extends workers.Worker {
     constructor(filename, options = {}) {
       const { env } = options

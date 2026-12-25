@@ -17,6 +17,7 @@ export function sealAt(marker: string | undefined): Seal | undefined
 export function installTop(env?: NodeJS.ProcessEnv, entry?: string): Seal & { marker: string; home: string }
 export function installChild(seal: Seal, env?: NodeJS.ProcessEnv): Seal
 export function withoutNpmGuard(options?: string): string
+export function loadsNpmGuard(options?: string): boolean
 export function inertHere(env?: NodeJS.ProcessEnv): boolean
 export function installSeal(env?: NodeJS.ProcessEnv): Seal
 export function sealFor(env?: NodeJS.ProcessEnv): Seal

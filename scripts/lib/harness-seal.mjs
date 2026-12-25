@@ -46,7 +46,13 @@ export function declarations() {
     throw new Error(`The launch guard's seal reads each harness's declarations from scripts/lib/harness-seal.json, which is missing: run npm run generate:host-inputs (${error.message})`, { cause: error })
   }
   const parsed = JSON.parse(text)
-  declared = { ...parsed, accountPatterns: parsed.accountVariables.map(({ source, flags }) => new RegExp(source, flags)) }
+  if (!Array.isArray(parsed.harnesses)) throw new Error("scripts/lib/harness-seal.json is stale, without each harness's names: run npm run generate:host-inputs")
+  const pattern = (given) => given && new RegExp(given.source, given.flags)
+  declared = {
+    ...parsed,
+    accountPatterns: parsed.accountVariables.map(pattern),
+    harnesses: parsed.harnesses.map(({ installs, scripts, ...harness }) => ({ ...harness, installs: pattern(installs), scripts: pattern(scripts) })),
+  }
   return declared
 }
 
@@ -338,9 +344,10 @@ export function installTop(env = process.env, entry = process.argv[1]) {
   const runtime = join(marker, "run")
   for (const folder of [home, runtime, join(marker, "holders")]) mkdirSync(folder, { mode: 0o700 })
   writeFileSync(join(marker, "holders", String(process.pid)), "")
-  // A placeholder identity and no credential helper, so a test's commit works and its push can't sign in. A launch with
-  // a home of its own reads that home's, as git does.
-  writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Mako Test\n\temail = test@example.com\n[credential]\n\thelper =\n")
+  // A placeholder identity and no credential helper, so a test's commit works and its push can't sign in, and line ends
+  // left as a test writes them on every system (Git for Windows' own config turns them to CRLF), as CI's Windows jobs
+  // set for the runner. A launch with a home of its own reads that home's, as git does.
+  writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Mako Test\n\temail = test@example.com\n[credential]\n\thelper =\n[core]\n\tautocrlf = false\n")
   const topHome = env[homeVariable()]
   const roots = [home, tmpdir(), env.MAKO_THREAD_SCRATCH_DIR, onWindows ? undefined : "/tmp"]
   const persons = [passwdHome(), env.MAKO_PERSON_HOME]
@@ -370,8 +377,14 @@ export function installChild(seal, env = process.env) {
   return seal
 }
 
-/** How the root `.npmrc` loads the guard into what npm starts (`packages/seal`). */
-const NPM_GUARD = /(^|\s)--import[= ]@mako\/seal(?=\s|$)/g
+/**
+ * How the root `.npmrc` loads the guard into what npm starts (`packages/seal`): `--require`, which every worker thread
+ * of the process loads too, a `SHARE_ENV` one included (ESLint's `--concurrency`), where an `--import` runs on the main
+ * thread alone.
+ */
+const NPM_GUARD = /(^|\s)--(?:require|import)[= ]@mako\/seal(?=\s|$)/g
+/** Whether a process started with these `NODE_OPTIONS` loads the `.npmrc`'s guard in each of its worker threads. */
+export const loadsNpmGuard = (options = "") => /(^|\s)--require[= ]@mako\/seal(?=\s|$)/.test(options)
 /** `NODE_OPTIONS` without the `.npmrc`'s guard entry, every other option kept. */
 export const withoutNpmGuard = (options = "") => options.replace(NPM_GUARD, "$1").replace(/\s+/g, " ").trim()
 
@@ -389,7 +402,7 @@ export function inertHere(env = process.env) {
 }
 
 /** Every command a harness goes by, or a launcher that starts one (`cursor`), as the host's list declares them. */
-export const harnessCommands = () => new Set(declarations().commands ?? [])
+export const harnessCommands = () => new Set(declarations().harnesses.flatMap(({ executables, launchers = [] }) => [...executables, ...launchers.map(({ program }) => program)]).sort())
 
 let active
 /** Seals this process: a child of the sealed tree its marker names, else the top of a new one. */
