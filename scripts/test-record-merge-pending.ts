@@ -338,9 +338,9 @@ for (const when of ["before", "during"] as const) {
   assert.ok(merged.afterwards?.shown === 1 && merged.afterwards.reads === 0,
     `once the merge covers the answer said in place of one withdrawn, a block said after it reads no record (${JSON.stringify(merged)})`)
   // It covers the answer by the binding too, so a block the record held, said after it, is covered as any is.
-  const heldAfter = await sent({ ...answerReplaced, recorded: (entries) => [...answerReplaced.recorded(entries), { type: "text", id: "late", text: "One more thing." }],
-    is: lateWords.is, afterwards: lateWords.updates }, when)
-  assert.ok(heldAfter.afterwards?.shown === 1 && heldAfter.afterwards.covered === heldAfter.afterwards.blocks,
+  const heldAfter = await sent({ ...answerReplaced, recorded: (entries) => lateCall.recorded(answerReplaced.recorded(entries)),
+    is: lateCall.is, afterwards: lateCall.updates }, when)
+  assert.ok(heldAfter.settled.landed && heldAfter.afterwards?.shown === 1 && heldAfter.afterwards.covered === heldAfter.afterwards.blocks,
     `and a block its record held, said after the answer said in place of one withdrawn, is in the conversation once, covered (${JSON.stringify(heldAfter)})`)
   // An opening notice said after the answer stays past the count, which covers the answer up to it.
   const noticeAfter = await sent({ ...answerReplaced, updates: [...answerReplaced.updates, { kind: "event", label: "A server failed to start", setup: true }], is: notice }, when)
