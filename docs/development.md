@@ -367,14 +367,15 @@ snapshot in its numbering forever (a window once reread one conversation every
 280 ms for an hour after a restart). An unstamped batch (an older host) still
 applies by revision. `test-prompt-delivery.tsx` covers both.
 
-A read's answer at the read's own record, of a start the stream left while it
-was out and can't be placed against the stream's start (a restart on a data
-root whose record was lost), is refused too, and the current host read afresh:
-taken, it said its own start was current again, and a second such answer
-dropped the stream's waiting batches as past, so asks the restarted host sent
-were never shown. An answer past the record is still taken, as is the answer
-to a read sent while the window held no revision (a start's), which goes to its
-caller. `test-ask-notices.ts` covers each part.
+A read's answer of a start the stream left while it was out, one it can't place
+against the start of the stream's last batch (a restart on a data root whose
+record was lost), is taken by its caller as any answer is (a start's is still
+adopted), but its take doesn't say that start is current (`takeLeft`). It used
+to: a second late answer of the old start then dropped the stream's waiting
+batches as past, so asks the restarted host sent were never shown. The batches
+wait instead, and read the restarted host. `test-ask-notices.ts` drives it:
+answers at and past the read's record, a start's read, a failed read on record,
+a stray batch of a start never said again, and a restart on the same root.
 
 What reaches the window about a live conversation goes through one door,
 `receiveLive` (`src/state/live-door.ts`): a batch, one that waited on a
