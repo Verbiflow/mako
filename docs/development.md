@@ -237,9 +237,10 @@ The test's static check keeps the first four out of the repository: it refuses a
 or an npm script that changes its PATH (`env -i`, `env -u PATH`, `unset PATH` and Python's `os.environ['PATH']` among
 the ways) and then starts a harness, held or not, or that runs a harness in one of those shells (`zsh --norcs`, `bash
 --rcfile`, busybox's, yash and nu as well), and says the line and the form. A harness counts where a command starts
-(after any `NAME=value`), or among the arguments of a program that runs one (`exec`, `env`, `nohup`, `xargs`, a shell),
-and a quoted string is read as a command too, as `sh -c` and an interpreter's code are: `npm run test:agent`, `curl -A
-agent` and `scripts/agent.ts` start none. It reads each string and each call's program and arguments on its own, so a
+(after any `NAME=value` and redirection), or among the arguments of a program that runs one (`exec`, `env`, `nohup`,
+`time`, `xargs`, a shell) but for a lookup (`command -v`); a quoted string a runner is given is read as a command, as
+`sh -c`'s is, and so is each in an interpreter's code (`python3 -c`, `perl -e`): `npm run test:agent`, `curl -A agent`,
+`scripts/agent.ts` and `echo "…"` start none. It reads each string and each call's program and arguments on its own, so a
 PATH change in one command doesn't flag a harness in another; a harness or a shell named by a variable, or a command
 built from more than one string, it doesn't see. A workflow's steps run in
 CI's own shell, which the guard never runs under; what they reach is the CI check's.

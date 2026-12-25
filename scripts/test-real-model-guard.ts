@@ -472,39 +472,60 @@ for (const [name, text] of texts) if (bareImportsIn(text)) faults.push(`scripts/
 // - a harness in a shell that reads none of the guard's startup files: fish, dash, ksh, tcsh, csh, yash, nu, busybox's,
 //   PowerShell with its profile, `zsh -f` or `--norcs`, `sh` as a login shell (dash on Linux), and an interactive bash
 //   or one given its own startup file, whose alias comes before a function.
-// A harness counts where a command starts (after any `NAME=value`), or anywhere among the arguments of a program that
-// runs one (exec, env, nohup, timeout, xargs, a shell): `npm run test:agent`, `curl -A agent` and `scripts/agent.ts`
-// start none. A quoted string is read as a command of its own too, as a shell's `-c` or an interpreter's code is one.
-// A harness or a shell named by a variable isn't seen. This file runs each form on purpose, on stand-ins.
+// A harness counts where a command starts (after any `NAME=value` and redirection), or anywhere among the arguments of
+// a program that runs one (exec, env, nohup, time, xargs, a shell), but for a lookup (`command -v`): `npm run
+// test:agent`, `curl -A agent` and `scripts/agent.ts` start none. A quoted string a runner is given is read as a command
+// of its own, as a shell's `-c` is one, and every quoted string in an interpreter's code (`python3 -c`, `perl -e`), where
+// a harness is a string a call is given; anywhere else (`echo "…"`) it's words. A harness or a shell named by a variable
+// isn't seen. This file runs each form on purpose, on stand-ins.
 const HARNESS_COMMANDS = new Set([...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.executables))
 const LAUNCHERS = [...HARNESS_RUNS_AS.values()].flatMap((runsAs) => runsAs.launchers ?? [])
 const RUNNERS = new Set(["exec", "env", "nohup", "nice", "timeout", "gtimeout", "caffeinate", "command", "builtin", "xargs", "sudo", "doas", "time", "stdbuf", "setsid", "script", "chrt", "ionice", "taskset", "watch", "unbuffer", "find", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "yash", "nu", "busybox", "pwsh", "powershell", "sh", "bash", "zsh", "cmd"])
-const KEYWORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "time", "and", "or", "not"])
+const INTERPRETERS = new Set(["perl", "python", "python2", "python3", "ruby", "node", "deno", "bun", "php", "lua", "osascript"])
+const KEYWORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "and", "or", "not"])
+/** A redirection alone (`>`, `2>`, `&>>`), whose target is the next word, or with its target (`>out`, `2>&1`). */
+const REDIRECTION = /^\d*(?:&?>>?|<<?|<>)(?<given>&\d*-?)?(?<target>.*)$/
+/** The name a word goes by on any path: `/usr/bin/claude` and `claude.exe` as `claude`. */
+const commandWord = (word: string) => word.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "")
 /** The harness `word` starts, given the word after it (`cursor agent`), by the name it goes by on any path. */
 function harnessWord(word: string, next: string | undefined): string | undefined {
-  const name = word.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "")
+  const name = commandWord(word)
   if (HARNESS_COMMANDS.has(name)) return name
   return LAUNCHERS.some(({ program, subcommand }) => program === name && next === subcommand) ? `${name} ${next}` : undefined
 }
-/** Each harness `command` starts, by its name and where it is, in the order they come. */
-function harnessesIn(command: string, offset = 0): { name: string; at: number }[] {
+type Word = { word: string; at: number; quoted: { text: string; at: number }[] }
+/** Each harness `command` starts, by its name and where it is, in the order they come; `code` for an interpreter's. */
+function harnessesIn(command: string, offset = 0, code = false): { name: string; at: number }[] {
   const found: { name: string; at: number }[] = []
-  let words: { word: string; at: number }[] = []
-  let word: { word: string; at: number } | undefined
+  let words: Word[] = []
+  let word: Word | undefined
   const close = () => { if (word) words.push(word); word = undefined }
+  const into = (at: number) => (word ??= { word: "", at: offset + at, quoted: [] })
   const segment = () => {
     close()
     let start = 0
-    while (start < words.length && (/^[A-Za-z_]\w*\+?=/.test(words[start]!.word) || KEYWORDS.has(words[start]!.word))) start += 1
-    const program = words[start]
-    const harness = program && harnessWord(program.word, words[start + 1]?.word)
-    if (program && harness) found.push({ name: harness, at: program.at })
-    else if (program && RUNNERS.has(program.word.replace(/^.*[\\/]/, "").replace(/\.exe$/i, ""))) {
-      for (let at = start + 1; at < words.length; at += 1) {
-        const runs = harnessWord(words[at]!.word, words[at + 1]?.word)
-        if (runs) found.push({ name: runs, at: words[at]!.at })
-      }
+    for (;;) {
+      const each = words[start]?.word
+      if (each === undefined) break
+      const redirection = REDIRECTION.exec(each)
+      if (/^[A-Za-z_]\w*\+?=/.test(each) || KEYWORDS.has(each)) start += 1
+      else if (redirection) start += redirection.groups?.["given"] || redirection.groups?.["target"] ? 1 : 2
+      else break
     }
+    const program = words[start]
+    const name = program && commandWord(program.word)
+    const harness = program && harnessWord(program.word, words[start + 1]?.word)
+    const args = words.slice(start + 1)
+    if (program && harness) found.push({ name: harness, at: program.at })
+    else if (name && RUNNERS.has(name) && !(name === "command" && args.some((arg) => /^-[vV]$/.test(arg.word)))) {
+      args.forEach((arg, index) => {
+        const runs = harnessWord(arg.word, args[index + 1]?.word)
+        if (runs) found.push({ name: runs, at: arg.at })
+      })
+    }
+    // A runner's quoted command is shell; an interpreter's code holds a harness as a string it's given.
+    const reads = code || Boolean(name && (RUNNERS.has(name) || INTERPRETERS.has(name)))
+    if (reads) for (const each of words.flatMap((one) => one.quoted)) found.push(...harnessesIn(each.text, each.at, code || Boolean(name && INTERPRETERS.has(name))))
     words = []
   }
   for (let at = 0; at < command.length; at += 1) {
@@ -512,17 +533,18 @@ function harnessesIn(command: string, offset = 0): { name: string; at: number }[
     if (char === "'" || char === '"') {
       const end = command.indexOf(char, at + 1)
       const inside = command.slice(at + 1, end === -1 ? undefined : end)
-      found.push(...harnessesIn(inside, offset + at + 1))
-      word ??= { word: "", at: offset + at }
-      word.word += inside
+      const current = into(at)
+      current.word += inside
+      current.quoted.push({ text: inside, at: offset + at + 1 })
       at = end === -1 ? command.length : end
     } else if (char === "\\" && at + 1 < command.length) {
-      if (command[at + 1] !== "\n") (word ??= { word: "", at: offset + at }).word += command[at + 1]
+      if (command[at + 1] !== "\n") into(at).word += command[at + 1]
       else close()
       at += 1
-    } else if (/[;&|()`{}\n]/.test(char)) segment()
+    } else if (char === "&" && (/[<>]/.test(command[at - 1] ?? "") || command[at + 1] === ">")) into(at).word += char
+    else if (/[;&|()`{}\n]/.test(char)) segment()
     else if (/\s/.test(char)) close()
-    else (word ??= { word: "", at: offset + at }).word += char
+    else into(at).word += char
   }
   segment()
   return found.sort((a, b) => a.at - b.at)
@@ -643,6 +665,10 @@ assert.equal(unheld(sample("PATH=/opt/x:$PATH ls packages/host/src/harnesses/cla
 for (const line of ["npm run test:agent", "node scripts/agent.ts --role agent", "curl -A agent https://example.com", "cursor ."])
   assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: a harness's name where no command starts, or the editor's cursor, starts none`)
 assert.equal(unheld(sample("PATH=/opt/x:$PATH cursor agent -p hi")), 1, "cursor agent, Cursor's agent by its launcher")
+for (const line of [">out claude -p hi", "2>/dev/null codex exec hi", "> out claude -p hi", "2>&1 claude -p hi", "&>out claude -p hi", "time -p claude -p hi"])
+  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 1, `${line}: a harness after a redirection or under time`)
+for (const line of ["command -v claude", "command -V codex", 'echo "cursor agent docs"', "echo 'run claude -p hi to start'", 'printf "%s" "claude"'])
+  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: a lookup, or words in quotes, starts none`)
 assert.equal(unheld(sample("PATH=/opt/x:$PATH; if true; then nohup ~/.local/bin/agent -p hi; fi")), 1, "agent where a command starts, by its path")
 const SHELL_SOURCES = [
   ...[...texts].map(([name, text]) => [`scripts/${name}`, text] as const),
