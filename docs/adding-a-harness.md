@@ -55,7 +55,7 @@ Where each installed harness stands on the steps a check can read (a dash: only 
 - Codex, versions: tested 0.178.0, oldest 0.142.0
 - Cursor, versions: tested 1.6.0, no oldest proven, bundled @cursor/sdk
 - OpenCode, versions: tested 2.5.1, oldest 2.0.0
-- Grok, versions: tested 1.0.112, oldest 0.2.97
+- Grok, versions: tested 1.0.116, oldest 0.2.97
 - Devin, versions: tested 3000.17.20, no oldest proven
 - Antigravity, versions: tested 1.5.32, oldest 1.5.15
 - Cursor, pinned build: none: it runs on the bundled @cursor/sdk
