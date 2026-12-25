@@ -81,6 +81,7 @@ import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.j
 import { LiveApprovals } from "./live-approvals.js"
 import { LiveAsks } from "./live-asks.js"
 import { toolImageMime } from "./tool-images.js"
+import { retainedRow } from "./stream-merging.js"
 import { LiveAssets, promptFingerprint } from "./live-assets.js"
 import { namedUuid } from "./cloud-moves.js"
 import { LiveAutoContinue } from "./live-auto-continue.js"
@@ -1035,7 +1036,21 @@ export class LiveConversations {
 
   toolImage(id: string, path: string, index?: number) {
     if (!this.records.session(id)) return
-    return toolImageMime(this.dependencies.root, id, path, index, this.held(id)?.blocks)
+    const held = this.held(id)
+    // An image of a turn the record covers, which a batch carried as the merge holds it, has its row there.
+    const row = index ?? (held?.base ? retainedRow(held.base, path) : undefined)
+    return toolImageMime(this.dependencies.root, id, path, row, held?.blocks)
+  }
+
+  /**
+   * `toolImage` for a reader on another device. An image a batch carried has its row in the merge (`retainedRow`),
+   * which only a conversation in memory holds: one let go of since then is read in again to find it, however old its
+   * row.
+   */
+  async retainedToolImage(id: string, path: string, index?: number): Promise<string | undefined> {
+    const mime = this.toolImage(id, path, index)
+    if (mime || index !== undefined || !this.records.session(id)) return mime
+    return await this.historySnapshot(id) ? this.toolImage(id, path) : undefined
   }
 
   /** The sender may preview a file this conversation actually received, never another conversation's assets. */

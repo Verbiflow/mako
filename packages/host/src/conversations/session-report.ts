@@ -15,6 +15,7 @@ import { nativeStartedAt } from "../contracts/worked-at.js"
 import { leadSession, threadName } from "../contracts/thread-names.js"
 import type { ExternalThreadActivity } from "../contracts/host-events-boot.js"
 import type { LiveSummary } from "../contracts/live-conversations.js"
+import { holdsRetainedImage } from "./stream-merging.js"
 import type { SessionExecution } from "../contracts/thread-execution.js"
 import { SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId, type ThreadPlacement } from "../contracts/thread-identity.js"
 import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, COMPACT_LIVE_VERSION, EPHEMERAL_LIVE_VERSION, LIVE_FORM, Payload, SESSIONS_VERSION, WHOLE_LIVE_FORM, linkLiveForm, type LiveForm, type RuntimeLink, type ServedRuntime } from "@mako/protocol"
@@ -663,6 +664,9 @@ export function sessionOrderIn(sessions: readonly string[] | undefined, session:
 
 /** What `sameShown` compares by its JSON: a row's Fins and its ask. */
 type ShownJson = ReportedSession["fins"] | ReportedSession["asking"]
+
+/** A conversation's batch as its host emits it, in each form it has (`HostEvent`). */
+type LiveBatchEvent = Extract<HostEvent, { type: "live-batch" }>
 
 /** Whether two rows show the same but for when they last moved. */
 function sameShown(left: ReportedSession, right: ReportedSession, json: (value: ShownJson) => string = (value) => JSON.stringify(value) ?? ""): boolean {
@@ -1710,11 +1714,12 @@ export class SessionPublisher {
       const { missed } = kept
       if (!missed.length) continue
       const reads = linkLiveForm(this.#formOf(conversation), current.served.version)
-      if (kept.gone || missed.some((update) => !servedFor(update, reads))) {
+      if (kept.gone || missed.some((update) => update.direct || !servedFor(update, reads))) {
         // More went by than was kept, or some was kept only in a form its watchers don't read (as only direct watchers
-        // read it): its watchers read the conversation again rather than miss part of it, at its newest batch, kept or
-        // given up, whatever went after it (a move's steps). Where only steps went by, there's nothing to read again:
-        // the steps still kept go again, below, so a move's progress shows where it stands.
+        // read it), or as only direct watchers were sent it (`KeptUpdate.direct`): its watchers read the conversation
+        // again rather than miss part of it, at its newest batch, kept or given up, whatever went after it (a move's
+        // steps). Where only steps went by, there's nothing to read again: the steps still kept go again, below, so a
+        // move's progress shows where it stands.
         const head = kept.batch === undefined ? null : readEventLine(kept.batch)
         const notice = head?.type === "live-batch" ? historyChangedNotice({ type: head.type, conversation: head.conversation, payload: head.payload }) : null
         const line = notice && gatewayEventLine("event", notice)
@@ -1722,6 +1727,13 @@ export class SessionPublisher {
           current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
           this.#notices += 1
           hostLog("sync", "a watched conversation missed more than was kept on a new link; its watchers read it again", { conversation, missed: missed.length })
+          continue
+        }
+        // No notice: what only direct watchers were sent can't go in its place, and the rest without it would leave a
+        // gap the gateway's numbering doesn't show. None of it goes, and the log says so. A kept direct update is a
+        // batch, whose line a notice is always made from, so this guards against what can't happen today.
+        if (missed.some((update) => update.direct)) {
+          hostWarn("sync", "a watched conversation's missed updates hold one only direct watchers read, and no notice could be made; none went again", { conversation, missed: missed.length })
           continue
         }
       }
@@ -1754,9 +1766,13 @@ export class SessionPublisher {
   /**
    * One update on `current`, in the form the gateway last said every watcher of its conversation reads: the newest one
    * it has that fits and that form takes (`writtenFor`), else whole. The same update sent again on a new link goes in
-   * what that link says, and never past what the link carries (`linkLiveForm`).
+   * what that link says, and never past what the link carries (`linkLiveForm`). One kept as only direct watchers were
+   * sent it (`KeptUpdate.direct`) never goes: neither caller hands it one (`event` keeps none while the gateway
+   * watches, and `#resend` sends the notice to read the conversation again in its place, or nothing), and it stays
+   * here as the last guard.
    */
   #send(current: SessionLink, conversation: string, update: KeptUpdate): void {
+    if (update.direct) return
     const served = servedFor(update, linkLiveForm(this.#formOf(conversation), current.served.version))
     if (!served) return
     current.served.live(conversation, Payload.encoded(served.line), { n: served.n, ...(served.correlationId && { correlationId: served.correlationId }), ...(served.form !== undefined && { form: served.form }) })
@@ -1766,9 +1782,10 @@ export class SessionPublisher {
    * One of the host's outgoing events, encoded: a watched conversation's batch goes to its watchers, and every batch may
    * change a row. The gateway carries a cloud Thread's events and these alike, up to `MAX_EVENT_BYTES`: a batch larger
    * goes as the notice to read the conversation again (`gatewayEventLine`), so the watcher reads it rather than the link
-   * closing on it.
+   * closing on it. `relayed` makes the event as the gateway's watchers are sent it, where that isn't `event`
+   * (`relayedPage`): made only where it goes to them or is kept for them.
    */
-  event(channel: RuntimeEventChannel, event: RuntimeEvent): void {
+  event(channel: RuntimeEventChannel, event: RuntimeEvent, relayed?: () => RuntimeEvent): void {
     if (channel !== "event") return
     if (event.type === "live-batch") this.#touch(event.conversation)
     const conversation = event.conversation
@@ -1792,18 +1809,27 @@ export class SessionPublisher {
     // it has no other line they read): a turn's end at a long history is its page whole twice over, so a later link or
     // watcher that reads only the whole form is told to read the conversation again instead (`servedFor`). While only
     // direct watchers watch, it's kept as they were sent it alone, as their tail kept it before, so as many updates
-    // are kept in as many bytes.
+    // are kept in as many bytes, and marked where the gateway's watchers are sent another line (`KeptUpdate.direct`).
     const direct = this.#direct?.watches(conversation) === true
     const gatewayForm = this.#formOf(conversation)
     const lines = liveLines(event, direct ? LIVE_FORM : gatewayForm)
     const sent = direct ? this.#direct!.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...lines }) : undefined
     const batch = event.type === "live-batch" ? { batch: true as const } : undefined
-    const update: KeptUpdate = this.#watching?.conversations.has(conversation) !== true && sent ? { n, ...keptAsSent(sent), ...(correlationId && { correlationId }), ...batch } : (() => {
-      const { line: formedLine, form } = writtenFor(line.text, lines, gatewayForm)
+    let update: KeptUpdate
+    if (this.#watching?.conversations.has(conversation) !== true && sent) update = { n, ...keptAsSent(sent), ...(correlationId && { correlationId }), ...batch, ...(relayed && { direct: true as const }) }
+    else {
+      // The gateway's line: a page only some of its watchers read goes there as the notice to read it again
+      // (`relayedPage`); direct watchers, the person's own devices, get the page. A batch's line always goes, whole or
+      // as the notice; one that didn't would go as an update too large for the gateway does, numbered and not kept.
+      const relayedEvent = relayed?.() ?? event
+      const relayedLine = relayedEvent === event ? line : gatewayEventLine(channel, relayedEvent)
+      if (relayedLine.fit === "too-large") return
+      const relayedLines = relayedEvent === event ? lines : liveLines(relayedEvent, gatewayForm)
+      const { line: formedLine, form } = writtenFor(relayedLine.text, relayedLines, gatewayForm)
       const whole = form === undefined || (sent !== undefined && sent.form === undefined)
-      return { n, ...(whole && { text: line.text }), ...(lines.compact !== undefined && { compact: lines.compact }),
+      update = { n, ...(whole && { text: relayedLine.text }), ...(relayedLines.compact !== undefined && { compact: relayedLines.compact }),
         ...(form !== undefined && form > COMPACT_LIVE_FORM && { formed: { line: formedLine, form } }), ...(correlationId && { correlationId }), ...batch }
-    })()
+    }
     this.#kept.keep(conversation, update, this.#keptBound(conversation))
     const current = this.#watched(conversation)
     if (!current) return
@@ -1855,8 +1881,9 @@ export class SessionPublisher {
     const batch = published ? publishedWork(event.batch, published) : event.batch
     const compact = published && event.compact ? publishedWork(event.compact, published) : event.compact
     // A roster's change is read against the roster a reader holds, so it goes only where nothing of the batch was left out.
-    const outgoing = batch === event.batch && compact === event.compact ? event : { type: event.type, batch, compact }
-    this.event("event", encodeRuntimeEvent(outgoing))
+    const outgoing: LiveBatchEvent = batch === event.batch && compact === event.compact ? event : { type: event.type, batch, compact }
+    const held = retainedImageIn(outgoing)
+    this.event("event", encodeRuntimeEvent(outgoing), held && (() => encodeRuntimeEvent(relayedPage(outgoing, held))))
   }
 
   /**
@@ -1981,4 +2008,33 @@ export class SessionPublisher {
     if (!conversation || !current || this.#watching?.link !== current.link || !this.#watching.conversations.has(conversation)) return undefined
     return current
   }
+}
+
+/** Which of a batch's lines hold an image the merge took from a retained file: its page, and its page patch's entries. */
+type RetainedImageIn = { page: boolean; patch: boolean }
+
+/** Where a batch holds an image the merge took from a retained file (`holdsRetainedImage`); undefined where none does. */
+function retainedImageIn(event: LiveBatchEvent): RetainedImageIn | undefined {
+  const base = event.batch.base
+  const page = Boolean(base && holdsRetainedImage(base.ref, base.entries, base.start))
+  const patch = event.patched?.basePatch
+  const patchHolds = patch !== undefined && holdsRetainedImage(patch.ref, patch.entries, patch.from)
+  return page || patchHolds ? { page, patch: patchHolds } : undefined
+}
+
+/**
+ * A batch as the gateway relays it to every watcher alike: the person's devices, which read this computer's files,
+ * and a shared page's viewer or a machine, which read none. A line holding an image the merge took from a retained
+ * file (`held`) suits only one of them. Where the page holds one, the batch and its compact line go as the notice that
+ * the history changed, and the roster line, which carries the page too, doesn't go; each reader reads the page again,
+ * page by page, with the source its kind reads (`LiveHistoryReader`). A page patch goes as it is where the entries it
+ * carries hold none: its readers hold the page they read, and it names the entries before them by id alone; one whose
+ * entries hold one doesn't go, so its readers hear the notice. Direct watchers are the person's own devices, which
+ * read the files.
+ */
+function relayedPage(event: LiveBatchEvent, held: RetainedImageIn): LiveBatchEvent {
+  const { batch, compact, rostered, patched } = event
+  const notice = { base: undefined, historyChanged: true }
+  return { type: event.type, batch: held.page ? { ...batch, ...notice } : batch, ...(compact && { compact: held.page ? { ...compact, ...notice } : compact }),
+    ...(rostered && !held.page && { rostered }), ...(patched && !held.patch && { patched }) }
 }

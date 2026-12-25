@@ -59,6 +59,8 @@ import { NativeRequests } from "./native-requests.js"
 import { SharedConversations, type ConversationRoutingResult } from "./shared-conversations.js"
 import { finLocation } from "./fin-location.js"
 import { LiveHistoryReader } from "./live-history-reader.js"
+import { readInlinedBase } from "./stream-merging.js"
+import { readsNoFile } from "./tool-images.js"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-history.js"
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
 import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
@@ -134,7 +136,7 @@ import { DeviceArrivals, DeviceHandOverInputSchema, DeviceMoveAnswerInputSchema,
 import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyWire, type MoveStageInput } from "./move-arrival.js"
 import type { SlotFolders } from "./slot-folders.js"
 import { departMove, followMove, MoveDepartureInputSchema, MoveFollowInputSchema, MoveStayInputSchema, stayMove, type MoveDepartureDeps, type MoveDepartureInput, type MoveFollowInput, type MoveStayInput } from "./move-departure.js"
-import type { LiveStartOptions } from "../contracts/live-conversations.js"
+import type { LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
 import type { FileReadPurpose } from "../contracts/git-workspace-search.js"
 import type { FileFoldersOptions, FileGrepOptions } from "../contracts/file-index.js"
 import type { NativeRequestInput } from "../contracts/native-requests.js"
@@ -1463,7 +1465,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-sign-in-resume", (id: string, anyway: boolean) => live.resumeSignIn(id, anyway))
   methods.handle("mako:live-folder-remake", (id: string) => live.folderRemake(id))
   methods.handle("mako:live-folder-choose", (id: string, folder: string) => live.folderChoose(id, folder))
-  methods.handle("mako:live-earlier", (id: string) => live.earlier(id))
+  // A whole snapshot read by a caller that reads no file here (a shared page's viewer, a machine) carries the record's
+  // image bytes where the merge put the stream's retained files (`readInlinedBase`); a paged one gets them page by page
+  // (`LiveHistoryReader`). Whoever it is, published or not.
+  const filesInline = async (snapshot: LiveSnapshot): Promise<LiveSnapshot> =>
+    snapshot.base && readsNoFile() ? { ...snapshot, base: await readInlinedBase(snapshot.base, (row) => snapshot.blocks[row]) } : snapshot
+  methods.handle("mako:live-earlier", async (id: string) => filesInline(await live.earlier(id)))
   methods.handle("mako:live-bind", (id: string, path: string) => live.bind(id, path))
   const localFin = (parent: string, thread: string) => {
     const placement = threads.store?.journalPlacement(parent)
@@ -1475,7 +1482,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     fin: localFin,
     access: deps.peerHistory,
     shown: deps.shownFile,
-    toolImage: (id, path) => live.toolImage(id, path, history.imageRow(id, path)),
+    toolImage: (id, path) => live.retainedToolImage(id, path, history.imageRow(id, path)),
     snapshot: id => live.historySnapshot(id),
     data: thread => deps.workspaces.threadData?.path(thread),
     scratch: thread => deps.workspaces.scratch?.path(thread),
@@ -1511,8 +1518,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-snapshot", (id: string) => readPeerHistory(deps.peerHistory, id, async published => {
     await restored(id)
     const snapshot = await live.refreshedSnapshot(id)
-    if (!snapshot || !published) return snapshot
-    return publishedWork(hostHistoryPaging() ? history.capture(snapshot) : snapshot, published)
+    if (!snapshot) return snapshot
+    if (published && hostHistoryPaging()) return publishedWork(history.capture(snapshot), published)
+    const read = await filesInline(snapshot)
+    return published ? publishedWork(read, published) : read
   }))
   methods.handle("mako:live-context-breakdown", (id: string) => live.contextBreakdown(id))
   // What the model saw in a turn: this computer's desk alone may ask (`LOCAL_ONLY` in `transport/callers.ts`).

@@ -22,7 +22,7 @@ import { readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.j
 
 interface Sources {
   access?: () => PeerHistoryAccess | undefined
-  toolImage(id: string, path: string): string | undefined
+  toolImage(id: string, path: string): Promise<string | undefined>
   shown?: TurnMedia["shownFile"]
   fin(parent: string, thread: string): ReturnType<typeof finLocation>
   snapshot(id: string): Promise<LiveSnapshot | null | undefined>
@@ -260,7 +260,7 @@ export class PeerArtifacts {
     const digest = assetDigest(path)
     if (digest) {
       if (signedThread) return
-      const mime = this.#sources.toolImage(id, path)
+      const mime = await this.#sources.toolImage(id, path)
       return mime ? verified(path, digest, this.#sources.hide, undefined, mime) : undefined
     }
     const shown = this.#sources.shown?.(id, path)
