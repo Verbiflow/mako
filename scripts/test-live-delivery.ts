@@ -296,4 +296,23 @@ try {
   await rm(root, { recursive: true, force: true })
 }
 
+{
+  // A batch that withdraws blocks in several retracts, between which it adds one, names each it withdrew of the blocks
+  // it began with where it began: a retract finds a block where the ones before it moved it.
+  const said = reduceLiveUpdates([], [{ kind: "user", text: "Say five things" }, ...[1, 2, 3, 4, 5].map((n): LiveUpdate => ({ kind: "text", id: `t${n}`, text: `Thing ${n}` }))])
+  const delivery = deliverLiveUpdates(said, [
+    { kind: "retract", ids: ["t3"] },
+    { kind: "text", id: "n1", text: "Another thing" },
+    { kind: "retract", ids: ["t1", "n1"] },
+    { kind: "retract", ids: ["t5"] },
+  ])
+  assert.deepEqual(delivery.withdrawn, [1, 3, 5], "a batch names the blocks it began with that it withdrew, where they began")
+  assert.deepEqual(delivery.blocks.map((block) => block.type === "text" ? block.id : block.type), ["user", "t2", "t4"])
+  assert.deepEqual(deliverLiveUpdates(said, [{ kind: "text", id: "n1", text: "Another thing" }, { kind: "retract", ids: ["n1"] }]).withdrawn, [],
+    "and none it added")
+  // Next to one withdrawn before it, a block moved into that one's place: it began one further on.
+  assert.deepEqual(deliverLiveUpdates(said, [{ kind: "retract", ids: ["t2"] }, { kind: "retract", ids: ["t3"] }]).withdrawn, [2, 3],
+    "two retracts of blocks side by side name both where they began")
+}
+
 console.log("Live delivery: every harness's growing calls travel and persist as their new end, and receivers match the host")

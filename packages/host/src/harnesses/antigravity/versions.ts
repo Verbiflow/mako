@@ -9,7 +9,7 @@ const MANIFESTS = "https://antigravity-cli-auto-updater-974169037036.us-central1
  * definitions check holds the two to each other. Cloud machines' images install exactly `tested`.
  */
 export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
-  tested: "1.5.32",
+  tested: "1.6.4",
   oldest: "1.5.15",
   interchangeable: {
     from: "1.5.19",
@@ -22,8 +22,9 @@ export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
   },
   digests: {
     manifests: MANIFESTS,
-    targets: ["darwin_arm64", "darwin_amd64", "linux_amd64", "linux_arm64", "linux_amd64_musl", "linux_arm64_musl", "windows_amd64", "windows_arm64"],
+    // Every build Google publishes. Its musl Linux builds stopped with 1.6.2 (`antigravityTarget`).
+    targets: ["darwin_arm64", "darwin_amd64", "linux_amd64", "linux_arm64", "windows_amd64", "windows_arm64"],
     file: "builds.ts",
   },
-  checked: { on: "2026-12-16", how: "agy 1.5.32 reported its tools and concepts and ran 27 scripted session pairs on Linux and macOS. In a shared home on macOS, 1.5.32 resumed a session from 1.5.31, then 1.5.31 resumed both sessions and started another." },
+  checked: { on: "2026-12-25", how: "agy 1.6.4 reported its tools and concepts and ran 27 scripted session pairs on macOS, in a home of its own; 1.5.32 then resumed sessions 1.6.4 wrote. Google publishes 1.6.4 for six targets: its musl Linux builds stopped with 1.6.2. Its conversation_summaries.db adds five columns, has_waiting_steps and spawner_conversation_id among them, which Mako doesn't read. Its model list wasn't read: discovery needs a signed-in account. Before that, agy 1.5.32 reported its tools and concepts and ran 27 scripted session pairs on Linux and macOS, and in a shared home on macOS 1.5.32 resumed a session from 1.5.31, then 1.5.31 resumed both sessions and started another." },
 }

@@ -3448,6 +3448,7 @@ export class LiveConversations {
     const delivered = resident.snapshot.blocks
     const delivery = deliverLiveUpdates(delivered, resident.updates)
     const updates = delivery.updates
+    if (delivery.withdrawn.length) resident.snapshot = withdrawnUnder(resident.snapshot, delivery.withdrawn)
     const snapshot = {
       ...sharedFields(previous, resident.snapshot),
       session: sharedSession(previous.session, withPlanReturn(previous.session, resident.snapshot.session)),
@@ -3678,4 +3679,26 @@ function withTransfer(snapshot: LiveSnapshot, transfer: ContextTransfer): LiveSn
   const control = snapshot.control
   if (!control) return snapshot
   return { ...snapshot, control: { ...control, transfers: control.transfers.map((candidate) => candidate.input.id === transfer.input.id ? transfer : candidate) } }
+}
+
+/**
+ * `snapshot` with what its base and each binding cover gone down by the blocks a batch withdrew under them, as the
+ * batch moves the blocks after those into their places: a count left where it was hid the blocks that moved under it,
+ * an opening notice for good and the next turn's prompt until that turn ended.
+ */
+function withdrawnUnder(snapshot: LiveSnapshot, withdrawn: readonly number[]): LiveSnapshot {
+  const under = (count: number) => {
+    let gone = 0
+    while (gone < withdrawn.length && withdrawn[gone]! < count) gone++
+    return count - gone
+  }
+  const covered = snapshot.baseCoveredBlocks === undefined ? undefined : under(snapshot.baseCoveredBlocks)
+  const control = snapshot.control
+  const lowered = control?.bindings.some((binding) => under(binding.coveredBlocks) !== binding.coveredBlocks)
+  if (covered === snapshot.baseCoveredBlocks && !lowered) return snapshot
+  return {
+    ...snapshot,
+    ...covered !== snapshot.baseCoveredBlocks && { baseCoveredBlocks: covered },
+    ...lowered && control && { control: { ...control, bindings: control.bindings.map((binding) => ({ ...binding, coveredBlocks: under(binding.coveredBlocks) })) } },
+  }
 }
