@@ -197,9 +197,12 @@ export interface MergedEntry {
  */
 export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Entry[], differences: readonly StreamDifference[] = [], cutOff?: ReadonlySet<string>,
   onMerged?: (entry: Entry, merged: number, at: MergedEntry) => Entry, suffix = false): Steps<StreamMerge> {
-  const cut = cutOffEntries(stream, cutOff)
   const left = yield* units(record)
-  const right = yield* units(stream)
+  // A page is aligned with no more of the stream than its alignment can reach, the end of it (`reachedFrom`): a later
+  // page of a long conversation costs what the page does, not what the stream does.
+  const from = suffix ? reachedFrom(stream, left.length + MAX_STREAM_DIFFERENCES + 2) : 0
+  const cut = cutOffEntries(stream, cutOff, from)
+  const right = yield* units(stream, from)
   // A prompt of a request Mako's log cut off, which its harness declares its record never keeps, is no record prompt's
   // other side, however its words read: a retry saying the same is the request the record holds (Devin 3000.12.17's
   // failed turn, then the same message sent again).
@@ -211,7 +214,11 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
   // A page of the record that begins after the stream does ends where the stream ends: it is aligned from its end, so
   // where two alignments find as many items alike, its items stand for the stream's latest rather than for an earlier
   // turn's that read alike (a page beginning inside a turn, whose words a turn before it said too).
-  const steps = suffix ? yield* alignedFromEnd(left.length, right.length, same) : yield* align(left.length, right.length, same)
+  // The whole record is aligned from its end as well: where two items alike could each be the other side's, the page
+  // and the whole pick the same one, so every desk names them alike however much of the history it read.
+  const aligned = yield* alignedFromEnd(left.length, right.length, same, suffix)
+  const steps = aligned && suffix ? yield* firstPairedBack(aligned, same,
+    (b) => declared(differences, "stream-only", stream[right[b]!.from]!, cut.has(right[b]!.from))) : aligned
   if (!steps) {
     const entries = [...record]
     if (onMerged) for (let index = 0; index < entries.length; index++) {
@@ -221,7 +228,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     return {
       entries,
       supplied: 0,
-      mismatches: [{ kind: "changed", type: record[0]?.type ?? stream[0]?.type ?? "text", stream: [...stream], record: [...record], at: 0 }],
+      mismatches: [{ kind: "changed", type: record[0]?.type ?? stream[from]?.type ?? "text", stream: stream.slice(from), record: [...record], at: from }],
       unaligned: true,
     }
   }
@@ -438,10 +445,10 @@ export function* recordSpanSteps(record: readonly Entry[], inherited: readonly E
  * keeps none), so it rides with the item before it: the record's is kept,
  * the stream's dropped, neither reported.
  */
-function* units(entries: readonly Entry[]): Steps<Unit[]> {
+function* units(entries: readonly Entry[], from = 0): Steps<Unit[]> {
   const found: Unit[] = []
-  for (let index = 0; index < entries.length; index++) {
-    if (index % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
+  for (let index = from; index < entries.length; index++) {
+    if ((index - from) % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
     const entry = entries[index]!
     const last = found.at(-1)
     if (last && drawsNothing(entry)) {
@@ -530,17 +537,17 @@ function sameCall(left: string, right: string): boolean {
 }
 
 /** The stream's entries in turns cut off under them: each turn holding a call that never returned a result. */
-function cutOffEntries(stream: readonly Entry[], requests: ReadonlySet<string> | undefined): Set<number> {
+function cutOffEntries(stream: readonly Entry[], requests: ReadonlySet<string> | undefined, from = 0): Set<number> {
   const cut = new Set<number>()
-  // One pass, copying nothing: a merge runs on every open, and most turns ended.
-  let start = 0
+  // One pass, copying nothing: a merge runs on every open, and most turns ended. From `from`, where a turn begins.
+  let start = from
   let cutHere = false
   const close = (end: number) => {
     if (cutHere) for (let index = start; index < end; index++) cut.add(index)
   }
-  for (let index = 0; index < stream.length; index++) {
+  for (let index = from; index < stream.length; index++) {
     const entry = stream[index]!
-    if (index > 0 && opensTurn(entry)) {
+    if (index > from && opensTurn(entry)) {
       close(index)
       start = index
       cutHere = false
@@ -666,31 +673,79 @@ function sameRef(left: RecordRef | undefined, right: RecordRef | undefined): boo
  * `same` says two agree; null past `MAX_STREAM_DIFFERENCES`. What both
  * start and end with is taken first, so two sides that agree cost one pass.
  */
-function* align(n: number, m: number, same: (a: number, b: number) => boolean, open = false): Steps<Step[] | null> {
+function* align(n: number, m: number, same: (a: number, b: number) => boolean, open = false, tails = !open): Steps<Step[] | null> {
   let head = 0
   while (head < n && head < m && same(head, head)) if (++head % ITEMS_PER_STEP === 0) yield
-  // `open`: the stream may go on past where the record ends, so their ends are no pair.
+  // `open`: the stream may go on past where the record ends, so their ends are no pair. `tails`: what both end with is
+  // taken first too, which picks, of items alike, the earliest at their end.
   let tail = 0
-  if (!open) while (tail < n - head && tail < m - head && same(n - 1 - tail, m - 1 - tail)) if (++tail % ITEMS_PER_STEP === 0) yield
+  if (tails && !open) while (tail < n - head && tail < m - head && same(n - 1 - tail, m - 1 - tail)) if (++tail % ITEMS_PER_STEP === 0) yield
   const steps: Step[] = []
   for (let index = 0; index < head; index++) steps.push({ kind: "same", record: index, stream: index })
   const middle = yield* diff(head, n - tail, head, m - tail, same, open)
   if (!middle) return null
-  steps.push(...middle)
+  for (const step of middle) steps.push(step)
   for (let index = tail; index > 0; index--) steps.push({ kind: "same", record: n - index, stream: m - index })
   return steps
 }
 
 /**
- * `align` from the two sides' ends, for a record that holds the end of the stream: of the shortest scripts, one whose
- * items alike are as late as they can be, and the stream's items before what the record holds cost nothing, so a page
- * of a long conversation's record aligns at the cost of the page.
+ * `align` from the two sides' ends: of the shortest scripts, one whose items alike are as late as they can be, the whole
+ * way back, so a page and the whole record pick alike. `open`, for a record that holds the end of the stream (a later
+ * page): the stream's items before what it holds cost nothing, and take no step.
  */
-function* alignedFromEnd(n: number, m: number, same: (a: number, b: number) => boolean): Steps<Step[] | null> {
-  const steps = yield* align(n, m, (a, b) => same(n - 1 - a, m - 1 - b), true)
+function* alignedFromEnd(n: number, m: number, same: (a: number, b: number) => boolean, open: boolean): Steps<Step[] | null> {
+  const steps = yield* align(n, m, (a, b) => same(n - 1 - a, m - 1 - b), open, false)
   if (!steps) return null
   return steps.reverse().map((step): Step => step.kind === "same" ? { kind: "same", record: n - 1 - step.record, stream: m - 1 - step.stream }
     : step.kind === "record" ? { kind: "record", record: n - 1 - step.record } : { kind: "stream", stream: m - 1 - step.stream })
+}
+
+/**
+ * `steps` of a later page aligned from its end, with its first items paired as the whole record's alignment pairs them.
+ * Aligned with an open end, pairing the page's first items with the stream's costs a step for each item only the
+ * stream holds between them and the first pair, and leaving them unpaired costs one each: past as many as they are,
+ * the shortest script leaves them, and the page names them by no block and leaves out what only the stream holds of
+ * their turn, where the whole record names them (Codex's warnings and retries, which its records never keep). From the
+ * first pair back, each record item before it pairs with the stream's item before, over those the harness declares
+ * only its stream holds (`streamOnly`), which go between as the stream's; the first that isn't alike stops it.
+ */
+function* firstPairedBack(steps: Step[], same: (a: number, b: number) => boolean, streamOnly: (b: number) => boolean): Steps<Step[]> {
+  const first = steps.findIndex((step) => step.kind === "same")
+  const pair = steps[first]
+  if (pair?.kind !== "same") return steps
+  const back: Step[] = []
+  let a = pair.record - 1
+  let b = pair.stream - 1
+  let items = 0
+  while (a >= 0 && b >= 0) {
+    if (++items % ITEMS_PER_STEP === 0) yield
+    if (same(a, b)) back.push({ kind: "same", record: a--, stream: b-- })
+    else if (streamOnly(b)) back.push({ kind: "stream", stream: b-- })
+    else break
+  }
+  // What it passed over before the first item it paired goes back to being before the page.
+  while (back.at(-1)?.kind === "stream") back.pop()
+  if (!back.length) return steps
+  const unpaired: Step[] = []
+  for (let record = 0; record <= a; record++) unpaired.push({ kind: "record", record })
+  return [...unpaired, ...back.reverse(), ...steps.slice(first)]
+}
+
+/**
+ * Where a later page's alignment begins in `stream`: far enough back that `reach` items (the page's, and every
+ * difference an alignment is attempted for) come after it, at a turn's start, so what's read from there (a turn cut
+ * off) reads as it does from the stream's start. A diff aligned from the end never reaches further back.
+ */
+function reachedFrom(stream: readonly Entry[], reach: number): number {
+  let starts = 0
+  for (let index = stream.length - 1; index > 0; index--) {
+    const entry = stream[index]!
+    // Each of these begins an item of its own (`units`); text and thinking may join the one before.
+    if (!drawsNothing(entry) && entry.type !== "text" && entry.type !== "thinking") starts++
+    if (starts >= reach && opensTurn(entry)) return index
+  }
+  return 0
 }
 
 function* diff(aFrom: number, aTo: number, bFrom: number, bTo: number, same: (a: number, b: number) => boolean, open = false): Steps<Step[] | null> {
@@ -731,9 +786,7 @@ function* diff(aFrom: number, aTo: number, bFrom: number, bTo: number, same: (a:
     }
   }
   if (found < 0) return null
-  // What the stream goes on with past the record's end, when it may (`open`).
   const steps: Step[] = []
-  for (let index = m - 1; index >= end; index--) steps.push({ kind: "stream", stream: bFrom + index })
   let x = n
   let y = end
   for (let d = found; d > 0; d--) {
