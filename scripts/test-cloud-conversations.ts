@@ -5745,6 +5745,35 @@ test("the list read's own devices call answering is no cloud answering again, so
   await router.dispose()
 })
 
+test("the cloud answering again gives the list's signs their reads back once for each failed read, not on each answer after", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  let requested: ((call: CloudCall) => void) | undefined
+  machine.account.sessionListings = async () => {
+    reads += 1
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    // The first read fails as another call does; the second, given by the cloud answering again, sees the cloud go
+    // and come back once more while it's out: that's no new failure of the list's, and gives nothing back.
+    requested?.({ route: "rules.read", outcome: "unreachable", ms: 15_000 })
+    if (reads === 2) requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
+    throw new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable")
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  machine.account.onThreadListings = () => () => {}
+  machine.account.onAccountAnswered = () => () => {}
+  machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
+  const { router } = conversations(machine.account, join(testScratch("mako-list-rearm-once-"), "conversations.json"))
+  await router.start()
+  await until("the first read", () => reads === 1)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
+  await until("the cloud answering again reads it", () => reads === 2)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(reads, 2, "the signs had their reads back once; the answer under that read is spent with it")
+  await router.dispose()
+})
+
 for (const [name, retryMs] of [["now", 0], ["in a day", 86_400_000]] as const)
   test(`a busy cloud that keeps saying to ask again ${name} has its time read once, never back to back`, async () => {
     const machine = await cloudMachine()
