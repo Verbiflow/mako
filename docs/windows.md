@@ -184,8 +184,10 @@ ext4 keep nanoseconds) moves neither. Its change time is as coarse and an in-pla
 would close it; the run reads that write at its next one. A run watches only the files its entries are written to
 (`entryPaths`): Codex's state database, where every Codex thread's name is kept, changes about ten times a turn, and
 each change told every watched Codex run to read its tail. A harness that keeps every session's entries in one database
-(OpenCode, Devin CLI, Cursor's desktop store and its SDK index) can't be narrowed that way: each of its runs is still
-told at every session's write there. `packages/sessions/test/held-writes.mjs` feeds the catalog the sequences a Windows
+(OpenCode, Devin CLI, Cursor's desktop store and its SDK index) can't be narrowed that way, so a write to one of those
+files is checked first: the watched sessions' stamps are read in one query by key (`statShared`) and only the runs whose
+stamp moved are told (`docs/providers.md`, `packages/sessions/test/shared-store-moves.mjs`).
+`packages/sessions/test/held-writes.mjs` feeds the catalog the sequences a Windows
 watch and a macOS watch report, `packages/sessions/test/write-watches.mjs` drives the watch through replaced, missing
 and failed files, and `scripts/test-followed-run-writes.ts` drives a run's watch end to end.
 
