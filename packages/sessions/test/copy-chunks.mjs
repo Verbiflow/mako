@@ -671,20 +671,73 @@ test("a sweep from outside a host stops at its next turn once the host opens the
     let host
     let pushing
     let asked = 0
-    const until = async () => {
+    const watch = terminal.ownersWatch()
+    const held = watch.held.bind(watch)
+    watch.held = async () => {
       // After the sweep's first turn, a host opens: its push carries the newest version, and a capture supersedes it.
       if ((asked += 1) === 2) {
         host = openStore(folder, "store", COPIES)
         pushing = await heldPush(new RecordSync(host, remote, { soleWriter: true }), remote)
         await copy.write(host, 1)
       }
-      return (await terminal.heldElsewhere()) !== null
+      return held()
     }
-    const swept = await terminal.supersede({ until })
-    assert.equal(swept.stopped, true, "stopped at the turn after the host opened")
+    const swept = await terminal.supersede({ watch })
+    assert.equal(swept.stopped?.standing, "held", "stopped at the turn after the host opened")
     assert.equal(swept.versions, 16, "one turn's drops")
-    const held = versionsHeld(host)
-    assert.ok(held.includes(39) && held.includes(40), `the version the push carries and the newest stay (${held})`)
+    const kept = versionsHeld(host)
+    assert.ok(kept.includes(39) && kept.includes(40), `the version the push carries and the newest stay (${kept})`)
+    await terminal.close()
+    pushing.door.go()
+    assert.ok((await pushing.push).report)
+    assert.deepEqual(await host.verify(), [])
+    await host.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a sweep from outside a host stops in its turn when the host pins after the turn's check, its capture holding the store", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-in-turn-"))
+  try {
+    const remote = new Gated("account/devices/d1/copies")
+    const copy = new Copy(folder)
+    await keptEvery(folder, copy, remote, 5, 0)
+    const terminal = openStore(folder, "store", COPIES)
+    // A host whose capture waits in its write transaction, once `gated`, until let go.
+    let gated = false
+    let reached
+    let release
+    const reaching = new Promise((resolve) => (reached = resolve))
+    const gate = new Promise((resolve) => (release = resolve))
+    const host = openStore(folder, "store", { ...COPIES, step: async (step) => {
+      if (!gated || step !== "versioned") return
+      reached()
+      await gate
+    } })
+    let pushing
+    let capturing
+    let asked = 0
+    const watch = terminal.ownersWatch()
+    const held = watch.held.bind(watch)
+    watch.held = async () => {
+      const answer = await held()
+      // Just after the turn's check answered: the host's push takes its lock and pins the newest version, and its
+      // capture superseding it holds the store's write lock, so the turn waits for it to commit.
+      if ((asked += 1) === 1) {
+        pushing = await heldPush(new RecordSync(host, remote, { soleWriter: true }), remote)
+        gated = true
+        capturing = copy.write(host, 1)
+        await reaching
+        setTimeout(release, 300)
+      }
+      return answer
+    }
+    const swept = await terminal.supersede({ watch })
+    await capturing
+    assert.equal(swept.stopped?.standing, "held", "stopped in the turn, before dropping anything")
+    assert.equal(swept.versions, 0)
+    assert.deepEqual(versionsHeld(host), [0, 4, 5], "the account's version, the one the push carries, and the newest")
     await terminal.close()
     pushing.door.go()
     assert.ok((await pushing.push).report)

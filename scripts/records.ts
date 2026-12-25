@@ -172,7 +172,8 @@ if (command === "supersede") {
   try {
     stopped = await copiesStore.heldElsewhere()
     if (!stopped) {
-      const dropped = await copiesStore.supersede({ until: async () => (stopped = await copiesStore.heldElsewhere()) !== null })
+      const dropped = await copiesStore.supersede({ watch: copiesStore.ownersWatch() })
+      stopped = dropped.stopped ?? null
       console.log(`${dropped.versions} superseded versions of ${dropped.units} units dropped in ${dropped.ms} ms${dropped.stopped ? ", then stopped" : ""}`)
       // The chunks only what was dropped named: a repack now could drop what a push of a host that opened meanwhile carries.
       stopped ??= await copiesStore.heldElsewhere()

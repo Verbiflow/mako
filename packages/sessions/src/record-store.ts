@@ -7,7 +7,7 @@ import { chunkHash, HASH_BYTES } from "./record-chunks.js"
 import type { RecordRoot, RecordRow } from "./harness-records.js"
 import { decodeRow, rowKeyOf } from "./record-rows.js"
 import { NativeStores } from "./read-only-sqlite.js"
-import { heldByAnother, type OwnerLock } from "./record-intents.js"
+import { type OwnerLock, OwnersWatch } from "./record-intents.js"
 import { STREAMS_ROOT } from "./record-streams.js"
 import { DROPPED, repackStore, type RepackOptions, type RepackReport } from "./record-repack.js"
 import { planSupersede, type SupersedePlan } from "./record-supersede.js"
@@ -106,8 +106,8 @@ const SWEEP_READ_A_TURN = 256
 const SWEEP_DROPS_A_TURN = 16
 const SweptRowSchema = z.lazy(() => z.object({ unit: z.number(), seq: z.number() }))
 /** What a sweep of superseded versions dropped. */
-/** What a sweep dropped; `stopped` when its `until` said to stop before its end (`RecordStore.supersede`). */
-export type SweepReport = { versions: number; units: number; ms: number; stopped?: true }
+/** What a sweep dropped; `stopped`, the lock that stopped it before its end (`RecordStore.supersede`). */
+export type SweepReport = { versions: number; units: number; ms: number; stopped?: OwnerLock }
 
 // Mako's index, as its rows read back.
 
@@ -1072,7 +1072,12 @@ export class RecordStore extends RecordStoreCapture {
    * only in its own memory, so a sweep from outside it (`records supersede`) would drop it.
    */
   heldElsewhere(): Promise<OwnerLock | null> {
-    return heldByAnother(this.folder, this.owner.id)
+    return this.ownersWatch().held()
+  }
+
+  /** The owners' locks but this store's own, as a sweep from outside a running host watches them (`supersede`). */
+  ownersWatch(): OwnersWatch {
+    return new OwnersWatch(this.folder, this.owner.id)
   }
 
   /** What `supersede` would drop and give back, read only (`planSupersede`). */
@@ -1090,44 +1095,53 @@ export class RecordStore extends RecordStoreCapture {
    * (`SUPERSEDED`). One cut short begins again from the first: what it dropped is gone, so it reads again only the
    * versions it keeps, a copy's newest and the account's.
    *
-   * `until`, asked in the store's turn before each of the sweep's, stops it there when true: a sweep from outside a
-   * running host (`records supersede`) can't see what that host's pushes carry, so it stops once one holds the store
-   * (`heldElsewhere`), whenever in the sweep it opens.
+   * `watch`: a sweep from outside a running host (`records supersede`) can't see what that host's pushes carry, so it
+   * stops once one holds the store, whenever in the sweep it opens (`OwnersWatch`): asked before each turn, and again
+   * in the turn's transaction, before it drops anything.
    */
-  async supersede(options: { until?: () => Promise<boolean> } = {}): Promise<SweepReport> {
+  async supersede(options: { watch?: OwnersWatch } = {}): Promise<SweepReport> {
     this.writable()
     const started = Date.now()
     const units = new Set<number>()
     let after = { unit: -1, seq: -1 }
     let versions = 0
+    const { watch } = options
     for (;;) {
-      const swept = await this.serially(async () => (await options.until?.()) ? null : this.written(() => {
-        const rows = SweptRowSchema.array().parse(this.prepared("SELECT unit, seq FROM versions WHERE (unit, seq) > (?, ?) ORDER BY unit, seq LIMIT ?").all(after.unit, after.seq, SWEEP_READ_A_TURN))
-        // A unit's newest whole version, and what of it stays, indexed only once something of the unit is dropped.
-        const wholes = new Map<number, { seq: number; chunks: Uint8Array; staying?: ChunkListIndex } | null>()
-        let dropped = 0
-        let read = 0
-        for (const row of rows) {
-          read += 1
-          after = row
-          let whole = wholes.get(row.unit)
-          if (whole === undefined) {
-            const newest = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(row.unit))
-            whole = newest ? { seq: newest.seq, chunks: newest.chunks } : null
-            wholes.set(row.unit, whole)
+      const swept = await this.serially(async () => {
+        const held = await watch?.held()
+        if (held) return { stopped: held }
+        return this.written(() => {
+          const rows = SweptRowSchema.array().parse(this.prepared("SELECT unit, seq FROM versions WHERE (unit, seq) > (?, ?) ORDER BY unit, seq LIMIT ?").all(after.unit, after.seq, SWEEP_READ_A_TURN))
+          // A host that opened since the watch last asked: any capture of its superseding what it pinned committed before this
+          // transaction began, after the host's lock file was made.
+          const named = watch?.named()
+          if (named) return { stopped: { path: named, standing: "held" as const } }
+          // A unit's newest whole version, and what of it stays, indexed only once something of the unit is dropped.
+          const wholes = new Map<number, { seq: number; chunks: Uint8Array; staying?: ChunkListIndex } | null>()
+          let dropped = 0
+          let read = 0
+          for (const row of rows) {
+            read += 1
+            after = row
+            let whole = wholes.get(row.unit)
+            if (whole === undefined) {
+              const newest = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(row.unit))
+              whole = newest ? { seq: newest.seq, chunks: newest.chunks } : null
+              wholes.set(row.unit, whole)
+            }
+            if (!whole || row.seq >= whole.seq || this.remoteHeld(row.unit, row.seq)) continue
+            if (this.dropVersion(row.unit, row.seq, (whole.staying ??= new ChunkListIndex(whole.chunks)))) {
+              dropped += 1
+              units.add(row.unit)
+            }
+            if (dropped === SWEEP_DROPS_A_TURN) break
           }
-          if (!whole || row.seq >= whole.seq || this.remoteHeld(row.unit, row.seq)) continue
-          if (this.dropVersion(row.unit, row.seq, (whole.staying ??= new ChunkListIndex(whole.chunks)))) {
-            dropped += 1
-            units.add(row.unit)
-          }
-          if (dropped === SWEEP_DROPS_A_TURN) break
-        }
-        const ended = rows.length < SWEEP_READ_A_TURN && read === rows.length
-        if (ended) this.prepared("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(SUPERSEDED, SUPERSEDED_ALL)
-        return { dropped, ended }
-      }))
-      if (!swept) return { versions, units: units.size, ms: Date.now() - started, stopped: true }
+          const ended = rows.length < SWEEP_READ_A_TURN && read === rows.length
+          if (ended) this.prepared("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(SUPERSEDED, SUPERSEDED_ALL)
+          return { dropped, ended }
+        })
+      })
+      if ("stopped" in swept) return { versions, units: units.size, ms: Date.now() - started, stopped: swept.stopped }
       versions += swept.dropped
       if (swept.ended) break
       await new Promise((resolve) => setImmediate(resolve))
