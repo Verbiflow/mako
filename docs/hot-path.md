@@ -58,7 +58,18 @@ record alike (`heldByBase`). Nothing is read for it and nothing is awaited
 between the check and the cover, so a block said meanwhile is never covered
 unchecked; one the base doesn't hold, such as a note Mako gave, stays after
 the base, and the blocks before it are covered all the same
-(`scripts/test-record-merge-pending.ts`).
+(`scripts/test-record-merge-pending.ts`). The base can't tell a block from
+one said in its place, though: a batch that withdraws an answer the base
+covers and says another left the base holding the one withdrawn, shown with
+the new one after it, and no refresh merged while the new one stood past the
+count. The host marks such a batch (`withdrawnUnderBase`), and while the mark
+stands and a block stands past the count, a refresh reads the record: what the
+record holds past the count is covered with the merge, and while the record
+holds less nothing merges and the next refresh reads again. That is one record
+read per refresh, shared by the windows refreshing at once, only between such
+a batch and the merge that clears the mark; an ordinary refresh never reads
+for it. The mark is the host's alone: a host that restarts before the merge
+shows the withdrawn block until the next turn's end merges the record.
 The conversation's history page the merge makes (`base`, up to 512 entries) is the
 page before with the turn's entries added: a window or another host over a
 direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)

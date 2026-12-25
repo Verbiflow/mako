@@ -962,16 +962,20 @@ export class LiveSources {
     const nativeId = binding?.nativeId ?? base?.ref.nativeId
     const provider = binding?.provider ?? base?.ref.harness
     const path = recorded && nativeId && provider ? this.located({ harness: provider, nativeId, path: recorded }) : recorded
-    const covered = completing ? resident.snapshot.blocks.length : binding?.coveredBlocks ?? 0
+    let covered = completing ? resident.snapshot.blocks.length : binding?.coveredBlocks ?? 0
     // Past what the record covers, only the notices a session gives as it opens (Codex's sandbox warning on every
     // Linux start) can stand while it's read: no turn wrote them, so the record hasn't moved past them.
     const uncovered = resident.snapshot.blocks.slice(covered)
     const onlyOpening = uncovered.every((block) => block.type === "event" && block.setup === true)
+    // A batch withdrew a block the base covers, and another stands past the count: the base still holds the one
+    // withdrawn, which the base alone can't tell from the one said in its place. The record can, so it's read, and
+    // what it holds past the count is covered with the merge (`heldIn`); while it holds less, nothing merges.
+    const withdrawnUnder = !completing && !onlyOpening && resident.withdrawnUnderBase === true
     // A fork that hasn't opened a session of its own has only the copy it began from: its parent's record goes on past the fork.
     if (!path || !nativeId || ((!completing) && (resident.opening || resident.transferring)) || (isFork(resident.snapshot) && !binding) ||
         resident.snapshot.session.status === "running" ||
         resident.snapshot.requests.some((request) => request.status === "dispatching") ||
-        (!completing && resident.snapshot.blocks.length > 0 && (!binding?.includesBase || !onlyOpening)))
+        (!completing && resident.snapshot.blocks.length > 0 && (!binding?.includesBase || (!onlyOpening && !withdrawnUnder))))
       return this.access.snapshot(id)
     const pending = this.refreshes.get(id)
     if (pending) return pending
@@ -991,6 +995,11 @@ export class LiveSources {
           return this.access.stamp(resident.snapshot)
         if (completing && latest.ref.copyOnly) return this.access.stamp(resident.snapshot)
         if (recovering && (latest.preview || latest.unread?.length)) return this.access.stamp(resident.snapshot)
+        if (withdrawnUnder) {
+          const held = heldIn(latest.entries, before.blocks, covered, provider)
+          if (!before.blocks.slice(held).every((block) => block.type === "event" && block.setup === true)) return this.access.stamp(resident.snapshot)
+          covered = held
+        }
         const sameRevision = base && (resident.snapshot.baseCoveredBlocks ?? 0) === covered && latest.checkpoint !== undefined && latest.checkpoint === base.checkpoint &&
           latest.translator === base.translator &&
           latest.ref.bytes === base.ref.bytes && latest.ref.revision === base.ref.revision &&
@@ -1047,7 +1056,9 @@ export class LiveSources {
             await resident.journal.writeAhead(refreshed)
             if (!current()) return this.access.stamp(resident.snapshot)
           }
-          resident.snapshot = next
+          // What the record held past the count is covered by the binding too, as `heldByBase` covers it.
+          resident.snapshot = withdrawnUnder ? coveredTo(next, covered) : next
+          resident.withdrawnUnderBase = false
           this.access.flush(resident)
           if (completing) { completion?.applied(); if (recovering) recovery?.applied() }
           // A block the record held before was compared then; the record standing alone is one finding.
@@ -1369,21 +1380,30 @@ function heldByBase(resident: Resident): number | undefined {
   if (blocks.slice(covered).every((block) => block.type === "event" && block.setup === true)) return undefined
   if (alignedWith.get(blocks) === base) return undefined
   alignedWith.set(blocks, base)
+  const held = heldIn(base.entries, blocks, covered, base.ref.harness)
+  return held > covered ? held : undefined
+}
+
+/**
+ * How far `entries`, a record's, hold `blocks` past `covered`: up to the first block past the count that pairs with
+ * nothing, with another entry, or out of order, or an opening notice or a block the harness never records; `covered`
+ * when none past it is held, or the blocks can't be aligned with the record's tail.
+ */
+function heldIn(entries: readonly Entry[], blocks: readonly Entry[], covered: number, harness: string): number {
   // From the last covered call, or the prompt: a text run after it folds into one unit on both sides, and only the
   // turn's tail is aligned, however long the turn.
   let from = covered - 1
   while (from > 0 && blocks[from]!.type !== "tool" && blocks[from]!.type !== "user") from--
   const anchor = blocks[from]!
-  let start = base.entries.length - 1
-  while (start >= 0 && !anchors(base.entries[start]!, anchor)) start--
-  if (start < 0) return undefined
-  const record = base.entries.slice(start)
+  let start = entries.length - 1
+  while (start >= 0 && !anchors(entries[start]!, anchor)) start--
+  if (start < 0) return covered
+  const record = entries.slice(start)
   const stream = blocks.slice(from)
-  if (record.some((entry) => isPaged(entry)) || stream.some((block) => isPaged(block))) return undefined
-  const differences = streamDifferences(base.ref.harness)
+  if (record.some((entry) => isPaged(entry)) || stream.some((block) => isPaged(block))) return covered
+  const differences = streamDifferences(harness)
   const merge = mergeStream(record, stream, differences)
-  if (merge.unaligned) return undefined
-  // Held up to the first block past the count that pairs with nothing, with another entry, or out of order.
+  if (merge.unaligned) return covered
   let held = blocks.length
   for (const mismatch of merge.mismatches)
     if (mismatch.kind !== "record-only" && mismatch.at + mismatch.stream.length > covered - from) held = Math.min(held, from + mismatch.at)
@@ -1391,7 +1411,7 @@ function heldByBase(resident: Resident): number | undefined {
     const block = blocks[index]!
     if ((block.type === "event" && block.setup === true) || declaredStreamOnly(differences, block)) held = index
   }
-  return held > covered ? held : undefined
+  return held
 }
 
 /** Whether a base `entry` is where the record holds `block`: the same call, or, for a prompt, the record's last one. */
