@@ -23,6 +23,7 @@ import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promise
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { Agent as HttpsAgent } from "node:https"
 import { connect, createServer as createTcpServer, Socket } from "node:net"
+import { createServer as createTlsServer, rootCertificates } from "node:tls"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -30,7 +31,7 @@ import { after } from "node:test"
 import { test } from "./lib/test-share.ts"
 import diagnosticsChannel from "node:diagnostics_channel"
 import { setTimeout as delay } from "node:timers/promises"
-import { Pool, Response as UndiciResponse, fetch as undiciFetch } from "undici"
+import { Agent as UndiciAgent, getGlobalDispatcher, Pool, Response as UndiciResponse, fetch as undiciFetch, setGlobalDispatcher } from "undici"
 import WebSocket, { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
 import {
@@ -67,11 +68,12 @@ import { DirectWatchers, type DirectSink } from "@mako/host/transport/direct-ser
 import { unreservedNumbers } from "@mako/host/base/update-numbers"
 import { DIRECT_KEPT, KeptUpdates } from "@mako/host/transport/kept-updates"
 import { DirectTailSchema } from "@mako/host/contracts/direct-routes"
-import { certificateFingerprint } from "@mako/host/transport/direct-cert"
+import { certificateFingerprint, makeDirectCertificate } from "@mako/host/transport/direct-cert"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, noticeIdOf, type TreeEdge } from "@mako/protocol/tree-notices"
 import { QuietNoteSchema, type QuietNote } from "@mako/protocol/handoff"
 import { MOVE_REASON_MAX, MoveHandOverRequestSchema, MoveRefuseRequestSchema } from "@mako/protocol/moves"
 import { AdmissionRefusedError, CloudRecoveryError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import { HostStopping } from "@mako/host/base/host-stopping"
 import { HandoffSchema, type Handoff } from "@mako/host/contracts/thread-execution"
 import { accountEventClock, FileAccountEventCursors, memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
@@ -116,10 +118,16 @@ const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.jso
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing }: {
+async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply, listing, checkpointRead, reserving, answering }: {
   preferences?: (device: string) => Promise<number>
   /** Answers each `GET /v1/sessions` itself (its `nth` from 0), as a slow path delivers it; an empty list at once without. */
   listing?: (response: ServerResponse, nth: number) => Promise<void>
+  /** Answers a `GET` of a Thread's checkpoint itself, as a slow path delivers it. */
+  checkpointRead?: (response: ServerResponse) => Promise<void>
+  /** Answers a `POST` reserving a cloud Fin itself, as a slow path delivers it. */
+  reserving?: (response: ServerResponse) => Promise<void>
+  /** Answers any request itself where it gives a promise (by its method and path), before the fake's own routes. */
+  answering?: (method: string, path: string, response: ServerResponse) => Promise<void> | undefined
   withdrawal?: () => Promise<number>
   variableReply?: (device: string) => Promise<number>
   runtimeEnrolled?: Promise<void>
@@ -207,6 +215,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     const url = new URL(request.url ?? "/", "http://cloud")
     calls.push(`${request.method} ${url.pathname}`)
     correlations.push(request.headers["x-mako-correlation-id"])
+    const answered = answering?.(request.method ?? "GET", url.pathname, response)
+    if (answered) return answered
     const send = (status: number, body?: string) => {
       response.writeHead(status, { "content-type": "application/json" }).end(body)
     }
@@ -269,6 +279,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
       const status = await preferences(caller.id)
       return send(status, JSON.stringify({ revision: 0, preferences: {} }))
     }
+    if (request.method === "POST" && url.pathname === "/v1/cloud/fins/reserve" && reserving) return reserving(response)
     if (request.method === "POST" && ["/v1/cloud/fins/reserve", "/v1/cloud/fins/cancel"].includes(url.pathname)) {
       const limits = await finLimits?.()
       return limits ? send(200, JSON.stringify({ ok: false, reason: "slots", limits })) : send(404)
@@ -366,6 +377,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
       return send(200, JSON.stringify({ note: body.note, threads: body.threads.map((each: { thread: string }) => ({ thread: each.thread, accepted: true })) }))
     }
     const checkpoint = /^\/v1\/threads\/[\w-]+\/records\/checkpoints\/([0-9a-f]{64})$/.exec(url.pathname)
+    if (checkpoint && request.method === "GET" && checkpointRead) return checkpointRead(response)
     if (checkpoint && (request.method === "HEAD" || request.method === "PUT")) {
       // A store's passing failure, as its internal error answered once.
       if (options.failCheckpoints > 0) {
@@ -902,12 +914,21 @@ test("after a sleep, a call to the cloud never waits on a pooled connection the 
   assert.match(String(stranded?.reached), /^went out after \d+ ms on a connection kept from \d+ calls \(open \d+ ms, quiet \d+ ms since its last answer\); no answer in \d+ ms$/, JSON.stringify(stranded))
 })
 
-test("the account's list is read to its end however long it takes while it keeps arriving, and fails once it stops", { timeout: 40_000 }, async () => {
-  // As on a 64 kbit/s link: a list a few hundred rows long arrives over 18 s, longer than a call waits for its answer
-  // to begin (15 s). Beside it, a list whose bytes stop partway. One deadline over headers and body failed the first.
-  const sent = { moving: 0, stalled: 0 }
+test("the account's list and a checkpoint are read to their ends while they keep arriving; a stall, or no answer, fails", { timeout: 40_000 }, async () => {
+  // As on a 64 kbit/s link: a list a few hundred rows long, and a move's checkpoint, each arrive over 18 s, longer than
+  // a call waits for its answer to begin (15 s). Beside them, a list whose bytes stop partway, and one never answered.
+  // One deadline over headers and body failed the first two.
+  const sent = { moving: 0, stalled: 0, checkpoint: 0 }
+  const trickle = async (response: ServerResponse, count: (bytes: number) => void) => {
+    for (let at = 0; at < 36; at += 1) {
+      await sleep(500)
+      response.write("x".repeat(1_000))
+      count(1_000)
+    }
+  }
   const cloud = await fakeCloud({
     listing: async (response, nth) => {
+      if (nth === 2) return // never answered: the call's own deadline ends it
       response.writeHead(200, { "content-type": "application/json" })
       response.write(`{"seq":7,"sessions":[],"archived":[],"pad":"`)
       if (nth === 1) {
@@ -915,32 +936,81 @@ test("the account's list is read to its end however long it takes while it keeps
         sent.stalled = 1_000
         return
       }
-      for (let at = 0; at < 36; at += 1) {
-        await sleep(500)
-        response.write("x".repeat(1_000))
-        sent.moving += 1_000
-      }
+      await trickle(response, (bytes) => { sent.moving += bytes })
       response.end(`"}`)
     },
+    checkpointRead: async (response) => {
+      response.writeHead(200, { "content-type": "application/octet-stream" })
+      await trickle(response, (bytes) => { sent.checkpoint += bytes })
+      response.end()
+    },
   })
-  const mac = await signedIn(cloud)
+  const lines: Array<Record<string, string | number | boolean>> = []
+  const reported: DiagnosticEvents["cloud.request"][] = []
+  const answers: DiagnosticEvents["cloud.answer"][] = []
+  const ours = (route: string) => route === "sessions.list" || route === "moves.checkpoint-read"
+  const mac = await signedIn(cloud, {
+    log: (message, fields) => message === "cloud request" && ours(String(fields?.route)) && void lines.push(fields ?? {}),
+    onRequest: (call) => ours(call.route) && void reported.push(call),
+    onAnswer: (body) => void answers.push(body),
+  })
   const started = performance.now()
   const moving = mac.accounts.sessionListings().then((listing) => ({ listing, ms: performance.now() - started }))
   await waitFor(() => sent.moving > 0, "the first list's bytes")
   const stalledAt = performance.now()
   const stalled = mac.accounts.sessionListings().then(() => ({ ms: -1 }), (error: Error) => ({ error, ms: performance.now() - stalledAt }))
+  await waitFor(() => sent.stalled > 0, "the second list's bytes")
+  const unansweredAt = performance.now()
+  const unanswered = mac.accounts.sessionListings().then(() => ({ ms: -1 }), (error: Error) => ({ error, ms: performance.now() - unansweredAt }))
+  const file = join(scratch, `checkpoint-${randomUUID()}`)
+  const checkpoint = mac.accounts.readCheckpoint("t-1", "a".repeat(64), file)
+
   const slow = await moving
   assert.equal(slow.listing.seq, 7)
   assert.equal(sent.moving, 36_000)
   assert.ok(slow.ms > 17_000, `the list took ${Math.round(slow.ms)} ms, longer than 15 s`)
+  await checkpoint
+  assert.equal((await stat(file)).size, 36_000, "the checkpoint is written whole")
+
   const stop = await stalled
   assert.ok("error" in stop, "a list whose bytes stopped fails")
-  assert.match(stop.error.message, /stopped arriving: nothing for 15 seconds after \d+ bytes/)
+  // Its words say what happened and nothing a person can't use; how far it got is in the call's line.
+  assert.equal(stop.error.name, "CloudAccountError")
+  assert.equal(stop.error.message, "The Mako cloud's answer stopped arriving.")
   assert.ok(stop.ms < 18_000, `it failed ${Math.round(stop.ms)} ms after it was asked, soon after its bytes stopped`)
+
+  const none = await unanswered
+  assert.ok("error" in none, "a list never answered fails")
+  assert.match(none.error.message, /^The Mako cloud didn't answer within 1[5-7] seconds\.$/)
+  assert.ok(none.ms >= 14_900 && none.ms < 18_000, `it failed ${Math.round(none.ms)} ms after it was asked`)
+
+  // Each call is reported once, as its answer begins, by its status; a body that stalls is its own event under the
+  // call's ID. The lines say more: the slow list how long its body took, the stalled one what it got and how it stopped.
+  const line = (body: string) => lines.filter((each) => each.route === "sessions.list" && each.body === body)
+  assert.equal(line("done").length, 1)
+  assert.equal(line("done")[0]?.stage, "body")
+  assert.equal(line("done")[0]?.outcome, "ok")
+  assert.ok(Number(line("done")[0]?.elapsedMs) > 17_000, "the slow list's body line counts its body's time")
+  assert.equal(line("stalled").length, 1)
+  assert.equal(line("stalled")[0]?.outcome, "stalled")
+  assert.equal(line("stalled")[0]?.stall, "silent")
+  assert.equal(line("stalled")[0]?.status, 200)
+  assert.ok(Number(line("stalled")[0]?.receivedBytes) >= 1_000)
+  const lists = reported.filter((call) => call.route === "sessions.list")
+  assert.deepEqual(lists.map((call) => call.outcome).sort(), ["ok", "ok", "unreachable"], "three calls, each reported once")
+  assert.deepEqual(reported.filter((call) => call.route === "moves.checkpoint-read").map((call) => call.outcome), ["ok"])
+  assert.equal(answers.length, 1, "only the stalled body is an answer's event")
+  const [stalledBody] = answers
+  assert.deepEqual({ ...stalledBody, receivedBytes: 0, ms: 0 }, { route: "sessions.list", outcome: "stalled", stall: "silent", status: 200, receivedBytes: 0, ms: 0, correlationId: stalledBody?.correlationId })
+  assert.ok(stalledBody && stalledBody.receivedBytes >= 1_000 && stalledBody.ms > 15_000)
+  assert.ok(lists.some((call) => call.correlationId === stalledBody?.correlationId && call.outcome === "ok"), "under the ID its call was reported with")
 })
 
-test("an answer's body is timed by its progress: its headers by their deadline, a stall promptly, a slow reader never", async () => {
-  const stallMs = 300
+test("an answer's body is timed by its progress: its headers by their deadline, a stall or a trickle promptly, a slow reader never", { timeout: 30_000 }, async () => {
+  // As ANSWER_STALL_MS and ANSWER_SLOWEST, scaled down: 15 s becomes 600 ms, a minute's grace 1.5 s, 1 KB a second
+  // a byte a millisecond.
+  const stallMs = 600
+  const slowest = { graceMs: 1_500, bytesPerSecond: 1_000 }
   const chunks: Array<{ wait: number; bytes: number } | "stall"> = []
   const server = createServer(async (_request, response) => {
     const plan = chunks.splice(0)
@@ -949,6 +1019,7 @@ test("an answer's body is timed by its progress: its headers by their deadline, 
     for (const step of plan) {
       if (step === "stall") return
       await sleep(step.wait)
+      if (response.destroyed) return
       response.write(Buffer.alloc(step.bytes, 1))
     }
     response.end()
@@ -959,16 +1030,19 @@ test("an answer's body is timed by its progress: its headers by their deadline, 
   // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const pool = new Pool(url)
-  after(() => pool.close())
+  after(() => pool.destroy())
   const read = (headersMs: number) => timedByProgress((signal) => undiciFetch(url, { signal, dispatcher: pool }), {
     headersBy: AbortSignal.timeout(headersMs),
     stallMs,
+    slowest,
     rebuild: (body, from) => new UndiciResponse(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
-    stalled: ({ received }) => new Error(`stalled after ${received} bytes`),
+    stalled: ({ kind, received }) => new Error(`${kind} after ${received} bytes`),
+    unread: () => new Error("never read"),
   })
   const bytesOf = async (response: Awaited<ReturnType<typeof read>>) => (await response.arrayBuffer()).byteLength
 
-  // Moving: twelve chunks 150 ms apart take 1.8 s, six times the stall deadline and longer than the headers' 1 s.
+  // Moving: twelve chunks 150 ms apart take 1.8 s, three times the stall deadline, past the grace and longer than the
+  // headers' 1 s; each chunk earns more time than it took.
   chunks.push(...Array.from({ length: 12 }, () => ({ wait: 150, bytes: 512 })))
   const moving = await read(1_000)
   assert.equal(moving.status, 200)
@@ -978,23 +1052,365 @@ test("an answer's body is timed by its progress: its headers by their deadline, 
   chunks.push({ wait: 0, bytes: 100 }, { wait: 50, bytes: 100 }, "stall")
   const stalled = await read(1_000)
   const asked = performance.now()
-  await assert.rejects(bytesOf(stalled), /stalled after 200 bytes/)
+  await assert.rejects(bytesOf(stalled), /silent after 200 bytes/)
   const failedIn = performance.now() - asked
-  assert.ok(failedIn >= stallMs && failedIn < stallMs + 400, `it failed ${Math.round(failedIn)} ms in`)
+  assert.ok(failedIn >= stallMs && failedIn < stallMs + 1_000, `it failed ${Math.round(failedIn)} ms in`)
 
-  // A reader that waits longer than the stall deadline between reads while the bytes are already here isn't failed.
+  // A trickle: a byte every 560 ms, each within the stall deadline (as a byte every 14 s against 15 s), fails once its
+  // waiting passes the grace and what its bytes earned. A body timed by its stalls alone read all twenty, for 11 s.
+  chunks.push(...Array.from({ length: 20 }, () => ({ wait: 560, bytes: 1 })))
+  const trickle = await read(1_000)
+  const trickled = performance.now()
+  await assert.rejects(bytesOf(trickle), /slow after [1-3] bytes/)
+  const cutIn = performance.now() - trickled
+  assert.ok(cutIn >= slowest.graceMs && cutIn < slowest.graceMs + 1_000, `the trickle was cut ${Math.round(cutIn)} ms in`)
+
+  // A reader that waits longer than the stall deadline and the grace between reads while the bytes are already here
+  // isn't failed: neither clock runs while nothing waits on the network.
   chunks.push({ wait: 0, bytes: 64 }, { wait: 0, bytes: 64 })
   const patient = await read(1_000)
   const reader = patient.body!.getReader()
   const first = await reader.read()
   let total = first.value?.byteLength ?? 0
-  await sleep(stallMs * 3)
+  await sleep(slowest.graceMs + stallMs)
   for (let next = await reader.read(); !next.done; next = await reader.read()) total += next.value.byteLength
   assert.equal(total, 128)
 
   // No headers: the headers' deadline ends it as before, with its own error.
   chunks.push("stall")
   await assert.rejects(read(200), { name: "TimeoutError" })
+})
+
+test("an answer nobody reads, or reads and cancels, lets its connection go", { timeout: 20_000 }, async () => {
+  // One connection, a 4 MB answer a paused reader can't take whole: the next call needs that connection back. A body
+  // nobody reads held it for as long as the process ran, its stream locked to the timing so neither undici's
+  // collection of a dropped answer nor its body timeout let it go.
+  const stallMs = 400
+  let served = 0
+  const server = createServer((request, response) => {
+    served += 1
+    if (request.url === "/small") return response.end("{}")
+    response.writeHead(200, { "content-type": "application/octet-stream" })
+    response.end(Buffer.alloc(4 * 1024 * 1024, 1))
+  })
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  after(() => { server.closeAllConnections(); server.close() })
+  // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const pool = new Pool(url, { connections: 1 })
+  after(() => pool.destroy())
+  const read = (path: string) => timedByProgress((signal) => undiciFetch(`${url}${path}`, { signal, dispatcher: pool }), {
+    headersBy: AbortSignal.timeout(5_000),
+    stallMs,
+    slowest: { graceMs: 60_000, bytesPerSecond: 1_000 },
+    rebuild: (body, from) => new UndiciResponse(body, { status: from.status, statusText: from.statusText, headers: from.headers }),
+    stalled: ({ received }) => new Error(`stalled after ${received} bytes`),
+    unread: () => new Error("never read"),
+  })
+  const answeredIn = async () => {
+    const asked = performance.now()
+    await (await read("/small")).text()
+    return performance.now() - asked
+  }
+
+  // Never read: let go a stall's time after its headers, and a read after says why.
+  const unread = await read("/large")
+  const waited = await answeredIn()
+  assert.ok(waited >= stallMs * 0.9 && waited < stallMs + 2_000, `the next call waited ${Math.round(waited)} ms`)
+  await assert.rejects(unread.arrayBuffer(), /never read/)
+
+  // Read a little, then cancelled (as a pipeline does when its file can't be written): let go at once.
+  const cancelled = await read("/large")
+  const reader = cancelled.body!.getReader()
+  await reader.read()
+  await reader.cancel(new Error("the disk is full"))
+  assert.ok(await answeredIn() < stallMs, "the next call didn't wait on a cancelled body's connection")
+  assert.equal(served, 4)
+})
+
+test("a list answered after its sign-in ended is let go unread, so its connection doesn't stay held", { timeout: 30_000 }, async () => {
+  // A list on a slow link, its answer arriving after the person signed out: the read refuses it without reading its
+  // body, and the body is let go at once rather than holding its socket paused for as long as the process runs.
+  let release: () => void = () => undefined
+  const released = new Promise<void>((resolve) => { release = resolve })
+  let socketClosed = false
+  let asked = false
+  const cloud = await fakeCloud({
+    listing: async (response) => {
+      asked = true
+      response.socket?.once("close", () => { socketClosed = true })
+      await released
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"seq":7,"sessions":[],"pad":"`)
+      response.end(`${"x".repeat(8 * 1024 * 1024)}"}`)
+    },
+  })
+  const mac = await signedIn(cloud)
+  const listing = mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  await waitFor(() => asked, "the list asked for")
+  await mac.accounts.signOut()
+  release()
+  assert.ok(await listing instanceof Error, "the list read after sign-out is refused")
+  await waitFor(() => socketClosed, "the refused list's connection let go")
+})
+
+test("a refused answer the call drops unread lets its connection go: one whose token lapsed, an admission after a sign-out", { timeout: 30_000 }, async () => {
+  // Each answer's body is large and arrives no further than its start, as on a slow link: undici holds its socket
+  // until it's read or let go, and the call reads neither. Unread, the body's own timer lets it go only 15 s later.
+  const closed = { lapsed: 0, admission: 0 }
+  const held: Array<() => void> = []
+  after(() => { for (const release of held) release() })
+  const hold = (response: ServerResponse, status: number, which: keyof typeof closed) => {
+    response.socket?.once("close", () => { closed[which] = performance.now() })
+    response.writeHead(status, { "content-type": "application/json" })
+    response.write(`{"pad":"${"x".repeat(64 * 1024)}`)
+    return new Promise<void>((resolve) => held.push(resolve))
+  }
+  let releaseAdmission: () => void = () => undefined
+  const admissionAnswered = new Promise<void>((resolve) => { releaseAdmission = resolve })
+  let admissionAsked = false
+  const cloud = await fakeCloud({
+    listing: async (response, nth) => {
+      if (nth === 0) return hold(response, 401, "lapsed")
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ sessions: [], seq: 3 }))
+    },
+    reserving: async (response) => {
+      admissionAsked = true
+      await admissionAnswered
+      return hold(response, 200, "admission")
+    },
+  })
+  const mac = await signedIn(cloud)
+  // The token lapsed on its way: the call asks again with a fresh one, and the first answer is let go at once.
+  const listedAt = performance.now()
+  assert.equal((await mac.accounts.sessionListings()).seq, 3)
+  await waitFor(() => closed.lapsed > 0, "the lapsed token's answer let go")
+  assert.ok(closed.lapsed - listedAt < 5_000, `let go ${Math.round(closed.lapsed - listedAt)} ms after it was asked, not when its timer ran out`)
+
+  // An admission answered after the person signed out may have reserved a machine; its answer isn't read for that.
+  const reserved = mac.accounts.reserveCloudFin({ op: "start:session:next", thread: "t-" + "a".repeat(16), inputSha256: "a".repeat(64) }).then(() => undefined, (error: Error) => error)
+  await waitFor(() => admissionAsked, "the admission asked for")
+  await mac.accounts.signOut()
+  const answeredAt = performance.now()
+  releaseAdmission()
+  assert.ok(await reserved instanceof CloudRecoveryError, "the admission is held for recovery, not read")
+  await waitFor(() => closed.admission > 0, "the admission's answer let go")
+  assert.ok(closed.admission - answeredAt < 5_000, `let go ${Math.round(closed.admission - answeredAt)} ms after it was answered`)
+})
+
+test("the product's slowest-read rule cuts a body trickling a byte at a time at its ceiling", { timeout: 20_000 }, async () => {
+  // ANSWER_STALL_MS and ANSWER_SLOWEST as the product's calls use them, scaled through `answerScale` to a twentieth:
+  // a byte every 14 s becomes one every 700 ms, inside the stall's 750 ms, the minute's grace 3 s, and 1 KB a second
+  // 20 KB a scaled second. Without the rule the trickle is read whole, 14 s later; a body moving at twice the slowest
+  // rate is read whole past the grace, as 5,000 rows at 64 kbit/s are.
+  const scale = 0.05
+  let sent = 0
+  const cloud = await fakeCloud({
+    listing: async (response, nth) => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"seq":7,"sessions":[],"pad":"`)
+      if (nth === 1) {
+        for (let at = 0; at < 120 && !response.destroyed; at += 1) {
+          await sleep(50)
+          response.write("x".repeat(2_000))
+        }
+        if (!response.destroyed) response.end(`"}`)
+        return
+      }
+      for (let at = 0; at < 20 && !response.destroyed; at += 1) {
+        await sleep(14_000 * scale)
+        if (!response.destroyed) response.write("x")
+        sent += 1
+      }
+      if (!response.destroyed) response.end(`"}`)
+    },
+  })
+  const answers: DiagnosticEvents["cloud.answer"][] = []
+  const lines: Array<Record<string, string | number | boolean>> = []
+  const mac = await signedIn(cloud, { answerScale: scale, onAnswer: (body) => void answers.push(body), log: (message, fields) => message === "cloud request" && fields?.route === "sessions.list" && void lines.push(fields) })
+  const started = performance.now()
+  const failed = await mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  const ms = performance.now() - started
+  assert.equal(failed?.message, "The Mako cloud's answer stopped arriving.")
+  assert.ok(ms >= 2_900 && ms < 4_500, `cut ${Math.round(ms)} ms after it was asked: at the grace, with a byte's time to spare`)
+  assert.ok(sent < 8, `${sent} bytes came before it was cut`)
+  assert.deepEqual(answers.map((answer) => [answer.outcome, answer.stall]), [["stalled", "slow"]])
+  assert.equal(lines.find((line) => line.stage === "body")?.stall, "slow", "the line says a trickle, not a silence")
+
+  const movingAt = performance.now()
+  assert.equal((await mac.accounts.sessionListings()).seq, 7, "a body moving at twice the slowest rate is read whole")
+  assert.ok(performance.now() - movingAt > 5_500, "past the grace")
+  assert.equal(answers.length, 1)
+})
+
+/**
+ * The fake cloud over TLS 1.2, behind a proxy holding every byte `delayMs` each way as it passes (0 until a test slows
+ * it): a new connection's two round trips of handshake stand for TCP's and TLS 1.3's on a real path, since a proxy
+ * delaying bytes can't charge for TCP's. `pairs` are the proxy's connections, each with its end toward the cloud, and
+ * `opened` how many it ever took; `links` the local ports of those ends that carried a WebSocket upgrade (the links).
+ */
+async function slowTlsPath(cloud: Awaited<ReturnType<typeof fakeCloud>>) {
+  const { key, cert } = makeDirectCertificate("localhost")
+  const links = new Set<number>()
+  const front = createTlsServer({ key, cert, maxVersion: "TLSv1.2" }, (clear) => {
+    const far = connect(Number(new URL(cloud.url).port), "127.0.0.1")
+    clear.once("data", (chunk: Buffer) => { if (/^upgrade: websocket/im.test(chunk.toString("latin1"))) links.add(clear.remotePort ?? 0) })
+    clear.pipe(far).pipe(clear)
+    for (const socket of [clear, far]) socket.on("error", () => { clear.destroy(); far.destroy() })
+  })
+  front.listen(0, "127.0.0.1")
+  await once(front, "listening")
+  const path = { delayMs: 0, pairs: new Map<Socket, Socket>(), links, cert, url: "", opened: 0 }
+  const proxy = createTcpServer((near) => {
+    // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
+    const far = connect((front.address() as AddressInfo).port, "127.0.0.1")
+    path.pairs.set(near, far)
+    path.opened += 1
+    near.on("data", (chunk) => setTimeout(() => far.destroyed || far.write(chunk), path.delayMs))
+    far.on("data", (chunk) => setTimeout(() => near.destroyed || near.write(chunk), path.delayMs))
+    // A close crosses the path as late as the bytes before it: the cloud closing a kept connection 5 s after it
+    // answered mustn't drop the answer still on its way.
+    const end = () => setTimeout(() => { path.pairs.delete(near); near.destroy(); far.destroy() }, path.delayMs)
+    for (const socket of [near, far]) { socket.on("close", end); socket.on("error", end) }
+  })
+  proxy.listen(0, "127.0.0.1")
+  await once(proxy, "listening")
+  after(() => { for (const near of path.pairs.keys()) near.destroy(); proxy.close(); front.close() })
+  // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
+  path.url = `https://localhost:${(proxy.address() as AddressInfo).port}`
+  return path
+}
+
+test("a connection that outlasts its measure's allowance leaves the account's working link on the slowed path alone", { timeout: 90_000 }, async () => {
+  // The links over the same TLS path: Node's own WebSocket, which the links use, trusts the fake cloud's certificate
+  // through the global dispatcher while this runs.
+  const cloud = await fakeCloud()
+  const path = await slowTlsPath(cloud)
+  const previous = getGlobalDispatcher()
+  setGlobalDispatcher(new UndiciAgent({ connect: { ca: [...rootCertificates, path.cert] } }))
+  after(() => setGlobalDispatcher(previous))
+  const mac = desktop({ url: path.url, cloudCertificate: path.cert })
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1) ?? "")
+  await mac.until(connected, "connected")
+  await waitFor(() => mac.accounts.dialRoundTrip() !== undefined, "the account link's round trip")
+  const fast = mac.accounts.dialRoundTrip()
+  assert.ok(fast !== undefined && fast < 1_000, `the fast path's round trip: ${fast}`)
+  // undici closes an idle connection after 4 s: past that, the links' connections are the path's only ones.
+  await sleep(5_000)
+  const kept = [...path.pairs].filter(([, far]) => path.links.has(far.localPort ?? -1)).map(([near]) => near)
+  assert.ok(kept.length > 0, "the account link's connection")
+
+  // The path turns slow under the open link, which keeps working (its pongs come 8 s late, well within its silence's
+  // minute). A list's new connection, given 15 s by the fast measure, outlasts it.
+  path.delayMs = 4_000
+  const opened = path.opened
+  const staleAt = performance.now()
+  const stale = await mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  assert.match(String(stale?.message), /^The Mako cloud didn't answer within 1[5-6] seconds\.$/)
+  assert.ok(performance.now() - staleAt < 17_000)
+  const since = mac.accounts.dialRoundTrip()
+  assert.ok(since === undefined || since > 1_000, `the fast measure times no more dials: ${since}`)
+  // A wake would have probed the link with 1.5 s past its old round trip, and on an 8 s round trip replaced it: its new
+  // connection is dialled at once, and its old one closes as late as its close handshake crosses the path.
+  await sleep(6_000)
+  assert.equal(path.opened - opened, 1, "no connection opened since but the list's: the link wasn't dialled again")
+  assert.ok(kept.every((near) => !near.destroyed), "the working link kept its connection")
+})
+
+test("a call whose answer is late after it went out leaves the path's measure standing", { timeout: 30_000 }, async () => {
+  // The request left on a connection that opened at once, so the 15 s that ran out were its answer's: they say nothing
+  // of how long a connection takes to open.
+  const cloud = await fakeCloud({ listing: async () => undefined })
+  const mac = desktop({ url: cloud.url, links: false })
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1) ?? "")
+  await mac.until((state) => state.status === "signed-in", "signed in")
+  await mac.accounts.optionalConnectionToken()
+  const fast = mac.accounts.dialRoundTrip()
+  assert.ok(fast !== undefined, "the token's request measured the path")
+  const late = await mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  assert.match(String(late?.message), /^The Mako cloud didn't answer within 1[5-6] seconds\.$/)
+  assert.equal(mac.accounts.dialRoundTrip(), fast, "the measure stands")
+})
+
+test("a key revoked lets the cloud's answer go unread, so its connection doesn't wait on the body", { timeout: 20_000 }, async () => {
+  // The answer's body is large and arrives no further than its start, as on a slow link; the caller needs its status.
+  let closedAt = 0
+  const held: Array<() => void> = []
+  after(() => { for (const release of held) release() })
+  const cloud = await fakeCloud({
+    answering: (method, path, response) => {
+      if (method !== "DELETE" || !path.startsWith("/v1/keys/")) return undefined
+      response.socket?.once("close", () => { closedAt = performance.now() })
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"pad":"${"x".repeat(64 * 1024)}`)
+      return new Promise<void>((resolve) => held.push(resolve))
+    },
+  })
+  const mac = await signedIn(cloud)
+  const askedAt = performance.now()
+  await mac.accounts.revokeApiKey("k-1")
+  await waitFor(() => closedAt > 0, "the answer let go")
+  assert.ok(closedAt - askedAt < 5_000, `let go ${Math.round(closedAt - askedAt)} ms after it was asked, not when its timer ran out`)
+})
+
+test("a body cut because this host is stopping isn't reported as the cloud's failure", { timeout: 20_000 }, async () => {
+  let wrote = false
+  const cloud = await fakeCloud({
+    listing: async (response) => {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.write(`{"seq":7,"sessions":[],"pad":"`)
+      wrote = true
+    },
+  })
+  const answers: DiagnosticEvents["cloud.answer"][] = []
+  const mac = await signedIn(cloud, { onAnswer: (body) => void answers.push(body) })
+  const host = new HostStopping()
+  const listing = host.run(() => mac.accounts.sessionListings()).then(() => undefined, (error: Error) => error)
+  await waitFor(() => wrote, "the list's first bytes")
+  await sleep(100)
+  await host.stop()
+  assert.ok(await listing instanceof Error, "the read ends with the host")
+  assert.deepEqual(answers, [])
+})
+
+test("a call on a new connection seconds from the cloud waits for its handshakes before its answer's deadline starts; a measure they outlast is dropped", { timeout: 90_000 }, async () => {
+  // The fake cloud over TLS 1.2, behind a proxy holding every byte 4 s each way: a new connection's two round trips of
+  // handshake take 16 s, as TCP's and TLS 1.3's do on a real path (a proxy delaying bytes can't charge for TCP's), and
+  // its answer comes 8 s after the request goes out. One 15 s deadline from the call's start, and undici's own 10 s for
+  // the handshake, failed every such call before it went out; so does a handshake allowance timed by a round trip the
+  // path showed before it slowed, until that measure is dropped.
+  const cloud = await fakeCloud()
+  const path = await slowTlsPath(cloud)
+  const mac = desktop({ url: path.url, cloudCertificate: path.cert, links: false })
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1) ?? "")
+  await mac.until((state) => state.status === "signed-in", "signed in")
+  await mac.accounts.sessionListings()
+  // A token asked for on the fast path measures it: a dial's allowance is timed by that for the minute it stands.
+  await mac.accounts.optionalConnectionToken()
+  const fast = mac.accounts.dialRoundTrip()
+  assert.ok(fast !== undefined && fast < 1_000, `the fast path's round trip: ${fast}`)
+
+  // The path turns slow, and the kept connection goes: the next call opens a new one through it, given 15 s by the
+  // fast measure, and its 16 s handshake outlasts that. Its connection not opening in time drops the measure.
+  path.delayMs = 4_000
+  for (const near of path.pairs.keys()) near.destroy()
+  const staleAt = performance.now()
+  const stale = await mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  assert.match(String(stale?.message), /^The Mako cloud didn't answer within 1[5-6] seconds\.$/)
+  assert.ok(performance.now() - staleAt < 17_000)
+  assert.equal(mac.accounts.dialRoundTrip(), undefined, "a connection that outlasted its measure's allowance drops the measure")
+
+  // The next call is given a new connection's most (23 s with nothing measured) for its handshakes, then its 15 s.
+  // Without the measure dropped, it would be given 15 s again and fail the same way.
+  const started = performance.now()
+  const listing = await mac.accounts.sessionListings()
+  const ms = performance.now() - started
+  assert.equal(listing.seq, 0)
+  assert.ok(ms > 23_000, `the list took ${Math.round(ms)} ms: 16 s of handshake, then 8 s for its answer`)
 })
 
 test("a call that fails says whether it ever left this Mac, and on which connection", async () => {

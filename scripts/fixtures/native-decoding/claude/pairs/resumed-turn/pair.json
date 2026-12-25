@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.356"
+    "version": "2.1.358"
   },
   "about": "Read notes.md and tell me the release day. Don't run commands. / (resumed) / Without reading anything, which day did notes.md name? Answer with just the day. A turn with a tool, the harness's process closed and the session resumed in a new one, then a turn that leans on the first. What the harness replays while it opens is history.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/776eba0c-ed6f-4d67-ab2f-25f7336dd8a2.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/111d2993-bf71-4435-892f-bc88220d1c5f.jsonl",
       "known": []
     }
   ]

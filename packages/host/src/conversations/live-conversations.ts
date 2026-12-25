@@ -3133,6 +3133,13 @@ export class LiveConversations {
     const stop = async () => {
       if (why === "person") this.stopHolds(id)
       accepted?.(id)
+      // Stop in the wait before Mako continues a dropped turn is the answer as it is pressed: the goal's pause below
+      // awaits the harness, and the wait running out meanwhile sent the continuation after the Stop.
+      const declined = request === null && Boolean(resident.autoContinue)
+      if (declined) {
+        this.autoContinue.decline(resident)
+        this.flush(resident)
+      }
       const pause = resident.snapshot.goal?.status === "active"
         ? await stagedWait(id, "goal pause", () => this.goals.stopping(resident))
         : undefined
@@ -3141,7 +3148,7 @@ export class LiveConversations {
       if (expected !== undefined && resident.snapshot.requests.some(row => row.status === "dispatching" && row.id !== request)) return false
       if (request !== null) {
         if (!await this.stopRequest(id, request, why)) return false
-      } else await this.cancelBetweenTurns(resident, why)
+      } else await this.cancelBetweenTurns(resident, why, declined)
       if (current()) await pause?.()
       return true
     }
@@ -3183,7 +3190,8 @@ export class LiveConversations {
     return this.sideQuestions.command(id, command)
   }
 
-  private async cancelBetweenTurns(resident: Resident, why: ProviderStop): Promise<void> {
+  /** `declined`: this Stop already declined the continuation Mako was waiting to send, as it was pressed. */
+  private async cancelBetweenTurns(resident: Resident, why: ProviderStop, declined: boolean): Promise<void> {
     // Stop on a request whose process has gone puts it away: there is no turn left to stop.
     if (resident.snapshot.permissions.some((permission) => permission.gone)) {
       resident.snapshot = { ...resident.snapshot, permissions: resident.snapshot.permissions.filter((permission) => !permission.gone) }
@@ -3192,6 +3200,7 @@ export class LiveConversations {
     }
     // Stop during the wait before Mako continues a dropped turn is the user's
     // answer: leave the turn where it stopped, and say so.
+    if (declined) return
     if (resident.autoContinue) {
       this.autoContinue.decline(resident)
       this.flush(resident)
@@ -3439,6 +3448,7 @@ export class LiveConversations {
     const delivered = resident.snapshot.blocks
     const delivery = deliverLiveUpdates(delivered, resident.updates)
     const updates = delivery.updates
+    if (delivery.withdrawn.length) resident.snapshot = withdrawnUnder(resident.snapshot, delivery.withdrawn)
     const snapshot = {
       ...sharedFields(previous, resident.snapshot),
       session: sharedSession(previous.session, withPlanReturn(previous.session, resident.snapshot.session)),
@@ -3669,4 +3679,26 @@ function withTransfer(snapshot: LiveSnapshot, transfer: ContextTransfer): LiveSn
   const control = snapshot.control
   if (!control) return snapshot
   return { ...snapshot, control: { ...control, transfers: control.transfers.map((candidate) => candidate.input.id === transfer.input.id ? transfer : candidate) } }
+}
+
+/**
+ * `snapshot` with what its base and each binding cover gone down by the blocks a batch withdrew under them, as the
+ * batch moves the blocks after those into their places: a count left where it was hid the blocks that moved under it,
+ * an opening notice for good and the next turn's prompt until that turn ended.
+ */
+function withdrawnUnder(snapshot: LiveSnapshot, withdrawn: readonly number[]): LiveSnapshot {
+  const under = (count: number) => {
+    let gone = 0
+    while (gone < withdrawn.length && withdrawn[gone]! < count) gone++
+    return count - gone
+  }
+  const covered = snapshot.baseCoveredBlocks === undefined ? undefined : under(snapshot.baseCoveredBlocks)
+  const control = snapshot.control
+  const lowered = control?.bindings.some((binding) => under(binding.coveredBlocks) !== binding.coveredBlocks)
+  if (covered === snapshot.baseCoveredBlocks && !lowered) return snapshot
+  return {
+    ...snapshot,
+    ...covered !== snapshot.baseCoveredBlocks && { baseCoveredBlocks: covered },
+    ...lowered && control && { control: { ...control, bindings: control.bindings.map((binding) => ({ ...binding, coveredBlocks: under(binding.coveredBlocks) })) } },
+  }
 }
