@@ -45,7 +45,7 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite"
 import { agentTitleFrom, titleFrom, type Thread, type UnreadRecord, type ThreadRef, type TurnUsage } from "../format.js"
 import type { Entry, RecordRef } from "../entries.js"
 import { joined } from "../entries.js"
-import { subagentTurn } from "../provider-turn.js"
+import { backgroundCommandTurn, subagentTurn } from "../provider-turn.js"
 import { compactionEvent } from "../events.js"
 import type {
   NativeFile,
@@ -867,6 +867,8 @@ function translator(
   const withCall = (record: RecordRef, id: string): RecordRef | undefined =>
     acp.has(id) ? joined(record, { rows: [{ table: "tool_call_state", key: { session_id: sessionId, tool_call_id: id } }] }) : record
   const subagentCalls = new Map<string, string>()
+  /** Each shell its call moved to the background, by the id Devin's result names, with the command it runs. */
+  const backgroundShells = new Map<string, string | undefined>()
   /** Each background subagent's title, when its call said it started, and the prompt whose turn started it. */
   const subagentTitles = new Map<string, { title: string; at?: string; turn?: string }>()
 
@@ -904,6 +906,24 @@ function translator(
             source: record ? { harness: "devin", record } : source,
             ...compactionEvent({ summary: compactionSummary(text) }),
           }, at)
+          return
+        }
+        const exited = parseBackgroundShellExit(text)
+        if (exited) {
+          const command = backgroundShells.get(exited.id)
+          backgroundShells.delete(exited.id)
+          const { reason, cause, body } = backgroundCommandTurn({ ...command && { command }, exitCode: exited.exitCode })
+          // From 3000.18.13 Devin tells its model when a background shell exits: in the turn still running, where live
+          // draws it as a marker (`midTurn`), or in a turn of its own that opens on it, as it does live.
+          if (running) {
+            turns.close()
+            turns.queue({ kind: "event", source, label: reason, ...cause && { cause }, ...body && { body } }, at)
+            return
+          }
+          commit()
+          turns.sink.push({ kind: "event", id: source.record, at, label: reason, ...cause && { cause }, ...body && { body }, opensTurn: true })
+          running = true
+          turns.close()
           return
         }
         const completion = parseSubagentCompletion(text)
@@ -1017,6 +1037,8 @@ function translator(
         const title = subagentCalls.get(id)
         const agent = title ? /^Background subagent started with agent_id=([^\s.]+)/.exec(output)?.[1] : undefined
         if (title && agent) subagentTitles.set(agent, { title, at, turn: opener })
+        const shell = call.name === "exec" ? /Command running in background with ID: (\S+)/.exec(output)?.[1] : undefined
+        if (shell) backgroundShells.set(shell, commandOf(call.input))
         turns.sink.reading(withCall(record, id))
         send(toolEnd(id, call, acp.get(id), message, output, cwd), at)
         const attachments = devinAttachments(message.content)
@@ -1091,6 +1113,17 @@ function toolEnd(id: string, call: MadeCall, stored: StoredAcpCall | undefined, 
   return update
 }
 
+
+/** Devin 3000.18.13's notice of a background shell's exit, which it gives its model as a system message. */
+function parseBackgroundShellExit(text: string): { id: string; exitCode: number } | null {
+  const match = /^Background shell (\S+) exited with code (-?\d+)\. Read its output if you have not yet\.$/.exec(text.trim())
+  return match ? { id: match[1]!, exitCode: Number(match[2]) } : null
+}
+
+/** The command an exec call ran, when its input names one. */
+function commandOf(input: JsonValue | undefined): string | undefined {
+  return input && typeof input === "object" && !Array.isArray(input) && typeof input.command === "string" ? input.command : undefined
+}
 
 function parseSubagentCompletion(text: string): {
   id: string
