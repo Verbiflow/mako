@@ -68,7 +68,7 @@ Object.assign(globalThis, {
   cancelAnimationFrame: clock.clear,
 })
 const { acpStore } = await import("../src/state/acp-state")
-const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, readContinuation, readLives, recaptureLive, unlistLive, unloadLive } = await import("../src/state/live-recovery")
+const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, readContinuation, readLive, readLives, recaptureLive, unlistLive, unloadLive } = await import("../src/state/live-recovery")
 const { installNotificationEnvironment, notificationsStore, reconcileVisible, subjectId } = await import("../src/state/notifications")
 const { applyThreadGroupChange } = await import("../src/state/thread-groups")
 const { applyThreadActivity } = await import("../src/state/threads")
@@ -539,6 +539,22 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     notificationsStore.set({ items: [] })
     bridgeReads.length = 0
   }
+  /** Answers each read of the bridge with `answer` as it goes out, one asked again after a backoff too: how many. */
+  const answerEach = async (answer: () => LiveSnapshot) => {
+    let reads = 0
+    for (let quiet = 0; quiet < 2;) {
+      const read = bridgeReads.shift()
+      if (!read) {
+        quiet += 1
+        await clock.advance(8_000)
+        continue
+      }
+      reads += 1
+      read(answer())
+      for (let wait = 0; wait < 6; wait += 1) await turn()
+    }
+    return reads
+  }
 
   // Tagged starts of one data root, the newer's clock gone back: the newer is taken at once, the older's reply is past.
   {
@@ -867,6 +883,198 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     }
     const now = acpStore.get().conversations[key]
     assert.ok(now === undefined || now.revision === 5, `the window holds nothing, or the stream's newest; it holds ${now?.revision} of ${now?.epoch}`)
+  }
+
+  // Two reads out of a Session when its host restarts on a data root whose record was lost, its generation begun again,
+  // and asks the person: answered late, both of the start before, each is taken, but neither says its start is current
+  // again. The first's take once did, and the second's then dropped every batch of the stream's start as past, its
+  // approval never shown and nothing read again. (Seed 237 of the generated runs.)
+  {
+    const key = "restarted-lost-root", held = "g3.heldroot.a", lost = "g1.lostroot.b"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    const first = readBackLive(key)
+    const second = hydrateLive(key)
+    await turn()
+    applyLiveBatch({ id: key, revision: 2, epoch: lost, updates: [] })
+    applyLiveBatch({ id: key, revision: 3, epoch: lost, updates: [], permissions: [approval] })
+    bridgeReads.shift()!(state(key, held, 3, [fin]))
+    await first
+    bridgeReads.shift()!(state(key, held, 3, [fin]))
+    await second
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    const reads = await answerEach(() => state(key, lost, 3, [fin], [approval]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, lost, `the stream's start is taken, read ${reads} times`)
+    assert.equal(reads, 1, "read once")
+    assert.equal(approvalShown(key), "approve", "and its approval is shown")
+    acpStore.set({ activeKey: null })
+  }
+
+  // The same restart, the old host's late answers one past the reads' record (its last revision, whose batch the
+  // window never heard). The first is past what the window holds and is taken, but the stream has left its start: the
+  // take doesn't say that start is current, so the second answer doesn't drop the stream's waiting batches as past,
+  // and they read the restarted host, whose approval shows.
+  {
+    const key = "restarted-past-record", held = "g3.pastroot.a", lost = "g1.lostroot.g"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    const first = readBackLive(key)
+    const second = hydrateLive(key)
+    await turn()
+    applyLiveBatch({ id: key, revision: 2, epoch: lost, updates: [] })
+    applyLiveBatch({ id: key, revision: 3, epoch: lost, updates: [], permissions: [approval] })
+    bridgeReads.shift()!(state(key, held, 4, [fin]))
+    await first
+    bridgeReads.shift()!(state(key, held, 4, [fin]))
+    await second
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    const reads = await answerEach(() => state(key, lost, 3, [fin], [approval]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, lost, `the stream's start is taken, read ${reads} times`)
+    assert.equal(reads, 1, "read once")
+    assert.equal(approvalShown(key), "approve", "and its approval is shown")
+    acpStore.set({ activeKey: null })
+  }
+
+  // The same restart while a failed read of the Session is on record (not a timeout): its batches start no read of
+  // their own then. The answer of the start before is taken, which clears the failure, and the batches still waiting
+  // go on after it and read the restarted host, once.
+  {
+    const key = "failed-across-lost-root", held = "g2.failroot.a", lost = "g1.lostroot.e"
+    fresh()
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    readSnapshot = () => Promise.reject(new Error("The snapshot is too large"))
+    await hydrateLive(key)
+    readSnapshot = () => new Promise((answer) => bridgeReads.push(answer))
+    const reading = readBackLive(key)
+    await turn()
+    applyLiveBatch({ id: key, revision: 2, epoch: lost, updates: [], permissions: [approval] })
+    assert.equal(bridgeReads.length, 1, "the batch starts no read while the failure is on record")
+    bridgeReads.shift()!(state(key, held, 3, [fin]))
+    await reading
+    const reads = await answerEach(() => state(key, lost, 2, [fin], [approval]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, lost, `the stream's start is taken, read ${reads} times`)
+    assert.equal(reads, 1, "read once")
+    assert.equal(approvalShown(key), "approve", "and its approval is shown")
+  }
+
+  // A read sent while the window holds no revision of the Session (a start's, as `liveStart` is read) across the same
+  // restart: it has no record to stand at, so its answer goes to its caller's take, as one did before (the start is
+  // adopted: its binding, the follow-ups typed while it started), and the stream's start is read after it.
+  {
+    const key = "start-across-lost-root", asked = "g1.startroot.a", lost = "g1.lostroot.c"
+    fresh()
+    let answer: (snapshot: LiveSnapshot) => void = () => {}
+    const taken: string[] = []
+    const reading = readLive(key, () => new Promise<LiveSnapshot>((done) => { answer = done }), (snapshot) => {
+      taken.push(`${snapshot.epoch}:${snapshot.revision}`)
+      applyLiveSnapshot(snapshot)
+    })
+    await turn()
+    applyLiveBatch({ id: key, revision: 1, epoch: lost, updates: [], permissions: [approval] })
+    answer(state(key, asked, 1, [fin]))
+    await reading
+    assert.deepEqual(taken, [`${asked}:1`], "the start's answer goes to its caller's take")
+    await answerEach(() => state(key, lost, 1, [fin], [approval]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, lost, "and the stream's start is taken after it")
+    assert.equal(approvalShown(key), "approve", "with its approval")
+  }
+
+  // A read with a record and a caller's own take (a start's restore, `restorePendingStart`, reads the Session it
+  // holds) across the same restart, answered at the record: the answer still goes to that take, which adopts the start
+  // (its draft key, the follow-ups typed while it started), and the stream's start is read after it.
+  {
+    const key = "held-take-across-lost-root", held = "g3.takeroot.a", lost = "g1.lostroot.h"
+    fresh()
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    let answer: (snapshot: LiveSnapshot) => void = () => {}
+    const taken: string[] = []
+    const reading = readLive(key, () => new Promise<LiveSnapshot>((done) => { answer = done }), (snapshot) => {
+      taken.push(`${snapshot.epoch}:${snapshot.revision}`)
+      applyLiveSnapshot(snapshot)
+    })
+    await turn()
+    applyLiveBatch({ id: key, revision: 1, epoch: lost, updates: [], permissions: [approval] })
+    answer(state(key, held, 3, [fin]))
+    await reading
+    assert.deepEqual(taken, [`${held}:3`], "the answer goes to its caller's take")
+    const reads = await answerEach(() => state(key, lost, 1, [fin], [approval]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, lost, `and the stream's start is taken after it, read ${reads} times`)
+    assert.equal(reads, 1, "by the batch's own read")
+    assert.equal(approvalShown(key), "approve", "with its approval")
+  }
+
+  // One batch of a start the window can't order, never said again, while a read is out of the Session it holds: the
+  // host is still the one it holds, and answers newer than the read's record, with an ask. That answer is the host's
+  // word, past anything the window holds, and is taken at once, its ask shown without another read.
+  {
+    const key = "stray-start-newer", held = "g2.strayroot.a", stray = "LegacyStray1"
+    fresh()
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    const reading = readBackLive(key)
+    await turn()
+    applyLiveBatch({ id: key, revision: 1, epoch: stray, updates: [] })
+    bridgeReads.shift()!(state(key, held, 4, [fin], [approval]))
+    await reading
+    assert.equal(acpStore.get().conversations[key]?.revision, 4, "the newer answer is taken")
+    assert.equal(approvalShown(key), "approve", "its ask shown at once")
+    await answerEach(() => state(key, held, 4, [fin], [approval]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, held)
+  }
+
+  // A restart on the same data root, its batch first: the answer of the start held can be placed before the stream's,
+  // so it's taken as it always was, and the newer start's batch goes on after it and reads that start, once.
+  {
+    const key = "restart-same-root", held = "g1.sameroot.a", newer = "g2.sameroot.b"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    const reading = readBackLive(key)
+    await turn()
+    applyLiveBatch({ id: key, revision: 1, epoch: newer, updates: [], permissions: [approval] })
+    bridgeReads.shift()!(state(key, held, 3, [fin]))
+    await reading
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    const reads = await answerEach(() => state(key, newer, 1, [fin], [approval]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, newer)
+    assert.equal(reads, 1, "the batch's own read, and no other")
+    assert.equal(approvalShown(key), "approve", "and its approval is shown")
+    acpStore.set({ activeKey: null })
+  }
+
+  // A stray batch of a start the window can't order while two reads of the Session are out, the host still the one it
+  // holds: the batch's own read answers the start held, taken without saying it's current, so the stray batch still
+  // waits and reads once more. That read went out after the batch, so its answer says the start held is current, and
+  // the stray batch is past. The older read's answer of that start is then the stream's word again, and is taken
+  // without another read.
+  {
+    const key = "stray-start-said", held = "g1.saidroot.a", stray = "LegacySaid01"
+    fresh()
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    const first = readBackLive(key)
+    await turn()
+    applyLiveBatch({ id: key, revision: 1, epoch: stray, updates: [] })
+    assert.equal(bridgeReads.length, 2, "the stray batch reads the Session")
+    // Every read but the first answered as it goes out, then the first.
+    let reads = 0
+    for (let quiet = 0; quiet < 2;) {
+      const read = bridgeReads.length > 1 ? bridgeReads.splice(1, 1)[0] : undefined
+      if (!read) {
+        quiet += 1
+        await clock.advance(8_000)
+        continue
+      }
+      reads += 1
+      read(state(key, held, 3, [fin]))
+      for (let wait = 0; wait < 6; wait += 1) await turn()
+    }
+    assert.equal(reads, 2, "the batch's read, then one after it")
+    bridgeReads.shift()!(state(key, held, 3, [fin]))
+    await first
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    assert.equal(await answerEach(() => state(key, held, 3, [fin])), 0, "the older read's answer reads nothing more")
+    assert.equal(acpStore.get().conversations[key]?.epoch, held)
   }
 
   // A read out of a Session its host stops listing here: its answer, newer than anything the window took, speaks for a

@@ -45,6 +45,11 @@ export interface PeerReadingRow extends PeerReadingKey {
   overflowAt?: string
   proof?: z.infer<typeof OverflowProof>
   live?: { epoch: string; revision: number }
+  /**
+   * This desktop missed something and reads the copy again with its owner: its own bookkeeping, not what the owner
+   * said. It moves `readingRevision`, never `listedRevision`.
+   */
+  repair?: string
 }
 
 export type PeerLocation = z.infer<typeof FinLocationSchema> & { display?: z.infer<typeof FinDisplay> }

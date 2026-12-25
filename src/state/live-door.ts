@@ -7,9 +7,10 @@
 
 /**
  * A read of a conversation's snapshot while it's out: the newest revision this window has taken of it since it was
- * asked, whether anything came for it on the stream meanwhile (`moved`), the newest batch that came (`heard`), and
- * whether its host has since stopped listing it here (`unlisted`) or the person closed it (`closed`, `closeLive`),
- * after either of which its answer speaks for nothing held.
+ * asked, whether anything came for it on the stream meanwhile (`moved`), the last batch that came (`heard`: the newest
+ * of its start, and of another start the latest to arrive, which one host connection sends in order), and whether its
+ * host has since stopped listing it here (`unlisted`) or the person closed it (`closed`, `closeLive`), after either of
+ * which its answer speaks for nothing held.
  */
 export type ReadOut = { revision: number; epoch?: string; moved?: true; heard?: { epoch: string; revision: number }; unlisted?: true; closed?: true }
 
