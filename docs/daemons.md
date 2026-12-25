@@ -187,7 +187,16 @@ each push that failed. Pins live in memory: a version a quit or crash
 mid-push left goes at the copy's next capture, which judges the few versions
 before it. The versions a build before kept go once, a turn of the store at a
 time with the loop turning between (`supersedeBacklog`), and a store swept to
-its end, or made by this build, is never walked again (`test/copy-chunks.mjs`). In a burst of 180
+its end, or made by this build, is never walked again (`test/copy-chunks.mjs`).
+Two things outlive that mark, both bounded: what an older build, keeping
+every version, writes to the store after it, of which each copy's next
+capture here drops the newest four; and the pinned versions a crash with
+several pushes under way leaves, one a push, past the four a capture judges.
+`records supersede` drops the backlog from a terminal, and refuses while a
+running Mako holds an owner's lock on the store (`heldByAnother`): what that
+Mako's pushes carry is only in its memory. On Linux, where the lock is an
+abstract socket, the owner also leaves a file of the lock's name to be found
+by. In a burst of 180
 captures, a copy's 90 posts cost 1,483,302 bytes on main, 699,081 of them
 chunks the account held. They now cost 227,627, under twice what the
 original's posts cost for the same writes (`test/burst-cost.mjs`). Any build

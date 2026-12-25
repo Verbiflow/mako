@@ -1,15 +1,18 @@
 import assert from "node:assert/strict"
+import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 import { placeCopy, writeCopy } from "../dist/copy-writes.js"
 import { ReadingCopies } from "../dist/reading-copies.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { statRecord } from "../dist/record-files.js"
 import { Chunker } from "../dist/record-chunks.js"
+import { probeLock } from "../dist/record-locks.js"
 import { RecordStore } from "../dist/record-store.js"
 import { ChunkListIndex } from "../dist/record-store-core.js"
 import { RecordSync } from "../dist/record-sync.js"
@@ -468,6 +471,20 @@ test("a chunk list's index finds exactly the hashes it names, however alike thei
   for (let at = 0; at < list.length; at += 32) assert.equal(index.has(list, at), expected.has(list.subarray(at, at + 32).toString("hex")), `the hash at ${at}`)
 })
 
+test("a chunk list that names one hash many times is indexed as quickly as any, and as exactly", () => {
+  const hash = (name) => createHash("sha256").update(name).digest()
+  const once = hash("once")
+  const repeated = hash("repeated")
+  const twin = Buffer.concat([repeated.subarray(0, 31), Buffer.from([repeated[31] ^ 1])])
+  const list = Buffer.concat([once, ...Array.from({ length: 20_000 }, () => repeated), twin, ...Array.from({ length: 20_000 }, () => twin)])
+  const started = performance.now()
+  const index = new ChunkListIndex(list)
+  const ms = performance.now() - started
+  assert.ok(ms < 250, `20,000 repeats of a hash and of its twin indexed in ${ms.toFixed(0)} ms`)
+  const asked = Buffer.concat([once, repeated, twin, hash("other"), Buffer.concat([repeated.subarray(0, 31), Buffer.from([repeated[31] ^ 2])])])
+  assert.deepEqual([0, 32, 64, 96, 128].map((at) => index.has(asked, at)), [true, true, true, false, false])
+})
+
 /** A copy's store as a build that kept every version left it: `count` versions, the account holding the `held`th. */
 async function keptEvery(folder, copy, remote, count, held) {
   const store = openStore(folder, "store", { fileDigests: false, copyLayout: true })
@@ -527,6 +544,112 @@ test("the versions a build before kept go once, a turn at a time, and not what a
   }
 })
 
+test("a sweep cut short isn't noted swept, and the next goes on to the end", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-cut-short-"))
+  try {
+    const copy = new Copy(folder)
+    await keptEvery(folder, copy, new MemoryRemote("account/devices/d1/copies"), 60, 5)
+    const store = openStore(folder, "store", COPIES)
+    // The second of the sweep's turns fails, after the first committed what it dropped.
+    let drops = 0
+    store.dropVersion = function (...args) {
+      if ((drops += 1) > 16) throw new Error("disk full")
+      return Object.getPrototypeOf(this).dropVersion.apply(this, args)
+    }
+    await assert.rejects(store.supersedeBacklog(), /disk full/)
+    const mark = () => {
+      const db = new DatabaseSync(join(folder, "store", "records.sqlite"), { readOnly: true })
+      try {
+        return db.prepare("SELECT value FROM meta WHERE key = 'superseded'").get()?.value
+      } finally {
+        db.close()
+      }
+    }
+    assert.equal(mark(), undefined, "not noted swept")
+    assert.equal(versionsHeld(store).length, 60 - 16, "what the first turn dropped is gone")
+    delete store.dropVersion
+    const rest = await store.supersedeBacklog()
+    assert.equal(rest.versions, 60 - 16 - 2, `the rest dropped (${rest.versions})`)
+    assert.deepEqual(versionsHeld(store), [5, 59], "the account's and the newest")
+    assert.equal(mark(), "all", "noted swept once at its end")
+    assert.deepEqual(await store.verify(), [])
+    await store.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a capture judges the four versions before it, the newest first, however many below it are kept", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-judged-four-"))
+  try {
+    let store = openStore(folder, "store", COPIES)
+    const copy = new Copy(folder)
+    const pushTo = (name) => new RecordSync(store, new MemoryRemote(`account/devices/${name}/copies`), { soleWriter: true }).push(HARNESS, NATIVE)
+    await copy.write(store, 40)
+    await pushTo("a")
+    await copy.write(store, 3)
+    await pushTo("b")
+    // The third version carried by a push still waiting when the store closes: a version kept that nothing holds after.
+    const gated = new Gated("account/devices/c/copies")
+    await copy.write(store, 3)
+    const { push, door } = await heldPush(new RecordSync(store, gated, { soleWriter: true }), gated)
+    await copy.write(store, 3)
+    await pushTo("d")
+    await copy.write(store, 3)
+    await pushTo("e")
+    await copy.write(store, 3)
+    assert.deepEqual(versionsHeld(store), [0, 1, 2, 3, 4, 5], "each held by an account but the one a push carries and the newest")
+    const closing = store.close()
+    door.fail()
+    await push
+    await closing
+    store = openStore(folder, "store", COPIES)
+    await copy.write(store, 3)
+    assert.deepEqual(versionsHeld(store), [0, 1, 3, 4, 6], "the one before and the one four below dropped; the accounts' kept, and those past four not judged")
+    assert.ok((await newest(store)).bytes.equals(await readFile(copy.file)))
+    assert.deepEqual(await store.verify(), [])
+    await store.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("records supersede refuses a store a running host holds, and drops nothing a push of its carries", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-refused-"))
+  const root = fileURLToPath(new URL("../../../", import.meta.url))
+  const supersede = () => new Promise((done) => execFile(join(root, "node_modules", ".bin", "tsx"), ["scripts/records.ts", "--store", join(folder, "store"), "supersede"], { cwd: root }, (error, stdout, stderr) => done({ code: error ? error.code : 0, stdout, stderr })))
+  try {
+    const remote = new Gated("account/devices/d1/copies")
+    const store = openStore(folder, "store", COPIES)
+    const sync = new RecordSync(store, remote, { soleWriter: true })
+    const copy = new Copy(folder)
+    await copy.write(store, 40)
+    await sync.push(HARNESS, NATIVE)
+    await copy.write(store, 3)
+    const { push, door } = await heldPush(sync, remote)
+    await copy.write(store, 3)
+    assert.deepEqual(versionsHeld(store), [0, 1, 2], "the account's version, the one the push carries, and the newest")
+    const owners = join(folder, "store", "owners")
+    const locks = (await readdir(owners)).filter((name) => name.endsWith(".lock"))
+    assert.deepEqual(await Promise.all(locks.map((name) => probeLock(join(owners, name)))), ["held"], "the host's captures hold its owner's lock")
+    const refused = await supersede()
+    assert.equal(refused.code, 1, `refused: ${refused.stdout}${refused.stderr}`)
+    assert.match(refused.stderr, /running Mako/)
+    assert.deepEqual(versionsHeld(store), [0, 1, 2], "nothing dropped")
+    door.go()
+    assert.ok((await push).report)
+    await store.close()
+    const swept = await supersede()
+    assert.equal(swept.code, 0, `once the host closed: ${swept.stdout}${swept.stderr}`)
+    const after = openStore(folder, "store", COPIES)
+    assert.deepEqual(versionsHeld(after), [1, 2], "the one the push took, which the account holds now, and the newest")
+    assert.deepEqual(await after.verify(), [])
+    await after.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
 test("the copies' store drops what a build before kept after its first look", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-first-look-"))
   try {
@@ -543,6 +666,41 @@ test("the copies' store drops what a build before kept after its first look", as
     assert.deepEqual(await store.verify(), [])
     await store.close()
   } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("the copies' store tries its backlog once an open, and one that fails keeps no repack from its turn", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-backlog-fails-"))
+  const { supersedeBacklog, repack } = RecordStore.prototype
+  try {
+    const copy = new Copy(folder)
+    await keptEvery(folder, copy, new MemoryRemote("account/devices/d1/copies"), 4, 1)
+    const tried = { backlog: 0, repack: 0 }
+    RecordStore.prototype.supersedeBacklog = async function () {
+      tried.backlog += 1
+      throw new Error("disk full")
+    }
+    RecordStore.prototype.repack = function (...args) {
+      tried.repack += 1
+      return repack.apply(this, args)
+    }
+    const warned = []
+    const views = { view: async () => null, stamp: () => null, translator: () => "t-1" }
+    const copies = new ReadingCopies(folder, views, (level, message) => level === "warn" && warned.push(message), { remote: () => new MemoryRemote("account/devices/d1/copies") })
+    copies.scope({ sessions: [], paused: false })
+    copies.link({ id: "d1", base: "https://cloud.test/v1/devices/d1/records", authorization: "Bearer a" })
+    await copies.settled()
+    for (let look = 0; look < 3; look++) {
+      copies.scope({ sessions: [], paused: false })
+      await copies.settled()
+    }
+    copies.stop()
+    assert.equal(tried.backlog, 1, "tried once while the store stayed open")
+    assert.deepEqual(warned, ["copies' superseded versions couldn't be dropped"], "and said once")
+    assert.equal(tried.repack, 1, "the day's repack ran all the same")
+  } finally {
+    Object.assign(RecordStore.prototype, { supersedeBacklog, repack })
     await rm(folder, { recursive: true, force: true })
   }
 })

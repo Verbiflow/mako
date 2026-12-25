@@ -53,8 +53,9 @@ import { storeReader } from "./decode-compare.ts"
  *                                          then repacks: what only they named is dropped and mostly dead packs
  *                                          rewritten; --dry-run reads the store read-only and says what that would
  *                                          drop and give back; --vacuum gives the index's freed pages back to the disk.
- *                                          Quit Mako first: a running one's push keeps what it carries only in its own
- *                                          memory, and this would drop it (Mako drops the rest itself, once)
+ *                                          Refused while a running Mako has the store open: its push keeps what it
+ *                                          carries only in its own memory, and this would drop it (Mako drops the
+ *                                          rest itself, once)
  *   stats                                  units, versions, chunks, bytes before and after compression
  *   verify                                 read every chunk back and check its hash
  *
@@ -158,16 +159,28 @@ if (command === "supersede") {
     }
     process.exit(0)
   }
+  // A running host keeps what its pushes carry only in its own memory: while one holds the store, nothing here drops.
+  const running = "A running Mako has this store open, and a push of its may carry a version this would drop: quit Mako and run this again"
   const copiesStore = new RecordStore(copies, new NativeStores(false), { newestOnly: true })
   try {
-    const dropped = await copiesStore.supersede()
-    console.log(`${dropped.versions} superseded versions of ${dropped.units} units dropped in ${dropped.ms} ms`)
-    const report = await copiesStore.repack({ group: false })
-    if (!report.ran) console.log("Another repack holds the store's repack lock: the chunks wait for the next")
-    else console.log(`${report.dropped} chunks dropped (${size(report.droppedBytes)}), ${report.copied} copied (${size(report.copiedBytes)}), ${report.packsRemoved} packs removed; packs ${size(report.packBytesBefore)} → ${size(report.packBytesAfter)} in ${report.ms} ms`)
+    if (await copiesStore.heldElsewhere()) {
+      console.error(running)
+      process.exitCode = 1
+    } else {
+      const dropped = await copiesStore.supersede()
+      console.log(`${dropped.versions} superseded versions of ${dropped.units} units dropped in ${dropped.ms} ms`)
+      // One that opened it meanwhile repacks it itself, once a day; a repack now could drop what its push carries.
+      if (await copiesStore.heldElsewhere()) console.log("A running Mako opened the store meanwhile: it repacks it itself")
+      else {
+        const report = await copiesStore.repack({ group: false })
+        if (!report.ran) console.log("Another repack holds the store's repack lock: the chunks wait for the next")
+        else console.log(`${report.dropped} chunks dropped (${size(report.droppedBytes)}), ${report.copied} copied (${size(report.copiedBytes)}), ${report.packsRemoved} packs removed; packs ${size(report.packBytesBefore)} → ${size(report.packBytesAfter)} in ${report.ms} ms`)
+      }
+    }
   } finally {
     await copiesStore.close()
   }
+  if (process.exitCode) process.exit()
   if (flag("--vacuum")) {
     const { DatabaseSync } = await import("node:sqlite")
     const db = new DatabaseSync(join(copies, "records.sqlite"), { timeout: 60_000 })

@@ -127,9 +127,13 @@ export class ChunkListIndex {
     for (let each = 0; each < count; each++) {
       const at = each * HASH_BYTES
       for (let word = 0; word < WORDS; word++) this.#words[each * WORDS + word] = bytes.readUInt32BE(at + word * 4)
+      // A hash the list names again is indexed once: a list of one chunk repeated stays as quick to index as any other.
+      if (this.has(bytes, at)) continue
       const prefix = prefixOf(bytes, at)
+      const also = this.#alsoByPrefix.get(prefix)
       if (!this.#byPrefix.has(prefix)) this.#byPrefix.set(prefix, each)
-      else this.#alsoByPrefix.set(prefix, [...(this.#alsoByPrefix.get(prefix) ?? []), each])
+      else if (also) also.push(each)
+      else this.#alsoByPrefix.set(prefix, [each])
     }
   }
 

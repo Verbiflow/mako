@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { readlinkSync } from "node:fs"
-import { rm } from "node:fs/promises"
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -71,7 +71,7 @@ export class IntentOwner {
    * abstract socket): the intent says so, and its pid is all that answers.
    */
   async locked(): Promise<boolean> {
-    this.lock ??= takeLock(ownerLockPath(this.folder, this.id)).catch(() => null)
+    this.lock ??= takeLock(ownerLockPath(this.folder, this.id)).then(named(this.folder, this.id)).catch(() => null)
     return (await this.lock) !== null
   }
 
@@ -81,8 +81,37 @@ export class IntentOwner {
     this.lock = null
     if (!held) return
     await held.release()
-    if (onMac()) await rm(ownerLockPath(this.folder, this.id), { force: true })
+    if (onMac() || onLinux()) await rm(ownerLockPath(this.folder, this.id), { force: true })
   }
+}
+
+/**
+ * On Linux a lock is a socket, with no file to find it by: a file of the lock's name says an owner holds one, so
+ * `heldByAnother` finds it as it does a lock file elsewhere. Made once the lock is held, gone when it's let go.
+ */
+function named(folder: string, owner: string): (lock: HeldLock | null) => Promise<HeldLock | null> {
+  return async (lock) => {
+    if (!lock || !onLinux()) return lock
+    await mkdir(join(folder, OWNERS), { recursive: true })
+    await writeFile(ownerLockPath(folder, owner), "")
+    return lock
+  }
+}
+
+/**
+ * Whether another open store of the store in `folder`, but owner `except`, may hold its owner's lock now: a host whose
+ * captures wrote to it, in this process or another, until it closes. Its pushes keep what they carry only in its own
+ * memory (`RecordStoreCore.pushing`), so a sweep of superseded versions from outside it (`records supersede`) would
+ * drop a version one carries. A lock the kernel can't be asked about counts as held. A lock file its owner left is
+ * free, and stays: taking it again makes the same file, so removing it could part a holder from its name.
+ */
+export async function heldByAnother(folder: string, except: string): Promise<boolean> {
+  const names = await readdir(join(folder, OWNERS)).catch(() => [])
+  for (const name of names) {
+    if (!name.endsWith(".lock") || name === `${except}.lock`) continue
+    if (await probeLock(join(folder, OWNERS, name)) !== "free") return true
+  }
+  return false
 }
 
 export const IntentRowSchema = z.lazy(() => z.object({

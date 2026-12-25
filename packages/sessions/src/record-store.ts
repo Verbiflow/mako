@@ -7,6 +7,7 @@ import { chunkHash, HASH_BYTES } from "./record-chunks.js"
 import type { RecordRoot, RecordRow } from "./harness-records.js"
 import { decodeRow, rowKeyOf } from "./record-rows.js"
 import { NativeStores } from "./read-only-sqlite.js"
+import { heldByAnother } from "./record-intents.js"
 import { STREAMS_ROOT } from "./record-streams.js"
 import { DROPPED, repackStore, type RepackOptions, type RepackReport } from "./record-repack.js"
 import { planSupersede, type SupersedePlan } from "./record-supersede.js"
@@ -102,7 +103,7 @@ const coldMarkOf = (row: z.infer<typeof ColdRowSchema>): ColdMark => ({ ...row, 
  * read again in the next turn.
  */
 const SWEEP_READ_A_TURN = 256
-const SWEEP_DROPS_A_TURN = 64
+const SWEEP_DROPS_A_TURN = 16
 const SweptRowSchema = z.lazy(() => z.object({ unit: z.number(), seq: z.number() }))
 /** What a sweep of superseded versions dropped. */
 export type SweepReport = { versions: number; units: number; ms: number }
@@ -1065,6 +1066,14 @@ export class RecordStore extends RecordStoreCapture {
     return repackStore({ folder: this.folder, packs: this.packs, turn: (work) => this.serially(work), format: SCHEMA_VERSION }, options)
   }
 
+  /**
+   * Whether another open store of this one may hold what its pushes carry (`heldByAnother`): a running host keeps that
+   * only in its own memory, so a sweep from outside it (`records supersede`) would drop it.
+   */
+  heldElsewhere(): Promise<boolean> {
+    return heldByAnother(this.folder, this.owner.id)
+  }
+
   /** What `supersede` would drop and give back, read only (`planSupersede`). */
   supersedePlan(): SupersedePlan {
     return planSupersede(this.committedConnection().db, this.folder)
@@ -1089,7 +1098,8 @@ export class RecordStore extends RecordStoreCapture {
     for (;;) {
       const swept = await this.serially(() => this.written(() => {
         const rows = SweptRowSchema.array().parse(this.prepared("SELECT unit, seq FROM versions WHERE (unit, seq) > (?, ?) ORDER BY unit, seq LIMIT ?").all(after.unit, after.seq, SWEEP_READ_A_TURN))
-        const wholes = new Map<number, { seq: number; staying: ChunkListIndex } | null>()
+        // A unit's newest whole version, and what of it stays, indexed only once something of the unit is dropped.
+        const wholes = new Map<number, { seq: number; chunks: Uint8Array; staying?: ChunkListIndex } | null>()
         let dropped = 0
         let read = 0
         for (const row of rows) {
@@ -1098,11 +1108,11 @@ export class RecordStore extends RecordStoreCapture {
           let whole = wholes.get(row.unit)
           if (whole === undefined) {
             const newest = WholeVersionSchema.parse(this.prepared("SELECT seq, chunks FROM versions WHERE unit = ? AND kind != 'append' ORDER BY seq DESC LIMIT 1").get(row.unit))
-            whole = newest ? { seq: newest.seq, staying: new ChunkListIndex(newest.chunks) } : null
+            whole = newest ? { seq: newest.seq, chunks: newest.chunks } : null
             wholes.set(row.unit, whole)
           }
           if (!whole || row.seq >= whole.seq || this.remoteHeld(row.unit, row.seq)) continue
-          if (this.dropVersion(row.unit, row.seq, whole.staying)) {
+          if (this.dropVersion(row.unit, row.seq, (whole.staying ??= new ChunkListIndex(whole.chunks)))) {
             dropped += 1
             units.add(row.unit)
           }
@@ -1121,9 +1131,14 @@ export class RecordStore extends RecordStoreCapture {
 
   /**
    * The versions a build before kept that a newest-only store keeps no more, dropped once in the store's life
-   * (`supersede`): a store this build made has none, and one swept to its end is never walked again. What a capture supersedes goes as it's captured (`addVersion`), what a push carried as the
-   * push ends (`pushEnded`): neither leaves anything for a later sweep but a version a quit or crash left pinned,
-   * which the unit's next capture judges.
+   * (`supersede`): a store this build made has none, and one swept to its end is never walked again. What a capture
+   * supersedes goes as it's captured (`addVersion`), what a push carried as the push ends (`pushEnded`): neither leaves
+   * anything for a later sweep but a version a quit or crash left pinned, which the unit's next capture judges.
+   *
+   * The mark misses two things, both bounded. An older build that writes to the store after it, keeping every version,
+   * leaves what it wrote while it ran: each unit's next capture here drops the newest `JUDGED_A_CAPTURE` of those.
+   * And a crash with several pushes under way can leave a unit several pinned versions, one a push: those deeper than
+   * `JUDGED_A_CAPTURE` below its next capture stay, as many as there were pushes.
    */
   async supersedeBacklog(): Promise<SweepReport> {
     if (this.backlogSwept) return { versions: 0, units: 0, ms: 0 }
