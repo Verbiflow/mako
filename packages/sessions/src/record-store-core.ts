@@ -125,8 +125,7 @@ export interface RecordStoreOptions {
    * 1.5 GB of copies on one Mac. A version a capture supersedes goes in the same transaction, unless a remote holds
    * it; one a remote held goes once it holds a newer whole one. A push sends each unit from its newest whole version
    * only, numbered as the remote's next (`exportSteps`), so an offline week goes up as one version a copy. Versions
-   * superseded before (by a build that kept them, or kept for a push a quit cut short) stay until `supersede` drops
-   * them, which the copies' store does each time it opens (`ReadingCopies`).
+   * superseded before by a build that kept them go once, a turn at a time (`supersedeBacklog`).
    */
   newestOnly?: boolean
   /**
@@ -166,6 +165,13 @@ const RootRowSchema = z.lazy(() => z.object({ root: z.string() }).array())
  * power cut can take back. A crash of the process takes back nothing, as the system holds every commit made.
  */
 const TotalChangesSchema = z.lazy(() => z.object({ changes: z.number() }))
+const SeqRowsSchema = z.lazy(() => z.object({ seq: z.number() }).array())
+/**
+ * The versions before a newest-only unit's new whole one that its capture judges (`addVersion`), newest first: the one
+ * before, the account's, and one a push a quit or crash cut short kept (`pushing`), with room to spare. A build before
+ * that kept every version left more; those go by `supersedeBacklog`, never all in one capture's transaction.
+ */
+const JUDGED_A_CAPTURE = 4
 
 export const SETTLE_MS = 1_000
 
@@ -203,7 +209,7 @@ export class RecordStoreCore {
    * (`RecordSync.#heldBefore`). Dropped by a capture while its push waited, the remote's version was one this store no
    * longer knew, and the next push carried every chunk again: every other push of a busy Session's copy
    * (`burst-cost.mjs`). A pin of its own each, so a push that ends never lets go of what another still carries. In
-   * memory only: a version a quit or crash left pinned goes when the store is next swept (`supersede`).
+   * memory only: a version a quit or crash left pinned goes at its unit's next capture (`addVersion`).
    */
   protected readonly pushing = new Set<PushPin>()
   /** Puts what was committed since the last look on the disk each `SETTLE_MS` (`settle`). */
@@ -252,7 +258,7 @@ export class RecordStoreCore {
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL")
     declareStoreFormat(this.db, SCHEMA_VERSION)
     try {
-      this.opened = migrateStore(this.db, this.folder, this.formatWriter)
+      this.opened = migrateStore(this.db, this.folder, this.formatWriter, this.newestOnly)
     } catch (error) {
       this.db.close()
       throw error
@@ -449,8 +455,13 @@ export class RecordStoreCore {
     this.prepared("UPDATE units SET head = ? WHERE id = ?").run(seq, unit.id)
     this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(VERSIONS_ADDED)
     unit.head = seq
-    // A whole version supersedes the one before it: kept only while a remote holds it, or a push carries it (`newestOnly`).
-    if (this.newestOnly && kind !== "append" && seq > 0 && !this.remoteHeld(unit.id, seq - 1)) this.dropVersion(unit.id, seq - 1, chunks)
+    // A whole version supersedes those before it: each kept only while a remote holds it, or a push carries it
+    // (`newestOnly`). Not only the one before: one a push carried when the host quit or crashed stays below it.
+    if (this.newestOnly && kind !== "append" && seq > 0) {
+      const orphaned = new Set<string>()
+      for (const older of SeqRowsSchema.parse(this.prepared("SELECT seq FROM versions WHERE unit = ? AND seq < ? ORDER BY seq DESC LIMIT ?").all(unit.id, seq, JUDGED_A_CAPTURE)))
+        if (!this.remoteHeld(unit.id, older.seq)) this.dropVersion(unit.id, older.seq, chunks, orphaned)
+    }
   }
 
   /** Whether any remote is known to hold the unit's version `seq` as its head there (`remoteHolds`), or a push carries it to one (`pushing`). */

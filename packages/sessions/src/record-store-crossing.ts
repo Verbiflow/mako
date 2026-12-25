@@ -557,7 +557,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
    * it, and each the remote didn't take, which a capture since superseded, goes as a superseded version does
    * (`dropVersion`). Kept while it's the unit's head, or a remote holds it, or another push carries it. Most pushes
    * end with nothing to drop, the remote holding what they carried, and take no turn of the store. A store closed
-   * meanwhile, or one this build only reads, drops nothing: its next sweep does (`supersede`).
+   * meanwhile, or one this build only reads, drops nothing: the unit's next capture does (`addVersion`).
    */
   pushEnded(pin: PushPin): Promise<void> {
     if (!this.pushing.delete(pin) || this.closed || this.access === "read") return Promise.resolve()

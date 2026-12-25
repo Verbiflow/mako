@@ -275,7 +275,7 @@ export class RecordSync {
         throw error
       } finally {
         // What the push carried is kept for it no longer: what the remote didn't take, and a capture superseded, goes.
-        // Its own outcome stands: a version left goes at the store's next sweep (`RecordStore.supersede`).
+        // Its own outcome stands: a version left goes at its unit's next capture.
         await this.#store.pushEnded(pin).catch((error: Error) => this.#log?.("warn", "what a push carried couldn't be let go", { harness, nativeId, error: error.message }))
       }
       // As of what it read as it began: what changed meanwhile counts past it, and the next push reads the session again.
