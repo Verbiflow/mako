@@ -58,7 +58,7 @@ export const GROK_VOCABULARY = defineVocabulary({
     checked: {
       version: "1.0.116",
       on: "2026-12-25",
-      against: "1.0.116's session updates in the recorded pairs (the one new one, last_turn_summary, a short summary of the turn just ended, is already named and ignored) and the binary through harness:self-report (every declared name, and every skill and MCP place listed), and the user guide grok 1.0.46 ships in ~/.grok/docs, grok --help and an initialize-only ACP call as read on 2026-10-06",
+      against: "1.0.116's session updates and methods in the recorded pairs (the same kinds as 1.0.112's, every one named) and the binary through harness:self-report (every declared name, and every skill and MCP place listed), and the user guide grok 1.0.46 ships in ~/.grok/docs, grok --help and an initialize-only ACP call as read on 2026-10-06",
     },
     instructions: {
       files: ["Agents.md", "Claude.md", "CLAUDE.md", "CLAUDE.local.md", "AGENT.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/CLAUDE.local.md"],
