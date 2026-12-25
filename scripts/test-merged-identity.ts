@@ -291,6 +291,42 @@ const holding = (messages: ChatMessage[], text: string) => messages.find((messag
   assert.ok(later.base.entries.slice(0, -1).every((entry) => entry.block !== undefined), "each item the stream said names its block")
 }
 
+/** Each entry's block, from where the record's entry `id` is in `entries`: what a reader of them names it by. */
+const blocksFrom = (entries: readonly Entry[], id: string) => entries.slice(entries.findIndex((entry) => entry.id === id)).map((entry) => [entry.id, entry.block])
+{
+  // Codex streams warnings and retry markers its rollout never keeps, two or three in each turn after its first
+  // reply. A later page beginning at a turn's prompt, or inside its reply, names each item as the whole does, and holds
+  // what only the stream holds of its turn: aligned from its end, leaving the page's first items unpaired was as short
+  // a script as pairing them across those, and the page named its prompt by no block.
+  for (const warnings of [2, 3]) {
+    const turns: Entry[] = [], kept: Entry[] = []
+    let frame = 0
+    for (let n = 0; n < 8; n++) {
+      turns.push({ type: "user", requestId: `q${n}`, text: `Ask ${n}`, stream: turnFrames(frame) })
+      kept.push({ type: "user", id: `@u${n}`, text: `Ask ${n}`, record: { ranges: [[frame * 10, frame * 10 + 10]] } })
+      frame++
+      turns.push({ type: "text", id: `s${n}`, text: `Looking ${n}.`, stream: turnFrames(frame) })
+      kept.push({ type: "text", id: `@a${n}`, text: `Looking ${n}.`, record: { ranges: [[frame * 10, frame * 10 + 10]] } })
+      frame++
+      for (let w = 0; w < warnings; w++) {
+        if (w % 2) turns.push({ type: "event", label: "Retrying", retries: { count: 1, outcome: "recovered" }, stream: turnFrames(frame++) })
+        else turns.push({ type: "event", label: "Warning", detail: "server busy", stream: turnFrames(frame++) })
+      }
+      turns.push({ type: "tool", id: `c${n}`, name: "exec_command", status: "completed", input: "ls", output: "ok", stream: turnFrames(frame) })
+      kept.push({ type: "tool", id: `c${n}`, name: "exec_command", status: "completed", input: "ls", output: "ok", record: { ranges: [[frame * 10, frame * 10 + 10]] } })
+      frame++
+      turns.push({ type: "text", id: `m${n}`, text: `Done ${n}.`, stream: turnFrames(frame) })
+      kept.push({ type: "text", id: `@t${n}`, text: `Done ${n}.`, record: { ranges: [[frame * 10, frame * 10 + 10]] } })
+      frame++
+    }
+    const whole = mergedBase({ ...page, entries: kept, total: kept.length }, turns, turns.length, 0)
+    for (const start of [4, 5, 6, 8, 16]) {
+      const later = mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: true }, turns, turns.length, 0)
+      assert.deepEqual(blocksFrom(later.base.entries, kept[start]!.id!), blocksFrom(whole.base.entries, kept[start]!.id!),
+        `${warnings} warnings a turn, a page from ${kept[start]!.id}: named as the whole is, with what only the stream holds of its turn`)
+    }
+  }
+}
 {
   // A later page of a conversation of 180,000 blocks aligns, and at the cost of the page: before, its alignment made a
   // step for each of the stream's items before it, and spread them into another list past what a call takes.

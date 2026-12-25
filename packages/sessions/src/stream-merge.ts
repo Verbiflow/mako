@@ -214,7 +214,9 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
   // A page of the record that begins after the stream does ends where the stream ends: it is aligned from its end, so
   // where two alignments find as many items alike, its items stand for the stream's latest rather than for an earlier
   // turn's that read alike (a page beginning inside a turn, whose words a turn before it said too).
-  const steps = suffix ? yield* alignedFromEnd(left.length, right.length, same) : yield* align(left.length, right.length, same)
+  const aligned = suffix ? yield* alignedFromEnd(left.length, right.length, same) : yield* align(left.length, right.length, same)
+  const steps = aligned && suffix ? yield* firstPairedBack(aligned, same,
+    (b) => declared(differences, "stream-only", stream[right[b]!.from]!, cut.has(right[b]!.from))) : aligned
   if (!steps) {
     const entries = [...record]
     if (onMerged) for (let index = 0; index < entries.length; index++) {
@@ -694,6 +696,37 @@ function* alignedFromEnd(n: number, m: number, same: (a: number, b: number) => b
   if (!steps) return null
   return steps.reverse().map((step): Step => step.kind === "same" ? { kind: "same", record: n - 1 - step.record, stream: m - 1 - step.stream }
     : step.kind === "record" ? { kind: "record", record: n - 1 - step.record } : { kind: "stream", stream: m - 1 - step.stream })
+}
+
+/**
+ * `steps` of a later page aligned from its end, with its first items paired as the whole record's alignment pairs them.
+ * Aligned with an open end, pairing the page's first items with the stream's costs a step for each item only the
+ * stream holds between them and the first pair, and leaving them unpaired costs one each: past as many as they are,
+ * the shortest script leaves them, and the page names them by no block and leaves out what only the stream holds of
+ * their turn, where the whole record names them (Codex's warnings and retries, which its records never keep). From the
+ * first pair back, each record item before it pairs with the stream's item before, over those the harness declares
+ * only its stream holds (`streamOnly`), which go between as the stream's; the first that isn't alike stops it.
+ */
+function* firstPairedBack(steps: Step[], same: (a: number, b: number) => boolean, streamOnly: (b: number) => boolean): Steps<Step[]> {
+  const first = steps.findIndex((step) => step.kind === "same")
+  const pair = steps[first]
+  if (pair?.kind !== "same") return steps
+  const back: Step[] = []
+  let a = pair.record - 1
+  let b = pair.stream - 1
+  let items = 0
+  while (a >= 0 && b >= 0) {
+    if (++items % ITEMS_PER_STEP === 0) yield
+    if (same(a, b)) back.push({ kind: "same", record: a--, stream: b-- })
+    else if (streamOnly(b)) back.push({ kind: "stream", stream: b-- })
+    else break
+  }
+  // What it passed over before the first item it paired goes back to being before the page.
+  while (back.at(-1)?.kind === "stream") back.pop()
+  if (!back.length) return steps
+  const unpaired: Step[] = []
+  for (let record = 0; record <= a; record++) unpaired.push({ kind: "record", record })
+  return [...unpaired, ...back.reverse(), ...steps.slice(first)]
 }
 
 /**

@@ -225,7 +225,11 @@ Four rules hold this together, and each has a specific failure it prevents:
   conversation of 180,000 blocks merges in about a millisecond, as one of 3,000
   does; before, a page that began thousands of items after the live part
   couldn't be aligned and named nothing, and then took time in proportion to
-  the stream and failed past about 125,000 blocks. A call
+  the stream and failed past about 125,000 blocks. From the page's first pair
+  back, its first items pair with the stream's before it, over what the harness
+  declares only its stream holds (Codex's warnings and retries), as the whole
+  pairs them: else leaving them unpaired was as short, and the page named its
+  first prompt by no block and left out its turn's warnings. A call
   keeps its live id beside its place where the record names it otherwise
   (OpenCode's `ses_…:call_1`, kept as `call_1`: `liveId`), and a steer names its
   prompt by the request it streamed with. A merge over a base it stamped before
