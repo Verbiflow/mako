@@ -39,9 +39,12 @@ a roster) only when its content changed (`sharedFields`); a message whose
 record lands on what streamed travels as its frames alone
 (`deliverLiveUpdates`). A turn's end reads the harness's record back. The
 merge is kept only if nothing changed while the record was read, and an update
-still waiting for its batch counts as a change, as a flushed one does: a block
-the harness sent during the read may already be in the record, and it would
-land after a base that holds it too (`scripts/test-record-merge-pending.ts`).
+still waiting for its batch that adds a block counts as a change, as a flushed
+one does: a block the harness sent during the read may already be in the
+record, and it would land after a base that holds it too. An update to a block
+the merge covers doesn't: the merge takes that block from the record, so a call
+streaming its output while a window reads doesn't hold the history back
+(`scripts/test-record-merge-pending.ts`).
 The conversation's history page the merge makes (`base`, up to 512 entries) is the
 page before with the turn's entries added: a window or another host over a
 direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)
