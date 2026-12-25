@@ -55,7 +55,25 @@ A batch that withdraws blocks takes what the base and each binding cover down
 by the ones it withdrew under them (`withdrawnUnder`, from the indexes
 `deliverLiveUpdates` names): left where it was, the count hid the blocks that
 moved into their places, an opening notice for good and the next turn's
-prompt until that turn ended (`scripts/test-record-merge-pending.ts`).
+prompt until that turn ended. A block said once the session is quiet, after a
+read whose record already held it, stood past what the record covers, so it
+showed twice: in the base and after it. The base is that read, so it holds the
+block: a window's next refresh aligns the blocks past the covered count with
+the base's tail, from the last covered call or the prompt, and covers them up
+to the first the base doesn't hold as the same entry, by the base and the
+record alike (`heldByBase`). Nothing is read for it and nothing is awaited
+between the check and the cover, so a block said meanwhile is never covered
+unchecked; one the base doesn't hold, such as a note Mako gave, stays after
+the base, and the blocks before it are covered all the same
+(`scripts/test-record-merge-pending.ts`). The alignment leaves out what a
+harness declares only its stream keeps: a merge takes such a block from the
+stream with no mismatch, as it does a stopped turn's calls, so with the
+declarations a late call no record held read as held, and a base without it
+hid it. The duplicate goes only at that refresh, a window's read or the
+background sweep of journals (`settleBases`), not as the block arrives in a
+window already open; the
+record entries the cover pairs were reported as the record's own by the
+merge that read the base, so the cover reports nothing of its own.
 The conversation's history page the merge makes (`base`, up to 512 entries) is the
 page before with the turn's entries added: a window or another host over a
 direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)

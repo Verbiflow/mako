@@ -20,9 +20,11 @@ import { forkHistory } from "./live-forks.js"
 import { type CompactionRecovery, ForkPointSchema } from "../contracts/conversation-control.js"
 import type { Entry } from "@mako/sessions/entries"
 import { retainMismatches } from "../base/stream-mismatches.js"
-import { pagedOf, readBack } from "./paged-entries.js"
+import { isPaged, pagedOf, readBack } from "./paged-entries.js"
 import { inSlices, sliceTurn, SLICE_MS, type Steps } from "@mako/sessions/slices"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
+import { mergeStream } from "@mako/sessions/stream-merge"
+import { streamDifferences } from "@mako/sessions/harnesses"
 
 /**
  * Waits before reading an unread base again after an error: the catalog
@@ -937,6 +939,17 @@ export class LiveSources {
       hostLog("live", "native question refresh deferred", { conversation: id, error: errorMessage({ error }) })
     }
     this.access.flush(resident)
+    // A block the session said while it was quiet stands past what its record covers. A harness that writes a block
+    // before it says it can have had its record read in between, so the base holds it already, and it showed twice. The
+    // blocks the base holds, up to the first it doesn't, are covered now, by the base and the record alike, in one step
+    // with nothing awaited between the check and the cover (`heldByBase`); the rest stand after the base, as before.
+    if (!completion && !recovery) {
+      const held = heldByBase(resident)
+      if (held !== undefined) {
+        resident.snapshot = coveredTo(resident.snapshot, held)
+        this.access.flush(resident)
+      }
+    }
     const base = resident.snapshot.base
     const bindings = resident.snapshot.control?.bindings ?? []
     const recovering = Boolean(recovery && resident.snapshot.control?.compactionRecovery?.id === recovery.id &&
@@ -1337,6 +1350,67 @@ export function updateBinding(dependencies: Pick<Dependencies, "driver" | "nativ
       ),
     },
   }
+}
+
+/** The base each quiet session's blocks were last aligned with, so a refresh doesn't align the same pair again. */
+const alignedWith = new WeakMap<readonly Entry[], ThreadPage>()
+
+/**
+ * How many of a quiet session's blocks its base holds, when that is more than it covers: past what it covers, the
+ * blocks up to the first the base doesn't hold as the same entry, in order. The base is the record as a read last
+ * found it, so a block the record gained before the session said it is there, and nothing is read for it. Nothing while
+ * the session runs, opens or moves, or with another binding, a parent's history, or a merge still to come of what the
+ * record covers. A notice the session gave as it opened, and a block its harness says only the stream holds, are no
+ * base entries: covered, they would be hidden.
+ */
+function heldByBase(resident: Resident): number | undefined {
+  const snapshot = resident.snapshot
+  const { base, blocks } = snapshot
+  const bindings = snapshot.control?.bindings ?? []
+  const binding = bindings.length === 1 ? bindings[0] : undefined
+  if (!base || base.ref.copyOnly || !binding?.includesBase || binding.nativeId !== base.ref.nativeId || binding.provider !== base.ref.harness ||
+      isFork(snapshot) || resident.opening || resident.transferring || !settled(snapshot.session.status) ||
+      snapshot.requests.some((request) => request.status === "dispatching")) return undefined
+  const covered = binding.coveredBlocks
+  if (covered === 0 || covered !== (snapshot.baseCoveredBlocks ?? 0) || covered >= blocks.length) return undefined
+  if (blocks.slice(covered).every((block) => block.type === "event" && block.setup === true)) return undefined
+  if (alignedWith.get(blocks) === base) return undefined
+  alignedWith.set(blocks, base)
+  // From the last covered call, or the prompt: a text run after it folds into one unit on both sides, and only the
+  // turn's tail is aligned, however long the turn.
+  let from = covered - 1
+  while (from > 0 && blocks[from]!.type !== "tool" && blocks[from]!.type !== "user") from--
+  const anchor = blocks[from]!
+  let start = base.entries.length - 1
+  while (start >= 0 && !anchors(base.entries[start]!, anchor)) start--
+  if (start < 0) return undefined
+  const record = base.entries.slice(start)
+  const stream = blocks.slice(from)
+  if (record.some((entry) => isPaged(entry)) || stream.some((block) => isPaged(block))) return undefined
+  // What a harness declares only its stream keeps, a merge takes from the stream with no mismatch, though the base
+  // lacks it (a stopped turn's calls). Aligned without those declarations, every block the record lacks is a
+  // mismatch, so only blocks paired with a record entry are held.
+  const differences = streamDifferences(base.ref.harness).filter((difference) => difference.holds !== "stream")
+  const merge = mergeStream(record, stream, differences)
+  if (merge.unaligned) return undefined
+  // Held up to the first block past the count that pairs with nothing, with another entry, or out of order: an
+  // opening notice the record lacks is one.
+  let held = blocks.length
+  for (const mismatch of merge.mismatches)
+    if (mismatch.kind !== "record-only" && mismatch.at + mismatch.stream.length > covered - from) held = Math.min(held, from + mismatch.at)
+  return held > covered ? held : undefined
+}
+
+/** Whether a base `entry` is where the record holds `block`: the same call, or, for a prompt, the record's last one. */
+function anchors(entry: Entry, block: Entry): boolean {
+  return block.type === "tool" ? entry.type === "tool" && entry.id === block.id : entry.type === "user"
+}
+
+/** `snapshot` with its base and its binding covering its first `held` blocks. */
+function coveredTo(snapshot: LiveSnapshot, held: number): LiveSnapshot {
+  const control = snapshot.control
+  if (!control) return snapshot
+  return { ...snapshot, baseCoveredBlocks: held, control: { ...control, bindings: control.bindings.map((binding) => ({ ...binding, coveredBlocks: held })) } }
 }
 
 function isFork(snapshot: LiveSnapshot): boolean {
