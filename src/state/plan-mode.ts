@@ -22,6 +22,7 @@ import {
 } from "@/state/composer-settings"
 import { draftText, rememberDraft, rememberDraftPlan } from "@/state/drafts"
 import { answerLiveApproval } from "@/state/live-approvals"
+import { landsLater } from "@/state/screen-origin"
 import { shownMode, switchLiveMode, useSwitching } from "@/state/live-mode"
 import {
   planChoiceStore,
@@ -474,6 +475,8 @@ function assertBuildable(plan: ProposedPlan): void {
  */
 export async function buildPlan(source: PlanSource, plan: ProposedPlan): Promise<void> {
   assertBuildable(plan)
+  // Its request goes once plan mode is off and the build is claimed, seconds later on a slow link (`landsLater`).
+  const land = landsLater()
   const conversation = sourceConversation(acpStore.get(), source)
   const approval = planApproval(conversation, plan)
   if (conversation && approval?.implementsPlan) {
@@ -492,11 +495,11 @@ export async function buildPlan(source: PlanSource, plan: ProposedPlan): Promise
   if (context.control.kind !== "none") await setPlanMode(context, false)
   const request = appendPlanContext(proposedPlanReply(plan, "implement"), [plan])
   const sent = conversation
-    ? await buildOnce(plan, { conversation: conversation.key }, () => {
+    ? await buildOnce(plan, { conversation: conversation.key }, () => land(() => {
         if (acpStore.get().activeKey !== conversation.key) acp.activate(conversation.key, false)
         return acp.send(request)
-      })
-    : ref ? await buildOnce(plan, { thread: ref.path }, () => threads.reply(ref, request, [])) : false
+      }))
+    : ref ? await buildOnce(plan, { thread: ref.path }, () => land(() => threads.reply(ref, request, []))) : false
   if (!sent) throw new Error("The implementation request was not sent.")
 }
 

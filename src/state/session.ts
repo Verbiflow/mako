@@ -119,6 +119,7 @@ import {
 } from "@/state/threads"
 import { acp, acpStore, activeAcp, activeLiveAcp } from "@/state/acp"
 import { openWhenListed } from "@/state/open-when-listed"
+import { landsLater } from "@/state/screen-origin"
 import { cloudStepped, worktreeMade, worktreeStepped } from "@/state/acp-start"
 import { awayHeld, checkoutStayed, followStopped, threadMoveStepped, threadReturnStepped } from "@/state/cloud-moves"
 import { threadContinueStepped } from "@/state/cloud-continues"
@@ -1037,7 +1038,8 @@ export function draftStillOpen(folder: string) {
     store.get().meta?.cwd === folder && !activeAcp(acpStore.get()) && !threadsStore.get().viewing
 }
 
-async function openThreadTab(folder: string, project?: ProjectTab): Promise<boolean> {
+/** A new Thread's tab in `folder`, opened once the host has opened it. */
+async function openNewThread(folder: string, project?: ProjectTab): Promise<boolean> {
   const opened = await actions.openTab({ cwd: folder }, project)
   if (!opened) return false
   const cwd = store.get().meta?.cwd
@@ -1237,6 +1239,8 @@ export const actions = {
   },
 
   async closeTab(id: string) {
+    // The host closes it, seconds later on a slow link: what it leaves on screen is the person's while they opened nothing since.
+    const land = landsLater()
     const result = await guard(() => getMako().closeTab(id))
     if (!result) return
     const wasActive = tabsStore.get().activeId === id
@@ -1246,7 +1250,7 @@ export const actions = {
     stage.drop(id)
     if (result.opened) addTab(result.opened)
     if (!wasActive) return
-    threads.closeViewer()
+    land(() => threads.closeViewer())
     const opened = result.opened?.id === result.activeId ? result.opened : null
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
@@ -1260,8 +1264,9 @@ export const actions = {
           capabilities: opened.capabilities,
         }
       : cacheOf(result.activeId)
-    if (!next.meta?.sessionFile || !acp.activateThread({ path: next.meta.sessionFile }))
-      acp.deactivate()
+    land(() => {
+      if (!next.meta?.sessionFile || !acp.activateThread({ path: next.meta.sessionFile })) acp.deactivate()
+    })
     store.set({
       elsewhere: next.elsewhere,
       workspaceOwner: undefined,
@@ -1343,7 +1348,7 @@ export const actions = {
     if (!local && !chatFoldersStore.get().root) await guard(() => refreshChatFolders())
     const workspace = local ?? chatFoldersStore.get().root
     if (!workspace || !projectVisible(resume, accountId(cloudAccountStore.get()))) return false
-    return openThreadTab(workspace, { resume, local, folder, devices: choices })
+    return openNewThread(workspace, { resume, local, folder, devices: choices })
   },
 
   /**
@@ -1365,7 +1370,7 @@ export const actions = {
     const foreign = platform !== "unknown" && !localProjectPath(folder, platform === "win32")
     if (project && (listed || from)) {
       const local = foreign || from === "remote" ? undefined : listed ? listed.local : folder
-      if (local && !from) return openThreadTab(local)
+      if (local && !from) return openNewThread(local)
       // A device's path must never become this host's workspace. Keep the blank tab in the
       // projectless space until a local folder is explicitly opened. The composer owns its route.
       if (!local && !chatFoldersStore.get().root) {
@@ -1375,23 +1380,23 @@ export const actions = {
       }
       const workspace = local ?? chatFoldersStore.get().root
       if (!workspace) return false
-      const opened = await openThreadTab(workspace, { folder, local, devices: listed ? listed.devices : [] })
+      const opened = await openNewThread(workspace, { folder, local, devices: listed ? listed.devices : [] })
       // Only a confirmed local project may receive a recipe, issue or setup from a scoped caller.
       return opened && (!!local || !!from)
     }
     if (project && foreign) {
       const chosen = await chooseWorkspace()
       // A different folder gets a blank Thread, never the requested project's recipe, issue or setup.
-      return chosen ? await openThreadTab(chosen) && chosen === folder : false
+      return chosen ? await openNewThread(chosen) && chosen === folder : false
     }
-    return openThreadTab(folder)
+    return openNewThread(folder)
   },
 
   async startHere(folder?: string) {
     const chosen = folder ?? await chooseWorkspace()
     if (!chosen || !localProjectPath(chosen, store.get().platform === "win32")) return false
     // A separate project draft keeps both the source message and any older draft for this folder intact.
-    return openThreadTab(chosen, { folder: chosen, local: chosen, devices: [] })
+    return openNewThread(chosen, { folder: chosen, local: chosen, devices: [] })
   },
 
   async projectSync(folder: string, remote: boolean, enabled?: boolean) {
@@ -1464,7 +1469,7 @@ export const actions = {
   /** The system's folder chooser, opened at `defaultPath` when given; the folder picked gets a new Thread. */
   async pickWorkspace(defaultPath?: string): Promise<boolean> {
     const folder = await chooseWorkspace(defaultPath)
-    return folder ? openThreadTab(folder) : false
+    return folder ? openNewThread(folder) : false
   },
 
   /**
