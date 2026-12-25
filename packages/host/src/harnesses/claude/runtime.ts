@@ -1,11 +1,12 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync } from "node:fs"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { z } from "zod"
 import { resolveExecutable } from "../../base/executable.js"
 import { claudeExecutablePath } from "./sdk-process.js"
 import { onLinux, onWindows } from "../../base/platform.js"
+import { hostWarn } from "../../base/host-log.js"
 import type { HarnessUpdateCommand } from "../../contracts/harness-updates.js"
 import { CLAUDE_VERSIONS } from "./versions.js"
 import { pinnedExecutable } from "../pinned-builds.js"
@@ -97,22 +98,55 @@ export function terminalClaudeExecutable(
 /**
  * The build the Agent SDK ships, found as the SDK finds it. npm installs the
  * one package that matches this machine, so the C library is asked only when
- * both Linux builds are there; that report takes some 20 ms.
+ * both Linux builds are there; that report takes some 20 ms. `from` is where
+ * the packages are looked up from: Mako's own `node_modules` but in a test.
  */
-export function bundledClaudeExecutable(): string | null {
-  const require = createRequire(import.meta.url)
-  const suffix = onWindows() ? ".exe" : ""
+export function bundledClaudeExecutable(from: string = import.meta.url): string | null {
+  const require = createRequire(from)
+  const executable = onWindows() ? "claude.exe" : "claude"
   const found = bundledPackages().flatMap((name) => {
+    let folder: string
     try {
-      const path = claudeExecutablePath(require.resolve(`@anthropic-ai/claude-agent-sdk-${name}/claude${suffix}`))
-      return existsSync(path) ? [{ name, path }] : []
+      folder = dirname(require.resolve(`@anthropic-ai/claude-agent-sdk-${name}/package.json`))
     } catch {
       return []
     }
+    const path = claudeExecutablePath(join(folder, executable))
+    return restoreRenamedBuild(path) ? [{ name, path }] : []
   })
   if (found.length < 2) return found[0]?.path ?? null
   const musl = muslRuntime()
   return (found.find(({ name }) => name.endsWith("-musl") === musl) ?? found[0]!).path
+}
+
+/**
+ * Whether the SDK's build is at `path`, once it's put back from a rename Claude Code's own updater made. Run by hand,
+ * that build updates itself as any Claude Code does: on Windows it renames the running executable to
+ * `claude.exe.old.<time>` and installs the new version with npm somewhere else, so nothing takes its place and every
+ * session start would fail. Only the package and that updater write in the package's folder, so the newest rename is
+ * the package's own build.
+ */
+function restoreRenamedBuild(path: string): boolean {
+  if (existsSync(path)) return true
+  const prefix = `${basename(path)}.old.`
+  let entries: string[]
+  try {
+    entries = readdirSync(dirname(path))
+  } catch {
+    return false
+  }
+  const newest = entries
+    .filter((entry) => entry.startsWith(prefix) && /^\d+$/.test(entry.slice(prefix.length)))
+    .sort((left, right) => Number(right.slice(prefix.length)) - Number(left.slice(prefix.length)))[0]
+  if (!newest) return false
+  try {
+    renameSync(join(dirname(path), newest), path)
+    hostWarn("claude", "put the SDK's build back after Claude Code's updater renamed it", { path, from: newest })
+  } catch (error) {
+    // Another read may have put it back first.
+    if (!existsSync(path)) hostWarn("claude", "couldn't put the SDK's build back", { path, error: error instanceof Error ? error.message : String(error) })
+  }
+  return existsSync(path)
 }
 
 const ProcessReportSchema = z.lazy(() => z.object({
