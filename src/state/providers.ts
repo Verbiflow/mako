@@ -154,8 +154,9 @@ function admit(profile: HarnessProfile, cwd: string): void {
   const replacing = previousAccount.has(key)
   if (!profile.pending) previousAccount.delete(key)
   const failed = !profile.available || Boolean(profile.configurationError)
-  // Only a failed report with no models keeps the last one: a host that kept its last discovered settings sends them
-  // with its own notice, and adding this one after it said the same thing twice.
+  // Only a failed report with no models keeps the last one. One with models is shown as it came: the host's own last
+  // discovered settings with its notice (adding this one said the same thing twice), or a discovery that answered
+  // with a warning, such as a harness with no default model, whose fresh list the old one used to hide.
   const observed =
     previous?.available && failed && !profile.models.length && !replacing
       ? {
