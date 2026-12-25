@@ -149,7 +149,7 @@ export function openedFor(kind: string): "main" | "approvals" {
 export type Route = "cloud" | "direct"
 
 /** What the owner's host is asked of a route (`OwnerWatch`), as the report names it. */
-export const WATCHED_READING: Record<Route, string> = { cloud: "owner.watched", direct: "server.watching" }
+export const WATCHED_READING = { cloud: "owner.watched", direct: "server.watching" } as const satisfies Record<Route, string>
 
 export function routeWords(route: Route): string {
   return route === "direct" ? "over the direct route" : "through the cloud"
