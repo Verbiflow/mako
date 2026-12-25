@@ -21,7 +21,8 @@ const STILL_FAILING_SAID = new Map(Object.entries({
   unreachable: "The list of your other devices' Threads doesn't arrive, though the Mako cloud answers other calls.",
   busy: "The Mako cloud is still too busy to list your other devices' Threads, though it answers other calls.",
   failed: "The Mako cloud still can't list your other devices' Threads, though it answers other calls.",
-  refused: `${REFUSED} Mako reads the list again when it changes, or when Mako links to the cloud again.`,
+  // A change heard once its sign is spent reads nothing: only a new link (or a wake, a gap, another account) does.
+  refused: `${REFUSED} Mako reads the list again when it links to the cloud again.`,
 }))
 
 /**
