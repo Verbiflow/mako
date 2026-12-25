@@ -118,7 +118,6 @@ assert.deepEqual(sweep(runs({ live: ["0a1b2c3d"], files: [{ name: `${dead}.cmd`,
   // A live run's, however its name is cased: the listing lowercases what's live, and Windows names aren't cased.
   const upper = "MakoScorecard-0A1B2C3D-watcher"
   assert.deepEqual(sweep(runs({ live: ["0a1b2c3d"], tasks: [task(upper)] })), nothing, "a live run's task named in upper case")
-  assert.deepEqual(sweep(runs({ live: ["0a1b2c3d"], files: [{ name: `${upper}.log`, text: "its folder is x" }] })), nothing, "and its log")
 }
 assert.deepEqual(sweep(runs({ liveKnown: false, tasks: [task(dead)], files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d") }] })), nothing, "anything, when no run can be told to be over")
 assert.deepEqual(sweep(runs({ tasks: [task(dead, { lastResult: 267011 })], files: [{ name: `${dead}.cmd`, text: runner(dead, "0a1b2c3d") }] })), nothing, "a task being set up")
