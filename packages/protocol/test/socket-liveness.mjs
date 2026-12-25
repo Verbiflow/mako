@@ -766,6 +766,44 @@ test("a repeat refused after its caller gave up on the written call is still ans
   session.close()
 })
 
+test("a reply ends what a connection keeps of its call's frames: a repeat refused after it is answered as never sent", async (t) => {
+  const tick = clock(t)
+  const socket = new Ending()
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+  const operation = readCall()
+  const first = session.call(operation)
+  await tick(0)
+  socket.hear(encodeGatewayClientFrame({ type: "reply", reply: { v: PROTOCOL_VERSION, id: operation.id, ok: true, value: Payload.of({}) } }))
+  assert.equal((await first).ok, true, "answered")
+  socket.readyState = 2
+  const repeat = session.call({ ...operation, attempt: 2 })
+  await tick(0)
+  socket.end()
+  const repeated = await repeat
+  assert.equal(!repeated.ok && repeated.problem.outcome, "not-applied", "the repeat never left, and the answered call is no longer waited on")
+  session.close()
+})
+
+test("heard()'s ping is counted like every other: its late pong doesn't time a later ping short", async (t) => {
+  const tick = clock(t)
+  const socket = new Ending()
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 1_000, silentMs: 60_000, quietMs: 60_000 })
+  session.subscribe({ stream, after: 0 })
+  await tick(0)
+  const heard = session.heard(5_000)
+  await tick(0)
+  assert.equal(socket.pings, 1, "heard() pings at 0")
+  await tick(1_000)
+  assert.equal(socket.pings, 2, "the heartbeat pings at 1 s")
+  await tick(100)
+  // The gateway answers the first ping, 1.1 s after it was sent.
+  socket.hear(PONG)
+  assert.equal(await heard, true)
+  const roundTrip = answerTime(socket).roundTrip()
+  assert.ok(roundTrip !== undefined && roundTrip >= 1_100, `measured from heard()'s ping, not the heartbeat's 0.1 s before the pong: ${roundTrip}`)
+  session.close()
+})
+
 test("an SSH stream's bytes go only while its connection can write: none as the socket closes, or once the session closed", async (t) => {
   const tick = clock(t)
   for (const end of ["socket closing", "session closed"]) {

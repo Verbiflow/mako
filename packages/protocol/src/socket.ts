@@ -249,14 +249,16 @@ type Connection = {
   quiet: ReturnType<typeof setInterval> | undefined
   /**
    * Every follower on this socket waits for the same sign of life. A call made meanwhile waits with them (`held`): sent
-   * once the socket is heard, or answered as never sent if it's dropped, so a write is never left uncertain in a socket
-   * already under suspicion.
+   * once the socket is heard, or, if it's dropped, answered as never sent unless a frame of its id already went
+   * (`written`), so a write is never left uncertain in a socket already under suspicion.
    */
   check?: { deadline: number; timer: ReturnType<typeof setTimeout>; sent?: number; onPong?: (ms: number) => void; held?: Array<() => void> }
   /**
    * The calls with a frame written, by id: a drop answers any other `not-applied`, for its caller to repeat. One id can
    * have several waiters, a call and its repeats, so a call is never sent only if none of its frames was written: held by
-   * a check, refused by `write` as the connection ends, or on a socket that never opened.
+   * a check, refused by `write` as the connection ends, or on a socket that never opened. Not capped, as forgetting an
+   * id would answer a written call `not-applied`: an id leaves with its reply, and the set with its connection, which a
+   * reconnect replaces.
    */
   written: Set<string>
   discoveryRtt?: number

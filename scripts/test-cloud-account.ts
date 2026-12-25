@@ -2191,9 +2191,10 @@ test("a viewer's dial is timed at the longer of the two links' round trips, not 
     const PONG_MS = 300
     cloud.options.runtimePongMs = PONG_MS
     mac.accounts.wake()
-    await waitFor(() => (mac.accounts.dialRoundTrip() ?? 0) >= PONG_MS, "the runtime link's late answer to the wake's probe, as the dial's round trip")
-    const timed = mac.accounts.dialRoundTrip()
-    assert.ok(timed !== undefined && timed >= PONG_MS, `the runtime link's ${PONG_MS} ms and its variation, past the account link's loopback: ${timed}`)
+    // Looked at until the runtime link's late answer shows, for 5 s: what it was then says which link timed the dial.
+    let timed = mac.accounts.dialRoundTrip()
+    for (const deadline = Date.now() + 5_000; (timed ?? 0) < PONG_MS && Date.now() < deadline; timed = mac.accounts.dialRoundTrip()) await sleep(10)
+    assert.ok(timed !== undefined && timed >= PONG_MS, `the dial is timed at ${timed} ms: the account link's loopback, not the runtime link's ${PONG_MS} ms and its variation`)
     cloud.options.runtimePongMs = 0
   } finally { await mac.accounts.close() }
 })
