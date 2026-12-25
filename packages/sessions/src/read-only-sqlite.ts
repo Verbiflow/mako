@@ -97,13 +97,16 @@ const PENDING_FRAMES = 4096
  * nothing read here is taken as "nothing pending" unless it's consistent: both header copies equal and the index built,
  * its salts the WAL header's when it holds any frame, and no frame past it a commit with the WAL header's salts. A
  * header half written, an index not built, one older than the WAL it's of, or a file that can't be read for any reason
- * but its absence counts as pending, so a torn, stale or refused read costs a check more, never a missed commit.
+ * but its absence counts as pending, so a torn, stale or refused read costs checks, never a missed commit. A passing
+ * state costs one check more; one that stays (a file that's never readable, or a writer stopped mid-restart, below)
+ * is checked every `PENDING_CHECK_MAX_MS` (2 s, catalog.ts) until it reads otherwise or the store's watches end.
  *
  * Frames are matched to the WAL header's salts, not the index's. They are the same once the index holds a frame, but
  * not while it holds none: a WAL made again after its last writer closed starts from an index recovery left with
  * salts of zero, and its first writer picks new salts, writes them with the WAL header and the first commit's frames,
  * and indexes them last. The other way an empty index's salts differ from the WAL header's is the moment a restart
- * has set them and not yet written the header, when the old WAL's frames read as pending: one check more.
+ * has set them and not yet written the header, when the old WAL's frames read as pending: one check more, or a
+ * check every 2 s until the next write if the writer stopped there.
  *
  * `files`: a store's watched files; each `-wal` among them is checked against its `-shm`. Returns a key naming the
  * first pending commit found (where it is and its frame's checksum, so another commit in its place is another key),
