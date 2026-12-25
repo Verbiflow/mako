@@ -1741,6 +1741,9 @@ export class CloudConversations {
   #resumeReaders(device?: string): void {
     const summaries: LiveSummary[] = []
     const ids = new Set(this.#reading?.interrupted(device))
+    // Refusals are named by a completed pass over the account's list, never by a device's route coming back. Outside a
+    // repair they're only held between an account change and the new account's first pass, so this defers naming
+    // them to that pass rather than guarding anything a read could get wrong.
     if (!device && !this.#reading?.repairing) {
       for (const id of this.#unrepaired) ids.add(id)
       this.#unrepaired.clear()
