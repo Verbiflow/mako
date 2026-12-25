@@ -495,8 +495,10 @@ Devin's CLI's and Cursor's desktop chats' databases, and the index every
 Cursor SDK agent streams its runs into) changes whichever Session writes,
 so a write to one of those files (the provider's `sharedPaths`) is checked
 first: the watched Sessions' stamps are read in one query by key (its
-`statShared`, over the columns its `stat` reads, and for an SDK agent each
-run's whole row and newest streamed event), only when a write is heard,
+`statShared`, over the columns its `stat` reads; for an SDK agent its row,
+the whole rows of its latest and active runs with their newest streamed
+events, and its run count, as the SDK writes an older run again only to
+patch a finished run's usage), only when a write is heard,
 and only the runs whose stamp moved are told. A look is a query on the
 daemon's thread: the next starts `WRITE_TELL_MS` after one ends, or
 `SLOW_LOOK_PACE_MS` after one slower than `SLOW_LOOK_MS`. OpenCode's stamp
@@ -512,8 +514,19 @@ yet (`pendingShared`; a SQLite store answers with `pendingCommit`): SQLite
 writes a commit's frames to `-wal`, syncs them when `synchronous` is FULL,
 and only then indexes them in `-shm` through a shared mapping, which raises
 no file event, so a look between the two reads the store as it was and
-nothing would wake another. While one is pending the store is looked at
-again, at most `PENDING_LOOKS` times for the same commit. A Session with
+nothing would wake another. One that is pending is followed by that check
+alone, a few small reads and no query, `WRITE_TELL_MS` after the look and
+twice as long each time up to `PENDING_CHECK_MAX_MS`, until its answer
+changes (the commit is seen, the store moved past it, or it's gone), and
+then the store is looked at; following ends with the store's watches. A
+commit's key is where it is and its frame's checksum, so another written
+in its place is followed from the start. One a writer left when it stopped
+part way may never be seen, as Mako's own connection keeps the index and the
+next writer writes over it: held for 10 minutes that is about 300 checks and
+one look. Only a consistent index counts as settled (both header copies
+equal and built, its salts its WAL's, nothing past it a commit), so a torn
+or stale read of `-shm` costs a check more, never a missed commit
+(`packages/sessions/test/pending-commit.mjs`). A Session with
 nothing to compare (just watched, unstamped, its store unreadable or replaced
 on disk) is told, and so is one whose stamp is as late as the look, which a
 later write in the same millisecond could share
