@@ -6067,7 +6067,7 @@ test("a held cloud time whose read names a new time leaves no timer behind to re
 
 for (const [name, plan] of [
   ["a newer, longer time from the person's read moves the promised read: none at the older time", [100, 400]],
-  ["a new run takes back the older run's promised read", [300, "unreachable", undefined]],
+  ["a new run takes back the older run's promised read", [300, "unreachable", "busy"]],
 ] as const)
   test(name, async () => {
     const machine = await cloudMachine()
@@ -6075,9 +6075,10 @@ for (const [name, plan] of [
     let reads = 0
     machine.account.sessionListings = async () => {
       reads += 1
-      const step = plan[reads - 1]
+      // Each read's answer: no answer, busy with no time, or busy saying when to ask again.
+      const step = plan[reads - 1] ?? "busy"
       if (step === "unreachable") throw new CloudAccountError("The Mako cloud didn't answer within 15 seconds.", "unreachable")
-      throw new CloudAccountError("The Mako cloud is busy just now.", "busy", typeof step === "number" ? step : undefined)
+      throw new CloudAccountError("The Mako cloud is busy just now.", "busy", step === "busy" ? undefined : step)
     }
     machine.account.devices = async () => ({ devices: [], current: myDevice! })
     machine.account.onThreadListings = () => () => {}
