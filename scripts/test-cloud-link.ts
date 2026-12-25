@@ -13,6 +13,11 @@ const ANSWER_MS = 1_500
 /** A hang guard: what the probe or a reach opens comes well before the 25 s heartbeat would find a link dead. */
 const OPENS_MS = 20_000
 
+/** Round trips are read on the monotonic clock, which the mock timers don't move: it follows their clock here. */
+function mockMonotonic(): void {
+  mock.method(performance, "now", () => Date.now())
+}
+
 /** Timers run first after a stall. Deliver queued socket events before the check phase. */
 async function advance(ms: number, queued?: () => void): Promise<void> {
   mock.timers.tick(ms)
@@ -45,6 +50,7 @@ async function heartbeatDeadline(): Promise<void> {
     close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
   }
   mock.timers.enable({ apis: ["Date", "setTimeout"] })
+  mockMonotonic()
   mock.method(Math, "random", () => 0.5)
   Reflect.set(globalThis, "WebSocket", Socket)
   let waiting = false, readings = 0
@@ -91,7 +97,9 @@ async function heartbeatDeadline(): Promise<void> {
       delayed.start()
       await advance(0)
       const socket = Socket.all.at(-1)!
-      const reply = () => socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
+      // Any frame answers a probe. Not a pong: one delivered seconds after its ping would rightly lengthen later
+      // deadlines by the round trip it measured, and these are about which frame counts, not how long one has.
+      const reply = () => socket.dispatchEvent(new MessageEvent("message", { data: '{"type":"renewed"}' }))
       waiting = true
       delayed.checkWaiting()
       await advance(3_100, reply)
@@ -214,7 +222,8 @@ async function heartbeatDeadline(): Promise<void> {
       changed.start()
       await advance(0)
       const socket = Socket.all.at(-1)!
-      const reply = () => socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
+      // Any frame answers a probe; not a pong, whose late arrival would measure a slow round trip (above).
+      const reply = () => socket.dispatchEvent(new MessageEvent("message", { data: '{"type":"renewed"}' }))
       reply()
       changed.wake()
       assert.equal(socket.pings, 0, "checking reachability alone leaves a recent link alone")
@@ -252,7 +261,8 @@ async function heartbeatDeadline(): Promise<void> {
       watched.start()
       await advance(0)
       const socket = Socket.all.at(-1)!
-      const heard = () => socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
+      // Any frame answers a probe; not a pong, whose late arrival would measure a slow round trip (above).
+      const heard = () => socket.dispatchEvent(new MessageEvent("message", { data: '{"type":"renewed"}' }))
       sent()
       await advance(SILENT_WHILE_WORKING_MS)
       assert.equal(socket.pings, 1)
@@ -272,7 +282,7 @@ async function heartbeatDeadline(): Promise<void> {
       heard()
       sent()
       await advance(SILENT_WHILE_WORKING_MS)
-      assert.equal(socket.pings, 3, "a send just after a pong gets its own check")
+      assert.equal(socket.pings, 3, "a send just after an answer gets its own check")
       await advance(PROBE_ANSWER_MS - 1)
       assert.equal(socket.readyState, Socket.OPEN, "the whole answer window is available")
       await advance(1)
@@ -293,6 +303,149 @@ async function heartbeatDeadline(): Promise<void> {
 }
 
 await heartbeatDeadline()
+
+/** What `AnswerTime` gives after these round trips, worked out here as RFC 6298 says: the smoothed one plus four times its variation. */
+function roundTripOf(samples: number[]): number {
+  let smoothed = samples[0]!
+  let variation = smoothed / 2
+  for (const ms of samples.slice(1)) {
+    variation = 0.75 * variation + 0.25 * Math.abs(smoothed - ms)
+    smoothed = 0.875 * smoothed + 0.125 * ms
+  }
+  return smoothed + 4 * variation
+}
+
+/**
+ * A link seconds from the cloud (a satellite, a phone on a weak signal): its connection opens in two round trips, as a
+ * real dial takes more than one, and answers each ping a round trip later. Every probe waits its slack past the round
+ * trip its pongs have shown, so a healthy connection is kept however it's probed (ownership waiting, a wake, a watched
+ * send, a pause), and one that stops answering is still replaced, its slack past that round trip later. A fixed deadline
+ * shorter than the round trip replaced it at every probe, and each replacement cut off the reads under way: a watcher
+ * never opened a conversation.
+ */
+async function slowPath(): Promise<void> {
+  const ROUND_TRIP_MS = 3_200
+  const OPEN_MS = 2 * ROUND_TRIP_MS
+  /** What a network change's probe has past the round trip (cloud-link's `RESUME_PROBE_MS`). */
+  const WAKE_SLACK_MS = 1_500
+  const original = globalThis.WebSocket
+  class Socket extends EventTarget {
+    static readonly OPEN = 1
+    static readonly CONNECTING = 0
+    static readonly CLOSED = 3
+    static readonly all: Socket[] = []
+    readyState = Socket.CONNECTING
+    answers = true
+    pings = 0
+    roundTripMs = ROUND_TRIP_MS
+    constructor() {
+      super()
+      Socket.all.push(this)
+      setTimeout(() => {
+        if (this.readyState !== Socket.CONNECTING) return
+        this.readyState = Socket.OPEN
+        this.dispatchEvent(new Event("open"))
+      }, OPEN_MS)
+    }
+    send(data: string): void {
+      if (data !== PING) return
+      this.pings += 1
+      if (this.answers) setTimeout(() => this.readyState === Socket.OPEN && this.dispatchEvent(new MessageEvent("message", { data: PONG })), this.roundTripMs)
+    }
+    close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
+  }
+  mock.timers.enable({ apis: ["Date", "setTimeout"] })
+  mockMonotonic()
+  mock.method(Math, "random", () => 0.5)
+  Reflect.set(globalThis, "WebSocket", Socket)
+  let waiting = true
+  const link = new CloudLink({
+    name: "account", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture",
+    refused() {}, removed() {}, signedIn: () => true, onState() {}, attach: () => ({ close() {} }),
+    waiting: () => waiting,
+  })
+  try {
+    link.start()
+    await advance(0)
+    const socket = Socket.all[0]!
+    assert.equal(link.roundTrip(), undefined, "nothing shown while it opens")
+    await advance(OPEN_MS)
+    assert.equal(link.roundTrip(), OPEN_MS, "its opening bounds its round trip until a pong")
+    assert.equal(socket.pings, 1, "ownership waiting probes the new connection at once")
+    await advance(ROUND_TRIP_MS - 100)
+    await advance(100)
+    assert.equal(socket.readyState, Socket.OPEN, "a slow connection's late answer to ownership's probe keeps it")
+    assert.equal(link.roundTrip(), roundTripOf([ROUND_TRIP_MS]), "then its answers give it")
+    waiting = false
+    link.checkWaiting()
+    link.wake("network")
+    assert.equal(socket.pings, 2)
+    await advance(ROUND_TRIP_MS - 100)
+    await advance(100)
+    assert.equal(socket.readyState, Socket.OPEN, "a slow connection's late answer to a network change's probe keeps it")
+    link.probeIfSilent(SILENT_WHILE_WORKING_MS, PROBE_ANSWER_MS)
+    await advance(SILENT_WHILE_WORKING_MS)
+    assert.equal(socket.pings, 3)
+    await advance(ROUND_TRIP_MS - 100)
+    await advance(100)
+    assert.equal(socket.readyState, Socket.OPEN, "a slow connection's late answer to a watched send's probe keeps it")
+    const woken = link.reconnect()
+    await advance(ROUND_TRIP_MS - 100)
+    await advance(100)
+    assert.equal(await woken, "kept", "a slow connection that survived a pause is kept")
+    assert.equal(Socket.all.length, 2, "only the pause's spare was opened beside it")
+    assert.equal(socket.pings, 4)
+    // The network changes to a faster one: the wake's answer measures the round trip afresh, not smoothed into the old.
+    socket.roundTripMs = 400
+    link.wake("network")
+    // Until then it shows no round trip, for another connection's dial to be timed at: the old path's is no measure.
+    assert.equal(link.roundTrip(), undefined, "a network change leaves nothing shown until its answer")
+    await advance(400)
+    assert.equal(socket.pings, 5)
+    assert.equal(link.roundTrip(), roundTripOf([400]), "the network change's answer shows the new path's round trip")
+    socket.answers = false
+    link.wake("network")
+    // The wake's answer, measured afresh, gives the deadline: not the slower ones before it, nor the opening.
+    const replacedMs = WAKE_SLACK_MS + roundTripOf([400])
+    assert.notEqual(Math.ceil(replacedMs), Math.ceil(WAKE_SLACK_MS + roundTripOf([ROUND_TRIP_MS, ROUND_TRIP_MS, ROUND_TRIP_MS, ROUND_TRIP_MS, 400])))
+    await advance(Math.ceil(replacedMs) - 1)
+    assert.equal(socket.readyState, Socket.OPEN)
+    await advance(1)
+    assert.equal(socket.readyState, Socket.CLOSED, "one that stops answering is replaced its slack past its round trip")
+    // Its replacement is dialed after the backoff's first step, and opens; a watched send's probe measures it at the old
+    // round trip.
+    await advance(1_000)
+    await advance(OPEN_MS)
+    const next = Socket.all.at(-1)!
+    assert.equal(next.readyState, Socket.OPEN)
+    link.probeIfSilent(SILENT_WHILE_WORKING_MS, PROBE_ANSWER_MS)
+    await advance(SILENT_WHILE_WORKING_MS)
+    await advance(ROUND_TRIP_MS)
+    // The machine pauses and comes back on a faster network: the pause's answer measures the round trip afresh.
+    next.roundTripMs = 200
+    const back = link.reconnect()
+    assert.equal(link.roundTrip(), undefined, "a pause leaves nothing shown until its answer")
+    await advance(200)
+    assert.equal(await back, "kept")
+    assert.equal(link.roundTrip(), roundTripOf([200]), "the pause's answer shows the path's round trip")
+    next.answers = false
+    link.probeIfSilent(SILENT_WHILE_WORKING_MS, PROBE_ANSWER_MS)
+    await advance(SILENT_WHILE_WORKING_MS)
+    const lostMs = PROBE_ANSWER_MS + roundTripOf([200])
+    assert.notEqual(Math.ceil(lostMs), Math.ceil(PROBE_ANSWER_MS + roundTripOf([ROUND_TRIP_MS, 200])))
+    await advance(Math.ceil(lostMs) - 1)
+    assert.equal(next.readyState, Socket.OPEN)
+    await advance(1)
+    assert.equal(next.readyState, Socket.CLOSED, "the deadline runs past the round trip measured since the pause")
+  } finally {
+    link.stop()
+    Reflect.set(globalThis, "WebSocket", original)
+    mock.timers.reset()
+    mock.restoreAll()
+  }
+}
+
+await slowPath()
 
 /**
  * A machine's link as it wakes (`reconnect`): a connection that survived the pause is kept the moment its ping is
@@ -341,6 +494,7 @@ async function wakeProbe(): Promise<void> {
     }
   }
   mock.timers.enable({ apis: ["Date", "setTimeout"] })
+  mockMonotonic()
   mock.method(Math, "random", () => 0.5)
   Reflect.set(globalThis, "WebSocket", Socket)
   const logged: string[] = []

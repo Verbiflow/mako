@@ -534,8 +534,10 @@ class Repack {
 
   /**
    * Lock files of owners whose process is gone and whose intents are
-   * cleared (on macOS; elsewhere a lock leaves no file). One whose lock is
-   * free has no process to take it again: its id was its process's alone.
+   * cleared: on macOS and Windows the lock's own file, on Linux the file of
+   * its name an owner leaves beside its socket (`IntentOwner.locked`). One
+   * whose lock is free has no process to take it again: its id was its
+   * process's alone.
    */
   private async clearOwnerLocks(): Promise<void> {
     const owners = join(this.parts.folder, OWNERS)

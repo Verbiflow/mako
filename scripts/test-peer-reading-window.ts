@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import fs, { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -21,7 +22,9 @@ import { residentOf } from "@mako/host/conversations/live-runtime"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { peerPage, peerSnapshot, type Earlier, type PeerReadingRow } from "@mako/host/conversations/peer-reading-page"
-import { PeerReadingStore, ReadingBusy, readingId } from "@mako/host/conversations/peer-reading-store"
+import { PeerReadingStore, ReadingBusy, StoreRefusal, holdRefusal, readingId } from "@mako/host/conversations/peer-reading-store"
+import { DesktopPeerReading } from "@mako/host/conversations/desktop-peer-reading"
+import type { PeerRefusal } from "@mako/host/contracts/host-connection"
 import { setImmediate as turn } from "node:timers/promises"
 import { PeerReadingWindow, type PeerReadingOptions } from "@mako/host/conversations/peer-reading-window"
 import { CopyHistory } from "@mako/host/contracts/copy-history"
@@ -795,6 +798,1096 @@ for (const start of ["before removal", "between statements"]) test(`a query-only
   assert.ok(await capture(again, other))
   reader.exec("COMMIT")
   assert.equal(reader.prepare("SELECT count(*) AS n FROM copies WHERE retired=0").get()?.n, 1)
+})
+
+test("a copy an older build saved with no listed revision is given its own when the file is next free", t => {
+  const path = folder(t)
+  const row = { ...listed(), online: false }
+  const store = new PeerReadingStore(path)
+  store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now())
+  store.close()
+  const db = new DatabaseSync(join(path, "peer-reading.db"))
+  cleanup(t).defer(() => db.close())
+  const listedOf = () => db.prepare("SELECT listed, revision FROM copies").get()
+  db.exec("UPDATE copies SET listed=NULL")
+  // Another connection holds the file: the store opens anyway and leaves the copy as it was.
+  db.exec("BEGIN IMMEDIATE")
+  new PeerReadingStore(path).close()
+  db.exec("COMMIT")
+  assert.equal(listedOf()?.listed, null)
+  new PeerReadingStore(path).close()
+  assert.equal(listedOf()?.listed, listedOf()?.revision)
+})
+
+test("a copy whose listed revision isn't its own keeps it when the store opens again", t => {
+  const path = folder(t)
+  const older = { ...listed(), online: false }
+  const updated = { ...listed(), online: false }
+  const store = new PeerReadingStore(path)
+  for (const row of [older, updated])
+    store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now())
+  store.close()
+  const db = new DatabaseSync(join(path, "peer-reading.db"))
+  cleanup(t).defer(() => db.close())
+  // One an older build saved with none, and one saved while a repair kept the owner's revision apart from its own.
+  db.prepare("UPDATE copies SET listed=NULL WHERE id=?").run(readingId(older))
+  db.prepare("UPDATE copies SET listed='what the owner said before' WHERE id=?").run(readingId(updated))
+  new PeerReadingStore(path).close()
+  const listedOf = (row: PeerReadingRow) => db.prepare("SELECT listed, revision FROM copies WHERE id=?").get(readingId(row))
+  assert.equal(listedOf(older)?.listed, listedOf(older)?.revision)
+  assert.equal(listedOf(updated)?.listed, "what the owner said before")
+})
+
+/**
+ * A store holding `row`'s copy and, if `unlisted`, one an older build saved with no listed revision, then `others`
+ * copies' rows on pages of their own after them, as `file`.
+ */
+function olderCopies(t: TestContext, { unlisted = true, others = 0 } = {}) {
+  const path = folder(t)
+  const row = { ...listed(), online: false }
+  const older = { ...listed(), online: false }
+  const store = new PeerReadingStore(path)
+  for (const each of [row, older])
+    store.save(readingId(each), each, peerSnapshot(each, new LiveHistoryReader().capture(snapshot(each)))!, Date.now())
+  store.close()
+  const db = new DatabaseSync(join(path, "peer-reading.db"))
+  if (unlisted) db.prepare("UPDATE copies SET listed=NULL WHERE id=?").run(readingId(older))
+  const other = db.prepare(`INSERT INTO copies (id,account,device,activity,stamp,at,total,bytes,pages,first,blocks,base,revision,epoch,version,complete,listed)
+    VALUES (?,'account','other',1,'stamp',1,1,1,1,'first',0,0,?,NULL,1,1,?)`)
+  for (let index = 0; index < others; index++) other.run(`other ${index}`, `revision ${index}`, `revision ${index}`)
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+  db.close()
+  return { path, file: join(path, "peer-reading.db"), row }
+}
+
+/** Opens the store in `path`, saying what it logged of the copies an older build saved. */
+function openLogged(t: TestContext, path: string) {
+  const logged: HostLogFields[] = []
+  const stop = followHostLog(line => {
+    if (line.message.includes("older build")) logged.push(line.fields ?? {})
+  })
+  try {
+    const store = new PeerReadingStore(path)
+    cleanup(t).defer(() => store.close())
+    return { store, logged }
+  } finally { stop() }
+}
+
+test("a store this desktop can't write to still opens its copies, and lists an older build's once it can", t => {
+  const { path, file, row } = olderCopies(t)
+  chmodSync(file, 0o444)
+  const { store, logged } = openLogged(t, path)
+  assert.equal(store.head(readingId(row))?.listed, store.head(readingId(row))?.revision, "a copy with its own revision opens")
+  assert.deepEqual(logged.map(({ outcome, why, code }) => ({ outcome, why, code })), [{ outcome: "held", why: "read-only", code: 8 }])
+  // SQLite made its journal files as the store's own: writable again, all three are.
+  for (const each of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(each)) chmodSync(each, 0o644)
+  new PeerReadingStore(path).close()
+  const db = new DatabaseSync(file, { readOnly: true })
+  cleanup(t).defer(() => db.close())
+  assert.equal(db.prepare("SELECT count(*) AS n FROM copies WHERE listed IS NULL").get()?.n, 0)
+})
+
+test("a store with a damaged page still opens, and reads the copies it can", t => {
+  // The last page holds only other copies' rows. None is unlisted, so finding that reads no copy.
+  const { path, file, row } = olderCopies(t, { unlisted: false, others: 300 })
+  const size = statSync(file).size
+  const fd = openSync(file, "r+")
+  try { writeSync(fd, Buffer.alloc(4096, 0xab), 0, 4096, size - 4096) }
+  finally { closeSync(fd) }
+  const { store, logged } = openLogged(t, path)
+  assert.deepEqual(logged, [])
+  assert.equal(store.head(readingId(row))?.listed, store.head(readingId(row))?.revision, "a copy with its own revision opens")
+})
+
+test("a store whose log another connection pins still opens, and lists an older build's copy once it can", t => {
+  const { path, file, row } = olderCopies(t)
+  const writer = new DatabaseSync(file)
+  const reader = new DatabaseSync(file)
+  cleanup(t).defer(() => { writer.close(); reader.close() })
+  // A snapshot held open keeps every frame written after it in the log, past what the store lets its log grow to.
+  reader.exec("BEGIN")
+  reader.prepare("SELECT count(*) FROM copies").get()
+  writer.exec("CREATE TABLE filler (body BLOB)")
+  const fill = writer.prepare("INSERT INTO filler VALUES (?)")
+  for (let index = 0; index < 40; index++) fill.run(Buffer.alloc(512 * 1024, index))
+  assert.ok(statSync(`${file}-wal`).size > 16 * 1024 * 1024)
+  const unlisted = () => writer.prepare("SELECT count(*) AS n FROM copies WHERE listed IS NULL").get()?.n
+  const { store, logged } = openLogged(t, path)
+  assert.equal(store.head(readingId(row))?.listed, store.head(readingId(row))?.revision, "a copy with its own revision opens")
+  assert.deepEqual(logged.map(({ outcome, why, code }) => ({ outcome, why, code })), [{ outcome: "held", why: "busy", code: "pinned-log" }])
+  assert.equal(unlisted(), 1)
+  reader.exec("ROLLBACK")
+  new PeerReadingStore(path).close()
+  assert.equal(unlisted(), 0)
+})
+
+test("a fault that isn't the store's own refusal still fails the open", t => {
+  const { path } = olderCopies(t)
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.includes("INDEXED BY unlisted")) throw new TypeError("a fault in this code")
+    return prepare.call(this, sql)
+  })
+  assert.throws(() => new PeerReadingStore(path), TypeError)
+})
+
+test("a store this desktop can't write to still withdraws another account's copies, beside it", async t => {
+  const path = folder(t)
+  const row = { ...listed(), online: false }
+  const owner = new LiveHistoryReader()
+  const store = new PeerReadingStore(path)
+  store.save(readingId(row), row, peerSnapshot(row, owner.capture(snapshot(row)))!, Date.now())
+  store.close()
+  const file = join(path, "peer-reading.db")
+  for (const each of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(each)) chmodSync(each, 0o444)
+  cleanup(t).defer(() => { for (const each of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(each)) chmodSync(each, 0o644) })
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  assert.ok(await capture(cache, row), "its copy opens")
+  // Another account signs in: the body file can't take the withdrawal, so the withdrawals file does.
+  cache.account("another")
+  cache.account("account")
+  cache.update(row)
+  assert.equal(await capture(cache, row), null)
+  const withdrawals = new DatabaseSync(join(path, "peer-withdrawals.db"), { readOnly: true })
+  cleanup(t).defer(() => withdrawals.close())
+  assert.equal(withdrawals.prepare("SELECT count(*) AS n FROM pending").get()?.n, 1)
+})
+
+test("a store whose withdrawals can't be made either closes the cache instead of failing the account's listing", async t => {
+  // Every copy but one is another account's, its rows filling the last page: withdrawing them reads that page.
+  const { path, file, row } = olderCopies(t, { unlisted: false, others: 300 })
+  const size = statSync(file).size
+  const fd = openSync(file, "r+")
+  try { writeSync(fd, Buffer.alloc(4096, 0xab), 0, 4096, size - 4096) }
+  finally { closeSync(fd) }
+  const logged: HostLogFields[] = []
+  const stop = followHostLog(line => { if (line.message.startsWith("Disabled the local reading cache")) logged.push(line.fields ?? {}) })
+  let cache: PeerReadingWindow
+  try { cache = open(t, path, { authorized: () => true, read: async () => undefined }) }
+  finally { stop() }
+  assert.deepEqual(logged.map(({ stage, outcome, why, code }) => ({ stage, outcome, why, code })),
+    [{ stage: "account", outcome: "failed", why: "damaged", code: 11 }])
+  // Closed, it answers as a cache with nothing in it, never with its store's error.
+  cache.update(row)
+  assert.equal(await capture(cache, row), null)
+  assert.deepEqual(cache.refusals([readingId(row)]), new Map())
+  assert.equal(cache.refusal(row), undefined)
+  cache.refused(row, "placement")
+  cache.retain([row])
+  cache.revoke(row.device)
+  cache.remove(row)
+})
+
+/** A store holding one offline copy of `row`'s, in a folder of its own, and one of `other`'s. */
+function oneCopy(t: TestContext) {
+  const path = folder(t)
+  const row = { ...listed(), online: false }
+  const other = { ...listed(), online: false }
+  const store = new PeerReadingStore(path)
+  for (const each of [row, other])
+    store.save(readingId(each), each, peerSnapshot(each, new LiveHistoryReader().capture(snapshot(each)))!, Date.now())
+  store.close()
+  return { path, row, other }
+}
+
+/** The refusals held beside the store in `path` (`holdRefusal`), by id. */
+function heldBeside(t: TestContext, path: string) {
+  const file = join(path, "peer-refusals-held.db")
+  if (!existsSync(file)) return new Map<string, string>()
+  const db = new DatabaseSync(file, { readOnly: true })
+  cleanup(t).defer(() => db.close())
+  return new Map(db.prepare("SELECT id, reason FROM held").all().map(({ id, reason }) => [String(id), String(reason)]))
+}
+
+/** Makes the store's two files (and their logs) read-only, as a sudo run or a restore can leave them, until the test ends. */
+function readOnlyStore(t: TestContext, path: string) {
+  const files = ["peer-reading.db", "peer-withdrawals.db"].flatMap(name => [name, `${name}-wal`, `${name}-shm`]).map(name => join(path, name))
+  const writable = () => { for (const each of files) if (existsSync(each)) chmodSync(each, 0o644) }
+  for (const each of files) if (existsSync(each)) chmodSync(each, 0o444)
+  cleanup(t).defer(writable)
+  return writable
+}
+
+/** Holds both of the store's files from other connections, as another host writing them would, until the result's `release`. */
+function holdBoth(t: TestContext, path: string) {
+  const held = ["peer-reading.db", "peer-withdrawals.db"].map(name => new DatabaseSync(join(path, name)))
+  for (const db of held) db.exec("BEGIN IMMEDIATE")
+  const release = () => { for (const db of held.splice(0)) { db.exec("ROLLBACK"); db.close() } }
+  cleanup(t).defer(release)
+  return release
+}
+
+/** The lines `follow` logs whose message starts with `start`, with each one's level and fields. */
+function linesFrom(t: TestContext, start: string) {
+  const lines: Array<HostLogFields & { level: string }> = []
+  t.after(followHostLog(line => { if (line.message.startsWith(start)) lines.push({ ...line.fields, level: line.level }) }))
+  return lines
+}
+
+test("an owner's refusal neither file can take is told at once, and withdraws its copy before the next launch reads it", async t => {
+  const { path, row } = oneCopy(t)
+  const changed: Array<PeerRefusal | null> = []
+  const options = { authorized: () => true, read: async () => undefined }
+  const cache = open(t, path, { ...options, accessChanged: (_key, refusal) => changed.push(refusal) })
+  cache.update(row)
+  assert.ok(await capture(cache, row), "its copy opens")
+  const release = holdBoth(t, path)
+  cache.refused(row, "sharing")
+  release()
+  assert.deepEqual(changed, ["sharing"], "the views are told")
+  assert.equal(await capture(cache, row), null)
+  const again = open(t, path, options)
+  again.update(row)
+  assert.equal(again.refusal(row), "sharing")
+  assert.equal(await capture(again, row), null, "the refused copy isn't read again")
+  assert.deepEqual(heldBeside(t, path), new Map(), "once recorded, it's kept as any other")
+})
+
+test("a refusal kept beside the store hides its copy alone while the store can't record it, then is recorded", async t => {
+  const { path, row, other } = oneCopy(t)
+  const options = { authorized: () => true, read: async () => undefined }
+  const cache = open(t, path, options)
+  cache.update(row)
+  const release = holdBoth(t, path)
+  cache.refused(row, "placement")
+  cache.close()
+  const opens = linesFrom(t, "Could not open the local reading cache")
+  const kept = linesFrom(t, "Kept owners' refusals beside the local reading cache")
+  const held = open(t, path, options)
+  held.update(row)
+  held.update(other)
+  assert.equal(await capture(held, row), null, "the refused copy isn't read")
+  assert.ok(await capture(held, other), "every other copy is")
+  assert.equal(held.refusal(row), "placement", "and it's refused")
+  assert.deepEqual(held.refusals([readingId(row), readingId(other)]), new Map([[readingId(row), "placement"]]), "the listing marks it")
+  assert.deepEqual(opens, [], "the cache opens")
+  assert.deepEqual(kept.map(({ level, outcome, why }) => ({ level, outcome, why })), [{ level: "info", outcome: "held", why: "busy" }])
+  held.close()
+  release()
+  const free = open(t, path, options)
+  free.update(row)
+  assert.equal(free.refusal(row), "placement")
+  assert.equal(await capture(free, row), null)
+  assert.deepEqual(heldBeside(t, path), new Map(), "recorded, it's taken from beside the store")
+})
+
+test("two refusals kept beside the store are both kept, and both recorded", async t => {
+  const { path, row, other } = oneCopy(t)
+  const options = { authorized: () => true, read: async () => undefined }
+  const cache = open(t, path, options)
+  cache.update(row)
+  cache.update(other)
+  const release = holdBoth(t, path)
+  cache.refused(row, "placement")
+  cache.refused(other, "sharing")
+  release()
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "placement"], [readingId(other), "sharing"]]))
+  const again = open(t, path, options)
+  again.update(row)
+  again.update(other)
+  assert.equal(await capture(again, row), null)
+  assert.equal(await capture(again, other), null)
+  assert.deepEqual([again.refusal(row), again.refusal(other)], ["placement", "sharing"])
+})
+
+test("a refusal that comes once the cache has closed is kept beside it and told", async t => {
+  const { path, row, other } = oneCopy(t)
+  const changed: Array<PeerRefusal | null> = []
+  const options = { authorized: () => true, read: async () => undefined }
+  const cache = open(t, path, { ...options, accessChanged: (_key, refusal) => changed.push(refusal) })
+  cache.update(row)
+  cache.update(other)
+  const release = holdBoth(t, path)
+  // A withdrawal neither file takes closes the cache first.
+  cache.remove(other)
+  release()
+  assert.ok(!(await capture(cache, row)), "closed")
+  cache.refused(row, "sharing")
+  assert.deepEqual(changed, ["sharing"])
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"]]))
+  const again = open(t, path, options)
+  again.update(row)
+  assert.equal(await capture(again, row), null)
+})
+
+test("a store whose files are read-only serves every copy but the ones refused beside it, and records those once it can", async t => {
+  const { path, row, other } = oneCopy(t)
+  const options = { authorized: () => true, read: async () => undefined }
+  assert.ok(holdRefusal(path, row, "sharing"))
+  const writable = readOnlyStore(t, path)
+  const opens = linesFrom(t, "Could not open the local reading cache")
+  for (let launch = 0; launch < 2; launch++) {
+    const cache = open(t, path, options)
+    cache.update(row)
+    cache.update(other)
+    assert.equal(await capture(cache, row), null, "the refused copy isn't read")
+    assert.ok(await capture(cache, other), "every other copy is")
+    cache.close()
+  }
+  assert.deepEqual(opens, [])
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"]]), "kept while the store can't take it")
+  writable()
+  const free = open(t, path, options)
+  free.update(row)
+  assert.equal(free.refusal(row), "sharing")
+  assert.deepEqual(heldBeside(t, path), new Map())
+})
+
+for (const [name, body] of [["empty", ""], ["not a database", "[{\"id\":"], ["cut short", undefined]] as const)
+  test(`refusals kept beside the store in a file it can't read (${name}) never close the cache or drop membership`, async t => {
+    const { path, row, other } = oneCopy(t)
+    const file = join(path, "peer-refusals-held.db")
+    holdRefusal(path, row, "sharing")
+    if (body === undefined) truncateSync(file, Math.floor(statSync(file).size / 2))
+    else writeFileSync(file, body)
+    const unread = linesFrom(t, "Could not read the owners' refusals")
+    const opens = linesFrom(t, "Could not open the local reading cache")
+    const options = { authorized: () => true, read: async () => undefined }
+    for (let launch = 0; launch < 2; launch++) {
+      const desktop = DesktopPeerReading.open({
+        folder: path, account: () => undefined, connected: async () => assert.fail("no read"), authorized: () => true,
+        roster() {}, released() {}, accessChanged() {},
+      })
+      assert.ok(desktop, "the desktop keeps its reading, so membership still gates what it reads")
+      desktop.close()
+    }
+    assert.deepEqual(opens, [])
+    const cache = open(t, path, options)
+    cache.update(row)
+    cache.update(other)
+    if (name === "empty") {
+      // An empty file is an empty store of holds: it named nothing.
+      assert.deepEqual(unread, [])
+      assert.ok(await capture(cache, row))
+      assert.ok(await capture(cache, other))
+      return
+    }
+    // It may have named any copy, so every copy is let go of, once, and the file with them.
+    assert.deepEqual(unread.map(({ level }) => level), ["warn"])
+    assert.equal(await capture(cache, row), null)
+    assert.equal(await capture(cache, other), null)
+    assert.ok(!existsSync(file))
+  })
+
+test("a held file with a row this build can't read is damaged: every copy is let go of, and the file", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  const db = new DatabaseSync(file)
+  // A blob that isn't JSONB, which SQLite's JSON functions refuse.
+  db.prepare("INSERT INTO held VALUES (?, x'ff', 'device', 'sharing')").run(readingId(listed()))
+  db.close()
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  cache.update(other)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await capture(cache, other), null)
+  assert.deepEqual(unread.map(({ level, why, count }) => ({ level, why, count })), [{ level: "warn", why: "damaged", count: 1 }])
+  assert.ok(!existsSync(file))
+})
+
+test("a held file with nothing this build records is only read, never written", async t => {
+  const { path, row } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  const db = new DatabaseSync(file)
+  db.prepare("UPDATE held SET reason='later'").run()
+  db.close()
+  const opened: string[] = []
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.startsWith("DELETE FROM held")) opened.push(sql)
+    return prepare.call(this, sql)
+  })
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  t.mock.restoreAll()
+  cache.update(row)
+  assert.equal(await capture(cache, row), null, "its copy is let go of")
+  assert.deepEqual(opened, [], "and the hold stays for the build that knows it, untouched")
+  cache.close()
+  // Its copy let go of already, the next open has nothing to record, so it writes nothing to the store either.
+  const wrote: string[] = []
+  const exec = DatabaseSync.prototype.exec
+  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+    if (sql.includes("INTO refusals")) wrote.push(sql)
+    return exec.call(this, sql)
+  })
+  open(t, path, { authorized: () => true, read: async () => undefined })
+  t.mock.restoreAll()
+  assert.deepEqual(wrote, [])
+})
+
+test("a refusal held beside the store under a reason a later build added hides its copy, and stays for that build", async t => {
+  const { path, row, other } = oneCopy(t)
+  holdRefusal(path, other, "sharing")
+  const db = new DatabaseSync(join(path, "peer-refusals-held.db"))
+  db.prepare("INSERT INTO held VALUES (?, 'account', 'device', 'later')").run(readingId(row))
+  db.close()
+  // Holding another refusal keeps both.
+  holdRefusal(path, listed(), "placement")
+  assert.equal(heldBeside(t, path).get(readingId(row)), "later")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  assert.equal(await capture(cache, row), null, "its copy isn't read")
+  assert.equal(cache.refusal(row), undefined, "a reason this build doesn't know marks nothing")
+  assert.deepEqual([...heldBeside(t, path).values()], ["later"], "it stays; the ones this build knows are recorded")
+  const disk = new DatabaseSync(join(path, "peer-reading.db"), { readOnly: true })
+  cleanup(t).defer(() => disk.close())
+  assert.equal(disk.prepare("SELECT retired FROM copies WHERE id=?").get(readingId(row))?.retired, 1, "its copy is let go of, as any refused one")
+  // The owner grants it again: its head lifts the hold, as the build that knows the reason would.
+  cache.confirmAccess(row)
+  assert.deepEqual(heldBeside(t, path), new Map())
+  cache.close()
+  const store = new PeerReadingStore(path)
+  store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now())
+  store.close()
+  const again = open(t, path, { authorized: () => true, read: async () => undefined })
+  again.update(row)
+  assert.ok(await capture(again, row), "a copy saved since is read")
+})
+
+test("an owner's head on a store neither of whose files can be written lifts nothing it needn't, and keeps it serving", async t => {
+  const { path, row, other } = oneCopy(t)
+  const options = { authorized: () => true, read: async () => undefined }
+  assert.ok(holdRefusal(path, row, "sharing"))
+  readOnlyStore(t, path)
+  const disabled = linesFrom(t, "Disabled the local reading cache")
+  const changed: Array<PeerRefusal | null> = []
+  const cache = open(t, path, { ...options, accessChanged: (_key, refusal) => changed.push(refusal) })
+  cache.update(row)
+  cache.update(other)
+  // Every head an online owner sends confirms its access.
+  cache.confirmAccess(other)
+  assert.ok(await capture(cache, other), "the other copy is still served")
+  assert.equal(cache.refusal(row), "sharing", "and the held one still refused")
+  // The owner grants the held one again: its head lifts the hold, and beside the store too.
+  cache.confirmAccess(row)
+  assert.deepEqual(changed, [null])
+  assert.equal(cache.refusal(row), undefined)
+  assert.deepEqual(heldBeside(t, path), new Map())
+  assert.deepEqual(disabled, [])
+})
+
+for (const errcode of [5, 10, 7]) test(`a held file SQLite can't read for now (${errcode}) is kept, and no copy is read until it can be`, async t => {
+  const { path, row, other } = oneCopy(t)
+  const options = { authorized: () => true, read: async () => undefined }
+  holdRefusal(path, row, "sharing")
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const held = new DatabaseSync(join(path, "peer-refusals-held.db"))
+  cleanup(t).defer(() => held.close())
+  if (errcode === 5) held.exec("BEGIN EXCLUSIVE")
+  else {
+    const prepare = DatabaseSync.prototype.prepare
+    t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+      if (sql.includes("AS bad FROM rows"))
+        throw Object.assign(new Error("refused"), { code: "ERR_SQLITE_ERROR", errcode })
+      return prepare.call(this, sql)
+    })
+  }
+  const started = performance.now()
+  const cache = open(t, path, options)
+  assert.ok(performance.now() - started < 1_000, "another host's lock holds the open back a moment at most")
+  if (errcode === 5) held.exec("ROLLBACK")
+  else t.mock.restoreAll()
+  cache.update(row)
+  cache.update(other)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await capture(cache, other), null, "it may have named any copy")
+  assert.deepEqual(unread.map(({ level, why, code }) => ({ level, why, code })),
+    [{ level: errcode === 5 ? "info" : "warn", why: errcode === 5 ? "busy" : "unusable", code: errcode }])
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"]]), "the file is kept")
+  cache.close()
+  const again = open(t, path, options)
+  again.update(row)
+  again.update(other)
+  assert.equal(await capture(again, row), null, "the refused copy still isn't read")
+  assert.ok(await capture(again, other), "the next launch that reads it serves the rest")
+})
+
+/** Saves `row`'s copy in the store in `path` again, as a launch that read it would. */
+function saveAgain(path: string, row: PeerReadingRow) {
+  const store = new PeerReadingStore(path)
+  store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now())
+  store.close()
+}
+
+/**
+ * A held file no launch will read: it lets every copy go and goes, so the launch after reads what was saved since,
+ * rather than every launch reading no copy.
+ */
+async function lettingGoOf(t: TestContext, path: string, row: PeerReadingRow, other: PeerReadingRow, why: string, code: number | null) {
+  const options = { authorized: () => true, read: async () => undefined }
+  const file = join(path, "peer-refusals-held.db")
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, options)
+  cache.update(row)
+  cache.update(other)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await capture(cache, other), null, "it may have named any copy")
+  assert.deepEqual(unread.map(({ level, why, code }) => ({ level, why, code })), [{ level: "warn", why, code }])
+  assert.ok(!existsSync(file), "and it goes")
+  cache.close()
+  saveAgain(path, other)
+  const again = open(t, path, options)
+  again.update(other)
+  assert.ok(await capture(again, other), "the next launch reads what was saved since")
+  assert.equal(unread.length, 1)
+}
+
+test("a held file this user's mode keeps it from reading is made readable, and read", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o000)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  cache.update(other)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(cache.refusal(row), "sharing", "its refusal is recorded")
+  assert.ok(await capture(cache, other), "and the other copy served")
+  assert.deepEqual(heldBeside(t, path), new Map())
+  assert.deepEqual(unread, [])
+})
+
+test("a held file another user's mode keeps this one from reading lets every copy go, and goes", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o000)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  try {
+    readFileSync(file)
+    t.skip("this user reads a file whatever its mode (root, or Windows)")
+    return
+  } catch {}
+  // This user may not change another user's mode.
+  const chmod = fs.chmodSync
+  t.mock.method(fs, "chmodSync", (target: fs.PathLike, mode: fs.Mode) => {
+    if (target === file) throw Object.assign(new Error("not the owner"), { code: "EPERM" })
+    chmod(target, mode)
+  })
+  syncBuiltinESMExports()
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  await lettingGoOf(t, path, row, other, "denied", 14)
+})
+
+test("a held file still refused once its mode was changed (an ACL, a Windows DACL) lets every copy go, and goes", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o000)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  try {
+    readFileSync(file)
+    t.skip("this user reads a file whatever its mode (root, or Windows)")
+    return
+  } catch {}
+  // The change is allowed, and something its mode doesn't show still refuses the file: here, it doesn't take.
+  const chmod = fs.chmodSync
+  t.mock.method(fs, "chmodSync", (target: fs.PathLike, mode: fs.Mode) => { if (target !== file) chmod(target, mode) })
+  syncBuiltinESMExports()
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  await lettingGoOf(t, path, row, other, "denied", 14)
+})
+
+test("a held file of this user's whose mode kept SQLite from rolling back its journal (776) is made writable, and read", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o444)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  // A read-only file with a hot journal: SQLite can read it only once it can write it.
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.includes("AS bad FROM rows") && !(statSync(file).mode & 0o200))
+      throw Object.assign(new Error("readonly rollback"), { code: "ERR_SQLITE_ERROR", errcode: 776 })
+    return prepare.call(this, sql)
+  })
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  t.mock.restoreAll()
+  cache.update(other)
+  assert.equal(cache.refusal(row), "sharing", "its refusal is recorded")
+  assert.ok(await capture(cache, other), "and the other copy served")
+  assert.deepEqual(unread, [])
+})
+
+test("a held file that can't be opened for a reason that passes (too many open files) is kept, not taken as damage", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  const openFile = fs.openSync
+  t.mock.method(fs, "openSync", (...args: Parameters<typeof fs.openSync>) => {
+    if (args[0] === file) throw Object.assign(new Error("too many open files"), { code: "EMFILE" })
+    return openFile(...args)
+  })
+  syncBuiltinESMExports()
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.includes("AS bad FROM rows")) throw Object.assign(new Error("unable to open"), { code: "ERR_SQLITE_ERROR", errcode: 14 })
+    return prepare.call(this, sql)
+  })
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  t.mock.restoreAll()
+  syncBuiltinESMExports()
+  cache.update(other)
+  assert.equal(await capture(cache, other), null, "it may have named any copy")
+  assert.deepEqual(unread.map(({ why, code }) => ({ why, code })), [{ why: "unusable", code: 14 }])
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"]]), "the file is kept")
+})
+
+test("a held file another host holds, whose mode this user can't change, is kept for a later launch, journal and all", async t => {
+  const { path, row, other } = oneCopy(t)
+  const options = { authorized: () => true, read: async () => undefined }
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  // Another host (a sudo run's) is writing a hold to it, read-only to this user, which may not change its mode.
+  const host = new DatabaseSync(file)
+  cleanup(t).defer(() => { if (host.isOpen) host.close() })
+  host.exec("BEGIN EXCLUSIVE")
+  host.prepare("INSERT INTO held SELECT ?, account, device, 'placement' FROM held WHERE id = ?").run(readingId(other), readingId(row))
+  chmodSync(file, 0o444)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  const chmod = fs.chmodSync
+  t.mock.method(fs, "chmodSync", (target: fs.PathLike, mode: fs.Mode) => {
+    if (target === file) throw Object.assign(new Error("not the owner"), { code: "EPERM" })
+    chmod(target, mode)
+  })
+  syncBuiltinESMExports()
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  const unread = linesFrom(t, "Could not read the owners' refusals")
+  const cache = open(t, path, options)
+  cache.update(row)
+  cache.update(other)
+  assert.equal(await capture(cache, other), null, "it may have named any copy")
+  assert.deepEqual(unread.map(({ level, why, code }) => ({ level, why, code })), [{ level: "info", why: "busy", code: 5 }])
+  assert.ok(existsSync(file), "the file is kept")
+  host.exec("COMMIT")
+  host.close()
+  cache.close()
+  const again = open(t, path, options)
+  assert.deepEqual([again.refusal(row), again.refusal(other)], ["sharing", "placement"], "the next launch records both")
+})
+
+test("a directory where the held file goes lets every copy go, and goes", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  mkdirSync(file)
+  writeFileSync(join(file, "inside"), "")
+  await lettingGoOf(t, path, row, other, "directory", 14)
+})
+
+test("a held table with none of this build's columns is never read as empty: every copy goes, and so does the file", async t => {
+  const { path, row, other } = oneCopy(t)
+  const held = new DatabaseSync(join(path, "peer-refusals-held.db"))
+  held.exec("CREATE TABLE held (refusal TEXT)")
+  held.prepare("INSERT INTO held VALUES (?)").run(readingId(row))
+  held.close()
+  await lettingGoOf(t, path, row, other, "schema", null)
+})
+
+test("a held file without this build's columns (a later build's) lets every copy go, and goes", async t => {
+  const { path, row, other } = oneCopy(t)
+  const held = new DatabaseSync(join(path, "peer-refusals-held.db"))
+  held.exec("CREATE TABLE held (id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, refusal TEXT NOT NULL) WITHOUT ROWID")
+  held.prepare("INSERT INTO held VALUES (?, 'a', 'd', 'sharing')").run(readingId(row))
+  held.close()
+  await lettingGoOf(t, path, row, other, "schema", null)
+})
+
+test("a damaged held file that can't be removed yet still lets every copy go, and keeps the desktop's reading", async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  writeFileSync(file, "[{\"id\":")
+  const removing = linesFrom(t, "Could not remove the damaged refusals")
+  // Windows refuses to remove a file another program has open.
+  const rm = fs.rmSync
+  t.mock.method(fs, "rmSync", (target: string, options?: fs.RmOptions) => {
+    if (target === file) throw Object.assign(new Error("busy"), { code: "EBUSY" })
+    rm(target, options)
+  })
+  syncBuiltinESMExports()
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  const desktop = DesktopPeerReading.open({
+    folder: path, account: () => undefined, connected: async () => assert.fail("no read"), authorized: () => true,
+    roster() {}, released() {}, accessChanged() {},
+  })
+  assert.ok(desktop, "the desktop keeps its reading, so membership still gates what it reads")
+  desktop.close()
+  t.mock.restoreAll()
+  syncBuiltinESMExports()
+  assert.deepEqual(removing.map(({ level, code }) => ({ level, code })), [{ level: "warn", code: "EBUSY" }])
+  assert.ok(existsSync(file))
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  cache.update(other)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await capture(cache, other), null)
+  assert.ok(!existsSync(file), "the next open removes it")
+})
+
+test("a fault letting go of every copy reads none this launch and keeps the desktop's reading", async t => {
+  const { path, row } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  writeFileSync(file, "[{\"id\":")
+  const exec = DatabaseSync.prototype.exec
+  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+    if (sql === "UPDATE copies SET retired=1 WHERE retired=0") throw new TypeError("a fault in this code")
+    return exec.call(this, sql)
+  })
+  const letGo = linesFrom(t, "The local reading cache reads no saved copy")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  t.mock.restoreAll()
+  cache.update(row)
+  assert.equal(await capture(cache, row), null)
+  assert.deepEqual(letGo.map(({ level, why }) => ({ level, why })), [{ level: "warn", why: "fault" }])
+  assert.ok(existsSync(file), "kept for the next open")
+})
+
+test("a held file this desktop can't write, in a folder it can, still keeps new refusals and lets go of recorded ones", async t => {
+  const { path, row, other } = oneCopy(t)
+  const options = { authorized: () => true, read: async () => undefined }
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o444)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  assert.ok(holdRefusal(path, other, "placement"), "a new refusal is kept")
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"], [readingId(other), "placement"]]))
+  chmodSync(file, 0o444)
+  const left = linesFrom(t, "Left recorded refusals")
+  const cache = open(t, path, options)
+  cache.update(row)
+  cache.update(other)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await capture(cache, other), null)
+  assert.deepEqual([cache.refusal(row), cache.refusal(other)], ["sharing", "placement"])
+  assert.deepEqual(heldBeside(t, path), new Map(), "recorded, they're taken from it, so no later open applies them again")
+  assert.deepEqual(left, [])
+})
+
+/**
+ * Holds `row` beside the store in `path`, makes the held file read-only, holds `other` too, and opens the store: both
+ * are kept, recorded and taken from the file, with nothing left for the next open.
+ */
+async function readOnlyHeld(t: TestContext, path: string, row: PeerReadingRow, other: PeerReadingRow) {
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, row, "sharing")
+  chmodSync(file, 0o444)
+  cleanup(t).defer(() => { if (existsSync(file)) chmodSync(file, 0o644) })
+  assert.ok(holdRefusal(path, other, "placement"), "a new refusal is kept")
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"], [readingId(other), "placement"]]))
+  chmodSync(file, 0o444)
+  const left = linesFrom(t, "Left recorded refusals")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  assert.deepEqual([cache.refusal(row), cache.refusal(other)], ["sharing", "placement"])
+  assert.deepEqual(heldBeside(t, path), new Map(), "recorded, they're taken from it")
+  assert.deepEqual(left, [])
+}
+
+test("a read-only held file over which a rename is refused (as Windows refuses one) still keeps and lets go of refusals", async t => {
+  const { path, row, other } = oneCopy(t)
+  // Windows refuses to replace a file whose read-only attribute is set.
+  const rename = fs.renameSync
+  t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    try { if (existsSync(to)) fs.accessSync(to, fs.constants.W_OK) }
+    catch { throw Object.assign(new Error("operation not permitted"), { code: "EPERM" }) }
+    rename(from, to)
+  })
+  syncBuiltinESMExports()
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  await readOnlyHeld(t, path, row, other)
+})
+
+test("a read-only held file whose mode this user can't change (another user's) is written again beside itself", { skip: process.platform === "win32" && "Windows refuses a rename over a read-only file" }, async t => {
+  const { path, row, other } = oneCopy(t)
+  const file = join(path, "peer-refusals-held.db")
+  const chmod = fs.chmodSync
+  t.mock.method(fs, "chmodSync", (target: fs.PathLike, mode: fs.Mode) => {
+    if (target === file && mode === 0o600) throw Object.assign(new Error("not the owner"), { code: "EPERM" })
+    chmod(target, mode)
+  })
+  syncBuiltinESMExports()
+  cleanup(t).defer(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  await readOnlyHeld(t, path, row, other)
+})
+
+test("a hold another host makes again while this open records the first stays for the next", async t => {
+  const { path, row } = oneCopy(t)
+  holdRefusal(path, row, "sharing")
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.startsWith("DELETE FROM held WHERE")) holdRefusal(path, row, "placement")
+    return prepare.call(this, sql)
+  })
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  t.mock.restoreAll()
+  assert.equal(cache.refusal(row), "sharing")
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "placement"]]))
+  cache.close()
+  const again = open(t, path, { authorized: () => true, read: async () => undefined })
+  assert.equal(again.refusal(row), "placement")
+})
+
+test("a refusal recorded over one held beside the store takes the older from it", async t => {
+  const { path, row } = oneCopy(t)
+  const options = { authorized: () => true, read: async () => undefined }
+  holdRefusal(path, row, "sharing")
+  // The store can't record it at this open, so it's still held when the owner refuses the copy again.
+  const release = holdBoth(t, path)
+  const cache = open(t, path, options)
+  release()
+  cache.update(row)
+  cache.refused(row, "placement")
+  assert.equal(cache.refusal(row), "placement")
+  assert.deepEqual(heldBeside(t, path), new Map())
+  cache.close()
+  const again = open(t, path, options)
+  assert.equal(again.refusal(row), "placement", "the next open doesn't record the older one over it")
+})
+
+test("a refusal recorded from beside the store is forgotten with its copy, as any other", t => {
+  const { path, row } = oneCopy(t)
+  holdRefusal(path, row, "sharing")
+  const store = new PeerReadingStore(path)
+  cleanup(t).defer(() => store.close())
+  assert.equal(store.refusal(row), "sharing")
+  // The owner's listing no longer has it.
+  store.retain([])
+  assert.equal(store.refusal(row), undefined)
+})
+
+test("refusals beside the store stop at 1 MiB, and one past it is refused, never kept unbounded", t => {
+  const path = folder(t)
+  const file = join(path, "peer-refusals-held.db")
+  holdRefusal(path, listed(), "sharing")
+  const db = new DatabaseSync(file)
+  // Fill it, in order so each page is full, to a page or two short of its bound.
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3900)
+    INSERT INTO held SELECT printf('%064d', i), hex(zeroblob(32)), hex(zeroblob(32)), 'sharing' FROM n`)
+  db.close()
+  let kept = 0
+  assert.throws(() => { for (; kept < 2_000; kept++) holdRefusal(path, listed(), "placement") }, { errcode: 13 })
+  assert.ok(statSync(file).size <= 1024 * 1024, `${statSync(file).size} bytes`)
+  assert.ok(kept < 2_000)
+})
+
+test("an output opened while another connection holds the store is still served", async t => {
+  const advance = clock(t)
+  const reader = new LiveHistoryReader()
+  const row = listed()
+  const path = "/tmp/report.md"
+  const content = "# Report"
+  const sha256 = createHash("sha256").update(content).digest("hex")
+  const root = folder(t)
+  const cache = open(t, root, {
+    authorized: () => true, enrollment: () => "reader",
+    read: async (_row, input) => {
+      const view = snapshot(row)
+      view.blocks.push({ type: "tool", status: "completed", id: "write", at: Date.now(), effects: [{ kind: "write", path, content }] })
+      return reader.read(row.conversation, input, async () => view, undefined, async () => [{ kind: "write", path, size: content.length, sha256 }])
+    },
+  })
+  cache.update(row)
+  await advance(500)
+  const disabled = linesFrom(t, "Disabled the local reading cache")
+  const release = holdBoth(t, root)
+  // Opening it keeps it past the passive ones' turnover, which waits for the file.
+  assert.equal(cache.output(row, "reader", path, () => undefined)?.contents, content)
+  release()
+  assert.deepEqual(disabled, [])
+})
+
+test("refusal marks the store can't read for its own state close the cache rather than leave them off", t => {
+  const { path, row } = oneCopy(t)
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  const disabled = linesFrom(t, "Disabled the local reading cache")
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.includes("FROM json_each(?) AS keys")) throw Object.assign(new Error("malformed"), { code: "ERR_SQLITE_ERROR", errcode: 11 })
+    return prepare.call(this, sql)
+  })
+  assert.deepEqual(cache.refusals([readingId(row)]), new Map())
+  t.mock.restoreAll()
+  assert.deepEqual(disabled.map(({ stage, why }) => ({ stage, why })), [{ stage: "refusals", why: "damaged" }])
+})
+
+test("holding a refusal already held tells nothing new", t => {
+  const path = folder(t)
+  const row = listed()
+  assert.equal(holdRefusal(path, row, "sharing"), true)
+  assert.equal(holdRefusal(path, row, "sharing"), false)
+  assert.equal(holdRefusal(path, row, "placement"), true)
+})
+
+test("a closed cache holds no refusal of a conversation this desktop may not read", t => {
+  const { path, row } = oneCopy(t)
+  const cache = open(t, path, { authorized: () => false, read: async () => undefined })
+  cache.close()
+  cache.refused(row, "sharing")
+  assert.deepEqual(heldBeside(t, path), new Map())
+})
+
+for (const stage of ["revoke", "remove", "confirm", "retire"] as const) test(`a store that refuses even the withdrawals file as it's asked to ${stage} closes the cache, never throwing`, async t => {
+  const { path, row } = oneCopy(t)
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  // A confirmation with no refusal to lift writes nothing.
+  if (stage === "confirm") cache.refused(row, "sharing")
+  const disabled = linesFrom(t, "Disabled the local reading cache")
+  const release = holdBoth(t, path)
+  if (stage === "revoke") cache.revoke(row.device)
+  else if (stage === "remove") cache.remove(row)
+  else if (stage === "confirm") cache.confirmAccess(row)
+  // A change of scope retires what the copy held.
+  else cache.update({ ...row, rosterOnly: true })
+  release()
+  assert.deepEqual(disabled.map(({ stage, why }) => ({ stage, why })), [{ stage, why: "busy" }])
+  assert.equal(await capture(cache, row), null)
+})
+
+test("a store this desktop can't write to keeps serving its copies while its maintenance waits for the file", async t => {
+  const advance = clock(t)
+  const { path, row } = oneCopy(t)
+  const file = join(path, "peer-reading.db")
+  for (const each of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(each)) chmodSync(each, 0o444)
+  cleanup(t).defer(() => { for (const each of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(each)) chmodSync(each, 0o644) })
+  const disabled = linesFrom(t, "Disabled the local reading cache")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  // Its first maintenance, due at once, can't write; nor can confirming an owner's head, which goes beside it instead.
+  await advance()
+  cache.confirmAccess(row)
+  await advance(60_000)
+  assert.ok(await capture(cache, row), "its copy still opens")
+  assert.deepEqual(disabled, [])
+})
+
+test("a busy withdrawals file leaves the listing's refusal marks off for a moment, not the cache closed", async t => {
+  const { path, row } = oneCopy(t)
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  const disabled = linesFrom(t, "Disabled the local reading cache")
+  const holder = new DatabaseSync(join(path, "peer-withdrawals.db"))
+  cleanup(t).defer(() => holder.close())
+  holder.exec("BEGIN EXCLUSIVE")
+  assert.deepEqual(cache.refusals([readingId(row)]), new Map())
+  holder.exec("ROLLBACK")
+  assert.deepEqual(disabled, [])
+  assert.ok(await capture(cache, row), "its copy still opens")
+})
+
+test("a statement's own error in a withdrawal is thrown, never deferred as the store's refusal", t => {
+  const { path, row } = oneCopy(t)
+  const store = new PeerReadingStore(path)
+  cleanup(t).defer(() => store.close())
+  const faulty = new DatabaseSync(":memory:")
+  cleanup(t).defer(() => faulty.close())
+  faulty.exec("CREATE TABLE fault (value NOT NULL)")
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    return sql === "UPDATE copies SET retired=1 WHERE id=?" ? faulty.prepare("INSERT INTO fault VALUES (NULLIF(?1, ?1))") : prepare.call(this, sql)
+  })
+  assert.throws(() => store.retire(readingId(row)), { code: "ERR_SQLITE_ERROR", errcode: 1299 })
+  t.mock.restoreAll()
+  const withdrawals = new DatabaseSync(join(path, "peer-withdrawals.db"), { readOnly: true })
+  cleanup(t).defer(() => withdrawals.close())
+  assert.equal(withdrawals.prepare("SELECT count(*) AS n FROM pending").get()?.n, 0)
+})
+
+test("only the file's own state is the store's refusal, each with what it waits for", () => {
+  const refusal = (errcode: number) => StoreRefusal.safeParse({ code: "ERR_SQLITE_ERROR", errcode }).data
+  // A statement's error, a constraint, a mismatch: faults in this code.
+  for (const errcode of [1, 19, 1299, 20]) assert.equal(refusal(errcode), undefined, `code ${errcode}`)
+  assert.deepEqual(refusal(517), { why: "busy", outcome: "held", code: 517 })
+  assert.deepEqual(refusal(1032), { why: "read-only", outcome: "held", code: 1032 })
+  assert.deepEqual(refusal(13), { why: "full", outcome: "failed", code: 13 })
+  assert.deepEqual(refusal(11), { why: "damaged", outcome: "failed", code: 11 })
+  assert.deepEqual(refusal(26), { why: "damaged", outcome: "failed", code: 26 })
+  assert.deepEqual(refusal(266), { why: "unusable", outcome: "failed", code: 266 })
+  assert.deepEqual(refusal(15), { why: "busy", outcome: "held", code: 15 })
+  assert.deepEqual(refusal(3), { why: "read-only", outcome: "held", code: 3 })
+  assert.deepEqual(refusal(7), { why: "unusable", outcome: "failed", code: 7 })
+})
+
+for (const errcode of [15, 7]) test(`a refusal the store's file refuses with SQLite ${errcode} still hides its copy`, async t => {
+  const { path, row } = oneCopy(t)
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.update(row)
+  assert.ok(await capture(cache, row))
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql === "UPDATE copies SET retired=1 WHERE id=?") throw Object.assign(new Error("refused"), { code: "ERR_SQLITE_ERROR", errcode })
+    return prepare.call(this, sql)
+  })
+  cache.refused(row, "sharing")
+  t.mock.restoreAll()
+  assert.equal(await capture(cache, row), null)
+  assert.equal(cache.refusal(row), "sharing")
+})
+
+test("a fault in a refusal's withdrawal keeps the refusal, closes the cache and is logged where it happens", async t => {
+  const { path, row } = oneCopy(t)
+  const options = { authorized: () => true, read: async () => undefined }
+  const cache = open(t, path, options)
+  cache.update(row)
+  assert.ok(await capture(cache, row))
+  const prepare = DatabaseSync.prototype.prepare
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql === "UPDATE copies SET retired=1 WHERE id=?") throw Object.assign(new Error("aborted"), { code: "ERR_SQLITE_ERROR", errcode: 4 })
+    return prepare.call(this, sql)
+  })
+  const disabled = linesFrom(t, "Disabled the local reading cache")
+  // The owner's refusal comes as a read's answer: what went wrong in the store is never that read's to throw.
+  cache.refused(row, "sharing")
+  t.mock.restoreAll()
+  assert.deepEqual(disabled.map(({ level, stage, why, code }) => ({ level, stage, why, code })), [{ level: "warn", stage: "refuse", why: "fault", code: 4 }])
+  assert.equal(await capture(cache, row), null, "the copy isn't read")
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"]]))
+  const again = open(t, path, options)
+  again.update(row)
+  assert.equal(await capture(again, row), null)
+  assert.equal(again.refusal(row), "sharing")
+})
+
+test("a desktop whose reading store can't open keeps its own membership, with the cache closed", t => {
+  const { path } = olderCopies(t)
+  const db = new DatabaseSync(join(path, "peer-reading.db"))
+  db.exec("DROP INDEX unlisted; ALTER TABLE copies DROP COLUMN listed; PRAGMA wal_checkpoint(TRUNCATE)")
+  db.close()
+  const holder = new DatabaseSync(join(path, "peer-reading.db"))
+  cleanup(t).defer(() => holder.close())
+  holder.exec("BEGIN IMMEDIATE")
+  const opens = linesFrom(t, "Could not open the local reading cache")
+  const desktop = DesktopPeerReading.open({
+    folder: path, account: () => undefined, connected: async () => assert.fail("no read"), authorized: () => true,
+    roster() {}, released() {}, accessChanged() {},
+  })
+  cleanup(t).defer(() => desktop?.close())
+  holder.exec("ROLLBACK")
+  assert.ok(desktop, "the desktop keeps its reading, so membership still gates what it reads")
+  assert.equal(desktop.known, false)
+  assert.deepEqual(opens.map(({ stage, outcome, why }) => ({ stage, outcome, why })), [{ stage: "open", outcome: "held", why: "busy" }])
+})
+
+test("a window whose store couldn't open keeps a refusal beside it, never in memory", t => {
+  const { path, row } = olderCopies(t)
+  const db = new DatabaseSync(join(path, "peer-reading.db"))
+  db.exec("DROP INDEX unlisted; ALTER TABLE copies DROP COLUMN listed; PRAGMA wal_checkpoint(TRUNCATE)")
+  db.close()
+  const holder = new DatabaseSync(join(path, "peer-reading.db"))
+  cleanup(t).defer(() => holder.close())
+  holder.exec("BEGIN IMMEDIATE")
+  const cache = open(t, path, { authorized: () => true, read: async () => undefined })
+  cache.refused(row, "sharing")
+  holder.exec("ROLLBACK")
+  assert.deepEqual(heldBeside(t, path), new Map([[readingId(row), "sharing"]]))
 })
 
 for (const lock of ["old reader", "writer"]) test(`a blocked retirement survives a restart with a pinned ${lock}`, async t => {
@@ -2268,6 +3361,31 @@ test("a single overflow lookup cannot request files without the complete parent 
   assert.deepEqual(requested, [proven.thread])
 })
 
+test("a repair of the listing interrupts a streamed head read and asks it again", async t => {
+  const advance = clock(t)
+  const row = { ...listed(), live: { epoch: "first", revision: 1 } }
+  const owner = new LiveHistoryReader()
+  const pending = Promise.withResolvers<void>()
+  const signals: AbortSignal[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input, abort) => {
+      signals.push(abort)
+      await pending.promise
+      return owner.read(key.conversation, input, async () => snapshot(row))
+    },
+  })
+  cache.update(row)
+  await advance()
+  assert.equal(signals.length, 1)
+  // Nothing the owner said changed, and the stream is the same: only this desktop missed something since.
+  cache.update({ ...row, repair: "missed" })
+  assert.ok(signals[0]!.aborted, "the read begun before the repair is stopped")
+  pending.resolve()
+  for (let step = 0; step < 30 && signals.length < 2; step++) await advance(1_000)
+  assert.ok(signals.length >= 2, "and the head is read again")
+})
+
 test("an aborted passive reply cannot give files to a reinstated row with identical IDs", async t => {
   const advance = clock(t)
   const row = listed()
@@ -2396,6 +3514,8 @@ test("output bytes deduplicate within an account while names, placement and expi
   assert.equal(store.output(first, "other desktop", path, routes), undefined)
   assert.equal(read({ ...first, generation: 2 }), undefined)
   assert.equal(read({ ...first, revision: "changed" }), undefined)
+  // A repair is this desktop's own bookkeeping: the owner said nothing changed, so what it answered holds.
+  assert.equal(read({ ...first, repair: "listing read again" }), text)
   assert.equal(read({ ...first, activity: 0 }), undefined)
   assert.equal(read(other), undefined)
   save(other, path, text)
@@ -2429,6 +3549,26 @@ test("output bytes deduplicate within an account while names, placement and expi
   assert.equal(read(row, path + 64), undefined)
   store.prune(0, new Set(), new Set())
   assert.equal(count().bytes, 0)
+})
+
+test("a copy saved before the owner's revision was kept apart from repairs keeps its outputs", t => {
+  const home = folder(t)
+  const row = listed()
+  const routes = { current: () => undefined, producer: () => undefined }
+  const contents = "saved before the upgrade"
+  let store = new PeerReadingStore(home)
+  assert.ok(store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now()))
+  store.output(row, "desktop", "/tmp/output.md", routes, JSON.stringify({ path: "/tmp/output.md", contents,
+    generatedSha256: createHash("sha256").update(contents).digest("hex"), size: contents.length, binary: false, truncated: false }))
+  store.close()
+  const db = new DatabaseSync(join(home, "peer-reading.db"))
+  // A store from before the owner's revision had neither it nor the index of copies without it.
+  db.exec("DROP INDEX unlisted; ALTER TABLE copies DROP COLUMN listed")
+  db.close()
+  store = new PeerReadingStore(home)
+  cleanup(t).defer(() => store.close())
+  assert.equal(store.output(row, "desktop", "/tmp/output.md", routes)?.contents, contents)
+  assert.equal(store.output({ ...row, repair: "listing read again" }, "desktop", "/tmp/output.md", routes)?.contents, contents)
 })
 
 test("a suspended Fin loses its readers, pending reads and outputs without extending expiry", async t => {
