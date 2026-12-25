@@ -12,7 +12,7 @@
 //      "again" are taken in order; a picture naming a sprite let go ends the helper, saying why. Encoded, the again
 //      is a unit at its own time and no key frame.
 // CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
-import "./lib/harness-launch-guard.mjs"
+import "./lib/harness-launch-guard.mjs?seal-only"
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { readFileSync, readdirSync, writeFileSync } from "node:fs"

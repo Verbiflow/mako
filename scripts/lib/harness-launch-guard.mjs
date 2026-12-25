@@ -2,11 +2,15 @@
  * Loaded into every script that can start a harness (`scripts/test-real-model-guard.ts` holds each to it, directly or
  * through the sealed-run helpers that import it). It does two things, unless the person set `MAKO_REAL_MODELS=1`.
  *
- * It seals every host this process starts, however it starts one: `MAKO_SEALED=1` goes into this process's environment
- * and every child's, and passes through whatever is between (`nice`, a shell, Electron, a packaged app). A sealed host
- * starts a harness only on a model on this computer and outside the person's own home, checked where the host itself
- * launches one (`packages/host/src/harnesses/sealed-launch.ts`). Only the host knows which harness it starts and where
- * that harness's model is, so that is the check that holds for a host.
+ * It runs this process in a home of its own (the seal, `harness-seal.mjs`), with none of the person's sign-ins.
+ *
+ * In a script that imports it itself, it also seals every host this process starts, however it starts one:
+ * `MAKO_SEALED=1` goes into this process's environment and every child's, and passes through whatever is between
+ * (`nice`, a shell, Electron, a packaged app). A sealed host starts a harness only on a model on this computer and
+ * outside the person's own home, checked where the host itself launches one
+ * (`packages/host/src/harnesses/sealed-launch.ts`). Loaded as `harness-launch-guard.mjs?seal-only` (the `.npmrc`'s
+ * `@mako/seal`, a CI runner's first import, and what a guarded process passes its children), it seals the process
+ * and leaves that check to the scripts that load the guard themselves, as before the seal; a parent's carries down.
  *
  * And it holds a harness started with no host between (`harness-launch-check.mjs`): one whose model isn't a stand-in
  * on this computer, or that runs in the person's own home, where a URL on this computer may still be a proxy to their
@@ -29,6 +33,8 @@ import { realModelsAllowed } from "./real-models.mjs"
 export { SEALED_VARIABLE }
 
 const INSTALLED = Symbol.for("mako.harnessLaunchGuard")
+/** This instance is the seal alone (`?seal-only`): the host's check on each launch is the script's own to ask for. */
+const sealOnly = new URL(import.meta.url).searchParams.has("seal-only")
 
 /** A launch's environment from the `NAME=value` pairs Node hands its spawn. */
 const environmentOf = (pairs) => Object.fromEntries((pairs ?? []).map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]))
@@ -43,18 +49,22 @@ function normalized(args, options) {
 if (!globalThis[INSTALLED] && (realModelsAllowed() || inertHere(process.env))) {
   // Opted in, or a build, lint, install or the person's own app (`npm run dev`): nothing is sealed, and what it starts
   // doesn't load the guard by its `.npmrc` name, which a Node in a folder outside this checkout couldn't find.
-  globalThis[INSTALLED] = true
+  globalThis[INSTALLED] = "open"
   if (process.env.NODE_OPTIONS) process.env.NODE_OPTIONS = withoutNpmGuard(process.env.NODE_OPTIONS)
 }
+// A script that imports the guard itself, after the `.npmrc` or its runner sealed it, asks for the host's check too.
+// A worker thread loads the guard by its file, and keeps what its thread had.
+if (globalThis[INSTALLED] === "sealed" && !sealOnly && workers.isMainThread) process.env[SEALED_VARIABLE] = "1"
 if (!globalThis[INSTALLED]) {
-  globalThis[INSTALLED] = true
+  globalThis[INSTALLED] = "sealed"
   // What this process starts loads the guard by its file, wherever it runs (the `.npmrc` names it by its package).
   if (process.env.NODE_OPTIONS) process.env.NODE_OPTIONS = withGuard(process.env.NODE_OPTIONS)
   // This process in a home of its own, the top of a sealed tree or a child of one (`harness-seal.mjs`), before anything
   // reads its home: a harness it starts finds no sign-in of the person's, whatever starts it.
   installSeal(process.env)
-  // A host this process builds in itself is sealed too: `HarnessAccounts` reads it when it's made.
-  process.env[SEALED_VARIABLE] = "1"
+  // A host this process builds in itself is sealed too, in a script that loads the guard itself: `HarnessAccounts`
+  // reads it when it's made.
+  if (!sealOnly && workers.isMainThread) process.env[SEALED_VARIABLE] = "1"
   checkThisProcess()
   // A harness's script loaded in this process (`require`, `import`, a loader that imports it) is held as it loads:
   // Node's own loader calls the hook; a CommonJS module another loader compiles (tsx) still comes through `_compile`.

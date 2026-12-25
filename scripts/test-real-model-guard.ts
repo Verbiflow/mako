@@ -4,7 +4,7 @@ import fs from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { mock } from "node:test"
 import { promisify } from "node:util"
-import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { accessSync, appendFileSync, chmodSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -162,6 +162,7 @@ const EXEMPT = {
   "test-claude-credential-source.ts": { reads: 1, why: "a stand-in security answers; the person's keychain isn't read" },
   "test-cloud-sign-ins.ts": { reads: 1, why: "a stand-in person in a temporary folder and a memory keychain; sends nothing" },
   "mac-release-signing.mjs": { reads: 1, why: "Apple's notary API key, for signing a release; no model" },
+  "test-credential-seal.ts": { reads: 1, why: "a probe it writes says whether a fixture key the seal should take out reached it; sends nothing" },
 } satisfies Record<string, { reads: number; why: string }>
 
 /** Scripts that call a chokepoint only on a flag no chain or CI passes, or for a stand-in, each with why. */
@@ -1130,7 +1131,10 @@ function byNameInShell(executable: string, args: string[], options: Launch): Buf
 /** Whether `program` is on this launch's PATH, as a probe of it needs. */
 function installed(program: string, env: NodeJS.ProcessEnv): boolean {
   const extensions = onWindows ? [".exe", ".cmd", ".bat", ""] : [""]
-  return (env["PATH"] ?? env["Path"] ?? "").split(delimiter).some((folder) => folder && extensions.some((extension) => existsSync(join(folder, program + extension))))
+  // A program, not a folder by its name: the shims' own folder holds a `zsh` folder (their ZDOTDIR), first on the PATH of
+  // a child of a guarded process, where zsh itself may not be installed (a Linux runner).
+  const runnable = (path: string) => { try { return statSync(path).isFile() && (onWindows || (accessSync(path, constants.X_OK), true)) } catch { return false } }
+  return (env["PATH"] ?? env["Path"] ?? "").split(delimiter).some((folder) => folder && extensions.some((extension) => runnable(join(folder, program + extension))))
 }
 /** What a process run with V8 and process-wide flags says of the workers it starts. */
 const WORKER_REPORT = z.object({
@@ -1227,7 +1231,7 @@ try {
     // A process run with V8 flags and process-wide ones, as the host is (HOST_NODE_OPTIONS), and with process-wide
     // options in its NODE_OPTIONS: each worker starts with the flags Node gives it and loads the guard, and one sharing
     // its environment and options, which can't, is refused rather than started without it.
-    const probe = "const { parentPort } = require('node:worker_threads'); parentPort.postMessage({ guarded: globalThis[Symbol.for('mako.harnessLaunchGuard')] === true, gc: typeof gc, execArgv: process.execArgv })"
+    const probe = "const { parentPort } = require('node:worker_threads'); parentPort.postMessage({ guarded: Boolean(globalThis[Symbol.for('mako.harnessLaunchGuard')]), gc: typeof gc, execArgv: process.execArgv })"
     const asks = `const ask = (options) => new Promise((done, fail) => { const worker = new Worker(${JSON.stringify(probe)}, { eval: true, ...options }); worker.once('message', done); worker.once('error', fail) })`
     // A thread that shares the environment makes workers while this one does: each guarded, whichever writes first.
     const racer = `const { Worker, parentPort } = require('node:worker_threads'); ${asks}; Promise.all(Array.from({ length: 30 }, () => ask({}))).then((all) => parentPort.postMessage(all.filter((each) => each.guarded).length))`
@@ -1310,7 +1314,7 @@ try {
       refusedThrough(`process.binding's ${kind} in a worker thread`, zen, process.execPath, ["-e", inWorker(launch)], options)
       for (const where of ["process", "worker"] as const) {
         const said = join(sandbox.root, `${kind}-${where}.json`)
-        const reports = `require('node:fs').writeFileSync(${JSON.stringify(said)}, JSON.stringify([process.env.MAKO_SEALED ?? null, globalThis[Symbol.for('mako.harnessLaunchGuard')] === true, process.env.MAKO_PROBE_MARK ?? null]))`
+        const reports = `require('node:fs').writeFileSync(${JSON.stringify(said)}, JSON.stringify([process.env.MAKO_SEALED ?? null, Boolean(globalThis[Symbol.for('mako.harnessLaunchGuard')]), process.env.MAKO_PROBE_MARK ?? null]))`
         const run = (envPairs: string) => {
           const sealing = throughBinding(kind, process.execPath, ["-e", reports], envPairs)
           execFileSync(process.execPath, ["-e", where === "process" ? sealing : inWorker(sealing)], { ...options, env: { ...options.env, MAKO_PROBE_MARK: "kept" }, stdio: "pipe" })

@@ -102,7 +102,7 @@ export function firstImportsGuard(path) {
   let text
   try { text = readFileSync(join(ROOT, path), "utf8") } catch { return false }
   const first = /^\s*import\s+(?:[^"'\n]+from\s+)?["']([^"']+)["']/m.exec(text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, ""))
-  return Boolean(first && /(?:^|\/)harness-launch-guard\.mjs$/.test(first[1]))
+  return Boolean(first && /(?:^|\/)harness-launch-guard\.mjs(?:\?seal-only)?$/.test(first[1]))
 }
 
 /** Inline Node in a workflow can't take an import: it may read and print, never start a process. */

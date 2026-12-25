@@ -1,5 +1,5 @@
 // CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
-import "./lib/harness-launch-guard.mjs"
+import "./lib/harness-launch-guard.mjs?seal-only"
 import * as fs from "node:fs"
 import { constants as osConstants } from "node:os"
 import { createHash, randomUUID } from "node:crypto"

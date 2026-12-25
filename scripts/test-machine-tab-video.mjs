@@ -11,7 +11,7 @@
 //   4. The capture follows the tab through a navigation, and a new box changes the picture's size.
 //   5. Once the last viewer leaves, the extension stops encoding: its renderer idles.
 // CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
-import "./lib/harness-launch-guard.mjs"
+import "./lib/harness-launch-guard.mjs?seal-only"
 import assert from "node:assert/strict"
 import { mkdtemp, readFile, readdir } from "node:fs/promises"
 import { createServer } from "node:http"

@@ -30,7 +30,8 @@ export const SEALED_VARIABLE = "MAKO_SEALED"
 const HARMLESS = new Set(["--version", "-v", "-V", "version", "--help", "-h", "help"])
 const onWindows = process.platform === "win32"
 const GUARD_FILE = join(import.meta.dirname, "harness-launch-guard.mjs")
-const GUARD = pathToFileURL(GUARD_FILE).href
+/** The guard as a child loads it: the seal alone, and the host's check only as its parent passes it on (`sealed`). */
+const GUARD = `${pathToFileURL(GUARD_FILE).href}?seal-only`
 const SHIM = join(import.meta.dirname, "harness-shim.mjs")
 const SHIMS_PREFIX = "mako-harness-shims-"
 
@@ -192,13 +193,50 @@ function refuse(what, sends) {
   }
 }
 
+/** The name a command goes by, as the host's `commandName` reads it, without the host's build. */
+const plainName = (command) => basename(command).replace(/\.(?:exe|cmd|bat|ps1|com)$/i, "").toLowerCase()
+/** The system's own program folders, where no harness installs. */
+const SYSTEM_FOLDERS = onWindows ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32")] : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+const realOr = (path) => { try { return realpathSync(path) } catch { return path } }
+/** This checkout's own scripts, by their real folder. */
+const OWN_SCRIPTS = realOr(join(import.meta.dirname, ".."))
+/** Node's options that take the next argument as their value. */
+const NODE_VALUE_OPTIONS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions"])
+/** The script Node runs given `args`, or undefined: none, or inline code (`-e`, `-p`, its input). */
+function nodeScript(args) {
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at]
+    if (/^(?:-e|-p|--eval|--print|-)$/.test(arg) || /^--(?:eval|print)=/.test(arg)) return undefined
+    if (!arg.startsWith("-")) return arg
+    if (NODE_VALUE_OPTIONS.has(arg)) at += 1
+  }
+  return undefined
+}
+/**
+ * With no host build to read the harnesses from, what can still be told apart from one: a program by its path in the
+ * system's own folders, by a name no harness goes by, or Node running one of this checkout's own scripts (as tsx
+ * starts a test). Anything else could be a harness's, and the check goes on to refuse it for want of the list.
+ */
+function plainlyNoHarness(command, args, cwd) {
+  const real = realOr(command)
+  if (isAbsolute(command) && SYSTEM_FOLDERS.includes(dirname(command)) && SYSTEM_FOLDERS.includes(dirname(real)) && !harnessCommands().has(plainName(real))) return true
+  if (command !== process.execPath && plainName(command) !== "node") return false
+  const script = nodeScript(args)
+  if (!script) return false
+  const path = realOr(resolve(cwd ?? process.cwd(), script))
+  return path.startsWith(OWN_SCRIPTS + sep) && !path.slice(OWN_SCRIPTS.length).split(/[\\/]/).includes("node_modules")
+}
+/** Whether the host's build, and so its list of harnesses, is here to read. */
+const hostBuilt = () => { try { return Boolean(harnessList()) } catch { return false } }
+
 /** Refuses starting `command` when it's a harness whose model isn't a stand-in, or that runs in the person's home. */
 export function check(command, args, env, cwd) {
   if (!command) return
   // A command by a name no harness goes by (git, npm), and not Node, Electron or a path, needs nothing of the host's
   // build: a job that hasn't built it still starts one. The names are the seal's copy of the host's (`commands`).
-  const plain = basename(command).replace(/\.(?:exe|cmd|bat|ps1|com)$/i, "").toLowerCase()
+  const plain = plainName(command)
   if (!harnessCommands().has(plain) && plain !== "node" && plain !== "electron" && !/[\\/]/.test(command)) return
+  if (!hostBuilt() && plainlyNoHarness(command, args, cwd)) return
   const name = nameOf(command)
   const byName = named(name) ?? launchedBy(name, args)
   // Only a harness's name, Node, or a path is worth reading the disk for.
@@ -454,7 +492,8 @@ const searchedWithoutPath = () => onWindows
 export function sealed(given) {
   const seal = activeSeal()
   const env = seal ? sealChild(given, seal) : given
-  const next = { ...env, [SEALED_VARIABLE]: "1", NODE_OPTIONS: withGuard(withoutWorkerGuard(env.NODE_OPTIONS)) }
+  // The host's check goes on to each child of a process that has it, whatever environment the child is given.
+  const next = { ...env, ...process.env[SEALED_VARIABLE] === "1" && { [SEALED_VARIABLE]: "1" }, NODE_OPTIONS: withGuard(withoutWorkerGuard(env.NODE_OPTIONS)) }
   const { folder } = shimFolder()
   // One folder of shims, first: a parent's (or another checkout's) is taken out, so no shim runs another.
   for (const key of pathKeys(env)) {

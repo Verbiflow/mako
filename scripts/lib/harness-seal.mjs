@@ -15,7 +15,7 @@
  * Paths are compared by their real path (`/var` and `/private/var` on macOS are one folder). Each harness's
  * declarations come from `harness-seal.json`, generated from its `runs-as.ts`, so the seal needs no host build.
  */
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { passesFor } from "./seal-passes.mjs"
@@ -315,11 +315,15 @@ function strippedAtTop(env, ok, passes) {
   })
 }
 
-/** Where tools' caches are under the person's home, kept for a sealed tree: they hold no sign-in. */
+/**
+ * Where tools' caches and toolchains are under the person's home, kept for a sealed tree: they hold no sign-in. Rust's
+ * (`.cargo`, `.rustup`) only where they are, so a build that finds none installs none there.
+ */
 function caches(home, env) {
   const playwright = onWindows ? join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "ms-playwright") : process.platform === "darwin" ? join(home, "Library", "Caches", "ms-playwright") : join(home, ".cache", "ms-playwright")
   const npm = onWindows ? join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "npm-cache") : join(home, ".npm")
-  return { PLAYWRIGHT_BROWSERS_PATH: playwright, npm_config_cache: npm }
+  const rust = Object.fromEntries([["CARGO_HOME", ".cargo"], ["RUSTUP_HOME", ".rustup"]].map(([name, folder]) => [name, join(home, folder)]).filter(([, folder]) => existsSync(folder)))
+  return { PLAYWRIGHT_BROWSERS_PATH: playwright, npm_config_cache: npm, ...rust }
 }
 
 /**

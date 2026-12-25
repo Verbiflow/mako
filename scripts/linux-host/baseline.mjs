@@ -1,5 +1,5 @@
 // CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
-import "../lib/harness-launch-guard.mjs"
+import "../lib/harness-launch-guard.mjs?seal-only"
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { parseArgs } from "node:util"

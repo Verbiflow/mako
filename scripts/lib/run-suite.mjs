@@ -1,5 +1,5 @@
 // Every suite this runs is sealed, whether or not its own file loads the guard (docs/development.md, "The seal").
-import "./harness-launch-guard.mjs"
+import "./harness-launch-guard.mjs?seal-only"
 import { execFileSync, spawn } from "node:child_process"
 import { readdirSync, readFileSync } from "node:fs"
 
