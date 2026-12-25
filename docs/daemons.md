@@ -214,9 +214,9 @@ owner's take fail. On Linux the probe connects to the socket rather than
 binding it: a refused connection means free, and a connection or a full
 backlog means held. On macOS a probe opens the file with its lock, so the owner
 makes and takes its lock under a name no probe asks about,
-`<owner>.<pid>.taking`, and only then renames it to its lock's name. The
-repack clears a taking file whose process is gone, by that pid
-(`test/record-locks.mjs`, `test/copy-chunks.mjs`). On Windows the owner
+`<owner>.<pid>.taking`, and only then renames it to its lock's name
+(`test/record-locks.mjs`). The repack clears a taking file whose process is
+gone, by that pid (`test/copy-chunks.mjs`). On Windows the owner
 makes its lock file and holds it in one open (`exclusiveFileLock`), and a
 probe opens without creating it (`exclusiveFileLockHeld`), so before an
 owner id's first take the probe finds no file. That holds by the code in
