@@ -18,7 +18,7 @@ import { hostLockHolder, hostLockName } from "@mako/host/base/host-lock"
 import { hostProbe } from "@mako/host/base/host-command"
 import type { CheckoutBuilder } from "./windows-checkout.js"
 import { defaultProfile, CHECKOUT_PRODUCTION, desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, windowsTaskbar, type DesktopDisconnect } from "./desktop-launch.js"
-import { elapsedMs, endHungHost, holdsAny, HostReconnect, later, shareAttachment } from "./host-reconnect.js"
+import { HostReconnect, later, shareAttachment } from "./host-reconnect.js"
 import { invokeRuntime, invokeRuntimeEncoded, invokeRuntimePreview, invokeRuntimeVideo, probeRuntime, requestPreviewFrame, runtimeFile, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
 import { decodeRuntimeValue, encodeRuntimeValue, isVideoRead } from "@mako/host/contracts/runtime-value"
 import { previewFramesSocket, runtimeEventRouting } from "@mako/host/contracts/runtime"
@@ -490,20 +490,25 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
   // (`endHungHost`), then this client opens again and attaches to its host or starts a fresh one.
   "mako:restart-client": () => {
     if (closingLocally || shutdownAction) return
-    void closeClient("relaunch", () => endHungHost({
-      answers: () => probeRuntime(runtimeLocation(launch.dataRoot).socket, { timeoutMs: 2_000 }).then((probe) => (probe.state === "closing" ? "silent" : probe.state), () => "silent" as const),
-      holder: () => hostLockHolder(launch.dataRoot),
-      commandOf: (pid) => hostProbe("ps", ["-o", "command=", "-p", String(pid)], { timeout: 5_000 }).then(({ stdout }) => stdout, () => ""),
-      ranFor: (pid) => hostProbe("ps", ["-o", "etime=", "-p", String(pid)], { timeout: 5_000 }).then(({ stdout }) => elapsedMs(stdout), () => undefined),
-      entry: hostCommand(launch).args.at(-1) ?? "",
-      // Its lock file (macOS: held open with O_EXLOCK) or its socket, open in that very process now.
-      holds: (pid) => holdsAny(pid, [...(process.platform === "darwin" ? [hostLockName(launch.dataRoot)] : []), runtimeLocation(launch.dataRoot).socket],
-        (holder, path) => hostProbe("lsof", ["-a", "-p", String(holder), "--", path], { timeout: 5_000 }).then(({ stdout }) => stdout.trim().length > 0, () => false)),
-      signal: (pid, signal) => { try { process.kill(pid, signal) } catch { /* it left */ } },
-      alive: (pid) => { try { process.kill(pid, 0); return true } catch { return false } },
-      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-      log: (message, fields) => hostWarn("desktop", message, fields),
-    }).then((outcome) => hostLog("desktop", "restart found its host", { outcome }))).catch(stayOpen)
+    void closeClient("relaunch", async () => {
+      // Loaded only now, off the path to the first window.
+      const { elapsedMs, endHungHost, holdsAny } = await import("./hung-host.js")
+      const outcome = await endHungHost({
+        answers: () => probeRuntime(runtimeLocation(launch.dataRoot).socket, { timeoutMs: 2_000 }).then((probe) => (probe.state === "closing" ? "silent" : probe.state), () => "silent" as const),
+        holder: () => hostLockHolder(launch.dataRoot),
+        commandOf: (pid) => hostProbe("ps", ["-o", "command=", "-p", String(pid)], { timeout: 5_000 }).then(({ stdout }) => stdout, () => ""),
+        ranFor: (pid) => hostProbe("ps", ["-o", "etime=", "-p", String(pid)], { timeout: 5_000 }).then(({ stdout }) => elapsedMs(stdout), () => undefined),
+        entry: hostCommand(launch).args.at(-1) ?? "",
+        // Its lock file (macOS: held open with O_EXLOCK) or its socket, open in that very process now.
+        holds: (pid) => holdsAny(pid, [...(process.platform === "darwin" ? [hostLockName(launch.dataRoot)] : []), runtimeLocation(launch.dataRoot).socket],
+          (holder, path) => hostProbe("lsof", ["-a", "-p", String(holder), "--", path], { timeout: 5_000 }).then(({ stdout }) => stdout.trim().length > 0, () => false)),
+        signal: (pid, signal) => { try { process.kill(pid, signal) } catch { /* it left */ } },
+        alive: (pid) => { try { process.kill(pid, 0); return true } catch { return false } },
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        log: (message, fields) => hostWarn("desktop", message, fields),
+      })
+      hostLog("desktop", "restart found its host", { outcome })
+    }).catch(stayOpen)
   },
   "mako:checkout-update": async (event, action) => {
     const parent = BrowserWindow.fromWebContents(event.sender)

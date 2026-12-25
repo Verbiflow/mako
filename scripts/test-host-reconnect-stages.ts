@@ -44,7 +44,8 @@ console.log("host reconnect stages: quiet at first, Try now past 10 s, Restart M
 
 // The client's way back (`HostReconnect`): a host still leaving keeps it quiet; only a host that couldn't be had says so.
 {
-  const { HostReconnect, endHungHost, holdsAny, elapsedMs, HUNG_HOST_GRACE_MS, ABSENT_RECHECK_MS } = await import("../electron/host-reconnect.ts")
+  const { HostReconnect } = await import("../electron/host-reconnect.ts")
+  const { endHungHost, holdsAny, elapsedMs, HUNG_HOST_GRACE_MS, ABSENT_RECHECK_MS } = await import("../electron/hung-host.ts")
   const { HostLaunchFailedError, HostLeavingError } = await import("@mako/host/transport/service")
   const timers: { run: () => void; ms: number; cancelled: boolean }[] = []
   const runNext = async () => {
