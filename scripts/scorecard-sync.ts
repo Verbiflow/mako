@@ -91,6 +91,8 @@ const { values } = parseArgs({
     /** Milliseconds each way the cloud is from both devices: a real gateway is tens off, which a direct route beats. */
     "cloud-delay": { type: "string", default: "0" },
     "records-absent": { type: "boolean", default: false },
+    /** The checkout whose host a device starts: this one, unless a test gives one whose `dist-electron/entry.js` stands in. */
+    "host-folder": { type: "string" },
   },
 })
 
@@ -400,7 +402,7 @@ async function device(): Promise<void> {
       }
       for (const variable of ["CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
       const electron = TextSchema.parse(createRequire(import.meta.url)("electron"))
-      const command = hostCommand({ executable: electron, args: [process.cwd()], env })
+      const command = hostCommand({ executable: electron, args: [values["host-folder"] ?? process.cwd()], env })
       // Its own process group, so a Ctrl-C at the terminal reaches this device, which stops the host through its own stop.
       child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore", detached: process.platform !== "win32" })
       // So a driver on this computer can stop it should this device be killed outright (on Windows its tree goes with it).
