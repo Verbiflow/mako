@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.6.0"
+    "version": "1.7.0"
   },
   "about": "Run `wc -l notes.md` in the shell, then edit notes.md so the release ships on Monday. A shell command with output, a file edit with its diff, then the answer.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-401271b93a1f8a0ac82590a9a3348dbd82284b689108f6faa8dfbba9c23e6481/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-55e1bad706f05fe4f4905821765e71f5260d52edbd110751d2cf365212eebe84/store.db",
       "known": []
     }
   ]

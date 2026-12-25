@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.20"
+    "version": "3000.18.13"
   },
   "about": "What do the notes in notes.md say? Reasoning, text, a file read, then the answer.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#sprout-debt",
+      "path": ".local/share/devin/cli/sessions.db#trusted-menu",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/d943a86b-cb4e-4b0a-8a35-365d50dbc613.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/bda5de1b-78f0-41f1-9806-1602d9b84675.db",
       "known": [
         {
           "side": "-",

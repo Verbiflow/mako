@@ -87,6 +87,8 @@ export const STEPS = [
   [1, "npm run test:keep-awake"],
   [1, "npm run test:device-follow"],
   [1, "npm run test:device-wake"],
+  // The sync scorecard's rail open: its listing wait, its read's failures, its clock and its wait on the owner knowing it's watched.
+  [1, "npm run -s test:scorecard-rail-open"],
   [4, "npm run test:flush-costs"],
   [4, "npx tsx --tsconfig tsconfig.scripts.json scripts/test-host-boundaries.ts"],
   [6, "npm run test:journal-writer"],

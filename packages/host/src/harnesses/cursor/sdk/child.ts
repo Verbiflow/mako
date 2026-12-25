@@ -103,6 +103,13 @@ interface OpenAgent {
    * archived by then, so a new one is written as a `compaction`.
    */
   reported: { root?: string; used?: number; size?: number; windows?: string[] }
+  /**
+   * A shell may still be running in the background: a shell or a subagent ran on this handle, and SDK 1.7.0 keeps a
+   * shell it moved there past its run, until the agent closes (`agentClosed`), whichever session of the run started
+   * it. A subagent's calls reach the child only as deltas, so its `task` call counts. Stop closes and reopens the
+   * agent then (`stopShells`).
+   */
+  shells?: boolean
 }
 
 interface ActiveTurn {
@@ -140,6 +147,8 @@ let missed: { calls: LoggedCall[]; since: number } | undefined
 let sending: string | undefined
 /** Stop arrived while `sending`: the run is cancelled the moment it exists. */
 let cancelWhileSending = false
+/** Stop's reopening of the agent (`stopShells`), which a run waits for before it starts. */
+let reopening: Promise<void> | undefined
 let closing = false
 /** One-shot mode: stdout carries the reply's text, so protocol lines have no reader. */
 let headless = false
@@ -676,6 +685,7 @@ async function pump(open: OpenAgent, turn: string, run: Run, calls: RunCallLog, 
     for await (const message of run.stream()) {
       if (message.type === "tool_call") {
         calls.record(message)
+        if (message.name === "shell" || message.name === "task") open.shells = true
         if (message.status !== "running") {
           unended.delete(message.call_id)
           if (cursorCallErrored(message.status, ResultStatusSchema.parse(message.result).status)) passed.add(message.call_id)
@@ -808,6 +818,8 @@ type SendOptions = NonNullable<Parameters<SDKAgent["send"]>[1]>
  * exact run a Mako child recorded and that child is gone (`run-records.ts`).
  */
 async function startRun(open: OpenAgent, message: Parameters<SDKAgent["send"]>[0], options: SendOptions): Promise<Run> {
+  // A message sent while Stop reopens the agent goes to the reopened one.
+  await reopening
   const receipt = open.sourceImport
   if (receipt)
     verifyImportRevision(receipt.revision, readLegacyStoreSnapshot(open.stores, receipt.path, receipt.nativeId).revision)
@@ -903,8 +915,15 @@ async function send(params: SendParams): Promise<SdkResult<"send">> {
       log("warn", `run projection ended early: ${cursorSdkWireError(cause).message}`)
       finish()
     })
-    if (cancelWhileSending) await run.cancel().catch((cause) => log("warn", `could not stop a run Stop asked for while it started: ${cursorSdkWireError(cause).message}`))
+    if (cancelWhileSending) {
+      await run.cancel().catch((cause) => log("warn", `could not stop a run Stop asked for while it started: ${cursorSdkWireError(cause).message}`))
+      stopShellsLate(open, finished)
+    }
     return { runId: run.id }
+  } catch (cause) {
+    // A Stop that came while this run failed to start still ends what earlier runs left in the background.
+    if (cancelWhileSending) stopShellsLate(open)
+    throw cause
   } finally {
     sending = undefined
     cancelWhileSending = false
@@ -993,13 +1012,50 @@ async function steer(text: string): Promise<SdkResult<"steer">> {
   return { outcome: cursorLocalSteerOutcome(await active.run.steer(text)) }
 }
 
+/**
+ * Stop ends what the agent left running, with or without a running turn. SDK 1.7.0 keeps each shell it moved to the
+ * background in the agent's own list past its run, and ends them only as the agent closes (a local run's
+ * `agentClosed`), so once a shell has run, the handle closes, which ends them, and the same agent is resumed from
+ * its store in this process, as a new child would resume it, once the run Stop ended has settled (`settled`).
+ */
+function stopShells(open: OpenAgent, settled?: Promise<void>): Promise<void> {
+  if (!open.shells || agent !== open || closing) return reopening ?? Promise.resolve()
+  open.shells = false
+  const reopened = Promise.all([reopening, settled]).then(async () => {
+    // A close that came while this waited ends the shells itself, and disposes the store a resume would read.
+    if (closing || agent !== open) return
+    log("info", "closing the agent to end its background shells")
+    open.handle.close()
+    const handle = await Agent.resume(open.agentId, handleOptions(open))
+    open.handle = handle
+    // A close that came meanwhile closed the handle this one replaces.
+    if (closing) handle.close()
+    log("info", "resumed")
+  })
+  // A failed reopen ends this process (`cancel` and `send` see to it), so what waits on it goes on regardless.
+  reopening = reopened.catch(() => undefined)
+  return reopened
+}
+
+/**
+ * `stopShells` for a Stop that has already answered (one that came while a send started): taken at once, so a message
+ * sent after the Stop waits for it, and a reopen that fails ends this process, which ends the shells with it.
+ */
+function stopShellsLate(open: OpenAgent, settled?: Promise<void>): void {
+  void stopShells(open, settled).catch((cause: unknown) => fatal("reopen", cause))
+}
+
 async function cancel(): Promise<SdkResult<"cancel">> {
   const current = active
   if (current) {
     await current.run.cancel()
     await current.finished
   }
-  else if (sending) cancelWhileSending = true
+  else if (sending) {
+    cancelWhileSending = true
+    return {}
+  }
+  if (agent) await stopShells(agent)
   return {}
 }
 

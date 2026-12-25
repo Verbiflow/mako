@@ -1,6 +1,5 @@
 import { acpStore, railAcpStore } from "@/state/acp-state"
 import { interfacePreview } from "@/state/development"
-import { inboxView } from "@/state/inbox-view"
 import {
   bindStageReaders,
   deskNotificationEnvironment,
@@ -10,8 +9,8 @@ import {
   reconcileVisible,
   refreshNotificationPermission,
   type NotificationItem,
-  type NotificationSubject,
 } from "@/state/notifications"
+import { openNotificationSubject } from "@/state/notification-open"
 import { tabsStore } from "@/state/tabs"
 import { threadsStore } from "@/state/thread-store"
 import { threadSiblings } from "@/state/thread-siblings"
@@ -22,33 +21,6 @@ import { threadSiblings } from "@/state/thread-siblings"
  * stores are read through readers and the openers are imported lazily, so
  * this module sits beside `session.ts` without importing it at load.
  */
-async function openSubject(subject: NotificationSubject): Promise<void> {
-  const target = subject.target
-  switch (target.kind) {
-    case "thread": {
-      const ref = threadsStore.get().threads.find((entry) => entry.path === target.path)
-      if (!ref) return
-      const current = inboxView.beginOpen()
-      const { threads } = await import("@/state/threads")
-      if (current()) await threads.view(ref)
-      return
-    }
-    case "live": {
-      if (!acpStore.get().conversations[target.key]) return
-      const current = inboxView.beginOpen()
-      const { acp } = await import("@/state/acp")
-      if (current()) acp.open(target.key)
-      return
-    }
-    case "tab": {
-      if (!tabsStore.get().tabs.some((tab) => tab.id === target.id)) return
-      const current = inboxView.beginOpen()
-      const { actions } = await import("@/state/session")
-      if (current()) await actions.switchTab(target.id)
-    }
-  }
-}
-
 export function bindNotifications(options: {
   /** Renders the in-app card; the component layer owns what a toast looks like. */
   toast?: (item: NotificationItem, open: () => void) => void
@@ -62,7 +34,7 @@ export function bindNotifications(options: {
   const uninstall = installNotificationEnvironment(
     deskNotificationEnvironment({
       announces: !interfacePreview,
-      open: (subject) => void openSubject(subject).catch(() => {}),
+      open: (subject) => void openNotificationSubject(subject).catch(() => {}),
       toast: options.toast,
     })
   )

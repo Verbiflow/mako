@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.20"
+    "version": "3000.18.13"
   },
   "about": "What do the notes in notes.md say? / Which day does QA sign off? Two turns on a seat billed in credits: the server commits each reply's credits with its answer (1.50 credits, sent as 150 hundredths), as Windsurf's server does for Devin.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#cubic-music",
+      "path": ".local/share/devin/cli/sessions.db#rumbling-drum",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/c7b0ae15-b796-4f56-8ba5-4f6dfac48625.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/88a0f862-f40d-4f4f-bf2a-94a4c2d81bcc.db",
       "known": [
         {
           "side": "-",

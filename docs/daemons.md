@@ -209,7 +209,20 @@ sweep from outside can't see that push either way, and the pin keeps what it
 carries from the store's own captures meanwhile. One that only reads its
 store pins nothing, as it drops nothing. On Linux, where the lock is an
 abstract socket, the owner also leaves a file of the lock's name to be found
-by, and lets go of a lock whose file it can't make. In a burst of 180
+by, and lets go of a lock whose file it can't make. Asking never makes an
+owner's take fail. On Linux the probe connects to the socket rather than
+binding it: a refused connection means free, and a connection or a full
+backlog means held. On macOS a probe opens the file with its lock, so the owner
+makes and takes its lock under a name no probe asks about,
+`<owner>.<pid>.taking`, and only then renames it to its lock's name. The
+repack clears a taking file whose process is gone, by that pid
+(`test/record-locks.mjs`, `test/copy-chunks.mjs`). On Windows the owner
+makes its lock file and holds it in one open (`exclusiveFileLock`), and a
+probe opens without creating it (`exclusiveFileLockHeld`), so before an
+owner id's first take the probe finds no file. That holds by the code in
+`packages/lazy/src/private-pipe.ts`, not by a test run on Windows, and only
+for the first take: the file stays when the owner lets go, and an owner never
+takes its id again. In a burst of 180
 captures, a copy's 90 posts cost 1,483,302 bytes on main, 699,081 of them
 chunks the account held. They now cost 227,627, under twice what the
 original's posts cost for the same writes (`test/burst-cost.mjs`). Any build

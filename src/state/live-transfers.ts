@@ -7,12 +7,14 @@ import { describeTransferRecovery } from "@mako/host/contracts/operation-recover
 import { acpStore } from "./acp-state"
 import { applyLiveSnapshot, readLive } from "./live-recovery"
 import { leaveViewerForLive } from "./thread-viewing"
+import { landsLater } from "./screen-origin"
 
 export async function submitTransfer(id: string, input: TransferInput): Promise<boolean> {
   if (cloudHold(id)) return false
+  const land = landsLater()
   try {
     await readLive(id, () => getMako().liveTransfer(id, input), (snapshot) => applyLiveSnapshot(snapshot, null))
-    if (acpStore.get().activeKey === id) leaveViewerForLive(input.provider)
+    if (acpStore.get().activeKey === id) land(() => leaveViewerForLive(input.provider))
     return true
   } catch (error) {
     if (holdCloud(id, { error }, true)) return false

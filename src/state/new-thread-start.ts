@@ -15,6 +15,7 @@ import { accountId, projectVisible, runPlaceStore } from "@/state/run-place"
 import { setComposerHarness } from "@/state/thread-tuning"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 import { threads, threadsStore } from "@/state/threads"
+import { personActed } from "@/state/open-when-listed"
 
 /** The one notice a send to a harness that can't start here leaves, and the one action that fixes it. */
 export function sayUnavailable(harness: string): void {
@@ -51,6 +52,7 @@ function sayNotInCloud(block: CloudHarnessBlock): void {
 
 /** A new Thread from the composer, routed by what the host says now. */
 export async function startNewThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[]): Promise<boolean> {
+  personActed()
   // On another device: by what that device has, read from it now. Its harness is never required here.
   const place = runPlaceStore.get()
   const { device, cloud, project } = place
