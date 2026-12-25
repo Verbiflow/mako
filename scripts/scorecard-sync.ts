@@ -129,6 +129,11 @@ const { values } = parseArgs({
      * driver whose devices are all here hands it on.
      */
     "fail-stop": { type: "boolean", default: false },
+    /**
+     * A test's, whose stand-in hosts never sign in: once the owner's host has started, the run stops the owner's device
+     * as `--fin`'s proof does partway, through the same stop, then waits to be ended.
+     */
+    "stop-owner-early": { type: "boolean", default: false },
   },
 })
 // The test's options only where a test needs them: never for a run that reaches another computer.
@@ -136,6 +141,8 @@ if (values["host-folder"] && (values.role === "device" ? values.listen !== undef
   throw new Error("--host-folder is a test's, for a device on this computer or a driver with --owner local and no --remote")
 if (values["fail-stop"] && (values.role === "device" ? values.listen !== undefined : values.remote !== undefined || values.owner !== "local"))
   throw new Error("--fail-stop is a test's, for a device on this computer or a driver with --owner local and no --remote")
+if (values["stop-owner-early"] && (values.role === "device" || values.remote !== undefined || values.owner !== "local"))
+  throw new Error("--stop-owner-early is a test's, for a driver with --owner local and no --remote")
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
 // A silence that isn't a number of milliseconds would end the device at its first tick, or never (Infinity is one, and
@@ -1282,6 +1289,8 @@ async function driver(): Promise<void> {
   }
   const owner = await start("owner", ownerRemote, ownerPort)
   const watcher = await start("watcher", !ownerRemote && Boolean(values.remote), watcherPort)
+  // The owner's device stopped partway, as a device that goes quiet (`--fin`): stopped by the run, it isn't lost.
+  const stopOwner = async () => void (await stoppedEarly.stop(owner.name, () => askStop(() => owner.ask("stop"), sleep)))
   await Promise.all([align(owner), align(watcher)])
   progress(`owner ${owner.platform} offset ${owner.offset.toFixed(1)} ±${owner.bound.toFixed(1)} ms; watcher ${watcher.platform} offset ${watcher.offset.toFixed(1)} ±${watcher.bound.toFixed(1)} ms`)
 
@@ -1330,6 +1339,15 @@ async function driver(): Promise<void> {
     await it.ask("desk")
     return { ...started, deviceId }
   }
+  if (values["stop-owner-early"]) {
+    // Its start waits on a stand-in host that never signs in: once that host has started, the owner goes as it does in
+    // `--fin`'s proof, and the run, still waiting on its sign-in, goes on until it's ended.
+    void signIn(owner, ownerPort, true).catch(() => undefined)
+    while (!owner.hosts.size) await sleep(100)
+    await stopOwner()
+    progress("stopped the owner's device early")
+    await new Promise<never>(() => undefined)
+  }
   const [ownerHost, watcherHost] = await Promise.all([signIn(owner, ownerPort, true), signIn(watcher, watcherPort, false)])
   progress(`signed in: owner ${ownerHost.deviceId} (${owner.platform}), watcher ${watcherHost.deviceId} (${watcher.platform})`)
 
@@ -1367,8 +1385,6 @@ async function driver(): Promise<void> {
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
   }
   if (values.fin) {
-    // The proof stops the owner's device partway, as a device that goes quiet: stopped by the run, it isn't lost.
-    const stopOwner = async () => void (await stoppedEarly.stop(owner.name, () => askStop(() => owner.ask("stop"), sleep)))
     // The checkout the Fin works in goes with the run, as the devices' folders do.
     const finRoot = mkdtempSync(join(values.root ?? tmpdir(), "fin-"))
     cleanups.push(async () => {
