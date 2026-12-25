@@ -318,10 +318,11 @@ export class CloudLink {
 
   /**
    * Its open connection's round trip as it stands for the path now (`AnswerTime.current`): none while a wake or a
-   * reconnect waits for an answer that measures the path afresh.
+   * reconnect waits for an answer that measures the path afresh, or for one measured before `since`
+   * (`performance.now()`).
    */
-  roundTrip(): number | undefined {
-    return this.#open?.opened ? this.#open.answer.current() : undefined
+  roundTrip(since?: number): number | undefined {
+    return this.#open?.opened ? this.#open.answer.current(since) : undefined
   }
 
   /** A wake and any watched sends share one ping and the original deadline. */

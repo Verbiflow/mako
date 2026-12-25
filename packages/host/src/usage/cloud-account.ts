@@ -625,6 +625,12 @@ export class CloudAccounts {
    * (`#checkLinks`), as a link's own round trip is measured afresh then.
    */
   #tokenTime: { ms: number; at: number } | undefined
+  /**
+   * When a call to the cloud began whose new connection didn't open within what the path's measure then gave it: every
+   * measure taken before is of a path that has since slowed, and times no dial (`dialRoundTrip`). The links themselves
+   * are left alone, their own heartbeats watching them, and a measure taken since (a link's next pong) counts.
+   */
+  #measuresFrom = 0
   /** When the links were last told the path may have changed: a token asked for before then timed the old path. */
   #pathAt = 0
   #networkWatch: AbortController | undefined
@@ -2547,8 +2553,9 @@ export class CloudAccounts {
    * answers or a token is asked for afresh.
    */
   dialRoundTrip(): number | undefined {
-    const token = this.#tokenTime && standsAt(this.#tokenTime.at, performance.now()) ? this.#tokenTime.ms : undefined
-    return longest([this.#accountLink?.roundTrip(), this.#runtimeLink?.roundTrip()]) ?? token
+    const from = this.#measuresFrom
+    const token = this.#tokenTime && this.#tokenTime.at >= from && standsAt(this.#tokenTime.at, performance.now()) ? this.#tokenTime.ms : undefined
+    return longest([this.#accountLink?.roundTrip(from), this.#runtimeLink?.roundTrip(from)]) ?? token
   }
 
   /** Whether the account's link is open and heard from within a ping (`CloudLink.heard`). */
@@ -3090,8 +3097,7 @@ export class CloudAccounts {
     // Until it goes out, it waits as long as a new connection's handshakes take on this path; once out, `answerMs`.
     const answering = new AbortController()
     const giveUp = (ms: number) => setTimeout(() => answering.abort(new DOMException("The Mako cloud didn't answer in time.", "TimeoutError")), ms)
-    const measured = this.dialRoundTrip()
-    let deadline = giveUp(Math.max(init.answerMs, connectingWithin(measured)))
+    let deadline = giveUp(Math.max(init.answerMs, connectingWithin(this.dialRoundTrip())))
     let sent = false
     trace.onSent = () => {
       sent = true
@@ -3150,10 +3156,11 @@ export class CloudAccounts {
     } catch (error) {
       // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.
       report("unreachable", undefined, { reached: trace.describe() })
-      // A connection that didn't open within what the path's last measure gave it says the measure is stale: the path
-      // slowed under it. It's dropped as a network change drops it, so the next call is given a new connection's most
-      // until a link measures the path again, not failed by the same measure for the minute it stands.
-      if (!sent && measured !== undefined && error instanceof Error && connectTimedOut(error)) this.#checkLinks("path")
+      // A connection that didn't open within what the path's measure gave it says the measure is stale: the path slowed
+      // under it. Measures taken before this call began time no more dials, so the next call is given a new connection's
+      // most until one is taken afresh, rather than failing by the same measure for the minute it stands. Nothing is
+      // woken: a working link on the slowed path would fail a wake's short probe and be replaced for nothing.
+      if (!sent && error instanceof Error && connectTimedOut(error)) this.#measuresFrom = Math.max(this.#measuresFrom, started)
       if (admitting) throw new CloudRecoveryError(true)
       if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`)
       throw error

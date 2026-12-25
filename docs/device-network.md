@@ -924,11 +924,13 @@ round trip, as a dial's are timed, or at 10 seconds each with none measured), an
 undici's own 10-second limit on a handshake is raised to the slowest path's (23 seconds) so it doesn't cut first.
 Timed from the call's start, every call needing a new connection at 3 seconds each way failed before it went out (its
 handshakes take 12 seconds, its answer 6 more), and undici closes a connection idle for 4 seconds, so most calls at that
-delay need one. A call whose connection didn't open within what the path's last measure gave it drops that measure, as
-a network change does: the path slowed under it, and the next call is given the most until a link measures it again,
-rather than failing the same way for the minute a measure stands. Past about 5.75 seconds each way (two round trips
-over 23 seconds) no call's new connection opens: that's the most a round trip is taken to be (10 seconds), as a link's
-dial is capped. The slowest path measured, 3 seconds each way, opens in 12.
+delay need one. A call whose connection didn't open within what the path's measure gave it says the path slowed under
+that measure: no measure taken before the call began times a dial again (`dialRoundTrip`), so the next call is given the
+most until a link's next answer measures the path afresh, rather than failing the same way for the minute a measure
+stands. Nothing is woken for it: a wake probes each link and viewer socket with a second and a half past its old round
+trip, and on the slowed path that would replace connections that still work. Past about 5.75 seconds each way (two
+round trips over 23 seconds) no call's new connection opens: that's the most a round trip is taken to be (10 seconds),
+as a link's dial is capped. The slowest path measured, 3 seconds each way, opens in 12.
 
 Its body is then read for as long as it keeps arriving, and fails once nothing of it has come for 15 seconds
 (`ANSWER_STALL_MS`, `timedByProgress`), or once it comes slower than the slowest a body is read at (`ANSWER_SLOWEST`):

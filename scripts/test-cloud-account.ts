@@ -23,7 +23,7 @@ import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promise
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { Agent as HttpsAgent } from "node:https"
 import { connect, createServer as createTcpServer, Socket } from "node:net"
-import { createServer as createTlsServer } from "node:tls"
+import { createServer as createTlsServer, rootCertificates } from "node:tls"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -31,7 +31,7 @@ import { after } from "node:test"
 import { test } from "./lib/test-share.ts"
 import diagnosticsChannel from "node:diagnostics_channel"
 import { setTimeout as delay } from "node:timers/promises"
-import { Pool, Response as UndiciResponse, fetch as undiciFetch } from "undici"
+import { Agent as UndiciAgent, getGlobalDispatcher, Pool, Response as UndiciResponse, fetch as undiciFetch, setGlobalDispatcher } from "undici"
 import WebSocket, { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
 import {
@@ -1225,6 +1225,81 @@ test("the product's slowest-read rule cuts a body trickling a byte at a time at 
   assert.equal(lines.find((line) => line.stage === "body")?.stall, "slow", "the line says a trickle, not a silence")
 })
 
+/**
+ * The fake cloud over TLS 1.2, behind a proxy holding every byte `delayMs` each way as it passes (0 until a test slows
+ * it): a new connection's two round trips of handshake stand for TCP's and TLS 1.3's on a real path, since a proxy
+ * delaying bytes can't charge for TCP's. `pairs` are the proxy's connections, each with its end toward the cloud, and
+ * `opened` how many it ever took; `links` the local ports of those ends that carried a WebSocket upgrade (the links).
+ */
+async function slowTlsPath(cloud: Awaited<ReturnType<typeof fakeCloud>>) {
+  const { key, cert } = makeDirectCertificate("localhost")
+  const links = new Set<number>()
+  const front = createTlsServer({ key, cert, maxVersion: "TLSv1.2" }, (clear) => {
+    const far = connect(Number(new URL(cloud.url).port), "127.0.0.1")
+    clear.once("data", (chunk: Buffer) => { if (/^upgrade: websocket/im.test(chunk.toString("latin1"))) links.add(clear.remotePort ?? 0) })
+    clear.pipe(far).pipe(clear)
+    for (const socket of [clear, far]) socket.on("error", () => { clear.destroy(); far.destroy() })
+  })
+  front.listen(0, "127.0.0.1")
+  await once(front, "listening")
+  const path = { delayMs: 0, pairs: new Map<Socket, Socket>(), links, cert, url: "", opened: 0 }
+  const proxy = createTcpServer((near) => {
+    // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
+    const far = connect((front.address() as AddressInfo).port, "127.0.0.1")
+    path.pairs.set(near, far)
+    path.opened += 1
+    near.on("data", (chunk) => setTimeout(() => far.destroyed || far.write(chunk), path.delayMs))
+    far.on("data", (chunk) => setTimeout(() => near.destroyed || near.write(chunk), path.delayMs))
+    // A close crosses the path as late as the bytes before it: the cloud closing a kept connection 5 s after it
+    // answered mustn't drop the answer still on its way.
+    const end = () => setTimeout(() => { path.pairs.delete(near); near.destroy(); far.destroy() }, path.delayMs)
+    for (const socket of [near, far]) { socket.on("close", end); socket.on("error", end) }
+  })
+  proxy.listen(0, "127.0.0.1")
+  await once(proxy, "listening")
+  after(() => { for (const near of path.pairs.keys()) near.destroy(); proxy.close(); front.close() })
+  // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
+  path.url = `https://localhost:${(proxy.address() as AddressInfo).port}`
+  return path
+}
+
+test("a connection that outlasts its measure's allowance leaves the account's working link on the slowed path alone", { timeout: 90_000 }, async () => {
+  // The links over the same TLS path: Node's own WebSocket, which the links use, trusts the fake cloud's certificate
+  // through the global dispatcher while this runs.
+  const cloud = await fakeCloud()
+  const path = await slowTlsPath(cloud)
+  const previous = getGlobalDispatcher()
+  setGlobalDispatcher(new UndiciAgent({ connect: { ca: [...rootCertificates, path.cert] } }))
+  after(() => setGlobalDispatcher(previous))
+  const mac = desktop({ url: path.url, cloudCertificate: path.cert })
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1) ?? "")
+  await mac.until(connected, "connected")
+  await waitFor(() => mac.accounts.dialRoundTrip() !== undefined, "the account link's round trip")
+  const fast = mac.accounts.dialRoundTrip()
+  assert.ok(fast !== undefined && fast < 1_000, `the fast path's round trip: ${fast}`)
+  // undici closes an idle connection after 4 s: past that, the links' connections are the path's only ones.
+  await sleep(5_000)
+  const kept = [...path.pairs].filter(([, far]) => path.links.has(far.localPort ?? -1)).map(([near]) => near)
+  assert.ok(kept.length > 0, "the account link's connection")
+
+  // The path turns slow under the open link, which keeps working (its pongs come 8 s late, well within its silence's
+  // minute). A list's new connection, given 15 s by the fast measure, outlasts it.
+  path.delayMs = 4_000
+  const opened = path.opened
+  const staleAt = performance.now()
+  const stale = await mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+  assert.match(String(stale?.message), /^The Mako cloud didn't answer within 1[5-6] seconds\.$/)
+  assert.ok(performance.now() - staleAt < 17_000)
+  const since = mac.accounts.dialRoundTrip()
+  assert.ok(since === undefined || since > 1_000, `the fast measure times no more dials: ${since}`)
+  // A wake would have probed the link with 1.5 s past its old round trip, and on an 8 s round trip replaced it: its new
+  // connection is dialled at once, and its old one closes as late as its close handshake crosses the path.
+  await sleep(6_000)
+  assert.equal(path.opened - opened, 1, "no connection opened since but the list's: the link wasn't dialled again")
+  assert.ok(kept.every((near) => !near.destroyed), "the working link kept its connection")
+})
+
 test("a call on a new connection seconds from the cloud waits for its handshakes before its answer's deadline starts; a measure they outlast is dropped", { timeout: 90_000 }, async () => {
   // The fake cloud over TLS 1.2, behind a proxy holding every byte 4 s each way: a new connection's two round trips of
   // handshake take 16 s, as TCP's and TLS 1.3's do on a real path (a proxy delaying bytes can't charge for TCP's), and
@@ -1232,33 +1307,8 @@ test("a call on a new connection seconds from the cloud waits for its handshakes
   // the handshake, failed every such call before it went out; so does a handshake allowance timed by a round trip the
   // path showed before it slowed, until that measure is dropped.
   const cloud = await fakeCloud()
-  const { key, cert } = makeDirectCertificate("localhost")
-  const front = createTlsServer({ key, cert, maxVersion: "TLSv1.2" }, (clear) => {
-    const far = connect(Number(new URL(cloud.url).port), "127.0.0.1")
-    clear.pipe(far).pipe(clear)
-    for (const socket of [clear, far]) socket.on("error", () => { clear.destroy(); far.destroy() })
-  })
-  front.listen(0, "127.0.0.1")
-  await once(front, "listening")
-  let delayMs = 0
-  const pairs = new Set<Socket>()
-  const proxy = createTcpServer((near) => {
-    // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
-    const far = connect((front.address() as AddressInfo).port, "127.0.0.1")
-    pairs.add(near)
-    const held = delayMs
-    near.on("data", (chunk) => setTimeout(() => far.destroyed || far.write(chunk), held))
-    far.on("data", (chunk) => setTimeout(() => near.destroyed || near.write(chunk), held))
-    // A close crosses the path as late as the bytes before it: the cloud closing a kept connection 5 s after it
-    // answered mustn't drop the answer still on its way.
-    const end = () => setTimeout(() => { pairs.delete(near); near.destroy(); far.destroy() }, held)
-    for (const socket of [near, far]) { socket.on("close", end); socket.on("error", end) }
-  })
-  proxy.listen(0, "127.0.0.1")
-  await once(proxy, "listening")
-  after(() => { for (const socket of pairs) socket.destroy(); proxy.close(); front.close() })
-  // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
-  const mac = desktop({ url: `https://localhost:${(proxy.address() as AddressInfo).port}`, cloudCertificate: cert, links: false })
+  const path = await slowTlsPath(cloud)
+  const mac = desktop({ url: path.url, cloudCertificate: path.cert, links: false })
   await mac.accounts.signIn()
   await cloud.approve(mac.opened.at(-1) ?? "")
   await mac.until((state) => state.status === "signed-in", "signed in")
@@ -1270,8 +1320,8 @@ test("a call on a new connection seconds from the cloud waits for its handshakes
 
   // The path turns slow, and the kept connection goes: the next call opens a new one through it, given 15 s by the
   // fast measure, and its 16 s handshake outlasts that. Its connection not opening in time drops the measure.
-  delayMs = 4_000
-  for (const socket of pairs) socket.destroy()
+  path.delayMs = 4_000
+  for (const near of path.pairs.keys()) near.destroy()
   const staleAt = performance.now()
   const stale = await mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
   assert.match(String(stale?.message), /^The Mako cloud didn't answer within 1[5-6] seconds\.$/)

@@ -132,10 +132,12 @@ export class AnswerTime {
 
   /**
    * The round trip as it stands for the path now, for timing another connection's dial to the same place: none while a
-   * restart waits for its answer, or once the last measure is two heartbeats old.
+   * restart waits for its answer, once the last measure is two heartbeats old, or when it was taken before `since` (on
+   * this clock), as a dial that outlasted what it gave says it no longer describes the path.
    */
-  current(): number | undefined {
+  current(since?: number): number | undefined {
     if (this.#restarted !== undefined || this.#measured === undefined || !standsAt(this.#measured, this.#now())) return undefined
+    if (since !== undefined && this.#measured < since) return undefined
     return this.roundTrip()
   }
 
