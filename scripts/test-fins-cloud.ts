@@ -385,6 +385,39 @@ try {
     }
   }
 
+  // A fence describes the cloud Thread it was asked of. If the Fin's edge changed while the call was on its way (its
+  // place moved to another cloud Thread, or a move of it began), the fence says nothing of where it is now, and its
+  // edge stays open. The store never gives an edge another op, so the op guard can't be driven from here.
+  {
+    for (const change of ["thread", "moving"] as const) {
+      const cloud = account()
+      let child = ""
+      let host: AgentsWorld | undefined
+      const base = cloudHost([])
+      const away: PlaceLink = {
+        ...base,
+        call: async (target, channel, args, how) => {
+          if (channel !== "mako:agents-list") return base.call(target, channel, args, how)
+          // While the ask is on its way, its edge changes.
+          const thread = target.kind === "cloud" ? target.thread : ""
+          host!.store.keepPlaced(child, change === "thread" ? { target: { kind: "cloud", thread: "t-00000000000000ff" } } : { moving: { thread, move: randomUUID() } })
+          return hostReplyValue({ v: PROTOCOL_VERSION, id: randomUUID(), ok: false, problem: problem("fenced", "This Thread is archived: restore it to work in it again", randomUUID(), "not-applied", { status: 409 }) })
+        },
+      }
+      host = new AgentsWorld({ root: join(root, `fenced-changed-${change}`), script: () => "Noted.", noRoomWatch: true, away, remoteOf: async () => REMOTE, cloudFins: cloud.fins })
+      try {
+        const apex = await host.apex("claude")
+        child = started(await host.agents.start(apex.caller, { ...START, cwd: host.root })).child!
+        const listed = await host.agents.list(apex.caller, {})
+        assert.ok(!("refused" in listed))
+        assert.equal(host.store.edges().of(child)?.closedAt, undefined, `${change}: a fence of the Thread its edge no longer names closes nothing`)
+      } finally {
+        await host.close()
+      }
+    }
+    console.log("fenced, changed: a fence that came back after its Fin's place or move changed left the edge open")
+  }
+
   // Opened: reserved, made into its cloud Thread on its machine, then placed there, all under one op, digest and Thread.
   {
     const cloud = account()
