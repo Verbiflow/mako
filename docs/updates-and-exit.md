@@ -47,7 +47,12 @@ never goes on before a draft is safe.
 
 When the desktop closes its own windows and leaves the host running (`closeClient` in `electron/client-main.ts`,
 macOS's Quit included), it asks them itself and does the same: it asks again any window whose desk boots while it
-closes, so a window still loading when it asked, or reloaded since, answers without waiting for the deadline.
+closes, so a window still loading when it asked, or reloaded since, answers without waiting for the deadline. It asks
+as the boot arrives, before the host has answered it (the desk listens before it boots), so a host that never answers,
+the one Restart Mako is for, doesn't keep that window from hearing it. A window that closes before it answers can't
+save any more, so its going is its word. A window whose page never boots still holds the close to its deadline. A
+close that fails leaves every window open, each saying why. It is over then: a window opened since isn't asked its
+request, and the next Quit asks again.
 
 An older desk, Electron or browser, closes a stream it lost before it opens the next, and a reloading page's stream
 ends with the old page, so an older desk that reconnects or reloads during a quit has gone at that gap. It has gone
