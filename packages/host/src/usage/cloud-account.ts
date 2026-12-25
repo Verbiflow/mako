@@ -60,6 +60,7 @@ import type { BorrowSnapshot } from "../contracts/setup.js"
 import {
   LIVE_FORM,
   clientEndpointPath,
+  type ClientEndpoint,
   type ClientSessionOverSockets,
   type ConnectionCredential,
   type EventFrame,
@@ -97,6 +98,8 @@ import {
   APEX_TREE_MOVE_LINK_VERSION,
   APEX_CLOUD_CONTROL_LINK_VERSION,
   portTunnelPath,
+  measuresPath,
+  standsAt,
 } from "@mako/protocol"
 import {
   CloudBrowserSessionSchema,
@@ -574,10 +577,11 @@ export class CloudAccounts {
   #token: HeldToken | undefined
   #tokenRequest: Promise<string> | undefined
   /**
-   * How long the last request for a connection token took to be answered, a round trip to the cloud or a little more:
-   * none once the network changes or the Mac wakes (`#checkLinks`), as a link's own round trip is measured afresh then.
+   * How long the last request that was given a connection token took (a refresh, an enrolment or a code's poll), and
+   * when: a round trip to the cloud and what the request cost besides. None once the network changes or the Mac wakes
+   * (`#checkLinks`), as a link's own round trip is measured afresh then.
    */
-  #tokenMs: number | undefined
+  #tokenTime: { ms: number; at: number } | undefined
   /** When the links were last told the path may have changed: a token asked for before then timed the old path. */
   #pathAt = 0
   #networkWatch: AbortController | undefined
@@ -2456,7 +2460,7 @@ export class CloudAccounts {
 
   /** A viewer can lose its socket while both of this device's own links keep answering. */
   #checkLinks(reason: "path" | "network"): void {
-    this.#tokenMs = undefined
+    this.#tokenTime = undefined
     this.#pathAt = performance.now()
     this.#accountLink?.wake(reason)
     this.#runtimeLink?.wake(reason)
@@ -2483,6 +2487,19 @@ export class CloudAccounts {
     void stale?.destroy().catch(() => undefined)
     this.#resetNetworkBurst()
     this.#checkLinks("network")
+  }
+
+  /**
+   * The round trip a viewer's dial to the cloud is timed at before its connection shows its own: the longest the
+   * account's links show for the path now, or, while neither does (before they open, or between a pause and their
+   * first answer), what asking for the connection's token took. That request reached the same cloud just before, but it
+   * also paid for its own connection and the cloud's work, so it stands in only when nothing closer does. It stands for
+   * a minute, as a link's round trip does, and a wake or a network change drops it: none from then until a link
+   * answers or a token is asked for afresh.
+   */
+  dialRoundTrip(): number | undefined {
+    const token = this.#tokenTime && standsAt(this.#tokenTime.at, performance.now()) ? this.#tokenTime.ms : undefined
+    return longest([this.#accountLink?.roundTrip(), this.#runtimeLink?.roundTrip()]) ?? token
   }
 
   /** Whether the account's link is open and heard from within a ping (`CloudLink.heard`). */
@@ -2564,8 +2581,8 @@ export class CloudAccounts {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_MS),
     })
-    this.#tokenAnswered(asked)
     if (!response.ok) throw new CloudAccountError(await problemOf(response, "Mako couldn't finish signing in. Try again."))
+    this.#tokenAnswered(asked)
     await this.#signedIn(EnrollmentSchema.parse(await response.json()))
   }
 
@@ -2792,15 +2809,12 @@ export class CloudAccounts {
     const cloud = this.#require()
     const counts = this.#options.routeCounts?.session()
     const sockets = clientSessionOverSockets(
-      // Saying the live form its followers read (`CloudConversations`, which relays it to windows that read it too).
-      async (endpoint) => new WebSocket(new URL(clientEndpointPath(endpoint, LIVE_FORM), cloud), subprotocols(await this.#connectionToken())),
+      async (endpoint) => new WebSocket(sessionUrls.gateway(endpoint, cloud), subprotocols(await this.#connectionToken())),
       {
         credential: this.#credential(),
         heartbeatMs: PING_MS,
-        // Its connections are dialed to the address its token comes from, with that token: before one has shown its
-        // round trip, a dial is timed at the longest of what the account's links show for the path now and what asking
-        // for the token took.
-        roundTrip: () => longest([this.#accountLink?.roundTrip(), this.#runtimeLink?.roundTrip(), this.#tokenMs]),
+        // Its connections are dialed to the address its token comes from, with that token.
+        roundTrip: () => this.dialRoundTrip(),
         onClosing: (_endpoint, reason) => {
           const ending = endingOf(reason)
           if (ending === "removed") void this.#removed()
@@ -2819,8 +2833,7 @@ export class CloudAccounts {
       },
       // A host trusts a device's own certificate on its local-network route, having learned it from the device.
       usable: (route) => route.kind === "tailnet" || route.cert !== undefined,
-      // Another host reads its rosters as what changed, relayed to this host's windows as they came (`DIRECT_LIVE_FORM`).
-      open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, DIRECT_LIVE_FORM), route.url), await this.#connectionToken(), signal),
+      open: async (route, endpoint, signal) => directSocket(route, sessionUrls.direct(endpoint, route), await this.#connectionToken(), signal),
       session: { credential: this.#credential(), heartbeatMs: PING_MS },
       changed: (runtimeId, state) => {
         this.#options.log?.("another device is reached another way", { stage: "route", route: state.via, ...routeFields(state) })
@@ -2851,7 +2864,7 @@ export class CloudAccounts {
       operationLog,
       historyBases: this.#historyBases,
       call: async (operation, signal) => active().call(operation, signal),
-      subscribe: (request) => active().subscribe(request),
+      subscribe: (request, places) => active().subscribe(request, places),
       watch: (request) => active().watch(request),
       ssh: (request) => active().ssh(request),
       close: () => {
@@ -2869,9 +2882,16 @@ export class CloudAccounts {
     return this.#tokenRequest
   }
 
-  /** A request for a connection token, asked at `asked`, was answered now: unless the path changed since. */
+  /**
+   * A request for a connection token, asked at `asked`, was given one now: timed, unless the path changed since. It's
+   * held to a link's round trip's bounds (`measuresPath`, `standsAt`): one that took as long as a pause measured
+   * nothing. Unlike a link, which keeps its earlier measure past a stalled answer, the time before it is dropped too, so
+   * a dial falls back to the most a round trip is taken to be rather than to a time from before the stall.
+   */
   #tokenAnswered(asked: number): void {
-    if (asked >= this.#pathAt) this.#tokenMs = performance.now() - asked
+    if (asked < this.#pathAt) return
+    const now = performance.now()
+    this.#tokenTime = measuresPath(now - asked) ? { ms: now - asked, at: now } : undefined
   }
 
   async #refresh(): Promise<string> {
@@ -2884,7 +2904,6 @@ export class CloudAccounts {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_MS),
     })
-    this.#tokenAnswered(asked)
     if (response.status === 401) {
       const reused = /used somewhere else/.test(await problemOf(response, ""))
       if (this.#stored !== stored) throw new Removed()
@@ -2892,6 +2911,7 @@ export class CloudAccounts {
       throw new Removed()
     }
     if (!response.ok) throw new CloudAccountError(await problemOf(response, "The Mako cloud didn't answer."), answeredFailure(response.status))
+    this.#tokenAnswered(asked)
     const refreshed = RefreshSchema.parse(await response.json())
     let next: Stored = { ...stored, account: refreshed.account, device: refreshed.device }
     if (this.#stored !== stored || !this.#enrollment || !hasEventScope(next, this.#enrollment)) throw new Removed()
@@ -3356,6 +3376,17 @@ function sameJson(a: CloudPerson | CloudDevice, b: CloudPerson | CloudDevice): b
 
 /** The gateway's grant of a preview: its address, and when it ends. */
 const PreviewGrantSchema = z.lazy(() => z.object({ url: z.string().url(), expiresAt: z.number() }))
+
+/**
+ * Where a session's connection to `endpoint` opens on each route, saying the live form its followers read and that they
+ * read the owner's numbers (`NUMBERED_PARAM`), by which `CloudConversations` places a follower on either route.
+ */
+export const sessionUrls = {
+  /** Through the gateway: in the newest form, relayed to windows that read it too. */
+  gateway: (endpoint: ClientEndpoint, cloud: string | URL): URL => new URL(clientEndpointPath(endpoint, LIVE_FORM, { numbered: true }), cloud),
+  /** Directly to another device: its rosters as what changed, relayed to this host's windows as they came (`DIRECT_LIVE_FORM`). */
+  direct: (endpoint: ClientEndpoint, route: Pick<DirectRoute, "url">): URL => new URL(clientEndpointPath(endpoint, DIRECT_LIVE_FORM, { numbered: true }), route.url),
+}
 
 /**
  * A direct connection's socket: on a local-network route the device's own certificate, learned from the device through

@@ -10,7 +10,7 @@ import { MOVE_CHECKPOINT_MAX_BYTES, MoveAnswerSchema, MoveCarrySchema, MoveCheck
 import { RECIPE_WIRE_BYTES, recipeFits } from "../dist/recipes.js"
 import { recipesOverHttp } from "../dist/recipes-http.js"
 import { createFakeGateway } from "../dist/fake-gateway.js"
-import { DIRECT_FRAME_BYTES, directRoutedSession } from "../dist/direct-routes.js"
+import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE, directRoutedSession, resumeOn } from "../dist/direct-routes.js"
 import { sessionStream, streamConversation } from "../dist/socket.js"
 import { AccountSessions } from "../dist/account-sessions.js"
 import { AccountEventSchema } from "../dist/account-events.js"
@@ -93,8 +93,13 @@ import {
   followAgainInMs,
   readStreamNotice,
   streamNoticeText,
+  BASE_PATCH_LIVE_FORM,
+  BASE_PATCH_LIVE_VERSION,
   COMPACT_LIVE_FORM,
   COMPACT_LIVE_VERSION,
+  LIVE_FORM,
+  ROSTER_LIVE_FORM,
+  linkLiveForm,
   PASSING_THREAD_VERSION,
   WHOLE_LIVE_FORM,
   clientEndpointPath,
@@ -121,7 +126,7 @@ describe("versions", () => {
   })
   test("envelopes stay at version 1 on every link version, so a runtime from before link version 2 reads every operation", () => {
     assert.equal(PROTOCOL_VERSION, 1)
-    assert.equal(SUPPORTED_VERSIONS.max, 44)
+    assert.equal(SUPPORTED_VERSIONS.max, 45)
     const operation = { v: 1, id: crypto.randomUUID(), op: "thread.send", target: { kind: "thread", threadId: "th-1" }, input: Payload.of({}), correlationId: crypto.randomUUID(), actor: { kind: "client", client: "desktop", deviceId: "d-1" }, attempt: 1 }
     assert.equal(decodeOperation(encodeOperation(operation)).v, 1)
   })
@@ -557,6 +562,148 @@ describe("a runtime served through serveRuntime", () => {
     assert.deepEqual(log.heard({ seq: 11, text: "{}" }), { kind: "apply" })
     assert.equal(followAgainInMs(0, () => 0.5), 50)
     assert.equal(followAgainInMs(1), 250)
+  })
+
+  test("a gateway says the owner's number of each update only on a connection that said it reads them: an older client's strict frames never carry it, and a newer client reads frames without it", async () => {
+    const gateway = createFakeGateway()
+    const runtime = await serveRuntime(await gateway.connectRuntime(), { runtimeId: "d-mac", build: "test", handle: async (operation) => answer(operation, null) })
+    const stream = sessionStream("d-mac", "c-1")
+    const [older, numbered] = [await gateway.connectClient(client), await gateway.connectClient(client, { numbered: true })]
+    const [olderReader, numberedReader] = [older.subscribe({ stream, after: 0 }), numbered.subscribe({ stream, after: 0 })]
+    await olderReader.next(1_000)
+    await numberedReader.next(1_000)
+    runtime.live("c-1", Payload.of({ u: 1 }), { n: 7 })
+    const [olderFrame, numberedFrame] = [await olderReader.next(1_000), await numberedReader.next(1_000)]
+    assert.equal(numberedFrame.n, 7)
+    assert.equal(olderFrame.n, undefined)
+    const olderWire = encodeGatewayClientFrame({ type: "event", event: olderFrame })
+    assert.ok(!olderWire.includes("\"n\":"), "nothing an older client's strict schema refuses")
+    const decoded = decodeGatewayClientFrame(olderWire)
+    assert.ok(decoded.type === "event" && decoded.event.n === undefined, "and a newer client reads a frame without it")
+    // A notice opening a subscription says the owner's number at the head too, only where it's read.
+    const [olderAgain, numberedAgain] = [older.subscribe({ stream, after: 0 }), numbered.subscribe({ stream, after: 0 })]
+    const [olderNotice, numberedNotice] = [await olderAgain.next(1_000), await numberedAgain.next(1_000)]
+    assert.equal(readStreamNotice(numberedNotice.event.text)?.n, 7)
+    assert.equal(readStreamNotice(olderNotice.event.text)?.n, undefined)
+    assert.ok(!olderNotice.event.text.includes("\"n\":") && olderNotice.n === undefined)
+    for (const reader of [olderReader, numberedReader, olderAgain, numberedAgain]) reader.close()
+    runtime.close()
+    await gateway.close()
+  })
+
+  test("a follower keeps its place on each route, resumes the one it moves to from its place there, and reads again where it has none", () => {
+    const direct = DIRECT_SEQ_BASE + 5_000
+    const cursor = new StreamCursor("live")
+    cursor.heard({ seq: direct, text: streamNoticeText({ streamNotice: "head", head: direct }) })
+    assert.deepEqual(cursor.heard({ seq: direct + 1, text: "u1" }), { kind: "apply" })
+    // Moved to the gateway, where it never was: the gateway can't place a direct number, so it reads again there.
+    assert.equal(resumeOn(cursor.resumeAfter(), "gateway", cursor.places()), direct + 1, "no place there: the gateway says to read again")
+    assert.deepEqual(cursor.heard({ seq: 2_000, text: streamNoticeText({ streamNotice: "reread", head: 2_000 }) }), { kind: "reread" })
+    assert.deepEqual(cursor.heard({ seq: 2_001, text: "u2" }), { kind: "apply" })
+    assert.deepEqual(cursor.places(), { direct: direct + 1, gateway: 2_001 })
+    // Back on the direct route, from its place there: its head, then what came since.
+    assert.equal(resumeOn(cursor.resumeAfter(), "direct", cursor.places()), direct + 1)
+    assert.deepEqual(cursor.heard({ seq: direct + 3, text: streamNoticeText({ streamNotice: "head", head: direct + 3 }) }), { kind: "notice" })
+    assert.equal(cursor.last, direct + 1, "it holds the direct route's numbering from its place there")
+    assert.deepEqual(cursor.heard({ seq: direct + 2, text: "u2, heard on the gateway too" }), { kind: "apply" })
+    assert.deepEqual(cursor.heard({ seq: direct + 3, text: "u3" }), { kind: "apply" })
+    // A head below its place there is a stream that started over: it reads again.
+    assert.equal(resumeOn(cursor.resumeAfter(), "gateway", cursor.places()), 2_001)
+    assert.deepEqual(cursor.heard({ seq: 1_500, text: streamNoticeText({ streamNotice: "head", head: 1_500 }) }), { kind: "reread" })
+    assert.equal(resumeOn(0, "direct", cursor.places()), 0, "a new watcher starts at the head on either")
+  })
+
+  test("a follower that had what a route sent through the other one resumes that route from there", () => {
+    const direct = DIRECT_SEQ_BASE + 5_000
+    const cursor = new StreamCursor("live")
+    cursor.heard({ seq: direct, text: streamNoticeText({ streamNotice: "head", head: direct }) })
+    cursor.heard({ seq: direct + 1, text: "u1" })
+    cursor.heard({ seq: 2_000, text: streamNoticeText({ streamNotice: "reread", head: 2_000 }) })
+    // On the gateway, it had what the direct route sent through u3 by asking the device for it.
+    cursor.caughtUp(direct + 3)
+    assert.deepEqual(cursor.places(), { direct: direct + 3, gateway: 2_000 })
+    assert.equal(cursor.last, 2_000, "its place on the route it's on is its own")
+    cursor.caughtUp(direct + 2)
+    assert.equal(cursor.places().direct, direct + 3, "never back")
+    cursor.caughtUp(2_500)
+    assert.deepEqual(cursor.places(), { direct: direct + 3, gateway: 2_000 }, "nor on the route it's on")
+    assert.equal(resumeOn(cursor.resumeAfter(), "direct", cursor.places()), direct + 3)
+  })
+
+  test("what a follower had of a direct route through the other one counts by its owner's numbers: the same update relayed again is a repeat", () => {
+    const direct = DIRECT_SEQ_BASE + 7
+    const cursor = new StreamCursor("live")
+    assert.deepEqual(cursor.heard({ seq: direct, n: 7, text: streamNoticeText({ streamNotice: "head", head: direct, n: 7 }) }), { kind: "notice" })
+    assert.deepEqual(cursor.heard({ seq: direct + 1, n: 8, text: "u8" }), { kind: "apply" })
+    // Dropped to the gateway, which can't place it: what the direct route sent since, 9 and 10, it has from the device.
+    assert.deepEqual(cursor.heard({ seq: 2_000, text: streamNoticeText({ streamNotice: "reread", head: 2_000 }) }), { kind: "reread" })
+    cursor.caughtUp(direct + 3)
+    assert.equal(cursor.n, 10)
+    // The gateway relays 9 and 10 too, after its notice: had already, by their owner's numbers.
+    assert.deepEqual(cursor.heard({ seq: 2_001, n: 9, text: "u9 again" }), { kind: "duplicate" })
+    assert.deepEqual(cursor.heard({ seq: 2_002, n: 10, text: "u10 again" }), { kind: "duplicate" })
+    assert.deepEqual(cursor.heard({ seq: 2_003, n: 11, text: "u11" }), { kind: "apply" })
+  })
+
+  test("a tail says the owner's number at its head only where its newest update carries it", () => {
+    const tail = new LiveTail(100)
+    const at = new Date()
+    tail.take("u5", at, { n: 5 })
+    assert.equal(readStreamNotice(tail.opening(0, WHOLE_LIVE_FORM, true)[0].text)?.n, 5)
+    // An update from an owner that says no number (a build from before them): the head is past 5, and no number says where.
+    tail.take("u?", at)
+    for (const after of [0, 101]) {
+      const [notice] = tail.opening(after, WHOLE_LIVE_FORM, true)
+      assert.equal(readStreamNotice(notice.text)?.n, undefined, `opened after ${after}`)
+    }
+  })
+
+  test("a follower whose first subscription went through the gateway resumes a direct route numbered by its owner's numbers from the last it had, reading nothing again", () => {
+    const notice = (streamNotice, head, n) => streamNoticeText({ streamNotice, head, ...(n !== undefined && { n }) })
+    const cursor = new StreamCursor("live")
+    // The gateway numbers the stream by the clock, and says the owner's number of each update to a follower that reads it.
+    assert.deepEqual(cursor.heard({ seq: 2_000, n: 40, text: notice("head", 2_000, 40) }), { kind: "notice" })
+    assert.deepEqual(cursor.heard({ seq: 2_001, n: 41, text: "u41" }), { kind: "apply" })
+    assert.equal(cursor.n, 41)
+    // Moved onto the direct route, where it has no place: the route can't place the gateway's number and says to read
+    // again, at its head by the owner's numbers. It holds that head already.
+    assert.equal(resumeOn(cursor.resumeAfter(), "direct", cursor.places()), 2_001, "no direct place yet")
+    assert.deepEqual(cursor.heard({ seq: DIRECT_SEQ_BASE + 41, text: notice("reread", DIRECT_SEQ_BASE + 41, 41) }), { kind: "notice" }, "nothing to read again")
+    assert.equal(cursor.places().direct, DIRECT_SEQ_BASE + 41)
+    assert.deepEqual(cursor.heard({ seq: DIRECT_SEQ_BASE + 42, n: 42, text: "u42" }), { kind: "apply" })
+
+    // Another follower, behind the direct route when it moves: asked again from its own number there, once.
+    const behind = new StreamCursor("live")
+    behind.heard({ seq: 2_000, n: 40, text: notice("head", 2_000, 40) })
+    behind.heard({ seq: 2_001, n: 41, text: "u41" })
+    assert.deepEqual(behind.heard({ seq: DIRECT_SEQ_BASE + 43, text: notice("reread", DIRECT_SEQ_BASE + 43, 43) }), { kind: "gap", after: DIRECT_SEQ_BASE + 41 })
+    assert.equal(resumeOn(behind.resumeAfter(), "direct", behind.places()), DIRECT_SEQ_BASE + 41)
+    assert.deepEqual(behind.heard({ seq: DIRECT_SEQ_BASE + 43, text: notice("head", DIRECT_SEQ_BASE + 43, 43) }), { kind: "notice" })
+    assert.deepEqual(behind.heard({ seq: DIRECT_SEQ_BASE + 42, n: 42, text: "u42" }), { kind: "apply" })
+    assert.deepEqual(behind.heard({ seq: DIRECT_SEQ_BASE + 43, n: 43, text: "u43" }), { kind: "apply" })
+    // Back on the gateway, from its place there: what the gateway relayed since, 42 and 43, it had through the direct
+    // route, a repeat by its owner's number whatever the gateway's.
+    assert.deepEqual(behind.heard({ seq: 2_003, n: 43, text: notice("head", 2_003, 43) }), { kind: "notice" })
+    assert.deepEqual(behind.heard({ seq: 2_002, n: 42, text: "u42 again" }), { kind: "duplicate" })
+    assert.deepEqual(behind.heard({ seq: 2_003, n: 43, text: "u43 again" }), { kind: "duplicate" })
+    assert.deepEqual(behind.heard({ seq: 2_004, n: 44, text: "u44" }), { kind: "apply" })
+    // Asked by its number, a direct route that says to read again no longer keeps that far back: read again, once.
+    assert.deepEqual(behind.heard({ seq: DIRECT_SEQ_BASE + 2_000, text: notice("reread", DIRECT_SEQ_BASE + 2_000, 2_000) }), { kind: "reread" })
+  })
+
+  test("a follower of a gateway or device that says no owner's numbers places itself by each route's own, as before", () => {
+    const cursor = new StreamCursor("live")
+    cursor.heard({ seq: 2_000, text: streamNoticeText({ streamNotice: "head", head: 2_000 }) })
+    assert.deepEqual(cursor.heard({ seq: 2_001, text: "u1" }), { kind: "apply" })
+    assert.equal(cursor.n, undefined)
+    assert.deepEqual(cursor.places(), { gateway: 2_001 })
+    // A device whose direct route says no owner's numbers can't be resumed from the gateway's: it reads again there.
+    assert.deepEqual(cursor.heard({ seq: DIRECT_SEQ_BASE + 9, text: streamNoticeText({ streamNotice: "reread", head: DIRECT_SEQ_BASE + 9 }) }), { kind: "reread" })
+    // And a device that says them, under a gateway that doesn't: no number to go by, so the same.
+    const under = new StreamCursor("live")
+    under.heard({ seq: 2_000, text: streamNoticeText({ streamNotice: "head", head: 2_000 }) })
+    under.heard({ seq: 2_001, text: "u1" })
+    assert.deepEqual(under.heard({ seq: DIRECT_SEQ_BASE + 9, text: streamNoticeText({ streamNotice: "reread", head: DIRECT_SEQ_BASE + 9, n: 9 }) }), { kind: "reread" })
   })
 
   test("a live update goes with its runtime's number and trace, and a report with when it went, only on a link that knows them; older links get them without", async () => {
@@ -1118,12 +1265,41 @@ describe("the live form", () => {
     await gateway.close()
   })
 
+  test("a live update with its roster or page as what changed goes only on a link that carries forms 3 and 4", async () => {
+    const gateway = createFakeGateway()
+    const sent = []
+    const tap = (link) => ({ ...link, send: (frame) => { sent.push(frame); link.send(frame) } })
+    const newer = await serveRuntime(tap(await gateway.connectRuntime()), { runtimeId: "d-new", build: "test", handle: async (operation) => answer(operation, null) })
+    const older = await serveRuntime(tap(await gateway.connectRuntime()), { runtimeId: "d-old", build: "test", versions: { min: 1, max: BASE_PATCH_LIVE_VERSION - 1 }, handle: async (operation) => answer(operation, null) })
+    assert.equal(newer.live("c-1", Payload.of({}), { n: 1, form: BASE_PATCH_LIVE_FORM }), true)
+    assert.equal(older.live("c-1", Payload.of({}), { n: 1, form: BASE_PATCH_LIVE_FORM }), false, "a gateway before them would refuse the frame")
+    assert.equal(older.live("c-1", Payload.of({}), { n: 2, form: ROSTER_LIVE_FORM }), false)
+    assert.equal(older.live("c-1", Payload.of({}), { n: 3, form: COMPACT_LIVE_FORM }), true)
+    assert.deepEqual(sent.filter((frame) => frame.type === "live").map(({ n, form }) => [n, form]), [[1, BASE_PATCH_LIVE_FORM], [3, COMPACT_LIVE_FORM]])
+    newer.close()
+    older.close()
+    await gateway.close()
+  })
+
+  test("a runtime is told the form its readers read only as far as its link carries: 2 at most before link version 45", () => {
+    assert.equal(BASE_PATCH_LIVE_VERSION, 45)
+    assert.deepEqual([1, 2, 3, 4].map((form) => linkLiveForm(form, BASE_PATCH_LIVE_VERSION - 1)), [1, 2, 2, 2])
+    assert.deepEqual([1, 2, 3, 4].map((form) => linkLiveForm(form, BASE_PATCH_LIVE_VERSION)), [1, 2, 3, 4])
+    // A form newer than this build knows, as a later one might pass on before it says which link carries it: told as
+    // the newest this build carries on the link, never as itself.
+    assert.deepEqual([BASE_PATCH_LIVE_VERSION - 1, BASE_PATCH_LIVE_VERSION, BASE_PATCH_LIVE_VERSION + 1].map((version) => linkLiveForm(LIVE_FORM + 1, version)),
+      [COMPACT_LIVE_FORM, LIVE_FORM, LIVE_FORM])
+  })
+
   test("a client says the form it reads on its connection's route; a gateway reads one it doesn't know as the newest it does, and none as form 1", () => {
     assert.equal(clientEndpointPath({ kind: "runtime", runtimeId: "d 1" }, COMPACT_LIVE_FORM), "/v1/runtimes/d%201/clients?live=2")
     assert.equal(clientEndpointPath({ kind: "thread", threadId: "th-1" }), "/v1/threads/th-1/connect")
     assert.equal(clientEndpointPath({ kind: "account", accountId: "a-1" }, COMPACT_LIVE_FORM), "/v1/accounts/a-1/connect?live=2")
     const declared = (search) => declaredLiveForm(new URL(`wss://gateway.test/v1/threads/th-1/connect${search}`))
-    assert.deepEqual(["?live=2", "?live=9", "", "?live=1", "?live=two"].map(declared), [COMPACT_LIVE_FORM, COMPACT_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM])
+    assert.deepEqual(["?live=2", "?live=3", "?live=4", "?live=9", "", "?live=1", "?live=0", "?live=two"].map(declared),
+      [COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, BASE_PATCH_LIVE_FORM, BASE_PATCH_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM])
+    assert.equal(clientEndpointPath({ kind: "runtime", runtimeId: "d-1" }, LIVE_FORM), "/v1/runtimes/d-1/clients?live=4", "this build says page patches")
+    assert.deepEqual(readersForm([BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM]), { form: COMPACT_LIVE_FORM, readers: 3, whole: 0 })
     assert.deepEqual(readersForm([COMPACT_LIVE_FORM, WHOLE_LIVE_FORM, COMPACT_LIVE_FORM]), { form: WHOLE_LIVE_FORM, readers: 3, whole: 1 })
     assert.deepEqual(readersForm([]), { form: WHOLE_LIVE_FORM, readers: 0, whole: 0 }, "a reader who comes later may read no other")
   })
@@ -1605,7 +1781,7 @@ describe("direct route selection", () => {
     tailPeer.send(encodeGatewayClientFrame({ type: "event", event: { v: 1, stream: id, seq: 1, at: new Date().toISOString(), event: Payload.of({}) } }))
     await finishLan(4)
     assert.equal(session.routeOf(laptop.runtimeId).kind, "lan")
-    await assert.rejects(stream.next(), { name: "LinkClosedError" })
+    await assert.rejects(stream.next(), { name: "RouteMovedError" }, "moved, which its follower counts as no failure")
     const moved = session.subscribe({ stream: id, after: 0 })
     stream.close()
     const fresh = call(laptop, {})
@@ -1628,6 +1804,35 @@ describe("direct route selection", () => {
     lanPeer.send(encodeGatewayClientFrame({ type: "reply", reply: answer(fresh, "new") }))
     assert.deepEqual(await Promise.all([pending, repeat, next]), [answer(old, "old"), answer(old, "old"), answer(fresh, "new")])
     assert.equal(tailPeer.readyState, 3)
+  })
+
+  test("a follower on a device's direct route is told when that route is heard, not the gateway, and not the route it moved from", async (t) => {
+    const { session, tailPeer, lanPeer, finishLan } = await tailFirst(t)
+    const id = sessionStream(laptop.runtimeId, "one")
+    const stream = session.subscribe({ stream: id, after: 0 })
+    await turn()
+    let heard = 0
+    session.heardOn(id, () => heard++)
+    tailPeer.send(PONG)
+    await turn()
+    assert.equal(heard, 1, "the tailnet carrying it was heard")
+    session.heardOn(id, () => heard++)
+    // A call still on its way keeps the tailnet open after the move.
+    const old = call(laptop, {})
+    const pending = session.call(old)
+    await turn()
+    await finishLan(4)
+    assert.equal(session.routeOf(laptop.runtimeId).kind, "lan")
+    await assert.rejects(stream.next(), { name: "RouteMovedError" })
+    const before = heard
+    assert.equal(tailPeer.readyState, 1)
+    tailPeer.send(PONG)
+    lanPeer.send(PONG)
+    await turn()
+    assert.equal(heard, before, "the route it moved from says nothing of the one it's on, nor the one it's on of a stream it no longer carries")
+    tailPeer.send(encodeGatewayClientFrame({ type: "reply", reply: answer(old, "old") }))
+    assert.deepEqual(await pending, answer(old, "old"))
+    stream.close()
   })
 
   test("a delayed first pong gets warm samples, and a dropped LAN leaves a busy tailnet intact", async (t) => {
@@ -2438,6 +2643,148 @@ describe("client frames", () => {
     const reply = await replied
     assert.equal(reply.problem.outcome, "unknown")
     assert.deepEqual(heard, [["thread", "urn:mako:problem:forbidden"]])
+  })
+  test("asking whether the gateway is heard pings each connection, counts anything that comes, and ends none that stays silent", async () => {
+    const [near, far] = socketPair()
+    const session = clientSessionOverSockets(() => near)
+    const received = []
+    far.addEventListener("message", ({ data }) => received.push(data))
+    try {
+      assert.equal(await session.heard(50), false, "no connection open: nothing to hear")
+      void session.call({ ...operation, input: Payload.of({}) })
+      await new Promise((resolve) => setImmediate(resolve))
+      // A data frame first, not a pong: anything heard says the network is up.
+      const answered = session.heard(1_000)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(received.at(-1), PING)
+      far.send(encodeGatewayClientFrame({ type: "reply", reply: { v: PROTOCOL_VERSION, id: crypto.randomUUID(), ok: true } }))
+      assert.equal(await answered, true)
+      // Silent past the deadline: not heard, and the connection is left as it was.
+      assert.equal(await session.heard(50), false)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      assert.equal(near.readyState, 1, "still open")
+    } finally {
+      session.close()
+    }
+  })
+  test("a follower is told the next time the connection carrying its stream is heard, once, and not after it stops asking", async () => {
+    const [near, far] = socketPair()
+    const session = clientSessionOverSockets(() => near)
+    const settle = () => new Promise((resolve) => setImmediate(resolve))
+    try {
+      const stream = sessionStream("d-mac", "c-1")
+      const subscription = session.subscribe({ stream, after: 0 })
+      await settle()
+      let heard = 0
+      session.heardOn(stream, () => heard++)
+      far.send(PONG)
+      await settle()
+      far.send(PONG)
+      await settle()
+      assert.equal(heard, 1, "once, at the next thing heard")
+      session.heardOn(stream, () => heard++)()
+      far.send(PONG)
+      await settle()
+      assert.equal(heard, 1, "not once it stopped asking")
+      session.heardOn(sessionStream("d-other", "c-2"), () => heard++)
+      far.send(PONG)
+      await settle()
+      assert.equal(heard, 1, "nor for a stream no connection carries")
+      subscription.close()
+    } finally {
+      session.close()
+    }
+  })
+  test("a follower is told only of its own stream's connection: a pong on another Thread's or the account's says nothing of it", async () => {
+    const pairs = []
+    const session = clientSessionOverSockets(() => {
+      const pair = socketPair()
+      pairs.push(pair)
+      return pair[0]
+    })
+    const settle = () => new Promise((resolve) => setImmediate(resolve))
+    try {
+      const stream = sessionStream("d-mac", "c-1")
+      const subscription = session.subscribe({ stream, after: 0 })
+      void session.call({ ...operation, id: crypto.randomUUID(), target: { kind: "thread", threadId: "th-2" }, input: Payload.of({}) })
+      await settle()
+      assert.equal(pairs.length, 2)
+      let heard = 0
+      session.heardOn(stream, () => heard++)
+      pairs[1][1].send(PONG)
+      await settle()
+      assert.equal(heard, 0, "another connection's pong")
+      pairs[0][1].send(PONG)
+      await settle()
+      assert.equal(heard, 1, "its own connection's")
+      subscription.close()
+    } finally {
+      session.close()
+    }
+  })
+  for (const [name, ending] of [
+    ["a refusal of the stream", (stream) => ({ type: "refused", stream, problem: problem("unauthorized", "No", "c-1", "not-applied") })],
+    ["the connection closing", () => ({ type: "closing", problem: problem("unauthorized", "The credential expired", "c-1", "not-applied", { status: 401 }) })],
+  ]) test(`a frame that ends a follower's stream (${name}) isn't its link heard`, async () => {
+    const [near, far] = socketPair()
+    const session = clientSessionOverSockets(() => near)
+    const settle = () => new Promise((resolve) => setImmediate(resolve))
+    try {
+      const stream = sessionStream("d-mac", "c-1")
+      const subscription = session.subscribe({ stream, after: 0 })
+      await settle()
+      let heard = 0
+      session.heardOn(stream, () => heard++)
+      far.send(encodeGatewayClientFrame(ending(stream)))
+      await settle()
+      await assert.rejects(subscription.next(100), { name: "LinkClosedError" }, "the stream ended")
+      assert.equal(heard, 0, "so nothing showed its link sound")
+    } finally {
+      session.close()
+    }
+  })
+  test("asking whether the gateway is heard counts only the connections open when it asked, not one opened since", async () => {
+    const pairs = []
+    const session = clientSessionOverSockets(() => {
+      const pair = socketPair()
+      pairs.push(pair)
+      return pair[0]
+    })
+    try {
+      void session.call({ ...operation, id: crypto.randomUUID(), input: Payload.of({}) })
+      await new Promise((resolve) => setImmediate(resolve))
+      const answered = session.heard(100)
+      // Another Thread's connection, opened after the ask, answers; the one asked stays silent.
+      void session.call({ ...operation, id: crypto.randomUUID(), target: { kind: "thread", threadId: "th-2" }, input: Payload.of({}) })
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(pairs.length, 2)
+      pairs[1][1].send(PONG)
+      assert.equal(await answered, false, "a connection opened since says nothing of the ones that were")
+    } finally {
+      session.close()
+    }
+  })
+  test("a wait to hear the gateway again is told of anything that comes on a connection, a later one included, until it stops", async () => {
+    const [near, far] = socketPair()
+    const session = clientSessionOverSockets(() => near)
+    let heard = 0
+    const stop = session.onHeard(() => void (heard += 1))
+    try {
+      // Nothing open yet: it waits, with nothing sent.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      assert.equal(heard, 0)
+      void session.call({ ...operation, input: Payload.of({}) })
+      await new Promise((resolve) => setImmediate(resolve))
+      far.send(PONG)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(heard, 1, "told when the gateway is heard")
+      stop()
+      far.send(PONG)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(heard, 1, "and not once it stopped")
+    } finally {
+      session.close()
+    }
   })
   test("ending one wait leaves the socket and the other calls alive, including a repeat of the same id", async () => {
     const [near, far] = socketPair()

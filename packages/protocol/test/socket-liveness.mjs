@@ -591,25 +591,259 @@ test("a connection that never opens ends with the quiet check though nothing els
 
 test("a connection's checks stop with it: none is left running once it closes, from either end", async (t) => {
   // On mock timers, so a check left running fails here rather than keeping the process alive. The quiet check looks at
-  // its connection's opening each time it runs.
+  // its connection's opening each time it runs, and the heartbeat at its socket's state.
   const tick = clock(t)
   for (const end of ["session", "far end"]) {
     const socket = new Socket()
+    let looks = 0
+    let state = socket.readyState
+    Object.defineProperty(socket, "readyState", { get: () => (looks++, state), set: (value) => { state = value } })
     const looked = t.mock.method(answerTime(socket), "opening")
     const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
     session.subscribe({ stream, after: 0 })
     await tick(0)
     await tick(5_000)
     assert.equal(looked.mock.callCount(), 1, `its quiet check runs (${end})`)
-    const pings = socket.pings
+    const beforeBeat = looks
+    await tick(20_000)
+    assert.ok(looks > beforeBeat, `and its heartbeat (${end})`)
     if (end === "session") session.close()
     else socket.close(1006)
     await tick(0)
-    await tick(60_000)
-    assert.equal(looked.mock.callCount(), 1, `its quiet check stops once it's closed by the ${end}`)
-    assert.equal(socket.pings, pings, `and its heartbeat (${end})`)
+    const [quiet, beat] = [looked.mock.callCount(), looks]
+    // In steps: a long tick runs an interval once, at its end.
+    for (let at = 0; at < 60_000; at += 5_000) await tick(5_000)
+    assert.equal(looked.mock.callCount(), quiet, `its quiet check stops once it's closed by the ${end}`)
+    assert.equal(looks, beat, `and its heartbeat (${end})`)
     session.close()
   }
+})
+
+test("a connection dropped while it opened writes nothing, though its socket opens after: no call, subscription, watch, SSH stream or ping", async (t) => {
+  const tick = clock(t)
+  class Late extends Socket {
+    readyState = 0
+    frames = []
+    send(data) {
+      super.send(data)
+      if (data !== PING) this.frames.push(data)
+    }
+    // Its dial goes on though it was closed, as a socket's can when the close reaches it late.
+    close(code) {
+      this.closes.push(code)
+    }
+    open() {
+      this.readyState = 1
+      this.dispatchEvent(new Event("open"))
+    }
+  }
+  const sockets = []
+  const dialed = []
+  // The token's request took 100 ms: the quiet check gives each dial 8.3 s, and looks at 5 s and 10 s.
+  const session = clientSessionOverSockets((endpoint) => {
+    dialed.push(`${endpoint.kind} ${endpoint.runtimeId ?? endpoint.threadId}`)
+    const socket = new Late()
+    sockets.push(socket)
+    return socket
+  }, { heartbeatMs: 25_000, roundTrip: () => 100 })
+  const read = session.call({
+    v: PROTOCOL_VERSION, id: crypto.randomUUID(), op: "files.read", input: Payload.of({}),
+    target: { kind: "runtime", runtimeId: "device" }, actor: { kind: "client", client: "desktop", deviceId: "desktop" },
+    correlationId: crypto.randomUUID(), attempt: 1,
+  })
+  const subscription = session.subscribe({ stream, after: 0 })
+  subscription.next().catch(() => undefined)
+  session.watch({ threadId: "device", stream: "stream-m1", request: Payload.of({ width: 1 }) })
+  session.ssh({ threadId: "device", stream: "stream-s1" })
+  await tick(0)
+  await tick(10_000)
+  assert.deepEqual(dialed.sort(), ["runtime device", "thread device"], "one connection to the runtime and one to the Thread, each dialed once")
+  assert.deepEqual(sockets.map((socket) => socket.closes), sockets.map(() => [4000]), "each dropped")
+  const reply = await read
+  assert.equal(!reply.ok && reply.problem.outcome, "not-applied", "the call said never sent")
+  for (const socket of sockets) socket.open()
+  // Past the silence that would drop a connection whose heartbeat ran, in steps: a long tick runs an interval once.
+  for (let at = 0; at < 90_000; at += 5_000) await tick(5_000)
+  assert.deepEqual(sockets.flatMap((socket) => socket.frames), [], "nothing written when the sockets open after all")
+  assert.deepEqual(sockets.map((socket) => socket.pings), sockets.map(() => 0), "nor pinged")
+  assert.deepEqual(sockets.map((socket) => socket.closes), sockets.map(() => [4000]), "and no heartbeat started on them")
+  session.close()
+})
+
+/** A socket whose close the far end hasn't finished: `close` begins it (or, `stays`, leaves it open), `end` finishes it. */
+class Ending extends Socket {
+  frames = []
+  stays = false
+  send(data) {
+    super.send(data)
+    if (data !== PING) this.frames.push(data)
+  }
+  close(code) {
+    this.closes.push(code)
+    if (!this.stays) this.readyState = 2
+  }
+  end() {
+    this.readyState = 3
+    this.dispatchEvent(new Event("close"))
+  }
+}
+
+const readCall = () => ({
+  v: PROTOCOL_VERSION, id: crypto.randomUUID(), op: "files.read", input: Payload.of({}),
+  target: { kind: "runtime", runtimeId: "device" }, actor: { kind: "client", client: "desktop", deviceId: "desktop" },
+  correlationId: crypto.randomUUID(), attempt: 1,
+})
+
+test("a call its connection refuses to write, as its socket closes or after the session closed, is answered as never sent, unless a frame of it went", async (t) => {
+  const tick = clock(t)
+  for (const end of ["socket closing", "session closed"]) {
+    const socket = new Ending()
+    // Its socket stays open after the session closes it, so only the connection's own state can refuse the call.
+    socket.stays = end === "session closed"
+    const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+    const operation = readCall()
+    const first = session.call(operation)
+    await tick(0)
+    assert.equal(socket.frames.length, 1, `the first is written (${end})`)
+    if (end === "socket closing") socket.readyState = 2
+    else session.close()
+    // A repeat of the written call waits for the same answer, and a new call: both refused.
+    const repeat = session.call({ ...operation, attempt: 2 })
+    const second = session.call(readCall())
+    await tick(0)
+    assert.equal(socket.frames.length, 1, `neither is written (${end})`)
+    socket.end()
+    const [written, repeated, refused] = await Promise.all([first, repeat, second])
+    assert.equal(!written.ok && written.problem.outcome, "unknown", `the written one may have run (${end})`)
+    assert.equal(!repeated.ok && repeated.problem.outcome, "unknown", `so may its repeat, refused though it was (${end})`)
+    assert.equal(!refused.ok && refused.problem.outcome, "not-applied", `the refused one never left (${end})`)
+    session.close()
+  }
+})
+
+test("a repeat a check holds, of a call already written, is answered unknown when the check ends the connection; a new call it held, never sent", async (t) => {
+  const tick = clock(t)
+  const socket = new Ending()
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+  const operation = readCall()
+  const first = session.call(operation)
+  await tick(0)
+  assert.equal(socket.frames.length, 1, "the call is written")
+  // A wake asks the connection whether it's alive; it never answers.
+  session.wake()
+  const repeat = session.call({ ...operation, attempt: 2 })
+  const fresh = session.call(readCall())
+  await tick(0)
+  assert.equal(socket.frames.length, 1, "the repeat and the new call wait on the check")
+  for (let at = 0; at < 10_000; at += 1_000) await tick(1_000)
+  assert.deepEqual(socket.closes, [4000], "the check ended it")
+  const [written, repeated, held] = await Promise.all([first, repeat, fresh])
+  assert.equal(!written.ok && written.problem.outcome, "unknown", "the written one may have run")
+  assert.equal(!repeated.ok && repeated.problem.outcome, "unknown", "so may its repeat, held though it was")
+  assert.equal(!held.ok && held.problem.outcome, "not-applied", "the new call never left")
+  session.close()
+})
+
+test("a repeat refused after its caller gave up on the written call is still answered unknown: a frame of it went", async (t) => {
+  const tick = clock(t)
+  const socket = new Ending()
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+  const operation = readCall()
+  const givenUp = new AbortController()
+  const first = session.call(operation, givenUp.signal)
+  first.catch(() => undefined)
+  await tick(0)
+  assert.equal(socket.frames.length, 1, "the call is written")
+  givenUp.abort()
+  await assert.rejects(first)
+  socket.readyState = 2
+  const repeat = session.call({ ...operation, attempt: 2 })
+  await tick(0)
+  assert.equal(socket.frames.length, 1, "its repeat is refused")
+  socket.end()
+  const repeated = await repeat
+  assert.equal(!repeated.ok && repeated.problem.outcome, "unknown", "the first may have run though no one waits on it")
+  session.close()
+})
+
+test("a reply ends what a connection keeps of its call's frames: a repeat refused after it is answered as never sent", async (t) => {
+  const tick = clock(t)
+  const socket = new Ending()
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+  const operation = readCall()
+  const first = session.call(operation)
+  await tick(0)
+  socket.hear(encodeGatewayClientFrame({ type: "reply", reply: { v: PROTOCOL_VERSION, id: operation.id, ok: true, value: Payload.of({}) } }))
+  assert.equal((await first).ok, true, "answered")
+  socket.readyState = 2
+  const repeat = session.call({ ...operation, attempt: 2 })
+  await tick(0)
+  socket.end()
+  const repeated = await repeat
+  assert.equal(!repeated.ok && repeated.problem.outcome, "not-applied", "the repeat never left, and the answered call is no longer waited on")
+  session.close()
+})
+
+test("heard()'s ping is counted like every other: its late pong doesn't time a later ping short", async (t) => {
+  const tick = clock(t)
+  const socket = new Ending()
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 1_000, silentMs: 60_000, quietMs: 60_000 })
+  session.subscribe({ stream, after: 0 })
+  await tick(0)
+  const heard = session.heard(5_000)
+  await tick(0)
+  assert.equal(socket.pings, 1, "heard() pings at 0")
+  await tick(1_000)
+  assert.equal(socket.pings, 2, "the heartbeat pings at 1 s")
+  await tick(100)
+  // The gateway answers the first ping, 1.1 s after it was sent.
+  socket.hear(PONG)
+  assert.equal(await heard, true)
+  const roundTrip = answerTime(socket).roundTrip()
+  assert.ok(roundTrip !== undefined && roundTrip >= 1_100, `measured from heard()'s ping, not the heartbeat's 0.1 s before the pong: ${roundTrip}`)
+  session.close()
+})
+
+test("an SSH stream's bytes go only while its connection can write: none as the socket closes, or once the session closed", async (t) => {
+  const tick = clock(t)
+  for (const end of ["socket closing", "session closed"]) {
+    const socket = new Ending()
+    // Its socket stays open after the session closes it, so only the connection's own state can refuse the bytes.
+    socket.stays = end === "session closed"
+    const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
+    const ssh = session.ssh({ threadId: "device", stream: "stream-s1" })
+    await tick(0)
+    socket.hear(encodeGatewayClientFrame({ type: "ssh-opened", stream: "stream-s1" }))
+    await ssh.opened
+    const bytes = () => socket.frames.filter((frame) => frame instanceof Uint8Array).length
+    ssh.send(new Uint8Array([1, 2, 3]))
+    await tick(0)
+    assert.equal(bytes(), 1, `written while it can (${end})`)
+    if (end === "socket closing") socket.readyState = 2
+    else session.close()
+    ssh.send(new Uint8Array([4, 5, 6]))
+    await tick(0)
+    assert.equal(bytes(), 1, `none once it can't (${end})`)
+    socket.end()
+    session.close()
+  }
+})
+
+test("a token's renewal goes only while its connection can write: none as the socket closes", async (t) => {
+  const tick = clock(t)
+  const socket = new Ending()
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000, credential: { token: async () => "t", renewInMs: () => 5_000 } })
+  session.subscribe({ stream, after: 0 })
+  await tick(0)
+  const renewals = () => socket.frames.filter((frame) => !(frame instanceof Uint8Array) && frame.includes('"renew"')).length
+  await tick(5_000)
+  assert.equal(renewals(), 1, "renewed while it can")
+  socket.hear(encodeGatewayClientFrame({ type: "renewed", expiresAt: Math.floor(Date.now() / 1000) + 300 }))
+  socket.readyState = 2
+  await tick(5_000)
+  assert.equal(renewals(), 1, "not once its socket is closing")
+  socket.end()
+  session.close()
 })
 
 test("a wake ends at once a connection not heard from in a heartbeat, opening or open", async (t) => {

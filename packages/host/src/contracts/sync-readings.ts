@@ -10,7 +10,7 @@ import { localWords } from "@mako/protocol/computer-words"
  */
 
 /** Why a followed stream was followed again. */
-type FollowAgainReason = "closed" | "silent" | "gap" | "failed"
+type FollowAgainReason = "closed" | "silent" | "gap" | "failed" | "moved"
 
 export type Spread = { samples: number; p50?: number; p95?: number }
 
@@ -50,9 +50,10 @@ export type SyncReadings = {
 /**
  * What a device sends of its own conversations others watch: how many, and how many of them in the compact live form,
  * which goes where the gateway says every watcher reads it (`negotiated`: its link says so, version 13 on); the rest go
- * whole, as a watcher reads only form 1. And what went again after a reconnect.
+ * whole, as a watcher reads only form 1. Of the compact ones, `patched` go with their history page as what changed
+ * (page patches, link version 45 on). And what went again after a reconnect.
  */
-export type OwnerReading = { watched: number; compact: number; negotiated: boolean; resent: number; notices: number }
+export type OwnerReading = { watched: number; compact: number; patched: number; negotiated: boolean; resent: number; notices: number }
 
 /**
  * What ended a time this Mac couldn't hear its account: the host starting, a wake, the account's link opening again,
@@ -260,7 +261,7 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 const times = (count: number) => (count === 1 ? "once" : count === 2 ? "twice" : `${count} times`)
 const spreadText = (what: string, spread: Spread) =>
   spread.p50 === undefined ? undefined : `${what} in ${spread.p50} ms typically, ${spread.p95} ms at worst`
-const REASON_TEXT = { closed: "link dropped", silent: "went silent", gap: "skipped an update", failed: "couldn't follow" } as const satisfies Record<FollowAgainReason, string>
+const REASON_TEXT = { closed: "link dropped", silent: "went silent", gap: "skipped an update", failed: "couldn't follow", moved: "moved route" } as const satisfies Record<FollowAgainReason, string>
 
 /** One followed stream in a line Diagnostics shows: how fast it arrives, and what it took to keep it whole. */
 export function describeFollow(follow: FollowReading): string {
@@ -319,6 +320,7 @@ export function describeOwner(owner: SyncReadings["owner"]): string | undefined 
   return [
     `${plural(owner.watched, "conversation")} watched from another device`,
     owner.watched && owner.compact === owner.watched ? "sent compact" : undefined,
+    owner.patched ? `${owner.patched === owner.watched ? "each" : owner.patched} with its history page as what changed` : undefined,
     owner.watched > owner.compact
       ? `${owner.compact ? `${owner.watched - owner.compact} ` : ""}sent whole, as ${owner.negotiated ? "a device watching reads only the older form" : "the cloud doesn't say what its watchers read"}`
       : undefined,

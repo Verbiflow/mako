@@ -25,6 +25,7 @@ import type { CoreShell, LateParts } from "./core-parts.js"
 import type { Git } from "@mako/git"
 import type { HostConfig } from "./host-config.js"
 import type { HostEnvironment } from "./base/host-environment.js"
+import { numberFloor } from "./base/update-numbers.js"
 import type { HostMethods } from "./transport/index.js"
 import type { JobDemand } from "./base/host-jobs.js"
 import type { ProviderHost } from "./harnesses/index.js"
@@ -284,6 +285,8 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
     work: shell.work,
     foreground: shell.foreground,
     label: (harness) => harnessLabel(providerHost, harness),
+    // Its conversations' updates are numbered above anything it gave before it last started, whatever its clock says.
+    numbers: numberFloor(environment.dataRoot, Date.now()),
   })
   catalog.subscribe((event) => {
     catalogMoves += 1

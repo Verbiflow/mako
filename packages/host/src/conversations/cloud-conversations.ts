@@ -2,6 +2,7 @@ import { absolutePath, insideOf } from "../base/path-style.js"
 import { pathInside, plainPath } from "../contracts/worktree-paths.js"
 import { LINKED_EVIDENCE, NO_TRANSCRIPT_COPY, OFFLINE_FILE, withheldFile } from "../contracts/git-workspace-search.js"
 import { assetDigest, PEER_IMAGE } from "../contracts/retained-image.js"
+import { askDirectTail } from "../contracts/direct-routes.js"
 import { placedView, journalId, VIEW_PREFIX } from "../contracts/placed-view.js"
 import { PlacedViews, viewAddress } from "./placed-views.js"
 import { peerGrant, type PeerHistoryAccess } from "./peer-history-access.js"
@@ -22,8 +23,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, sessionStream, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
-import { DIRECT_SEQ_BASE, type DirectRouteState } from "@mako/protocol/direct-routes"
+import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, RouteMovedError, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, sessionStream, streamConversation, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
+import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, routeOf, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { MACHINE_NOTICE_PREFIX, ThreadMachineNoticeSchema } from "@mako/protocol/saves"
 import { cloudStartRefusal, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
 import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
@@ -82,6 +83,14 @@ import { cloneableMembers, PlaceCheckoutSchema, unclonableLine, type FolderSourc
 const ConversationArgSchema = z.string()
 /** The newest this many are kept, and followed while they're open. */
 const KEPT = 50
+/** How many of a device's conversation's ended preview sources are remembered: a source's repeats arrive soon after it. */
+const ENDED_SOURCES_KEPT = 8
+
+/**
+ * What was relayed of a device's conversation's control activity: `at`, the newest time its device's clock stamped one;
+ * `source`, the preview source of the last that wasn't an end; `ended`, the last few sources that ended.
+ */
+type ShownActivity = { at: number; source?: string; ended: string[] }
 /** A device found off is read from the account's copy for this long before it's asked again. */
 const ASLEEP_MS = 15_000
 /**
@@ -626,6 +635,18 @@ export class CloudConversations {
   readonly #endHeard = new Set<string>()
   /** By conversation, its requests still to end as its batches said them, by ID: which one a turn that begins carries. */
   readonly #open = new Map<string, Map<string, Pick<LiveRequest, "status" | "actor">>>()
+  /**
+   * By conversation, the last batch relayed: a stream resumed on another route from its place there sends again what
+   * came meanwhile on the first (`StreamCursor.places`), which is relayed once.
+   */
+  readonly #relayed = new Map<string, { epoch: string | undefined; revision: number }>()
+  /**
+   * The control activity relayed of a device's conversation (`ShownActivity`): a direct tail's repeat of an older one
+   * goes no further, so its preview never steps back (an activity has no revision). Held by the conversation's entry,
+   * which is listed anew when it moves to another device, whose clock says nothing of the last one's, and goes when
+   * it's forgotten. A cloud Thread's isn't held: its one log has nothing to repeat.
+   */
+  readonly #activityAt = new WeakMap<Entry, ShownActivity>()
   /** Each cloud Thread's ports, served on this Mac. */
   readonly #previews: CloudPreviews
   /** Another device's Threads' apps, served here through its port tunnel or the gateway. */
@@ -3087,6 +3108,7 @@ export class CloudConversations {
     this.#ended.delete(entry.conversationId)
     this.#endHeard.delete(entry.conversationId)
     this.#open.delete(entry.conversationId)
+    this.#relayed.delete(entry.conversationId)
     if (![...this.#entries.values()].some((other) => other.threadId === entry.threadId)) this.#following.get(entry.threadId)?.subscription?.close()
   }
 
@@ -3753,58 +3775,78 @@ export class CloudConversations {
       let probedAt: number | undefined
       // An archived Thread takes nothing and says nothing: it isn't followed.
       while (!this.#closed && current() && !this.#list.archived().has(entry.threadId)) {
+        let moved = false
         try {
-          const { session } = await this.#connected()
+          const connection = await this.#connected()
+          const { session } = connection
           if (!current()) return
           const stream = entry.runtime ? entry.threadId : threadStream(entry.threadId)
           const after = entry.runtime ? cursor.resumeAfter() : (cursor.last ?? (this.#fromHead.has(entry.threadId) ? Number.MAX_SAFE_INTEGER : entry.seq))
           readings = this.#options.readings?.follow(stream, entry.summary?.session.title)
-          const subscription = session.subscribe({ stream, after })
+          // A runtime's stream resumes on the route it's taken from its place there (`StreamCursor.places`).
+          const subscription = session.subscribe({ stream, after }, entry.runtime ? cursor.places() : undefined)
           follow.ready = false
           follow.subscription = subscription
           let openingHead = Infinity
           let gap = false
-          while (!gap) {
-            let frame: EventFrame
-            try {
-              frame = await subscription.next(this.#working(entry) ? SILENT_WHILE_WORKING_MS : undefined)
-            } catch (error) {
-              if (!(error instanceof NothingArrivedError)) throw error
-              // At work and silent: the link may have stalled. A ping it doesn't answer ends it, and this follows again.
-              session.probe(stream, PROBE_ANSWER_MS)
-              readings?.probe()
-              probedAt = performance.now()
-              continue
+          // Opened, its link is sound once anything more comes on it while it's still open: its backoff starts over then.
+          // Opening alone says only that the route is up, not that it stays up; a frame applied says it too.
+          let hearing: (() => void) | undefined
+          try {
+            while (!gap) {
+              let frame: EventFrame
+              try {
+                frame = await subscription.next(this.#working(entry) ? SILENT_WHILE_WORKING_MS : undefined)
+              } catch (error) {
+                if (!(error instanceof NothingArrivedError)) throw error
+                // At work and silent: the link may have stalled. A ping it doesn't answer ends it, and this follows again.
+                session.probe(stream, PROBE_ANSWER_MS)
+                readings?.probe()
+                probedAt = performance.now()
+                continue
+              }
+              if (!current()) return
+              const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text, ...(frame.n !== undefined && { n: frame.n }) })
+              // A numbered stream replays everything through its opening head before relaying new activity.
+              if (verdict.kind === "notice" || verdict.kind === "reread") {
+                openingHead = frame.seq
+                follow.ready = true
+                hearing ??= session.heardOn?.(stream, () => {
+                  failures = 0
+                  failing = false
+                })
+              }
+              if (verdict.kind === "notice" || verdict.kind === "duplicate") continue
+              if (verdict.kind === "reread") {
+                // Its frames after this wait in the subscription: what the device's direct route sent goes to the windows first.
+                if (await this.#caughtUpFromDirect(entry, cursor, frame.seq, connection)) continue
+                // No longer followed by the time the device answered: nothing here to read again.
+                if (!current()) return
+                readings?.reread()
+                this.#reread(entry)
+                continue
+              }
+              if (verdict.kind === "gap") {
+                follow.ready = false
+                readings?.gap()
+                readings?.followedAgain("gap")
+                gap = true
+                continue
+              }
+              // A gateway that doesn't number the stream numbers it by the clock: what came before the last is a repeat.
+              if (!cursor.numbered && frame.seq <= entry.seq) continue
+              this.#fromHead.delete(entry.threadId)
+              entry.seq = frame.seq
+              const fresh = entry.runtime && frame.seq > openingHead && frame.seq < DIRECT_SEQ_BASE && frame.stream === stream &&
+                this.#session?.session === session && follow.subscription === subscription
+              this.#relay(entry, frame.event.text, fresh ? frame.at : undefined)
+              this.#saveSoon()
+              failures = 0
+              gapsInRow = 0
+              failing = false
             }
-            if (!current()) return
-            const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text })
-            // A numbered stream replays everything through its opening head before relaying new activity.
-            if (verdict.kind === "notice" || verdict.kind === "reread") openingHead = frame.seq
-            if (verdict.kind === "notice" || verdict.kind === "reread") follow.ready = true
-            if (verdict.kind === "notice" || verdict.kind === "duplicate") continue
-            if (verdict.kind === "reread") {
-              readings?.reread()
-              this.#reread(entry)
-              continue
-            }
-            if (verdict.kind === "gap") {
-              follow.ready = false
-              readings?.gap()
-              readings?.followedAgain("gap")
-              gap = true
-              continue
-            }
-            // A gateway that doesn't number the stream numbers it by the clock: what came before the last is a repeat.
-            if (!cursor.numbered && frame.seq <= entry.seq) continue
-            this.#fromHead.delete(entry.threadId)
-            entry.seq = frame.seq
-            const fresh = entry.runtime && frame.seq > openingHead && frame.seq < DIRECT_SEQ_BASE && frame.stream === stream &&
-              this.#session?.session === session && follow.subscription === subscription
-            this.#relay(entry, frame.event.text, fresh ? frame.at : undefined)
-            this.#saveSoon()
-            failures = 0
-            gapsInRow = 0
-            failing = false
+          } finally {
+            hearing?.()
           }
           // A number skipped: asked for again at once from the last one held, which the gateway serves from what it
           // kept. One gap after another is a stream that keeps failing.
@@ -3812,14 +3854,21 @@ export class CloudConversations {
         } catch (error) {
           if (this.#closed || !current()) return
           follow.ready = false
-          // Ended by its probe going unanswered, the link had gone silent; otherwise it closed, or couldn't be followed.
-          readings?.followedAgain(!(error instanceof LinkClosedError) ? "failed" : probedAt !== undefined && performance.now() - probedAt < PROBE_ANSWER_MS * 2 ? "silent" : "closed")
-          probedAt = undefined
-          if (!failing) hostWarn("cloud-conversations", "a cloud Thread's events stopped; following again", { stage: "follow", outcome: "retry", reason: error instanceof LinkClosedError ? "closed" : "failed" })
-          failing = true
+          // Its route moved (a device's direct route came up, went down or changed): followed again on the new one at
+          // once, which is no failure.
+          if (error instanceof RouteMovedError) {
+            readings?.followedAgain("moved")
+            moved = true
+          } else {
+            // Ended by its probe going unanswered, the link had gone silent; otherwise it closed, or couldn't be followed.
+            readings?.followedAgain(!(error instanceof LinkClosedError) ? "failed" : probedAt !== undefined && performance.now() - probedAt < PROBE_ANSWER_MS * 2 ? "silent" : "closed")
+            probedAt = undefined
+            if (!failing) hostWarn("cloud-conversations", "a cloud Thread's events stopped; following again", { stage: "follow", outcome: "retry", reason: error instanceof LinkClosedError ? "closed" : "failed" })
+            failing = true
+          }
         }
         const woken = performance.now() - this.#wokeAt < WOKEN_MS
-        if (this.#wakes === wakes) await this.#pause(woken ? followAgainInMs(0) : followAgainInMs(failures++))
+        if (this.#wakes === wakes) await this.#pause(woken || moved ? followAgainInMs(0) : followAgainInMs(failures++))
         if (this.#wakes !== wakes) {
           // Woken: the stream that ended went with the sleep, and the network may be back; no backoff carried over.
           wakes = this.#wakes
@@ -3838,6 +3887,33 @@ export class CloudConversations {
   /** Whether a followed conversation is at work, so silence on its stream may be a stalled link. */
   #working(entry: Entry): boolean {
     return entry.summary?.session.status === "running"
+  }
+
+  /**
+   * A runtime's stream opened on the gateway from a place on the device's direct route, which the gateway can't resume
+   * from, as it numbers the stream its own way: what the device's direct watchers were sent since, asked of it through
+   * the gateway (`askDirectTail`), goes to the windows rather than a whole read. The gateway watched the conversation
+   * before it said so, and the ask follows on its link to the device, so the two together miss nothing; a batch both
+   * carry goes once (`#relay`). False when there's nothing to ask from, or the device has no tail that reaches so far
+   * back, or is a build from before the call: the caller reads it again. A device that numbers its direct route by its
+   * own numbers (`n`) is asked from the last one had, whichever route brought it, and answers from what it keeps for
+   * both routes, however long ago the follower left its direct route.
+   */
+  async #caughtUpFromDirect(entry: Entry, cursor: StreamCursor, head: number, connection: Connection): Promise<boolean> {
+    const place = cursor.places().direct
+    const owned = streamConversation(entry.threadId)
+    if (!entry.runtime || place === undefined || routeOf(head) !== "gateway" || owned?.runtimeId !== entry.runtime) return false
+    const actor: Actor = { kind: "client", client: "desktop", deviceId: connection.deviceId }
+    const tail = await askDirectTail(connection.session, entry.runtime, actor, owned.conversation, place, DIRECT_LIVE_FORM).catch((error: Error) => {
+      hostLog("cloud-conversations", "a device didn't say what its direct route sent", { stage: "follow", outcome: "refused", error: errorMessage({ error }) })
+      return undefined
+    })
+    // A conversation no longer followed here by now takes none of it (`#relay`).
+    if (!tail) return false
+    for (const line of tail.lines) this.#relay(entry, line)
+    cursor.caughtUp(tail.head)
+    hostLog("cloud-conversations", "a watched conversation's stream was picked up on the gateway where the direct route left it", { stage: "follow", outcome: "resumed", updates: tail.lines.length })
+    return true
   }
 
   /** The relay's summary may trail the window or already be current. Neither tells us the next owner revision. */
@@ -3881,7 +3957,28 @@ export class CloudConversations {
       if (!event.success) return
       const { activity } = event.data
       if (address && address.conversation === activity.conversationId) activity.conversationId = entry.conversationId
-      if (this.#entries.get(activity.conversationId)?.threadId !== entry.threadId) return
+      const shown = this.#entries.get(activity.conversationId)
+      if (shown?.threadId !== entry.threadId) return
+      // A device's conversation comes on two routes, and the direct route's tail can arrive after the gateway already
+      // brought a newer activity. An activity has no revision, so it's ordered by when it happened on the device: one
+      // older than the last shown isn't shown. A cloud Thread's conversation comes on one route, as one log. A new
+      // machine whose clock is behind the old one's can take it over, so its activity is shown as it comes.
+      // The end of the source shown goes through even stamped before what it ended, as after the device's clock stepped
+      // back; it never lowers the last time shown. A source that ended never comes back (the next preview gets a new
+      // id), so what's heard of one after its end, its end again among it, is a repeat and goes no further. An older
+      // source's end, and one of a device build from before sources had ids, is ordered by its time like any activity:
+      // a source without an id is never taken for another.
+      if (shown.runtime) {
+        let seen = this.#activityAt.get(shown)
+        if (!seen) this.#activityAt.set(shown, (seen = { at: -Infinity, ended: [] }))
+        const source = activity.sourceId
+        if (source !== undefined && seen.ended.includes(source)) return
+        const endsShown = activity.sourceEnded === true && source !== undefined && source === seen.source
+        if (activity.updatedAt < seen.at && !endsShown) return
+        seen.at = Math.max(seen.at, activity.updatedAt)
+        if (!activity.sourceEnded) seen.source = source
+        else if (source !== undefined && seen.ended.push(source) > ENDED_SOURCES_KEPT) seen.ended.shift()
+      }
       this.controlPreviews.activity(entry.threadId, activity)
       this.#options.emit({ type: "control-activity", payload: address ? JSON.stringify(event.data) : head.payload })
       return
@@ -3901,6 +3998,9 @@ export class CloudConversations {
       batch.id = entry.conversationId
       if (batch.session) batch.session.id = entry.conversationId
     }
+    const relayed = this.#relayed.get(target.conversationId)
+    if (relayed && relayed.epoch === batch.epoch && batch.revision <= relayed.revision) return
+    this.#relayed.set(target.conversationId, { epoch: batch.epoch, revision: batch.revision })
     const compact = head.form === COMPACT_LIVE_FORM
     this.#options.readings?.follow(entry.runtime ? entry.threadId : threadStream(entry.threadId)).heard(batch.emittedAt, compact)
     const trace = sampledTrace(batch.trace)
