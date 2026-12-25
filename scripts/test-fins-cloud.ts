@@ -227,20 +227,25 @@ try {
     console.log("fenced: an archived cloud Fin and one gone back to a device closed on the fence and weren't asked again; one still going back stayed open")
   }
 
-  // Its Apex's own call hears the fence too: a message or a stop to a Fin whose cloud Thread was archived closes its
-  // edge the same way, and is refused saying why. A stop keeps nothing to send again, so its kept-stop job sends
-  // nothing more to that Thread, and no relink asks it.
+  // Its Apex's own calls hear the fence too, each closing the edge as a list does: a message, a read, an answer and
+  // a stop. A message and an answer are refused saying why; a stop to an archived Fin reads as stopped, since it runs
+  // nowhere, and one to a Fin gone back to a device is refused, since a stop can't reach it there. Neither keeps a
+  // stop, so the kept-stop job sends nothing more to that Thread, and no relink asks it.
   {
-    for (const call of ["send", "stop"] as const) {
+    const ARCHIVED = "This Thread is archived: restore it to work in it again"
+    const RETURNED = "This Thread went back to its device, which runs it now"
+    const cases = [["send", ARCHIVED], ["read", ARCHIVED], ["answer", ARCHIVED], ["stop", ARCHIVED], ["stop", RETURNED]] as const
+    for (const [call, title] of cases) {
+      const fence = title === ARCHIVED ? "archived" : "returned"
       const cloud = account()
       const asked: string[] = []
       const base = cloudHost([])
       const away: PlaceLink = {
         ...base,
         call: async (target, channel, args, how) => {
-          if (channel !== "mako:agents-send" && channel !== "mako:agents-stop" && channel !== "mako:agents-list") return base.call(target, channel, args, how)
+          if (!["mako:agents-send", "mako:agents-read", "mako:agents-answer", "mako:agents-stop", "mako:agents-list"].includes(channel)) return base.call(target, channel, args, how)
           asked.push(channel)
-          return hostReplyValue({ v: PROTOCOL_VERSION, id: randomUUID(), ok: false, problem: problem("fenced", "This Thread is archived: restore it to work in it again", randomUUID(), "not-applied", { status: 409 }) })
+          return hostReplyValue({ v: PROTOCOL_VERSION, id: randomUUID(), ok: false, problem: problem("fenced", title, randomUUID(), "not-applied", { status: 409 }) })
         },
       }
       let look: (() => void | Promise<void>) | undefined
@@ -249,31 +254,95 @@ try {
         if (name === STOPS_JOB) look = run
         return every.call(this, name, everyMs, run, options)
       }
-      const host = new AgentsWorld({ root: join(root, `fenced-${call}`), script: () => "Noted.", noRoomWatch: true, away, remoteOf: async () => REMOTE, cloudFins: cloud.fins })
+      const host = new AgentsWorld({ root: join(root, `fenced-${call}-${fence}`), script: () => "Noted.", noRoomWatch: true, away, remoteOf: async () => REMOTE, cloudFins: cloud.fins })
       const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+      const what = `${call}, ${fence}`
       try {
         const apex = await host.apex("claude")
         const child = started(await host.agents.start(apex.caller, { ...START, cwd: host.root })).child!
         const edge = () => host.store.edges().of(child)!
-        const answer = call === "send"
-          ? await host.agents.send(apex.caller, { to: "parser", text: "Also check the lexer.", clientKey: "s1" })
-          : await host.agents.stop(apex.caller, { child: "parser", reason: "not needed" })
-        assert.ok("refused" in answer, `${call}: refused, ${JSON.stringify(answer)}`)
-        assert.match(answer.why, /archived/, `${call}: saying why`)
-        assert.deepEqual(asked, [`mako:agents-${call}`], `${call}: asked its cloud Thread once`)
-        assert.ok(edge().closedAt, `${call}: the fence closes its edge`)
-        assert.match(edge().closedReason ?? "", /archived/)
-        assert.deepEqual([edge().placed?.working, edge().placed?.stop], [false, undefined], `${call}: idle, with no stop kept to send there`)
+        if (call === "send") {
+          const sent = await host.agents.send(apex.caller, { to: "parser", text: "Also check the lexer.", clientKey: "s1" })
+          assert.ok("refused" in sent && /archived/.test(sent.why), `${what}: refused saying why, ${JSON.stringify(sent)}`)
+        } else if (call === "read") {
+          const read = await host.agents.read(apex.caller, { child: "parser" })
+          assert.ok("text" in read, `${what}: ${JSON.stringify(read)}`)
+        } else if (call === "answer") {
+          const answered = await host.agents.answer(apex.caller, { to: "parser", answer: "Eight", clientKey: "a1" })
+          assert.ok("refused" in answered && /archived/.test(answered.why), `${what}: refused saying why, ${JSON.stringify(answered)}`)
+        } else {
+          const stopped = await host.agents.stop(apex.caller, { child: "parser", reason: "not needed" })
+          if (fence === "archived") assert.deepEqual(stopped, { stopped: ["parser"] }, `${what}: it runs nowhere, so it's stopped`)
+          else assert.ok("refused" in stopped && /went back to a device/.test(stopped.why) && /can't reach it there/.test(stopped.why), `${what}: a stop can't reach it there, ${JSON.stringify(stopped)}`)
+        }
+        assert.deepEqual(asked, [`mako:agents-${call}`], `${what}: asked its cloud Thread once`)
+        assert.ok(edge().closedAt, `${what}: the fence closes its edge`)
+        assert.match(edge().closedReason ?? "", fence === "archived" ? /archived/ : /went back to a device/)
+        assert.deepEqual([edge().placed?.working, edge().placed?.stop], [false, undefined], `${what}: idle, with no stop kept to send there`)
         await look?.()
         host.agents.knock()
         for (let turn = 0; turn < 40; turn += 1) await settle()
-        assert.equal(asked.length, 1, `${call}: neither the stops' job nor a relink asks it again`)
+        assert.equal(asked.length, 1, `${what}: neither the stops' job nor a relink asks it again`)
       } finally {
         HostJobs.prototype.every = every
         await host.close()
       }
     }
-    console.log("fenced, active: a message and a stop to an archived cloud Fin closed its edge, kept no stop, and nothing asked it again")
+    console.log("fenced, active: a message, a read, an answer and a stop to a fenced cloud Fin closed its edge, kept no stop, and nothing asked it again")
+  }
+
+  // A stop kept while its machine couldn't be reached, then the fence: the relink's list closes the edge, and the stop
+  // goes with it. Nothing sends it to that Thread again, and an hour on its Apex isn't told it "was never confirmed
+  // stopped", which is false of a Thread that runs nowhere.
+  {
+    const cloud = account()
+    let now = Date.now()
+    let fenced = false
+    const stops: number[] = []
+    const base = cloudHost([])
+    const away: PlaceLink = {
+      ...base,
+      call: async (target, channel, args, how) => {
+        if (channel !== "mako:agents-stop" && channel !== "mako:agents-list") return base.call(target, channel, args, how)
+        if (channel === "mako:agents-stop") stops.push(now)
+        if (!fenced) throw new RuntimeDisconnectedError(true)
+        return hostReplyValue({ v: PROTOCOL_VERSION, id: randomUUID(), ok: false, problem: problem("fenced", "This Thread is archived: restore it to work in it again", randomUUID(), "not-applied", { status: 409 }) })
+      },
+    }
+    let look: (() => void | Promise<void>) | undefined
+    const every = HostJobs.prototype.every
+    HostJobs.prototype.every = function (this: HostJobs, name, everyMs, run, options) {
+      if (name === STOPS_JOB) look = run
+      return every.call(this, name, everyMs, run, options)
+    }
+    const host = new AgentsWorld({ root: join(root, "fenced-kept-stop"), script: () => "Noted.", noRoomWatch: true, away, remoteOf: async () => REMOTE, cloudFins: cloud.fins, now: () => now })
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+    try {
+      const apex = await host.apex("claude")
+      const child = started(await host.agents.start(apex.caller, { ...START, cwd: host.root })).child!
+      const edge = () => host.store.edges().of(child)!
+      const kept = await host.agents.stop(apex.caller, { child: "parser", reason: "not needed" })
+      assert.ok(!("refused" in kept) && kept.pending?.length === 1, JSON.stringify(kept))
+      assert.ok(edge().placed?.stop, "a stop kept for a machine that can't be reached")
+      fenced = true
+      host.agents.knock()
+      for (let turn = 0; turn < 400 && edge().closedAt === undefined; turn += 1) await settle()
+      assert.ok(edge().closedAt, "the relink's list hears the fence and closes the edge")
+      for (let turn = 0; turn < 40; turn += 1) await settle()
+      assert.equal(edge().placed?.stop, undefined, "and keeps no stop")
+      const sent = stops.length
+      for (let pass = 0; pass < 20; pass += 1) {
+        now += STOP_AGAIN_MS * 4
+        await look?.()
+        await settle()
+      }
+      assert.equal(stops.length, sent, "nothing sends the stop to that Thread again")
+      assert.equal(host.prompts.filter((prompt) => prompt.text.includes("was never confirmed stopped")).length, 0, "and its Apex isn't told it never stopped")
+      console.log("fenced, kept stop: a stop kept for an unreachable machine went with the edge the fence closed, and was never sent again")
+    } finally {
+      HostJobs.prototype.every = every
+      await host.close()
+    }
   }
 
   // Opened: reserved, made into its cloud Thread on its machine, then placed there, all under one op, digest and Thread.

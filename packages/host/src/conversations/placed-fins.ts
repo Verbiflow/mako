@@ -586,8 +586,8 @@ export class PlacedFins {
     if (!store || !current || !placed || current.op !== edge.op || current.closedAt !== undefined || placed.moving ||
         placed.target.kind !== "cloud" || placed.target.thread !== thread) return
     if (store.keepEdge({ ...current, closedAt: this.now(), closedReason: why }).closedAt === undefined) return
-    // It holds no place in the cloud now, and nothing there is left to confirm.
-    const shut = store.keepPlaced(edge.child, { working: false, unconfirmedAt: undefined })
+    // It holds no place in the cloud now, nothing there is left to confirm, and a stop kept for it can't be delivered.
+    const shut = store.keepPlaced(edge.child, { working: false, unconfirmedAt: undefined, stop: undefined })
     if (!shut) return
     this.unconfirmedCloud.delete(edge.child)
     hostLog("agents", "placed Fin closed: its cloud Thread ended there", { op: edge.op, child: edge.child, fence })
