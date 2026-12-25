@@ -528,7 +528,9 @@ test("the versions a build before kept go once, a turn at a time, and not what a
     assert.equal(swept.prepare("SELECT value FROM meta WHERE key = 'superseded'").get()?.value, "all", "swept to its end, never walked again")
     swept.close()
     store = openStore(folder, "store", COPIES)
+    store.supersede = () => assert.fail("a store swept to its end is walked again")
     assert.deepEqual(await store.supersedeBacklog(), { versions: 0, units: 0, ms: 0 }, "and once for good")
+    delete store.supersede
     assert.ok((await newest(store)).bytes.equals(await readFile(copy.file)))
     assert.deepEqual(await store.verify(), [])
     await store.close()
