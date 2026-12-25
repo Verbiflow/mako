@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { once } from "node:events"
+import { syncBuiltinESMExports } from "node:module"
 import { mock } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
+import zlib from "node:zlib"
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
 import { PING, PONG, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS } from "@mako/protocol"
@@ -18,11 +20,30 @@ function mockMonotonic(): void {
   mock.method(performance, "now", () => Date.now())
 }
 
-/** Timers run first after a stall. Deliver queued socket events before the check phase. */
+/**
+ * A deadline decides after a trip through the threadpool (cloud-link's `#answerWithin`), which the mock timers don't
+ * move: the trips under way are counted, so `advance` can wait for each to be back.
+ */
+let trips = 0
+const deflateRaw = zlib.deflateRaw
+Reflect.set(zlib, "deflateRaw", (buffer: Buffer, back: (...answer: unknown[]) => void) => {
+  trips += 1
+  deflateRaw(buffer, (...answer) => { trips -= 1; back(...answer) })
+})
+syncBuiltinESMExports()
+
+const turn = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+/**
+ * Timers run first after a stall. Deliver queued socket events before the check phase, then let a deadline that fell
+ * due decide: after its trip through the threadpool, and the I/O turn after it.
+ */
 async function advance(ms: number, queued?: () => void): Promise<void> {
   mock.timers.tick(ms)
   queued?.()
-  await new Promise<void>((resolve) => setImmediate(resolve))
+  await turn()
+  while (trips > 0) await turn()
+  await turn()
 }
 
 /** Idle accounts keep their old cadence; only current ownership waits get immediate probes. */
@@ -104,7 +125,9 @@ async function heartbeatDeadline(): Promise<void> {
       delayed.checkWaiting()
       await advance(3_100, reply)
       assert.equal(socket.readyState, Socket.OPEN, "a queued ownership reply wins over a late timer")
-      await advance(1_900)
+      // Decided a step late, the deadline takes one more step before it settles.
+      await advance(100)
+      await advance(1_800)
       assert.equal(socket.pings, 2, "the original five-second cadence continues")
       await advance(3_000, () => {
         waiting = false

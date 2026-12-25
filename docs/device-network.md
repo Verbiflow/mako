@@ -879,8 +879,15 @@ When an owner sends an update to a gateway watcher, three seconds of silence on 
 ping. Any incoming frame settles that check immediately. A later send starts its own check, even if the previous
 deadline hasn't passed.
 
-The host lets the socket deliver queued frames before acting on a missed heartbeat or probe. A watched update
-and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
+The host lets the socket deliver queued frames before acting on a missed heartbeat or probe. A probe's deadline
+waits for more than one I/O turn (`CloudLink`'s `#answerWithin`): the cloud's frames come compressed, and each is
+inflated on the threadpool before its message is delivered, so it decides only after an I/O turn, a trip through the
+pool behind what's inflating, and another I/O turn. One that decides 100 ms or more late, because the desk's loop was
+held or its pool was backed up with its own file work, takes one more short step before it decides. A pong that came in
+during the hold then counts. On 2026-12-24 a desk whose loop was held 1.6 to 8.8 s at a time had replaced its healthy
+runtime link six times in an hour, each replacement costing the reads waiting on it tens of seconds. A link that really
+is silent is replaced when it was before, give or take those turns. A watched update and a machine wake each allow
+1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
 Each of these, and each viewer session's own checks, runs past its connection's round trip as it has shown it
 (`AnswerTime` in `@mako/protocol`): until the first pong, how long it took to open; from then on, a smoothed round trip
 plus four times its variation, as TCP times a retransmission (RFC 6298), so the deadline follows a path that gets slower
