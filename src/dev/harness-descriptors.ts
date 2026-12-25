@@ -752,8 +752,8 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         "via": "`task` tool calls and the subagent runs they start."
       },
       "backgroundStop": {
-        "state": "default",
-        "reason": "The local SDK disposes the shells a run started when the run ends, and a run stays running while a subagent it started works, so neither outlives its turn, and Stop ends the run."
+        "state": "implemented",
+        "via": "Stop cancels the running run, which ends the subagents it started, and once a shell has run, the SDK child closes the agent, which ends each shell the SDK kept in the background past its run, and resumes it from its store in the same process, with or without a running turn. Closing the child, and its exit, end them too."
       },
       "contextBreakdown": {
         "state": "implemented",

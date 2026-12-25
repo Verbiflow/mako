@@ -22,7 +22,7 @@ export const CURSOR_VERSIONS: HarnessVersions = {
   bundled: { package: "@cursor/sdk", version: "1.7.0", released: "2026-12-22T19:58:55.292Z", imports: "cursor-agent" },
   feed: { npm: "@cursor/sdk" },
   checked: {
-    on: "2026-12-12",
-    how: "@cursor/sdk 1.6.0 in Mako's lockfile: native-tools/cursor-1.6.0.json (no tool changed from 1.5.7), cursor-concepts.json, and its five patches found by shape in the ESM/CJS bundles with test:cursor-child passing (1.5.0's blob store reads through to SQLite itself, so the read-through patch is gone; 1.5.4 opens each store through a shared opener that leaves a 5 s lock wait, so the agent store's minute is set after it, proven by holding its lock 8 s from another process: the write waited and landed, where 1.5.4 unpatched failed at 5.2 s; 1.5.5's through 1.6.0's bundles take all five by shape, 1.6.0's from renumbered chunks), and its 21 live/store pairs recorded on Cursor's own model with 1.6.0 (1.6.0 checks a new agent's model against Cursor's AvailableModels catalog, which the pairs' agents passed)",
+    on: "2026-12-25",
+    how: "@cursor/sdk 1.7.0 in Mako's lockfile: native-tools/cursor-1.7.0.json (no tool changed from 1.6.0), cursor-concepts.json, and its five patches found by shape in the ESM/CJS bundles with test:cursor-child passing (1.5.0's blob store reads through to SQLite itself, so the read-through patch is gone; 1.5.4 opens each store through a shared opener that leaves a 5 s lock wait, so the agent store's minute is set after it, proven by holding its lock 8 s from another process: the write waited and landed, where 1.5.4 unpatched failed at 5.2 s; 1.5.5's through 1.7.0's bundles take all five by shape), its 21 live/store pairs recorded with 1.7.0 on claude-haiku-5-5, the cheapest model Cursor offers by Mako's list prices, and Stop proven live to end a shell 1.7.0 keeps in the background past its run (scripts/prove-cursor-background-stop.ts)",
   },
 }

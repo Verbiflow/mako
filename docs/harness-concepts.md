@@ -8,7 +8,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 | --- | --- | --- | --- |
 | Claude Code | 2026-12-22 | 2.1.356 | its own listing (MCP) |
 | Codex | 2026-12-16 | 0.178.0 | its own listing (skills) |
-| Cursor | 2026-12-12 | SDK 1.6.0 | its own listing (skills, MCP) |
+| Cursor | 2026-12-25 | SDK 1.7.0 | its own listing (skills, MCP) |
 | OpenCode | 2026-12-10 | 2.5.1 | its own listing (skills, MCP) |
 | Grok | 2026-12-13 | 1.0.112 | its own listing (skills, MCP) |
 | Devin | 2026-12-16 | 3000.17.20 | its own listing (skills, MCP) |
@@ -182,5 +182,5 @@ Projected from each live driver (`packages/host/src/harnesses/live-capabilities.
 | Questions | implemented | implemented | harness has none | implemented | implemented | implemented | implemented |
 | Modes | implemented | implemented | no-op | implemented | implemented | implemented | implemented |
 | Subagents | implemented | implemented | implemented | implemented | implemented | implemented | implemented |
-| Background work on Stop | implemented | implemented | default | implemented | implemented | implemented | implemented |
+| Background work on Stop | implemented | implemented | implemented | implemented | implemented | implemented | implemented |
 | Context breakdown | implemented | harness has none | implemented | harness has none | harness has none | harness has none | harness has none |
