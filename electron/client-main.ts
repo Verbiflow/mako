@@ -1107,17 +1107,19 @@ async function serveWindows() {
       if (isVideoRead(channel))
         return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, channel, raw), client.link)
       const correlationId = randomUUID()
-      const early = channel === "mako:boot" ? takeEarlyBoot(client) : undefined
+      const boot = channel === "mako:boot"
+      // Its desk listens before it boots: asked now, it hears a close's ask though the host never answers this boot.
+      if (boot && closingLocally && asked && !agentViews.has(event.sender.id)) sendEvent(event.sender, asked)
+      const early = boot ? takeEarlyBoot(client) : undefined
       const encoded = (early && await early.catch(() => undefined)) ?? await invokeWithRecovery(channel, (attempt) => invokeRuntimeEncoded(runtime.socket, client.id, channel, raw, attempt, { history: true, correlationId }), client.link).catch(interruptedAnswer)
       if (encoded instanceof Object) return encoded
-      if (channel === "mako:boot") {
+      if (boot) {
         launchStep("booted")
         logLaunch()
         if (pendingCommand) { sendEvent(event.sender, { type: "app-command", command: pendingCommand }); pendingCommand = null }
         if (pendingProject) { sendEvent(event.sender, { type: "app-open-project", path: pendingProject }); pendingProject = null }
         if (pendingSubject) { sendEvent(event.sender, { type: "notification-activated", id: randomUUID(), subject: pendingSubject }); pendingSubject = null }
         if (pendingConversation) { sendEvent(event.sender, { type: "app-open-conversation", id: pendingConversation }); pendingConversation = null }
-        if (closingLocally && asked && !agentViews.has(event.sender.id)) sendEvent(event.sender, asked)
         // This app answers the folder chooser with its own dialog, whatever the host's machine offers: said beside the
         // host's answer, which crosses unread, and read with it by the window (`bootMachine`).
         return withDesktopBoot(encoded, { chooseFolder: true, sourceRoot: isDev ? app.getAppPath() : undefined })
