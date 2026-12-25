@@ -518,6 +518,17 @@ function substitutionsIn(text: string, offset: number): { text: string; at: numb
   return bodies
 }
 type Word = { word: string; at: number; quoted: { text: string; at: number; double: boolean }[] }
+/** Whether a command looks a program up rather than runs it: `command -v`, `-pv`, `-p -V`, after any `builtin`. */
+function looksUp(words: Word[]): boolean {
+  let at = 0
+  while (words[at]?.word === "builtin") at += 1
+  if (words[at]?.word !== "command") return false
+  for (const { word } of words.slice(at + 1)) {
+    if (!word.startsWith("-") || word === "--") return false
+    if (/^-p*[vV][pvV]*$/.test(word)) return true
+  }
+  return false
+}
 /** Each harness `command` starts, by its name and where it is, in the order they come; `code` for an interpreter's. */
 function harnessesIn(command: string, offset = 0, code = false): { name: string; at: number }[] {
   const found: { name: string; at: number }[] = []
@@ -541,7 +552,7 @@ function harnessesIn(command: string, offset = 0, code = false): { name: string;
     const harness = program && harnessWord(program.word, words[start + 1]?.word)
     const args = words.slice(start + 1)
     if (program && harness) found.push({ name: harness, at: program.at })
-    else if (name && RUNNERS.has(name) && !(name === "command" && args.some((arg) => /^-[vV]$/.test(arg.word)))) {
+    else if (name && RUNNERS.has(name) && !looksUp(words.slice(start))) {
       args.forEach((arg, index) => {
         const runs = harnessWord(arg.word, args[index + 1]?.word)
         if (runs) found.push({ name: runs, at: arg.at })
@@ -695,8 +706,10 @@ for (const line of ["npm run test:agent", "node scripts/agent.ts --role agent", 
 assert.equal(unheld(sample("PATH=/opt/x:$PATH cursor agent -p hi")), 1, "cursor agent, Cursor's agent by its launcher")
 for (const line of [">out claude -p hi", "2>/dev/null codex exec hi", "> out claude -p hi", "2>&1 claude -p hi", "&>out claude -p hi", "time -p claude -p hi", "< in claude -p hi", "<in claude -p hi", "<<<hi claude -p hi", "<<EOF claude -p hi"])
   assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 1, `${line}: a harness after a redirection or under time`)
-for (const line of ["command -v claude", "command -V codex", 'echo "cursor agent docs"', "echo 'run claude -p hi to start'", 'printf "%s" "claude"'])
+for (const line of ["command -v claude", "command -V codex", "command -pv claude", "command -p -v claude", "builtin command -v claude", "builtin command -pV codex", 'echo "cursor agent docs"', "echo 'run claude -p hi to start'", 'printf "%s" "claude"'])
   assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 0, `${line}: a lookup, or words in quotes, starts none`)
+for (const line of ["command claude -v", "command -p claude -p hi", "builtin command claude -p hi"])
+  assert.equal(unheld(sample(`PATH=/opt/x:$PATH ${line}`)), 1, `${line}: a flag after the program is the program's, so this runs it`)
 assert.equal(unheld(sample("PATH=/opt/x:$PATH; if true; then nohup ~/.local/bin/agent -p hi; fi")), 1, "agent where a command starts, by its path")
 // The shell runs `$(…)` and backticks inside double quotes, and eval and trap run their string, whatever the program.
 for (const line of ['x="$(claude -p hi)"', 'echo "$(claude -p hi)"', 'echo "`claude -p hi`"', 'echo "out: $(cd /tmp && codex exec hi)"', 'eval "claude -p hi"', "eval 'codex exec hi'", "trap 'claude -p hi' EXIT"])
