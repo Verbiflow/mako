@@ -3430,7 +3430,7 @@ function holdResend(peer: Awaited<ReturnType<typeof peerRoutes>>) {
   const state = { held: false }
   const deviceId = peer.account.deviceId.bind(peer.account)
   peer.account.deviceId = async () => {
-    if (new Error("where").stack?.includes("#sendLeft")) {
+    if (new Error("where").stack?.includes("#resendKept")) {
       state.held = true
       await gate.promise
     }
