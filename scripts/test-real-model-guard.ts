@@ -1423,7 +1423,8 @@ try {
         ...shIsBash ? [["sh -lc, after their .profile", "sh", ["-lc", line]], ["a line that puts a folder first, in sh", "sh", ["-c", putFirst]]] satisfies [string, string, string[]][] : [],
       ]
       for (const [how, command, args, input] of startupForms) refusedThrough(how, zen, command, args, startup, input)
-      assert.equal(execFileSync("zsh", ["-ic", "echo $HISTFILE"], { ...startup, stdio: ["ignore", "pipe", "ignore"] }).toString().trim().startsWith(startupHome), true, "an interactive zsh keeps the person's history file")
+      // Where zsh is installed: a Linux runner may have none.
+      if (installed("zsh", startup.env)) assert.equal(execFileSync("zsh", ["-ic", "echo $HISTFILE"], { ...startup, stdio: ["ignore", "pipe", "ignore"] }).toString().trim().startsWith(startupHome), true, "an interactive zsh keeps the person's history file")
 
       // A harness started by the file its installer keeps, whose name isn't its command's (Claude Code's version files,
       // Grok's), or by a link of any name to it; Codex's npm script and a Cursor version's script on Node.

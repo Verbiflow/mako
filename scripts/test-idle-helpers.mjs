@@ -9,6 +9,7 @@ import { basename, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 import { probeRuntime } from "@mako/host/transport/connection"
+import { publishedHostPipe, runtimeIdentity, windowsRuntimeDirectory } from "@mako/host/transport/pipe"
 import { runtimeLocation } from "@mako/host/transport/service"
 import { helperName, hostProcesses } from "./lib/host-processes.mjs"
 import { processStarts, recordProcessStarts, startsFile } from "./lib/process-starts.mjs"
@@ -39,7 +40,9 @@ for (const key of ["ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "VITE_DEV_SERVER_URL"
 const starts = startsFile(scratch)
 Object.assign(env, recordProcessStarts(starts))
 // The person's own sessions, open while this runs, are looked at for as long as they are: a host in their home isn't idle.
-if (windows) env.USERPROFILE = scratch
+// Its local folder, where it publishes its pipe, is that home's, as the launch guard's seal derives it for a launch
+// given a home of its own.
+if (windows) Object.assign(env, { USERPROFILE: scratch, LOCALAPPDATA: join(scratch, "AppData", "Local") })
 // Windows draws a pipe for each start and publishes it; elsewhere the socket is named here, in a folder of its own.
 if (!windows) Object.assign(env, { HOME: scratch, MAKO_WEB_SOCKET: join(scratch, "run", "h.sock") })
 /** The harnesses the host finds, which it must leave alone while idle. */
@@ -51,7 +54,7 @@ for (const key of ["NVM_BIN", "NVM_DIR", "NVM_INC", "CODEX_EXECUTABLE", "CODEX_H
 const host = spawn(process.execPath, [hostCli], { env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true })
 let said = ""
 host.stderr.on("data", (data) => { said = (said + data).slice(-4000) })
-const socket = () => env.MAKO_WEB_SOCKET ?? runtimeLocation(dataRoot).socket
+const socket = () => env.MAKO_WEB_SOCKET ?? (windows ? publishedHostPipe(windowsRuntimeDirectory(runtimeIdentity(dataRoot), env), runtimeIdentity(dataRoot)) : runtimeLocation(dataRoot).socket)
 
 /** How long the idle host is watched: past the minute at which it read each harness's sign-in. */
 const IDLE_WATCH_MS = 70_000
