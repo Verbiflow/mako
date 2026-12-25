@@ -401,8 +401,9 @@ async function check() {
 
   // The long Thread is left, let go of and opened again during a repair: its view is refused, so with nothing to draw
   // the pane says it's catching up, with nothing to press. A batch of the Thread's meanwhile, which the window can't
-  // merge with no view held, doesn't ask for the view again; once the repair completed the view is read.
-  await showLong()
+  // merge with no view held, doesn't ask for the view again; the account changing does, though the host names
+  // nothing, and once the repair completed the view is read.
+  await showLong("&repairing&cloud=signed-in")
   await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
   await until(`import('/src/state/live-recovery.ts').then(({ unloadLive }) => unloadLive(${JSON.stringify(long)}))`, "the long Thread let go of")
   await evaluate(`(() => {
@@ -426,12 +427,15 @@ async function check() {
   await evaluate("(window.longScene.batch(), window.longScene.batch(), true)")
   await wait(1_500)
   assert.equal(await evaluate("window.__views"), viewReads, "a batch meanwhile doesn't ask for the view again")
+  await evaluate("import('/src/state/cloud-account.ts').then(({ cloudAccount }) => cloudAccount.signOut())")
+  await until(`window.__views > ${viewReads}`, "the view asked for again once the account changed")
+  await until(`${refusal}.test(${viewWaiting}?.innerText ?? "")`, "the pane still catching up, refused again")
   await evaluate("window.longScene.repaired(), true")
   await until(`${held}.then((count) => count > 0)`, "the view read once the repair completed")
   await until(`!${viewWaiting}`, "the pane no longer waiting")
   await wait(1_000)
   await capture("view-after-repair")
-  console.log(`A Thread opened again during a repair says it's catching up, asks nothing on a batch, and reads once the repair completes (${viewReads} view reads refused)`)
+  console.log("A Thread opened again during a repair says it's catching up, asks nothing on a batch but again on an account change, and reads once the repair completes")
 
   // A turn the window let go of, read again as the reader scrolls back down to it during a repair.
   const releasedTurns = `import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[${JSON.stringify(long)}]?.releasedTurns?.length ?? 0)`
