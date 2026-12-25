@@ -490,9 +490,13 @@ agents are quiet", with its switch (on unless the person turns it off, kept in `
   the running app is unchanged, and the failure is retried as any is.
 - **Past the person's upstream build.** A build the person made from the upstream (Build in Settings) waits for
   them only while it has the upstream's newest commit. Once the upstream moves past it, the look builds the newest in
-  its place, and that one installs at quiet as any of its own; the person's build is never installed from here. Waiting for it for good held every update
-  after it: a Build on 2026-12-22 that nobody installed left a Mac 254 commits behind two days later, a Claude Code
-  bump with a new default model among them, while every hourly look logged that it waited for that build.
+  its place, and that one installs at quiet as any of its own; the person's build is never installed from here.
+  Waiting for it for good held every update after it: a Build on 2026-12-22 that nobody installed left a Mac 254
+  commits behind two days later, a Claude Code bump with a new default model among them, while every hourly look
+  logged that it waited for that build. As with its own, a replacement that fails leaves no build waiting: the
+  person's older build goes when the newest starts (`LocalUpdates.start`), the running app is unchanged, Settings
+  shows the failure, and the failure is retried as any is. Keeping the older build through a failed replacement
+  would need its copy of the upstream kept apart from the one the newest builds in.
 - **How heavy.** One build at a time, as every local build. Its steps run at niceness 10
   (`AUTOMATIC_BUILD_NICENESS`, `GroupRunOptions.niceness`, inherited by everything a step starts). That is niceness 10, not 10 nicer than
   Mako (`niceIncrement`): a Mako started at a negative niceness, as CI's macOS runner starts its jobs at -10, would
