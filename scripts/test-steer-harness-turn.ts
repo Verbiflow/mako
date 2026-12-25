@@ -40,8 +40,11 @@ let steerWithOutput = false
 let makoWithOutput = false
 /** Requests heard since the background command started: the first is its own result, any after it the wake. */
 let afterBackground = 0
+/** What each request the model heard carried, in order: said when the test fails, with the host's last words. */
+const requests: string[] = []
 const model = await scriptedModel({
   reply: (heard): ScriptedReply => {
+    requests.push(["call_bg", "bg-finished", "call_long", "long-done", "QUEUED-STEER", "MAKO-TURN", "QUEUED-MAKO"].filter((word) => heard.includes(word)).join("+") || "the first")
     // The second part: a Mako turn of its own, steered during its long command.
     if (heard.includes("QUEUED-MAKO")) {
       if (heardMako === undefined) makoWithOutput = heard.includes("long-done")
@@ -138,6 +141,10 @@ try {
     const settled = Snapshot.parse(await call("mako:live-snapshot", id))
     assert.equal(settled.requests.find((request) => request.id === turn.id)?.interruption, undefined, "the Mako turn wasn't stopped for it")
     console.log(`PASS: send now during a Mako turn's ${LONG_S} s command was taken in ${accepted.toFixed(1)} s and heard ${second.toFixed(1)} s later, at the next step`)
+  } catch (error) {
+    // A launch the host refused or a harness that stopped says why on the host's standard error, not here.
+    console.error(`The model heard ${requests.length} requests: ${requests.join(", ") || "none"}\nThe host said last: ${host.said()}`)
+    throw error
   } finally {
     host.child.kill("SIGTERM")
     await new Promise((resolve) => setTimeout(resolve, 1500))
