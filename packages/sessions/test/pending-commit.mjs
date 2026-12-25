@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { closeSync, copyFileSync, existsSync, openSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs"
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -103,6 +103,13 @@ try {
   writeSync(freshFd, indexed, 0, 96, 0)
   closeSync(freshFd)
   assert.equal(pendingCommit(freshFiles), null, "and none once it's indexed")
+
+  // A file there that can't be read leaves the store unread, not settled; only a missing one holds nothing.
+  const refused = join(dir, "refused.db")
+  copyFileSync(fresh, refused)
+  copyFileSync(`${fresh}-wal`, `${refused}-wal`)
+  mkdirSync(`${refused}-shm`)
+  assert.ok(pendingCommit([refused, `${refused}-wal`]), "a -shm that can't be read counts as pending")
   writer.close()
   reader.close()
 
@@ -118,4 +125,4 @@ try {
 } finally {
   await rm(dir, { recursive: true, force: true })
 }
-console.log("pending commit: one not yet indexed is found by its own key, the first into a fresh WAL too; a torn, unbuilt or stale index counts as pending; an older WAL's frames don't")
+console.log("pending commit: one not yet indexed is found by its own key, the first into a fresh WAL too; a torn, unbuilt, stale or unreadable index counts as pending; an older WAL's frames don't")

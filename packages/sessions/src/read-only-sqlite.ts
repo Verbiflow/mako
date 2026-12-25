@@ -96,8 +96,8 @@ const PENDING_FRAMES = 4096
  * A read of `-shm` with ReadFile isn't promised to agree with the mapping SQLite writes it through on Windows, so
  * nothing read here is taken as "nothing pending" unless it's consistent: both header copies equal and the index built,
  * its salts the WAL header's when it holds any frame, and no frame past it a commit with the WAL header's salts. A
- * header half written, an index not built, or one older than the WAL it's of counts as pending, so a torn or stale
- * read costs a check more, never a missed commit.
+ * header half written, an index not built, one older than the WAL it's of, or a file that can't be read for any reason
+ * but its absence counts as pending, so a torn, stale or refused read costs a check more, never a missed commit.
  *
  * Frames are matched to the WAL header's salts, not the index's. They are the same once the index holds a frame, but
  * not while it holds none: a WAL made again after its last writer closed starts from an index recovery left with
@@ -107,7 +107,7 @@ const PENDING_FRAMES = 4096
  *
  * `files`: a store's watched files; each `-wal` among them is checked against its `-shm`. Returns a key naming the
  * first pending commit found (where it is and its frame's checksum, so another commit in its place is another key),
- * or null when none is, or the files are missing or can't be read.
+ * or null when none is or the files are missing.
  */
 export function pendingCommit(files: readonly string[]): string | null {
   for (const wal of files) {
@@ -151,8 +151,10 @@ function pendingCommitIn(database: string): string | null {
       if (at.readUInt32BE(4) !== 0) return `${indexed}:${next}:${at.subarray(16, 24).toString("hex")}`
     }
     return `${indexed}:more`
-  } catch {
-    return null
+  } catch (error) {
+    // A missing file holds nothing; any other failure (a sharing violation on Windows, a busy file) leaves it unread.
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null
+    return `unread:${error instanceof Error && "code" in error ? String(error.code) : "error"}`
   } finally {
     if (index !== null) closeSync(index)
     if (log !== null) closeSync(log)
