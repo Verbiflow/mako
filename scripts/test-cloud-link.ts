@@ -1,11 +1,20 @@
 import assert from "node:assert/strict"
+import { execFileSync, spawn } from "node:child_process"
+import { channel, subscribe } from "node:diagnostics_channel"
 import { once } from "node:events"
+import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs"
+import { open as openFile, type FileHandle } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { Socket as NetSocket } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { mock } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
 import { PING, PONG, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS } from "@mako/protocol"
-import { CloudLink } from "../packages/host/src/usage/cloud-link.ts"
+import { CloudLink, type CloudLinkOptions } from "../packages/host/src/usage/cloud-link.ts"
+import { bytesArrived } from "../packages/host/src/usage/socket-arrivals.ts"
 
 // Long enough that a runner stalled for a second can't make a link look silent, or an answer late.
 const SILENT_MS = 3_000
@@ -619,6 +628,247 @@ async function wakeProbe(): Promise<void> {
 }
 
 await wakeProbe()
+
+/** What a link's log line carries. */
+type LogFields = NonNullable<Parameters<NonNullable<CloudLinkOptions["log"]>>[1]>
+
+/** A socket that can't be seen below its messages (`socket-arrivals`): every probe judges by messages, as before. */
+async function unseenArrivals(): Promise<void> {
+  const original = globalThis.WebSocket
+  class Socket extends EventTarget {
+    static readonly OPEN = 1
+    static readonly CONNECTING = 0
+    static readonly CLOSED = 3
+    readyState = Socket.CONNECTING
+    constructor() {
+      super()
+      queueMicrotask(() => { this.readyState = Socket.OPEN; this.dispatchEvent(new Event("open")) })
+    }
+    send(): void {}
+    close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
+  }
+  mock.timers.enable({ apis: ["Date", "setTimeout"] })
+  Reflect.set(globalThis, "WebSocket", Socket)
+  const lines: Array<{ message: string; fields: LogFields }> = []
+  const link = new CloudLink({
+    name: "runtime", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
+    signedIn: () => true, onState() {}, attach: () => ({ close() {} }), log: (message, fields = {}) => lines.push({ message, fields }),
+  })
+  try {
+    link.start()
+    await advance(0)
+    assert.deepEqual(lines.find((line) => line.message === "cloud runtime: connected")?.fields, { extensions: "none", arrivals: "unseen" }, "said once it connected")
+    link.probeIfSilent(0, ANSWER_MS)
+    await advance(ANSWER_MS + 100)
+    assert.equal(lines.find((line) => line.message.endsWith("replacing it"))?.fields.arrivals, "unseen", "an unanswered probe says what reached its socket couldn't be seen")
+  } finally {
+    link.stop()
+    Reflect.set(globalThis, "WebSocket", original)
+    mock.timers.reset()
+  }
+}
+
+await unseenArrivals()
+
+/**
+ * A peer in a process of its own, so it answers while this one's loop or threadpool is held, as the cloud does. Like
+ * the cloud it compresses what it sends, so its pong is inflated on the threadpool, three trips in a row, before it's
+ * delivered.
+ */
+const COMPRESSING_PEER = `
+const { WebSocketServer } = require(process.env.PEER_WS)
+const server = new WebSocketServer({ host: "127.0.0.1", port: 0, perMessageDeflate: { threshold: 0 } })
+let answers = true
+process.on("message", (message) => { answers = message.answers; process.send({ answers }) })
+server.on("listening", () => process.send({ port: server.address().port }))
+server.on("connection", (socket) => socket.on("message", (data) => {
+  if (String(data) === process.env.PEER_PING && answers) socket.send(process.env.PEER_PONG)
+}))
+`
+const PeerListeningSchema = z.object({ port: z.number() })
+const ConnectedMessageSchema = z.object({ socket: z.instanceof(NetSocket) })
+
+/** How often a link's heartbeat looks (cloud-link's `PING_MS`). */
+const PING_EVERY_MS = 25_000
+
+/** What each probe of a link has: past its connection's round trip, the slack cloud-link gives it. */
+const SLACK_MS = { probe: ANSWER_MS, wake: 1_500, ownership: 3_000 } as const
+type Asked = keyof typeof SLACK_MS
+const ASKED = { probe: "a watched send's probe", wake: "a wake's probe", ownership: "ownership's probe" } as const satisfies Record<Asked, string>
+type Line = { message: string; fields: LogFields; at: number }
+
+/**
+ * Probes of links to a peer that compresses what it sends, timed for real. A healthy link whose answer reached its
+ * connection by the deadline is kept, however this process was held: its loop past the deadline by a little or a lot,
+ * or its threadpool, which inflates the answer, released just after the deadline or stuck for good. A silent one is
+ * replaced at its deadline, as before, whatever its threadpool does. Each probe is on a link of its own, so its
+ * connection's round trip is one no other case's hold measured.
+ */
+async function heldPeer(): Promise<void> {
+  const peer = spawn(process.execPath, ["-e", COMPRESSING_PEER], {
+    stdio: ["ignore", "inherit", "inherit", "ipc"],
+    env: { ...process.env, PEER_WS: createRequire(import.meta.url).resolve("ws"), PEER_PING: PING, PEER_PONG: PONG },
+  })
+  const answering = async (answers: boolean) => {
+    const told = once(peer, "message")
+    peer.send({ answers })
+    await told
+  }
+  const [listening] = await once(peer, "message")
+  const { port } = PeerListeningSchema.parse(listening)
+  /** Holds this process's loop, as a busy turn of the desk's does: nothing here runs, the peer goes on. */
+  const hold = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+  /**
+   * The threadpool taken up, as the desk's own file work does: opens of a pipe nothing writes to yet. Windows has no
+   * such pipe, and its cases are left out there.
+   */
+  const pools = process.platform !== "win32"
+  const folder = mkdtempSync(join(tmpdir(), "cloud-link-"))
+  const pipe = join(folder, "pool")
+  if (pools) execFileSync("mkfifo", [pipe])
+  let opening: Array<Promise<FileHandle>> = []
+  const takePool = () => { opening = Array.from({ length: Number(process.env.UV_THREADPOOL_SIZE ?? 4) }, () => openFile(pipe, "r")) }
+  const freePool = async () => {
+    closeSync(openSync(pipe, "w"))
+    for (const reader of await Promise.all(opening)) await reader.close()
+    opening = []
+  }
+  /** The next connection opened is given a twin at its local end, as a proxy's tunnel shares one with what's inside. */
+  let twinned: NetSocket | undefined
+  let twinNext = false
+  subscribe("undici:client:connected", (message) => {
+    if (!twinNext) return
+    twinNext = false
+    const { socket } = ConnectedMessageSchema.parse(message)
+    twinned = new NetSocket()
+    Reflect.set(twinned, "address", () => socket.address())
+    channel("undici:client:connected").publish({ socket: twinned })
+  })
+
+  /** One link to the peer, asked as `asked` once it opened; `during` runs just after, given the deadline. */
+  const probe = async (asked: Asked, answers: boolean, during: (deadlineMs: number) => void = () => {}, twin = false) => {
+    let attached = 0
+    let waiting = false
+    const lines: Line[] = []
+    const link = new CloudLink({
+      name: "held", url: new URL(`http://127.0.0.1:${port}/`), token: async () => "token", refused() {}, removed() {}, onState() {},
+      signedIn: () => true, waiting: () => waiting, attach: () => { attached += 1; return { close() {} } },
+      log: (message, fields = {}) => lines.push({ message, fields, at: Date.now() }),
+    })
+    await answering(true)
+    twinNext = twin
+    try {
+      link.start()
+      const opened = Date.now() + OPENS_MS
+      while (attached === 0 && Date.now() < opened) await sleep(5)
+      assert.equal(attached, 1, "the link opened")
+      await sleep(20)
+      await answering(answers)
+      const deadlineMs = SLACK_MS[asked] + (link.roundTrip() ?? 0)
+      const askedAt = Date.now()
+      if (asked === "probe") link.probeIfSilent(0, ANSWER_MS)
+      else if (asked === "wake") void link.reconnect()
+      else { waiting = true; link.checkWaiting() }
+      during(deadlineMs)
+      const replaced = () => lines.find((line) => /replacing it|reconnecting/.test(line.message))
+      while (!replaced() && Date.now() - askedAt < deadlineMs + 1_500) await sleep(5)
+      const line = replaced()
+      const connected = lines.find((each) => each.message === "cloud held: connected")?.fields
+      return { kept: line === undefined, replacedMs: line && line.at - askedAt, arrivals: line?.fields.arrivals, connected, deadlineMs }
+    } finally {
+      link.stop()
+      twinned?.destroy()
+      twinned = undefined
+    }
+  }
+  const replacedInTime = (result: Awaited<ReturnType<typeof probe>>, what: string) => {
+    assert.ok(result.replacedMs !== undefined && result.replacedMs >= result.deadlineMs - 20 && result.replacedMs <= result.deadlineMs + 500,
+      `${what}: replaced at its deadline (${result.replacedMs} ms, deadline ${Math.round(result.deadlineMs)} ms)`)
+  }
+  /** Just past each deadline: a decision a little late was where a healthy link was still replaced. */
+  const PAST_MS = [15, 35, 55, 75, 95]
+  try {
+    for (const asked of ["probe", "wake", "ownership"] as const) {
+      const silent = await probe(asked, false)
+      replacedInTime(silent, `${ASKED[asked]}, unanswered`)
+      assert.equal(silent.arrivals, "none", `${ASKED[asked]}, unanswered, says nothing reached its connection`)
+      assert.deepEqual(silent.connected, { extensions: "permessage-deflate", arrivals: "seen" }, "each connection says what it negotiated, once")
+      for (const pastMs of PAST_MS) {
+        const held = await probe(asked, true, (deadlineMs) => hold(deadlineMs + pastMs))
+        assert.ok(held.kept, `${ASKED[asked]}, answered while this process's loop was held ${pastMs} ms past its deadline, keeps the link`)
+      }
+      const longHeld = await probe(asked, true, (deadlineMs) => hold(deadlineMs + 2_000))
+      assert.ok(longHeld.kept, `${ASKED[asked]}, answered while the loop was held seconds past its deadline, keeps the link`)
+    }
+
+    if (pools) for (const pastMs of PAST_MS) {
+      const pooled = await probe("probe", true, (deadlineMs) => { takePool(); setTimeout(() => void freePool(), deadlineMs + pastMs) })
+      while (opening.length) await sleep(5)
+      assert.ok(pooled.kept, `a link answered while the threadpool was taken until ${pastMs} ms past the deadline is kept`)
+    }
+    if (pools) {
+      const stuck = await probe("probe", false, () => takePool())
+      await freePool()
+      replacedInTime(stuck, "a silent link whose threadpool is stuck")
+    }
+
+    const unjoined = await probe("probe", false, () => {}, true)
+    assert.equal(unjoined.connected?.arrivals, "unseen", "a connection that shares its end with another isn't joined to either")
+    replacedInTime(unjoined, "a silent link whose arrivals can't be seen")
+    assert.equal(unjoined.arrivals, "unseen")
+    // Answers that reach the connection but are never delivered, its threadpool stuck for good: they keep it only until
+    // nothing was heard for a minute, the bound any silent link has. On the mock clock, past a real compressing peer.
+    if (pools) {
+      let attached = 0
+      let socket: WebSocket | undefined
+      const lines: Line[] = []
+      mock.timers.enable({ apis: ["Date", "setTimeout"] })
+      const link = new CloudLink({
+        name: "held", url: new URL(`http://127.0.0.1:${port}/`), token: async () => "token", refused() {}, removed() {}, onState() {},
+        signedIn: () => true, attach: (opened) => { attached += 1; socket = opened; return { close() {} } },
+        log: (message, fields = {}) => lines.push({ message, fields, at: Date.now() }),
+      })
+      /** Real I/O goes on under the mock clock: turns of the loop until `done`, within a hang guard on the real one. */
+      const until = async (done: () => boolean, what: string) => {
+        const guard = performance.now() + OPENS_MS
+        while (!done() && performance.now() < guard) await new Promise<void>((resolve) => setImmediate(resolve))
+        assert.ok(done(), what)
+      }
+      try {
+        await answering(true)
+        link.start()
+        await until(() => attached === 1, "the link opened")
+        const openedAt = Date.now()
+        takePool()
+        const before = bytesArrived(socket!)
+        assert.notEqual(before, undefined, "what reaches its connection is seen")
+        link.probeIfSilent(0, ANSWER_MS)
+        await until(() => (bytesArrived(socket!) ?? 0) > before!, "the answer reached the connection")
+        mock.timers.tick(ANSWER_MS + (link.roundTrip() ?? 0) + 1)
+        await until(() => lines.some((line) => line.message === "cloud held: answered before this host read it; kept"), "an answer not yet delivered keeps it")
+        const gone = () => lines.find((line) => line.message === "cloud held: nothing heard for a minute; reconnecting")
+        for (let second = 0; second < 90 && !gone(); second += 1) {
+          mock.timers.tick(1_000)
+          for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve))
+        }
+        const goneMs = gone() && gone()!.at - openedAt
+        assert.ok(goneMs !== undefined && goneMs > 60_000 && goneMs <= 60_000 + PING_EVERY_MS, `replaced once nothing was delivered for a minute (${goneMs} ms)`)
+      } finally {
+        link.stop()
+        mock.timers.reset()
+        await freePool()
+      }
+    }
+
+    console.log("Cloud link: to a compressing peer, a link that answered is kept however this process's loop or threadpool held its answer; a silent one is replaced at its deadline")
+  } finally {
+    if (opening.length) await freePool()
+    rmSync(folder, { recursive: true })
+    peer.kill()
+  }
+}
+
+await heldPeer()
 
 const server = new WebSocketServer({ host: "127.0.0.1", port: 0 })
 await once(server, "listening")
