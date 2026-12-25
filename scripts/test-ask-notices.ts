@@ -72,7 +72,7 @@ Object.assign(globalThis, {
   cancelAnimationFrame: clock.clear,
 })
 const { acpStore } = await import("../src/state/acp-state")
-const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, readContinuation, readLive, readLives, recaptureLive, refreshOnOpen, unlistLive, unloadLive } = await import("../src/state/live-recovery")
+const { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, listLive, readContinuation, readLive, readLives, recaptureLive, refreshOnOpen, refreshReconnectedOwner, unlistLive, unloadLive } = await import("../src/state/live-recovery")
 const { installNotificationEnvironment, notificationsStore, reconcileVisible, subjectId } = await import("../src/state/notifications")
 const { applyThreadGroupChange } = await import("../src/state/thread-groups")
 const { applyThreadActivity } = await import("../src/state/threads")
@@ -992,6 +992,39 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     assert.equal(row?.kind === "live" && row.copy, undefined, "nor marked as a preview")
     assert.equal(pages.length, 0, "and nothing more is read")
     delete bridge.liveRead
+  }
+
+  // A read of a Session superseded by its owner coming back (`refreshReconnectedOwner`), which waits on that read to
+  // read again after it, then the person closes the Session and opens it again by a link, whose read is taken. The
+  // superseded read answers last: the Session was closed during it, so what it would read again is the open's to
+  // have read, and nothing reads the Session after it.
+  {
+    const key = "closed-read-superseded", epoch = "g1.supersededroot.a"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    const closedRead = hydrateLive(key)
+    await turn()
+    const reconnected = refreshReconnectedOwner(key)
+    await turn()
+    assert.equal(bridgeReads.length, 1, "the reconnect waits on the read out")
+    assert.ok(acp.close(), "the person closes the Session")
+    const opening = acp.openRelated(key)
+    await turn()
+    assert.equal(bridgeReads.length, 2, "the open reads the Session itself")
+    bridgeReads.splice(1, 1)[0]!(state(key, epoch, 4, [fin], [approval]))
+    await opening
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    assert.equal(acpStore.get().conversations[key]?.revision, 4, "the open's read is taken")
+    bridgeReads.shift()!(state(key, epoch, 4, [fin]))
+    await settled()
+    const after = bridgeReads.length
+    for (let read = bridgeReads.shift(); read; read = bridgeReads.shift()) read(state(key, epoch, 4, [fin], [approval]))
+    assert.equal(after, 0, "nothing reads the Session after the superseded read")
+    assert.equal(await closedRead, false, "whose answer isn't taken")
+    assert.equal(await reconnected, false)
+    assert.equal(approvalShown(key), "approve", "the open's ask still shown")
+    acpStore.set({ activeKey: null })
   }
 
   // The read the person closed a Session during fails late: there's nothing to refresh, so nothing says it couldn't be.
