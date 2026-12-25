@@ -1346,6 +1346,10 @@ async function planBuild(n: number) {
       assert.deepEqual(draft.access, { harness: a.session.harness, mode: "default" }, "starting where its session left plan mode for, not planning again")
       return draft
     },
+    plan,
+    stopped: () => stops.mock.callCount(),
+    /** Answers a stop asked of it, so nothing waits on one forever. */
+    answer: () => release(),
     focused: () => focus.mock.calls.some((call) => call.arguments[0]?.type === "mako:focus-composer"),
     done() {
       stops.mock.restore()
@@ -1407,6 +1411,32 @@ await test("a plan built in a new session, the person still on its Thread as the
     assert.equal(threadGroupsStore.get().open, build.a.threadId, "the new tab is on screen")
     assert.ok(build.focused(), "with its composer focused")
   } finally {
+    build.done()
+  }
+})
+
+await test("a plan built in a new session in a window that routes (the web desk) is refused before anything stops or changes", async () => {
+  const { windowRoutesStore } = await import("../src/state/window-routes")
+  const { startPlanBuild } = await import("../src/components/transcript/plan-state")
+  const { planChoiceStore } = await import("../src/state/plan-choice")
+  const build = await planBuild(2049)
+  const said = mock.method(toast, "error", () => "fixture")
+  try {
+    const before = { groups: threadGroupsStore.get(), conversation: acpStore.get().conversations[build.a.session.id], choices: planChoiceStore.get() }
+    windowRoutesStore.set({ routes: { open: () => {}, newSession: () => true, newThreadIn: () => {}, threadMenu: () => null } })
+    const asked = startPlanBuild({ liveId: build.a.session.id }, build.plan, "new")
+    await settled()
+    assert.equal(build.stopped(), 0, "the planning turn isn't stopped")
+    await asked
+    assert.deepEqual(said.mock.calls.map((call) => call.arguments), [["The plan was not built", { description: "This window can't open a new session beside it. Build it here instead." }]], "it says so, and what to do instead")
+    assert.equal(acpStore.get().conversations[build.a.session.id], before.conversation, "nor its conversation touched")
+    assert.equal(threadGroupsStore.get(), before.groups, "no tab is made")
+    assert.equal(planChoiceStore.get(), before.choices, "no plan choice changes")
+    assert.equal(build.focused(), false, "nor the keyboard moved")
+  } finally {
+    build.answer()
+    windowRoutesStore.set({ routes: null })
+    said.mock.restore()
     build.done()
   }
 })
