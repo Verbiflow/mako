@@ -383,8 +383,9 @@ for (const when of ["before", "during"] as const) {
     `an answer said in place of one withdrawn, past an opening notice, stays in the conversation, and no refresh reads the record for it (${JSON.stringify(noticeBefore)})`)
   // A block no record holds, after the answer, stays past the count, which covers the answer up to it: the answer
   // withdrawn goes, and once the merge lands no refresh reads the record for it.
-  for (const [label, after, harness] of [["a note Mako gave", resetNote, undefined], ["a person's message to a Fin", direct, undefined],
-    ["a late call after a stopped turn, under claude", lateCall.updates[0]!, "claude"], ["a late call after a stopped turn, under codex", lateCall.updates[0]!, "codex"]] as const) {
+  const unheld: [label: string, after: LiveUpdate, harness?: string][] = [["a note Mako gave", resetNote], ["a person's message to a Fin", direct],
+    ["a late call after a stopped turn, under claude", lateCall.updates[0]!, "claude"], ["a late call after a stopped turn, under codex", lateCall.updates[0]!, "codex"]]
+  for (const [label, after, harness] of unheld) {
     const late: Late = { ...answerReplaced, updates: [...answerReplaced.updates, after], afterwards: [laterNote], ...harness && { harness, unfinished: true } }
     const withdrawnAnswer = await sent(late, when)
     assert.ok(withdrawnAnswer.afterwards?.shown === 0 && withdrawnAnswer.afterwards.reads === 0,
