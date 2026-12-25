@@ -1032,10 +1032,20 @@ test("a repair whose read of the list fails says it stalled, and a read then rea
   assert.deepEqual(stalls(d.events.slice(cursor)), [true], "windows are told the repair stalled, once")
   assert.deepEqual(returnedReaders(d.events.slice(cursor)), [], "and nothing is named")
   // The account can be read again: the next read reads the list again, which completes the repair, and is answered.
-  d.state.beforeList = async () => {}
+  // Windows hear the repair is under way again as that read of the list begins, not once it ends.
+  const reading = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.beforeList = async () => {
+    reading.resolve()
+    await release.promise
+  }
   const after = d.events.length
-  assert.equal((await d.bridge.readLiveFile(d.row.conversation, path, "preview")).previewUrl, expected)
-  assert.deepEqual(stalls(d.events.slice(after)), [false], "windows are told the list is read again")
+  const answer = d.bridge.readLiveFile(d.row.conversation, path, "preview")
+  await reading.promise
+  assert.deepEqual(stalls(d.events.slice(after)), [false], "windows are told the list is read again as it begins")
+  release.resolve()
+  assert.equal((await answer).previewUrl, expected)
+  assert.deepEqual(stalls(d.events.slice(after)), [false], "and nothing more once it completes the repair")
   assert.deepEqual(returnedReaders(d.events.slice(after)), [d.row.conversation], "what it refused is named, once")
 })
 

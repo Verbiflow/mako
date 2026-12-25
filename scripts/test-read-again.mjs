@@ -501,13 +501,16 @@ async function check() {
     await until(`${refusal}.test(${viewWaiting}?.innerText ?? "")`, "the pane says it's catching up")
   }
 
-  // Drawn during a repair, the long Thread's view is refused: read again as it opened, or, when the window opened it
-  // as it loaded (it was the last shown), as a batch it can't merge (it skips a revision) asks for it.
+  // The long Thread, read whole, hears a batch it can't merge (it skips a revision) once a repair began: the view the
+  // batch asks for is refused, so it waits with its view drawn.
+  const hydrated = `import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[${JSON.stringify(long)}]?.hydrated === true)`
   const drawnWaits = async () => {
+    await showLong("&cloud=signed-in")
+    await until(hydrated, "the long Thread read whole")
     const refused = viewsRefused()
-    await showLong("&repairing&cloud=signed-in")
-    await evaluate("window.longScene.gap(), true")
+    await evaluate("(window.longScene.repair(), window.longScene.gap(), true)")
     await untilHeld(async () => viewsRefused() > refused, "the drawn Thread's view refused")
+    assert.ok(await evaluate(hydrated), "its view still held")
   }
 
   // So it waits, still drawn, with no line over what it draws. Batches it can't merge meanwhile ask nothing, and the
@@ -559,6 +562,35 @@ async function check() {
     await wait(1_500)
     assert.equal(await views(), 1, "the batch asks for the view once")
     console.log("A drawn Thread waiting off screen when the repair is named reads nothing then, and its next batch it can't merge asks for its view once")
+  }
+
+  // Its view's read is out when the repair is named, and refused after: asked again all the same, since the read began
+  // before the naming, though the naming came before the refusal.
+  {
+    await showLong("&repairing&cloud=signed-in")
+    await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
+    await until(`import('/src/state/live-recovery.ts').then(({ unloadLive }) => unloadLive(${JSON.stringify(long)}))`, "the long Thread let go of")
+    await evaluate(`(() => {
+      const read = window.mako.liveRead
+      Object.assign(window, { __views: 0, __released: [], __holding: true })
+      window.mako.liveRead = (id, input) => {
+        if (id !== ${JSON.stringify(long)} || input?.kind !== "snapshot") return read(id, input)
+        window.__views++
+        const answer = read(id, input)
+        if (!window.__holding) return answer
+        answer.catch(() => {})
+        return new Promise((resolve, reject) => window.__released.push(() => answer.then(resolve, reject)))
+      }
+      return true
+    })()`)
+    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
+    await until("window.__released.length > 0", "the view's read out, held")
+    await evaluate("(window.longScene.repaired(), true)")
+    await wait(300)
+    await evaluate(release)
+    await until(`${held}.then((count) => count > 0)`, "the view read again, its refusal having come after the naming")
+    await until(`!${viewWaiting}`, "nothing said once read")
+    console.log("A view whose refusal arrives after the repair was named is read again by itself")
   }
 
   // Closed while it waits, the window forgets the wait: the host forgets a closed reader's refusal and never names it.
