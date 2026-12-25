@@ -7,6 +7,7 @@ import type { LivePermissionResponse } from "@mako/host/contracts/providers-acp"
 import { toast } from "sonner"
 import { createHook, createStore } from "@/state/store"
 import type { HeldWrite, HeldWriteEnd } from "@mako/host/contracts/held-writes"
+import { clientStorageScope } from "@/lib/client-storage-scope"
 
 /**
  * Answers on their way, by the approval's or question's id: this window's own calls still out (`calling`), and every
@@ -29,6 +30,48 @@ const calls = new Map<string, Call>()
  * failure), by id to their conversation: the host's word (`held-writes`) is said as it comes.
  */
 const waited = new Map<string, string>()
+
+/**
+ * Every answer a window gave and hasn't said the end of yet, in the profile's storage as well, by id to its
+ * conversation: a window that starts after the app did (a quit, an update) takes up what the last one waited for, and
+ * says how it ended, since the host that kept it may let it go as it starts. Whichever window says one takes it out.
+ */
+const LEFT = "mako.answer-left."
+const leftKey = (requestId: string) => LEFT + encodeURIComponent(clientStorageScope()) + "." + requestId
+
+function leave(requestId: string, conversationId: string): void {
+  try { globalThis.localStorage?.setItem(leftKey(requestId), conversationId) } catch { /* This window still says it. */ }
+}
+
+/** Whether this window says how `requestId`'s answer ended: no other window said it first. */
+function claim(requestId: string): boolean {
+  try {
+    const storage = globalThis.localStorage
+    if (!storage) return true
+    const key = leftKey(requestId)
+    if (storage.getItem(key) === null) return false
+    storage.removeItem(key)
+  } catch { /* Said here, as storage can't say otherwise. */ }
+  return true
+}
+
+/** What windows before this one left unsaid (`leave`), taken up once, as this window first reads what its host holds. */
+let tookUp = false
+function takeUpLeft(): void {
+  if (tookUp) return
+  tookUp = true
+  try {
+    const storage = globalThis.localStorage
+    if (!storage) return
+    const prefix = LEFT + encodeURIComponent(clientStorageScope()) + "."
+    for (let at = 0; at < storage.length; at++) {
+      const key = storage.key(at)
+      const conversationId = key?.startsWith(prefix) ? storage.getItem(key) : null
+      const requestId = key?.slice(prefix.length)
+      if (conversationId && requestId && !calls.has(requestId)) waited.set(requestId, conversationId)
+    }
+  } catch { /* Nothing to take up. */ }
+}
 
 /**
  * Answers the person took back in this window, by id to their conversation, while the host still has them. One whose
@@ -95,7 +138,7 @@ export function heldAnswersChanged(held: readonly HeldWrite[], write?: HeldWrite
   if (call?.conversationId === ended.conversationId) call.ended = ended
   else if (waited.get(ended.requestId) === ended.conversationId) {
     waited.delete(ended.requestId)
-    void hostEnded(ended)
+    if (claim(ended.requestId)) void hostEnded(ended)
   }
 }
 
@@ -115,10 +158,12 @@ function hostEnded(ended: HeldWriteEnd): Promise<boolean> {
  * asked again if it's still asked.
  */
 export async function heldAnswersRead(held: readonly HeldWrite[]): Promise<void> {
+  takeUpLeft()
   hostHolds(held)
   for (const [requestId, conversation] of waited) {
     if (sendingStore.get().host.has(requestId)) continue
     waited.delete(requestId)
+    if (!claim(requestId)) continue
     await readBackLive(conversation)
     if (asking(conversation, requestId))
       toast.error("Your answer wasn't sent", { description: "The device that asked is still waiting for an answer." })
@@ -178,17 +223,22 @@ export async function answerLiveApproval(id: string, requestId: string, response
   const call: Call = { conversationId: id }
   calls.set(requestId, call)
   calling(requestId, true)
+  leave(requestId, id)
   try { await getMako().livePermission(id, requestId, response) } catch (error) { failure = error }
   calls.delete(requestId)
   calling(requestId, false)
-  if (failure === undefined) return settled(id, requestId)
+  if (failure === undefined) {
+    claim(requestId)
+    return settled(id, requestId)
+  }
   // Its host held the answer: how it ended is the host's word (`heldAnswersChanged`), said now if it came while the call
   // was out, or as it comes. This window may have stopped waiting (45 s) while the host still sends it, or the person
   // took it back, in this window or another, and the call failed with that.
   if (call.held) {
-    if (call.ended) return hostEnded(call.ended)
+    if (call.ended) return claim(requestId) && hostEnded(call.ended)
     waited.set(requestId, id)
     return false
   }
+  claim(requestId)
   return settled(id, requestId, failure instanceof Error ? failure.message : String(failure))
 }
