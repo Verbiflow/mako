@@ -338,9 +338,53 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
     await until(() => runs[3].told.length > during, `${world.name}: a write made while a look ran`)
     provider.statShared = real
 
+    // What looks cost. None while nothing writes. Under writes without pause, a fast look's next starts WRITE_TELL_MS
+    // after it ends, and a slow one's (here 300 ms, past SLOW_LOOK_MS) SLOW_LOOK_PACE_MS after it ends: about 4 looks in
+    // 2.4 s, where pacing from the look's start, or not pacing, would make 6 to 8. The writes are to a session no run
+    // watches, so the stamps are a fast look's to return as they are.
+    const answer = await real([...[...catalog["sharedStores"].values()][0].sessions])
+    let counted = 0
+    const burst = async (look) => {
+      provider.statShared = async (paths) => {
+        counted++
+        return look(paths)
+      }
+      await delay(800)
+      counted = 0
+      const end = Date.now() + 2400
+      while (Date.now() < end) {
+        world.write(0)
+        await delay(25)
+      }
+      await delay(1000)
+      provider.statShared = real
+      return counted
+    }
+    provider.statShared = async (paths) => {
+      counted++
+      return real(paths)
+    }
+    await delay(300)
+    counted = 0
+    await delay(1500)
+    assert.equal(counted, 0, `${world.name}: a store nobody writes isn't looked at`)
+    const fast = await burst(async () => new Map(answer))
+    assert.ok(fast >= 12, `${world.name}: fast looks under writes without pause came ${fast} times in 2.4 s`)
+    const slow = await burst(async (paths) => {
+      await delay(300)
+      return real(paths)
+    })
+    assert.ok(slow >= 2 && slow <= 5, `${world.name}: 300 ms looks under writes without pause came ${slow} times in 2.4 s`)
+    measured.push(`${world.name}: under writes without pause, ${fast} fast looks and ${slow} of 300 ms in 2.4 s`)
+    provider.statShared = real
+    await delay(600)
+
     const shm = `${world.file}-shm`
     world.db.exec("PRAGMA wal_autocheckpoint=0")
-    /** A write to session 4 its readers can't see yet: the index header as it was before it; `index()` puts it back. */
+    /**
+     * A write to session 4 its readers can't see yet: the index header as it was before it. The function it returns puts
+     * the header that holds it back, or with false leaves it unindexed (its writer gone), and lets the index go.
+     */
     const unindexed = () => {
       const fd = openSync(shm, "r+")
       const old = Buffer.alloc(96)
@@ -349,14 +393,15 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
       world.write(4)
       readSync(fd, current, 0, 96, 0)
       writeSync(fd, old, 0, 96, 0)
-      return () => {
-        writeSync(fd, current, 0, 96, 0)
+      return (index = true) => {
+        if (index) writeSync(fd, current, 0, 96, 0)
         closeSync(fd)
       }
     }
+    const pendingReal = provider.pendingShared.bind(provider)
     // A commit on disk its readers can't see yet: the store's index still says the store as it was before it (a writer
     // between writing a commit and indexing it, a sync in between). It's indexed through a shared mapping, which raises
-    // no file event, so a look that found it pending is followed by another, which tells the run once it's seen.
+    // no file event, so a look that found it pending follows it, and tells the run once it's seen.
     await delay(150)
     const unseen = runs[3].told.length
     let index = unindexed()
@@ -364,26 +409,61 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
     assert.equal(runs[3].told.length, unseen, `${world.name}: a commit not yet indexed isn't seen`)
     index()
     await until(() => runs[3].told.length > unseen, `${world.name}: a commit seen once it's indexed, with no file event`)
-    // Left unindexed (a writer stopped part way, which indexes it when it next opens, and writes): looked at again only
-    // a bounded number of times, never polled. The store isn't written meanwhile: a writer would take the old index.
+
+    // Indexed just after a look's query read the store (its writer's sync ending then): only the check made before the
+    // query finds it, so the check comes first.
+    await delay(150)
+    let afterQuery = null
+    provider.statShared = async (paths) => {
+      const found = await real(paths)
+      if (afterQuery) {
+        afterQuery()
+        afterQuery = null
+      }
+      return found
+    }
+    const justAfter = runs[3].told.length
+    afterQuery = unindexed()
+    await until(() => runs[3].told.length > justAfter, `${world.name}: a commit indexed just after a look's query`)
+    provider.statShared = real
+
+    // Left unindexed for longer than any sync (a writer descheduled, or stopped part way): followed by its few reads,
+    // less often each time and with no look, until it's seen, then told with no write.
     await delay(150)
     let looks = 0
+    let checks = 0
     provider.statShared = (paths) => {
       looks++
       return real(paths)
     }
+    provider.pendingShared = (files) => {
+      checks++
+      return pendingReal(files)
+    }
     const stopped = runs[3].told.length
     index = unindexed()
-    await until(async () => {
-      const had = looks
-      await delay(700)
-      return looks > 0 && looks === had
-    }, `${world.name}: the looks at a commit left unindexed stop`, 15_000)
-    provider.statShared = real
-    assert.ok(looks <= 12, `${world.name}: a commit left unindexed was looked at ${looks} times`)
+    await delay(4000)
     assert.equal(runs[3].told.length, stopped, `${world.name}: a commit left unindexed isn't seen`)
+    assert.ok(looks <= 2, `${world.name}: a commit left unindexed was looked at ${looks} times`)
+    assert.ok(checks >= 4 && checks <= 8, `${world.name}: a commit left unindexed was checked ${checks} times in 4 s`)
     index()
-    await toldOf(runs[3], () => world.write(4), "the write after a commit left unindexed")
+    await until(() => runs[3].told.length > stopped, `${world.name}: a commit seen long after it was found, with no file event`)
+
+    // Another commit in the place of one left unindexed (its writer gone; the next writes over it, as the index it takes
+    // says): another commit, followed from the start, not where the first one's checks had got to.
+    await delay(150)
+    const gone = unindexed()
+    await delay(3500)
+    const replacing = runs[3].told.length
+    index = unindexed()
+    await delay(150)
+    const indexedAt = Date.now()
+    index()
+    await until(() => runs[3].told.length > replacing, `${world.name}: a commit written over one left unindexed`)
+    assert.ok(Date.now() - indexedAt < 900, `${world.name}: a commit written over one left unindexed is followed from the start`)
+    gone(false)
+    provider.statShared = real
+    provider.pendingShared = pendingReal
     world.db.exec("PRAGMA wal_autocheckpoint=1000")
 
     // A store that can't be read just now tells every run: it can't say which moved.
@@ -401,7 +481,6 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
     // other's watch asks for a look of its own.
     for (const run of runs) if (run !== runs[3]) run.stop()
     runs = [runs[3]]
-    const pendingReal = provider.pendingShared.bind(provider)
     let inside = false
     let indexAmid = null
     provider.pendingShared = (files) => {
@@ -425,9 +504,26 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
     await until(() => runs[0].told.length > amid, `${world.name}: a commit written just after a look checked for one`)
     provider.pendingShared = pendingReal
 
-    // Watched again from nothing (every watch of the store stopped): its first write is told.
+    // A commit left unindexed is followed only while its store is watched.
+    let following = 0
+    provider.pendingShared = (files) => {
+      following++
+      return pendingReal(files)
+    }
+    world.db.exec("PRAGMA wal_autocheckpoint=0")
+    const leftOver = unindexed()
+    await until(() => following >= 2, `${world.name}: a commit left unindexed is followed`)
     for (const run of runs) run.stop()
+    const atStop = following
+    await delay(2500)
+    assert.equal(following, atStop, `${world.name}: a store nobody watches isn't followed`)
+    leftOver()
+    provider.pendingShared = pendingReal
+    world.db.exec("PRAGMA wal_autocheckpoint=1000")
+
+    // Watched again from nothing (every watch of the store stopped): its first write is told.
     assert.equal(catalog["sharedStores"].size, 0, `${world.name}: a store nobody watches is let go`)
+    if (provider["shared"]) assert.equal(provider["shared"].size, 0, `${world.name}: nor its stamps kept`)
     runs = [watch(1)]
     await delay(100)
     await toldOf(runs[0], () => world.write(1), "a write after the store was watched again")
