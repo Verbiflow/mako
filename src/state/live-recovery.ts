@@ -28,19 +28,14 @@ import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mak
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
 import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
-import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
+import { closeLive, currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
-type Hydration = { answer: Promise<boolean>; read: ReadOut; reopened?: boolean; superseded?: boolean }
-const fetching = new Map<string, Hydration>()
-
+type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean }
 /**
- * The read of conversation `id` out now that a caller may share (`hydrateLive`). One the person closed the conversation
- * during (`closeLive`) answers for nothing, so a caller opening it again reads it itself.
+ * Each conversation's read in flight, which a caller shares (`hydrateLive`) and what's asked again waits on (`rereads`).
+ * One the person closed the conversation during is no longer it (`closeLiveConversation`).
  */
-function sharedHydration(id: string): Hydration | undefined {
-  const hydration = fetching.get(id)
-  return hydration?.read.closed ? undefined : hydration
-}
+const fetching = new Map<string, Hydration>()
 const pending = new Map<string, HeardLiveBatch[]>()
 
 function readGoesOut(id: string): ReadOut {
@@ -580,7 +575,7 @@ export async function checkCloudStatus(id: string): Promise<void> {
 
 /** A return to a Thread can share a successful read. If that read fails, the new open still needs its own. */
 export function refreshOnOpen(id: string): void {
-  const existing = sharedHydration(id)
+  const existing = fetching.get(id)
   if (existing) existing.reopened = true
   else void hydrateLive(id, false, false, true, "open")
 }
@@ -628,7 +623,7 @@ export function previewKeptPage(id: string, page: LiveSnapshot): boolean {
 
 export async function hydrateLive(id: string, quiet = false, checkHold = false, opening = false, why: LiveReadCause = "asked"): Promise<boolean> {
   if (!hasBridge() || (!checkHold && cloudHold(id))) return false
-  const existing = sharedHydration(id)
+  const existing = fetching.get(id)
   if (existing) return existing.answer
   if (failures.get().byId.get(id)?.transient) restoredLive(id)
   let restored = false
@@ -653,7 +648,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
   const requested = checkHold ? readLiveSnapshot(id, "check", undefined, undefined, why) : readLiveSnapshot(id, true, undefined, opening && !fresh ? preview : undefined, why)
   const answer = requested
     .then((snapshot) => {
-      if (hydration.superseded || read.unlisted) return false
+      if (hydration.superseded || read.unlisted || read.closed) return false
       restored = true
       // Its canonical answer may name another conversation. Weigh that conversation's retirement before settling
       // the requested read: settling the last read clears the record of what was unlisted while it was out.
@@ -769,9 +764,21 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       if (read.unlisted || !acpStore.get().conversations[id]) return false
       return hydrateLive(id, quiet && !hydration.reopened, false, false, "superseded")
     })
-  const hydration: Hydration = { answer, read }
+  const hydration: Hydration = { answer }
   fetching.set(id, hydration)
   return answer
+}
+
+/**
+ * The person closes conversation `id` (`closeLive`). A read of it out now answers for nothing, so it's no longer the
+ * Session's read in flight: an open that follows reads the Session itself, and a batch, a reread or a fresh read of
+ * the Session listed or opened again goes on as if no read were out. What was asked again of the closed read goes with
+ * it, and its end, however late, settles nothing of what reads the Session then (`hydrateLive`).
+ */
+export function closeLiveConversation(id: string, take: () => void): void {
+  fetching.delete(id)
+  rereads.delete(id)
+  closeLive(id, take)
 }
 
 /** Listed Sessions read again whole (`refreshListed`), to be let go again once their last read settles. */

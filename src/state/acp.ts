@@ -30,8 +30,7 @@ import type { SideQuestionCommand } from "@mako/host/contracts/live-side-questio
 import { submitTransfer } from "@/state/live-transfers"
 import { performLiveAction } from "@/state/live-actions"
 import { HARNESS_TURN } from "@mako/host/contracts/live-actions"
-import { hydrateLive, readContinuation, readLive, readLives, refreshOnOpen } from "@/state/live-recovery"
-import { closeLive } from "@/state/live-door"
+import { closeLiveConversation, hydrateLive, readContinuation, readLive, readLives, refreshOnOpen } from "@/state/live-recovery"
 import { listedDraftKey } from "@/state/drafts"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type {
@@ -946,7 +945,7 @@ export const acp = {
       setThreadRunning(active.threadPath, false)
       setThreadAttention(active.threadPath, null)
     }
-    closeLive(active.key, () => removeAcpConversation(active.key))
+    closeLiveConversation(active.key, () => removeAcpConversation(active.key))
     return true
   },
 }
