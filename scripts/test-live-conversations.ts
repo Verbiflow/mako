@@ -2850,14 +2850,17 @@ async function refusedStartup() {
  * up, a second drop is left to the user, and the user's own prompt, Stop, or
  * the host leaving in the window cancels the send.
  */
-async function autoContinuedTurn() {
+async function autoContinuedTurnOnTestClock() {
   const dropped: Partial<LiveSessionState> = {
     status: "failed",
     lastStop: CONNECTION_LOST_STOP,
     ...nativeFailure("RetriableError: [canceled] http/2 stream closed with error code CANCEL (0x8)"),
   }
   const tuning = { model: "model-a", options: { effort: "high" } }
-  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  const sleep = async (ms: number) => {
+    mock.timers.tick(ms)
+    await tick()
+  }
   const dropTurn = async (f: ReturnType<typeof fixture>, index: number) => {
     f.owner.observe({ type: "live-session", session: { ...f.state, status: "running" } })
     f.owner.observe({ type: "live-session", session: { ...f.state, ...dropped } })
@@ -2973,6 +2976,19 @@ async function autoContinuedTurn() {
     }
   } finally {
     rmSync(f.root, { recursive: true, force: true })
+  }
+}
+
+/**
+ * `autoContinuedTurnOnTestClock`, its window timed by the test's clock, not the machine's: on a busy machine the 20 ms
+ * timer ran in the test's own wait for a tick, so a window the test was about to act in had already closed.
+ */
+async function autoContinuedTurn() {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() })
+  try {
+    await autoContinuedTurnOnTestClock()
+  } finally {
+    mock.timers.reset()
   }
 }
 
