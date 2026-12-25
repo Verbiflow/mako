@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PortTaken } from "./lib/scorecard-command.ts"
 import { askStop, DEVICE_STOP_MS, FOLDERS_MS, HOST_STOP_MS, stopDevice } from "./lib/scorecard-peer.ts"
-import { cleanUpDevice, commandLine, deviceFolders, FOLDER_MARK, folderMark, makeDeviceRoot, PORTS, readEarlierRuns, readRemoteRuns, remotePorts, removeUnnamed, deviceCommand, deviceRoots, drawPort, END_PROCESSES, endDevice, endProcessesInput, forwardPort, LIST_RUNS, lingering, listProcessesHere, outlasting, portShared, runnerScript, shellProblem, START_SKEW_US, strayListeners, sweep, type OwnFolder, type PortOwners, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
+import { cleanUpDevice, commandLine, deviceFolders, drawApart, FOLDER_MARK, folderMark, makeDeviceRoot, PORTS, readEarlierRuns, readRemoteRuns, remotePorts, removeUnnamed, deviceCommand, deviceRoots, drawPort, END_PROCESSES, endDevice, endProcessesInput, forwardPort, LIST_RUNS, lingering, listProcessesHere, outlasting, portShared, runnerScript, shellProblem, START_SKEW_US, strayListeners, sweep, type OwnFolder, type PortOwners, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
 
 // What the scorecard's sweep takes on a remote Windows computer (scripts/scorecard-sync.ts): only what a scorecard
 // run provably made and ended without its cleanup, never another tool's task or file, nor a live run's.
@@ -525,5 +525,14 @@ assert.ok(LIST_RUNS.includes("[regex]::Matches([string]$process.CommandLine + ' 
 assert.match(LIST_RUNS, /Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\OpenSSH' -ErrorAction SilentlyContinue\)\.DefaultShell/, "OpenSSH's DefaultShell")
 assert.match(LIST_RUNS, /@\(\[string\]\$env:TEMP\) \+ @\(\$v\.roots\)/, "folders under the temp folder and the roots asked for")
 assert.ok(LIST_RUNS.includes(`Join-Path $item.FullName '${FOLDER_MARK}'`) && LIST_RUNS.includes("-Directory -Force -Filter \"MakoScorecard-*\"") && LIST_RUNS.includes("link = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)"), "with their marks, and links said")
+
+{
+  // The port a --disturb-direct owner says is drawn again while it's the direct port itself.
+  const draws = [46_001, 46_001, 46_002]
+  let drawn = 0
+  assert.equal(await drawApart(async () => draws[drawn++] ?? 0, 46_001), 46_002, "a port drawn apart from another is never that one")
+  assert.equal(drawn, 3, "drawing again until it isn't")
+  assert.equal(await drawApart(async () => 46_003, 46_001), 46_003, "and the first that isn't is kept")
+}
 
 console.log("scorecard sweep: only an ended run's own task, runner, log and folder go; another tool's, or a live run's, stay; a device is ended by its own node processes only, and nothing of it removed unless that's certain")

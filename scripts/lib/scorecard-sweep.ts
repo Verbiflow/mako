@@ -179,6 +179,14 @@ export function portShared(port: number, { known, owners }: PortOwners): string 
 /** Where the run draws the ports it uses on the remote computer: below what Windows reserves for Hyper-V and WSL. */
 export const PORTS = { device: { from: 47_000, span: 900 }, link: { from: 48_000, span: 900 }, direct: { from: 46_000, span: 900 } }
 
+/** A port `draw` gives that isn't `apart`: one drawn once another's probe has let its port go can be that one again. */
+export async function drawApart(draw: () => Promise<number>, apart: number): Promise<number> {
+  for (;;) {
+    const port = await draw()
+    if (port !== apart) return port
+  }
+}
+
 /**
  * The ports a run uses on the remote computer, each away from what listens there and from each other (`taken`): a
  * device's, which it listens on itself, and the ones a tunnel has the remote computer listen on (`forwardPort`), a
