@@ -152,8 +152,9 @@ interface SharedStore {
   /** Each watched session's stamp at the last look, and which file each of `files` was then (`fileIdentity`). */
   stamps: Map<string, string>
   identity: string
-  /** When the last look began, the look waiting for writes heard since, and whether one is running. */
+  /** When the last look ended and how long it took, the look waiting for writes heard since, and whether one is running. */
   lookedAt: number
+  tookMs: number
   later: NodeJS.Timeout | null
   looking: boolean
   /** A write heard while a look ran, which may have come after its query read the store. */
@@ -206,6 +207,13 @@ const OBSERVE_MS = 500
  * for whatever changed meanwhile. A run reads its tail at most every 500 ms, so it waits for none of them.
  */
 const WRITE_TELL_MS = 100
+/**
+ * A look at a shared store (`readShared`) is a query on the daemon's thread, its cost set by the watched sessions'
+ * length. One slower than `SLOW_LOOK_MS` is followed by `SLOW_LOOK_PACE_MS` before the next, the most often a told run
+ * reads its tail, so a store written without pause holds the loop a small share of the time.
+ */
+const SLOW_LOOK_MS = 10
+const SLOW_LOOK_PACE_MS = 500
 const MISSING = "-"
 /** A file as a look sees it: which file, its size and time; one gone, or never there, is `MISSING`. */
 function stampOf(info: Stats): string {
@@ -2017,7 +2025,7 @@ export class SessionCatalog {
     let store = this.sharedStores.get(key)
     if (store && store.provider !== provider) return null
     if (!store) {
-      store = { provider, key, files: shared, sessions: new Set(), stamps: new Map(), identity: "", lookedAt: -Infinity, later: null, looking: false, again: false }
+      store = { provider, key, files: shared, sessions: new Set(), stamps: new Map(), identity: "", lookedAt: -Infinity, tookMs: 0, later: null, looking: false, again: false }
       this.sharedStores.set(key, store)
     }
     store.sessions.add(path)
@@ -2037,9 +2045,9 @@ export class SessionCatalog {
   }
 
   /**
-   * A write heard in a shared store: its watched sessions' stamps are read at once, unless they were in the last
-   * `WRITE_TELL_MS`, then once at its end for every write heard meanwhile; a write heard while they're read is looked
-   * at again after. Only a write heard starts a look: nothing polls.
+   * A write heard in a shared store: its watched sessions' stamps are read at once, unless the last look ended within
+   * `WRITE_TELL_MS` (`SLOW_LOOK_PACE_MS` after a slow one), then once at that window's end for every write heard
+   * meanwhile; a write heard while they're read is looked at again after. Only a write heard starts a look: nothing polls.
    */
   private lookShared(store: SharedStore): void {
     if (this.stopped || this.sharedStores.get(store.key) !== store) return
@@ -2047,45 +2055,52 @@ export class SessionCatalog {
       store.again = true
       return
     }
+    const due = store.lookedAt + (store.tookMs > SLOW_LOOK_MS ? SLOW_LOOK_PACE_MS : WRITE_TELL_MS)
     const now = performance.now()
-    if (now - store.lookedAt >= WRITE_TELL_MS) return void this.readShared(store)
+    if (now >= due) return void this.readShared(store)
     if (store.later) return
     store.later = setTimeout(() => {
       store.later = null
-      void this.readShared(store)
-    }, store.lookedAt + WRITE_TELL_MS - now)
+      this.lookShared(store)
+    }, due - now)
     store.later.unref?.()
   }
 
   /**
    * Reads a shared store's watched sessions' stamps in one query (`statShared`) and tells each session whose stamp
    * moved since the last look, or that has none to compare: one just watched, one the store can't stamp, every one
-   * when the store can't be read or a file of it was replaced. So a write to a watched session is always told.
+   * when the store can't be read or a file of it was replaced. So a write to a watched session is always told. A stamp,
+   * and the store's files, are kept only once their run was told: a listener that throws leaves them to tell again.
    */
   private async readShared(store: SharedStore): Promise<void> {
     if (this.stopped || this.sharedStores.get(store.key) !== store) return
     store.looking = true
     store.again = false
-    store.lookedAt = performance.now()
+    const began = performance.now()
     const paths = [...store.sessions]
     const identity = store.files.map((file) => fileIdentity(file)?.id ?? MISSING).join("\n")
     const startedAt = Date.now()
-    const found = await store.provider.statShared?.(paths).catch(() => null) ?? null
-    store.looking = false
+    let found: Map<string, NativeFile> | null = null
+    try {
+      found = await store.provider.statShared?.(paths).catch(() => null) ?? null
+    } finally {
+      store.looking = false
+      store.lookedAt = performance.now()
+      store.tookMs = store.lookedAt - began
+    }
     if (this.stopped || this.sharedStores.get(store.key) !== store) return
     const replaced = identity !== store.identity
-    store.identity = identity
     for (const path of paths) {
       if (!store.sessions.has(path)) continue
       const file = found?.get(path)
       const stamp = file && `${file.bytes}:${file.mtimeMs}:${file.revision ?? ""}`
-      const moved = replaced || stamp === undefined || store.stamps.get(path) !== stamp
+      if (replaced || stamp === undefined || store.stamps.get(path) !== stamp) this.tellWritten(path)
       // A stamp's time is its writer's clock, in whole milliseconds at best: one as late as this look began may be
       // shared by a write after the look read it (OpenCode rewrites a message in place), so it isn't kept to compare.
       if (!file || stamp === undefined || file.mtimeMs >= startedAt) store.stamps.delete(path)
       else store.stamps.set(path, stamp)
-      if (moved) this.tellWritten(path)
     }
+    store.identity = identity
     if (store.again) this.lookShared(store)
   }
 
