@@ -431,7 +431,8 @@ export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
       const maxChars = readNumber(record, "maxChars")
       const preview = readBoolean(record, "preview")
       const stale = readBoolean(record, "stale")
-      return path ? { id, op, path, before, limit, toolOutput, maxChars, preview, stale } : null
+      const asOf = readNumber(record, "asOf")
+      return path ? { id, op, path, before, limit, toolOutput, maxChars, preview, stale, asOf } : null
     }
     case "entry":
     case "original": {
