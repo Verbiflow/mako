@@ -12,7 +12,7 @@
  */
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -81,11 +81,11 @@ try {
   const project = join(folder, "project")
   mkdirSync(project)
   const host = startBenchHost({ dataRoot: join(folder, "data"), env: home.env })
+  const client = randomUUID()
+  const call = (channel: string, ...args: unknown[]) => invokeRuntime(host.socket, client, channel, args, 1, { timeoutMs: 120_000 })
+  const id = randomUUID()
   try {
     await benchHostReady(host)
-    const client = randomUUID()
-    const call = (channel: string, ...args: unknown[]) => invokeRuntime(host.socket, client, channel, args, 1, { timeoutMs: 120_000 })
-    const id = randomUUID()
     const first = randomUUID()
     await call("mako:live-start", "claude", project, { conversationId: id, modeId: "bypassPermissions", title: "steer into the harness's own turn", initialRequest: { id: first, text: "START run it in the background", attachments: [] } })
     for (const deadline = Date.now() + 120_000; longStarted === undefined; await new Promise((resolve) => setTimeout(resolve, 1000))) {
@@ -143,7 +143,13 @@ try {
     console.log(`PASS: send now during a Mako turn's ${LONG_S} s command was taken in ${accepted.toFixed(1)} s and heard ${second.toFixed(1)} s later, at the next step`)
   } catch (error) {
     // A launch the host refused or a harness that stopped says why on the host's standard error, not here.
-    console.error(`The model heard ${requests.length} requests: ${requests.join(", ") || "none"}\nThe host said last: ${host.said()}`)
+    const state = await invokeRuntime(host.socket, client, "mako:live-snapshot", [id], 1, { timeoutMs: 5_000 }).then((snapshot) => {
+      const read = Snapshot.safeParse(snapshot)
+      return read.success ? JSON.stringify({ session: read.data.session, requests: read.data.requests.map(({ status }) => status), blocks: read.data.blocks?.slice(-6) }).slice(0, 2_000) : "unreadable"
+    }, (failure: Error) => `none: ${failure.message}`)
+    const log = (() => { try { return readFileSync(join(folder, "data", "logs", "host.log"), "utf8").trimEnd().split("\n") } catch { return [] } })()
+    const logged = [...log.filter((line) => / (warn|error) /.test(line)).slice(-30), "…", ...log.slice(-40)].join("\n")
+    console.error(`The model heard ${requests.length} requests: ${requests.join(", ") || "none"}\nThe conversation: ${state}\nThe host said last: ${host.said()}\nIts log's warnings and errors, then its last lines:\n${logged}`)
     throw error
   } finally {
     host.child.kill("SIGTERM")

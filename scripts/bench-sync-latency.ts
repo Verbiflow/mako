@@ -1200,7 +1200,12 @@ try {
   // What the hosts said last: a launch their harness refused or failed is in their logs, not this process's output.
   for (const host of hosts) {
     const lines = (() => { try { return readFileSync(host.log, "utf8").trimEnd().split("\n") } catch { return [] } })()
+    progress(`-- host ${host.name}'s warnings and errors --\n${lines.filter((line) => / (warn|error) /.test(line)).slice(-40).join("\n")}`)
     progress(`-- the last of host ${host.name}'s log --\n${lines.slice(-40).join("\n")}`)
+    if (host.alive && C) {
+      const shown = await Promise.race([host.call("mako:live-snapshot", [C]).then((snapshot) => JSON.stringify(snapshot), (failure: Error) => `none: ${failure.message}`), sleep(5_000).then(() => "none in 5 s")])
+      progress(`-- host ${host.name}'s conversation --\n${shown.slice(0, 3_000)}`)
+    }
   }
   exitCode = 2
 } finally {
