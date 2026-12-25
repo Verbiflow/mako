@@ -240,12 +240,16 @@ export class RecordStore extends RecordStoreCapture {
           console.warn("The record store's open captures could not be marked ended", this.folder, error instanceof Error ? error.message : error)
         }
       }
-      await this.settleLast()
-      await this.packs.close()
-      this.committed?.db.close()
-      this.committed = null
-      this.db.close()
-      await this.owner.release()
+      try {
+        await this.settleLast()
+        await this.packs.close()
+        this.committed?.db.close()
+        this.committed = null
+        this.db.close()
+      } finally {
+        // Held on, the lock would say a store closed is open for as long as this process lives (`heldByAnother`).
+        await this.owner.release()
+      }
     } finally {
       this.turns.give()
     }

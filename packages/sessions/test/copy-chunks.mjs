@@ -828,6 +828,26 @@ test("a push whose store can't hold its owner's lock pins nothing a sweep couldn
   }
 })
 
+test("a store whose close fails still lets go of its owner's lock", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-close-fails-"))
+  try {
+    const store = openStore(folder, "store", COPIES)
+    const other = openStore(folder, "store", COPIES)
+    assert.ok(await store.pushPin(), "a pin, with its owner's lock")
+    assert.equal((await other.heldElsewhere())?.standing, "held")
+    const close = store.packs.close.bind(store.packs)
+    store.packs.close = async () => {
+      await close()
+      throw new Error("disk gone")
+    }
+    await assert.rejects(store.close(), /disk gone/)
+    assert.equal(await other.heldElsewhere(), null, "the lock is let go of all the same")
+    await other.close()
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
 test("records supersede refuses a store a running host holds, and drops nothing a push of its carries", async () => {
   const folder = await mkdtemp(join(tmpdir(), "mako-copy-chunks-refused-"))
   const supersede = () => recordsSupersede(join(folder, "store"))
