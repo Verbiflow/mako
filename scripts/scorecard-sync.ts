@@ -308,7 +308,7 @@ async function quitHost({ child, location, listening, client, stays }: { child: 
   const askedBy = began + HOST_STOP_MS.asked
   const exited = new Promise<true>((resolve) => child.once("exit", () => resolve(true)))
   const within = (ms: number) => Promise.race([exited, sleep(ms).then(() => false)])
-  const stopped = (why = "") => void process.stderr.write(`host ${child.pid} stopped in ${((Date.now() - began) / 1000).toFixed(1)} s${why}\n`)
+  const sayStopped = (why = "") => void process.stderr.write(`host ${child.pid} stopped in ${((Date.now() - began) / 1000).toFixed(1)} s${why}\n`)
   let why = ""
   if (await Promise.race([listening.then(() => true), exited.then(() => false), sleep(HOST_STOP_MS.asked).then(() => false)])) {
     // Each call has only what's left of the 30 s, so one the host is slow to answer doesn't hold its SIGTERM back.
@@ -322,10 +322,10 @@ async function quitHost({ child, location, listening, client, stays }: { child: 
       why = ` (its quit call failed: ${await callFailure(error instanceof Error ? error : new Error(String(error)), location())})`
     }
   } else why = " (it never listened)"
-  if (await within(Math.max(0, askedBy - Date.now()))) return stopped()
+  if (await within(Math.max(0, askedBy - Date.now()))) return sayStopped()
   if (process.platform !== "win32") {
     child.kill("SIGTERM")
-    if (await within(HOST_STOP_MS.signalled)) return stopped(why)
+    if (await within(HOST_STOP_MS.signalled)) return sayStopped(why)
   }
   stays(`host ${child.pid} didn't stop${why}; killing it, which can leave what it started`)
   killHost(child)
@@ -656,7 +656,7 @@ async function device(): Promise<void> {
       stopAsked = true
       // Its folders are gone before it answers, so a driver that ends this device's task next takes nothing with it;
       // what couldn't go is in the answer, for the driver to count.
-      const result = await stopped()
+      const result = await stopOutcome()
       setTimeout(() => process.exit(0), 500)
       return result
     },
@@ -700,7 +700,7 @@ async function device(): Promise<void> {
    * What this device's stop left, once it's over, and whether it was `done`: one that failed partway may have left its
    * host, which its driver then ends itself.
    */
-  const stopped = (): Promise<Stopped> =>
+  const stopOutcome = (): Promise<Stopped> =>
     finish().then(
       () => ({ left: stayed, done: true }),
       (error: Error) => {
@@ -718,7 +718,7 @@ async function device(): Promise<void> {
   const end = (code: number) => {
     if (ended) return
     ended = true
-    void stopped().then((result) => {
+    void stopOutcome().then((result) => {
       const exit = () => process.exit(code)
       process.stderr.write("its stop is over: telling its driver what it left\n")
       setTimeout(exit, 1_000).unref()
@@ -1060,14 +1060,14 @@ async function driver(): Promise<void> {
     // One that ended before it was asked (Ctrl-C reaches the devices here as well as this driver) said, as it ended,
     // what its own stop left.
     const answered = StoppedSchema.safeParse(await askStop(() => it.ask("stop"), sleep))
-    const stopped = answered.success ? answered.data : await Promise.race([it.ownStop, sleep(5_000).then(() => undefined)])
-    for (const what of stopped?.left ?? []) leftBehind(`the ${name} device: ${what}`)
+    const outcome = answered.success ? answered.data : await Promise.race([it.ownStop, sleep(5_000).then(() => undefined)])
+    for (const what of outcome?.left ?? []) leftBehind(`the ${name} device: ${what}`)
     if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
     if (values.keep || ![...it.folders].some((folder) => existsSync(folder))) return
     // A device here killed outright stopped nothing: its host goes through its own stop, by signal, as the device's
     // would have, and then its folders, once nothing it started is left to write into them (`outlasting`), as with any
     // folder of a device. One whose stop was done has stopped its host itself, whose process id may since be another's.
-    if (!stopped?.done)
+    if (!outcome?.done)
       for (const pid of it.hosts) {
         progress(`the ${name} device ended without stopping its host ${pid}: stopping it here`)
         if (!(await endHost(pid))) leftBehind(`the ${name} device's host ${pid} didn't end`)
