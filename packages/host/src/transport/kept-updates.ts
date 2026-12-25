@@ -12,9 +12,11 @@ import { historyChangedNotice } from "./gateway.js"
  * only direct watchers do: the one line they were sent, in the form they all read, as a direct tail kept it before
  * (`text` whole, else `compact` or `formed`). Its lines alone: the event would hold every other form it has (its batch's
  * history page among them) for as long as it's kept. `batch` when it's one of the conversation's batches, not a move's
- * step: a notice to read the conversation again is made from one.
+ * step: a notice to read the conversation again is made from one. `direct` when what direct watchers were sent isn't
+ * what the gateway's are (a page holding a retained image, `SessionPublisher.#relayedPage`): kept as they were sent it,
+ * it's never sent to the gateway's watchers, which a link that missed it has read the conversation again instead.
  */
-export type KeptUpdate = { n: number; text?: string; compact?: string; formed?: { line: string; form: LiveForm }; correlationId?: string; batch?: true }
+export type KeptUpdate = { n: number; text?: string; compact?: string; formed?: { line: string; form: LiveForm }; correlationId?: string; batch?: true; direct?: true }
 
 /** One kept update as a reader of some live form is sent it: the newest line it reads, and that line's form above 1. */
 export type ServedUpdate = { n: number; line: string; form?: LiveForm; correlationId?: string }

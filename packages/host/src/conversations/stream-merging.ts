@@ -26,12 +26,13 @@ export function retainedRow(base: ThreadPage, path: string): number | undefined 
 }
 
 /**
- * Whether `base` holds an image the merge took from a live row (`retainedPreview`): this computer's file, which the
- * person's devices read and a reader that reads no file here is given inline, so no one copy of the page suits both.
+ * Whether `entries` of a page of history `ref`, the first at index `start` (a page's own, or a page patch's, `from`),
+ * hold an image the merge took from a live row (`retainedPreview`): this computer's file, which the person's devices
+ * read and a reader that reads no file here is given inline, so no one copy of them suits both.
  */
-export function holdsRetainedImage(base: ThreadPage): boolean {
-  for (const [index] of attachmentRows.get(base.ref) ?? []) {
-    const entry = base.entries[index - base.start]
+export function holdsRetainedImage(ref: ThreadPage["ref"], entries: readonly Entry[], start: number): boolean {
+  for (const [index] of attachmentRows.get(ref) ?? []) {
+    const entry = entries[index - start]
     if (entry && !toolImages(entry).next().done) return true
   }
   return false
