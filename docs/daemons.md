@@ -203,7 +203,10 @@ in the turn's transaction, and a host's capture holding the write lock can
 keep the turn waiting seconds after the answer, so the turn also lists the
 owners' lock files in its transaction and stops on one named since
 (`OwnersWatch`): an owner's lock file exists before its first pin, and the
-capture that supersedes a pinned version commits before the turn begins. On Linux, where the lock is an
+capture that supersedes a pinned version commits before the turn begins
+(`supersedeOutside`). A push whose store can't hold the lock, or only reads
+it, pins nothing: a sweep couldn't see the pin, and without it the cost of a
+capture meanwhile is bytes sent again, never a version. On Linux, where the lock is an
 abstract socket, the owner also leaves a file of the lock's name to be found
 by, and lets go of a lock whose file it can't make. In a burst of 180
 captures, a copy's 90 posts cost 1,483,302 bytes on main, 699,081 of them
