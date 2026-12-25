@@ -193,12 +193,14 @@ async function pair(t: TestContext, count = 1, options: {
   const watched = new Set<string>()
   /** The streams this desktop follows now, by name, for a test to end one as a dropped link would. */
   const follows = new Map<string, Subscription>()
+  /** What this desktop's session is told of a direct route to a runtime, for a test to send as a route coming back. */
+  let routeChanged: Parameters<CloudAccount["session"]>[0]
   const account = (local: string): CloudAccount => ({
     token: async () => undefined, gateway: () => new URL("https://example.com"), id: async () => state.enrolled ? state.account : undefined,
     accountId: () => state.enrolled ? state.account : undefined, sessionEnrollment: () => state.enrolled ? local : undefined,
     currentDevice: () => state.enrolled ? { account: state.account, device: local, origin: "https://example.com", revision: 1 } : undefined,
     deviceId: async () => state.enrolled ? local : undefined, cloudBlocked: async () => "no-cloud",
-    session: () => ({
+    session: (changed) => (routeChanged = changed, {
       call: async (operation, signal) => {
         assert.equal(local, windows)
         assert.deepEqual(operation.target, { kind: "runtime", runtimeId: "d-" + mac })
@@ -520,6 +522,7 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
   return { account, snapshot, home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, follows, operations, events, bridge, now, notice, change, get router() { return router },
+    route: (...args: Parameters<NonNullable<typeof routeChanged>>) => { assert.ok(routeChanged, "a session listens for routes"); routeChanged(...args) },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -1400,6 +1403,25 @@ test("a conversation refused while the listing was repaired isn't told to read a
   const cursor = d.events.length
   await repairCompletes(t, passes[2]!.release)
   assert.deepEqual(returnedReaders(d.events.slice(cursor)).filter(each => each === id), [])
+})
+
+test("a direct route back after a pass found the account signed out names no conversation refused during the repair", async t => {
+  const { d, path } = await heldImage(t)
+  const id = d.row.conversation
+  const repaired = await repairing(d, true)
+  const refused = d.bridge.readLiveFile(id, path, "preview")
+  repaired.resolve()
+  await assert.rejects(refused, /couldn't read the account's Threads again/)
+  // Signed out with no account notice yet: the next pass finds no account and resets the reading, which keeps what it
+  // refused (only a pass for another account forgets it) while its session still hears routes.
+  d.state.beforeList = async () => {}
+  d.state.enrolled = false
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await new Promise(resolve => setTimeout(resolve, 300))
+  const cursor = d.events.length
+  d.route("d-" + d.mac, { via: "direct", kind: "lan", since: Date.now() })
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.deepEqual(returnedReaders(d.events.slice(cursor)).filter(each => each === id), [], "a route names nothing for an account it can't confirm")
 })
 
 test("a read that joins one already out is asked again past the count that one began at", async t => {
