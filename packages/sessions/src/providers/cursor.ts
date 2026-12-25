@@ -77,7 +77,7 @@ import {
 import { todoDetails } from "../tool-plan.js"
 import { CURSOR_RUN_LOST, CURSOR_TODO_WRITES } from "../harnesses/cursor.js"
 import { isBusy, READ_BUSY_TIMEOUT_MS, SqliteFailure } from "./sqlite-busy.js"
-import type { NativeStores } from "../read-only-sqlite.js"
+import { pendingCommit, type NativeStores } from "../read-only-sqlite.js"
 import { KeptOutputs, keptOutputsIn } from "../kept-outputs.js"
 import { makoUserRoot } from "../mako-root.js"
 import { filesUnder, tableColumns, type RecordDatabase, type RecordRoot, type SessionRecords } from "../harness-records.js"
@@ -516,6 +516,11 @@ export class CursorProvider implements SessionProvider {
     if (!this.isSdkStore(path)) return []
     const index = cursorSdkIndexPath(this.sdkStateRoot)
     return [index, `${index}-wal`]
+  }
+
+  /** A commit the desktop chats' store or the SDK's index hasn't indexed yet (`pendingShared`). */
+  pendingShared(files: string[]): string | null {
+    return pendingCommit(files)
   }
 
   /** The desktop chats' headers, and each SDK agent's index facts with how far its runs have streamed (`sharedPaths`). */

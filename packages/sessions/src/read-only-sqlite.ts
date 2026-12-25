@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs"
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs"
 import { isAbsolute, relative, resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { pathToFileURL } from "node:url"
@@ -78,6 +78,64 @@ function connect(path: string, access: ReadOnlyAccess, options: ReadOnlyOpenOpti
   } catch (error) {
     database.close()
     throw error
+  }
+}
+
+/** How far past the indexed frames a pending commit is looked for; a longer one still counts as pending. */
+const PENDING_FRAMES = 4096
+
+/**
+ * A commit a writer has put in `-wal` that the wal-index in `-shm` doesn't hold yet, so no reader sees it yet. SQLite
+ * writes a commit's frames, syncs them when `synchronous` asks (FULL, or each commit with `fullfsync`), and only then
+ * indexes them; a look made on the write to `-wal` can come in between and read the store as it was. The index is
+ * updated through a shared mapping, which raises no file event, so the look that missed it is the last one unless it
+ * is looked at again. Read here as SQLite reads it: the index header (two copies, equal unless being written), its
+ * frame count and salts, then each frame header past that count that carries the same salts, until a commit frame.
+ *
+ * `files`: a store's watched files; each `-wal` among them is checked against its `-shm`. Returns a key naming the
+ * first pending commit found (so a look can tell the same one seen again), or null when none is, or the files can't
+ * be read.
+ */
+export function pendingCommit(files: readonly string[]): string | null {
+  for (const wal of files) {
+    if (!wal.endsWith("-wal")) continue
+    const pending = pendingCommitIn(wal.slice(0, -4))
+    if (pending) return `${wal}:${pending}`
+  }
+  return null
+}
+
+function pendingCommitIn(database: string): string | null {
+  const read = (fd: number, length: number, position: number): Buffer | null => {
+    const buffer = Buffer.alloc(length)
+    return readSync(fd, buffer, 0, length, position) === length ? buffer : null
+  }
+  let index: number | null = null
+  let log: number | null = null
+  try {
+    index = openSync(`${database}-shm`, "r")
+    log = openSync(`${database}-wal`, "r")
+    const headers = read(index, 96, 0)
+    if (!headers || headers[12] !== 1) return null
+    // The writer is rewriting the header now: what it's indexing isn't seen yet.
+    if (!headers.subarray(0, 48).equals(headers.subarray(48, 96))) return "index"
+    // In the machine's byte order: little-endian on every platform Mako runs on.
+    const indexed = headers.readUInt32LE(16)
+    const salts = headers.subarray(32, 40)
+    const header = read(log, 32, 0)
+    if (!header || (header.readUInt32BE(0) & ~1) !== 0x377f0682) return null
+    const frame = 24 + header.readUInt32BE(8)
+    for (let next = indexed; next < indexed + PENDING_FRAMES; next++) {
+      const at = read(log, 24, 32 + next * frame)
+      if (!at || !at.subarray(8, 16).equals(salts)) return null
+      if (at.readUInt32BE(4) !== 0) return `${indexed}:${next}`
+    }
+    return `${indexed}:more`
+  } catch {
+    return null
+  } finally {
+    if (index !== null) closeSync(index)
+    if (log !== null) closeSync(log)
   }
 }
 

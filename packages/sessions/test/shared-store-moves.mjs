@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { appendFileSync } from "node:fs"
+import { appendFileSync, closeSync, openSync, readSync, writeSync } from "node:fs"
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -331,6 +331,54 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
     await until(() => runs[3].told.length > during, `${world.name}: a write made while a look ran`)
     provider.statShared = real
 
+    const shm = `${world.file}-shm`
+    world.db.exec("PRAGMA wal_autocheckpoint=0")
+    /** A write to session 4 its readers can't see yet: the index header as it was before it; `index()` puts it back. */
+    const unindexed = () => {
+      const fd = openSync(shm, "r+")
+      const old = Buffer.alloc(96)
+      const current = Buffer.alloc(96)
+      readSync(fd, old, 0, 96, 0)
+      world.write(4)
+      readSync(fd, current, 0, 96, 0)
+      writeSync(fd, old, 0, 96, 0)
+      return () => {
+        writeSync(fd, current, 0, 96, 0)
+        closeSync(fd)
+      }
+    }
+    // A commit on disk its readers can't see yet: the store's index still says the store as it was before it (a writer
+    // between writing a commit and indexing it, a sync in between). It's indexed through a shared mapping, which raises
+    // no file event, so a look that found it pending is followed by another, which tells the run once it's seen.
+    await delay(150)
+    const unseen = runs[3].told.length
+    let index = unindexed()
+    await delay(60)
+    assert.equal(runs[3].told.length, unseen, `${world.name}: a commit not yet indexed isn't seen`)
+    index()
+    await until(() => runs[3].told.length > unseen, `${world.name}: a commit seen once it's indexed, with no file event`)
+    // Left unindexed (a writer stopped part way, which indexes it when it next opens, and writes): looked at again only
+    // a bounded number of times, never polled. The store isn't written meanwhile: a writer would take the old index.
+    await delay(150)
+    let looks = 0
+    provider.statShared = (paths) => {
+      looks++
+      return real(paths)
+    }
+    const stopped = runs[3].told.length
+    index = unindexed()
+    await until(async () => {
+      const had = looks
+      await delay(700)
+      return looks > 0 && looks === had
+    }, `${world.name}: the looks at a commit left unindexed stop`, 15_000)
+    provider.statShared = real
+    assert.ok(looks <= 12, `${world.name}: a commit left unindexed was looked at ${looks} times`)
+    assert.equal(runs[3].told.length, stopped, `${world.name}: a commit left unindexed isn't seen`)
+    index()
+    await toldOf(runs[3], () => world.write(4), "the write after a commit left unindexed")
+    world.db.exec("PRAGMA wal_autocheckpoint=1000")
+
     // A store that can't be read just now tells every run: it can't say which moved.
     provider.statShared = async () => null
     await delay(150)
@@ -339,6 +387,36 @@ for (const make of [opencode, (home) => opencode(home, false), devin, cursor, cu
     await until(() => runs.every((run, n) => run.told.length > unread[n]), `${world.name}: an unreadable store tells every run`)
     provider.statShared = real
     await delay(150)
+
+    // A commit written just after a look checked for one not yet indexed, the look begun by a write's file event: heard,
+    // so the store is looked at again. On macOS a file is watched again only once its watch's callback returns, so a
+    // check made there would hear nothing of a write made before it returned. With one session watched, so that no
+    // other's watch asks for a look of its own.
+    for (const run of runs) if (run !== runs[3]) run.stop()
+    runs = [runs[3]]
+    const pendingReal = provider.pendingShared.bind(provider)
+    let inside = false
+    let indexAmid = null
+    provider.pendingShared = (files) => {
+      const pending = pendingReal(files)
+      if (inside) {
+        inside = false
+        indexAmid = unindexed()
+      }
+      return pending
+    }
+    // Emptied, so the writes after it grow the file: a write in place is heard as the file replaced, and watched again.
+    world.db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    await delay(600)
+    const amid = runs[0].told.length
+    inside = true
+    world.write(0)
+    await until(() => indexAmid !== null, `${world.name}: a look checked for a commit not yet indexed`)
+    await delay(60)
+    assert.equal(runs[0].told.length, amid, `${world.name}: a commit not yet indexed isn't seen`)
+    indexAmid()
+    await until(() => runs[0].told.length > amid, `${world.name}: a commit written just after a look checked for one`)
+    provider.pendingShared = pendingReal
 
     // Watched again from nothing (every watch of the store stopped): its first write is told.
     for (const run of runs) run.stop()

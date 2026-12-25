@@ -159,6 +159,9 @@ interface SharedStore {
   looking: boolean
   /** A write heard while a look ran, which may have come after its query read the store. */
   again: boolean
+  /** The commit the last look found its store hadn't made seen yet (`pendingShared`), and how many looks found it. */
+  pending: string | null
+  pendingLooks: number
 }
 
 /** A watched file's watch, which file it's of (`fileIdentity`), and the watched sessions kept there. */
@@ -214,6 +217,11 @@ const WRITE_TELL_MS = 100
  */
 const SLOW_LOOK_MS = 10
 const SLOW_LOOK_PACE_MS = 500
+/**
+ * How many looks one commit a store hasn't made seen yet gets. It's seen as soon as its writer's sync ends, so one
+ * still pending after that many is a writer that stopped part way, which recovers it, and writes, when it next opens.
+ */
+const PENDING_LOOKS = 10
 const MISSING = "-"
 /** A file as a look sees it: which file, its size and time; one gone, or never there, is `MISSING`. */
 function stampOf(info: Stats): string {
@@ -2025,7 +2033,7 @@ export class SessionCatalog {
     let store = this.sharedStores.get(key)
     if (store && store.provider !== provider) return null
     if (!store) {
-      store = { provider, key, files: shared, sessions: new Set(), stamps: new Map(), identity: "", lookedAt: -Infinity, tookMs: 0, later: null, looking: false, again: false }
+      store = { provider, key, files: shared, sessions: new Set(), stamps: new Map(), identity: "", lookedAt: -Infinity, tookMs: 0, later: null, looking: false, again: false, pending: null, pendingLooks: 0 }
       this.sharedStores.set(key, store)
     }
     store.sessions.add(path)
@@ -2045,9 +2053,11 @@ export class SessionCatalog {
   }
 
   /**
-   * A write heard in a shared store: its watched sessions' stamps are read at once, unless the last look ended within
-   * `WRITE_TELL_MS` (`SLOW_LOOK_PACE_MS` after a slow one), then once at that window's end for every write heard
-   * meanwhile; a write heard while they're read is looked at again after. Only a write heard starts a look: nothing polls.
+   * A write heard in a shared store: its watched sessions' stamps are read on the loop's next turn, or, when the last
+   * look ended within `WRITE_TELL_MS` (`SLOW_LOOK_PACE_MS` after a slow one), at that window's end, once for every
+   * write heard meanwhile; a write heard while they're read is looked at again after. Only a write heard starts a look:
+   * nothing polls. Never inside the watch's own callback: macOS watches a file once at a time and watches it again only
+   * when the callback returns, so a write made while the look's query ran there would raise no event.
    */
   private lookShared(store: SharedStore): void {
     if (this.stopped || this.sharedStores.get(store.key) !== store) return
@@ -2055,14 +2065,12 @@ export class SessionCatalog {
       store.again = true
       return
     }
-    const due = store.lookedAt + (store.tookMs > SLOW_LOOK_MS ? SLOW_LOOK_PACE_MS : WRITE_TELL_MS)
-    const now = performance.now()
-    if (now >= due) return void this.readShared(store)
     if (store.later) return
+    const due = store.lookedAt + (store.tookMs > SLOW_LOOK_MS ? SLOW_LOOK_PACE_MS : WRITE_TELL_MS)
     store.later = setTimeout(() => {
       store.later = null
-      this.lookShared(store)
-    }, due - now)
+      void this.readShared(store)
+    }, Math.max(0, due - performance.now()))
     store.later.unref?.()
   }
 
@@ -2079,6 +2087,17 @@ export class SessionCatalog {
     const began = performance.now()
     const paths = [...store.sessions]
     const identity = store.files.map((file) => fileIdentity(file)?.id ?? MISSING).join("\n")
+    // Before the query: a commit on disk its readers can't see yet would be missed by it, and the write that makes it
+    // seen raises no event, so the store is looked at again.
+    let pending: string | null = null
+    try {
+      pending = store.provider.pendingShared?.(store.files) ?? null
+    } catch {
+      pending = null
+    }
+    store.pendingLooks = pending === null ? 0 : pending === store.pending ? store.pendingLooks + 1 : 1
+    store.pending = pending
+    if (pending !== null && store.pendingLooks <= PENDING_LOOKS) store.again = true
     const startedAt = Date.now()
     let found: Map<string, NativeFile> | null = null
     try {

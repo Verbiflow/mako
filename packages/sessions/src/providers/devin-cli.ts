@@ -35,7 +35,7 @@ import { devinCliDirectory } from "./devin-location.js"
 import { createHash } from "node:crypto"
 import { readFile, stat } from "node:fs/promises"
 import { removeSessionRows } from "../sqlite-removal.js"
-import type { NativeStores } from "../read-only-sqlite.js"
+import { pendingCommit, type NativeStores } from "../read-only-sqlite.js"
 import { ownedRows, type RecordRoot, type SessionRecords } from "../harness-records.js"
 import type { ChildTranscript } from "../children.js"
 import { DevinChildLinks, devinChildPath } from "./devin-cli-children.js"
@@ -267,6 +267,11 @@ export class DevinCliProvider implements SessionProvider {
       this.resetConnection()
       return null
     }
+  }
+
+  /** A commit its SQLite store hasn't indexed yet (`pendingShared`). */
+  pendingShared(files: string[]): string | null {
+    return pendingCommit(files)
   }
 
   /**

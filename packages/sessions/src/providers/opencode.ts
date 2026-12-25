@@ -5,7 +5,7 @@ import type { Stats } from "node:fs"
 import { OPENCODE_ASSISTANT_CONTENT, OPENCODE_LEGACY_PARTS, OPENCODE_MESSAGES, OpenCodeSavedTokens, openCodeTokens } from "../harnesses/opencode.js"
 import { tokenSum } from "../harnesses/tokens.js"
 import { removeSessionRows } from "../sqlite-removal.js"
-import { openReadOnly, type NativeStores } from "../read-only-sqlite.js"
+import { openReadOnly, pendingCommit, type NativeStores } from "../read-only-sqlite.js"
 import { ownedRows, placeholders, type RecordRoot, type SessionRecords } from "../harness-records.js"
 import { statedVersion, type RecordWriterRule } from "../record-writers.js"
 import type { ChildTranscript } from "../children.js"
@@ -220,6 +220,11 @@ export class OpenCodeProvider implements SessionProvider {
       this.drop(target.database)
       return null
     }
+  }
+
+  /** A commit its SQLite store hasn't indexed yet (`pendingShared`). */
+  pendingShared(files: string[]): string | null {
+    return pendingCommit(files)
   }
 
   /**
