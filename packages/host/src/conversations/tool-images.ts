@@ -43,8 +43,10 @@ export function* toolImages(entry: Entry) {
 /**
  * The record's copy each retained file was found to hold the bytes of, by the block's attachment it stands in for:
  * where the record holds the copy, and the copy's length and ends. Each merge reads the record afresh, so this is
- * what lets an image's hash be taken once, and not again at each refresh. A record a harness appends to keeps what
- * it wrote where it wrote it; a copy read from elsewhere, or that differs at either end or in length, is hashed again.
+ * what lets an image's hash be taken once, and not again at each refresh. It relies on records being written by
+ * appending: what a harness wrote stays where it wrote it, so a copy at the same place, of the same length and with the
+ * same ends, is the copy that was hashed. A copy read from elsewhere, or that differs at either end or in length, is
+ * hashed again; a record rewritten in place with other bytes of that length and those ends would not be.
  */
 const verifiedCopies = new WeakMap<AttachmentContent, string>()
 
