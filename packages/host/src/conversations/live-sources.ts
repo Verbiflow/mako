@@ -1413,16 +1413,17 @@ function heldIn(entries: readonly Entry[], blocks: readonly Entry[], covered: nu
   const record = entries.slice(start)
   const stream = blocks.slice(from)
   if (record.some((entry) => isPaged(entry)) || stream.some((block) => isPaged(block))) return covered
-  const differences = streamDifferences(harness)
+  // What a harness declares only its stream keeps, a merge takes from the stream with no mismatch, though the record
+  // lacks it (a stopped turn's calls). Aligned without those declarations, every block the record lacks is a
+  // mismatch, so only blocks paired with a record entry are held.
+  const differences = streamDifferences(harness).filter((difference) => difference.holds !== "stream")
   const merge = mergeStream(record, stream, differences)
   if (merge.unaligned) return covered
+  // Held up to the first block past the count that pairs with nothing, with another entry, or out of order: an
+  // opening notice the record lacks is one.
   let held = blocks.length
   for (const mismatch of merge.mismatches)
     if (mismatch.kind !== "record-only" && mismatch.at + mismatch.stream.length > covered - from) held = Math.min(held, from + mismatch.at)
-  for (let index = covered; index < held; index++) {
-    const block = blocks[index]!
-    if ((block.type === "event" && block.setup === true) || declaredStreamOnly(differences, block)) held = index
-  }
   return held
 }
 
