@@ -559,8 +559,8 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
   const cutCall = (status: "failed" | "completed"): EntryOf<"tool"> => ({ type: "tool", id: "x", name: "exec_command", status, input: "ls",
     ...status === "completed" ? { output: "ok" } : { unfinished: true as const } })
   /** A cut-off turn as each side holds it. */
-  interface CutShape { name: string; stream: Entry[]; record: Entry[] }
-  const shapes: CutShape[] = [
+  interface CutTurnSides { name: string; stream: Entry[]; record: Entry[] }
+  const cutTurns: CutTurnSides[] = [
     { name: "the record kept the call", stream: [{ type: "user", requestId: "q", text: "Q" }, cutCall("failed")],
       record: [{ type: "user", id: "@q", text: "Q" }, cutCall("completed"), { type: "event", id: "@stop", label: "Interrupted" }] },
     { name: "the record lacks the call", stream: [{ type: "user", requestId: "q", text: "Q" }, cutCall("failed")],
@@ -572,14 +572,14 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
   ]
   const harnesses = ["codex", "claude", "devin", "grok", "opencode", "cursor", "antigravity"]
   const wrong: string[] = []
-  for (const harnessName of harnesses) for (const shape of shapes) {
-    const stream = shape.stream.map((entry, n) => ({ ...entry, stream: turnFrames(n) }))
-    const kept = shape.record.map((entry, n) => ({ ...entry, record: recordAt(n) }))
+  for (const harnessName of harnesses) for (const cutTurn of cutTurns) {
+    const stream = cutTurn.stream.map((entry, n) => ({ ...entry, stream: turnFrames(n) }))
+    const kept = cutTurn.record.map((entry, n) => ({ ...entry, record: recordAt(n) }))
     const at = (start: number) => mergedBase({ ...page, ref: { ...page.ref, harness: harnessName }, entries: kept.slice(start), start, total: kept.length, hasEarlier: start > 0 },
       stream, stream.length, 0).base.entries
     const shown = (entries: readonly Entry[]) => entries.map((entry) => `${entry.id ?? entry.type}=${entry.block ?? "-"}`).join(" ")
     const whole = at(0)
-    const what = `${harnessName}, ${shape.name}`
+    const what = `${harnessName}, ${cutTurn.name}`
     const call = whole.findIndex((entry) => entry.type === "tool")
     if (whole.filter((entry) => entry.type === "tool").length > 1) wrong.push(`${what}: the whole holds the call twice: ${shown(whole)}`)
     if (call >= 0 && call > whole.findIndex((entry) => entry.id === "@stop")) wrong.push(`${what}: the whole holds the call after the stop: ${shown(whole)}`)
@@ -612,12 +612,14 @@ const pagedFrom = (whole: readonly Entry[], first: Entry) => blocksFrom(whole, f
 {
   // The record's own marker worded as a setup notice, and its own retry notice worded as Mako's retry marker: neither is
   // the other side of what only the stream ever says, so a page beginning after them names what it holds as the whole.
-  const stream: Entry[] = [{ type: "user", requestId: "q", text: "Q" }, { type: "event", label: "MCP server failed", detail: "docs", setup: true },
+  const said: Entry[] = [{ type: "user", requestId: "q", text: "Q" }, { type: "event", label: "MCP server failed", detail: "docs", setup: true },
     { type: "tool", id: "x", name: "shell", status: "completed", input: "ls", output: "ok" }, { type: "event", label: "Retrying", retries: { count: 1, outcome: "recovered" } },
-    { type: "event", label: "MCP server failed", detail: "docs", setup: true }, { type: "event", label: "Warning" }].map((entry, n): Entry => ({ ...entry, stream: turnFrames(n) }))
-  const kept: Entry[] = [{ type: "user", id: "@0", text: "Q" }, { type: "event", id: "@1", label: "MCP server failed", detail: "docs" },
+    { type: "event", label: "MCP server failed", detail: "docs", setup: true }, { type: "event", label: "Warning" }]
+  const stream = said.map((entry, n): Entry => ({ ...entry, stream: turnFrames(n) }))
+  const own: Entry[] = [{ type: "user", id: "@0", text: "Q" }, { type: "event", id: "@1", label: "MCP server failed", detail: "docs" },
     { type: "tool", id: "x", name: "shell", status: "completed", input: "ls", output: "ok" }, { type: "event", id: "@3", label: "Retrying" },
-    { type: "thinking", id: "@4", text: "thought" }].map((entry, n): Entry => ({ ...entry, record: recordAt(n) }))
+    { type: "thinking", id: "@4", text: "thought" }]
+  const kept = own.map((entry, n): Entry => ({ ...entry, record: recordAt(n) }))
   const at = (start: number) => mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: start > 0 }, stream, stream.length, 0).base.entries
   const whole = at(0)
   const blocks = new Map(whole.flatMap((entry) => entry.id === undefined ? [] : [[entry.id, entry.block] as const]))
