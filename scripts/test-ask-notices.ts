@@ -28,7 +28,7 @@ import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/
  */
 /** The window's bridge: each read of a Session waits in the run's queue to be answered, late and in any order. */
 let readSnapshot: (id: string) => Promise<LiveSnapshot> = async () => { throw new Error("no run") }
-Object.defineProperty(globalThis, "window", { value: { mako: { liveSnapshot: (id: string) => readSnapshot(id), livePermission: async () => {}, answerAgentAsk: async () => {} } }, configurable: true })
+Object.defineProperty(globalThis, "window", { value: { mako: { liveSnapshot: (id: string) => readSnapshot(id), livePermission: async () => {}, answerAgentAsk: async () => {}, liveClose: async () => {} } }, configurable: true })
 /**
  * The renderer's timers on a clock the run moves (a read's backoff, an animation frame), not the wall's: a step
  * moves it a frame, and the end of a run moves it as far as the last backoff asks. On real time every run waited out
@@ -71,6 +71,7 @@ const { applyThreadActivity } = await import("../src/state/threads")
 const { answerLiveApproval } = await import("../src/state/live-approvals")
 const { answerAgentAsk } = await import("../src/state/agent-ask-cards")
 const { readBackLive } = await import("../src/state/live-recovery")
+const { acp } = await import("../src/state/acp")
 const { receivingLive } = await import("../src/state/live-door")
 const { watchDoor } = await import("./live-door-watch")
 // Every change to what a host said of a conversation, in every case and run, goes through the door.
@@ -682,6 +683,28 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     assert.ok(reads <= 2, `read again, then afresh at most once: ${reads}`)
     assert.equal(acpStore.get().conversations[key]?.epoch, legacy, "the stream's start is taken")
     assert.equal(approvalShown(key), "approve", "and its approval is shown")
+    acpStore.set({ activeKey: null })
+  }
+
+  // The person closes a Session while reads of it are out (the window's own, and one of the person's): their late
+  // answers, newer than what the window held and asking the person, speak for a Session the window no longer holds.
+  // Closing tells the host nothing it says back to this window's reads, so they never bring the Session back with its
+  // ask, nor read it again.
+  for (const via of ["hydrate", "read back"] as const) {
+    const key = `closed-while-read-${via.replace(" ", "-")}`, epoch = "g1.closedroot.a"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    const reading = via === "hydrate" ? hydrateLive(key) : readBackLive(key)
+    await turn()
+    assert.ok(acp.close(), "the person closes the Session")
+    assert.equal(acpStore.get().conversations[key], undefined)
+    bridgeReads.shift()!(state(key, epoch, 4, [fin], [approval]))
+    await reading
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    assert.equal(acpStore.get().conversations[key], undefined, `${via}: the late answer doesn't bring the closed Session back`)
+    assert.equal(unseen(), 0, `${via}: nor ask what it says`)
+    assert.equal(bridgeReads.length, 0, `${via}: nor read it again`)
     acpStore.set({ activeKey: null })
   }
 
