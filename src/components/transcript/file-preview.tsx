@@ -277,8 +277,9 @@ export function InlineFilePreview({
             {formatBytes(file.size)}
           </span>
         ) : null}
-        {/* While it waits for the account's list it asks again by itself: pressing would only be refused again. */}
-        {waiting ? null : (
+        {/* While it waits for the account's list it asks again by itself: pressing would only be refused again. A read
+            that failed offers its one action, Retry, beside what went wrong. */}
+        {waiting || result?.error ? null : (
           <button
             type="button"
             className="pressable p-1 text-faint hover:bg-fill-hover"

@@ -248,6 +248,7 @@ async function check() {
   assert.equal(await evaluate("document.querySelectorAll('[data-live-conversation] [data-media-waiting]').length"), 0, "nothing says it loads by itself")
   assert.ok(await evaluate(`Boolean(${pageCard}.querySelector('button[aria-label="Retry preview of refunds-runbook.html"]'))`), "the page offers to try again")
   assert.ok(await evaluate(`Boolean(${table}.querySelector('[aria-label="Retry refunds.csv"]'))`), "the table offers to try again")
+  assert.equal(await evaluate(`${table}.querySelectorAll('[aria-label="Retry refunds.csv"], [aria-label="Refresh refunds.csv"]').length`), 1, "and only that: one action")
   await wait(500)
   await capture("page-and-table-repair-stalled")
   // Tried again while the list still can't be read: stalled again, still offering it.
@@ -256,6 +257,7 @@ async function check() {
   await evaluate("window.awayScene.heal(), true")
   await evaluate(`${table}.querySelector('[aria-label="Retry refunds.csv"]').click(), true`)
   await until(`!${stalledWords}.test(${words}) && !${refusal}.test(${words}) && !document.querySelector('[data-live-conversation] [data-media-unavailable], [data-live-conversation] [data-media-waiting]')`, "the page and the table read once the list was read again")
+  assert.ok(await evaluate(`Boolean(${table}.querySelector('[aria-label="Refresh refunds.csv"]'))`), "the table offers its Refresh again once read")
   await capture("page-and-table-after-stalled-repair")
   console.log("A page and a table waiting on a repair that stalled offer to try again, which reads the list again, then both read")
 
