@@ -155,10 +155,31 @@ function answerVerdict(read: LiveRead, snapshot: LiveSnapshot): "take" | "waited
  * a permanent failure is on record, so only taking it brings the window to where the stream is.
  */
 function takeAnswer<Answer>(read: LiveRead, snapshot: LiveSnapshot, answer: Answer, take: Take<Answer>): void {
+  const id = snapshot.session.id
+  const left = read.out !== undefined && read.id === id && leftByStream(id, snapshot, read.out.heard)
   const verdict = answerVerdict(read, snapshot)
-  if (verdict === "take" || verdict === "waited") take(snapshot, answer)
-  const held = acpStore.get().conversations[snapshot.session.id]
-  if ((verdict === "older" && held) || (verdict === "waited" && behind(held, snapshot))) applyLiveSnapshot(snapshot)
+  takeLeft(id, left, () => {
+    if (verdict === "take" || verdict === "waited") take(snapshot, answer)
+    const held = acpStore.get().conversations[id]
+    if ((verdict === "older" && held) || (verdict === "waited" && behind(held, snapshot))) applyLiveSnapshot(snapshot)
+  })
+}
+
+/**
+ * Conversations a read's answer of a start the stream left while it was out (`leftByStream`) is being taken for now:
+ * what it says is taken as any answer is, but not that its start is current (`takeSnapshot`). The stream's word is
+ * newer, and said current again, that start would make every batch of the stream's start that waits look past.
+ */
+const leftStarts = new Set<string>()
+
+function takeLeft(id: string, left: boolean, take: () => void): void {
+  if (!left || leftStarts.has(id)) return take()
+  leftStarts.add(id)
+  try {
+    take()
+  } finally {
+    leftStarts.delete(id)
+  }
 }
 
 /**
@@ -454,7 +475,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
   // start older than it, or one it can't order that the stream has since left, is past: replayed, it would ask this
   // host for a snapshot in its numbering, which never comes, and again after every answer.
   const said = currentStarts.get(id)
-  if (snapshot.epoch) currentStarts.set(id, snapshot.epoch)
+  if (snapshot.epoch && !leftStarts.has(id)) currentStarts.set(id, snapshot.epoch)
   const buffered = (pending.get(id) ?? []).filter((batch) => sameEpoch(snapshot, batch) || goesOn(batch, snapshot, said))
   pending.delete(id)
   for (const batch of buffered) applyLiveBatch(batch, true)
@@ -649,7 +670,8 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
         if (held?.kind === "live") dropHeld(held)
       }
       else if (snapshot) {
-        applyLiveSnapshot(snapshot, undefined, covers, fresh && !read.moved)
+        const left = snapshot.session.id === id && leftByStream(id, snapshot, read.heard)
+        takeLeft(id, left, () => applyLiveSnapshot(snapshot, undefined, covers, fresh && !read.moved))
         if (!snapshot.copy) keptPages?.(snapshot)
       }
       else {

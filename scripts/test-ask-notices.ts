@@ -754,6 +754,32 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     acpStore.set({ activeKey: null })
   }
 
+  // The same restart, the old host's late answers one past the reads' record (its last revision, whose batch the
+  // window never heard). The first is past what the window holds and is taken, but the stream has left its start: the
+  // take doesn't say that start is current, so the second answer doesn't drop the stream's waiting batches as past,
+  // and they read the restarted host, whose approval shows.
+  {
+    const key = "restarted-past-record", held = "g3.pastroot.a", lost = "g1.lostroot.g"
+    fresh()
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, held, 3, [fin]))
+    const first = readBackLive(key)
+    const second = hydrateLive(key)
+    await turn()
+    applyLiveBatch({ id: key, revision: 2, epoch: lost, updates: [] })
+    applyLiveBatch({ id: key, revision: 3, epoch: lost, updates: [], permissions: [approval] })
+    bridgeReads.shift()!(state(key, held, 4, [fin]))
+    await first
+    bridgeReads.shift()!(state(key, held, 4, [fin]))
+    await second
+    for (let wait = 0; wait < 6; wait += 1) await turn()
+    const reads = await answerEach(() => state(key, lost, 3, [fin], [approval]))
+    assert.equal(acpStore.get().conversations[key]?.epoch, lost, `the stream's start is taken, read ${reads} times`)
+    assert.equal(reads, 1, "read once")
+    assert.equal(approvalShown(key), "approve", "and its approval is shown")
+    acpStore.set({ activeKey: null })
+  }
+
   // The same restart while a failed read of the Session is on record (not a timeout): its batches start no read of
   // their own then, and the answer refused takes nothing that would clear the failure, so only the fresh read it asks
   // for brings the window to the stream's start.
