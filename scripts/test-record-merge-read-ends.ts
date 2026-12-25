@@ -3,8 +3,9 @@
  * running after its turn streams its output, and each frame flushes what it sent into the call's block, under what the
  * merge covers: the merge takes that block from the record, so the flush changes nothing it keeps, as the same update
  * still waiting for its frame doesn't (`scripts/test-record-merge-pending.ts`). Thrown away for it, a merge whose read
- * outlasted a frame never landed while the call streamed. The merge lands on the conversation as it is then, with the
- * call's newest output, never as it was when the read began. A block added past what the merge covers is still a
+ * outlasted a frame never landed while the call streamed. The merge lands on the conversation as it is then, never as
+ * it was when the read began: the call's block keeps its newest output, and the conversation shows the record's copy
+ * of it, as of every block the merge covers, until the next merge. A block added past what the merge covers is still a
  * change: the record may hold it, and it would show twice.
  */
 import assert from "node:assert/strict"
@@ -40,9 +41,11 @@ interface During {
 }
 
 const output = (read: number) => `first line${Array.from({ length: read }, (_, line) => `\nline ${line + 2}`).join("")}`
-/** More output of the turn's call, still running: a block the merge covers. */
+/** What the stream says of the call ahead of its record, which gains it only at the next read. */
+const ahead = "\nstill streaming"
+/** More output of the turn's call, still running: a block the merge covers. The stream says a line more than the record. */
 const moreOutput: During = {
-  updates: (read) => [{ kind: "tool-update", id: "watch", output: output(read) }],
+  updates: (read) => [{ kind: "tool-update", id: "watch", output: output(read) + ahead }],
   recorded: (entries, read) => entries.map((entry) => entry.type === "tool" && entry.id === "watch" ? { ...entry, output: output(read) } : entry),
   is: (entry) => entry.type === "tool" && entry.id === "watch",
 }
@@ -71,7 +74,7 @@ const ownTurn: During = {
 }
 
 /** What a window read leaves: whether the merge landed on the record as read, and how the conversation holds `is`. */
-interface Read { landed: boolean; shown: number; base: number; covered: number; blocks: number; output?: string }
+interface Read { landed: boolean; shown: number; base: number; covered: number; blocks: number; output?: string; seen?: string }
 
 /**
  * One turn, merged; then `reads` window reads, during each of which the harness sends `during` and its record gains
@@ -164,12 +167,14 @@ async function read(during: During, reads: number): Promise<Read[]> {
         }
         const snapshot = host.snapshot(id)!
         const call = snapshot.blocks.find((block) => block.type === "tool" && block.id === "watch")
+        const seen = capturedThread(snapshot, 0, true).entries.find((entry) => entry.type === "tool" && entry.id === "watch")
         results.push({
           landed: snapshot.base?.ref.bytes === version,
           shown: capturedThread(snapshot, 0, true).entries.filter(during.is).length,
           base: snapshot.base?.entries.filter(during.is).length ?? 0,
           covered: snapshot.baseCoveredBlocks ?? 0, blocks: snapshot.blocks.length,
           ...call?.type === "tool" && { output: call.output },
+          ...seen?.type === "tool" && { seen: seen.output },
         })
       }
       return results
@@ -186,7 +191,8 @@ const streamed = await read(moreOutput, 3)
 for (const [at, each] of streamed.entries()) {
   assert.ok(each.landed && each.base === 1 && each.shown === 1,
     `a read during which more output of a covered call flushed lands when it ends, read ${at + 1} of ${streamed.length} (${JSON.stringify(streamed)})`)
-  assert.equal(each.output, output(at + 1), `and keeps the call's newest output in its block, read ${at + 1} (${JSON.stringify(each)})`)
+  assert.equal(each.output, output(at + 1) + ahead, `and the call's block keeps its newest output, read ${at + 1} (${JSON.stringify(each)})`)
+  assert.equal(each.seen, output(at + 1), `while the conversation shows the record's copy, as the read found it, read ${at + 1} (${JSON.stringify(each)})`)
 }
 const [late, after] = await read(lateCall, 2)
 assert.ok(!late!.landed && late!.shown === 1, `a read during which a call past what the merge covers flushed doesn't land (${JSON.stringify(late)})`)
