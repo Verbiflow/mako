@@ -187,5 +187,71 @@
     "MAKO_SECRET_KEY_FILE",
     "MAKO_COMPILE_CACHE_DIR",
     "MAKO_DEV_BUILD"
-  ]
+  ],
+  "inertScripts": {
+    "mako": [
+      "build",
+      "build:browser-extension",
+      "build:control-runtime",
+      "build:electron",
+      "build:screen-native",
+      "control:build",
+      "control:test",
+      "desk:fixture",
+      "desktop",
+      "dev",
+      "dev:desk",
+      "dev:fixtures",
+      "dev:host",
+      "dev:hot",
+      "format",
+      "generate:codex-inputs",
+      "generate:host-inputs",
+      "icons:browser",
+      "install:mac:local",
+      "lint",
+      "lint:rules",
+      "package",
+      "package:mac",
+      "package:mac:local",
+      "package:win",
+      "postinstall",
+      "preview",
+      "protocol:build",
+      "release",
+      "typecheck",
+      "verify:sessions",
+      "web",
+      "web:production"
+    ],
+    "@mako/client": [
+      "build"
+    ],
+    "@mako/control": [
+      "build",
+      "typecheck"
+    ],
+    "@mako/control-runtime": [
+      "build",
+      "typecheck"
+    ],
+    "@mako/git": [
+      "build"
+    ],
+    "@mako/host": [
+      "build"
+    ],
+    "@mako/lazy": [
+      "build"
+    ],
+    "@mako/protocol": [
+      "build"
+    ],
+    "@mako/sessions": [
+      "build"
+    ],
+    "@mako/web-client": [
+      "build"
+    ]
+  }
 }
