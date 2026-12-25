@@ -87,6 +87,9 @@ try {
   assert.deepEqual(lines(/^\[owner\] its stop has begun$/gm).length, 1, "the owner's device was asked to stop once")
   assert.deepEqual(lines(/^the owner device ended without stopping its host .*$/gm), [], "the cleanup didn't ask a device that had gone, and take its silence for a host left running")
   assert.deepEqual(lines(/^the owner device's stop failed: stopping its host .*$/gm), [`the owner device's stop failed: stopping its host ${ownerHost} here, should it still be there`], "it took the stop's answer: one that failed may have left its host")
+  // Removed once the devices that may still write in it have stopped: after the owner's stop is counted.
+  const checkoutGone = said.search(/^removed the Fin's checkout /m)
+  assert.ok(checkoutGone > said.search(/^the owner device's stop failed: stopping its host /m) && checkoutGone > said.search(/^\[watcher\] its stop has begun$/m), `the Fin's checkout goes after the devices stop: ${said.slice(-3_000)}`)
   assert.deepEqual(started().filter(alive), [], "its hosts ended")
   assert.deepEqual(folders().filter((folder) => existsSync(folder)), [], "its devices' folders are gone, their hosts' too")
   assert.deepEqual(readdirSync(data), [], "and the Fin's checkout went with the run, where the devices' data went")

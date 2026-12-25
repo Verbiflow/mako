@@ -1063,6 +1063,15 @@ async function driver(): Promise<void> {
   wholeLoop.enable()
   const cloudPort = Number(new URL(cloud.url).port)
   await cloud.account()
+  // The checkout `--fin`'s Fin works in, which goes with the run once the devices that may still write in it have
+  // stopped: registered before they start, it's undone after them (newest first).
+  const finRoot = values.fin ? mkdtempSync(join(values.root ? (mkdirSync(values.root, { recursive: true }), values.root) : tmpdir(), "fin-")) : undefined
+  if (finRoot)
+    cleanups.push(async () => {
+      if (values.keep) return
+      rmSync(finRoot, { recursive: true, force: true, maxRetries: 5 })
+      progress(`removed the Fin's checkout ${finRoot}`)
+    })
   const script = ["scripts/scorecard-sync.ts", "--role", "device"]
   const ownerRemote = values.owner === "remote"
   if (ownerRemote && !values.remote) throw new Error("--owner remote needs --remote <ssh host> and --remote-dir")
@@ -1384,12 +1393,7 @@ async function driver(): Promise<void> {
     const requests = JSON.stringify(await owner.ask("prompts")).length
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
   }
-  if (values.fin) {
-    // The checkout the Fin works in goes with the run, as the devices' folders do.
-    const finRoot = mkdtempSync(join(values.root ?? tmpdir(), "fin-"))
-    cleanups.push(async () => {
-      if (!values.keep) rmSync(finRoot, { recursive: true, force: true, maxRetries: 5 })
-    })
+  if (finRoot) {
     const report = await placedFinProof(owner, watcher, conversation, watcher.name, finRoot, () => cloud.listed(), (id) => cloud.linkOf(id)?.up, stopOwner)
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
     if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
