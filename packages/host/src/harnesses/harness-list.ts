@@ -42,7 +42,7 @@ export function commandName(command: string): string {
   return basename(command).replace(/\.(?:exe|cmd|bat|ps1|com)$/i, "").toLowerCase()
 }
 
-/** The harness whose command goes by `name` (`commandName`), or undefined. */
+/** The harness whose command goes by `name` (`commandName`), or undefined; the first on the list when two do (`agent`). */
 export function harnessNamed(name: string): HarnessId | undefined {
   return HARNESSES.find(({ runsAs }) => runsAs.executables.includes(name))?.provider
 }
