@@ -582,6 +582,12 @@ function HistoryEdge({
   )
 }
 
+/**
+ * For each conversation, the count (`readAgainCount`) its released turns' last refused load was logged at: every turn
+ * mounted is refused at once while the host can't confirm the conversation, so the log says it once per naming.
+ */
+const refusalsSaid = new Map<string | undefined, number>()
+
 function ReleasedExchange({ id, label, height, viewport, liveId, load }: {
   id: string; label: string; height: number; viewport: HTMLDivElement | null; liveId?: string; load: () => Promise<void>
 }) {
@@ -604,8 +610,14 @@ function ReleasedExchange({ id, label, height, viewport, liveId, load }: {
     }).catch(error => {
       const message = error instanceof Error ? error.message : String(error)
       setFailed(true)
-      if (unrepairedRead(message)) setAgain(askedAt)
-      console.warn(`An earlier turn didn't load ${JSON.stringify({ error: message })}`)
+      if (!unrepairedRead(message)) {
+        console.warn(`An earlier turn didn't load ${JSON.stringify({ error: message })}`)
+        return
+      }
+      setAgain(askedAt)
+      if (refusalsSaid.get(liveId) === askedAt) return
+      refusalsSaid.set(liveId, askedAt)
+      console.warn(`Earlier turns wait for the account's list ${JSON.stringify({ id: liveId, error: message })}`)
     })
   }, [load, liveId])
   useEffect(() => again === undefined ? undefined : whenReadAgain(liveId, again, fetch), [again, liveId, fetch])
