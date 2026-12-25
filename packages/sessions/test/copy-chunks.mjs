@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
@@ -10,6 +11,7 @@ import { NativeStores } from "../dist/read-only-sqlite.js"
 import { statRecord } from "../dist/record-files.js"
 import { Chunker } from "../dist/record-chunks.js"
 import { RecordStore } from "../dist/record-store.js"
+import { ChunkListIndex } from "../dist/record-store-core.js"
 import { RecordSync } from "../dist/record-sync.js"
 import { MemoryRemote } from "./memory-remote.mjs"
 
@@ -450,6 +452,20 @@ test("a push's end judges what it carried in the store's turn, as the store stan
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
+})
+
+test("a chunk list's index finds exactly the hashes it names, however alike their first bytes", () => {
+  const hash = (name) => createHash("sha256").update(name).digest()
+  // Hashes that share their first six bytes with another and differ after: the index's first look matches them.
+  const alike = (base, last) => Buffer.concat([base.subarray(0, 31), Buffer.from([last])])
+  const named = Array.from({ length: 300 }, (_, each) => hash(`named ${each}`))
+  const twin = hash("twin")
+  named.push(twin, alike(twin, twin[31] ^ 1), named[7])
+  const index = new ChunkListIndex(Buffer.concat(named))
+  const others = [...Array.from({ length: 300 }, (_, each) => hash(`other ${each}`)), alike(twin, twin[31] ^ 2), alike(named[3], named[3][31] ^ 1)]
+  const list = Buffer.concat([...others, ...named])
+  const expected = new Set(named.map((each) => each.toString("hex")))
+  for (let at = 0; at < list.length; at += 32) assert.equal(index.has(list, at), expected.has(list.subarray(at, at + 32).toString("hex")), `the hash at ${at}`)
 })
 
 /** A copy's store as a build that kept every version left it: `count` versions, the account holding the `held`th. */
