@@ -52,7 +52,8 @@ as the boot arrives, before the host has answered it (the desk listens before it
 the one Restart Mako is for, doesn't keep that window from hearing it. A window that closes before it answers can't
 save any more, so its going is its word. A window whose page never boots still holds the close to its deadline. A
 close that fails leaves every window open, each saying why. It is over then: a window opened since isn't asked its
-request, and the next Quit asks again.
+request, and the next Quit asks again. A shared preview that finds another host in its profile's place closes the same
+way, and a failure there is logged and leaves it open too.
 
 Restart Mako on a window whose host stays lost (`mako:restart-client`) is that same close, then a restart of the
 client. Once every window has saved, it looks at the profile's host and ends one that answers nothing (`endHungHost`
@@ -62,7 +63,8 @@ ended (a missing or broken module included). The relaunch waits for that step: a
 the same hung host. If the relaunch itself can't happen, it's logged and the close is undone like any failed close:
 the windows stay open and usable, and each says "Mako couldn't restart. Try Restart Mako again." A window whose link
 to its host was lost while Mako was closing tries it again then (`HostReconnect.resume`): a try that came during the
-close, while the window didn't want its host, is kept rather than dropped. Try now always tries.
+close, while the window didn't want its host, is kept rather than dropped. Try now always tries, except while Mako
+closes.
 
 An older desk, Electron or browser, closes a stream it lost before it opens the next, and a reloading page's stream
 ends with the old page, so an older desk that reconnects or reloads during a quit has gone at that gap. It has gone
