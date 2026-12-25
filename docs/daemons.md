@@ -209,7 +209,16 @@ sweep from outside can't see that push either way, and the pin keeps what it
 carries from the store's own captures meanwhile. One that only reads its
 store pins nothing, as it drops nothing. On Linux, where the lock is an
 abstract socket, the owner also leaves a file of the lock's name to be found
-by, and lets go of a lock whose file it can't make. In a burst of 180
+by, and lets go of a lock whose file it can't make. Asking never makes an
+owner's take fail. On Linux the probe connects to the socket rather than
+binding it: a refused connection means free, and a connection or a full
+backlog means held. On macOS a probe opens the file with its lock, so the owner
+makes and takes its lock under a name no probe asks about,
+`<owner>.<pid>.taking`, and only then renames it to its lock's name. The
+repack clears a taking file whose process is gone, by that pid. On Windows
+the owner makes its lock file and holds it in one open, and a probe opens
+without creating it, so before the take the probe finds no file
+(`test/record-locks.mjs`). In a burst of 180
 captures, a copy's 90 posts cost 1,483,302 bytes on main, 699,081 of them
 chunks the account held. They now cost 227,627, under twice what the
 original's posts cost for the same writes (`test/burst-cost.mjs`). Any build
