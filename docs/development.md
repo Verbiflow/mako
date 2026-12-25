@@ -360,15 +360,21 @@ counter, so `live-recovery.ts` merges a batch onto held state only within the
 epoch, and orders what hosts said by their start, then revision (`olderThan`),
 never by a clock. A reply whose order can't be established (a build before
 starts, another data root) never replaces what the window holds: the current
-host is read afresh. Nor does a read's answer of a start the stream left while
-it was out, when it can't be placed against the stream's start: taken, it said
-its own start was current again, and a second such answer dropped the stream's
-waiting batches as past, so asks the restarted host sent were never shown. A batch of another start buffers and takes a snapshot;
+host is read afresh. A batch of another start buffers and takes a snapshot;
 after it, what waited goes on if it's of a newer start or of the one the stream
 last said, and is otherwise past: replayed, it would ask the new host for a
 snapshot in its numbering forever (a window once reread one conversation every
 280 ms for an hour after a restart). An unstamped batch (an older host) still
 applies by revision. `test-prompt-delivery.tsx` covers both.
+
+A read's answer at the read's own record, of a start the stream left while it
+was out and can't be placed against the stream's start (a restart on a data
+root whose record was lost), is refused too, and the current host read afresh:
+taken, it said its own start was current again, and a second such answer
+dropped the stream's waiting batches as past, so asks the restarted host sent
+were never shown. An answer past the record is still taken, as is the answer
+to a read sent while the window held no revision (a start's), which goes to its
+caller. `test-ask-notices.ts` covers each part.
 
 What reaches the window about a live conversation goes through one door,
 `receiveLive` (`src/state/live-door.ts`): a batch, one that waited on a
