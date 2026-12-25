@@ -709,6 +709,54 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     acpStore.set({ activeKey: null })
   }
 
+  // Several reads out when the person closes a Session, another Session's read beside them; then the Session listed
+  // and opened again, which reads it itself, and closed once more during the read that follows, with reads of the
+  // first close still out: each read of the Session out at a close is closed, however many, moved since or not, and
+  // only those; the other Session's answer is taken with its ask; and a closed read's end leaves the reopened Session's
+  // reads alone (a read asked again during the open's read still goes out).
+  {
+    const key = "closed-with-reads", other = "open-beside-closed", epoch = "g1.severalroot.a"
+    const answered = async () => {
+      for (let wait = 0; wait < 6; wait += 1) await turn()
+    }
+    fresh()
+    applyLiveSnapshot(state(other, epoch, 3, [fin]))
+    acpStore.set({ activeKey: key })
+    applyLiveSnapshot(state(key, epoch, 3, [fin]))
+    const hydrating = hydrateLive(key)
+    const reads = [readBackLive(key), readBackLive(key), readBackLive(other)]
+    await turn()
+    assert.ok(acp.close(), "the person closes the Session")
+    const [hydration, readBack, lingering, beside] = bridgeReads.splice(0, 4)
+    readBack!(state(key, epoch, 4, [fin], [approval]))
+    beside!(state(other, epoch, 4, [fin], [approval]))
+    await answered()
+    assert.equal(acpStore.get().conversations[key], undefined, "a read back doesn't bring the closed Session back")
+    assert.equal(acpStore.get().conversations[other]?.revision, 4, "the other Session's answer is taken")
+    assert.equal(approvalShown(other), "approve", "with its ask")
+    // Listed and opened again: it's read, and asked again meanwhile (a reply of a start it can't place).
+    listLive([{ session: state(key, epoch, 6, [fin]).session, epoch, revision: 6, createdAt: 1 }])
+    assert.ok(acp.open(key), "opened again")
+    await turn()
+    assert.equal(bridgeReads.length, 1, "the open reads it itself")
+    applyLiveSnapshot(state(key, "LegacyClosed1", 9, [fin]))
+    hydration!(state(key, epoch, 5, [fin], [approval]))
+    assert.equal(await hydrating, false, "the first close's hydration isn't taken")
+    bridgeReads.shift()!(state(key, epoch, 6, [fin]))
+    await answered()
+    assert.equal(acpStore.get().conversations[key]?.revision, 6, "the open's read is taken")
+    assert.equal(bridgeReads.length, 1, "and the read asked again meanwhile goes out")
+    assert.ok(acp.close(), "the person closes it again")
+    bridgeReads.shift()!(state(key, epoch, 7, [fin], [approval]))
+    lingering!(state(key, epoch, 7, [fin], [approval]))
+    await Promise.all(reads)
+    await answered()
+    assert.equal(acpStore.get().conversations[key], undefined, "neither the read again nor one moved by the listing brings it back")
+    assert.equal(unseen(), 1, "the only ask said is the other Session's")
+    assert.equal(bridgeReads.length, 0, "and nothing is read again")
+    acpStore.set({ activeKey: null })
+  }
+
   // The person opens a Session again (a link to it, `openRelated`) while the read they closed it during is still out:
   // that read speaks for nothing now, so the open reads the Session itself rather than share it, and the Session opens.
   {
