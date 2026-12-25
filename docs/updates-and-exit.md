@@ -54,6 +54,13 @@ save any more, so its going is its word. A window whose page never boots still h
 close that fails leaves every window open, each saying why. It is over then: a window opened since isn't asked its
 request, and the next Quit asks again.
 
+Restart Mako on a window whose host stays lost (`mako:restart-client`) is that same close, then a restart of the
+client. Once every window has saved, it looks at the profile's host and ends one that answers nothing (`endHungHost`
+in `electron/hung-host.ts`, loaded only then, off the path to the first window), and the client opens again. A
+failure in that step is logged and the restart goes on, so the client comes back even when the host couldn't be
+ended. If the relaunch itself can't happen, the close is undone like any failed close: the windows stay usable, each
+says why, and Restart can be tried again.
+
 An older desk, Electron or browser, closes a stream it lost before it opens the next, and a reloading page's stream
 ends with the old page, so an older desk that reconnects or reloads during a quit has gone at that gap. It has gone
 only after its last stream if two are ever open at once. An older Electron desk reconnects during a quit only if it
