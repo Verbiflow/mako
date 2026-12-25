@@ -1,3 +1,5 @@
+import { basename, dirname } from "node:path"
+
 /**
  * A sealed host: one a test, a bench or a development world starts, with `MAKO_SEALED=1` in its environment. It
  * reaches no real model and no account: it starts a harness only on a model on this computer and outside the real
@@ -6,6 +8,16 @@
  * command that started it could not follow. The person's own host never has it, and reads it once per launch or request.
  */
 export const SEALED_VARIABLE = "MAKO_SEALED"
+
+/**
+ * The folders of shims a test's launch guard puts first on each child's PATH (`scripts/lib/harness-launch-check.mjs`),
+ * one by each harness's name: each checks a launch, then runs the next program of its name on the PATH. A shim with
+ * none after it stands for a harness that isn't installed.
+ */
+export const LAUNCH_GUARD_SHIMS = "mako-harness-shims-"
+
+/** Whether `path` is a launch guard's shim. */
+export const isLaunchGuardShim = (path: string): boolean => basename(dirname(path)).startsWith(LAUNCH_GUARD_SHIMS)
 
 /** Whether this process is a sealed host's. */
 export function sealedHost(): boolean {
