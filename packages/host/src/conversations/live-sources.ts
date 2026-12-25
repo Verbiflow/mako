@@ -955,8 +955,7 @@ export class LiveSources {
     const onlyOpening = uncovered.every((block) => block.type === "event" && block.setup === true)
     // A fork that hasn't opened a session of its own has only the copy it began from: its parent's record goes on past the fork.
     if (!path || !nativeId || ((!completing) && (resident.opening || resident.transferring)) || (isFork(resident.snapshot) && !binding) ||
-        resident.snapshot.session.status === "running" ||
-        resident.snapshot.requests.some((request) => request.status === "dispatching") ||
+        !recordAtRest(resident.snapshot) ||
         (!completing && resident.snapshot.blocks.length > 0 && (!binding?.includesBase || !onlyOpening)))
       return this.access.snapshot(id)
     const pending = this.refreshes.get(id)
@@ -1014,7 +1013,18 @@ export class LiveSources {
         // What the history said before keeps its objects, so the journal writes, the weights measure and the views
         // hold only the turns it gained, and nothing below compares it whole on one stretch of the loop.
         const refreshed = merged && (base ? { ...merged.base, entries: await sharedEntries(base.entries, merged.base.entries) } : merged.base)
-        const current = () => this.access.resident(id) === resident && resident.snapshot === before &&
+        // What the merge read is still what the conversation holds: every block (one added meanwhile could be what the
+        // record went on with), the page and where it came from, what it covers, its live start, what a fork's parent
+        // supplied, the ancestry, the bindings and the turns cut off; and, as when it began, no turn running or
+        // dispatching, so the record isn't going on past the blocks. Only that: a turn's request moves just after its
+        // session settles, as its merge reads the record (its run named, its checkpoint saved), and a fence on the whole
+        // snapshot threw nearly every turn's merge away. The rest (the session, usage, the requests' own fields) is the
+        // conversation's as it is when the merge lands. A completion or a recovery is of the very requests it read, so it
+        // holds them all.
+        const current = () => this.access.resident(id) === resident &&
+          (resident.snapshot === before || (!completing && recordAtRest(resident.snapshot) && resident.snapshot.base === before.base &&
+            resident.snapshot.baseSource === before.baseSource && resident.snapshot.control?.bindings === before.control?.bindings &&
+            resident.snapshot.blocks.length === before.blocks.length && sameMergeInputs(before, resident.snapshot, before.blocks.length))) &&
           resident.generation === generation && (completing || (!resident.opening && !resident.transferring)) && !this.access.admission.closed
         if (refreshed && current() &&
             ((before.baseCoveredBlocks ?? 0) !== covered || before.baseSupplied !== baseSupplied || !base || !samePage(base, refreshed))) {
@@ -1022,14 +1032,16 @@ export class LiveSources {
           // it adds (`holdBase`); the same history, moved or decoded by
           // another build, is still the one it holds.
           const sameHistory = base !== null && (before.baseCoveredBlocks ?? 0) === covered && sameEntries(base.entries, refreshed.entries)
-          const next = { ...before, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined }
+          const mergedInto = (snapshot: LiveSnapshot): LiveSnapshot =>
+            ({ ...snapshot, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined })
           // An idle read no longer stages the history. A changed record can be the first work that needs
           // a copy, so give it the same sliced write as a turn and check ownership again after yielding.
-          if (before.baseSource && storedBase(next)) {
+          if (before.baseSource && storedBase(mergedInto(resident.snapshot))) {
             await resident.journal.writeAhead(refreshed)
             if (!current()) return this.access.stamp(resident.snapshot)
           }
-          resident.snapshot = next
+          // Onto the conversation as it is now: what moved during the write is kept, not written over with what it was.
+          resident.snapshot = mergedInto(resident.snapshot)
           this.access.flush(resident)
           if (completing) { completion?.applied(); if (recovering) recovery?.applied() }
           // A block the record held before was compared then; the record standing alone is one finding.
@@ -1331,14 +1343,19 @@ function isFork(snapshot: LiveSnapshot): boolean {
   return snapshot.control?.ancestry?.kind === "fork"
 }
 
+/** A conversation no turn runs in or is dispatched to: its record isn't going on past its blocks, so a merge may read it. */
+function recordAtRest(snapshot: LiveSnapshot): boolean {
+  return snapshot.session.status !== "running" && !snapshot.requests.some((request) => request.status === "dispatching")
+}
+
 /**
  * Whether `now` merges with a history read from its session as `before` did:
- * the same blocks covered, each the same entry or its paged copy, the same
- * live start and the same turns cut off.
+ * the same blocks covered (the base's, or the `covered` its record now does),
+ * each the same entry or its paged copy, the same live start and the same
+ * turns cut off.
  */
-function sameMergeInputs(before: LiveSnapshot, now: LiveSnapshot): boolean {
-  const covered = before.baseCoveredBlocks ?? 0
-  if ((now.baseCoveredBlocks ?? 0) !== covered || now.baseLiveStart !== before.baseLiveStart || now.baseSupplied !== before.baseSupplied ||
+function sameMergeInputs(before: LiveSnapshot, now: LiveSnapshot, covered = before.baseCoveredBlocks ?? 0): boolean {
+  if ((now.baseCoveredBlocks ?? 0) !== (before.baseCoveredBlocks ?? 0) || now.baseLiveStart !== before.baseLiveStart || now.baseSupplied !== before.baseSupplied ||
       now.control?.ancestry !== before.control?.ancestry || now.blocks.length < covered) return false
   if (now.requests !== before.requests) {
     const was = cutOffRequests(before.requests)
