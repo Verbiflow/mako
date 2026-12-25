@@ -25,6 +25,8 @@ const now = () => clock++
 interface Placed { thread: ThreadId; session: SessionId; conversation: string }
 /** A journal's owner row, or none. */
 const OwnerRowSchema = z.lazy(() => z.object({ owner: z.string() }).optional())
+/** A journal's whole owner row, or none. */
+const RowSchema = z.lazy(() => z.object({ session: z.string(), thread: z.string(), owner: z.string() }).optional())
 
 /** `oneConversation`: a Thread is one conversation; off, a Thread's `+` tab is a Session of the same Thread. */
 function world(name: string, oneConversation = true) {
@@ -196,18 +198,92 @@ test("a move carries the account its Thread's journals were all launched for, an
   stray.store.claim({ operationId: randomUUID(), handoff: released(named[0]!, stray), actor: stray.store.person(), owner })
   assert.notEqual(stray.store.journalPlacement(filed.conversation)?.thread, named[0]!.thread, "it stays in the Thread it was filed in")
   assert.deepEqual(ownersAt(stray, named), [owner, undefined], "the Thread's own journal is its account's; the other Thread's stays no one's")
-  // A Session that left here in one Thread and comes back in another (moved there while it was away) is laid into the
-  // Thread it comes back in, and its journals are that Thread's account's, as they were where it came from.
-  const rehomed = world("carried-rehomed")
-  const away = rehomed.launch()
+  for (const each of [source, same, other, stray]) each.store.close()
+})
+
+test("a Session that comes back in another Thread than it left in is listed there for its account, whatever row it had", () => {
+  const source = world("rehomed-from", false)
+  const rowAt = (path: string, placed: Placed, account: string) => {
+    const db = new DatabaseSync(path)
+    db.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(placed.conversation, placed.session, placed.thread, account)
+    db.close()
+  }
+  const rowOf = (path: string, conversation: string) => {
+    const db = new DatabaseSync(path, { readOnly: true })
+    const row = RowSchema.parse(db.prepare("SELECT session, thread, owner FROM journal_accounts WHERE conversation = ?").get(conversation))
+    db.close()
+    return row
+  }
+  /**
+   * Thread B's one Session leaves this device (its journal held as `held` says, or for none), and comes back inside
+   * Thread A, which began on the source as `owner`'s: moved there while it was away. Claimed as `signedIn`.
+   */
+  const rehome = (name: string, held: string | undefined, signedIn: string | undefined) => {
+    const here = world(name)
+    const away = here.launch()
+    if (held) rowAt(here.path, away, held)
+    const leaving = MoveIdSchema.parse(randomUUID())
+    here.store.beginMove({ move: leaving, thread: away.thread, target: source.store.self, actor: here.store.person() })
+    const left = here.store.release({ operationId: randomUUID(), move: leaving, actor: here.store.person() }).sessions[0]!
+    const joined = source.launch()
+    rowAt(source.path, joined, owner)
+    const move = MoveIdSchema.parse(randomUUID())
+    source.store.beginMove({ move, thread: joined.thread, target: here.store.self, actor: source.store.person() })
+    const back = source.store.release({ operationId: randomUUID(), move, actor: source.store.person() })
+    assert.equal(back.account, owner)
+    const handoff = { ...back, sessions: [...back.sessions, { ...left, position: back.sessions.length, generation: left.generation + 2 }] }
+    here.store.claim({ operationId: randomUUID(), handoff, actor: here.store.person(), ...(signedIn && { owner: signedIn }) })
+    assert.equal(here.store.journalPlacement(away.conversation)?.thread, joined.thread, "the Session is laid into the Thread it came back in")
+    const listed = () => here.store.publication(owner).sessions
+    return { here, away, joined, listed }
+  }
+
+  // Held for no account here: the account the Thread left as owns it, and the Thread is listed whole.
+  const unowned = rehome("rehomed-unowned", undefined, owner)
+  assert.ok(unowned.listed().has(unowned.joined.session) && unowned.listed().has(unowned.away.session), "listed, the Session that moved in too")
+  assert.deepEqual(rowOf(unowned.here.path, unowned.away.conversation), { session: unowned.away.session, thread: unowned.joined.thread, owner })
+
+  // Already the account's here, from its launch: its row follows it to the Thread it came back in.
+  const owned = rehome("rehomed-owned", owner, owner)
+  assert.ok(owned.listed().has(owned.joined.session) && owned.listed().has(owned.away.session), "listed: the account's row now names where it is")
+  assert.deepEqual(rowOf(owned.here.path, owned.away.conversation), { session: owned.away.session, thread: owned.joined.thread, owner })
+
+  // Another account's here: it stays that account's, where it was, and the Thread isn't this account's to list.
+  const others = rehome("rehomed-others", "other", owner)
+  assert.deepEqual(rowOf(others.here.path, others.away.conversation), { session: others.away.session, thread: others.away.thread, owner: "other" }, "another account's row stays theirs")
+  assert.ok(!others.listed().has(others.joined.session), "and the Thread holding it isn't listed for this account")
+
+  // A row a claim from before left naming the Thread it was in (claimed with no account read): healed at the next pass,
+  // from this store's own record of the move it took, and the Thread is listed.
+  const stale = rehome("rehomed-stale", owner, undefined)
+  // The Thread's own journal the account's here, as the person's review would make it: only the stale row is in the way.
+  rowAt(stale.here.path, stale.joined, owner)
+  assert.equal(rowOf(stale.here.path, stale.away.conversation)?.thread, stale.away.thread, "the row still names the Thread it left in")
+  assert.ok(!stale.listed().has(stale.away.session) && !stale.listed().has(stale.joined.session), "so the Thread it came back in isn't listed")
+  assert.equal(stale.here.store.followArrivedOwners(owner), 1, "the pass points the account's row at where the journal is")
+  assert.equal(stale.here.store.followArrivedOwners(owner), 0, "and does nothing the second time")
+  assert.ok(stale.listed().has(stale.away.session) && stale.listed().has(stale.joined.session), "the Thread is listed whole")
+  assert.equal(stale.here.store.followArrivedOwners("other"), 0, "another account's pass moves nothing of this one's")
+  // The pass owns nothing new: claimed while signed out, a journal held for no one stays so.
+  const signedOut = rehome("rehomed-signed-out", undefined, undefined)
+  assert.equal(signedOut.here.store.followArrivedOwners(owner), 0, "nothing to follow")
+  assert.equal(rowOf(signedOut.here.path, signedOut.away.conversation), undefined, "and nothing owned")
+
+  // A journal filed here under a Session the handoff doesn't name it under stays as it was, though it's in the Thread.
+  const split = world("rehomed-split", false)
+  const first = split.launch()
+  const second = split.register(split.facts({ session: split.store.createSession({ operationId: randomUUID(), thread: first.thread, actor: split.store.person() }).session }))
   const leaving = MoveIdSchema.parse(randomUUID())
-  rehomed.store.beginMove({ move: leaving, thread: away.thread, target: other.store.self, actor: rehomed.store.person() })
-  const left = rehomed.store.release({ operationId: randomUUID(), move: leaving, actor: rehomed.store.person() }).sessions[0]!
-  const joined = thread(owner, owner)
-  const back = released(joined[0]!, rehomed)
-  const withMoved = { ...back, sessions: [...back.sessions, { ...left, position: back.sessions.length, generation: left.generation + 2 }] }
-  rehomed.store.claim({ operationId: randomUUID(), handoff: withMoved, actor: rehomed.store.person(), owner })
-  assert.equal(rehomed.store.journalPlacement(away.conversation)?.thread, joined[0]!.thread, "the Session is laid into the Thread it came back in")
-  assert.deepEqual(ownersAt(rehomed, [away]), [owner], "and its journal is that Thread's account's, as it was there")
-  for (const each of [source, same, other, stray, rehomed]) each.store.close()
+  split.store.beginMove({ move: leaving, thread: first.thread, target: source.store.self, actor: split.store.person() })
+  const left = split.store.release({ operationId: randomUUID(), move: leaving, actor: split.store.person() })
+  const firstSession = left.sessions.find((each) => each.id === first.session)!
+  // There, the second Session was folded into the first: the handoff names both journals under the first.
+  const folded = {
+    ...left, move: MoveIdSchema.parse(randomUUID()), source: source.store.self, target: split.store.self, account: owner,
+    sessions: [{ ...firstSession, journals: [first.conversation, second.conversation], generation: firstSession.generation + 2 }],
+  }
+  split.store.claim({ operationId: randomUUID(), handoff: folded, actor: split.store.person(), owner })
+  assert.equal(rowOf(split.path, first.conversation)?.owner, owner, "the journal under the Session it's named under is the account's")
+  assert.equal(rowOf(split.path, second.conversation), undefined, "the one filed under a Session the handoff doesn't name stays as it was")
+  for (const each of [source, unowned.here, owned.here, others.here, stale.here, signedOut.here, split]) each.store.close()
 })
