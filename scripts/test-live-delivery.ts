@@ -310,6 +310,9 @@ try {
   assert.deepEqual(delivery.blocks.map((block) => block.type === "text" ? block.id : block.type), ["user", "t2", "t4"])
   assert.deepEqual(deliverLiveUpdates(said, [{ kind: "text", id: "n1", text: "Another thing" }, { kind: "retract", ids: ["n1"] }]).withdrawn, [],
     "and none it added")
+  // Next to one withdrawn before it, a block moved into that one's place: it began one further on.
+  assert.deepEqual(deliverLiveUpdates(said, [{ kind: "retract", ids: ["t2"] }, { kind: "retract", ids: ["t3"] }]).withdrawn, [2, 3],
+    "two retracts of blocks side by side name both where they began")
 }
 
 console.log("Live delivery: every harness's growing calls travel and persist as their new end, and receivers match the host")
