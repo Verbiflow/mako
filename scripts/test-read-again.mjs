@@ -97,8 +97,20 @@ async function check() {
     }
   }
   const words = "[...document.querySelectorAll('[data-live-conversation]')].map((node) => node.innerText).join('\\n')"
-  // What a read refused during a repair says while it waits to be asked again.
+  // What a read refused during a repair says while it waits to be asked again, and once that repair stalled.
   const refusal = /catching up with the account/
+  const stalledWords = /couldn’t catch up with the account/
+  // Waits in Node until `check` (an async function) holds.
+  const untilHeld = async (check, label) => {
+    const deadline = Date.now() + 20_000
+    while (!(await check())) {
+      if (Date.now() > deadline) {
+        await capture("failure")
+        throw new Error(`Condition timed out: ${label}`)
+      }
+      await wait(30)
+    }
+  }
 
   // A chart in one of the Studio's Threads, in the call that read it among the turn's reads. `setUp` runs in the page
   // before the chart is asked for.
@@ -141,7 +153,7 @@ async function check() {
       assert.match(said, refusal, `${what} says what it waits for`)
     }
     assert.equal(await evaluate("document.querySelectorAll('[data-live-conversation] [data-media-unavailable]').length"), 0, `${what} isn't shown as broken`)
-    assert.equal(await evaluate(`[...document.querySelectorAll('[data-live-conversation] button')].filter((node) => /^Retry/.test(node.getAttribute("aria-label") ?? node.title ?? "")).length`), 0, `${what} offers nothing to press`)
+    assert.equal(await evaluate(`[...document.querySelectorAll('[data-live-conversation] button')].filter((node) => /^(Retry|Refresh)/.test(node.getAttribute("aria-label") ?? node.title ?? "")).length`), 0, `${what} offers nothing to press`)
   }
 
   await openChart("&repairing")
@@ -215,8 +227,37 @@ async function check() {
   await evaluate("window.awayScene.repaired(), true")
   await until(`!${refusal}.test(${words}) && !document.querySelector('[data-live-conversation] [data-media-waiting]')`, "the page and the table read once the repair completed")
   assert.doesNotMatch(await evaluate(words), /could not be read|unavailable/, "both read")
+  assert.ok(await evaluate(`Boolean(${table}.querySelector('[aria-label="Refresh refunds.csv"]'))`), "the table offers its Refresh again once read")
   await capture("page-and-table-after-repair")
   console.log("A page and a table refused while the listing was repaired wait on cards with nothing to press, then read by themselves")
+
+  // The same, but the host's read of the list stalls while they wait (the account's devices can't be read, say): both
+  // say this computer couldn't catch up, and each offers to try again, which reads the list again. Once that completes
+  // the repair, both read, the one not pressed too.
+  await navigate(window, `${base}?mock&cloud=signed-in&app=away-device&repairing&theme=dark`)
+  await until(`Boolean(${runbookRow})`, "the Studio's runbook Thread in the rail")
+  await evaluate(`${runbookRow}.click(), true`)
+  await until(`Boolean(${button("Read a file")})`, "the runbook turn's reads")
+  await evaluate(`${button("Read a file")}.click(), true`)
+  await until(`Boolean(${button("refunds-runbook.html")})`, "the call that opened the runbook")
+  await evaluate(`${button("refunds-runbook.html")}.click(), true`)
+  await until(`Boolean(document.querySelector('[data-live-conversation] [data-media-waiting]')) && ${refusal}.test(${table}?.innerText ?? "")`, "the page and the table waiting")
+  await evaluate("window.awayScene.stall(), true")
+  const pageCard = "document.querySelector('[data-live-conversation] [data-media-unavailable]')"
+  await until(`${stalledWords}.test(${pageCard}?.innerText ?? "") && ${stalledWords}.test(${table}?.innerText ?? "")`, "the page and the table say the repair stalled")
+  assert.equal(await evaluate("document.querySelectorAll('[data-live-conversation] [data-media-waiting]').length"), 0, "nothing says it loads by itself")
+  assert.ok(await evaluate(`Boolean(${pageCard}.querySelector('button[aria-label="Retry preview of refunds-runbook.html"]'))`), "the page offers to try again")
+  assert.ok(await evaluate(`Boolean(${table}.querySelector('[aria-label="Retry refunds.csv"]'))`), "the table offers to try again")
+  await wait(500)
+  await capture("page-and-table-repair-stalled")
+  // Tried again while the list still can't be read: stalled again, still offering it.
+  await evaluate(`${table}.querySelector('[aria-label="Retry refunds.csv"]').click(), true`)
+  await until(`${stalledWords}.test(${table}?.innerText ?? "") && Boolean(${table}.querySelector('[aria-label="Retry refunds.csv"]'))`, "the table stalled again, still offering to try again")
+  await evaluate("window.awayScene.heal(), true")
+  await evaluate(`${table}.querySelector('[aria-label="Retry refunds.csv"]').click(), true`)
+  await until(`!${stalledWords}.test(${words}) && !${refusal}.test(${words}) && !document.querySelector('[data-live-conversation] [data-media-unavailable], [data-live-conversation] [data-media-waiting]')`, "the page and the table read once the list was read again")
+  await capture("page-and-table-after-stalled-repair")
+  console.log("A page and a table waiting on a repair that stalled offer to try again, which reads the list again, then both read")
 
   // An earlier page of a long Thread, asked for as the reader reaches the top. `setUp` runs in the page once it's open.
   const long = "10a90000-0001-4000-8000-0000000010a9"
@@ -436,6 +477,123 @@ async function check() {
   await wait(1_000)
   await capture("view-after-repair")
   console.log("A Thread opened again during a repair says it's catching up, asks nothing on a batch but again on an account change, and reads once the repair completes")
+
+  // Each view read of the long Thread is counted.
+  const countViews = `(() => {
+    const read = window.mako.liveRead
+    window.__views = 0
+    window.mako.liveRead = (id, input) => {
+      if (id === ${JSON.stringify(long)} && input?.kind === "snapshot") window.__views++
+      return read(id, input)
+    }
+    return true
+  })()`
+  const views = () => evaluate("window.__views")
+  const viewsRefused = () => warnings.filter((line) => /A conversation's view waits for the account's list/.test(line)).length
+  const revision = `import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[${JSON.stringify(long)}]?.revision)`
+  // Let go of and opened again during a repair, the long Thread's view is refused: it waits, with nothing held.
+  const waitForView = async () => {
+    await showLong("&repairing&cloud=signed-in")
+    await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
+    await until(`import('/src/state/live-recovery.ts').then(({ unloadLive }) => unloadLive(${JSON.stringify(long)}))`, "the long Thread let go of")
+    await evaluate(countViews)
+    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
+    await until(`${refusal}.test(${viewWaiting}?.innerText ?? "")`, "the pane says it's catching up")
+  }
+
+  // Drawn during a repair, the long Thread's view is refused: read again as it opened, or, when the window opened it
+  // as it loaded (it was the last shown), as a batch it can't merge (it skips a revision) asks for it.
+  const drawnWaits = async () => {
+    const refused = viewsRefused()
+    await showLong("&repairing&cloud=signed-in")
+    await evaluate("window.longScene.gap(), true")
+    await untilHeld(async () => viewsRefused() > refused, "the drawn Thread's view refused")
+  }
+
+  // So it waits, still drawn, with no line over what it draws. Batches it can't merge meanwhile ask nothing, and the
+  // repair's naming reads the view once, which brings the Thread to where its stream is.
+  {
+    await drawnWaits()
+    await evaluate(countViews)
+    await wait(1_000)
+    assert.ok(await evaluate(`${held}.then((count) => count > 0)`), "the Thread still drawn")
+    assert.equal(await evaluate(`Boolean(${viewWaiting})`), false, "no catching-up line over what it draws")
+    assert.equal(await evaluate("document.querySelectorAll('[data-live-conversation] [data-mend]').length"), 0, "nothing to press")
+    await capture("drawn-view-waiting-during-repair")
+    await evaluate("(window.longScene.gap(), true)")
+    const through = await evaluate("window.longScene.gap()")
+    await wait(1_500)
+    assert.equal(await views(), 0, "batches meanwhile ask for nothing")
+    await evaluate("window.longScene.repaired(), true")
+    await until(`${revision}.then((at) => at === ${through})`, "the view read once named, where the stream is")
+    await wait(1_500)
+    assert.equal(await views(), 1, "the naming reads the view once")
+    assert.equal(await evaluate(`Boolean(${viewWaiting})`), false, "no catching-up line once read")
+    assert.ok(await evaluate(`${held}.then((count) => count > 0)`), "the Thread still drawn once read")
+    console.log("A drawn Thread waits for its view during a repair with no line over it, asks nothing on later batches, and reads once named")
+  }
+
+  // Waiting for its view with nothing held, the long Thread is left for another, so it isn't on screen when the
+  // repair is named: nothing reads it then.
+  {
+    await waitForView()
+    const asked = await views()
+    await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
+    await evaluate("window.longScene.repaired(), true")
+    await wait(1_500)
+    assert.equal(await views(), asked, "the naming reads nothing that isn't on screen")
+    console.log("A Thread waiting off screen with nothing held reads nothing when the repair is named")
+  }
+
+  // Waiting for its view while drawn, the long Thread is left for another before the repair is named: nothing reads it
+  // then, but it no longer waits, so a batch it can't merge afterwards asks for its view, once.
+  {
+    await drawnWaits()
+    await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
+    await evaluate(countViews)
+    await evaluate("window.longScene.repaired(), true")
+    await wait(1_500)
+    assert.equal(await views(), 0, "the naming reads nothing that isn't on screen")
+    const through = await evaluate("window.longScene.gap()")
+    await until(`${revision}.then((at) => at === ${through})`, "the view asked for by a batch after the naming")
+    await wait(1_500)
+    assert.equal(await views(), 1, "the batch asks for the view once")
+    console.log("A drawn Thread waiting off screen when the repair is named reads nothing then, and its next batch it can't merge asks for its view once")
+  }
+
+  // Closed while it waits, the window forgets the wait: the host forgets a closed reader's refusal and never names it.
+  {
+    await waitForView()
+    const before = await evaluate(waitingNow)
+    await evaluate("import('/src/state/acp.ts').then(({ acp }) => acp.close())")
+    await until(`import('/src/state/acp-state.ts').then(({ acpStore }) => !acpStore.get().conversations[${JSON.stringify(long)}])`, "the long Thread closed")
+    assert.equal(await evaluate(waitingNow), before - 1, "closed, nothing waits for its naming")
+    console.log("A Thread closed while it waits for its view no longer waits for its naming")
+  }
+
+  // The host's read of the list stalls while the long Thread's view waits: the pane says this computer couldn't catch up
+  // and offers to try again, which reads the list again. Stalled again, it still offers it; once a read of the list
+  // completes the repair, the view is read.
+  {
+    await waitForView()
+    const mend = `[...document.querySelectorAll('[data-mend]')].find((node) => ${stalledWords}.test(node.innerText))`
+    await evaluate("window.longScene.stall(), true")
+    await until(`Boolean(${mend})`, "the pane says the repair stalled")
+    assert.equal(await evaluate(`Boolean(${viewWaiting})`), false, "it no longer says it loads by itself")
+    assert.equal(await evaluate(`${mend}.querySelector('button')?.innerText`), "Try again")
+    await capture("view-repair-stalled")
+    const asked = await views()
+    await evaluate(`${mend}.querySelector('button').click(), true`)
+    await until(`window.__views > ${asked} && Boolean(${mend})`, "tried again and stalled again, still offering it")
+    assert.equal(await evaluate(held), 0, "nothing held while it can't be read")
+    await evaluate("window.longScene.heal(), true")
+    await evaluate(`${mend}.querySelector('button').click(), true`)
+    await until(`${held}.then((count) => count > 0)`, "the view read once the list was read again")
+    await until(`!${mend} && !${viewWaiting}`, "nothing said once read")
+    await wait(1_000)
+    await capture("view-after-stalled-repair")
+    console.log("A view waiting on a repair that stalled offers to try again, which reads the list again, then reads")
+  }
 
   // A turn the window let go of, read again as the reader scrolls back down to it during a repair.
   const releasedTurns = `import('/src/state/acp-state.ts').then(({ acpStore }) => acpStore.get().conversations[${JSON.stringify(long)}]?.releasedTurns?.length ?? 0)`
