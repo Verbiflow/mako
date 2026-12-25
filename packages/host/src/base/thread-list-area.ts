@@ -26,8 +26,12 @@ const STILL_FAILING_SAID = new Map(Object.entries({
 function failing(read: Extract<ListRead, { failed: string }>) {
   // An answer this build can't read is fixed by another build, whatever reads the list again.
   if (read.failed === "unreadable") return { ...FAILING_SAID.has(read.failed) && { said: FAILING_SAID.get(read.failed) }, fix: "update" as const }
+  // The cloud's own time to ask again reads it then; once every other sign is spent, the person needn't wait for it.
   if (read.retryMs !== undefined)
-    return { said: `The Mako cloud is busy, so your other devices' Threads aren't listed yet. It asked to be asked again in ${Math.max(1, Math.round(read.retryMs / 1000))} s, and Mako reads the list then.` }
+    return {
+      said: `${read.signsLeft ? "The Mako cloud is busy, so your other devices' Threads aren't listed yet." : STILL_FAILING_SAID.get("busy")} It asked to be asked again in ${Math.max(1, Math.round(read.retryMs / 1000))} s, and Mako reads the list then.`,
+      ...!read.signsLeft && { fix: "read-again" as const },
+    }
   const said = (read.signsLeft ? FAILING_SAID : STILL_FAILING_SAID).get(read.failed)
   return { ...said !== undefined && { said }, ...!read.signsLeft && { fix: "read-again" as const } }
 }

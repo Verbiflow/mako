@@ -430,7 +430,8 @@ when the list's last read failed while the cloud failed other calls the same way
 failing) does the cloud answering again give each sign its read back, once. A refusal, an answer this build can't read,
 or a list that failed while the rest answered is the list's own, so another route failing and answering again, as a
 polled one may every 45 s, never reads it. A busy cloud that says when to ask again (`Retry-After`) is read again then:
-its own time, not a guess. Failing another way starts a new run with its own reads, and another account's list starts
+its own time, not a guess. That time is one more sign, spent like the others, so a cloud that keeps saying "now" is
+read once more, not back to back; and once only a long wait is left, the person can read it now. Failing another way starts a new run with its own reads, and another account's list starts
 afresh. A change reads the list too, whatever the kind: a new link, a wake, the network changing, a gap, another
 account or a relist. A read the heartbeat alone repeated would go every 5 s while this Mac's ownership waits, and one on
 every answer would go as often as the host calls the cloud.

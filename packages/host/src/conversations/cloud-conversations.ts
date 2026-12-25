@@ -583,16 +583,20 @@ export async function folderRepository(git: { output(cwd: string, args: readonly
  * windows as its own conversations' do. The Thread keeps every event, so a Mac that slept catches up from the last
  * one it relayed; nothing here wakes a machine except a call to it.
  */
-/** A sign that a list read that failed may go now (`CloudConversations.#cure`). */
-type ListCure = "pong" | "answer" | "word"
+/**
+ * A sign that a list read that failed may go now (`CloudConversations.#cure`): `after` is the time a busy cloud said to
+ * ask again (its Retry-After) coming.
+ */
+type ListCure = "pong" | "answer" | "word" | "after"
 
 /**
  * Which signs may cure each way a list read fails. The link's heartbeat answering says only that the cloud answers, so
  * it's a cure only for no answer or a busy cloud; the cloud answering another call, or relaying a change, says its
  * service works, which may be what a refusal or an answer this build couldn't read lacked too (a cloud that changed).
+ * A busy cloud's own time to ask again is one more, as spent as the others once its read fails.
  */
 function listCures(kind: CloudFailure): readonly ListCure[] {
-  return kind === "unreachable" || kind === "busy" ? ["pong", "answer", "word"] : ["answer", "word"]
+  return kind === "busy" ? ["pong", "answer", "word", "after"] : kind === "unreachable" ? ["pong", "answer", "word"] : ["answer", "word"]
 }
 
 /** How the list's reads fail in a row (`CloudConversations.#listFailure`). */
@@ -4403,15 +4407,17 @@ export class CloudConversations {
     const tried = last?.kind === kind ? last.tried : new Set<ListCure>()
     const failed: ListFailure = { kind, since: last?.since ?? Date.now(), reads: (last?.reads ?? 0) + 1, tried, at: performance.now(),
       downWith: this.#cloudDown === kind }
-    if (retryMs !== undefined && !this.#closed) {
-      failed.retry = setTimeout(() => {
-        if (this.#listFailure === failed) void this.#readList()
-      }, retryMs)
+    // Its time is a sign like the others: a read it gave that fails busy again, saying a time again, doesn't wait on that
+    // one, so a cloud that keeps saying "now" is read once more, not back to back.
+    const waits = retryMs !== undefined && listCures(kind).includes("after") && !tried.has("after") && !this.#closed
+    if (waits) {
+      failed.retry = setTimeout(() => this.#cure("after"), retryMs)
       failed.retry.unref()
     }
     this.#listFailure = failed
-    const signsLeft = listCures(kind).some((sign) => !tried.has(sign))
-    this.#options.readings?.listRead({ failed: kind, error: words, reads: failed.reads, failingMs: Date.now() - failed.since, signsLeft, ...retryMs !== undefined && { retryMs } })
+    // What else can read it again: once nothing but a long wait is left, the person can read it now.
+    const signsLeft = listCures(kind).some((sign) => sign !== "after" && !tried.has(sign))
+    this.#options.readings?.listRead({ failed: kind, error: words, reads: failed.reads, failingMs: Date.now() - failed.since, signsLeft, ...waits && { retryMs } })
   }
 
   /** The list stands read, or for no account: no failure, no sign held, and no read the cloud's time asked for. */

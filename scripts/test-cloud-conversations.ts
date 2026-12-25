@@ -5715,6 +5715,74 @@ test("a busy cloud's Retry-After reads the list again then, and a list no sign i
   }
 })
 
+for (const [name, retryMs] of [["now", 0], ["in a day", 86_400_000]] as const)
+  test(`a busy cloud that keeps saying to ask again ${name} has its time read once, never back to back`, async () => {
+    const machine = await cloudMachine()
+    const myDevice = await machine.account.deviceId()
+    let reads = 0
+    machine.account.sessionListings = async () => {
+      reads += 1
+      throw new CloudAccountError("The Mako cloud is busy just now.", "busy", retryMs)
+    }
+    machine.account.devices = async () => ({ devices: [], current: myDevice! })
+    machine.account.onThreadListings = () => () => {}
+    machine.account.onAccountAnswered = () => () => {}
+    machine.account.onCloudRequest = () => () => {}
+    const readings = new SyncRecorder()
+    const areas = new SyncAreas()
+    const stopKeeping = areas.follow()
+    followThreadList(readings)
+    try {
+      const { router } = conversations(machine.account, join(testScratch("mako-list-retry-storm-"), "conversations.json"), undefined, undefined, readings)
+      await router.start()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      assert.equal(reads, retryMs === 0 ? 2 : 1, "its time is one sign: the read it gave failing busy again doesn't wait on the next")
+      await router.dispose()
+    } finally {
+      stopKeeping()
+    }
+  })
+
+test("a busy cloud's long wait, once every other sign is spent, offers the person a read now", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  let reads = 0
+  machine.account.sessionListings = async () => {
+    reads += 1
+    // The last sign's read: ask again in an hour.
+    throw new CloudAccountError("The Mako cloud is busy just now.", "busy", reads === 4 ? 3_600_000 : undefined)
+  }
+  machine.account.devices = async () => ({ devices: [], current: myDevice! })
+  let tell: ((heard: AccountListNotice) => void) | undefined
+  let answered: (() => void) | undefined
+  let requested: ((call: CloudCall) => void) | undefined
+  machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
+  machine.account.onAccountAnswered = (listener) => ((answered = listener), () => {})
+  machine.account.onCloudRequest = (listener) => ((requested = listener), () => {})
+  const readings = new SyncRecorder()
+  const areas = new SyncAreas()
+  const stopKeeping = areas.follow()
+  followThreadList(readings)
+  const area = () => areas.readings().areas.find((each) => each.area === "thread-list")
+  const failed = (count: number) => area()?.failing?.count === count
+  try {
+    const { router } = conversations(machine.account, join(testScratch("mako-list-long-wait-"), "conversations.json"), undefined, undefined, readings)
+    await router.start()
+    await until("the first read failed", () => failed(1))
+    answered?.()
+    await until("the pong's read failed", () => failed(2))
+    requested?.({ route: "rules.read", outcome: "ok", status: 200, ms: 0 })
+    await until("the answer's read failed", () => failed(3))
+    tell?.({ seq: 2, event: { type: "device-quiet", deviceId: "3b7d9f1a-2c4e-4a6b-8d0f-1e3a5c7e9b2d", since: "2026-12-24T09:00:00.000Z" } })
+    await until("the word's read failed, asking for an hour", () => failed(4))
+    assert.match(area()?.failing?.said ?? "", /asked to be asked again/, "it says the cloud's own time")
+    assert.equal(area()?.failing?.fix, "read-again", "and offers the read now rather than an hour's wait with nothing to press")
+    await router.dispose()
+  } finally {
+    stopKeeping()
+  }
+})
+
 test("another account's list starts afresh: the old account's spent signs and failures go with it", async () => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()

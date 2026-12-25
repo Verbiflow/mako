@@ -242,10 +242,16 @@ try {
     // Every sign had its read: it says the cloud answers the rest, and offers the one fix rather than promise a read.
     recorder.listRead({ failed: "unreachable", error: "fetch failed", reads: 2, failingMs: 0, signsLeft: false })
     assert.deepEqual({ fix: threadList()?.failing?.fix, said: threadList()?.failing?.said }, { fix: "read-again", said: "The list of your other devices' Threads doesn't arrive, though the Mako cloud answers other calls." })
-    // A busy cloud that said when: that's when it's read, and nothing is offered.
-    recorder.listRead({ failed: "busy", error: "busy", reads: 2, failingMs: 0, signsLeft: false, retryMs: 30_000 })
+    // A busy cloud that said when: that's when it's read, and nothing is offered while another sign may come.
+    recorder.listRead({ failed: "busy", error: "busy", reads: 2, failingMs: 0, signsLeft: true, retryMs: 30_000 })
     assert.deepEqual({ fix: threadList()?.failing?.fix, said: threadList()?.failing?.said },
       { fix: undefined, said: "The Mako cloud is busy, so your other devices' Threads aren't listed yet. It asked to be asked again in 30 s, and Mako reads the list then." })
+    // Its time is all that's left: the person needn't wait for it.
+    recorder.listRead({ failed: "busy", error: "busy", reads: 3, failingMs: 0, signsLeft: false, retryMs: 3_600_000 })
+    assert.deepEqual({ fix: threadList()?.failing?.fix, said: threadList()?.failing?.said }, {
+      fix: "read-again",
+      said: "The Mako cloud is still too busy to list your other devices' Threads, though it answers other calls. It asked to be asked again in 3600 s, and Mako reads the list then.",
+    })
     recorder.listRead({ failed: "unreadable", error: "This version of Mako can't read the Mako cloud's answer.", reads: 2, failingMs: 0, signsLeft: true })
     assert.equal(threadList()?.failing?.fix, "update", "an answer this build can't read is fixed by another build")
     assert.equal(threadList()?.failing?.said, "This version of Mako can't read your account's list of Threads.", "said plainly, promising no update")
