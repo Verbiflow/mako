@@ -153,6 +153,7 @@
     "bench:sync-latency": "npm run -s build:electron 1>&2 && tsx --tsconfig tsconfig.scripts.json scripts/bench-sync-latency.ts",
     "test:scorecard": "tsx scripts/test-scorecard-peer.ts && tsx scripts/test-scorecard-sweep.ts && tsx scripts/test-scorecard-device.ts && tsx scripts/test-scorecard-driver.ts && tsx scripts/test-scorecard-command.ts && tsx scripts/test-scorecard-tunnel.ts",
     "scorecard:sync": "npm run -s build:electron 1>&2 && node --import tsx scripts/scorecard-sync.ts",
+    "test:scorecard-rail-open": "tsx scripts/test-scorecard-rail-open.ts",
     "bench:session-uploads": "tsx scripts/bench-session-uploads.ts",
     "bench:agents-follow": "node --expose-gc --import tsx scripts/bench-agents-follow.ts",
     "bench:checkpoint-cost": "tsx scripts/bench-checkpoint-cost.ts",
