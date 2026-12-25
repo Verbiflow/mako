@@ -22,13 +22,13 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /** What this test started besides its devices' own stops, ended however it goes. */
 const children: ReturnType<typeof spawn>[] = []
 
-async function start(more: string[] = []): Promise<{ it: Peer; folder: string; channel: Channel; said: () => string; saidAll: Promise<string> }> {
+async function start(more: string[] = [], { pingMs }: { pingMs?: number } = {}): Promise<{ it: Peer; folder: string; channel: Channel; said: () => string; saidAll: Promise<string> }> {
   const channel = spawned(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--role", "device", "--root", base, ...more], { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" })
   let log = ""
   channel.log?.on("data", (chunk: Buffer) => void (log += chunk.toString()))
   /** All it said on stderr, once that has closed: it has ended. */
   const saidAll = new Promise<string>((resolve) => void (channel.log ? channel.log.once("close", () => resolve(log)) : resolve(log)))
-  const it = await peer("device", channel)
+  const it = await peer("device", channel, { pingMs })
   // It says its folder on stderr just before it's ready, which may be read just after.
   for (const deadline = Date.now() + 5_000; !it.folders.size && Date.now() < deadline; ) await pause(50)
   const [folder] = [...it.folders]
@@ -40,7 +40,7 @@ async function start(more: string[] = []): Promise<{ it: Peer; folder: string; c
  * A device as a remote computer's runs (`--listen`, `--run`), there in a folder named as its task, which its own command
  * line names: its stop must look past itself to remove it.
  */
-async function startRemote(): Promise<{ it: Peer; folder: string }> {
+async function startRemote(): Promise<{ it: Peer; folder: string; child: ReturnType<typeof spawn> }> {
   const server = createServer().listen(0, "127.0.0.1")
   await once(server, "listening")
   const { port } = AddressSchema.parse(server.address())
@@ -53,7 +53,7 @@ async function startRemote(): Promise<{ it: Peer; folder: string }> {
   children.push(child)
   for (const deadline = Date.now() + 30_000; ; await pause(200)) {
     const channel = await connected(port, run).catch((error: Error) => (Date.now() < deadline ? undefined : Promise.reject(error)))
-    if (channel) return { it: await peer("remote device", channel), folder }
+    if (channel) return { it: await peer("remote device", channel), folder, child }
   }
 }
 
@@ -68,6 +68,8 @@ try {
     [["--role", "device", "--host-folder", base, "--listen", "1", "--run", "0a1b2c3d"], /--host-folder is a test's/],
     [["--hold-start"], /--hold-start is a test's/],
     [["--role", "device", "--hold-start", "--listen", "1", "--run", "0a1b2c3d"], /--hold-start is a test's/],
+    [["--driver-silence", "1000"], /--driver-silence is a test's/],
+    [["--role", "device", "--driver-silence", "1000", "--listen", "1", "--run", "0a1b2c3d"], /--driver-silence is a test's/],
   ] as const) {
     const refusal = spawnSync(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", ...args], { encoding: "utf8", timeout: 60_000, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" } })
     assert.ok(refusal.status !== 0 && refused.test(refusal.stderr), `refused: ${args.join(" ")}: ${refusal.status} ${refusal.stderr.slice(-300)}`)
@@ -90,6 +92,44 @@ try {
     assert.ok(existsSync(join(folder, "data")), "and keeps it")
     assert.ok(Date.now() - startedAt < 20_000, `having given it its time, and no second look: ${Date.now() - startedAt} ms`)
     assert.ok(await ended(it), "and it ends")
+  }
+  // A device that ends without its driver asking (its driver silent, an error nothing caught, a signal) says what its
+  // stop left as it ends, over a pipe or a connection that may still be writing it: its driver counts that.
+  const ownStop = (it: Peer) => Promise.race([it.ownStop, sleep(30_000).then(() => "nothing in 30 s")])
+  {
+    const { it, folder, channel } = await start(["--driver-silence", "1500"], { pingMs: 3_600_000 })
+    assert.deepEqual(await ownStop(it), { left: [], done: true }, "a device whose driver fell silent says what its stop left")
+    assert.equal(await it.gone, "exited 3", "and ends as one whose driver went")
+    assert.equal(existsSync(folder), false, "having removed its folder")
+    channel.close()
+  }
+  {
+    const { it, folder, channel } = await start()
+    // A line that isn't JSON fails the device's read of its driver, which nothing catches.
+    channel.output.write("not a command\n")
+    assert.deepEqual(await ownStop(it), { left: [], done: true }, "a device an uncaught error ended says what its stop left")
+    assert.equal(await it.gone, "exited 1", "and ends as failed")
+    assert.equal(existsSync(folder), false, "having removed its folder")
+  }
+  {
+    // A driver busy elsewhere: answers it hasn't read fill the pipe between them, so the device's last line waits behind
+    // them until its driver reads again, which it does only once the device has said it's telling it. The device ends
+    // once that line has gone, not as it's written.
+    const { it, folder, channel, said } = await start()
+    channel.input.pause()
+    for (let ask = 0; ask < 4_000; ask++) void it.ask("clock").catch(() => undefined)
+    channel.process?.kill("SIGTERM")
+    for (const deadline = Date.now() + 30_000; !said().includes("its stop is over: telling its driver what it left"); await pause(20)) assert.ok(Date.now() < deadline, "a device ended by a signal says it's telling its driver")
+    channel.input.resume()
+    assert.deepEqual(await ownStop(it), { left: [], done: true }, "and its driver hears it, behind what it hadn't read")
+    assert.equal(existsSync(folder), false, "having removed its folder")
+  }
+  {
+    const { it, folder, child } = await startRemote()
+    child.kill("SIGTERM")
+    assert.deepEqual(await ownStop(it), { left: [], done: true }, "a remote device a signal ended says what its stop left, over its connection")
+    assert.ok(await ended(it), "and it ends")
+    assert.equal(existsSync(folder), false, "having removed its folder")
   }
   {
     const { it, folder } = await startRemote()
