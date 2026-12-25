@@ -5996,7 +5996,7 @@ test(`a busy cloud's wait ${wait}, asked for once every other sign is spent, is 
   }
 })
 
-test("a read asked for now that fails busy again with no time keeps the read the cloud's time promised", async () => {
+test("a read asked for now that fails busy again with no time keeps the read the cloud's time promised, and its row says so", async () => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()
   let reads = 0
@@ -6009,13 +6009,25 @@ test("a read asked for now that fails busy again with no time keeps the read the
   machine.account.onThreadListings = () => () => {}
   machine.account.onAccountAnswered = () => () => {}
   machine.account.onCloudRequest = () => () => {}
-  const { router } = conversations(machine.account, join(testScratch("mako-list-promise-kept-"), "conversations.json"))
-  await router.start()
-  await until("the first read failed", () => reads === 1)
-  await router.relist()
-  assert.equal(reads, 2, "the person's read")
-  await until("the read at the cloud's time, still promised", () => reads === 3)
-  await router.dispose()
+  const readings = new SyncRecorder()
+  const areas = new SyncAreas()
+  const stopKeeping = areas.follow()
+  followThreadList(readings)
+  try {
+    const { router } = conversations(machine.account, join(testScratch("mako-list-promise-kept-"), "conversations.json"), undefined, undefined, readings)
+    await router.start()
+    await until("the first read failed", () => reads === 1)
+    await router.relist()
+    assert.equal(reads, 2, "the person's read")
+    const row = areas.readings().areas.find((each) => each.area === "thread-list")?.failing
+    assert.deepEqual({ fix: row?.fix, said: row?.said }, {
+      fix: undefined, said: "The Mako cloud is busy, so your other devices' Threads aren't listed yet. It asked to be asked again later, and Mako reads the list then.",
+    }, "the row still promises the cloud's time, and offers nothing beside it")
+    await until("the read at the cloud's time, still promised", () => reads === 3)
+    await router.dispose()
+  } finally {
+    stopKeeping()
+  }
 })
 
 test("a held cloud time whose read names a new time leaves no timer behind to read a later run", async () => {
