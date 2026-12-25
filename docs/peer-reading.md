@@ -857,19 +857,31 @@ a repair. An index of only such copies, which any build keeps up, finds them wit
 others, so a large or damaged store opens as fast as it did. Once the store has the owner's revision,
 if it can't be written to (another connection holds it or pins its log, the file is read-only, the
 disk is full or a page is damaged), the desktop logs why and opens its copies anyway, leaving those to
-the next open; meanwhile one counts only by its own revision. The line is `held` while the file waits
-(busy, read-only) and `failed` when it broke (full, damaged), and it comes again on each open until
-the copies are given their revision. The first open after an upgrade from a build that kept no
-owner's revision adds that column, and every read needs it, so a store that can't be written then
-leaves the desktop without its saved copies until a later open can write it, and the line says why.
-A store opened this way still withdraws: an account change, a device's revocation or a refusal the
-body file can't take goes to the withdrawals file beside it, which hides those copies from every
-read. One that file can't take either, as a damaged page can make it, closes the cache for that
-launch ("Disabled the local reading cache"): the account's listing goes on without it, and nothing
-is read from the saved copies until the next launch. A body file this desktop can't write closes the
-cache too once its maintenance runs, as any maintenance failure does. A past one can't be told from the owner's: a copy current by its own revision still counts,
-so its files open as before, but a repair while its owner is off withholds them until the owner
-reads it again.
+the next open; meanwhile one counts only by its own revision. A past one can't be told from the
+owner's: a copy current by its own revision still counts, so its files open as before, but a repair
+while its owner is off withholds them until the owner reads it again. The line is `held`, at information
+level, while the file waits (busy, read-only), and `failed`, a warning, when it broke (full,
+damaged), and it comes again on each open until the copies are given their revision. Only the file's
+own state counts as the store refusing: a statement's own error is a fault and is thrown.
+
+A body file that waits keeps serving what it holds. Its maintenance waits for the file as it does
+for another connection, and withdrawals (an account change, a device's revocation, a refusal, an
+owner's head confirming access) go to the withdrawals file beside it, which hides those copies from
+every read. A withdrawal that file can't take either, as a damaged page or both files held can make
+it, closes the cache for that launch ("Disabled the local reading cache"): the account's listing goes
+on without it, and nothing is read from the saved copies. The listing's refusal marks alone only
+read, so a moment's hold on the withdrawals file leaves them off until the next listing instead.
+
+An owner's refusal that neither file takes, or that comes while the cache is closed, is kept beside
+them (`peer-refusals-held.json`, digests only, like a pending withdrawal), and the views are told at
+once. The next open records it before anything is read and then lets the file go; if it can't yet,
+that launch's cache stays closed, so the copy the owner refused is never read again. Only a folder
+this desktop can't write at all loses it, and that is logged.
+
+The first open after an upgrade from a build that kept no owner's revision adds that column, and
+every read needs it, so a store that can't be written then (and any store that can't open) leaves
+the desktop's cache closed that launch, with a line saying why. The desktop's reading stays, so the
+account's membership still gates what it reads.
 
 The compact listing alone cannot prove a file. A settled Thread’s existing passive newest-page
 read can also keep up to two recent outputs totaling 16 KiB. Up to 512 additional lightweight references
