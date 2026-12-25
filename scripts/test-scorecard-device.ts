@@ -96,6 +96,18 @@ try {
     assert.ok(Date.now() - startedAt < 20_000, `having given it its time, and no second look: ${Date.now() - startedAt} ms`)
     assert.ok(await ended(it), "and it ends")
   }
+  {
+    // A stop that fails, reached both by a signal and by its driver's ask, as Ctrl-C and the run's cleanup both reach a
+    // device: one stop, said once, and not done.
+    const { it, folder, channel } = await start(["--fail-stop"])
+    const asked = askStop(() => it.ask("stop"), sleep)
+    channel.process?.kill("SIGTERM")
+    const failed = { left: ["its stop failed: it was told to fail (--fail-stop)"], done: false }
+    assert.deepEqual(await asked, failed, "a device whose stop failed says so once, and that it wasn't done")
+    assert.deepEqual(await Promise.race([it.ownStop, sleep(30_000).then(() => "nothing in 30 s")]), failed, "the same as it ends")
+    assert.ok(await ended(it), "and it ends")
+    assert.ok(existsSync(folder), "its folder left, its stop having failed before it")
+  }
   // A device that ends without its driver asking (its driver silent, an error nothing caught, a signal) says what its
   // stop left as it ends, over a pipe or a connection that may still be writing it: its driver counts that.
   const ownStop = (it: Peer) => Promise.race([it.ownStop, sleep(30_000).then(() => "nothing in 30 s")])

@@ -704,18 +704,20 @@ async function device(): Promise<void> {
     keep: Boolean(values.keep), removeFolders, exists: existsSync, contents: (path) => readdirSync(path, { recursive: true }).map(String), stays, sleep, now: Date.now,
   }))
   }
+  let outcome: Promise<Stopped> | undefined
   /**
    * What this device's stop left, once it's over, and whether it was `done`: one that failed partway may have left its
-   * host, which its driver then ends itself.
+   * host, which its driver then ends itself. Once, however many ways reached it (a signal and its driver's ask), so a
+   * failure is said once.
    */
   const stopOutcome = (): Promise<Stopped> =>
-    finish().then(
+    (outcome ??= finish().then(
       () => ({ left: stayed, done: true }),
       (error: Error) => {
         stays(`its stop failed: ${error.message}`)
         return { left: stayed, done: false }
       },
-    )
+    ))
   /**
    * Ends this device through its stop, not asked for by its driver, once it has told its driver what that stop left:
    * a signal ends a device before its driver's `stop` comes (Ctrl-C reaches the driver too, whose cleanup asks each
