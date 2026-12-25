@@ -3484,6 +3484,29 @@ test("a kept answer whose earlier try may have landed is said as perhaps taken w
   resend.release()
 })
 
+test("a kept answer sent again to an owner the cloud finds off waits for it, as perhaps taken by the host that stopped", async (t) => {
+  const peer = await peerRoutes("lan")
+  const { answer, sent } = await heldThroughRepeats(peer, t)
+  // This Mac's link is back, and the gateway says the owner is off: nothing reached it now, but the try before may have.
+  peer.control.linkDown = false
+  const stopping = peer.restart()
+  await assert.rejects(sent)
+  const started = await stopping
+  for (let turn = 0; !heldTold(started.events).some((told) => told.held.some((held) => !held.waiting)); turn++) {
+    if (turn > 300) assert.fail("never sent again")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  for (let turn = 0; !(await started.router.heldAnswers()).some((held) => held.waiting) && !heldTold(started.events).some((told) => told.ended); turn++) {
+    if (turn > 300) assert.fail("never held")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(heldTold(started.events).find((told) => told.ended)?.ended, undefined, "not refused as off")
+  await started.router.heldAnswers(answer)
+  await until("said as ended", () => heldTold(started.events).some((told) => told.ended))
+  const ended = heldTold(started.events).find((told) => told.ended)?.ended
+  assert.ok(ended && ended.outcome === "cancelled" && ended.unconfirmed, `said ${JSON.stringify(ended)}`)
+})
+
 for (const change of ["another device", "another account", "a Thread that runs elsewhere now"] as const)
   test(`an answer kept by a host that stopped isn't sent again as ${change}, and is said as perhaps taken`, async (t) => {
     const peer = await peerRoutes("lan")
