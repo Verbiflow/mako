@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import type { ProposedPlan } from "@mako/sessions/content"
 import { staleTarget, type SessionFacts } from "@mako/host/contracts/session-choice"
 import { harnessLabel } from "@/lib/harness-label"
@@ -69,7 +70,7 @@ export function switchToNewest(draftKey: string, carry: boolean): void {
     staleSendStore.set({ carrying: { to: tab.id, text: saved.text, plans: saved.plans } })
     clearCapturedDraft(draftKey, saved.text, saved.plans)
   }
-  openSessionTab(tab)
+  openSessionTab(personNow(), tab)
 }
 
 /** Words carried to the Session now on screen, into the field it keeps under `draftKey`. */

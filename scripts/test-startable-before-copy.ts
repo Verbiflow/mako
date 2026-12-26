@@ -17,6 +17,7 @@ import { RuntimeUpdates } from "@mako/host/harnesses/runtime-updates"
 import type { ProviderUpdateSource } from "@mako/host/harnesses/update-source"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { personNow } from "../src/state/screen-origin"
 
 /** The vendor's feed, never asked in a test: it names nothing newer than any build here. */
 const noNewerRelease = async () => "0.0.0"
@@ -190,11 +191,11 @@ const PINNED = ["claude", "codex", "opencode", "grok", "devin", "antigravity"] a
   const { threadsStore } = await import("../src/state/thread-store.ts")
   const { acp } = await import("../src/state/acp.ts")
   const { startNewThread, currentDescriptor } = await import("../src/state/new-thread-start.ts")
-  acp.startThread = async (harness) => { started.push(harness); return true }
+  acp.startThread = async (_by, harness) => { started.push(harness); return true }
   threadsStore.set({ descriptors: host })
   // The copies land; the window hasn't heard (its push went to a window still loading).
   host = described(true)
-  for (const harness of PINNED) assert.equal(await startNewThread(harness, "/repo", "hi", []), true, `${harness}'s send started`)
+  for (const harness of PINNED) assert.equal(await startNewThread(personNow(), harness, "/repo", "hi", []), true, `${harness}'s send started`)
   assert.deepEqual(started, [...PINNED], "every send went through the live start")
   // A host that can't answer leaves what the window holds, never an empty list that routes nothing.
   failing = true

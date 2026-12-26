@@ -41,6 +41,7 @@ import { HarnessContext, TurnRunningContext, useTranscriptSource } from "./sourc
 import { ToolDetails } from "./tool-details"
 import { TranscriptAttachment } from "./attachment"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { loadThreadEntry } from "@/state/thread-viewing"
 import { loadLiveHistoryDetail } from "@/state/live-history"
 import { CATCH_UP_STALLED, CATCHING_UP, readBeganAt, useRepairStalled, whenReadAgain } from "@/state/transcript-owner"
@@ -160,6 +161,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
             aria-label={`Open ${openPath}`}
             onClick={() =>
               void viewer.open(
+                personNow(),
                 openPath,
                 undefined,
                 source.threadPath,

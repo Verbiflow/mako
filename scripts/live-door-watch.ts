@@ -1,6 +1,33 @@
 import type { AcpConversation, AcpState } from "../src/state/acp-state"
 import type { Store } from "../src/state/store"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+/** The file a stack frame (`writerOf`) names, a file URL read as a path the way `windows` says paths are written. */
+function frameFile(frame: string | undefined, windows: boolean): string | undefined {
+  const at = frame && (/\((.*):\d+:\d+\)$/.exec(frame) ?? /^at (.*):\d+:\d+$/.exec(frame))?.[1]
+  if (!at?.startsWith("file:")) return at || undefined
+  try {
+    return fileURLToPath(at, { windows })
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * This checkout's root, whose own `src/` is the window's code: the folder above this file's, as its own stack names
+ * it. A suite run from a bundle (test:prompt-delivery) has the bundle's `import.meta.url`, in node_modules/.tmp, and
+ * names the window's code by its source only through the bundle's source map; a stack that names no source names no
+ * writer either, so the watch refuses to start rather than count nothing.
+ */
+const CHECKOUT_ROOT = (() => {
+  const file = frameFile(new Error("here").stack?.split("\n")[1]?.trim(), process.platform === "win32")
+  if (!file || !/[\\/]scripts[\\/]live-door-watch\.ts$/.test(file)) {
+    throw new Error(`The door watch can't name the code that writes: its own frame is ${file ?? "unnamed"}, not scripts/live-door-watch.ts. Bundle with --sourcemap and run with node --enable-source-maps.`)
+  }
+  return resolve(file, "../..")
+})()
 
 /**
  * What only this window says of a live conversation: its draft, what it is sending or stopping, what the person has
@@ -21,13 +48,42 @@ export interface Stray { key: string; fields: string[]; by?: string }
 export interface DoorWatch { strays: Stray[]; stop: () => void }
 
 /**
- * The first frame of the stack that isn't the store's, this watch's or the window's scope around a change (`asWindow`,
+ * The first frame of `stack` that isn't the store's, this watch's or the window's scope around a change (`asWindow`,
  * which runs what it's handed and writes nothing of its own; the store's removal runs inside one): what wrote the
  * change.
  */
+export function writerOf(stack: string | undefined): string | undefined {
+  return stack?.split("\n").slice(1).map((line) => line.trim())
+    .find((line) => !/live-door-watch|state[\\/]store\.ts|state[\\/]acp-state\.ts|node:/.test(line) && !/^at asWindow \(.*state[\\/]screen-origin\.ts:/.test(line))
+}
+
+/**
+ * What wrote the change being made now (`writerOf`), from a stack kept whole for it: one cut at `Error.stackTraceLimit`
+ * (10 frames by default) can end inside the store's frames, asWindow's and the watch's own, and name no writer, which
+ * no count would take as the window's code.
+ */
 function writer(): string | undefined {
-  return new Error("where").stack?.split("\n").slice(1).map((line) => line.trim())
-    .find((line) => !/live-door-watch|state\/store\.ts|state\/acp-state\.ts|node:/.test(line) && !/^at asWindow \(.*state\/screen-origin\.ts:/.test(line))
+  const limit = Error.stackTraceLimit
+  Error.stackTraceLimit = Infinity
+  try {
+    return writerOf(new Error("where").stack)
+  } finally {
+    Error.stackTraceLimit = limit
+  }
+}
+
+/**
+ * Whether `by` (`writerOf`) is the window's own code: a file under the `src/` of the checkout at `root` (this one's by
+ * default). Not a suite's, nor any other folder named src: one the checkout sits under (~/src/mako), a package's own
+ * (node_modules/x/src) or another checkout's. The frame's file is read as a path or a file URL (its escapes decoded),
+ * with either separator, and in any case where `root` is a Windows path, as Windows names a file.
+ */
+export function fromWindowCode(by: string | undefined, root = CHECKOUT_ROOT): boolean {
+  const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(root)
+  const file = frameFile(by, windows)
+  if (!file) return false
+  const spelled = (path: string) => (windows ? path.toLowerCase() : path).replace(/\\/g, "/")
+  return spelled(file).startsWith(`${spelled(root).replace(/\/+$/, "")}/src/`)
 }
 
 /**
@@ -119,8 +175,8 @@ export function failAroundTheDoor(acpStore: Store<AcpState>, receivingLive: (id:
   const bridge = globalThis.window?.mako
   const reads: ReadWatch = readingLive && bridge ? watchReads(bridge, readingLive) : { bypasses: [] }
   process.on("exit", () => {
-    const around = strays.filter((stray) => stray.by?.includes("/src/"))
-    const unread = reads.bypasses.filter((bypass) => bypass.by?.includes("/src/"))
+    const around = strays.filter((stray) => fromWindowCode(stray.by))
+    const unread = reads.bypasses.filter((bypass) => fromWindowCode(bypass.by))
     if (around.length) console.error(`Written around the live door (receiveLive), ${around.length} times: ${JSON.stringify(around.slice(0, 5))}`)
     if (unread.length) console.error(`Read around the window's one read (readLive), ${unread.length} times: ${JSON.stringify(unread.slice(0, 5))}`)
     if (around.length || unread.length) process.exitCode = 1

@@ -370,7 +370,19 @@ only (`test-live-refresh.ts`).
 Every `live-batch` and `LiveSummary` carries the host's `epoch`, minted per
 `LiveConversations` instance: its start on its data root (`g<generation>.<root>.…`,
 `takeHostStart`, one past the last, kept on disk before it's used), or, from a
-build before starts, none. Revisions climb within one epoch, but a recovering
+build before starts, none. On a cloud machine the root is made from the machine
+runtime its agent started the host as (`MAKO_MACHINE_RUNTIME_ID`) and kept only
+for that runtime: a host started on a machine restored or forked from another's
+disk never says that one's epochs, however alike their randomness, so it never
+takes a resend meant for the lost host as its own (`live-resend.ts`). A copy
+made from a memory snapshot still runs the copied host, under the copied epoch,
+until its agent starts it again as the copy's own runtime at its boot. What keeps
+resends from it meanwhile is its agent: it unlinks the host (`unlink`) once it
+notices the copy, at its next identity check (every 100 ms), and the copy holds
+only the copied machine's credential, which links no longer once a newer
+generation of that machine runs. A record's
+rename is made durable too, so a power loss never brings back the start before.
+Revisions climb within one epoch, but a recovering
 host rewrites what it reopens at the same revision and two hosts never share a
 counter, so `live-recovery.ts` merges a batch onto held state only within the
 epoch, and orders what hosts said by their start, then revision (`olderThan`),
@@ -399,8 +411,20 @@ snapshot, a listing or a reconnect's summaries, an unlisting, its owner's
 connection, a move's, a return's or a continue's step, a snapshot (a read's or
 an action's answer) and a history page. What its host says unasked goes on the
 record of every read of it out (`moved`, `heard`), so no answer of a read
-speaks for what came after it was asked. A reconnect's summary carries no
-permission, so a Session of this host keeps the one it had and is read again.
+speaks for what came after it was asked. The person closing a conversation is
+no word of its host's, so it goes on that record itself (`closeLive`). Three
+kinds of read are answered for nothing held, where a late answer used to bring
+the closed Session back, its asks with it: a read of it still out when they
+close it; one out that names no conversation (a Thread opened by its path, the
+rewinds a host recovers); and one keyed by another conversation, when either
+answer turns out to be of it. The closed read is no longer the Session's read
+in flight (`closeLiveConversation`), and what was asked again of it goes with
+it. So once the Session is listed or opened again, every reader goes on as if
+no read were out: an open or a return to it reads the Session itself, a batch
+merges on the listed row, and a reread or a fresh read goes out. The closed
+read's end settles nothing of those reads, and a read asked once it's open
+again is taken as ever. A reconnect's summary carries no permission, so a
+Session of this host keeps the one it had and is read again.
 A reconnect or a new listing supersedes a snapshot still in flight. Its
 callers share one fresh read after it settles, even if the old connection
 answered that the cached view was unchanged. This includes a remote Thread
@@ -412,7 +436,10 @@ snapshot. Callers of the retired read still receive no answer they can act on.
 batches and listings while reads are out (300 runs, in `test:notifications`);
 `test-live-door.ts` drives each way in under a watch of the store that fails on
 any write around the door (`watchDoor`), which the window's suites keep on too
-(`failAroundTheDoor`).
+(`failAroundTheDoor`). The watch names a write by the source file of the code
+that made it, so a suite run from a bundle carries its source map
+(`--sourcemap`, then `node --enable-source-maps`, as test:prompt-delivery does);
+without one, the watch refuses to start rather than count nothing.
 
 A window reads a conversation's earlier history, released turns and full
 outputs through a view the host captured (`LiveHistoryReader`). A

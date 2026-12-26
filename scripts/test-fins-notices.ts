@@ -52,7 +52,8 @@ const STATUS = { at: 1, day: "2026-11-23", planSandboxes: 4, sandboxCentsPerHour
 /** A host's own method table, with the schemas a real host checks each call's arguments by. */
 function methodsOf(world: AgentsWorld): HostMethods {
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-  declareAgentMethods(methods, () => world.agents)
+  // Each device grants the others' Apexes, as a paired device's trust does: an Apex call without one is refused.
+  declareAgentMethods(methods, () => world.agents, async () => undefined)
   return methods
 }
 

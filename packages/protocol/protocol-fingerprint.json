@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 45
     },
-    "sha256": "bbfeea04f77be1eb812192a6fc49e6b3e117da0e71135a2e684e90c7c6ab2970",
+    "sha256": "fe91c26be24a937d7ffe36a7df78b564680b3881f8eeb1f0cd5a48b8336ee29e",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -626,6 +626,7 @@
       "live-tail:TAIL_BYTES": "54faea9b3eeffce2",
       "live-tail:TAIL_FRAMES": "94f8607915dff25f",
       "live-tail:TRACE_PREFIX": "7f6f2ad2f5bdc337",
+      "local-folder:LINKED_FOLDER_MAX_LENGTH": "40510175845988f1",
       "machine-time:KEEP_AWAKE_MS": "c48664a448d8a63d",
       "machine-time:KeepAwakeRequestSchema": "a9c40522f403b98d",
       "machine-time:MACHINE_TIME_DAYS": "7902699be42c8a8e",
@@ -1083,7 +1084,7 @@
         "reason": "NUMBERED_PARAM moved from live-form.ts to socket.ts with the same value, numbered, so Electron's main process doesn't load it at start; nothing on the wire changed. test:protocol's 'a gateway says the owner's number of each update only on a connection that said it reads them' proves the parameter still reads the same both ways"
       },
       {
-        "sha256": "bbfeea04f77be1eb812192a6fc49e6b3e117da0e71135a2e684e90c7c6ab2970",
+        "sha256": "fe91c26be24a937d7ffe36a7df78b564680b3881f8eeb1f0cd5a48b8336ee29e",
         "reason": "The account's relayed-call answer gains the refusal reason fenced. A host from before it can't parse such an answer and reads it as a lost call, so it keeps a stop and closes no edge (scripts/test-machine-cloud-fin-relay.ts, a refusal it can't read closes nothing); no gateway sends it until the account relays the fence."
       }
     ]

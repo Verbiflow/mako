@@ -19,7 +19,7 @@ import {
 import type { ViewedThread } from "@/state/thread-state"
 import { threadsStore } from "@/state/thread-store"
 import { heldOpen } from "@/state/open-when-listed"
-import { asWindow } from "@/state/screen-origin"
+import { asWindow, personNow, WINDOW, type Origin } from "@/state/screen-origin"
 import { readThreadForPane, useRememberedThreads } from "@/state/thread-viewing"
 import { AGENT_TAB_ID, viewer, viewerStore, type PaneSession, type PaneSide, type ViewerState } from "@/state/viewer"
 
@@ -50,30 +50,32 @@ export function tabFor(session: PaneSession): SessionTab | undefined {
  * becomes the active conversation; until it has, that pane keeps showing it
  * from its binding, so nothing flashes in between.
  */
-function apply(sessions: Record<string, PaneSession | undefined>, focus: string, intent: "person" | "restore" = "person"): void {
+function bindAndOpen(sessions: Record<string, PaneSession | undefined>, focus: string, by: Origin): void {
   const target = sessions[focus]
   const from = onScreenSession()
   const settled = !target || same(from, target)
   const tab = target && !settled ? tabFor(target) : undefined
   pendingFrom = tab ? from : undefined
-  viewer.bindPanes({ ...sessions, [focus]: tab ? target : undefined }, focus)
-  if (tab) openSessionTab(tab, intent)
+  viewer.bindPanes(by, { ...sessions, [focus]: tab ? target : undefined }, focus)
+  if (tab) openSessionTab(by, tab)
 }
 
 /** What was on screen when the focused pane's binding was set, while it waits to become active. */
 let pendingFrom: PaneSession | undefined
 
 /** Open a tab in its pane. With one pane this is opening the tab. */
-export function openTabInPane(paneId: string, thread: string | undefined, tab: SessionTab): void {
-  inboxView.close()
-  const state = viewerStore.get()
-  if (state.panes.length === 1 || !thread) {
-    viewer.activate(paneId, AGENT_TAB_ID)
-    openSessionTab(tab)
-    return
-  }
-  noteOpenedByScreen(undefined)
-  apply({ [paneId]: { thread, tab: tab.id } }, paneId)
+export function openTabInPane(by: Origin, paneId: string, thread: string | undefined, tab: SessionTab): void {
+  by.apply(() => {
+    inboxView.close()
+    const state = viewerStore.get()
+    if (state.panes.length === 1 || !thread) {
+      viewer.activate(by, paneId, AGENT_TAB_ID)
+      openSessionTab(by, tab)
+      return
+    }
+    noteOpenedByScreen(undefined)
+    bindAndOpen({ [paneId]: { thread, tab: tab.id } }, paneId, by)
+  })
 }
 
 /**
@@ -82,48 +84,50 @@ export function openTabInPane(paneId: string, thread: string | undefined, tab: S
  * that started this: a sidebar row opens its Thread on press, and the drag
  * that follows puts that Thread beside what was there, not over it.
  */
-export function openInPane(tab: SessionTab, thread: string, side: PaneSide, shown?: PaneSession): boolean {
-  // The person's open, even where the pane in focus keeps showing what it did (`open-when-listed.ts`).
-  inboxView.pendingOpen()
-  const state = viewerStore.get()
-  const session = { thread, tab: tab.id }
-  const focusedShows = shown ?? onScreenSession()
-  if (state.panes.length === 1) {
-    const [only] = state.panes
-    if (!same(focusedShows, session)) {
-      const added = viewer.openAgentPane(side, session)
+export function openInPane(by: Origin, tab: SessionTab, thread: string, side: PaneSide, shown?: PaneSession): boolean {
+  return by.apply(() => {
+    // The person's open, even where the pane in focus keeps showing what it did (`open-when-listed.ts`).
+    inboxView.pendingOpen()
+    const state = viewerStore.get()
+    const session = { thread, tab: tab.id }
+    const focusedShows = shown ?? onScreenSession()
+    if (state.panes.length === 1) {
+      const [only] = state.panes
+      if (!same(focusedShows, session)) {
+        const added = viewer.openAgentPane(by, side, session)
+        if (!added) return false
+        // A dragged sidebar row is already the active conversation; focus follows it.
+        bindAndOpen({ [only.id]: focusedShows, [added]: session }, shown ? added : only.id, by)
+        return true
+      }
+      // The tab on screen moves to the new pane; this one shows its neighbour.
+      const tabs = currentThreadTabs(thread)
+      const at = tabs.findIndex((candidate) => candidate.id === tab.id)
+      const neighbour = tabs[at + 1] ?? tabs[at - 1]
+      if (!neighbour) {
+        toast("This thread has one session", { description: "Drag another thread here from the sidebar to see both." })
+        return false
+      }
+      const added = viewer.openAgentPane(by, side, session)
       if (!added) return false
-      // A dragged sidebar row is already the active conversation; focus follows it.
-      apply({ [only.id]: focusedShows, [added]: session }, shown ? added : only.id)
+      bindAndOpen({ [only.id]: { thread, tab: neighbour.id }, [added]: session }, added, by)
       return true
     }
-    // The tab on screen moves to the new pane; this one shows its neighbour.
-    const tabs = currentThreadTabs(thread)
-    const at = tabs.findIndex((candidate) => candidate.id === tab.id)
-    const neighbour = tabs[at + 1] ?? tabs[at - 1]
-    if (!neighbour) {
-      toast("This thread has one session", { description: "Drag another thread here from the sidebar to see both." })
-      return false
-    }
-    const added = viewer.openAgentPane(side, session)
-    if (!added) return false
-    apply({ [only.id]: { thread, tab: neighbour.id }, [added]: session }, added)
+    const [first, second] = state.panes
+    const target = side === "left" || side === "up" ? first : second
+    const other = target === first ? second : first
+    const otherShows = other.id === state.focusedPaneId ? focusedShows : other.session
+    const targetShows = target.id === state.focusedPaneId ? focusedShows : target.session
+    bindAndOpen({ [target.id]: session, [other.id]: same(otherShows, session) ? targetShows : otherShows }, target.id, by)
     return true
-  }
-  const [first, second] = state.panes
-  const target = side === "left" || side === "up" ? first : second
-  const other = target === first ? second : first
-  const otherShows = other.id === state.focusedPaneId ? focusedShows : other.session
-  const targetShows = target.id === state.focusedPaneId ? focusedShows : target.session
-  apply({ [target.id]: session, [other.id]: same(otherShows, session) ? targetShows : otherShows }, target.id)
-  return true
+  })
 }
 
 /** Split the chat: the Session on screen moves to a new pane on the right. */
 export function splitOnScreenSession(): boolean {
   const here = onScreenSession()
   const tab = here && tabFor(here)
-  return Boolean(here && tab && openInPane(tab, here.thread, viewerStore.get().split === "down" ? "down" : "right"))
+  return Boolean(here && tab && openInPane(personNow(), tab, here.thread, viewerStore.get().split === "down" ? "down" : "right"))
 }
 
 /** The chat panes, in order; empty while the chat has only one. */
@@ -140,7 +144,7 @@ const COMPOSER_FOCUS_FRESH_MS = 1_000
 /** Focus a chat pane and put the caret in the composer that mounts there. */
 export function engageWorkbenchPane(paneId: string): void {
   composerFocusAsked = performance.now()
-  focusWorkbenchPane(paneId)
+  focusWorkbenchPane(personNow(), paneId)
 }
 
 /** Whether a newly mounted composer should take the caret; true once per press. */
@@ -151,29 +155,33 @@ export function takeComposerFocus(): boolean {
 }
 
 /** Focus a pane. Pressing in a chat without focus makes its Session the active conversation. */
-export function focusWorkbenchPane(paneId: string): void {
+export function focusWorkbenchPane(by: Origin, paneId: string): void {
   const state = viewerStore.get()
   if (state.focusedPaneId === paneId) return
   const pane = state.panes.find((candidate) => candidate.id === paneId)
   if (!pane) return
-  if (!pane.session || pane.activeId !== AGENT_TAB_ID) {
-    viewer.focusPane(paneId)
-    return
-  }
-  const focused = state.panes.find((candidate) => candidate.id === state.focusedPaneId)
-  const leaving = focused && !focused.session && focused.tabIds.includes(AGENT_TAB_ID) ? { [focused.id]: onScreenSession() } : {}
-  apply({ ...leaving, [paneId]: pane.session }, paneId)
+  by.apply(() => {
+    if (!pane.session || pane.activeId !== AGENT_TAB_ID) {
+      viewer.focusPane(by, paneId)
+      return
+    }
+    const focused = state.panes.find((candidate) => candidate.id === state.focusedPaneId)
+    const leaving = focused && !focused.session && focused.tabIds.includes(AGENT_TAB_ID) ? { [focused.id]: onScreenSession() } : {}
+    bindAndOpen({ ...leaving, [paneId]: pane.session }, paneId, by)
+  })
 }
 
 /**
- * Close a pane; the one left shows what it showed and takes focus. `restore`: the window closes it itself, so showing
+ * Close a pane; the one left shows what it showed and takes focus. The window's (`WINDOW`) closes it itself, so showing
  * what's left claims nothing of the person's.
  */
-export function closeWorkbenchPane(paneId: string, intent: "person" | "restore" = "person"): void {
+export function closeWorkbenchPane(by: Origin, paneId: string): void {
   const state = viewerStore.get()
   const remaining = state.panes.find((candidate) => candidate.id !== paneId)
-  viewer.closePane(paneId)
-  if (remaining?.session) apply({ [remaining.id]: remaining.session }, remaining.id, intent)
+  by.apply(() => {
+    viewer.closePane(by, paneId)
+    if (remaining?.session) bindAndOpen({ [remaining.id]: remaining.session }, remaining.id, by)
+  })
 }
 
 /**
@@ -189,7 +197,7 @@ export function watchSessionPanes(restoreWaitMs = RESTORE_WAIT_MS): () => void {
     // than staying on screen to say so.
     const gone = state.panes.find((pane) => pane.id !== state.focusedPaneId && pane.session && isGone(pane.session))
     if (gone && state.panes.length > 1) {
-      closeWorkbenchPane(gone.id, "restore")
+      closeWorkbenchPane(WINDOW, gone.id)
       return
     }
     const focused = state.panes.find((pane) => pane.id === state.focusedPaneId)
@@ -198,7 +206,7 @@ export function watchSessionPanes(restoreWaitMs = RESTORE_WAIT_MS): () => void {
     // Arrived, gone, or you went somewhere else meanwhile (a rail click).
     if (same(now, focused.session) || !tabFor(focused.session) || (now && !same(now, pendingFrom))) {
       pendingFrom = undefined
-      viewer.bindPanes({ [focused.id]: undefined }, focused.id)
+      viewer.bindPanes(WINDOW, { [focused.id]: undefined }, focused.id)
     }
   })
   const stops = [viewerStore, threadsStore, acpStore, threadGroupsStore].map((store) => store.subscribe(settle))
@@ -288,7 +296,7 @@ function keepPaneLayout(waitMs: number): () => void {
       if (state === "gone") focused = undefined
       if (tab) {
         focused = undefined
-        openSessionTab(tab, "restore")
+        openSessionTab(WINDOW, tab)
       }
     }
     if (resting) {
@@ -299,8 +307,8 @@ function keepPaneLayout(waitMs: number): () => void {
       resting = undefined
       if (same(onScreenSession(), session)) return
       const [only] = viewerStore.get().panes
-      const added = viewer.openAgentPane(split === "right" ? (first ? "left" : "right") : first ? "up" : "down", session)
-      if (added && only) apply({ [only.id]: undefined, [added]: session }, only.id)
+      const added = viewer.openAgentPane(WINDOW, split === "right" ? (first ? "left" : "right") : first ? "up" : "down", session)
+      if (added && only) bindAndOpen({ [only.id]: undefined, [added]: session }, only.id, WINDOW)
     }
   })
   // Recomputed only when what's on screen or the panes change, never per token.

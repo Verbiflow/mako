@@ -1496,6 +1496,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     return this.hosted.place(input, relayed)
   }
 
+  placing(): (input: AgentsPlaceInput) => Promise<AgentsPlaced | AgentRefused> {
+    return this.hosted.placing()
+  }
+
   cancel(input: AgentsCancelInput, relayed?: boolean): Promise<AgentsCancelled> {
     return this.hosted.cancel(input, relayed)
   }

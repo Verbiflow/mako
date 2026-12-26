@@ -12,6 +12,7 @@ import {
   type PlanSource,
 } from "@/state/plan-mode"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 
 /** Where a plan stands, as its card, its tab and the composer show it. */
 export interface PlanState {
@@ -95,5 +96,5 @@ export function usePlanBuilding(source: PlanSource, plan: ProposedPlan) {
 }
 
 export function openPlanTab(source: PlanSource, plan: ProposedPlan): void {
-  viewer.openPlan(plan, source, proposedPlanTitle(plan.text))
+  viewer.openPlan(personNow(), plan, source, proposedPlanTitle(plan.text))
 }

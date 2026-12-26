@@ -13,6 +13,7 @@ import { listedSummaries } from "../src/web-client/desk-listing"
 import { canonicalThreadRefs, readsThreadRefs, selectAcpPresence, selectSessionOwners } from "../src/state/acp-presence"
 import { acpStore, agentAccess, liveAcpConversations, railAcpStore } from "../src/state/acp-state"
 import { applyLiveBatch, applyLiveSnapshot, hydrateLiveSummaries, listLive, unlistLive } from "../src/state/live-recovery"
+import { personNow } from "../src/state/screen-origin"
 import { drawnFolderRanks, folderClosed, folderPress, groupThreadFolders, heldFolderRanks, keptFolderRanks, orderThreadFolders, savedFolderRanks, settledFolderRanks, threadFolderKey, unsentFolder, workedFolderRanks } from "../src/lib/thread-folders"
 import { railRanksStore, releaseRevealedFolder, revealFolder } from "../src/state/rail-ranks"
 import type { ThreadRef } from "../src/lib/types"
@@ -106,7 +107,7 @@ function macWindow(otherRowsFirst = false): string[] {
   // The host lists other devices' Sessions by the same mapping the web uses (`CloudConversations`).
   const others = account.filter((row) => row.runsOn.kind !== "device" || row.runsOn.deviceId !== STUDIO)
     .map((row) => listedSummary(row, row.runsOn.kind === "cloud" ? "Cloud" : "Laptop", undefined))
-  hydrateLiveSummaries(otherRowsFirst ? [...others, ...studioOwn] : [...studioOwn, ...others])
+  hydrateLiveSummaries(otherRowsFirst ? [...others, ...studioOwn] : [...studioOwn, ...others], { restore: personNow() })
   return railProjects(catalog)
 }
 
@@ -253,7 +254,7 @@ test("a project sorts the rows it shows before paging, whether a device lists th
   const previous = acpStore.get()
   try {
     acpStore.set({ activeKey: null, conversations: {} })
-    hydrateLiveSummaries(summaries)
+    hydrateLiveSummaries(summaries, { restore: personNow() })
     const state = acpStore.get()
     const listed = selectAcpPresence(state)
     const titles = (local: number, sortBy: "created" | "name" | "recent") => {
@@ -301,7 +302,7 @@ test("the owner's catalog and a paired desk use the same Session title before an
       assert.equal(listed.threadTitle, owner.session.title)
       acpStore.set({ activeKey: null, conversations: {} })
       assert.equal(rail(ref), ref.title, "the catalog can load before the journal")
-      hydrateLiveSummaries([owner])
+      hydrateLiveSummaries([owner], { restore: personNow() })
       assert.equal(rail(ref), listed.threadTitle, "one visible path after restart")
       assert.equal(rail({ ...ref, title: "Late native preview" }), listed.threadTitle)
       assert.equal(rail({ ...ref, sessionId: uuid(712) }), ref.title, "a reused path cannot borrow the name")
@@ -521,7 +522,7 @@ test("a quiet device never sets the ages of its listed Threads, even with a larg
   try {
     acpStore.set({ activeKey: null, conversations: {} })
     for (const quietSince of [undefined, now, ago(0.5), undefined]) {
-      hydrateLiveSummaries(rows.map((row) => ({ ...row, quietSince })), true)
+      hydrateLiveSummaries(rows.map((row) => ({ ...row, quietSince })), "reconnect")
       const state = acpStore.get()
       const live = selectAcpPresence(state)
       const times = railRowTimes(state, [], live, {}, new Set())

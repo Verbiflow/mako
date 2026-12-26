@@ -167,7 +167,7 @@ async function checkWindow() {
   // 1b. Cloud registration refused says why on its row; a Thread whose run this window never heard of asks the host.
   assert.match(await text(`[data-automation-key$="#slack-questions"] [data-automation-fix]`), /didn’t register it: Slack isn't connected to Mako's cloud yet/)
   assert.equal(await store(`'a7000000-0003-4000-8000-0000000000a3' in state.byConversation`), false, "the Tuesday run isn't one this window heard of")
-  await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open('a7000000-0003-4000-8000-0000000000a3'); return true })`)
+  await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => { acp.open(personNow(), 'a7000000-0003-4000-8000-0000000000a3'); return true })`)
   await until(`document.querySelector('[data-automation-run-line="nightly-ci-triage"]') !== null`, "the host's run-of answers for an older run")
   assert.match(await text('[data-automation-run-line]'), /Run of Nightly CI triage/)
   await capture("thread-badge-run-of.png")
@@ -616,7 +616,7 @@ async function checkWindow() {
   console.log("PASS: Make this an automation from a Thread's menu")
 
   // 14. Nothing yet: what should run on its own, in the person's words, which starts a Thread asking for it; templates under it.
-  await evaluate(`Promise.all([import('/src/state/automations.ts'), import('/src/state/automations-view.ts')]).then(([{ automationsStore }, { openAutomations }]) => { openAutomations(); setTimeout(() => automationsStore.set({ projects: [], elsewhere: [] }), 300) })`)
+  await evaluate(`Promise.all([import('/src/state/automations.ts'), import('/src/state/automations-view.ts'), import('/src/state/screen-origin.ts')]).then(([{ automationsStore }, { openAutomations }, { personNow }]) => { openAutomations(personNow()); setTimeout(() => automationsStore.set({ projects: [], elsewhere: [] }), 300) })`)
   await until(`document.querySelector('[data-automations-empty] [data-template="ci-triage"]') !== null && document.querySelector('[data-automations-empty] [data-template="describe"]') !== null`, "the empty state")
   assert.equal(await evaluate(`document.querySelector('[data-list-toolbar]')`), null, "no toolbar with nothing to filter")
   await until(`document.activeElement?.matches('[data-automations-describe]')`, "the field takes the keyboard")

@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { performLiveAction } from "../src/state/live-actions"
 import type { LiveSnapshot } from "../src/lib/types"
 import type { LiveAction } from "@mako/host/contracts/live-actions"
+import { personNow } from "../src/state/screen-origin"
 
 const id = "11111111-1111-4111-8111-111111111111"
 const input = { kind: "compact", id } as const
@@ -97,5 +98,5 @@ Object.assign(globalThis, { window: { mako: {
   liveTransfer: async () => { throw Error("Lost reply") },
   liveSnapshot: async () => transferSnapshot,
 } } })
-assert.equal(await submitTransfer(id, { ...transfer.input, attachments: [] }), true, "A saved switch receipt survives a lost HTTP reply without another operation")
+assert.equal(await submitTransfer(personNow(), id, { ...transfer.input, attachments: [] }), true, "A saved switch receipt survives a lost HTTP reply without another operation")
 console.log("PASS: transfer retry preserves destination/mode/settings, deduplicates concurrent clicks, respects navigation and retains lost-reply receipts")

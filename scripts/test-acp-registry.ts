@@ -18,6 +18,7 @@ import { fixtureResume, noAcpCapabilities, noCapabilities } from "./fixtures/dri
 import { createProviderHost } from "@mako/host/harnesses/host"
 import { detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { personNow } from "../src/state/screen-origin"
 
 const nativeStores = new NativeStores(false)
 
@@ -218,13 +219,13 @@ const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
 try {
   await actions.boot()
   assert.equal(
-    await acp.startFresh("test", "/a", "first A", [], "first A"),
+    await acp.startFresh(personNow(), "test", "/a", "first A", [], "first A"),
     true
   )
   await tick()
   const a = activeLiveAcp(acpStore.get())!
   assert.equal(
-    await acp.startFresh("test", "/b", "first B", [], "first B"),
+    await acp.startFresh(personNow(), "test", "/b", "first B", [], "first B"),
     true
   )
   await tick()
@@ -255,7 +256,7 @@ try {
   const permitted = acpStore.get().conversations[a.key]
   assert.ok(permitted?.kind === "live")
   assert.equal(permitted.permission?.origin?.nativeRequestId, "permission-a")
-  assert.equal(await acp.send("queued B"), true)
+  assert.equal(await acp.send(personNow(), "queued B"), true)
   assert.equal(activeLiveAcp(acpStore.get())?.queued[0]?.text, "queued B")
   assert.equal(sent.length, 2)
   owner.observe({ type: "live-session", session: sessions.get(b.key)! })
@@ -289,14 +290,14 @@ try {
   const files: PromptAttachment[] = []
   identifyMessage(files, request)
   refuseStart = true
-  assert.equal(await acp.startFresh("test", "/refused", "Expanded prompt", files), false)
+  assert.equal(await acp.startFresh(personNow(), "test", "/refused", "Expanded prompt", files), false)
   assert.equal(draftText(key), "", "the expanded prompt must not compete with the composer's original draft")
   assert.equal(sendRecoveryStore.get().pending.get(request)?.attachments[0]?.feedback?.id, "note")
   settleSendingDraft(request)
   refuseStart = false
   loseStartReply = true
   assert.equal(
-    await acp.startFresh("test", "/c", "accepted C", [], "accepted C"),
+    await acp.startFresh(personNow(), "test", "/c", "accepted C", [], "accepted C"),
     true
   )
   await tick()

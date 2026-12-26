@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { memo } from "react"
 import { z } from "zod"
 import { CheckIcon, CopyIcon, LaptopIcon, MoreHorizontalIcon, PencilLineIcon, PlayIcon, PowerIcon, Trash2Icon } from "lucide-react"
@@ -94,7 +95,7 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
         aria-label={`${definition.name}: ${triggersLine(definition)}`}
         onClick={() => {
           onSelect(key)
-          showAutomation(project, definition.id)
+          showAutomation(personNow(), project, definition.id)
         }}
         className={cn(fix && "h-auto flex-wrap gap-y-0.5 py-2")}
       >

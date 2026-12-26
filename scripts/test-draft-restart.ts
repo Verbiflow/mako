@@ -44,6 +44,7 @@ const { acpStore } = await import("../src/state/acp-state")
 const { threadsStore } = await import("../src/state/thread-store")
 const { viewedThread } = await import("../src/state/thread-viewing")
 const { hydrateLiveSummaries } = await import("../src/state/live-recovery")
+const { personNow } = await import("../src/state/screen-origin")
 const { onScreenDraftKey } = await import("../src/state/open-project")
 const { clearCapturedDraft, draftText, draftsWriter, rememberDraft } = await import("../src/state/drafts")
 const { assertDraftsSaved, writeAttachmentDrafts } = await import("../src/lib/draft-persistence")
@@ -76,7 +77,7 @@ const before = "words typed before quitting"
 if (phase === "before") {
   // One Thread's Session is listed live by the host and open; another Thread is open by its path, as one viewed,
   // resumed or started in this run is. The person types in each.
-  hydrateLiveSummaries([listedFirst.session])
+  hydrateLiveSummaries([listedFirst.session], { restore: personNow() })
   rememberDraft(open(listedFirst.ref), before)
   rememberDraft(open(pathFirst.ref), before)
   // Drafts an earlier build kept under a listed Session's own ID: one of words alone, one with a file attached.
@@ -95,7 +96,7 @@ if (phase === "before") {
   const sent = shown || "words typed again"
   rememberDraft(key, sent)
   clearCapturedDraft(key, sent)
-  hydrateLiveSummaries([listedFirst.session])
+  hydrateLiveSummaries([listedFirst.session], { restore: personNow() })
   const afterSend = draftText(open(listedFirst.ref))
   assert.equal(acpStore.get().activeKey, listedFirst.session.session.id, "the send opened the listed Session")
   assert.deepEqual({ shown, afterSend }, { shown: before, afterSend: "" },
@@ -103,7 +104,7 @@ if (phase === "before") {
   console.log("PASS: a listed Session's draft is in its Thread's composer before the host lists it, and a send leaves none to come back")
 
   // The other way round: words typed in a Thread open by its path are in the composer of its Session listed afresh.
-  hydrateLiveSummaries([pathFirst.session, legacy.session, legacyFiles.session])
+  hydrateLiveSummaries([pathFirst.session, legacy.session, legacyFiles.session], { restore: personNow() })
   assert.equal(draftText(open(pathFirst.ref)), before)
   assert.equal(acpStore.get().activeKey, pathFirst.session.session.id)
   console.log("PASS: words typed in a Thread open by its path are in its listed Session's composer after a restart")

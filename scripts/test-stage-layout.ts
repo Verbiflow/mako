@@ -106,6 +106,7 @@ import type {
   Entry,
   ThreadRef,
 } from "../src/lib/types.ts"
+import { personNow } from "../src/state/screen-origin"
 
 const providerHost = createHarnessHost(detachedHarnessContext(nativeStores))
 
@@ -331,6 +332,14 @@ assert.deepEqual(
     ready: true,
   }
 )
+// Codex on Windows reports its folder in the extended spelling (`\\?\C:\…`), which the host refuses to open as written:
+// the window opens it in the plain spelling, and is ready once the host has.
+assert.deepEqual(
+  workspaceFocusOf({ sessionCwd: "C:\\Users\\someone\\app", live: { id: "codex-1", cwd: "\\\\?\\C:\\Users\\someone\\app" } }),
+  { cwd: "C:\\Users\\someone\\app", title: undefined, identity: "live:codex-1", ready: true },
+)
+assert.equal(workspaceFocusOf({ live: { id: "codex-1", cwd: "\\\\?\\C:\\Users\\someone\\app." } }).cwd, "\\\\?\\C:\\Users\\someone\\app.",
+  "a name Win32 reads differently keeps its prefix, and the host's refusal")
 // Two cloud conversations of one repository share a path on their machines: the folder is the conversation's, so a
 // window on one isn't ready for the other, and one on this Mac's folder isn't ready for either.
 const CLONE = "/home/node/work/acme/app"
@@ -715,7 +724,7 @@ assert.equal(
   "needs-permission"
 )
 assert.equal(acpStore.get().activeKey, backgroundB.key)
-assert.equal(acp.activateThread({ path: "/background-a" }), true)
+assert.equal(acp.activateThread(personNow(), { path: "/background-a" }), true)
 assert.equal(acpStore.get().activeKey, backgroundA.key)
 assert.equal(
   threadsStore.get().attention["/background-a"]?.kind,
@@ -1420,7 +1429,7 @@ console.log(
   })
   assert.equal(threadStatus(failedRef).kind, "failed")
 
-  acp.activate(failing.key)
+  acp.activate(personNow(), failing.key)
   assert.equal(
     threadStatus(failedRef).kind,
     "idle",
@@ -1431,7 +1440,7 @@ console.log(
     { running: 1, failed: 0 },
     "the folder chip reports the working thread once the failure is seen"
   )
-  acp.activate(elsewhere.key)
+  acp.activate(personNow(), elsewhere.key)
   applyLiveBatch({
     id: failing.key,
     revision: (acpStore.get().conversations[failing.key]?.revision ?? 0) + 1,
@@ -1457,7 +1466,7 @@ console.log(
   )
 
   // A failure you watched happen is already seen.
-  acp.activate(failing.key)
+  acp.activate(personNow(), failing.key)
   applySession({ ...failing.session, status: "running" })
   applySession({ ...failing.session, status: "failed", error: "Watched" })
   assert.equal(
@@ -1487,13 +1496,13 @@ console.log(
   const presenceOf = (key: string) =>
     selectAcpPresence(acpStore.get()).find((presence) => presence.key === key)
   assert.equal(presenceOf(unbound.key)?.status, "failed")
-  acp.activate(unbound.key)
+  acp.activate(personNow(), unbound.key)
   assert.equal(
     presenceOf(unbound.key)?.status,
     "ready",
     "opening an unbound failed conversation stands its row down"
   )
-  acp.activate(elsewhere.key)
+  acp.activate(personNow(), elsewhere.key)
   applySession({ ...unbound.session, status: "running" })
   applySession({ ...unbound.session, status: "failed", error: "Again" })
   assert.equal(
@@ -1618,8 +1627,7 @@ console.log(
         createdAt: 1,
         threadPath: ref.path,
       },
-    ],
-    true
+    ], "reconnect"
   )
   assert.equal(
     threadStatus(ref).kind,

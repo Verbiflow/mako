@@ -62,7 +62,8 @@ export function listingTimes(store: ListingStore, now: () => number): ListingTim
 
 /** A deadline in words: milliseconds below a second, so a short one doesn't read "0 s". */
 export function within(ms: number): string {
-  return ms < 1_000 ? `${ms} ms` : `${Math.round(ms / 1_000)} s`
+  const whole = Math.round(ms)
+  return whole < 1_000 ? `${whole} ms` : `${Math.round(whole / 1_000)} s`
 }
 
 /**
@@ -175,10 +176,23 @@ export function ownerWatched(route: Route, call: (channel: string) => Promise<Js
   return { route, reading: WATCHED_READING[route], read }
 }
 
-/** `asking`, or a rejection once `ms` pass without its answer. */
+/**
+ * An ask that `answeredWithin` gave up on, with the time it was given: the wait decides by this, not by its own clock,
+ * since a timer can fire a little before that clock reads the deadline.
+ */
+export class Unanswered extends Error {
+  readonly withinMs: number
+
+  constructor(withinMs: number) {
+    super(`no answer within ${within(withinMs)}`)
+    this.withinMs = withinMs
+  }
+}
+
+/** `asking`, or an `Unanswered` rejection once `ms` pass without its answer. */
 export function answeredWithin<T>(asking: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined
-  const late = new Promise<never>((_resolve, reject) => void (timer = setTimeout(() => reject(new Error(`no answer within ${within(ms)}`)), ms)))
+  const late = new Promise<never>((_resolve, reject) => void (timer = setTimeout(() => reject(new Unanswered(ms)), ms)))
   return Promise.race([asking, late]).finally(() => clearTimeout(timer))
 }
 
@@ -192,7 +206,9 @@ function neverWatched(route: Route, what: string, known: number, count: number, 
  * Resolves once `watch` says the owner's host knows at least `count` of its conversations are watched, as it does
  * once the cloud tells it (or, over a direct route, once a watcher of its own listener has them): from then on, each of
  * its events goes to the watcher. Rejects within `withinMs`, each ask bounded by the time left, saying how many it
- * knew of.
+ * knew of. An ask given less time than the slowest one answered took, which on a far owner the last ask often is, ends
+ * as the wait does, with what the owner last said: it's the wait that ran out, not the owner that stopped answering. One
+ * that had a round trip and more still names the owner's host as not saying, whatever it said before.
  *
  * A host's readings carry no event, so `watch` is asked again `everyMs` after each answer. The driver asks over its
  * own channel to the device, which no cloud delay slows, so the wait ends at most `everyMs` and one ask's round trip
@@ -202,11 +218,16 @@ export async function untilWatched(watch: OwnerWatch, count: number, withinMs: n
   clock: { now: () => number; pause: (ms: number) => Promise<void>; bound?: <T>(asking: Promise<T>, ms: number) => Promise<T> }, everyMs = 50): Promise<number> {
   const deadline = clock.now() + withinMs
   const bound = clock.bound ?? answeredWithin
+  let known: number | undefined
+  let slowestMs = 0
   for (;;) {
-    const left = deadline - clock.now()
-    const known = await bound(watch.read(), left).catch((error: Error) => {
+    const asked = clock.now()
+    const left = deadline - asked
+    known = await bound(watch.read(), left).catch((error: Error) => {
+      if (known !== undefined && error instanceof Unanswered && error.withinMs < slowestMs) throw new Error(neverWatched(watch.route, what, known, count, withinMs))
       throw new Error(`the owner's host didn't say what it knew watched ${routeWords(watch.route)} (${watch.reading}): ${error.message}`)
     })
+    slowestMs = Math.max(slowestMs, clock.now() - asked)
     if (known >= count) return known
     await clock.pause(everyMs)
     if (clock.now() >= deadline) throw new Error(neverWatched(watch.route, what, known, count, withinMs))

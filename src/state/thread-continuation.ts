@@ -15,7 +15,7 @@ import {
 } from "@/state/thread-queue"
 import { threadsStore } from "@/state/thread-store"
 import { personActed } from "@/state/open-when-listed"
-import { landsLater } from "@/state/screen-origin"
+import { type Origin } from "@/state/screen-origin"
 import { toast } from "sonner"
 
 
@@ -52,14 +52,13 @@ export const threadContinuationActions = {
    * takes — so nothing here waits on the process.
    */
   async reply(
+    by: Origin,
     ref: ThreadRef,
     prompt: string,
     attachments: PromptAttachment[] = []
   ): Promise<boolean> {
-    personActed()
+    personActed(by)
     if (!hasBridge()) return false
-    // What it goes on to once the host says where the reply goes begins as this reply lands (`landsLater`).
-    const land = landsLater()
     revealWorkedProject(ref.cwd)
     // Paint the message NOW. The plan, provider startup, session translation,
     // and the native tail all happen after the send is already visible.
@@ -82,11 +81,11 @@ export const threadContinuationActions = {
     if (plan.transport === "handoff") {
       // moveAndSend paints its own echo on the conversation it opens.
       if (echoed) removeOptimisticReply(ref, prompt)
-      return land(() => threadContinuationActions.moveAndSend(ref, plan.provider, prompt, attachments))
+      return threadContinuationActions.moveAndSend(by, ref, plan.provider, prompt, attachments)
     }
     if (plan.transport === "live" || plan.transport === "attached") {
       const { acp } = await import("@/state/acp")
-      const resumed = await land(() => acp.resumeAndSend(ref, prompt, attachments, plan))
+      const resumed = await acp.resumeAndSend(by, ref, prompt, attachments, plan)
       if (!resumed && echoed) removeOptimisticReply(ref, prompt)
       return resumed
     }
@@ -122,25 +121,25 @@ export const threadContinuationActions = {
    * reads the transcript of everything so far.
    */
   async moveAndSend(
+    by: Origin,
     ref: ThreadRef,
     harness: string,
     prompt: string,
     attachments: PromptAttachment[] = []
   ): Promise<boolean> {
-    personActed()
+    personActed(by)
     if (!hasBridge()) return false
-    const land = landsLater()
     try {
       const { acp } = await import("@/state/acp")
       const captured = crypto.randomUUID()
       const snapshot = await readLive(captured, () => getMako().liveCapture(captured, ref.path), (taken) => applyLiveSnapshot(taken, null))
       // The message goes as the capture lands: the person's send while they opened nothing since, else the window's
       // finishing it, so an ask held meanwhile still stands.
-      return land(() => {
-        acp.activate(snapshot.session.id)
+      return by.apply(() => {
+        acp.activate(by, snapshot.session.id)
         return snapshot.session.harness === harness
-          ? acp.send(prompt, attachments)
-          : acp.handoff(harness, prompt, attachments)
+          ? acp.send(by, prompt, attachments)
+          : acp.handoff(by, harness, prompt, attachments)
       })
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
@@ -156,13 +155,13 @@ export const threadContinuationActions = {
    * anchor, so a store that moved since still forks at the chosen answer.
    */
   async forkAt(
+    by: Origin,
     ref: ThreadRef,
     anchor: MessageAnchor,
     harness: string,
     thread: "parent" | "new" = "parent"
   ): Promise<boolean> {
     if (!hasBridge()) return false
-    const land = landsLater()
     try {
       const { acp } = await import("@/state/acp")
       // The capture is read only to fork from: the window takes the fork, never the capture.
@@ -180,7 +179,7 @@ export const threadContinuationActions = {
         },
         thread,
       }))
-      land(() => acp.activate(fork.session.id))
+      acp.activate(by, fork.session.id)
       threadsStore.set({ composerHarness: harness })
       return true
     } catch (error) {
@@ -227,14 +226,13 @@ export const threadContinuationActions = {
    * goes there, carrying the transcript of everything so far. Nothing is
    * sent in their name.
    */
-  async continueWith(ref: ThreadRef, harness: string, label: string) {
+  async continueWith(by: Origin, ref: ThreadRef, harness: string, label: string) {
     if (!hasBridge()) return false
-    const land = landsLater()
     try {
       const { acp } = await import("@/state/acp")
       const captured = crypto.randomUUID()
       const snapshot = await readLive(captured, () => getMako().liveCapture(captured, ref.path), (taken) => applyLiveSnapshot(taken, null))
-      land(() => acp.activate(snapshot.session.id))
+      acp.activate(by, snapshot.session.id)
       threadsStore.set({ composerHarness: harness })
       if (snapshot.session.harness !== harness)
         toast(`Your next message goes to ${label}`, { description: "It starts from the whole conversation so far." })

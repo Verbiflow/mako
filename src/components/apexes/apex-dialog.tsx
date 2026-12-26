@@ -1,3 +1,4 @@
+import { personNow, type Origin } from "@/state/screen-origin"
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { APEX_NAME_CHARS, descriptionRefusal } from "@mako/host/contracts/apexes"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
@@ -108,11 +109,15 @@ function submitKeys(submit: () => void) {
   }
 }
 
-/** Opens a conversation the host just started, once this window has heard of it, its composer ready for the first task. */
-async function openWhenHeard(conversation: string): Promise<void> {
+/**
+ * Opens a conversation the host just started, once this window has heard of it, its composer ready for the first task.
+ * `by` is the origin the person's Make Apex took as they pressed it: heard seconds later on a slow link, the Apex opens
+ * as theirs only while they opened nothing since, and as the window's once they did, so an ask made meanwhile stands.
+ */
+async function openWhenHeard(by: Origin, conversation: string): Promise<void> {
   for (let tries = 0; tries < 40; tries += 1) {
     if (acpStore.get().conversations[conversation]) {
-      acp.open(conversation)
+      acp.open(by, conversation)
       requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("mako:focus-composer")))
       return
     }
@@ -209,6 +214,7 @@ function NewApex({ folder: asked, cluster, suggestion, named, gathering }: { fol
   const ready = Boolean(name.trim() && folder && harness && fitsAsDescription(description))
   const submit = async () => {
     if (!ready || busy) return
+    const by = personNow()
     setBusy(true)
     const created = await createApex({
       name: name.trim(),
@@ -229,7 +235,7 @@ function NewApex({ folder: asked, cluster, suggestion, named, gathering }: { fol
       promoteApexFolder(gathering.id, created.thread)
       void moveIntoApex({ thread: created.thread, name: name.trim() }, gathering.threads, confirmMoveIn)
     }
-    void openWhenHeard(created.conversation)
+    void openWhenHeard(by, created.conversation)
   }
   return (
     <div className="flex min-h-0 flex-col" onKeyDown={submitKeys(() => void submit())}>

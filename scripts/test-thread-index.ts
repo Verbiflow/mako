@@ -124,7 +124,7 @@ try {
   const deps = {
     path: indexPath, store: storePath, journals, device: () => deviceId,
     catalogRows: () => refs, catalogRef: (path: string) => refs.find((ref) => ref.path === path),
-    archived: () => new Set<string>(), placement: () => undefined,
+    archived: () => new Set<string>(), placement: () => undefined, edges: () => () => undefined,
     // The account's index, as the cloud history publishes it: another device's Thread, found by its words.
     cloudSearch: async (text: string) => text === "launcher" ? [{
       thread: cloudThread, device: randomUUID(), harness: "codex", title: "Bo's launcher", project: "github.com/o/r", created: now - 60 * DAY,

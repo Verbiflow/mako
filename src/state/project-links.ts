@@ -1,4 +1,4 @@
-import { windowsDevicePath } from "@mako/host/contracts/local-folder"
+import { windowsDevicePath } from "@mako/protocol/local-folder"
 import { looksLikePersonalRuns } from "@mako/host/contracts/chat-folders"
 import { projectPathKey } from "@mako/host/contracts/worktree-paths"
 import { journalId } from "@mako/host/contracts/placed-view"

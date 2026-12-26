@@ -228,7 +228,7 @@ assert.equal(stripTabTitle(lone, true, undefined), sessionTabTitle(lone), "a Thr
   assert.equal(palette()[0]?.title, "Explicit rename")
   assert.equal(notificationName({ harness: "codex", liveKey: id, threadId: remote, title: summary.session.title }).title, "Explicit rename")
   const offline = { ...summary, quietSince: 2, threadTitle: "Offline label" }
-  hydrateLiveSummaries([offline], true)
+  hydrateLiveSummaries([offline], "reconnect")
   const copy = copySnapshot({ listed: offline, conversationId: id, harness: "codex", createdAt: 1, waiting: [], waitingChanges: 0 }, {
     ref: { path: "/copy", harness: "codex", nativeId: id, title: "Older copy" }, entries: [], start: 0, total: 0, hasEarlier: false,
   })
@@ -237,7 +237,7 @@ assert.equal(stripTabTitle(lone, true, undefined), sessionTabTitle(lone), "a Thr
   assert.match(strip(), />Offline label</)
   unlistLive([id])
   assert.equal(threadTitle(remote), undefined, "a remote name is never imported into this computer's store")
-  hydrateLiveSummaries([summary], true)
+  hydrateLiveSummaries([summary], "reconnect")
   assert.match(strip(), />First prompt prefix</)
   // The first row of a partial update can leave every name unchanged. A later one
   // in the same batch can rename, replace or remove a Thread without a new revision.

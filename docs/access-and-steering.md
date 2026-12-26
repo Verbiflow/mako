@@ -936,7 +936,14 @@ only while plan mode is on, and clicking it turns plan mode off:
   (`leavePlanMode`: its `planReturn`, else its `launchMode`), then what this
   window saw it leave, then the person's saved level, then the level the
   harness declares its default, and no further: never the first level in the
-  provider's list, which can be its widest. A window that
+  provider's list, which can be its widest. Past that, plan mode stays on and
+  the desk says there's no level to go back to and to choose one under
+  Access, which leaves plan mode for that level. Each harness here that plans
+  through a mode declares a default, though nothing checks that one does. So,
+  with nothing remembered or saved, a desk gets there when it lacks the
+  harness's descriptor (another device's Thread on a harness not installed
+  here), or when the declared default isn't among the levels the live session
+  reports, as when the reply goes through another agent's binding. A window that
   reloaded, the web and a phone have no memory of their own, and a
   launch-only harness (OpenCode, Grok) refuses any level but the one its
   process launched at, so a saved default there failed OpenCode's Build. Grok's access tiers are launch-only, but its Plan is
@@ -975,10 +982,14 @@ prompt would run the work twice. Without an approval it leaves plan mode and
 sends the implement request. An earlier plan revision never answers the
 current approval. "Build in new session" stops the planning session's turn by
 its own key, then opens a new tab in the plan's own Thread with the request
-and the plan attached, on the same agent, out of plan mode: no plan choice
+and the plan attached, on the same agent, out of plan mode. The agent is the
+one the conversation replies through, which a reply from an earlier binding
+can make another than its session's; plan mode is left for that agent, and
+the session's own mode, another agent's, isn't carried over. No plan choice
 waits where the tab starts, and it starts in the mode the planning session
 would leave plan for (`leavePlanMode`), not in plan mode, even when it's a tab
-the Thread kept from a + pressed while planning.
+the Thread kept from a + pressed while planning, and even once the planning
+session itself left plan mode.
 The plan's Thread is read from the plan, never from the screen: a plan's tab
 stays open over other Threads. The stop takes seconds on a slow link. If the
 person changes nothing on screen meanwhile, the new tab shows with its
@@ -1619,9 +1630,15 @@ gives both, and the report names the reading it waited on (`watchedBy`). The
 driver reads these over its own channel to the owner, which the cloud's delay
 doesn't slow, each ask bounded by the minute's time left. A direct route that
 never wins (it must beat the cloud, so never with `--cloud-delay 0`) fails the
-run saying so. `--direct` measures
+run saying so, even when its last ask is given less time than the slowest answer
+took and runs out: it's the wait that ran out, not the owner. An ask that had a
+round trip and more and got no answer names the owner's host as not saying,
+whatever it said before. `--direct` measures
 over a direct route, with `--cloud-delay` putting the cloud as far off as a real
-one. Its cloud keeps each device's records apart as the account does, and the
+one. `--write-while-down` makes the watcher's writes (its approval answer,
+its question answer and its message) while its link is down, a cut keeping
+the link refusing for as long as a stall lasts, and reports each write's
+outcome and `writeMs`. Its cloud keeps each device's records apart as the account does, and the
 report says, for the owner and the watcher each, what their pushes of originals
 and reading copies sent and what they carried that the cloud held already
 (`records`). The cloud keeps a pushed chunk by its hash without reading it: the
@@ -1633,6 +1650,44 @@ answers those routes 404 instead, as the stand-in did before it kept any: there
 every push fails and goes again, which once counted as 1.1 MB of the owner's
 originals in 30 turns. It stops before measuring unless the owner's first turn reached the
 stand-in model, so a harness that found a real sign-in never answers it.
+
+Each item's raw comparison (`scripts/lib/scorecard-compare.ts`) is made as it
+always was, and its sample, the card and the samples the report keeps come from
+it alone. `scripts/test-scorecard-raw.ts` replays thirty-eight fixed items through it
+on a fake clock and compares every byte it makes with a golden file recorded
+when it moved out of `scorecard-sync.ts`. Only then is the item read again,
+into the report's `later`, one record per sample, passes included: each desk's
+state read in one pass with what it draws (`matchesRaw` only where those are the
+bytes compared; otherwise it's of a later drawing), where their exchanges and
+their words part, the comparison once the watcher holds the owner's revision
+under the same epoch (`held`, with `lastMs`, or `behind` after 30 s), reads
+every 250 ms for up to 30 s where the raw comparison differed (`settle`), and an
+image's bytes once both draw it alike. Each part fails on its own, in its
+place, and none can set a raw sample's error or change what the card counts;
+the test refuses each read in turn to show it. They do push the next item back,
+by up to a minute, so a run's timings and steady counts aren't a run without
+them. Revisions say when a desk held something, never that two draw the same.
+
+`--fin` asks instead whether a Fin placed on the other device opens on both:
+the owner's Apex places one on the watcher, and the report says what each side's
+index, desk and host show of it, then whether the watcher still opens it once
+the owner's host has stopped. Both hosts can be here, or the watcher on another
+computer (`--owner local --remote`): a Fin on a different computer from its Apex. Device trust
+signs the cloud's address into every object it makes, so both devices are told
+one: with the watcher elsewhere, the port its link is forwarded to there, which
+the owner reaches its own link at here too, a port free on both. Here that's
+checked by listening at 0.0.0.0, [::] and ::1 for a moment, which fails while
+any process of any user holds it there, since a loopback listen succeeds beside
+one (and a client refused at 127.0.0.1 tries ::1 next); a port that can't be
+told to be free is given up, saying so. Those listens are on every address for
+that moment, so a Mac's firewall may ask once whether node accepts incoming
+connections; Deny is fine, since they serve nothing. Mako won't
+clone a folder on another computer, so the Fin's bare repository is then served
+from here, on loopback and to GET alone, over Git's read-only HTTP at an address
+that names it on both. The Apex
+can't be the remote one (`--owner remote` is refused): its project is made here.
+The run stops the owner's device itself (`earlyStops`), so its ending isn't a
+lost device, and the Fin's checkout goes once the devices have stopped.
 
 The account's rows here (`CloudConversations`) take nothing from a catalog that
 isn't read: until `catalog.ready()`, and while a lost reader is replaced,

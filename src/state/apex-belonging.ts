@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import type { ApexBelongs, ApexElsewhere } from "@mako/host/contracts/apex-belonging"
@@ -132,9 +133,9 @@ export function useApexWorkedAt(thread: string | undefined, promptedAt: number |
 export function openElsewhere(row: Pick<ApexElsewhere, "thread" | "capture" | "conversation">): void {
   const refs = threadsStore.get().threads
   const captured = row.capture ? refs.find((ref) => ref.path === row.capture) : undefined
-  if (captured) return void threads.view(captured)
+  if (captured) return void threads.view(personNow(), captured)
   const presence = selectAcpPresence(railAcpStore.get()).find((each) => each.threadId === row.thread || each.key === row.conversation)
-  if (presence) return openConversation(presence)
+  if (presence) return openConversation(personNow(), presence)
   const ref = refs.find((each) => each.threadId === row.thread)
-  if (ref) void threads.view(ref)
+  if (ref) void threads.view(personNow(), ref)
 }

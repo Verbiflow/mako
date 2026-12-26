@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import type { AutomationProposal, AutomationView } from "@mako/host/contracts/automations"
 import { runLine, runStatus, standingNote, PROPOSAL_CHANGE_WORDS } from "@/lib/automation-words"
 import { automations, openRunThread } from "@/state/automations"
@@ -21,7 +22,7 @@ export function automationFix(view: AutomationView, proposals: readonly Automati
   const pending = proposals.filter((proposal) => proposal.status === "pending")
   if (pending.length)
     return { text: pending.length === 1 ? PROPOSAL_CHANGE_WORDS[pending[0]!.change] : `${pending.length} changes proposed`, tone: "attention", action: { kind: "review", label: "Review proposal", run: review } }
-  if (view.local.cloudIssue) return { text: standingNote(view)?.text ?? view.local.cloudIssue, tone: "negative", action: { kind: "open", label: "Open", run: () => showAutomation(project, id) } }
+  if (view.local.cloudIssue) return { text: standingNote(view)?.text ?? view.local.cloudIssue, tone: "negative", action: { kind: "open", label: "Open", run: () => showAutomation(personNow(), project, id) } }
   if (view.standing === "paused" && view.local.paused) return { text: view.local.paused.reason, tone: "caution", action: { kind: "turn-on", label: "Turn on", run: () => void automations.setEnabled(project, id, true) } }
   const last = view.lastRun
   if (last && (last.status === "failed" || last.status === "failed-to-start"))
@@ -34,7 +35,7 @@ export function automationFix(view: AutomationView, proposals: readonly Automati
     return {
       text: runLine(last) ?? runStatus(last).label,
       tone: last.result.status === "needs-input" ? "attention" : "caution",
-      action: last.thread ? { kind: "open-thread", label: "Open its Thread", run: () => void openRunThread(last) } : { kind: "open", label: "Open", run: () => showAutomation(project, id) },
+      action: last.thread ? { kind: "open-thread", label: "Open its Thread", run: () => void openRunThread(last) } : { kind: "open", label: "Open", run: () => showAutomation(personNow(), project, id) },
     }
   if (view.issues.length) return { text: view.issues.join(" "), tone: "caution", action: { kind: "edit", label: "Edit", run: () => editAutomation(project, id) } }
   return undefined

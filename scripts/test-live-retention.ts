@@ -13,6 +13,7 @@ import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 import { ContentWeights, residencyPlan } from "@mako/host/contracts/residency"
 import { openFilesUnder } from "./lib/open-files.ts"
+import { personNow } from "../src/state/screen-origin"
 
 const weights = new ContentWeights()
 
@@ -29,8 +30,7 @@ fixture.setLiveSnapshot(snapshot)
 const reads = mock.method(getMako(), "liveSnapshot", async () => snapshot)
 acpStore.set({ activeKey: null, conversations: {} })
 hydrateLiveSummaries(
-  [{ session: snapshot.session, revision: 1, createdAt: 1 }],
-  true
+  [{ session: snapshot.session, revision: 1, createdAt: 1 }], "reconnect"
 )
 applyLiveBatch({
   id: snapshot.session.id,
@@ -47,7 +47,7 @@ assert.equal(
   acpStore.get().conversations[snapshot.session.id]?.blocks.length,
   0
 )
-acp.activate(snapshot.session.id)
+acp.activate(personNow(), snapshot.session.id)
 await tick()
 await tick()
 assert.equal(reads.mock.callCount(), 1)
@@ -55,7 +55,7 @@ assert.equal(
   acpStore.get().conversations[snapshot.session.id]?.blocks.length,
   snapshot.blocks.length
 )
-acp.deactivate()
+acp.deactivate(personNow())
 applyLiveBatch({
   id: snapshot.session.id,
   revision: 3,
@@ -65,7 +65,7 @@ assert.equal(
   acpStore.get().conversations[snapshot.session.id]?.projection,
   undefined
 )
-acp.activate(snapshot.session.id)
+acp.activate(personNow(), snapshot.session.id)
 assert.ok(
   acpStore
     .get()
@@ -137,7 +137,7 @@ const loaded = (id: string) => {
 }
 const roomy = watchLiveResidency()
 for (const item of left) {
-  acp.activate(item.session.id)
+  acp.activate(personNow(), item.session.id)
   await tick()
   await tick()
 }
@@ -145,10 +145,10 @@ await idle()
 assert.deepEqual(left.map((item) => loaded(item.session.id)), [true, true, true, true], "Conversations that fit the budget all stay")
 roomy()
 const stopResidency = watchLiveResidency({ bytes: 0, recent: 2 })
-acp.activate(left[0]!.session.id)
+acp.activate(personNow(), left[0]!.session.id)
 assert.deepEqual(left.map((item) => loaded(item.session.id)), [true, true, true, true], "Switching never waits on unloading")
 for (const item of left) {
-  acp.activate(item.session.id)
+  acp.activate(personNow(), item.session.id)
   await tick()
   await tick()
 }
@@ -160,7 +160,7 @@ assert.deepEqual(
   "Over budget, only the active conversation and the two before it stay loaded"
 )
 assert.equal(loaded(working.session.id), true, "A running conversation keeps its transcript")
-acp.activate(left[0]!.session.id)
+acp.activate(personNow(), left[0]!.session.id)
 await tick()
 await tick()
 await idle()
@@ -179,7 +179,7 @@ stopResidency()
 // Growing the transcript being read can exhaust the budget without a switch.
 acpStore.set({ activeKey: null, conversations: {} })
 for (const item of left.slice(0, 2)) applyLiveSnapshot(item)
-acp.activate(left[0]!.session.id)
+acp.activate(personNow(), left[0]!.session.id)
 const weight = (item: LiveSnapshot) => weights.of({ blocks: item.blocks, base: item.base, requests: item.requests })
 const stopGrowthResidency = watchLiveResidency({ bytes: weight(left[0]!) + weight(left[1]!) + 1, recent: 0 })
 await idle()
