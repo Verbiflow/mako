@@ -56,6 +56,8 @@ export interface Fixture {
   refuseLater?: { side?: Side; op: string }
   /** The watcher's state, read after the raw sample, is of a later drawing: the owner's. */
   stateAhead?: true
+  /** The exchanges each desk returns after the raw sample, each id and sha256; one of the same on both by default. */
+  exchanges?: Partial<Record<Side, Array<{ id: string; sha256: string }>>>
 }
 
 /** What the comparison under test is: the functions scorecard-compare.ts exports, or another implementation of them. */
@@ -177,7 +179,7 @@ export async function replay(comparison: Comparison, fixtures: readonly Fixture[
     name: side,
     seen: seen[side],
     revisions: revisions[side],
-    ask: async (op, args = {}) => {
+    ask: async (op, args = {}): Promise<JsonValue> => {
       asked(side, op, args)
       const refusedLater = fixture.refuseLater
       if (made && refusedLater && (refusedLater.side ?? side) === side && refusedLater.op === op) throw new Error(`${side} ${op}: the stand-in refuses it once the raw sample is made`)
@@ -217,6 +219,7 @@ export async function replay(comparison: Comparison, fixtures: readonly Fixture[
           const said = fixture.holds ?? [true]
           return answer(said[Math.min(holdsAsked++, said.length - 1)], false)
         }
+        case "exchanges": return { epoch: epochOf(side), revision: revision(current), exchanges: fixture.exchanges?.[side] ?? [{ id: "request-1", sha256: "same" }] }
         case "status":
           if (!made) return { status: "ready" }
           if (side === "owner") return { status: "ready", revision: revision(current), epoch: epochOf("owner") }
@@ -295,8 +298,9 @@ const QUESTION = { id: "question", native: { questions: [{ id: "pick", options: 
 export const FIXTURES: readonly Fixture[] = [
   // 1. Both desks draw the same; the watcher holds the owner's revision on its fourth look.
   { kind: "text", held: { lag: 3 } },
-  // 2. The watcher never draws the last word, and draws less of the item, even once it holds the owner's revision.
-  { kind: "text", seen: { watcher: (index) => (index === 2 ? undefined : 50 + index) }, items: (n) => ({ watcher: { [`text${n}`]: itemLines([`mktext${n}w1 mktext${n}w2`]) } }) },
+  // 2. The watcher never draws the last word, and draws less of the item, even once it holds the owner's revision; the
+  // exchange that holds it differs, and the watcher returns one more.
+  { kind: "text", exchanges: { owner: [{ id: "request-1", sha256: "same" }, { id: "request-2", sha256: "all" }], watcher: [{ id: "request-1", sha256: "same" }, { id: "request-2", sha256: "less" }, { id: "request-3", sha256: "more" }] }, seen: { watcher: (index) => (index === 2 ? undefined : 50 + index) }, items: (n) => ({ watcher: { [`text${n}`]: itemLines([`mktext${n}w1 mktext${n}w2`]) } }) },
   // 3. The same words under other ids: only how they're kept differs, until the watcher draws the owner's.
   { kind: "text", converges: 0, items: (n) => ({ watcher: { [`text${n}`]: itemLines([words("text", n, 3).join(" ")], "b") } }) },
   // 4. The owner draws none of the family, so whether it's complete is unknown.

@@ -49,7 +49,7 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * That raw comparison (scripts/lib/scorecard-compare.ts) is made as it always was. Then each item is read again, and
  * what that finds goes in the report's `later`, one record per sample, passes included: each desk's state, read in
  * one pass with what it draws (`state`; `matchesRaw` where what it draws is the bytes compared, else it's of a later
- * drawing); the comparison once the
+ * drawing); where the exchanges each desk returns part (`exchangesDiffer`); the comparison once the
  * watcher holds the revision the owner's desk held (`held`), with how long after the owner it held it (`lastMs`), or
  * `behind` if it didn't in 30 s; where the words differ, where they part past any id (`wordsDiff`, from what the raw
  * comparison read); and, where the raw comparison differed, both read again for up to 30 s (`settle`): when
@@ -417,6 +417,9 @@ async function device(): Promise<void> {
   let listings: ReturnType<typeof listingTimes> | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
 
+  // A paged output's read token is each reader's own view of it, never what it shows.
+  const withoutTokens = (name: string, each: JsonValue) => (name === "token" ? undefined : each)
+  const digest = (text: string) => createHash("sha256").update(text).digest("hex")
   /**
    * What the desk draws of each item family of a conversation, for comparing two devices' desks: each family's
    * transcript, plan and file items that carry its markers, one JSON line each.
@@ -424,8 +427,6 @@ async function device(): Promise<void> {
   const itemsOf = (held: LiveAcpConversation, shownBy: typeof import("../src/state/live-projection.ts")) => {
     const shown = shownBy.projectAcp(held)
     const families = new Map<string, string[]>()
-    // A paged output's read token is each reader's own view of it, never what it shows.
-    const withoutTokens = (name: string, each: JsonValue) => (name === "token" ? undefined : each)
     const add = (text: string) => {
       const keys = new Set([...text.matchAll(MARKER)].map((match) => `${match[1]}${match[2]}`))
       for (const family of keys) families.set(family, [...(families.get(family) ?? []), text])
@@ -687,7 +688,6 @@ async function device(): Promise<void> {
       const conversation = TextSchema.parse(args.conversation)
       const held = acp?.acpStore.get().conversations[conversation]
       if (!held || held.kind !== "live" || !projection) return null
-      const digest = (text: string) => createHash("sha256").update(text).digest("hex")
       return {
         epoch: held.epoch ?? null,
         revision: held.revision ?? null,
@@ -703,6 +703,17 @@ async function device(): Promise<void> {
         session: { status: held.session.status, harness: held.session.harness },
         fromPreview: held.copy?.preview === true,
       }
+    },
+    /**
+     * The exchanges the desk returns for a conversation, in order: each one's id and the sha256 of what it holds, read in
+     * one pass with the revision and epoch. Apart from `items`, so nothing here adds to what's compared as an item.
+     */
+    exchanges: async (args) => {
+      const conversation = TextSchema.parse(args.conversation)
+      const held = acp?.acpStore.get().conversations[conversation]
+      if (!held || held.kind !== "live" || !projection) return null
+      const shown = projection.projectAcp(held)
+      return { epoch: held.epoch ?? null, revision: held.revision ?? null, exchanges: shown.exchanges.map((exchange) => ({ id: exchange.id, sha256: digest(JSON.stringify(exchange, withoutTokens)) })) }
     },
     /** Opens each paged tool output of `conversation` whose call names `call`, as its row reads the rest when opened. */
     expand: async (args) => {

@@ -77,6 +77,11 @@ console.log(`the raw comparison's ${bytes.length} bytes match the golden, over $
 const all = replayed.later.samples
 const records = laterOf(all)
 assert.equal(records.length, samples.length, "every sample has its later record")
+/** A later part that was read, failing the test if it failed. */
+const read = <T extends object>(part: T | { error: string } | undefined): T | undefined => {
+  assert.ok(!(part && "error" in part), `a later part failed: ${JSON.stringify(part)}`)
+  return part
+}
 const held = (n: number) => {
   const record = all[n - 1]!.later?.held
   assert.ok(record && !("error" in record), `item ${n}'s held comparison was made`)
@@ -127,9 +132,13 @@ assert.deepEqual(all[10]!.later?.image, { owner: { kind: "inline", sha256: "same
 assert.equal(all[11]!.later?.image && "complete" in all[11]!.later.image && all[11]!.later.image.complete, false, "other bytes are still other bytes")
 assert.equal(all[0]!.later?.image, undefined, "an item that isn't an image has none")
 
+// The exchanges each desk returns are compared place by place, read right after the raw sample.
+assert.deepEqual(all[1]!.later?.exchangesDiffer, { owner: { revision: 20, epoch: "epoch-1" }, watcher: { revision: 20, epoch: "epoch-1" }, ids: ["request-2", "request-3"] }, "an exchange that holds other contents, and one only the watcher returns, are said")
+assert.deepEqual(read(all[0]!.later?.exchangesDiffer)?.ids, [], "the same exchanges part nowhere")
+
 // Each read after a raw sample refused in turn: the raw part is the golden's bytes, so no sample's raw fields, error or
 // pass count moved, and the report is still made, with the failure in the later part.
-for (const op of ["status", "items", "state", "media"]) {
+for (const op of ["status", "items", "state", "media", "exchanges"]) {
   const refused = await replay({ sampler, scoreCard, retained }, FIXTURES.map((each) => ({ ...each, refuseLater: { op } })))
   assert.equal(`${JSON.stringify(refused.raw, null, 1)}\n`, golden, `a refused ${op} after the raw sample leaves the raw comparison's bytes as they were`)
   const report = JSON.parse(JSON.stringify({ card: refused.raw.card, table: refused.raw.table, samples: retained(refused.later.samples), later: laterOf(refused.later.samples) }))

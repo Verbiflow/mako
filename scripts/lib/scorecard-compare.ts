@@ -33,6 +33,8 @@ export const FAMILY = {
 export const words = (family: string, n: number, count: number) => Array.from({ length: count }, (_, index) => `mk${family}${n}w${index + 1}`)
 /** A desk's state of a conversation with each family's sha256, read in one pass (the device's `state`); the rest is kept as said. */
 const StateSchema = z.object({ epoch: z.string().nullable(), revision: z.number().nullable(), families: z.record(z.string(), z.string()) }).loose().nullable()
+/** The exchanges a desk returns, in order, each by its id and the sha256 of what it holds (the device's `exchanges`). */
+const ExchangesSchema = z.object({ epoch: z.string().nullable(), revision: z.number().nullable(), exchanges: z.array(z.object({ id: z.string(), sha256: z.string() })) }).nullable()
 
 /** The fields that say how an item is kept, not what a desk draws of it: a record's entry and the live item differ in them. */
 const KEPT_AS = new Set(["id", "anchor", "origin", "timestamp", "requestId"])
@@ -92,6 +94,11 @@ export type Later = {
    * `settle`): what the raw comparison loaded stays its `image`.
    */
   image?: { owner: Drawn; watcher: Drawn; complete: boolean } | Failed
+  /**
+   * The exchanges the two desks return, read right after the raw sample: the ids, by place, where they don't hold the
+   * same (another id there, other contents, or one desk has none there), with the revision each was read at.
+   */
+  exchangesDiffer?: { owner: Held | null; watcher: Held | null; ids: string[] } | Failed
 }
 /** The families each desk drew as the raw comparison read them. */
 type Drew = { mine?: Record<string, string>; theirs?: Record<string, string> }
@@ -320,6 +327,7 @@ async function later<D extends Desk>(look: Look<D>): Promise<Later> {
   if (look.raw.sameWords === false && drew) record.wordsDiff = await attempt(async () => wordsDiff(familiesOf(look.kind, look.n), drew))
   // Read first of what's after: the nearer the raw read, the likelier the state describes what was compared.
   if (drew) record.state = await attempt(() => stateOf(look, drew))
+  record.exchangesDiffer = await attempt(() => exchangesDiffer(look))
   record.held = await attempt(() => heldAgain(look))
   if (look.raw.diff !== undefined) record.settle = await attempt(() => settle(look))
   const converged = read(record.held)?.complete === true || read(record.settle)?.ms !== undefined
@@ -333,6 +341,21 @@ function wordsDiff(families: string[], { mine, theirs }: Drew): string {
     const [shownMine, shownTheirs] = [mine?.[key], theirs?.[key]].map((text) => (text === undefined ? undefined : shownWords(text)))
     return shownMine === shownTheirs ? [] : [difference(key, shownMine, shownTheirs)]
   }).join("\n")
+}
+
+/** Where two desks' exchanges part, place by place. */
+async function exchangesDiffer<D extends Desk>({ owner, watcher, id }: Look<D>): Promise<NonNullable<Later["exchangesDiffer"]>> {
+  const [mine, theirs] = await Promise.all([owner.ask("exchanges", { conversation: id }), watcher.ask("exchanges", { conversation: id })]).then((both) => both.map((each) => ExchangesSchema.parse(each)))
+  const [ours, others] = [mine?.exchanges ?? [], theirs?.exchanges ?? []]
+  const ids = new Set<string>()
+  for (let place = 0; place < Math.max(ours.length, others.length); place++) {
+    const [one, other] = [ours[place], others[place]]
+    if (one?.id === other?.id && one?.sha256 === other?.sha256) continue
+    if (one) ids.add(one.id)
+    if (other) ids.add(other.id)
+  }
+  const heldBy = (read: z.infer<typeof ExchangesSchema> | undefined) => (read ? { revision: read.revision ?? undefined, epoch: read.epoch ?? undefined } : null)
+  return { owner: heldBy(mine), watcher: heldBy(theirs), ids: [...ids] }
 }
 
 /** The image an image item draws, as each desk loads its bytes now: complete where the owner's are some and the watcher's the same. */
