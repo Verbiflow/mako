@@ -19,6 +19,9 @@ export function undrawnApproval(ownerDrew: boolean, status: string | undefined):
 export async function unsettledTurn(asking: () => Promise<string | null>, answered: string | undefined): Promise<{ ownerTurn?: "unsettled"; why: string }> {
   if (answered === undefined) return { ownerTurn: "unsettled", why: "the owner's turn never settled" }
   const held = await asking().catch((error: Error) => new Error(`the owner couldn't say what it asks: ${error.message}`))
+  // A known limit: an owner that got the answer but never let go of the approval it held looks the same from here,
+  // since the driver has no owner-side word of what it received. It's counted against the watcher, which errs loud: a
+  // miss the watcher's route didn't cause shows as one, rather than hiding as an owner turn that failed.
   if (held === answered) return { why: `the owner still asks approval ${answered}: the watcher's answer never reached it` }
   return { ownerTurn: "unsettled", why: held instanceof Error ? held.message : `the owner's turn never settled after approval ${answered} reached it` }
 }
