@@ -78,6 +78,9 @@ interface PlacedFinsParts {
   engine: PlacedFinsEngine
 }
 
+/** A place's word on a Fin that didn't come: why, and whether a passive look found its cloud machine asleep. */
+export type MissedStanding = { unconfirmed: string; asleep?: true }
+
 /**
  * This device's record of its Fins on other devices and in the cloud: how each stands by its device's last word, the
  * account's records of them, and the notices held here for Apexes elsewhere.
@@ -190,7 +193,7 @@ export class PlacedFins {
    * A place's own word on the Fins one Apex placed there (`mako:agents-list`), kept: each Fin's work as that place
    * says it, unless this device set it to work meanwhile. A failed lookup says why the cached row stands.
    */
-  async listAway(apex: Apex, edge: ThreadParent, input: AgentsListInput): Promise<{ children: AgentStrip[] } | { unconfirmed: string }> {
+  async listAway(apex: Apex, edge: ThreadParent, input: AgentsListInput): Promise<{ children: AgentStrip[] } | MissedStanding> {
     const target = edge.placed?.target
     const cloud = target?.kind === "cloud" || edge.placed?.moving !== undefined
     const before = new Map<string, number>()
@@ -226,7 +229,7 @@ export class PlacedFins {
     return { children: listed.children.filter(strip => strip.under || before.has(strip.child)) }
   }
 
-  missedStanding(edge: ThreadParent, why: string, asleep?: true): { unconfirmed: string; asleep?: true } {
+  missedStanding(edge: ThreadParent, why: string, asleep?: true): MissedStanding {
     // A late failure cannot qualify a newer notice or a turn sent while the check was in flight.
     if (edge.placed?.target.kind === "cloud") {
       const store = this.store()

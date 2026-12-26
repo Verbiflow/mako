@@ -959,13 +959,13 @@ async function separateMachines(): Promise<void> {
     assert.equal(list.children.find(row => row.child === second.child)?.state.kind, "working")
     assert.ok(list.children.find(row => row.child === world.child)?.unconfirmed)
     const mixed = await mac.world.agents.status(apex.caller, {})
-    assert.ok("fins" in mixed && mixed.fins.working === 1 && mixed.fins.unconfirmed === 1)
+    assert.ok("fins" in mixed && mixed.fins.working === 1 && mixed.fins.asleep === 1 && !mixed.fins.unconfirmed, "a Fin whose machine sleeps is counted asleep")
     cloud.asleep = false
     const changed = await mac.world.agents.list(apex.caller, { since: list.mark })
     assert.ok("children" in changed)
     assert.deepEqual(changed.children.map(row => row.child), [world.child], "confirmation alone changes the row")
     const awake = await mac.world.agents.status(apex.caller, {})
-    assert.ok("fins" in awake && awake.fins.working === 2 && !awake.fins.unconfirmed)
+    assert.ok("fins" in awake && awake.fins.working === 2 && !awake.fins.unconfirmed && !awake.fins.asleep)
   } finally { await world.close() }
 }
 
