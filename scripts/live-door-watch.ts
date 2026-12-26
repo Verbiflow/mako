@@ -1,10 +1,33 @@
 import type { AcpConversation, AcpState } from "../src/state/acp-state"
 import type { Store } from "../src/state/store"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-/** This checkout's root, whose own `src/` is the window's code. */
-const CHECKOUT_ROOT = fileURLToPath(new URL("..", import.meta.url))
+/** The file a stack frame (`writerOf`) names, a file URL read as a path the way `windows` says paths are written. */
+function frameFile(frame: string | undefined, windows: boolean): string | undefined {
+  const at = frame && (/\((.*):\d+:\d+\)$/.exec(frame) ?? /^at (.*):\d+:\d+$/.exec(frame))?.[1]
+  if (!at?.startsWith("file:")) return at || undefined
+  try {
+    return fileURLToPath(at, { windows })
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * This checkout's root, whose own `src/` is the window's code: the folder above this file's, as its own stack names
+ * it. A suite run from a bundle (test:prompt-delivery) has the bundle's `import.meta.url`, in node_modules/.tmp, and
+ * names the window's code by its source only through the bundle's source map; a stack that names no source names no
+ * writer either, so the watch refuses to start rather than count nothing.
+ */
+const CHECKOUT_ROOT = (() => {
+  const file = frameFile(new Error("here").stack?.split("\n")[1]?.trim(), process.platform === "win32")
+  if (!file || !/[\\/]scripts[\\/]live-door-watch\.ts$/.test(file)) {
+    throw new Error(`The door watch can't name the code that writes: its own frame is ${file ?? "unnamed"}, not scripts/live-door-watch.ts. Bundle with --sourcemap and run with node --enable-source-maps.`)
+  }
+  return resolve(file, "../..")
+})()
 
 /**
  * What only this window says of a live conversation: its draft, what it is sending or stopping, what the person has
@@ -56,17 +79,9 @@ function writer(): string | undefined {
  * with either separator, and in any case where `root` is a Windows path, as Windows names a file.
  */
 export function fromWindowCode(by: string | undefined, root = CHECKOUT_ROOT): boolean {
-  const at = by && (/\((.*):\d+:\d+\)$/.exec(by) ?? /^at (.*):\d+:\d+$/.exec(by))?.[1]
-  if (!at) return false
   const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(root)
-  let file = at
-  if (at.startsWith("file:")) {
-    try {
-      file = fileURLToPath(at, { windows })
-    } catch {
-      return false
-    }
-  }
+  const file = frameFile(by, windows)
+  if (!file) return false
   const spelled = (path: string) => (windows ? path.toLowerCase() : path).replace(/\\/g, "/")
   return spelled(file).startsWith(`${spelled(root).replace(/\/+$/, "")}/src/`)
 }

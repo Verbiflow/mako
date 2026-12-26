@@ -436,7 +436,10 @@ snapshot. Callers of the retired read still receive no answer they can act on.
 batches and listings while reads are out (300 runs, in `test:notifications`);
 `test-live-door.ts` drives each way in under a watch of the store that fails on
 any write around the door (`watchDoor`), which the window's suites keep on too
-(`failAroundTheDoor`).
+(`failAroundTheDoor`). The watch names a write by the source file of the code
+that made it, so a suite run from a bundle carries its source map
+(`--sourcemap`, then `node --enable-source-maps`, as test:prompt-delivery does);
+without one, the watch refuses to start rather than count nothing.
 
 A window reads a conversation's earlier history, released turns and full
 outputs through a view the host captured (`LiveHistoryReader`). A
