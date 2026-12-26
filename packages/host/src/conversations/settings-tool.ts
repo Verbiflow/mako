@@ -20,6 +20,8 @@ interface SettingsToolDeps {
   /** Every harness this host knows, in Mako's own order. */
   harnesses(): readonly string[]
   gate: AgentAskGate
+  /** How long a free-space call waits before it answers and lets Free up finish behind it; tests shorten it. */
+  storageWait?: { answerMs: number; pollMs: number }
 }
 
 const HandOffSchema = z.lazy(() => z.object({ onSleep: z.boolean(), unavailable: z.string().optional() }).loose())
@@ -43,13 +45,25 @@ const StorageSchema = z.lazy(() => z.object({
   })),
 }).loose())
 type StorageReading = z.infer<typeof StorageSchema>
-/** How long freeing space waits for Settings › Maintenance's look at each store, and then for its removal. */
-const STORAGE_WAIT_MS = 5 * 60_000
+/**
+ * How long a free-space call waits for Free up before it answers and lets it finish behind the answer. A look at each
+ * store has taken 4 to 15 minutes on a Mac with hundreds of worktrees, and a removal longer, so the call never waits
+ * for the whole of it.
+ */
+const STORAGE_ANSWER_MS = 4 * 60_000
 const STORAGE_POLL_MS = 1_000
+/** How long Free up behind an answer keeps waiting for the look and the removal before it gives up. */
+const STORAGE_FINISH_MS = 2 * 60 * 60_000
+/** A look this recent is used as it is: each store looks at an item again as it removes it. */
+const PLAN_FRESH_MS = 15 * 60_000
 
 /** The settings an agent may read and change for the person, each by the host calls Settings makes. Their own decisions (sign-ins, access, spend, rules for Fins) aren't here. */
 export class SettingsTool {
   readonly #deps: SettingsToolDeps
+  /** The Free up under way, which a second call joins. */
+  #freeing: Promise<string> | undefined
+  /** How the last Free up ended, for the next read once it finished behind an answer. */
+  #freed: { at: string; line: string } | undefined
 
   constructor(deps: SettingsToolDeps) {
     this.#deps = deps
@@ -144,23 +158,57 @@ export class SettingsTool {
       makoBytes: report.parts.reduce((sum, part) => sum + part.bytes, 0),
       canGoNowBytes: of("now"), withPersonsOkBytes: of("approve"), lookedAt: report.plan?.at ?? null,
       hotDays: hotDays ?? null,
+      freeUp: this.#freeing ? "under way" : this.#freed ?? null,
     }
   }
 
-  /** Settings › Maintenance's Free up: a fresh look at each store, then what may go by itself, each looked at again as it goes. */
+  /**
+   * Settings › Maintenance's Free up: what may go by itself, each looked at again as it goes. One at a time: a second
+   * call joins the first. Past `answerMs` it answers that Free up is under way and finishes behind the answer, its result
+   * read as `storage.freeUp`.
+   */
   async #freeSpace(): Promise<string> {
+    const answerMs = this.#deps.storageWait?.answerMs ?? STORAGE_ANSWER_MS
+    let freeing = this.#freeing
+    if (!freeing) {
+      const started = this.#freeUp().then(
+        (line) => (this.#freed = { at: new Date().toISOString(), line }, line),
+        (error: Error) => {
+          this.#freed = { at: new Date().toISOString(), line: `Free up stopped: ${error.message}` }
+          throw error
+        },
+      ).finally(() => {
+        if (this.#freeing === started) this.#freeing = undefined
+      })
+      // Nobody may be waiting by the time it ends; its result is kept in `#freed`.
+      started.catch(() => undefined)
+      this.#freeing = freeing = started
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const answered = await Promise.race([freeing, new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), answerMs) })]).finally(() => clearTimeout(timer))
+    return answered ?? "Free up is under way and finishes by itself: Mako is still looking through its folders or removing what can go. Read settings later for its result in storage.freeUp; calling free-space again joins this one."
+  }
+
+  /** A look at each store (the one under way, or one from the last minutes), then the removal of what may go by itself. */
+  async #freeUp(): Promise<string> {
     const { invoke } = this.#deps
+    const pollMs = this.#deps.storageWait?.pollMs ?? STORAGE_POLL_MS
+    const deadline = Date.now() + STORAGE_FINISH_MS
     const settled = async (reading: StorageReading, busy: (report: StorageReading) => boolean): Promise<StorageReading> => {
-      const deadline = Date.now() + STORAGE_WAIT_MS
       let report = reading
       while (busy(report)) {
-        if (Date.now() > deadline) throw new Error("Mako is still looking through its folders; read again in a few minutes.")
-        await new Promise((resolve) => setTimeout(resolve, STORAGE_POLL_MS))
+        if (Date.now() > deadline) throw new Error("Mako is still looking through its folders after two hours; read storage before trying again.")
+        await new Promise((resolve) => setTimeout(resolve, pollMs))
         report = StorageSchema.parse(await invoke("mako:storage", [false]))
       }
       return report
     }
-    const planned = await settled(StorageSchema.parse(await invoke("mako:storage-plan", [])), (report) => report.planning)
+    // A removal under way finishes first, so the receipt matched below is this one's.
+    const current = await settled(StorageSchema.parse(await invoke("mako:storage", [false])), (report) => report.reclaiming)
+    const fresh = current.plan !== null && Date.now() - Date.parse(current.plan.at) < PLAN_FRESH_MS
+    // A look under way is joined and a recent one used; only an old or missing one starts another.
+    const looked = current.planning || fresh ? current : StorageSchema.parse(await invoke("mako:storage-plan", []))
+    const planned = await settled(looked, (report) => report.planning)
     const ids = planned.plan?.items.filter((item) => item.class === "now").map((item) => item.id) ?? []
     if (!ids.length) return "Nothing can go by itself now; what's left is in use, holds work, or needs the person's OK in Settings › Maintenance."
     // The history stops growing after eight passes. Wait for the queue to drain and match the new receipt.

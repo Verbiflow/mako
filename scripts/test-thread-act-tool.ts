@@ -24,6 +24,8 @@ const RetentionSet = z.object({ mode: z.string(), days: z.number(), kept: z.arra
 
 /** `thread`: Rename, Archive and Restore through the host calls the app's menu makes, asking below full access. */
 const agent = (session: string) => ({ kind: "agent" as const, session })
+const FreeUpLine = z.object({ at: z.string(), line: z.string() })
+const FinishedFreeUpReading = z.object({ freeUp: FreeUpLine }).loose()
 const person = { kind: "person" as const }
 const ActSchema = z.object({ action: z.enum(["rename", "archive", "restore", "file", "unfile", "status", "unread"]), apex: z.string().optional(), status: z.enum(["backlog", "in-progress", "in-review", "done", "none"]).optional(), title: z.string().optional(), clientKey: z.string() })
 const operationOf = (call: { args: unknown[] } | undefined) => z.object({ id: z.string() }).parse(call?.args[0]).id
@@ -393,7 +395,9 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
   assert.deepEqual(reclaimed, [["now", ["worktrees:/a"]]], "only what may go by itself, never what needs the person's OK")
   const reading = await tool.call(agent("s-mine"), { action: "read", clientKey: "ks" })
   assert.ok("settings" in reading)
-  assert.deepEqual(reading.settings.storage, { freeBytes: 10 * 1024 ** 3, totalBytes: 100 * 1024 ** 3, makoBytes: 50 * 1024 ** 3, canGoNowBytes: 3 * 1024 ** 3, withPersonsOkBytes: 1024 ** 3, lookedAt: "2026-11-30T00:00:00.000Z", hotDays: 14 })
+  const { freeUp, ...looked } = FinishedFreeUpReading.parse(reading.settings.storage)
+  assert.deepEqual(looked, { freeBytes: 10 * 1024 ** 3, totalBytes: 100 * 1024 ** 3, makoBytes: 50 * 1024 ** 3, canGoNowBytes: 3 * 1024 ** 3, withPersonsOkBytes: 1024 ** 3, lookedAt: "2026-11-30T00:00:00.000Z", hotDays: 14 })
+  assert.equal(freeUp.line, "Freed 3.0 GB: 1 folders removed.", "the last Free up's result reads back")
   tier = "auto"
   const askedFree = await tool.call(agent("s-mine"), { action: "set", setting: "free-space", value: "now", clientKey: "kf2" })
   assert.equal("outcome" in askedFree && askedFree.outcome, "asked", "below full access the person is asked first")
@@ -712,3 +716,4 @@ assert.deepEqual({ ...harnessInput(["harness", "update", "codex", "--key", "k"])
 assert.deepEqual({ ...harnessInput(["harness", "read", "--key", "k"]) }, { action: "read", clientKey: "k" })
 
 console.log("thread tool: ok")
+
