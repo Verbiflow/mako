@@ -82,10 +82,26 @@ async function through(what: string, id: string, act: () => void | Promise<void>
     "    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)"].join("\n")
   const fromWindow = writerOf(stack("forgetLive (C:\\work\\mako\\src\\state\\live-recovery.ts:1283:3)"))
   assert.equal(fromWindow, "at forgetLive (C:\\work\\mako\\src\\state\\live-recovery.ts:1283:3)", "a Windows stack's writer is named")
-  assert.equal(fromWindowCode(fromWindow), true, "as the window's code")
+  assert.equal(fromWindowCode(fromWindow, "C:\\work\\mako"), true, "as the window's code")
   const fromSuite = writerOf(stack("<anonymous> (C:\\work\\mako\\scripts\\test-live-refresh.ts:779:5)"))
   assert.equal(fromSuite, "at <anonymous> (C:\\work\\mako\\scripts\\test-live-refresh.ts:779:5)", "a suite's writer is named")
-  assert.equal(fromWindowCode(fromSuite), false, "and not taken for the window's code")
+  assert.equal(fromWindowCode(fromSuite, "C:\\work\\mako"), false, "and not taken for the window's code")
+}
+
+// The window's code is this repository's own src, not any folder named src: a checkout under one (~/src/mako) or a
+// package's own (node_modules/x/src), a suite's frame there or a frame of another checkout's src beside it.
+{
+  const root = "/Users/someone/src/mako"
+  const frame = (at: string) => `at write (${at}:1:1)`
+  assert.equal(fromWindowCode(frame(`${root}/src/state/live-recovery.ts`), root), true, "this checkout's src is the window's code")
+  assert.equal(fromWindowCode(`at ${root}/src/state/live-recovery.ts:1:1`, root), true, "named with no function too")
+  assert.equal(fromWindowCode(frame(`file://${root}/src/state/live-recovery.ts`), root), true, "or as a file URL")
+  assert.equal(fromWindowCode(frame(`${root}/node_modules/x/src/index.js`), root), false, "a package's src isn't")
+  assert.equal(fromWindowCode(frame(`${root}/scripts/test-live-refresh.ts`), root), false, "nor a suite under a src folder")
+  assert.equal(fromWindowCode(frame("/Users/someone/src/other/src/state/live-recovery.ts"), root), false, "nor another checkout's src")
+  assert.equal(fromWindowCode(frame(`/elsewhere${root}/src/state/live-recovery.ts`), root), false, "nor a path that only ends like it")
+  assert.equal(fromWindowCode(frame("C:\\Users\\someone\\src\\mako\\node_modules\\x\\src\\index.js"), "C:\\Users\\someone\\src\\mako"), false, "with either separator")
+  assert.equal(fromWindowCode(frame("file:///C:/Users/someone/src/mako/src/state/live-recovery.ts"), "C:\\Users\\someone\\src\\mako"), true, "a Windows file URL of this checkout's src is")
 }
 
 // The watch itself: what its host said, written around the door, is caught; through it, it isn't.
