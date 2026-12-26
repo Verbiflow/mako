@@ -182,6 +182,36 @@ assert.equal(await heldHere(41_000, answering({ "0.0.0.0": "EAFNOSUPPORT" })), "
   }
 }
 
+// Every port tried taken on this computer: that's said, rather than blamed on the other computer's ssh server.
+{
+  const held = await Promise.all([listening(), listening(), listening()])
+  const ports = held.map(({ port }) => port)
+  const from = Math.min(...ports)
+  const range = { from, span: Math.max(...ports) - from + 1 }
+  const drawn = new Set<number>()
+  const order = [...ports]
+  const next = () => {
+    const free = Array.from({ length: range.span }, (_, at) => from + at).filter((port) => !drawn.has(port))
+    return (free.indexOf(order.shift() ?? from) + 0.5) / free.length
+  }
+  try {
+    await assert.rejects(forwardPort<Forwarded>({
+      taken: drawn, range, random: next,
+      open: (port) => listenedHereToo(port, { up: Promise.resolve(), ended: new Promise(() => undefined), child: { kill: () => true } }, () => listenHere(port), () => listeners.get(port)?.close()),
+      owners: async () => ({ known: true, owners: [1] }),
+      say: () => undefined,
+    }), (error: Error) => {
+      assert.match(error.message, /3 ports tried, each taken on this computer$/, "each taken here, it says so")
+      assert.doesNotMatch(error.message, /ssh server/, "and doesn't blame the other computer")
+      return true
+    })
+  } finally {
+    for (const { server } of held) server.close()
+    for (const server of listeners.values()) server.close()
+    listeners.clear()
+  }
+}
+
 // The Fin's project: cloneable from another computer by Mako's rule, which a folder here isn't, and cloned from the
 // address it's served at.
 const above = mkdtempSync(join(tmpdir(), "scorecard-fin-remote-"))

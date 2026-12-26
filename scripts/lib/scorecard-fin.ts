@@ -174,9 +174,9 @@ export async function heldHere(port: number, listensAt: ListensAt = bindsAt): Pr
  */
 export function listenedHereToo(port: number, opened: Forwarded, listen: () => Promise<void>, close: () => void): Forwarded {
   const here = heldHere(port).then(async (held) => {
-    if (held) throw new PortTaken(`port ${port} is taken on this computer: ${held}`)
+    if (held) throw new PortTaken(`port ${port} is taken on this computer: ${held}`, true)
     await listen().catch((error: Error) => {
-      throw new PortTaken(`port ${port} is taken on this computer: ${error.message}`)
+      throw new PortTaken(`port ${port} is taken on this computer: ${error.message}`, true)
     })
   })
   // Both settle before `up` does, so a tunnel that fails first leaves no listener unawaited.
