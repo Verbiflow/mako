@@ -89,8 +89,8 @@ What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`),
 - in a Git checkout, Git ignores it by a rule naming the folder itself (`ls-files --others --ignored --directory`, then
   `check-ignore`), so a folder whose files are each ignored, or one Git tracks, stays; in scratch outside any repository
   the tag alone says, unless scratch itself sits in a checkout;
-- it isn't a link or a junction (nor reached through one) and holds no `.git`, of any case, anywhere inside; a folder in
-  it that can't be read keeps it, since it could hide one;
+- it isn't a link or a junction (nor reached through one) and holds no `.git`, of any case, anywhere inside; a folder or
+  file in it that can't be read keeps it, since it could hide one;
 - removing it frees at least 50 MB, a file with another name (a hard link) counting as nothing.
 
 Only a Thread's own worktree under Mako's worktrees folder, while it's still a linked worktree of the main checkout it was
@@ -105,12 +105,15 @@ instead). A Fin is held while the Thread that started it works, since it may sti
 again first, the slow step; then everything quick is read again just before it goes, since any of it may have changed
 during the walk: who has the checkout open, which files are open, that Git still ignores the whole folder by its own
 rule with nothing in it tracked, its checkout's HEAD, Git folders and locks (`index.lock`, a worktree's `locked`), and
-that it is still the folder measured (its device, inode and birth time). Whether the Thread still rests is read last,
-with nothing waited on between it and the rename. The folder is renamed aside in one step (`.<name>.mako-removing-<uuid>`),
+that it is still the folder measured (its device, inode and birth time). Whether the Thread still rests, and whether
+another Thread at work shares its checkout, are read last, with nothing waited on between them and the rename. The folder is renamed aside in one step (`.<name>.mako-removing-<uuid>`),
 which needs no free space, so removal works on a full disk where writing anything first would fail; what was renamed must
-be the folder measured, still tagged, or it is put back. The folder aside is noted after the rename with its identity, as
-far as the disk allows, and the next pass finishes one a crash cut short only while it is that very folder, with no
-repository inside; a note naming anything else is dropped and the folder kept.
+be the folder measured, still tagged, and, walked once more now that nothing reaches it by its old name, hold no
+repository moved in since, or it is put back. The folder aside is noted then with its identity, as far as the disk
+allows, and the next pass finishes one a crash cut short only while it is that very folder, birth time included, with no
+repository inside, both before and after the walk that says so; a note naming anything else, or from a disk that keeps
+no birth time, is dropped and the folder kept. Scratch is looked at only where its folder can be told from one made in
+its place (`removableFolder`).
 
 Reopening just works: any turn ends Done (`doneEndsAtWork`), and the build makes its cache again; there is nothing to
 restore and no warning. Every removal is logged (`removed a Done Thread's build output`), and each pass that removed
