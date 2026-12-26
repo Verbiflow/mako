@@ -262,18 +262,44 @@ Four rules hold this together, and each has a specific failure it prevents:
   new; without reconciliation one tool result re-parses the markdown of every
   turn in the session. Entries that are the same objects are told so by
   identity, and only ones read again are compared, field by field: a message
-  and each kind of block have a comparison for every field they have, so a
-  field added to one fails to compile until it says how it's compared, and a
-  kept message never hides a change a fresh projection would show (a call's
-  title or kind, a result's media, an event's body, a text's phase). A
-  field's value is compared by its own keys, in order, and what each holds
-  (`sameExact`), which is how `isDeepStrictEqual` and JSON both read the
-  plain JSON values a projection carries: a key set to nothing isn't one left
-  out. It isn't `isDeepStrictEqual` for anything else: two Maps, Sets or
+  and each kind of block have a comparison for every field they have, and
+  `test-incremental-projection.ts` has an edit for each that must stop reuse.
+  A field added to one fails that test's compile until it has an edit, and
+  the edit fails until reconcile compares the field, so a kept message never
+  hides a change a fresh projection would show (a call's title or kind, a
+  result's media, an event's body, a text's phase). A field's value is
+  compared by its own keys, in order, and what each holds (`sameExact`):
+  equal only where `isDeepStrictEqual` and JSON both say so, so a key set to
+  nothing isn't one left out, `-0` isn't `0`, and the same keys in another
+  order differ. Beyond plain JSON values it is neither: two Maps, Sets or
   Dates have no own keys and compare the same, and a prototype isn't read.
   A batch
   re-projects the tail from its last turn's start (`projectLive`), through a
-  change of requests or status too, where the prompts they name stand. A
+  change of requests or status too, where the prompts they name stand. It
+  keeps the messages before the tail by where each message it drew starts,
+  so a tail no live block opens (a saved prompt whose answer is live) keeps
+  the saved history before it. Its exchanges are grouped again from a
+  prompt before the tail, and the exchanges before that prompt stand as they
+  were (`regroupedExchanges`). The last prompt before the tail is passed
+  over, clean or not: a direct exchange after it doesn't take grouping on,
+  so the exchange before it can still read the notes the tail adds (its
+  limit lines give way to a move, `foldLimitMoves`), and it is folded again.
+  Grouping starts at the nearest prompt before that one that took no notes
+  from before it (notes it opens with, a cause it folds), found in one pass
+  back over the exchanges and messages. All the messages are grouped, as a
+  fresh projection groups them, where a steer from that prompt on is to an
+  earlier one, where a placeholder of a released turn lies between, and
+  where every prompt took notes from before it: every prompt of 3,000 turns
+  folding a cause nothing answered costs about 4.5 ms an update. A note of
+  the newest turn drawn as a new object (an event amended under its id)
+  reads as one from before every prompt too, and groups everything, about
+  3.3 ms an update at 3,000 turns.
+  Each prompt and note is classified once a message
+  (`continuations`, `noteKinds`), each setup note is placed once, and an
+  exchange whose fields are all the same is the same object
+  (`sameExchange`). Streaming the last answer of a 500-turn conversation
+  regroups 10 messages an update, as many as for 50 turns, and reads none of
+  the turns before the last three (`test-projection-tail.ts`). A
   conversation that isn't shown isn't projected at each batch: what it last
   drew waits (`behind`), and opening it projects from that, so an open costs
   what its batches changed and every turn before them is the object it was
