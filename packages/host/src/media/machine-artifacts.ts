@@ -1,4 +1,3 @@
-import { lstat, readdir, rm } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
 import type { HostJobs } from "../base/host-jobs.js"
 import type { ArtifactCapState, ArtifactKind } from "../contracts/machine-agent.js"
@@ -6,6 +5,11 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { PAGES_FOLDER } from "./page-copy.js"
 import { MEDIA_DATABASE } from "./turn-media.js"
+import { diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstat, readdir, rm } = diskFiles
 
 /**
  * A cloud machine's recordings and artifacts, held under a cap of their own so they never take the room a person's

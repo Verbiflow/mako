@@ -1,7 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { createReadStream } from "node:fs"
 import { present } from "../base/present.js"
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, normalize, resolve } from "node:path"
 import { z } from "zod"
@@ -13,6 +11,12 @@ import { sameFolder } from "../base/real-folders.js"
 import { planReturnMerge, type MergeInput, type ReturnMerge } from "./move-merge.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { copyGitIndex } from "./index-copy.js"
+import { disk, diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { createReadStream } = disk
+const { lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } = diskFiles
 
 /**
  * A checkout as it stands, carried to another computer: its commits that the repository's remote doesn't have, what's

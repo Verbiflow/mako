@@ -34,12 +34,17 @@ const shipped = (path) => SOURCE.test(path) && /^(src|electron|packages\/[^/]+\/
 const harnessFolder = (path) => /^packages\/(host\/src\/harnesses\/[^/]+\/|sessions\/src\/harnesses\/)/.test(path)
 
 /**
- * The host's walks and measures of folders Mako doesn't own (checkouts, scratch, caches, the person's home), which
- * read through `base/physical-files.ts`: Electron's `node:fs` opens every `.asar` they meet and keeps it open.
+ * The host's walks, measures and reads of folders Mako doesn't own (checkouts, scratch, caches, artifacts, the person's
+ * home), which read through `base/physical-files.ts`: Electron's `node:fs` opens every `.asar` they meet and keeps it open.
  */
 const DISK_READERS = new Set([
   "packages/host/src/base/checkout-since.ts",
   "packages/host/src/control/device-transfer.ts",
+  "packages/host/src/conversations/cloud-checkpoints.ts",
+  "packages/host/src/conversations/worktree-snapshot.ts",
+  "packages/host/src/media/artifact-files.ts",
+  "packages/host/src/media/machine-artifacts.ts",
+  "packages/host/src/media/run-artifacts.ts",
   "packages/host/src/usage/storage-measure-worker.ts",
   "packages/host/src/usage/storage.ts",
   "packages/host/src/workspaces/app-data-retention.ts",
@@ -50,11 +55,13 @@ const DISK_READERS = new Set([
   "packages/host/src/workspaces/cold-worktree-checkpoint.ts",
   "packages/host/src/workspaces/file-index.ts",
   "packages/host/src/workspaces/move-carry.ts",
+  "packages/host/src/workspaces/move-checkpoint.ts",
   "packages/host/src/workspaces/project-folders.ts",
   "packages/host/src/workspaces/thread-scratch.ts",
   "packages/host/src/workspaces/tree-poll.ts",
   "packages/host/src/workspaces/tree-walk-worker.ts",
   "packages/host/src/workspaces/tree-watcher.ts",
+  "packages/host/src/workspaces/worktree-carry.ts",
   "packages/host/src/workspaces/worktree-reattach.ts",
   "packages/host/src/workspaces/worktree-retention.ts",
 ])

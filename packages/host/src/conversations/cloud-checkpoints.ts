@@ -1,8 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
 import { mapLimit } from "@mako/protocol/map-limit"
-import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
@@ -32,6 +30,12 @@ import { discoverRepositories } from "../git/index.js"
 import { verifyReturningWorktree, captureMoveCheckpoint, captureThreadCheckpoint, readBlobs, type CapturedBefore, type CaptureScreen, type ScreenedBlob, type ThreadCheckpointInput } from "../workspaces/index.js"
 import { looksSecret } from "../contracts/cloud-global-instructions.js"
 import type { ReadinessLedger, ReadyPlan } from "./cloud-readiness.js"
+import { disk, diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { readFileSync } = disk
+const { mkdir, mkdtemp, readFile, rm, stat } = diskFiles
 
 /**
  * Cloud checkpoints of this Mac's Threads (`@mako/protocol/device-checkpoints`): every Thread whose checkout holds work
