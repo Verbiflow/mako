@@ -9,7 +9,7 @@ import { Git } from "@mako/git"
 import { CACHE_TAG_SIGNATURE, DONE_FREES_AFTER_MS, type DoneBuildsReport } from "@mako/host/contracts/done-builds"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import type { ReclaimOutcome } from "@mako/host/contracts/storage"
-import { finishCutRemovals, removeCache } from "@mako/host/workspaces/build-caches"
+import { cacheQualifies, finishCutRemovals, removeCache } from "@mako/host/workspaces/build-caches"
 import { DoneBuildOutput } from "@mako/host/workspaces/done-build-output"
 import { TreeWalks } from "@mako/host/workspaces/tree-walks"
 
@@ -169,13 +169,15 @@ test("untagged, not ignored, ignored only file by file, nested .git, under 50 MB
   await bytes(join(root, "store.bin"), 60 * MB)
   await link(join(root, "store.bin"), join(repo, "shared", "deps", "store.bin"))
   // A tag that isn't one: the wrong signature, and one past 4 KB.
-  await cache(join(repo, "badtag"), 60 * MB, "Signature: not-a-cache\n")
+  await cache(join(repo, "badtag"), 60 * MB, `${CACHE_TAG_SIGNATURE.replace(/[0-9a-f]{32}$/, "0".repeat(32))}\n`)
   await cache(join(repo, "bigtag"), 60 * MB, `${CACHE_TAG_SIGNATURE}\n${"#".repeat(5000)}\n`)
   const { done, outcomes } = pass({ thread: id(), repositories: [repo] })
   await done.run("done")
   for (const kept of ["target/out.bin", "unignored/CACHEDIR.TAG", "by-files/CACHEDIR.TAG", "small/CACHEDIR.TAG", "nested/vendor/dep/.git", "linked", "shared/deps/store.bin", "badtag/CACHEDIR.TAG", "bigtag/CACHEDIR.TAG"])
     assert.ok(await exists(join(repo, kept)), `${kept} stays`)
   assert.ok(await exists(join(outside, "CACHEDIR.TAG")), "what the link points at stays")
+  // Git lists a link as a file here; Windows Git lists a junction as a folder, which is then refused for being one.
+  assert.deepEqual(await cacheQualifies(git, walks, { path: join(repo, "linked") }), { kept: "It's a link, or no longer there." })
   assert.equal(outcomes.length, 0, "nothing removed")
 })
 
