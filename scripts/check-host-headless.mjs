@@ -84,6 +84,8 @@ const WORKER_BYTES = {
   "workspaces/snapshot-catalog-worker.js": 1_360_000,
   // The retention passes' tree walks: node:fs, zod and two of the host's base modules.
   "workspaces/tree-walk-worker.js": 950_000,
+  // Settings › Maintenance's walk where there is no `du` (Windows): node:fs and zod.
+  "usage/storage-measure-worker.js": 950_000,
   "base/file-lock-worker.js": 950_000,
   "control/preview-frames-worker.js": 990_000,
   "harnesses/codex/question-worker.js": 990_000,
