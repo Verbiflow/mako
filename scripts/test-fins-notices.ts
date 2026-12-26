@@ -1234,6 +1234,40 @@ async function asleepThenAwake(): Promise<void> {
   } finally { await world.close() }
 }
 
+/** A cloud Fin found asleep, marked so by a relink's passive look: what the case's world holds, and how many lists it saw. */
+async function foundAsleep() {
+  const world = await placed({ linked: false })
+  const { account, mac, cloud, child } = world
+  cloud.asleep = true
+  mac.world.agents.knock()
+  await until("the look's answer", () => mac.world.store.edges().of(child)?.placed?.unconfirmedAt !== undefined)
+  const lists = () => account.calls.filter((call) => call.channel === "mako:agents-list" && call.thread === cloud.thread).length
+  /** Holds every list call on its way until the answer it gives is released. */
+  const hold = () => {
+    let release = () => {}
+    account.holdCall = new Map([["mako:agents-list", new Promise<void>((resolve) => { release = resolve })]])
+    return () => { account.holdCall = undefined; release() }
+  }
+  return { ...world, lists, hold }
+}
+
+/** A burst of wakes heard while its Fin is being asked asks it once: each line of a Thread waking is a wake heard. */
+async function wakesWhileAsked(): Promise<void> {
+  const world = await foundAsleep()
+  const { mac, cloud, lists, hold } = world
+  try {
+    cloud.asleep = false
+    const release = hold()
+    const before = lists()
+    for (let wake = 0; wake < 25; wake += 1) mac.world.agents.cloudThreadAwake(cloud.thread)
+    await until("its machine asked", () => lists() > before)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(lists(), before + 1, "25 wakes heard during one ask send one")
+    release()
+    console.log("wakes while asked: a burst of wakes heard while a cloud Fin was asked asked it once")
+  } finally { await world.close() }
+}
+
 /**
  * An idle cloud Fin whose machine sleeps is no Fin "last known working": its list row says nothing of the machine, and a
  * wake heard there asks it nothing, since nothing about it is in doubt.
@@ -1430,6 +1464,7 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["set-aside", standingSetAside],
   ["asleep-then-awake", asleepThenAwake],
   ["idle-asleep", idleAsleep],
+  ["wakes-while-asked", wakesWhileAsked],
   ["devices", deviceToDeviceUnchanged],
 ]
 
