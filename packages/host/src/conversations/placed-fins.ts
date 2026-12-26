@@ -106,6 +106,8 @@ export class PlacedFins {
   readonly unconfirmedCloud = new Map<string, { epoch: number; why: string; asleep?: true }>()
   /** Cloud Threads whose Fins found asleep are being asked again after a wake: one ask at a time each (`heardAwake`). */
   private readonly askingAwake = new Set<string>()
+  /** By cloud Thread: the wakes this host heard of it, so a look that was out across one knows its answer is older. */
+  private readonly wakesHeard = new Map<string, number>()
   /** Fins placed elsewhere with a message, an answer or a stop of their Apex's on its way to them: what their device says meanwhile may be from before it (`placedStands`). */
   private readonly placedSending = new Map<string, number>()
   /** Those whose device said how they stand while one was on its way: asked again once it has settled (`touchPlaced`). */
@@ -205,8 +207,15 @@ export class PlacedFins {
         if (placed?.target.kind === "device" && placed.target.device === target.device && !placed.moving) before.set(child, placed.epoch ?? 1)
       }
     }
+    const thread = target?.kind === "cloud" ? target.thread : undefined
+    const wakes = thread ? this.wakesHeard.get(thread) ?? 0 : 0
     const listed = await this.askPlace<Extract<AgentsListResult, { children: AgentStrip[] }>>(apex, edge, "mako:agents-list", cloud ? { ...input, ended: true } : input, "list")
-    if ("refused" in listed) return this.missedStanding(edge, listed.why, listed.asleep)
+    if ("refused" in listed) {
+      const missed = this.missedStanding(edge, listed.why, listed.asleep)
+      // Its machine was heard awake after this look left: the look's "asleep" is older than that, so it's asked again.
+      if (missed.asleep && thread && (this.wakesHeard.get(thread) ?? 0) !== wakes) void this.reconcilePlaced([this.store()?.edges().of(edge.child) ?? edge])
+      return missed
+    }
     if (!Array.isArray(listed.children) || listed.children.some(strip => !strip?.child))
       return this.missedStanding(edge, "The owner returned no usable list.")
     if (cloud) {
@@ -255,6 +264,7 @@ export class PlacedFins {
    * else tells this host its machine woke unless the Fin itself says something.
    */
   heardAwake(thread: string): void {
+    this.wakesHeard.set(thread, (this.wakesHeard.get(thread) ?? 0) + 1)
     const store = this.store()
     if (!store) return
     const woke: ThreadParent[] = []
