@@ -1,5 +1,5 @@
 import { hostCommand } from "../base/host-command.js"
-import { mkdir, readFile, statfs } from "node:fs/promises"
+import { mkdir, readdir, readFile, statfs } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { Worker } from "node:worker_threads"
 import { z } from "zod"
@@ -513,9 +513,13 @@ export class MakoStorage {
 async function measureFolders(root: string, platform: ProcessPlatform): Promise<Map<string, number>> {
   if (platform === "win32") return new Map((await walk(root)).entries.map(([name, bytes]) => [join(root, name), bytes]))
   const sizes = new Map<string, number>()
+  // Each entry named to one `du -s`, which counts a hard link once across them: macOS 26's `du` refuses `-a` with
+  // `-d 1`, and on 2026-12-26 that left Settings › Maintenance with nothing measured on a Mac.
+  const paths = (await readdir(root)).map((name) => join(root, name))
+  if (!paths.length) return sizes
   let stdout: string
   try {
-    ;({ stdout } = await run("/usr/bin/nice", ["-n", "10", "du", "-a", "-k", "-d", "1", root], { timeout: MEASURE_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }))
+    ;({ stdout } = await run("/usr/bin/nice", ["-n", "10", "du", "-sk", "--", ...paths], { timeout: MEASURE_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }))
   } catch (error) {
     // `du` exits 1 when a file vanished or can't be read, and still prints the rest.
     const partial = PartialOutputSchema.safeParse(error)
@@ -525,10 +529,8 @@ async function measureFolders(root: string, platform: ProcessPlatform): Promise<
   for (const line of stdout.split("\n")) {
     const tab = line.indexOf("\t")
     if (tab <= 0) continue
-    const path = line.slice(tab + 1)
-    if (path === root) continue
     const kilobytes = Number(line.slice(0, tab))
-    if (Number.isFinite(kilobytes)) sizes.set(path, kilobytes * 1024)
+    if (Number.isFinite(kilobytes)) sizes.set(line.slice(tab + 1), kilobytes * 1024)
   }
   return sizes
 }

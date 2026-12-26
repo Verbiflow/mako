@@ -426,3 +426,19 @@ test("update builds: a build copy no build has used for two weeks goes, the one 
   assert.deepEqual((await collector.collect("scheduled")).collected, 0, "nothing more to go")
 })
 
+
+test("Settings › Maintenance measures each folder and file at the top of Mako's folders with the system's du", { skip: process.platform === "win32" && "Windows walks instead" }, async () => {
+  const measured = join(root, "measured")
+  await mkdir(join(measured, "big"), { recursive: true })
+  await mkdir(join(measured, ".hidden"))
+  const chunk = Buffer.alloc(51 * 1024 ** 2, 1)
+  await writeFile(join(measured, "big", "data"), chunk)
+  await writeFile(join(measured, "loose.bin"), chunk)
+  await writeFile(join(measured, ".hidden", "small"), "x")
+  const storage = new MakoStorage({ roots: [measured], collectors: () => [], emit: () => {}, disk: async () => ({ freeBytes: 100 * GB, totalBytes: 926 * GB }) })
+  const { parts } = await storage.measure()
+  const shown = new Map(parts.map((part) => [part.id, part.bytes]))
+  assert.deepEqual([...shown.keys()].sort(), ["big", "loose.bin", "rest"], "a folder and a file over 50 MB each, and what's smaller")
+  assert.ok(shown.get("big")! >= chunk.length && shown.get("loose.bin")! >= chunk.length, "each counted in full")
+  assert.ok(shown.get("rest")! > 0, "a hidden folder counts too")
+})
