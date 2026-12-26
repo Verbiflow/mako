@@ -575,7 +575,7 @@
     "test:turn-recovery-live": "npm run build:electron && node scripts/test-turn-recovery-live.mjs",
     "test:grok-modes-live": "npm run build:electron && node scripts/test-grok-modes-live.mjs",
     "test:proposed-plans": "tsx scripts/test-proposed-plans.ts && tsx scripts/test-plan-mode.ts && tsx scripts/test-plan-builds.ts && tsx scripts/test-plan-approvals.ts && tsx scripts/test-plan-return.ts && tsx scripts/test-devin-plan-build.ts",
-    "test:prompt-delivery": "esbuild scripts/test-prompt-delivery.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --loader:.png=dataurl --sourcemap --outfile=node_modules/.tmp/test-prompt-delivery.mjs && node --max-old-space-size=256 --enable-source-maps node_modules/.tmp/test-prompt-delivery.mjs",
+    "test:prompt-delivery": "esbuild scripts/test-prompt-delivery.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --loader:.png=dataurl --sourcemap --outfile=node_modules/.tmp/test-prompt-delivery.mjs && node --max-old-space-size=256 --enable-source-maps node_modules/.tmp/test-prompt-delivery.mjs && tsx scripts/test-door-watch-bundled.ts",
     "test:send-race": "tsx scripts/test-send-race.ts && tsx --tsconfig tsconfig.app.json scripts/test-steer-outbox.ts && tsx --tsconfig tsconfig.app.json scripts/test-live-mode.ts",
     "test:durable-outbox": "tsx --tsconfig tsconfig.app.json scripts/test-durable-outbox.ts",
     "test:message-queue": "tsx scripts/test-message-queue.ts && tsx scripts/test-send-discovery.ts && tsx scripts/test-claude-discovery.ts && tsx scripts/test-profile-transport.ts && tsx scripts/test-send-recovery.ts && npm run test:prompt-delivery",
