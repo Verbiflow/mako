@@ -44,6 +44,7 @@ import type { ProjectSettingsChange, ProjectSettingsView } from "@mako/host/cont
 import { worktreeSlug, type ThreadWorktree, type WorktreeStart, type WorktreeReview, type WorktreeStartPoint, type WorktreeSummary, type WorktreeUpdate } from "@mako/host/contracts/thread-worktrees"
 import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORKTREES, railInventory, railRef, railSuiteRemoval } from "./mock-rail-worktrees"
 import { mockStorage } from "./mock-storage"
+import type { DoneBuildsReport } from "@mako/host/contracts/done-builds"
 import { mockProjects } from "./mock-projects"
 import { mockApexes, mockBelonging, mockGathers, mockReleases } from "./mock-apexes"
 import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
@@ -1046,6 +1047,25 @@ export function installMockBridge() {
   const titles = new Map<string, ThreadTitleEntry>()
   /** The person's marks on Threads (`mako:thread-marks`), as the host's store keeps them. */
   const marks = new Map<string, ThreadMarkEntry>()
+  const doneBuildsScene = new URLSearchParams(globalThis.location?.search).has("done-builds")
+  /** The first project's three oldest Threads, as `?done-builds` marks them Done. */
+  const doneBuildsThreads = () => {
+    const threads = mockThreads().threads.map(withThreadId)
+    const cwd = threads[0]?.cwd
+    return threads.filter((ref) => ref.cwd === cwd).slice(-3).flatMap((ref) => ref.threadId ?? [])
+  }
+  /** What Done Threads' build output came to: their Cargo targets freed, and a Fin's held while its starting Thread works. */
+  let doneBuildsReport: DoneBuildsReport = doneBuildsScene
+    ? (() => {
+      const [first, second, third] = doneBuildsThreads()
+      return {
+        at: Date.now() - 3 * 60_000,
+        freed: [first, second].flatMap((thread, index) => thread ? [{ thread, bytes: [38.4, 21.7][index]! * 1024 ** 3, at: Date.now() - 4 * 24 * 3_600_000 }] : []),
+        held: third ? [{ thread: third, title: "Port the renderer to wgpu", bytes: 6.2 * 1024 ** 3, folders: 1, hold: "starter working" as const, reason: "The Thread that started it is working." }] : [],
+        freeing: false,
+      }
+    })()
+    : { at: null, freed: [], held: [], freeing: false }
   if (scene === "busy") titles.set(BUSY_THREAD, { thread: BUSY_THREAD, title: BUSY_TITLE, source: "user" })
   if (scene === "long-thread") titles.set(LONG_THREAD, { thread: LONG_THREAD, title: LONG_TITLE, source: "user" })
   if (scene === "apex") titles.set(APEX_THREAD, { thread: APEX_THREAD, title: APEX_TITLE, source: "user" })
@@ -1454,7 +1474,23 @@ export function installMockBridge() {
     threadGroups: async () => [...(scene === "rail" ? RAIL_THREAD_GROUPS : []), ...apexGroups.values()],
     threadPurposes: async () => [...purposes],
     threadTitles: async () => [...titles.values()],
-    threadMarks: async () => [...marks.values()],
+    threadMarks: async () => {
+      // `?done-builds`: a project's three Threads Done four days, folded into its "N done" line.
+      if (doneBuildsScene && !marks.size) for (const thread of doneBuildsThreads()) marks.set(thread, { thread, status: "done", statusAt: Date.now() - 4 * 24 * 3_600_000, by: "pull", unreadAt: null })
+      return [...marks.values()]
+    },
+    doneBuilds: async () => doneBuildsReport,
+    freeDoneBuilds: async () => {
+      const at = Date.now()
+      doneBuildsReport = {
+        ...doneBuildsReport,
+        at,
+        freed: [...doneBuildsReport.held.map((held) => ({ thread: held.thread, bytes: held.bytes, at })), ...doneBuildsReport.freed],
+        held: doneBuildsReport.held.filter((held) => held.hold === "working" || held.hold === "in use"),
+      }
+      emit({ type: "done-builds", report: doneBuildsReport })
+      return doneBuildsReport
+    },
     markThread: async (_operationId: string, thread: string, change: ThreadMarkChange) => {
       const now = Date.now()
       const held = marks.get(thread) ?? { thread, status: null, statusAt: null, by: null, unreadAt: null }
