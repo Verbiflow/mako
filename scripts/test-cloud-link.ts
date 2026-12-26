@@ -980,6 +980,80 @@ await reachQuietLink("account", (link) => link.reach())
 await reachQuietLink("runtime", (link) => { link.wake(); return undefined })
 
 /**
+ * A reach joins a wake, and a newer wake asks while the probed connection is closing (the cloud's close frame is in,
+ * its close event not yet): the newer wake finds the link not open and waits for the next connection, and the reach
+ * that joined the first hears of that one. It answers true once a connection opens, and false when none can; either
+ * way it answers by the deadline, rather than never.
+ */
+async function joinedReachWhileClosing(opens: boolean): Promise<void> {
+  const original = globalThis.WebSocket
+  let refusing = false
+  class Socket extends EventTarget {
+    static readonly OPEN = 1
+    static readonly CONNECTING = 0
+    static readonly CLOSING = 2
+    static readonly CLOSED = 3
+    static readonly all: Socket[] = []
+    readyState = Socket.CONNECTING
+    constructor() {
+      super()
+      Socket.all.push(this)
+      queueMicrotask(() => {
+        if (refusing) return this.close()
+        this.readyState = Socket.OPEN
+        this.dispatchEvent(new Event("open"))
+      })
+    }
+    send(): void {}
+    close(): void {
+      if (this.readyState === Socket.CLOSED) return
+      this.readyState = Socket.CLOSED
+      this.dispatchEvent(new Event("close"))
+    }
+  }
+  mock.timers.enable({ apis: ["Date", "setTimeout"] })
+  mockMonotonic()
+  Reflect.set(globalThis, "WebSocket", Socket)
+  const lines: string[] = []
+  const link = new CloudLink({
+    name: "account", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
+    signedIn: () => true, onState() {},
+    attach: () => ({ close() {} }),
+    arrivals: { bytesArrived: () => 0, watched: 1 },
+    log: (message, fields) => lines.push(`${Date.now()} ${message} ${JSON.stringify(fields)}`),
+  })
+  const run = async (ms: number) => { for (let at = 0; at < ms; at += 100) await advance(100) }
+  try {
+    link.start()
+    await advance(0)
+    const first = Socket.all[0]!
+    mock.timers.setTime(Date.now() + 40_000)
+    await advance(0)
+    const superseded = link.reconnect()
+    let reached: boolean | undefined
+    void link.reach().then((opened) => { reached = opened })
+    first.readyState = Socket.CLOSING
+    refusing = !opens
+    const again = link.reconnect()
+    await run(200)
+    first.close()
+    // Past the longest a wake's probe waits, its round trip at the most it's taken to be.
+    await run(15_000)
+    assert.equal(await superseded, "down")
+    assert.equal(await again, opens ? "replaced" : "down")
+    assert.equal(reached, opens, `a reach that joined a wake asked over while its connection closed answers ${opens} (${lines.join("; ")})`)
+  } finally {
+    link.stop()
+    Reflect.set(globalThis, "WebSocket", original)
+    mock.restoreAll()
+    mock.timers.reset()
+  }
+}
+
+await joinedReachWhileClosing(true)
+await joinedReachWhileClosing(false)
+
+/**
  * What `SocketArrivals` joins, told of connections made up here on the HTTP client's own channels: a WebSocket is
  * joined to the one live connection at its end, a destroyed one says nothing, and one that closed isn't watched.
  */
