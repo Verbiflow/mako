@@ -1,0 +1,3936 @@
+{
+ "samples": [
+  {
+   "kind": "text",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mktext1w1",
+    "mktext1w2",
+    "mktext1w3"
+   ],
+   "ownerAt": [
+    1750000000005,
+    1750000000015,
+    1750000000025
+   ],
+   "watcherAt": [
+    1750000000045,
+    1750000000055,
+    1750000000065
+   ],
+   "complete": true
+  },
+  {
+   "kind": "text",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mktext2w1",
+    "mktext2w2",
+    "mktext2w3"
+   ],
+   "ownerAt": [
+    1750010000005,
+    1750010000015,
+    1750010000025
+   ],
+   "watcherAt": [
+    1750010000050,
+    1750010000051,
+    null
+   ],
+   "complete": false,
+   "diff": "text2 at 38 of 50/40: owner …{\"id\":\"a0\",\"text\":\"mktext2w1 mktext2w2 mktext2w3\"} | watcher …{\"id\":\"a0\",\"text\":\"mktext2w1 mktext2w2\"}",
+   "sameWords": false
+  },
+  {
+   "kind": "text",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mktext3w1",
+    "mktext3w2",
+    "mktext3w3"
+   ],
+   "ownerAt": [
+    1750020000005,
+    1750020000015,
+    1750020000025
+   ],
+   "watcherAt": [
+    1750020000045,
+    1750020000055,
+    1750020000065
+   ],
+   "complete": false,
+   "diff": "text3 at 7 of 50/50: owner …{\"id\":\"a0\",\"text\":\"mktext3w1 mktext3w2 mktext3w3\"} | watcher …{\"id\":\"b0\",\"text\":\"mktext3w1 mktext3w2 mktext3w3\"}",
+   "sameWords": true
+  },
+  {
+   "kind": "text",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mktext4w1",
+    "mktext4w2",
+    "mktext4w3"
+   ],
+   "ownerAt": [
+    1750030000005,
+    1750030000015,
+    1750030000025
+   ],
+   "watcherAt": [
+    1750030000045,
+    1750030000055,
+    1750030000065
+   ],
+   "complete": null,
+   "diff": "text4: the owner drew none of it",
+   "sameWords": false
+  },
+  {
+   "kind": "thinking",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkthk5w1",
+    "mkthk5w2",
+    "mkthk5w3",
+    "mkthk5w4",
+    "mkthk5w5",
+    "mkthk5w6",
+    "mkthk5w7",
+    "mkthk5w8",
+    "mkthk5w9",
+    "mkthk5w10",
+    "mkthk5w11",
+    "mkthk5w12",
+    "mkthk5w13",
+    "mkthk5w14",
+    "mkthk5w15",
+    "mkthk5w16",
+    "mkthk5w17",
+    "mkthk5w18",
+    "mkthk5w19",
+    "mkthk5w20",
+    "mkthk5w21",
+    "mkthk5w22",
+    "mkthk5w23",
+    "mkthk5w24",
+    "mkthk5w25",
+    "mkthk5w26",
+    "mkthk5w27",
+    "mkthk5w28",
+    "mkthk5w29",
+    "mkthk5w30",
+    "mkthk5w31",
+    "mkthk5w32",
+    "mkthk5w33",
+    "mkthk5w34",
+    "mkthk5w35",
+    "mkthk5w36",
+    "mkthk5w37",
+    "mkthk5w38",
+    "mkthk5w39",
+    "mkthk5w40"
+   ],
+   "ownerAt": [
+    1750040000005,
+    1750040000015,
+    1750040000025,
+    1750040000035,
+    1750040000045,
+    1750040000055,
+    1750040000065,
+    1750040000075,
+    1750040000085,
+    1750040000095,
+    1750040000105,
+    1750040000115,
+    1750040000125,
+    1750040000135,
+    1750040000145,
+    1750040000155,
+    1750040000165,
+    1750040000175,
+    1750040000185,
+    1750040000195,
+    1750040000205,
+    1750040000215,
+    1750040000225,
+    1750040000235,
+    1750040000245,
+    1750040000255,
+    1750040000265,
+    1750040000275,
+    1750040000285,
+    1750040000295,
+    1750040000305,
+    1750040000315,
+    1750040000325,
+    1750040000335,
+    1750040000345,
+    1750040000355,
+    1750040000365,
+    1750040000375,
+    1750040000385,
+    1750040000395
+   ],
+   "watcherAt": [
+    1750040000045,
+    1750040000055,
+    1750040000065,
+    1750040000075,
+    1750040000085,
+    1750040000095,
+    1750040000105,
+    1750040000115,
+    1750040000125,
+    1750040000135,
+    1750040000145,
+    1750040000155,
+    1750040000165,
+    1750040000175,
+    1750040000185,
+    1750040000195,
+    1750040000205,
+    1750040000215,
+    1750040000225,
+    1750040000235,
+    1750040000245,
+    1750040000255,
+    1750040000265,
+    1750040000275,
+    1750040000285,
+    1750040000295,
+    1750040000305,
+    1750040000315,
+    1750040000325,
+    1750040000335,
+    1750040000345,
+    1750040000355,
+    1750040000365,
+    1750040000375,
+    1750040000385,
+    1750040000395,
+    1750040000405,
+    1750040000415,
+    1750040000425,
+    1750040000435
+   ],
+   "complete": true,
+   "ownerTurn": "failed"
+  },
+  {
+   "kind": "command",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkout6w1",
+    "mkout6w2"
+   ],
+   "ownerAt": [],
+   "watcherAt": [],
+   "complete": null,
+   "error": "owner call: the stand-in refuses it"
+  },
+  {
+   "kind": "large-output",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkbig7w1",
+    "mkbig7w1500"
+   ],
+   "ownerAt": [
+    1750060000005,
+    1750060000015
+   ],
+   "watcherAt": [
+    1750060000045,
+    1750060000055
+   ],
+   "complete": true
+  },
+  {
+   "kind": "large-output",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkbig8w1",
+    "mkbig8w1500"
+   ],
+   "ownerAt": [
+    1750070000005,
+    1750070000015
+   ],
+   "watcherAt": [
+    1750070000045,
+    1750070000055
+   ],
+   "complete": true,
+   "openMs": 0
+  },
+  {
+   "kind": "edit",
+   "round": 1,
+   "disturbance": "cut",
+   "markers": [
+    "mkedit9w1",
+    "mkedit9w2",
+    "mkedit9w3",
+    "mkedit9w4",
+    "mkedit9w5",
+    "mkedit9w6",
+    "mkedit9w7",
+    "mkedit9w8",
+    "mkedit9w9",
+    "mkedit9w10",
+    "mkedit9w11",
+    "mkedit9w12",
+    "mkedit9w13",
+    "mkedit9w14",
+    "mkedit9w15",
+    "mkedit9w16",
+    "mkedit9w17",
+    "mkedit9w18",
+    "mkedit9w19",
+    "mkedit9w20"
+   ],
+   "ownerAt": [
+    1750080000205,
+    1750080000215,
+    1750080000225,
+    1750080000235,
+    1750080000245,
+    1750080000255,
+    1750080000265,
+    1750080000275,
+    1750080000285,
+    1750080000295,
+    1750080000305,
+    1750080000315,
+    1750080000325,
+    1750080000335,
+    1750080000345,
+    1750080000355,
+    1750080000365,
+    1750080000375,
+    1750080000385,
+    1750080000395
+   ],
+   "watcherAt": [
+    1750080000245,
+    1750080000255,
+    1750080000265,
+    1750080000275,
+    1750080000285,
+    1750080000295,
+    1750080000305,
+    1750080000315,
+    1750080000325,
+    1750080000335,
+    1750080000345,
+    1750080000355,
+    1750080000365,
+    1750080000375,
+    1750080000385,
+    1750080000395,
+    1750080000405,
+    1750080000415,
+    1750080000425,
+    1750080000435
+   ],
+   "complete": true
+  },
+  {
+   "kind": "plan",
+   "round": 1,
+   "disturbance": "stall",
+   "markers": [
+    "mkplan10w1",
+    "mkplan10w2",
+    "mkplan10w3",
+    "mkplan10w4"
+   ],
+   "ownerAt": [
+    1750090000205,
+    1750090000215,
+    1750090000225,
+    1750090000235
+   ],
+   "watcherAt": [
+    1750090000245,
+    1750090000255,
+    1750090000265,
+    1750090000275
+   ],
+   "complete": true
+  },
+  {
+   "kind": "image",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkimg11w1"
+   ],
+   "ownerAt": [
+    1750100000005
+   ],
+   "watcherAt": [
+    1750100000045
+   ],
+   "complete": true,
+   "image": {
+    "owner": {
+     "kind": "inline",
+     "sha256": "same",
+     "size": 10
+    },
+    "watcher": {
+     "kind": "inline",
+     "sha256": "same",
+     "size": 10
+    }
+   }
+  },
+  {
+   "kind": "image",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkimg12w1"
+   ],
+   "ownerAt": [
+    1750110000005
+   ],
+   "watcherAt": [
+    1750110000045
+   ],
+   "complete": false,
+   "image": {
+    "owner": {
+     "kind": "inline",
+     "sha256": "same",
+     "size": 10
+    },
+    "watcher": {
+     "kind": "file",
+     "sha256": "other",
+     "size": 12
+    }
+   }
+  },
+  {
+   "kind": "image",
+   "round": 1,
+   "disturbance": "owner-stall",
+   "markers": [
+    "mkimg13w1"
+   ],
+   "ownerAt": [
+    1750120000205
+   ],
+   "watcherAt": [
+    1750120000245
+   ],
+   "complete": false,
+   "image": {
+    "owner": {
+     "kind": "file",
+     "error": "no such image drawn"
+    },
+    "watcher": {
+     "kind": "inline",
+     "sha256": "same",
+     "size": 10
+    }
+   }
+  },
+  {
+   "kind": "image",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkimg14w1"
+   ],
+   "ownerAt": [
+    1750130000005
+   ],
+   "watcherAt": [
+    1750130000045
+   ],
+   "complete": false,
+   "image": {
+    "owner": {
+     "kind": "inline",
+     "sha256": "same",
+     "size": 10
+    },
+    "watcher": {
+     "kind": "file",
+     "error": "the preview URL answered 404"
+    }
+   }
+  },
+  {
+   "kind": "image",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkimg15w1"
+   ],
+   "ownerAt": [
+    1750140000005
+   ],
+   "watcherAt": [
+    1750140000045
+   ],
+   "complete": true,
+   "error": "watcher media: the stand-in refuses it"
+  },
+  {
+   "kind": "question",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkquest16w1",
+    "mkquest16w2",
+    "mkquest16w3"
+   ],
+   "ownerAt": [
+    1750150000005,
+    1750150000015,
+    1750150000025
+   ],
+   "watcherAt": [
+    1750150000045,
+    1750150000055,
+    1750150000065
+   ],
+   "complete": null,
+   "error": "owner items: the stand-in refuses it"
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkask17w1",
+    "mkask17w2"
+   ],
+   "ownerAt": [
+    1750160000005,
+    1750160000115
+   ],
+   "watcherAt": [
+    1750160000045,
+    1750160000155
+   ],
+   "complete": true,
+   "outcome": "applied",
+   "writeMs": 15
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "cut",
+   "markers": [
+    "mkask18w1",
+    "mkask18w2"
+   ],
+   "ownerAt": [],
+   "watcherAt": [],
+   "complete": null,
+   "error": "the watcher never drew the approval; the owner drew it, asking {\"id\":\"permission\",\"options\":[{\"optionId\":\"deny\",\"kind\":\"reject_once\"},{\"optionId\":\"allow\",\"kind\":\"allow_once\"}]}, status {\"status\":\"ready\"}"
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkask19w1",
+    "mkask19w2"
+   ],
+   "ownerAt": [],
+   "watcherAt": [],
+   "complete": null,
+   "error": "the watcher drew the command but never its approval"
+  },
+  {
+   "kind": "watcher-send",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mksent20w1",
+    "mkreply20w1",
+    "mkreply20w2",
+    "mkreply20w3"
+   ],
+   "ownerAt": [
+    1750190000005,
+    1750190000015,
+    1750190000025,
+    1750190000035
+   ],
+   "watcherAt": [
+    1750190000045,
+    1750190000055,
+    1750190000065,
+    1750190000075
+   ],
+   "complete": false,
+   "outcome": "applied",
+   "writeMs": 5,
+   "diff": "reply20 at 31 of 56/44: owner …{\"id\":\"a0\",\"text\":\"mkreply20w1 mkreply20w2 mkreply20w3\"} | watcher …{\"id\":\"a0\",\"text\":\"mkreply20w1 other words\"}",
+   "sameWords": false
+  },
+  {
+   "kind": "watcher-send",
+   "round": 1,
+   "disturbance": "stall",
+   "markers": [
+    "mksent21w1",
+    "mkreply21w1",
+    "mkreply21w2",
+    "mkreply21w3"
+   ],
+   "ownerAt": [
+    1750200000205,
+    1750200000215,
+    1750200000225,
+    1750200000235
+   ],
+   "watcherAt": [
+    1750200000245,
+    1750200000255,
+    1750200000265,
+    1750200000275
+   ],
+   "complete": false,
+   "outcome": "applied",
+   "writeMs": 5,
+   "diff": "sent21 at 7 of 31/31: owner …{\"id\":\"a0\",\"text\":\"mksent21w1\"} | watcher …{\"id\":\"b0\",\"text\":\"mksent21w1\"}\nreply21: the watcher drew none of it",
+   "sameWords": false
+  },
+  {
+   "kind": "question",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkquest22w1",
+    "mkquest22w2",
+    "mkquest22w3"
+   ],
+   "ownerAt": [],
+   "watcherAt": [],
+   "complete": null,
+   "ownerTurn": "unsettled",
+   "error": "owner: conversation-main never settled: the owner's turn never settled"
+  },
+  {
+   "kind": "edit",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkedit23w1",
+    "mkedit23w2",
+    "mkedit23w3",
+    "mkedit23w4",
+    "mkedit23w5",
+    "mkedit23w6",
+    "mkedit23w7",
+    "mkedit23w8",
+    "mkedit23w9",
+    "mkedit23w10",
+    "mkedit23w11",
+    "mkedit23w12",
+    "mkedit23w13",
+    "mkedit23w14",
+    "mkedit23w15",
+    "mkedit23w16",
+    "mkedit23w17",
+    "mkedit23w18",
+    "mkedit23w19",
+    "mkedit23w20"
+   ],
+   "ownerAt": [
+    1750220000005,
+    1750220000015,
+    1750220000025,
+    1750220000035,
+    1750220000045,
+    1750220000055,
+    1750220000065,
+    1750220000075,
+    1750220000085,
+    1750220000095,
+    1750220000105,
+    1750220000115,
+    1750220000125,
+    1750220000135,
+    1750220000145,
+    1750220000155,
+    1750220000165,
+    1750220000175,
+    1750220000185,
+    1750220000195
+   ],
+   "watcherAt": [
+    1750220000045,
+    1750220000055,
+    1750220000065,
+    1750220000075,
+    1750220000085,
+    1750220000095,
+    1750220000105,
+    1750220000115,
+    1750220000125,
+    1750220000135,
+    1750220000145,
+    1750220000155,
+    1750220000165,
+    1750220000175,
+    1750220000185,
+    1750220000195,
+    1750220000205,
+    1750220000215,
+    1750220000225,
+    1750220000235
+   ],
+   "complete": null,
+   "error": "watcher items: the stand-in refuses it"
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkask24w1",
+    "mkask24w2"
+   ],
+   "ownerAt": [
+    1750230000005,
+    null
+   ],
+   "watcherAt": [
+    1750230000045,
+    null
+   ],
+   "complete": true,
+   "outcome": "watcher call: the stand-in refuses it",
+   "error": "the watcher's write: watcher call: the stand-in refuses it"
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkask25w1",
+    "mkask25w2"
+   ],
+   "ownerAt": [],
+   "watcherAt": [],
+   "complete": null,
+   "error": "watcher approval: the stand-in refuses it"
+  },
+  {
+   "kind": "large-output",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkbig26w1",
+    "mkbig26w1500"
+   ],
+   "ownerAt": [],
+   "watcherAt": [],
+   "complete": null,
+   "error": "watcher expand: the stand-in refuses it"
+  },
+  {
+   "kind": "watcher-send",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mksent27w1",
+    "mkreply27w1",
+    "mkreply27w2",
+    "mkreply27w3"
+   ],
+   "ownerAt": [
+    1750260000005,
+    1750260000015,
+    1750260000025,
+    1750260000035
+   ],
+   "watcherAt": [
+    1750260000045,
+    1750260000055,
+    1750260000065,
+    1750260000075
+   ],
+   "complete": null,
+   "outcome": "applied",
+   "writeMs": 5,
+   "diff": "sent27: the owner drew none of it",
+   "sameWords": false
+  },
+  {
+   "kind": "watcher-send",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mksent28w1",
+    "mkreply28w1",
+    "mkreply28w2",
+    "mkreply28w3"
+   ],
+   "ownerAt": [
+    1750270000005,
+    1750270000015,
+    1750270000025,
+    1750270000035
+   ],
+   "watcherAt": [
+    1750270000045,
+    1750270000055,
+    1750270000065,
+    1750270000075
+   ],
+   "complete": false,
+   "outcome": "applied",
+   "writeMs": 5,
+   "diff": "sent28 at 19 of 31/26: owner …{\"id\":\"a0\",\"text\":\"mksent28w1\"} | watcher …{\"id\":\"a0\",\"text\":\"other\"}\nreply28 at 0 of 56/8: owner …{\"id\":\"a0\",\"text\":\"mkreply28w1 mkreply28w2 mkreply28w3\"} | watcher …not json",
+   "sameWords": false
+  },
+  {
+   "kind": "text",
+   "round": 2,
+   "disturbance": "none",
+   "markers": [
+    "mktext29w1",
+    "mktext29w2",
+    "mktext29w3"
+   ],
+   "ownerAt": [
+    1750280000005,
+    1750280000015,
+    1750280000025
+   ],
+   "watcherAt": [
+    1750280000045,
+    1750280000055,
+    1750280000065
+   ],
+   "complete": true
+  },
+  {
+   "kind": "text",
+   "round": 1,
+   "disturbance": "cut",
+   "markers": [
+    "mktext30w1",
+    "mktext30w2",
+    "mktext30w3"
+   ],
+   "ownerAt": [
+    1750290000205,
+    1750290000215,
+    1750290000225
+   ],
+   "watcherAt": [
+    null,
+    1750290001100,
+    1750290001100
+   ],
+   "complete": true
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkask31w1",
+    "mkask31w2"
+   ],
+   "ownerAt": [],
+   "watcherAt": [],
+   "complete": null,
+   "outcome": "applied",
+   "error": "owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer may never have reached it"
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "cut",
+   "markers": [
+    "mkask32w1",
+    "mkask32w2"
+   ],
+   "ownerAt": [
+    1750310000005,
+    1750310009015
+   ],
+   "watcherAt": [
+    1750310000045,
+    1750310009055
+   ],
+   "complete": true,
+   "outcome": "applied",
+   "writeMs": 15
+  },
+  {
+   "kind": "question",
+   "round": 1,
+   "disturbance": "stall",
+   "markers": [
+    "mkquest33w1",
+    "mkquest33w2",
+    "mkquest33w3"
+   ],
+   "ownerAt": [
+    1750320000005,
+    1750320000015,
+    1750320000025
+   ],
+   "watcherAt": [
+    1750320000045,
+    1750320000055,
+    1750320000065
+   ],
+   "complete": true,
+   "outcome": "applied",
+   "writeMs": 600
+  },
+  {
+   "kind": "watcher-send",
+   "round": 1,
+   "disturbance": "owner-stall",
+   "markers": [
+    "mksent34w1",
+    "mkreply34w1",
+    "mkreply34w2",
+    "mkreply34w3"
+   ],
+   "ownerAt": [
+    null,
+    null,
+    null,
+    null
+   ],
+   "watcherAt": [
+    null,
+    null,
+    null,
+    null
+   ],
+   "complete": true,
+   "outcome": "watcher call: the stand-in refuses it",
+   "error": "the watcher's write: watcher call: the stand-in refuses it"
+  },
+  {
+   "kind": "question",
+   "round": 1,
+   "disturbance": "cut",
+   "markers": [
+    "mkquest35w1",
+    "mkquest35w2",
+    "mkquest35w3"
+   ],
+   "ownerAt": [],
+   "watcherAt": [],
+   "complete": null,
+   "error": "the watcher never drew the question"
+  },
+  {
+   "kind": "question",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkquest36w1",
+    "mkquest36w2",
+    "mkquest36w3"
+   ],
+   "ownerAt": [
+    1750350000005,
+    1750350000015,
+    1750350000025
+   ],
+   "watcherAt": [
+    1750350000045,
+    1750350000055,
+    1750350000065
+   ],
+   "complete": true,
+   "outcome": "applied"
+  },
+  {
+   "kind": "watcher-send",
+   "round": 1,
+   "disturbance": "stall",
+   "markers": [
+    "mksent37w1",
+    "mkreply37w1",
+    "mkreply37w2",
+    "mkreply37w3"
+   ],
+   "ownerAt": [
+    1750360009005,
+    1750360009015,
+    1750360009025,
+    1750360009035
+   ],
+   "watcherAt": [
+    1750360009045,
+    1750360009055,
+    1750360009065,
+    1750360009075
+   ],
+   "complete": true,
+   "outcome": "applied",
+   "writeMs": 5
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "owner-blip",
+   "markers": [
+    "mkask38w1",
+    "mkask38w2"
+   ],
+   "ownerAt": [
+    1750370000205,
+    1750370007215
+   ],
+   "watcherAt": [
+    1750370000245,
+    1750370007255
+   ],
+   "complete": true,
+   "outcome": "applied",
+   "writeMs": 15
+  }
+ ],
+ "progress": [
+  "text #1 (none): watcher drew 3/3, complete true",
+  "text #2 (none): watcher drew 2/3, complete false",
+  "text #3 (none): watcher drew 3/3, complete false",
+  "text #4 (none): watcher drew 3/3, complete null",
+  "thinking #5 (none): watcher drew 40/40, complete true, owner turn failed",
+  "command #6 (none): watcher drew 0/2, complete null, error owner call: the stand-in refuses it",
+  "large-output #7 (none): watcher drew 2/2, complete true",
+  "large-output #8 (none): watcher drew 2/2, complete true",
+  "edit #9 (cut): watcher drew 20/20, complete true",
+  "plan #10 (stall): watcher drew 4/4, complete true",
+  "image #11 (none): watcher drew 1/1, complete true",
+  "image #12 (none): watcher drew 1/1, complete false",
+  "image #13 (owner-stall): watcher drew 1/1, complete false",
+  "image #14 (none): watcher drew 1/1, complete false",
+  "image #15 (none): watcher drew 1/1, complete true, error watcher media: the stand-in refuses it",
+  "question #16 (none): watcher drew 3/3, complete null, error owner items: the stand-in refuses it",
+  "approval #17 (none): watcher drew 2/2, complete true",
+  "approval #18 (cut): watcher drew 0/2, complete null, error the watcher never drew the approval; the owner drew it, asking {\"id\":\"permission\",\"options\":[{\"optionId\":\"deny\",\"kind\":\"reject_once\"},{\"optionId\":\"allow\",\"kind\":\"allow_once\"}]}, status {\"status\":\"ready\"}",
+  "approval #19 (none): watcher drew 0/2, complete null, error the watcher drew the command but never its approval",
+  "watcher-send #20 (none): watcher drew 4/4, complete false",
+  "watcher-send #21 (stall): watcher drew 4/4, complete false",
+  "question #22 (none): watcher drew 0/3, complete null, owner turn unsettled, error owner: conversation-main never settled: the owner's turn never settled",
+  "edit #23 (none): watcher drew 20/20, complete null, error watcher items: the stand-in refuses it",
+  "approval #24 (none): watcher drew 1/2, complete true, error the watcher's write: watcher call: the stand-in refuses it",
+  "approval #25 (none): watcher drew 0/2, complete null, error watcher approval: the stand-in refuses it",
+  "large-output #26 (none): watcher drew 0/2, complete null, error watcher expand: the stand-in refuses it",
+  "watcher-send #27 (none): watcher drew 4/4, complete null",
+  "watcher-send #28 (none): watcher drew 4/4, complete false",
+  "text #29 (none): watcher drew 3/3, complete true",
+  "text #30 (cut): watcher drew 2/3, complete true",
+  "approval #31 (none): watcher drew 0/2, complete null, error owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer may never have reached it",
+  "approval #32 (cut): watcher drew 2/2, complete true",
+  "question #33 (stall): watcher drew 3/3, complete true",
+  "watcher-send #34 (owner-stall): watcher drew 0/4, complete true, error the watcher's write: watcher call: the stand-in refuses it",
+  "question #35 (cut): watcher drew 0/3, complete null, error the watcher never drew the question",
+  "question #36 (none): watcher drew 3/3, complete true",
+  "watcher-send #37 (stall): watcher drew 4/4, complete true",
+  "approval #38 (owner-blip): watcher drew 2/2, complete true"
+ ],
+ "asks": [
+  {
+   "item": 1,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-1",
+     "CARD-text-1 please",
+     []
+    ]
+   },
+   "at": 1750000000000,
+   "times": 1
+  },
+  {
+   "item": 1,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750000000500,
+   "times": 1
+  },
+  {
+   "item": 1,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750000001500,
+   "times": 1
+  },
+  {
+   "item": 1,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750000001500,
+   "times": 1
+  },
+  {
+   "item": 2,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-2",
+     "CARD-text-2 please",
+     []
+    ]
+   },
+   "at": 1750010000000,
+   "times": 1
+  },
+  {
+   "item": 2,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750010000500,
+   "times": 1
+  },
+  {
+   "item": 2,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750010031500,
+   "times": 1
+  },
+  {
+   "item": 2,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750010031500,
+   "times": 1
+  },
+  {
+   "item": 3,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-3",
+     "CARD-text-3 please",
+     []
+    ]
+   },
+   "at": 1750020000000,
+   "times": 1
+  },
+  {
+   "item": 3,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750020000500,
+   "times": 1
+  },
+  {
+   "item": 3,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750020001500,
+   "times": 1
+  },
+  {
+   "item": 3,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750020001500,
+   "times": 1
+  },
+  {
+   "item": 4,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-4",
+     "CARD-text-4 please",
+     []
+    ]
+   },
+   "at": 1750030000000,
+   "times": 1
+  },
+  {
+   "item": 4,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750030000500,
+   "times": 1
+  },
+  {
+   "item": 4,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750030001500,
+   "times": 1
+  },
+  {
+   "item": 4,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750030001500,
+   "times": 1
+  },
+  {
+   "item": 5,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-5",
+     "CARD-thinking-5 please",
+     []
+    ]
+   },
+   "at": 1750040000000,
+   "times": 1
+  },
+  {
+   "item": 5,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750040000500,
+   "times": 1
+  },
+  {
+   "item": 5,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750040001500,
+   "times": 1
+  },
+  {
+   "item": 5,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750040001500,
+   "times": 1
+  },
+  {
+   "item": 6,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-6",
+     "CARD-command-6 please",
+     []
+    ]
+   },
+   "at": 1750050000000,
+   "times": 1
+  },
+  {
+   "item": 7,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-7",
+     "CARD-large-output-7 please",
+     []
+    ]
+   },
+   "at": 1750060000000,
+   "times": 1
+  },
+  {
+   "item": 7,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750060000500,
+   "times": 1
+  },
+  {
+   "item": 7,
+   "side": "owner",
+   "op": "expand",
+   "args": {
+    "conversation": "conversation-main",
+    "call": "call_big7"
+   },
+   "at": 1750060001500,
+   "times": 1
+  },
+  {
+   "item": 7,
+   "side": "watcher",
+   "op": "expand",
+   "args": {
+    "conversation": "conversation-main",
+    "call": "call_big7"
+   },
+   "at": 1750060001500,
+   "times": 1
+  },
+  {
+   "item": 7,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750060001500,
+   "times": 1
+  },
+  {
+   "item": 7,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750060001500,
+   "times": 1
+  },
+  {
+   "item": 8,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-8",
+     "CARD-large-output-8 please",
+     []
+    ]
+   },
+   "at": 1750070000000,
+   "times": 1
+  },
+  {
+   "item": 8,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750070000500,
+   "times": 1
+  },
+  {
+   "item": 8,
+   "side": "owner",
+   "op": "expand",
+   "args": {
+    "conversation": "conversation-main",
+    "call": "call_big8"
+   },
+   "at": 1750070001500,
+   "times": 1
+  },
+  {
+   "item": 8,
+   "side": "watcher",
+   "op": "expand",
+   "args": {
+    "conversation": "conversation-main",
+    "call": "call_big8"
+   },
+   "at": 1750070001500,
+   "times": 1
+  },
+  {
+   "item": 8,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750070001500,
+   "times": 1
+  },
+  {
+   "item": 8,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750070001500,
+   "times": 1
+  },
+  {
+   "item": 9,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-9",
+     "CARD-edit-9 please",
+     []
+    ]
+   },
+   "at": 1750080000200,
+   "times": 1
+  },
+  {
+   "item": 9,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750080000700,
+   "times": 1
+  },
+  {
+   "item": 9,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750080001700,
+   "times": 1
+  },
+  {
+   "item": 9,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750080001700,
+   "times": 1
+  },
+  {
+   "item": 10,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-10",
+     "CARD-plan-10 please",
+     []
+    ]
+   },
+   "at": 1750090000200,
+   "times": 1
+  },
+  {
+   "item": 10,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750090008700,
+   "times": 1
+  },
+  {
+   "item": 10,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750090009700,
+   "times": 1
+  },
+  {
+   "item": 10,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750090009700,
+   "times": 1
+  },
+  {
+   "item": 11,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-11",
+     "CARD-image-11 please",
+     []
+    ]
+   },
+   "at": 1750100000000,
+   "times": 1
+  },
+  {
+   "item": 11,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750100000500,
+   "times": 1
+  },
+  {
+   "item": 11,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750100001500,
+   "times": 1
+  },
+  {
+   "item": 11,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750100001500,
+   "times": 1
+  },
+  {
+   "item": 11,
+   "side": "owner",
+   "op": "media",
+   "args": {
+    "conversation": "conversation-main",
+    "name": "mkimg11w1.png"
+   },
+   "at": 1750100001500,
+   "times": 1
+  },
+  {
+   "item": 11,
+   "side": "watcher",
+   "op": "media",
+   "args": {
+    "conversation": "conversation-main",
+    "name": "mkimg11w1.png"
+   },
+   "at": 1750100001500,
+   "times": 1
+  },
+  {
+   "item": 12,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-12",
+     "CARD-image-12 please",
+     []
+    ]
+   },
+   "at": 1750110000000,
+   "times": 1
+  },
+  {
+   "item": 12,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750110000500,
+   "times": 1
+  },
+  {
+   "item": 12,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750110001500,
+   "times": 1
+  },
+  {
+   "item": 12,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750110001500,
+   "times": 1
+  },
+  {
+   "item": 12,
+   "side": "owner",
+   "op": "media",
+   "args": {
+    "conversation": "conversation-main",
+    "name": "mkimg12w1.png"
+   },
+   "at": 1750110001500,
+   "times": 1
+  },
+  {
+   "item": 12,
+   "side": "watcher",
+   "op": "media",
+   "args": {
+    "conversation": "conversation-main",
+    "name": "mkimg12w1.png"
+   },
+   "at": 1750110001500,
+   "times": 1
+  },
+  {
+   "item": 13,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-13",
+     "CARD-image-13 please",
+     []
+    ]
+   },
+   "at": 1750120000200,
+   "times": 1
+  },
+  {
+   "item": 13,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750120008700,
+   "times": 1
+  },
+  {
+   "item": 13,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750120009700,
+   "times": 1
+  },
+  {
+   "item": 13,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750120009700,
+   "times": 1
+  },
+  {
+   "item": 13,
+   "side": "owner",
+   "op": "media",
+   "args": {
+    "conversation": "conversation-main",
+    "name": "mkimg13w1.png"
+   },
+   "at": 1750120009700,
+   "times": 1
+  },
+  {
+   "item": 13,
+   "side": "watcher",
+   "op": "media",
+   "args": {
+    "conversation": "conversation-main",
+    "name": "mkimg13w1.png"
+   },
+   "at": 1750120009700,
+   "times": 1
+  },
+  {
+   "item": 14,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-14",
+     "CARD-image-14 please",
+     []
+    ]
+   },
+   "at": 1750130000000,
+   "times": 1
+  },
+  {
+   "item": 14,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750130000500,
+   "times": 1
+  },
+  {
+   "item": 14,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750130001500,
+   "times": 1
+  },
+  {
+   "item": 14,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750130001500,
+   "times": 1
+  },
+  {
+   "item": 14,
+   "side": "owner",
+   "op": "media",
+   "args": {
+    "conversation": "conversation-main",
+    "name": "mkimg14w1.png"
+   },
+   "at": 1750130001500,
+   "times": 1
+  },
+  {
+   "item": 14,
+   "side": "watcher",
+   "op": "media",
+   "args": {
+    "conversation": "conversation-main",
+    "name": "mkimg14w1.png"
+   },
+   "at": 1750130001500,
+   "times": 1
+  },
+  {
+   "item": 15,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-15",
+     "CARD-image-15 please",
+     []
+    ]
+   },
+   "at": 1750140000000,
+   "times": 1
+  },
+  {
+   "item": 15,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750140000500,
+   "times": 1
+  },
+  {
+   "item": 15,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750140001500,
+   "times": 1
+  },
+  {
+   "item": 15,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750140001500,
+   "times": 1
+  },
+  {
+   "item": 15,
+   "side": "owner",
+   "op": "media",
+   "args": {
+    "conversation": "conversation-main",
+    "name": "mkimg15w1.png"
+   },
+   "at": 1750140001500,
+   "times": 1
+  },
+  {
+   "item": 15,
+   "side": "watcher",
+   "op": "media",
+   "args": {
+    "conversation": "conversation-main",
+    "name": "mkimg15w1.png"
+   },
+   "at": 1750140001500,
+   "times": 1
+  },
+  {
+   "item": 16,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-16",
+     "CARD-question-16 please",
+     []
+    ]
+   },
+   "at": 1750150000000,
+   "times": 1
+  },
+  {
+   "item": 16,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750150000500,
+   "times": 1
+  },
+  {
+   "item": 16,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750150001500,
+   "times": 1
+  },
+  {
+   "item": 16,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750150001500,
+   "times": 1
+  },
+  {
+   "item": 17,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-approvals",
+     "request-17",
+     "CARD-approval-17 please",
+     []
+    ]
+   },
+   "at": 1750160000000,
+   "times": 1
+  },
+  {
+   "item": 17,
+   "side": "watcher",
+   "op": "approval",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750160000000,
+   "times": 3
+  },
+  {
+   "item": 17,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-permission",
+    "args": [
+     "conversation-approvals",
+     "permission",
+     {
+      "kind": "choice",
+      "optionId": "allow"
+     }
+    ]
+   },
+   "at": 1750160000100,
+   "times": 1
+  },
+  {
+   "item": 17,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-approvals"
+   },
+   "at": 1750160000600,
+   "times": 1
+  },
+  {
+   "item": 17,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750160001600,
+   "times": 1
+  },
+  {
+   "item": 17,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750160001600,
+   "times": 1
+  },
+  {
+   "item": 18,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-approvals",
+     "request-18",
+     "CARD-approval-18 please",
+     []
+    ]
+   },
+   "at": 1750170000200,
+   "times": 1
+  },
+  {
+   "item": 18,
+   "side": "owner",
+   "op": "status",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750170060250,
+   "times": 1
+  },
+  {
+   "item": 18,
+   "side": "owner",
+   "op": "approval",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750170060250,
+   "times": 1
+  },
+  {
+   "item": 19,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-approvals",
+     "request-19",
+     "CARD-approval-19 please",
+     []
+    ]
+   },
+   "at": 1750180000000,
+   "times": 1
+  },
+  {
+   "item": 19,
+   "side": "watcher",
+   "op": "approval",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750180000000,
+   "times": 602
+  },
+  {
+   "item": 20,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-20",
+     "CARD-watcher-send-20 mksent20w1 from the watcher",
+     []
+    ]
+   },
+   "at": 1750190000000,
+   "times": 1
+  },
+  {
+   "item": 20,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750190000500,
+   "times": 1
+  },
+  {
+   "item": 20,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750190001500,
+   "times": 1
+  },
+  {
+   "item": 20,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750190001500,
+   "times": 1
+  },
+  {
+   "item": 21,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-21",
+     "CARD-watcher-send-21 mksent21w1 from the watcher",
+     []
+    ]
+   },
+   "at": 1750200000200,
+   "times": 1
+  },
+  {
+   "item": 21,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750200008700,
+   "times": 1
+  },
+  {
+   "item": 21,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750200009700,
+   "times": 1
+  },
+  {
+   "item": 21,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750200009700,
+   "times": 1
+  },
+  {
+   "item": 22,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-22",
+     "CARD-question-22 please",
+     []
+    ]
+   },
+   "at": 1750210000000,
+   "times": 1
+  },
+  {
+   "item": 22,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750210000500,
+   "times": 1
+  },
+  {
+   "item": 23,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-23",
+     "CARD-edit-23 please",
+     []
+    ]
+   },
+   "at": 1750220000000,
+   "times": 1
+  },
+  {
+   "item": 23,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750220000500,
+   "times": 1
+  },
+  {
+   "item": 23,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750220001500,
+   "times": 1
+  },
+  {
+   "item": 23,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750220001500,
+   "times": 1
+  },
+  {
+   "item": 24,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-approvals",
+     "request-24",
+     "CARD-approval-24 please",
+     []
+    ]
+   },
+   "at": 1750230000000,
+   "times": 1
+  },
+  {
+   "item": 24,
+   "side": "watcher",
+   "op": "approval",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750230000000,
+   "times": 1
+  },
+  {
+   "item": 24,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-permission",
+    "args": [
+     "conversation-approvals",
+     "permission",
+     {
+      "kind": "choice",
+      "optionId": "allow"
+     }
+    ]
+   },
+   "at": 1750230000000,
+   "times": 1
+  },
+  {
+   "item": 24,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-approvals"
+   },
+   "at": 1750230000500,
+   "times": 1
+  },
+  {
+   "item": 24,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750230031500,
+   "times": 1
+  },
+  {
+   "item": 24,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750230031500,
+   "times": 1
+  },
+  {
+   "item": 25,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-approvals",
+     "request-25",
+     "CARD-approval-25 please",
+     []
+    ]
+   },
+   "at": 1750240000000,
+   "times": 1
+  },
+  {
+   "item": 25,
+   "side": "watcher",
+   "op": "approval",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750240000000,
+   "times": 1
+  },
+  {
+   "item": 26,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-26",
+     "CARD-large-output-26 please",
+     []
+    ]
+   },
+   "at": 1750250000000,
+   "times": 1
+  },
+  {
+   "item": 26,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750250000500,
+   "times": 1
+  },
+  {
+   "item": 26,
+   "side": "owner",
+   "op": "expand",
+   "args": {
+    "conversation": "conversation-main",
+    "call": "call_big26"
+   },
+   "at": 1750250001500,
+   "times": 1
+  },
+  {
+   "item": 26,
+   "side": "watcher",
+   "op": "expand",
+   "args": {
+    "conversation": "conversation-main",
+    "call": "call_big26"
+   },
+   "at": 1750250001500,
+   "times": 1
+  },
+  {
+   "item": 27,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-27",
+     "CARD-watcher-send-27 mksent27w1 from the watcher",
+     []
+    ]
+   },
+   "at": 1750260000000,
+   "times": 1
+  },
+  {
+   "item": 27,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750260000500,
+   "times": 1
+  },
+  {
+   "item": 27,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750260001500,
+   "times": 1
+  },
+  {
+   "item": 27,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750260001500,
+   "times": 1
+  },
+  {
+   "item": 28,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-28",
+     "CARD-watcher-send-28 mksent28w1 from the watcher",
+     []
+    ]
+   },
+   "at": 1750270000000,
+   "times": 1
+  },
+  {
+   "item": 28,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750270000500,
+   "times": 1
+  },
+  {
+   "item": 28,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750270001500,
+   "times": 1
+  },
+  {
+   "item": 28,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750270001500,
+   "times": 1
+  },
+  {
+   "item": 29,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-29",
+     "CARD-text-29 please",
+     []
+    ]
+   },
+   "at": 1750280000000,
+   "times": 1
+  },
+  {
+   "item": 29,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750280000500,
+   "times": 1
+  },
+  {
+   "item": 29,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750280001500,
+   "times": 1
+  },
+  {
+   "item": 29,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750280001500,
+   "times": 1
+  },
+  {
+   "item": 30,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-30",
+     "CARD-text-30 please",
+     []
+    ]
+   },
+   "at": 1750290000200,
+   "times": 1
+  },
+  {
+   "item": 30,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750290000700,
+   "times": 1
+  },
+  {
+   "item": 30,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750290031700,
+   "times": 1
+  },
+  {
+   "item": 30,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750290031700,
+   "times": 1
+  },
+  {
+   "item": 31,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-approvals",
+     "request-31",
+     "CARD-approval-31 please",
+     []
+    ]
+   },
+   "at": 1750300000000,
+   "times": 1
+  },
+  {
+   "item": 31,
+   "side": "watcher",
+   "op": "approval",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750300000000,
+   "times": 1
+  },
+  {
+   "item": 31,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-permission",
+    "args": [
+     "conversation-approvals",
+     "permission",
+     {
+      "kind": "choice",
+      "optionId": "allow"
+     }
+    ]
+   },
+   "at": 1750300000000,
+   "times": 1
+  },
+  {
+   "item": 31,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-approvals"
+   },
+   "at": 1750300000500,
+   "times": 1
+  },
+  {
+   "item": 31,
+   "side": "owner",
+   "op": "approval",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750300000500,
+   "times": 1
+  },
+  {
+   "item": 32,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-approvals",
+     "request-32",
+     "CARD-approval-32 please",
+     []
+    ]
+   },
+   "at": 1750310000000,
+   "times": 1
+  },
+  {
+   "item": 32,
+   "side": "watcher",
+   "op": "approval",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750310000000,
+   "times": 1
+  },
+  {
+   "item": 32,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-permission",
+    "args": [
+     "conversation-approvals",
+     "permission",
+     {
+      "kind": "choice",
+      "optionId": "allow"
+     }
+    ]
+   },
+   "at": 1750310009000,
+   "times": 1
+  },
+  {
+   "item": 32,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-approvals"
+   },
+   "at": 1750310009500,
+   "times": 1
+  },
+  {
+   "item": 32,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750310010500,
+   "times": 1
+  },
+  {
+   "item": 32,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750310010500,
+   "times": 1
+  },
+  {
+   "item": 33,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-33",
+     "CARD-question-33 please",
+     []
+    ]
+   },
+   "at": 1750320000000,
+   "times": 1
+  },
+  {
+   "item": 33,
+   "side": "watcher",
+   "op": "question",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750320000000,
+   "times": 3
+  },
+  {
+   "item": 33,
+   "side": "owner",
+   "op": "holds",
+   "args": {
+    "conversation": "conversation-main",
+    "request": "question"
+   },
+   "at": 1750320009100,
+   "times": 1
+  },
+  {
+   "item": 33,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-permission",
+    "args": [
+     "conversation-main",
+     "question",
+     {
+      "kind": "answers",
+      "answers": {
+       "pick": [
+        "yes"
+       ]
+      }
+     }
+    ]
+   },
+   "at": 1750320009100,
+   "times": 1
+  },
+  {
+   "item": 33,
+   "side": "owner",
+   "op": "holds",
+   "args": {
+    "conversation": "conversation-main",
+    "request": "question"
+   },
+   "at": 1750320009150,
+   "times": 2
+  },
+  {
+   "item": 33,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750320009700,
+   "times": 1
+  },
+  {
+   "item": 33,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750320010700,
+   "times": 1
+  },
+  {
+   "item": 33,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750320010700,
+   "times": 1
+  },
+  {
+   "item": 34,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-34",
+     "CARD-watcher-send-34 mksent34w1 from the watcher",
+     []
+    ]
+   },
+   "at": 1750330009000,
+   "times": 1
+  },
+  {
+   "item": 34,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750330009500,
+   "times": 1
+  },
+  {
+   "item": 34,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750330040500,
+   "times": 1
+  },
+  {
+   "item": 34,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750330040500,
+   "times": 1
+  },
+  {
+   "item": 35,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-35",
+     "CARD-question-35 please",
+     []
+    ]
+   },
+   "at": 1750340000000,
+   "times": 1
+  },
+  {
+   "item": 35,
+   "side": "watcher",
+   "op": "question",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750340000000,
+   "times": 1202
+  },
+  {
+   "item": 36,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-36",
+     "CARD-question-36 please",
+     []
+    ]
+   },
+   "at": 1750350000000,
+   "times": 1
+  },
+  {
+   "item": 36,
+   "side": "watcher",
+   "op": "question",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750350000000,
+   "times": 1
+  },
+  {
+   "item": 36,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-permission",
+    "args": [
+     "conversation-main",
+     "question",
+     {
+      "kind": "answers",
+      "answers": {
+       "pick": [
+        "yes"
+       ]
+      }
+     }
+    ]
+   },
+   "at": 1750350000000,
+   "times": 1
+  },
+  {
+   "item": 36,
+   "side": "owner",
+   "op": "holds",
+   "args": {
+    "conversation": "conversation-main",
+    "request": "question"
+   },
+   "at": 1750350000000,
+   "times": 3
+  },
+  {
+   "item": 36,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750350000600,
+   "times": 1
+  },
+  {
+   "item": 36,
+   "side": "owner",
+   "op": "holds",
+   "args": {
+    "conversation": "conversation-main",
+    "request": "question"
+   },
+   "at": 1750350001650,
+   "times": 1767
+  },
+  {
+   "item": 36,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750350090000,
+   "times": 1
+  },
+  {
+   "item": 36,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750350090000,
+   "times": 1
+  },
+  {
+   "item": 37,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-main",
+     "request-37",
+     "CARD-watcher-send-37 mksent37w1 from the watcher",
+     []
+    ]
+   },
+   "at": 1750360009000,
+   "times": 1
+  },
+  {
+   "item": 37,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-main"
+   },
+   "at": 1750360009500,
+   "times": 1
+  },
+  {
+   "item": 37,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750360010500,
+   "times": 1
+  },
+  {
+   "item": 37,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-main"
+   },
+   "at": 1750360010500,
+   "times": 1
+  },
+  {
+   "item": 38,
+   "side": "owner",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-prompt",
+    "args": [
+     "conversation-approvals",
+     "request-38",
+     "CARD-approval-38 please",
+     []
+    ]
+   },
+   "at": 1750370000200,
+   "times": 1
+  },
+  {
+   "item": 38,
+   "side": "watcher",
+   "op": "approval",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750370007200,
+   "times": 1
+  },
+  {
+   "item": 38,
+   "side": "watcher",
+   "op": "call",
+   "args": {
+    "channel": "mako:live-permission",
+    "args": [
+     "conversation-approvals",
+     "permission",
+     {
+      "kind": "choice",
+      "optionId": "allow"
+     }
+    ]
+   },
+   "at": 1750370007200,
+   "times": 1
+  },
+  {
+   "item": 38,
+   "side": "owner",
+   "op": "idle",
+   "args": {
+    "id": "conversation-approvals"
+   },
+   "at": 1750370007700,
+   "times": 1
+  },
+  {
+   "item": 38,
+   "side": "owner",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750370008700,
+   "times": 1
+  },
+  {
+   "item": 38,
+   "side": "watcher",
+   "op": "items",
+   "args": {
+    "conversation": "conversation-approvals"
+   },
+   "at": 1750370008700,
+   "times": 1
+  }
+ ],
+ "links": [
+  {
+   "item": 9,
+   "link": "watcher",
+   "did": "cut",
+   "at": 1750080000200
+  },
+  {
+   "item": 9,
+   "link": "direct",
+   "did": "cut",
+   "at": 1750080000200
+  },
+  {
+   "item": 10,
+   "link": "watcher",
+   "did": "freeze",
+   "at": 1750090000200
+  },
+  {
+   "item": 10,
+   "link": "direct",
+   "did": "freeze",
+   "at": 1750090000200
+  },
+  {
+   "item": 10,
+   "link": "watcher",
+   "did": "thaw",
+   "at": 1750090008200
+  },
+  {
+   "item": 10,
+   "link": "direct",
+   "did": "thaw",
+   "at": 1750090008200
+  },
+  {
+   "item": 13,
+   "link": "owner",
+   "did": "freeze",
+   "at": 1750120000200
+  },
+  {
+   "item": 13,
+   "link": "direct",
+   "did": "freeze",
+   "at": 1750120000200
+  },
+  {
+   "item": 13,
+   "link": "owner",
+   "did": "thaw",
+   "at": 1750120008200
+  },
+  {
+   "item": 13,
+   "link": "direct",
+   "did": "thaw",
+   "at": 1750120008200
+  },
+  {
+   "item": 18,
+   "link": "watcher",
+   "did": "cut",
+   "at": 1750170000200
+  },
+  {
+   "item": 18,
+   "link": "direct",
+   "did": "cut",
+   "at": 1750170000200
+  },
+  {
+   "item": 21,
+   "link": "watcher",
+   "did": "freeze",
+   "at": 1750200000200
+  },
+  {
+   "item": 21,
+   "link": "direct",
+   "did": "freeze",
+   "at": 1750200000200
+  },
+  {
+   "item": 21,
+   "link": "watcher",
+   "did": "thaw",
+   "at": 1750200008200
+  },
+  {
+   "item": 21,
+   "link": "direct",
+   "did": "thaw",
+   "at": 1750200008200
+  },
+  {
+   "item": 30,
+   "link": "watcher",
+   "did": "cut",
+   "at": 1750290000200
+  },
+  {
+   "item": 30,
+   "link": "direct",
+   "did": "cut",
+   "at": 1750290000200
+  },
+  {
+   "item": 32,
+   "link": "watcher",
+   "did": "down",
+   "at": 1750310000000
+  },
+  {
+   "item": 32,
+   "link": "direct",
+   "did": "down",
+   "at": 1750310000000
+  },
+  {
+   "item": 32,
+   "link": "watcher",
+   "did": "up",
+   "at": 1750310009000
+  },
+  {
+   "item": 32,
+   "link": "direct",
+   "did": "up",
+   "at": 1750310009000
+  },
+  {
+   "item": 33,
+   "link": "watcher",
+   "did": "freeze",
+   "at": 1750320000100
+  },
+  {
+   "item": 33,
+   "link": "direct",
+   "did": "freeze",
+   "at": 1750320000100
+  },
+  {
+   "item": 33,
+   "link": "watcher",
+   "did": "thaw",
+   "at": 1750320009100
+  },
+  {
+   "item": 33,
+   "link": "direct",
+   "did": "thaw",
+   "at": 1750320009100
+  },
+  {
+   "item": 34,
+   "link": "owner",
+   "did": "freeze",
+   "at": 1750330000000
+  },
+  {
+   "item": 34,
+   "link": "direct",
+   "did": "freeze",
+   "at": 1750330000000
+  },
+  {
+   "item": 34,
+   "link": "owner",
+   "did": "thaw",
+   "at": 1750330009000
+  },
+  {
+   "item": 34,
+   "link": "direct",
+   "did": "thaw",
+   "at": 1750330009000
+  },
+  {
+   "item": 37,
+   "link": "watcher",
+   "did": "freeze",
+   "at": 1750360000000
+  },
+  {
+   "item": 37,
+   "link": "direct",
+   "did": "freeze",
+   "at": 1750360000000
+  },
+  {
+   "item": 37,
+   "link": "watcher",
+   "did": "thaw",
+   "at": 1750360009000
+  },
+  {
+   "item": 37,
+   "link": "direct",
+   "did": "thaw",
+   "at": 1750360009000
+  },
+  {
+   "item": 38,
+   "link": "owner",
+   "did": "freeze",
+   "at": 1750370000200
+  },
+  {
+   "item": 38,
+   "link": "direct",
+   "did": "freeze",
+   "at": 1750370000200
+  },
+  {
+   "item": 38,
+   "link": "owner",
+   "did": "down",
+   "at": 1750370002200
+  },
+  {
+   "item": 38,
+   "link": "direct",
+   "did": "down",
+   "at": 1750370002200
+  },
+  {
+   "item": 38,
+   "link": "owner",
+   "did": "up",
+   "at": 1750370007200
+  },
+  {
+   "item": 38,
+   "link": "direct",
+   "did": "up",
+   "at": 1750370007200
+  }
+ ],
+ "card": [
+  {
+   "kind": "text",
+   "shown": "14/15",
+   "complete": "no",
+   "p50": 40,
+   "p90": 40,
+   "cut": "0/1",
+   "stall": null,
+   "ownerStall": null,
+   "ownerBlip": null,
+   "writeMs": [],
+   "openMs": [],
+   "writes": [],
+   "errors": []
+  },
+  {
+   "kind": "thinking",
+   "shown": "40/40",
+   "complete": "yes",
+   "p50": 40,
+   "p90": 40,
+   "cut": null,
+   "stall": null,
+   "ownerStall": null,
+   "ownerBlip": null,
+   "writeMs": [],
+   "openMs": [],
+   "writes": [],
+   "errors": []
+  },
+  {
+   "kind": "command",
+   "shown": "0/2",
+   "complete": "unknown",
+   "p50": null,
+   "p90": null,
+   "cut": null,
+   "stall": null,
+   "ownerStall": null,
+   "ownerBlip": null,
+   "writeMs": [],
+   "openMs": [],
+   "writes": [],
+   "errors": [
+    "owner call: the stand-in refuses it"
+   ]
+  },
+  {
+   "kind": "large-output",
+   "shown": "4/6",
+   "complete": "unknown",
+   "p50": 40,
+   "p90": 40,
+   "cut": null,
+   "stall": null,
+   "ownerStall": null,
+   "ownerBlip": null,
+   "writeMs": [],
+   "openMs": [
+    0
+   ],
+   "writes": [],
+   "errors": [
+    "watcher expand: the stand-in refuses it"
+   ]
+  },
+  {
+   "kind": "edit",
+   "shown": "20/20",
+   "complete": "unknown",
+   "p50": 40,
+   "p90": 40,
+   "cut": "1/1",
+   "stall": null,
+   "ownerStall": null,
+   "ownerBlip": null,
+   "writeMs": [],
+   "openMs": [],
+   "writes": [],
+   "errors": [
+    "watcher items: the stand-in refuses it"
+   ]
+  },
+  {
+   "kind": "plan",
+   "shown": "0/0",
+   "complete": "yes",
+   "p50": null,
+   "p90": null,
+   "cut": null,
+   "stall": "1/1",
+   "ownerStall": null,
+   "ownerBlip": null,
+   "writeMs": [],
+   "openMs": [],
+   "writes": [],
+   "errors": []
+  },
+  {
+   "kind": "image",
+   "shown": "4/4",
+   "complete": "no",
+   "p50": 40,
+   "p90": 40,
+   "cut": null,
+   "stall": null,
+   "ownerStall": "0/1",
+   "ownerBlip": null,
+   "writeMs": [],
+   "openMs": [],
+   "writes": [],
+   "errors": [
+    "watcher media: the stand-in refuses it"
+   ]
+  },
+  {
+   "kind": "question",
+   "shown": "6/9",
+   "complete": "unknown",
+   "p50": 40,
+   "p90": 40,
+   "cut": "0/1",
+   "stall": "1/1",
+   "ownerStall": null,
+   "ownerBlip": null,
+   "writeMs": [],
+   "openMs": [],
+   "writes": [
+    {
+     "disturbance": "stall",
+     "outcome": "applied",
+     "writeMs": 600
+    }
+   ],
+   "errors": [
+    "owner items: the stand-in refuses it",
+    "owner: conversation-main never settled: the owner's turn never settled"
+   ]
+  },
+  {
+   "kind": "approval",
+   "shown": "not opened (3/10)",
+   "complete": "unknown",
+   "p50": 40,
+   "p90": 40,
+   "cut": "1/2",
+   "stall": null,
+   "ownerStall": null,
+   "ownerBlip": "1/1",
+   "writeMs": [
+    15
+   ],
+   "openMs": [],
+   "writes": [
+    {
+     "disturbance": "cut",
+     "outcome": "applied",
+     "writeMs": 15
+    },
+    {
+     "disturbance": "owner-blip",
+     "outcome": "applied",
+     "writeMs": 15
+    }
+   ],
+   "errors": [
+    "the watcher drew the command but never its approval",
+    "the watcher's write: watcher call: the stand-in refuses it",
+    "watcher approval: the stand-in refuses it",
+    "owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer may never have reached it"
+   ]
+  },
+  {
+   "kind": "watcher-send",
+   "shown": "12/12",
+   "complete": "no",
+   "p50": 40,
+   "p90": 40,
+   "cut": null,
+   "stall": "1/2",
+   "ownerStall": "0/1",
+   "ownerBlip": null,
+   "writeMs": [
+    5,
+    5,
+    5
+   ],
+   "openMs": [],
+   "writes": [
+    {
+     "disturbance": "stall",
+     "outcome": "applied",
+     "writeMs": 5
+    },
+    {
+     "disturbance": "owner-stall",
+     "outcome": "watcher call: the stand-in refuses it"
+    },
+    {
+     "disturbance": "stall",
+     "outcome": "applied",
+     "writeMs": 5
+    }
+   ],
+   "errors": []
+  }
+ ],
+ "table": "| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep | owner relinks |\n|---|---|---|---|---|---|---|---|---|\n| text | 14/15 | no | 40 | 40 | 0/1 | - | - | - |\n| thinking | 40/40 | yes | 40 | 40 | - | - | - | - |\n| command | 0/2 | unknown | - | - | - | - | - | - |\n| large-output | 4/6 | unknown | 40 | 40 | - | - | - | - |\n| edit | 20/20 | unknown | 40 | 40 | 1/1 | - | - | - |\n| plan | 0/0 | yes | - | - | - | 1/1 | - | - |\n| image | 4/4 | no | 40 | 40 | - | - | 0/1 | - |\n| question | 6/9 | unknown | 40 | 40 | 0/1 | 1/1 | - | - |\n| approval | not opened (3/10) | unknown | 40 | 40 | 1/2 | - | - | 1/1 |\n| watcher-send | 12/12 | no | 40 | 40 | - | 1/2 | 0/1 | - |\n\nlisted by the watcher's desk after its owner was asked to create it: main 1234 ±3 ms, approvals 2345 ±3 ms (from its latest listing: the desk dropped it and listed it again)",
+ "retained": [
+  {
+   "kind": "text",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mktext2w1",
+    "mktext2w2",
+    "mktext2w3"
+   ],
+   "complete": false,
+   "diff": "text2 at 38 of 50/40: owner …{\"id\":\"a0\",\"text\":\"mktext2w1 mktext2w2 mktext2w3\"} | watcher …{\"id\":\"a0\",\"text\":\"mktext2w1 mktext2w2\"}",
+   "sameWords": false
+  },
+  {
+   "kind": "text",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mktext3w1",
+    "mktext3w2",
+    "mktext3w3"
+   ],
+   "complete": false,
+   "diff": "text3 at 7 of 50/50: owner …{\"id\":\"a0\",\"text\":\"mktext3w1 mktext3w2 mktext3w3\"} | watcher …{\"id\":\"b0\",\"text\":\"mktext3w1 mktext3w2 mktext3w3\"}",
+   "sameWords": true
+  },
+  {
+   "kind": "text",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mktext4w1",
+    "mktext4w2",
+    "mktext4w3"
+   ],
+   "complete": null,
+   "diff": "text4: the owner drew none of it",
+   "sameWords": false
+  },
+  {
+   "kind": "thinking",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkthk5w1",
+    "mkthk5w2",
+    "mkthk5w3",
+    "mkthk5w4",
+    "mkthk5w5",
+    "mkthk5w6",
+    "mkthk5w7",
+    "mkthk5w8",
+    "mkthk5w9",
+    "mkthk5w10",
+    "mkthk5w11",
+    "mkthk5w12",
+    "mkthk5w13",
+    "mkthk5w14",
+    "mkthk5w15",
+    "mkthk5w16",
+    "mkthk5w17",
+    "mkthk5w18",
+    "mkthk5w19",
+    "mkthk5w20",
+    "mkthk5w21",
+    "mkthk5w22",
+    "mkthk5w23",
+    "mkthk5w24",
+    "mkthk5w25",
+    "mkthk5w26",
+    "mkthk5w27",
+    "mkthk5w28",
+    "mkthk5w29",
+    "mkthk5w30",
+    "mkthk5w31",
+    "mkthk5w32",
+    "mkthk5w33",
+    "mkthk5w34",
+    "mkthk5w35",
+    "mkthk5w36",
+    "mkthk5w37",
+    "mkthk5w38",
+    "mkthk5w39",
+    "mkthk5w40"
+   ],
+   "complete": true,
+   "ownerTurn": "failed"
+  },
+  {
+   "kind": "command",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkout6w1",
+    "mkout6w2"
+   ],
+   "complete": null,
+   "error": "owner call: the stand-in refuses it"
+  },
+  {
+   "kind": "image",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkimg11w1"
+   ],
+   "complete": true,
+   "image": {
+    "owner": {
+     "kind": "inline",
+     "sha256": "same",
+     "size": 10
+    },
+    "watcher": {
+     "kind": "inline",
+     "sha256": "same",
+     "size": 10
+    }
+   }
+  },
+  {
+   "kind": "image",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkimg12w1"
+   ],
+   "complete": false,
+   "image": {
+    "owner": {
+     "kind": "inline",
+     "sha256": "same",
+     "size": 10
+    },
+    "watcher": {
+     "kind": "file",
+     "sha256": "other",
+     "size": 12
+    }
+   }
+  },
+  {
+   "kind": "image",
+   "round": 1,
+   "disturbance": "owner-stall",
+   "markers": [
+    "mkimg13w1"
+   ],
+   "complete": false,
+   "image": {
+    "owner": {
+     "kind": "file",
+     "error": "no such image drawn"
+    },
+    "watcher": {
+     "kind": "inline",
+     "sha256": "same",
+     "size": 10
+    }
+   }
+  },
+  {
+   "kind": "image",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkimg14w1"
+   ],
+   "complete": false,
+   "image": {
+    "owner": {
+     "kind": "inline",
+     "sha256": "same",
+     "size": 10
+    },
+    "watcher": {
+     "kind": "file",
+     "error": "the preview URL answered 404"
+    }
+   }
+  },
+  {
+   "kind": "image",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkimg15w1"
+   ],
+   "complete": true,
+   "error": "watcher media: the stand-in refuses it"
+  },
+  {
+   "kind": "question",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkquest16w1",
+    "mkquest16w2",
+    "mkquest16w3"
+   ],
+   "complete": null,
+   "error": "owner items: the stand-in refuses it"
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "cut",
+   "markers": [
+    "mkask18w1",
+    "mkask18w2"
+   ],
+   "complete": null,
+   "error": "the watcher never drew the approval; the owner drew it, asking {\"id\":\"permission\",\"options\":[{\"optionId\":\"deny\",\"kind\":\"reject_once\"},{\"optionId\":\"allow\",\"kind\":\"allow_once\"}]}, status {\"status\":\"ready\"}"
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkask19w1",
+    "mkask19w2"
+   ],
+   "complete": null,
+   "error": "the watcher drew the command but never its approval"
+  },
+  {
+   "kind": "watcher-send",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mksent20w1",
+    "mkreply20w1",
+    "mkreply20w2",
+    "mkreply20w3"
+   ],
+   "complete": false,
+   "outcome": "applied",
+   "writeMs": 5,
+   "diff": "reply20 at 31 of 56/44: owner …{\"id\":\"a0\",\"text\":\"mkreply20w1 mkreply20w2 mkreply20w3\"} | watcher …{\"id\":\"a0\",\"text\":\"mkreply20w1 other words\"}",
+   "sameWords": false
+  },
+  {
+   "kind": "watcher-send",
+   "round": 1,
+   "disturbance": "stall",
+   "markers": [
+    "mksent21w1",
+    "mkreply21w1",
+    "mkreply21w2",
+    "mkreply21w3"
+   ],
+   "complete": false,
+   "outcome": "applied",
+   "writeMs": 5,
+   "diff": "sent21 at 7 of 31/31: owner …{\"id\":\"a0\",\"text\":\"mksent21w1\"} | watcher …{\"id\":\"b0\",\"text\":\"mksent21w1\"}\nreply21: the watcher drew none of it",
+   "sameWords": false
+  },
+  {
+   "kind": "question",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkquest22w1",
+    "mkquest22w2",
+    "mkquest22w3"
+   ],
+   "complete": null,
+   "ownerTurn": "unsettled",
+   "error": "owner: conversation-main never settled: the owner's turn never settled"
+  },
+  {
+   "kind": "edit",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkedit23w1",
+    "mkedit23w2",
+    "mkedit23w3",
+    "mkedit23w4",
+    "mkedit23w5",
+    "mkedit23w6",
+    "mkedit23w7",
+    "mkedit23w8",
+    "mkedit23w9",
+    "mkedit23w10",
+    "mkedit23w11",
+    "mkedit23w12",
+    "mkedit23w13",
+    "mkedit23w14",
+    "mkedit23w15",
+    "mkedit23w16",
+    "mkedit23w17",
+    "mkedit23w18",
+    "mkedit23w19",
+    "mkedit23w20"
+   ],
+   "complete": null,
+   "error": "watcher items: the stand-in refuses it"
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkask24w1",
+    "mkask24w2"
+   ],
+   "complete": true,
+   "outcome": "watcher call: the stand-in refuses it",
+   "error": "the watcher's write: watcher call: the stand-in refuses it"
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkask25w1",
+    "mkask25w2"
+   ],
+   "complete": null,
+   "error": "watcher approval: the stand-in refuses it"
+  },
+  {
+   "kind": "large-output",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkbig26w1",
+    "mkbig26w1500"
+   ],
+   "complete": null,
+   "error": "watcher expand: the stand-in refuses it"
+  },
+  {
+   "kind": "watcher-send",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mksent27w1",
+    "mkreply27w1",
+    "mkreply27w2",
+    "mkreply27w3"
+   ],
+   "complete": null,
+   "outcome": "applied",
+   "writeMs": 5,
+   "diff": "sent27: the owner drew none of it",
+   "sameWords": false
+  },
+  {
+   "kind": "watcher-send",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mksent28w1",
+    "mkreply28w1",
+    "mkreply28w2",
+    "mkreply28w3"
+   ],
+   "complete": false,
+   "outcome": "applied",
+   "writeMs": 5,
+   "diff": "sent28 at 19 of 31/26: owner …{\"id\":\"a0\",\"text\":\"mksent28w1\"} | watcher …{\"id\":\"a0\",\"text\":\"other\"}\nreply28 at 0 of 56/8: owner …{\"id\":\"a0\",\"text\":\"mkreply28w1 mkreply28w2 mkreply28w3\"} | watcher …not json",
+   "sameWords": false
+  },
+  {
+   "kind": "approval",
+   "round": 1,
+   "disturbance": "none",
+   "markers": [
+    "mkask31w1",
+    "mkask31w2"
+   ],
+   "complete": null,
+   "outcome": "applied",
+   "error": "owner: conversation-approvals never settled: the owner still asks approval permission: the watcher's answer may never have reached it"
+  },
+  {
+   "kind": "watcher-send",
+   "round": 1,
+   "disturbance": "owner-stall",
+   "markers": [
+    "mksent34w1",
+    "mkreply34w1",
+    "mkreply34w2",
+    "mkreply34w3"
+   ],
+   "complete": true,
+   "outcome": "watcher call: the stand-in refuses it",
+   "error": "the watcher's write: watcher call: the stand-in refuses it"
+  },
+  {
+   "kind": "question",
+   "round": 1,
+   "disturbance": "cut",
+   "markers": [
+    "mkquest35w1",
+    "mkquest35w2",
+    "mkquest35w3"
+   ],
+   "complete": null,
+   "error": "the watcher never drew the question"
+  }
+ ]
+}

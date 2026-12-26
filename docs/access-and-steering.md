@@ -1651,6 +1651,23 @@ every push fails and goes again, which once counted as 1.1 MB of the owner's
 originals in 30 turns. It stops before measuring unless the owner's first turn reached the
 stand-in model, so a harness that found a real sign-in never answers it.
 
+Each item's raw comparison (`scripts/lib/scorecard-compare.ts`) is made as it
+always was, and its sample, the card and the samples the report keeps come from
+it alone. `scripts/test-scorecard-raw.ts` replays thirty-eight fixed items through it
+on a fake clock and compares every byte it makes with a golden file recorded
+when it moved out of `scorecard-sync.ts`. Only then is the item read again,
+into the report's `later`, one record per sample, passes included: each desk's
+state read in one pass with what it draws (`matchesRaw` only where those are the
+bytes compared; otherwise it's of a later drawing), where their exchanges and
+their words part, the comparison once the watcher holds the owner's revision
+under the same epoch (`held`, with `lastMs`, or `behind` after 30 s), reads
+every 250 ms for up to 30 s where the raw comparison differed (`settle`), and an
+image's bytes once both draw it alike. Each part fails on its own, in its
+place, and none can set a raw sample's error or change what the card counts;
+the test refuses each read in turn to show it. They do push the next item back,
+by up to a minute, so a run's timings and steady counts aren't a run without
+them. Revisions say when a desk held something, never that two draw the same.
+
 `--fin` asks instead whether a Fin placed on the other device opens on both:
 the owner's Apex places one on the watcher, and the report says what each side's
 index, desk and host show of it, then whether the watcher still opens it once
@@ -1659,9 +1676,12 @@ computer (`--owner local --remote`): a Fin on a different computer from its Apex
 signs the cloud's address into every object it makes, so both devices are told
 one: with the watcher elsewhere, the port its link is forwarded to there, which
 the owner reaches its own link at here too, a port free on both. Here that's
-checked by listening at 0.0.0.0 and [::] for a moment, which fails while any
-process of any user holds it there, since a loopback listen succeeds beside
-one; a port that can't be told to be free is given up, saying so. Mako won't
+checked by listening at 0.0.0.0, [::] and ::1 for a moment, which fails while
+any process of any user holds it there, since a loopback listen succeeds beside
+one (and a client refused at 127.0.0.1 tries ::1 next); a port that can't be
+told to be free is given up, saying so. Those listens are on every address for
+that moment, so a Mac's firewall may ask once whether node accepts incoming
+connections; Deny is fine, since they serve nothing. Mako won't
 clone a folder on another computer, so the Fin's bare repository is then served
 from here, on loopback and to GET alone, over Git's read-only HTTP at an address
 that names it on both. The Apex

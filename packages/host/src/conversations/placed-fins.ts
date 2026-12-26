@@ -243,12 +243,13 @@ export class PlacedFins {
   missedStanding(edge: ThreadParent, why: string, asleep?: true): MissedStanding {
     // Only a Fin at work is in doubt while its machine sleeps: one idle or finished there is as it last said.
     const sleeping = asleep && edge.placed?.working ? asleep : undefined
-    // A late failure cannot qualify a newer notice or a turn sent while the check was in flight.
+    // A late failure cannot qualify a newer notice or a turn sent while the check was in flight. An edge closed by now,
+    // as a fence closes it before its list returns here, has nothing left to confirm.
     if (edge.placed?.target.kind === "cloud") {
       const store = this.store()
       const kept = store?.edges().of(edge.child)
       const current = kept?.placed
-      if (store && kept?.op === edge.op && current?.target.kind === "cloud" && current.target.thread === edge.placed.target.thread &&
+      if (store && kept?.op === edge.op && kept.closedAt === undefined && current?.target.kind === "cloud" && current.target.thread === edge.placed.target.thread &&
           current.epoch === edge.placed.epoch && current.said?.owner === edge.placed.said?.owner && current.said?.seq === edge.placed.said?.seq) {
         const epoch = current.epoch ?? 1
         this.unconfirmedCloud.set(edge.child, { epoch, why, ...(sleeping && current.working && { asleep: sleeping }) })
@@ -321,7 +322,8 @@ export class PlacedFins {
     // A queued cloud update can outlive a stop or a new message. It must describe this exact turn. One from before a
     // message reached its machine is no word on the turn that message started, but it's no reason to stop asking either:
     // its machine is asked below, as a device is. Dropped, a message whose answer was lost and that never arrived left
-    // the Fin at work here for good once its machine slept, so its edge never closed as finished.
+    // the Fin at work here for good once its machine slept, so its edge never closed as finished. The kept-stop check
+    // is the backstop: today `stopHeard` above resends the stop first, and that send in flight sets the notice aside.
     if (edge.placed.target.kind === "cloud" && (standing.heard > epoch || edge.placed.stop || edge.closedAt !== undefined)) return
     const machine = place?.kind === "cloud" ? { name: place.machine, generation: place.generation } : undefined
     const last = edge.placed.machine
