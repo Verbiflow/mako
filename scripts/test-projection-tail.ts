@@ -10,6 +10,7 @@ import { historyTurns, releaseEntries } from "../src/state/transcript-residency"
 import { toExchanges, type Exchange } from "../src/lib/exchanges"
 import type { ChatMessage } from "../src/lib/types"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
+import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
 import type { Entry } from "@mako/sessions/entries"
 
 type ProjectionInput = Parameters<typeof projectLive>[0]
@@ -115,7 +116,7 @@ const said = (exchanges: Exchange[]) => exchanges.map((exchange) => ({ id: excha
   const s1 = setup("one")
   const s2 = setup("two")
   const other = counted("other", { label: "Compacted the conversation" })
-  const shapes: [string, ChatMessage[], ReturnType<typeof said>][] = [
+  const placements: [string, ChatMessage[], ReturnType<typeof said>][] = [
     ["one setup note, one prompt", [s1, prompt("q1")], [{ id: "q1", response: [], system: [["one", 0]] }]],
     // The cause folds into the first prompt with its note behind it, and the note, its run, goes on to the next.
     ["a cause nothing answered, a setup note, two prompts", [opener, s1, prompt("q1"), prompt("q2")], [
@@ -150,7 +151,7 @@ const said = (exchanges: Exchange[]) => exchanges.map((exchange) => ({ id: excha
       { id: "q3", response: [], system: [["one", 0]] },
     ]],
   ]
-  for (const [name, messages, expected] of shapes) pin(`note placement: ${name}`, isDeepStrictEqual(said(toExchanges(messages)), expected))
+  for (const [name, messages, expected] of placements) pin(`note placement: ${name}`, isDeepStrictEqual(said(toExchanges(messages)), expected))
 }
 
 /*
@@ -158,12 +159,12 @@ const said = (exchanges: Exchange[]) => exchanges.map((exchange) => ({ id: excha
  * getters on the messages' blocks, which only that finding reads there, and on the notes' words: reconciling and the
  * projection's own reads of its newest blocks are elsewhere, and not counted.
  */
-function watchedPrompt(id: string, text = id): { message: ChatMessage; reads: () => number } {
+function watchedPrompt(id: string, text = id) {
   let count = 0
   const blocks: ChatMessage["blocks"] = [{ type: "text", text }]
   const message: ChatMessage = { id, role: "user", blocks }
   Object.defineProperty(message, "blocks", { get: () => (count++, blocks), enumerable: true })
-  return { message, reads: () => count }
+  return { message, reads: (): number => count }
 }
 
 // unchanged-prompts-zero-classification: 50 turns grouped once, then grouped again 20 times as the last one grows.
@@ -193,6 +194,142 @@ function watchedPrompt(id: string, text = id): { message: ChatMessage; reads: ()
   pin(`new-prompt-once: ${fresh.reads() - first} reads in 5 more groupings, none`, fresh.reads() === first)
   pin("new-note-once: read the first time", firstLabels > 0)
   pin(`new-note-once: ${reads.label - firstLabels} reads in 5 more groupings, none`, reads.label === firstLabels)
+}
+
+/*
+ * Where the tail starts. Each step is projected from the one before and compared with a fresh projection of its input
+ * (`asFresh`). The conversations carry a plan and a call that edits a file across each advance, so the plan the cursor
+ * holds and the files the projection keeps are weighed too.
+ */
+type Update = Parameters<typeof reduceLiveUpdates>[1][number]
+const ref = { harness: "fixture", nativeId: "saved", path: "/saved" }
+const planned: Update = { kind: "plan", entries: [{ content: "Read the release notes", status: "in_progress" }] }
+const edits = (id: string): Update =>
+  ({ kind: "tool", id, title: "Edit", name: "Edit", status: "completed", input: `{"file_path":"src/${id}.ts"}` })
+
+/** Each of `steps` added to the blocks in turn, projected from the step before, as a fresh projection is. */
+function advancing(name: string, first: ProjectionInput, steps: Update[][]): LiveProjection {
+  let input = first
+  let projection = projectLive(structuredClone(input))
+  asFresh(`${name}, first`, projection, input)
+  steps.forEach((updates, step) => {
+    input = { ...input, blocks: reduceLiveUpdates(input.blocks, updates) }
+    if (input.history) input = { ...input, history: { ...input.history, blockEnd: input.history.blockStart + input.blocks.length } }
+    projection = projectLive(input, projection)
+    asFresh(`${name}, step ${step + 1}`, projection, input)
+  })
+  return projection
+}
+
+/** A conversation with `entries` saved, covering its first `covered` blocks, and `updates` live. */
+function saved(entries: Entry[], covered: number, updates: Update[], blockStart = 0): ProjectionInput {
+  const blocks = reduceLiveUpdates([], updates)
+  return live(blocks, {
+    base: { ref, start: 0, total: entries.length, hasEarlier: false, entries },
+    baseCoveredBlocks: blockStart + covered,
+    history: { token: "view", blockStart, blockEnd: blockStart + blocks.length, turnStart: 0, earlierRequests: [], before: null },
+  })
+}
+
+// seam-no-live-opener: the saved history holds the prompt; the live blocks it covers are the prompt and its first
+// reply, and what follows them is the rest of that answer. No live block opens a turn, so the tail starts at the
+// first one the history doesn't cover, and the history's messages stay before it.
+{
+  const entries: Entry[] = [{ type: "user", id: "u1", text: "Check the release" }, { type: "text", id: "t0", text: "Looking." }]
+  const projection = advancing("seam-no-live-opener", saved(entries, 2, [
+    { kind: "user", requestId: "r1", text: "Check the release" },
+    { kind: "text", id: "t0", text: "Looking." },
+    planned,
+    edits("notes"),
+    { kind: "text", id: "t1", text: "Edited the notes." },
+  ]), [
+    [{ kind: "thinking", id: "think", text: "The date is wrong." }],
+    [{ kind: "text", id: "t2", text: "Fixed the date." }],
+  ])
+  pin("seam-no-live-opener: the saved prompt is still first", projection.messages[0]?.id === "native-user-u1")
+  pin("seam-no-live-opener: the plan stands", projection.plan.length === 1)
+  pin("seam-no-live-opener: the edited file stands", projection.files.some((file) => file.path === "src/notes.ts"))
+}
+
+// seam-second-advance: the live blocks start 37 blocks in, after a saved prefix, and three prompts each open a tail
+// in turn. Every request id is its own: one repeated across the seam is another matter.
+{
+  const entries: Entry[] = [{ type: "user", id: "u0", text: "Earlier" }, { type: "text", id: "a0", text: "Earlier answer" }]
+  const projection = advancing("seam-second-advance", saved(entries, 0, [], 37), [
+    [{ kind: "user", requestId: "q1", text: "First" }, planned, edits("first")],
+    [{ kind: "text", id: "a1", text: "First answer" }],
+    [{ kind: "user", requestId: "q2", text: "Second" }],
+    [{ kind: "text", id: "a2", text: "Second answer" }],
+    [{ kind: "user", requestId: "q3", text: "Third" }, edits("third")],
+    [{ kind: "text", id: "a3", text: "Third answer" }],
+  ])
+  pin("seam-second-advance: four turns", projection.exchanges.length === 4)
+  pin("seam-second-advance: the first turn's plan carries", projection.plan.length === 1)
+  pin("seam-second-advance: both edited files stand", ["src/first.ts", "src/third.ts"].every((path) => projection.files.some((file) => file.path === path)))
+}
+
+// seam-empty-suffix: after the saved prompt and its answer, a block that draws nothing (a provider's retries that
+// recovered), then the answer going on, a plan and an edit.
+{
+  const entries: Entry[] = [{ type: "user", id: "u1", text: "Check the release" }, { type: "text", id: "a1", text: "Looking." }]
+  const projection = advancing("seam-empty-suffix", saved(entries, 2, [
+    { kind: "user", requestId: "r1", text: "Check the release" },
+    { kind: "text", id: "a1", text: "Looking." },
+    { kind: "event", label: "Retried the model", retries: { count: 2, outcome: "recovered", durationMs: 1200 } },
+  ]), [
+    [{ kind: "text", id: "a2", text: "Found it." }],
+    [planned],
+    [edits("notes")],
+    [{ kind: "text", id: "a3", text: "Edited the notes." }],
+  ])
+  pin("seam-empty-suffix: the saved prompt is still first", projection.messages[0]?.id === "native-user-u1")
+}
+
+// seam-continuation: a saved turn, then the prompt that continues it after the host quit, then its answer. The turn
+// it continues began in the saved history, so the projection after it is made whole; and the same after a reply, a
+// plan and an edit that came before the continuation, where the tail starts at the first block the history doesn't
+// cover.
+{
+  const entries: Entry[] = [{ type: "user", id: "u1", text: "Check the release" }, { type: "text", id: "a1", text: "Looking." }]
+  const covered: Update[] = [{ kind: "user", requestId: "r1", text: "Check the release" }, { kind: "text", id: "a1", text: "Looking." }]
+  const continues: Update = { kind: "user", requestId: "r2", text: continueTurnPrompt("host-quit", "mako") }
+  const atSeam = advancing("seam-continuation", saved(entries, 2, covered), [
+    [continues],
+    [planned, edits("notes")],
+    [{ kind: "text", id: "a2", text: "Picked up where it stopped." }],
+  ])
+  pin("seam-continuation: one turn", atSeam.exchanges.length === 1)
+  const afterReply = advancing("seam-continuation-after-reply", saved(entries, 2, [...covered, planned, edits("notes")]), [
+    [continues],
+    [{ kind: "text", id: "a2", text: "Picked up where it stopped." }],
+    [{ kind: "text", id: "a3", text: " Done." }],
+  ])
+  pin("seam-continuation-after-reply: one turn", afterReply.exchanges.length === 1)
+}
+
+/*
+ * projection-settled-prompts-unread: a projection grouped whole on each update reads none of the settled prompts it
+ * holds. Observed through getters on the projection's own messages, over 20 updates streaming the last answer.
+ */
+{
+  const updates: Update[] = Array.from({ length: 30 }, (_, index) => [
+    { kind: "user" as const, requestId: `p${index}`, text: `Prompt ${index}` },
+    { kind: "text" as const, id: `a${index}`, text: "Done." },
+  ]).flat()
+  let input = live(reduceLiveUpdates([], [...updates, { kind: "user", requestId: "last", text: "Last" }]))
+  let projection = projectLive(input)
+  let count = 0
+  for (const message of projection.messages.slice(0, -1)) {
+    if (message.role !== "user") continue
+    const blocks = message.blocks
+    Object.defineProperty(message, "blocks", { get: () => (count++, blocks), enumerable: true })
+  }
+  for (let step = 0; step < 20; step++) {
+    input = { ...input, blocks: reduceLiveUpdates(input.blocks, [{ kind: "thinking", id: `t${step}`, text: "Thinking." }]) }
+    projection = projectLive(input, projection)
+  }
+  pin(`projection-settled-prompts-unread: ${count} reads of 30 settled prompts over 20 updates, none`, count === 0)
+  asFresh("projection-settled-prompts-unread", projection, input)
 }
 
 assert.deepEqual(misses, [], `These didn't hold:\n${misses.join("\n")}`)

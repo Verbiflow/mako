@@ -28,8 +28,8 @@ interface ProjectionCache {
   pending?: PendingPrompt[]
   starting: boolean
   cursor: { start: number; turn: number; plan: PlanStep[] }
+  /** The first of the projection's messages drawn from `cursor.start` on: the tail the next re-projects. */
   messageStart: number
-  exchangeStart: number
   /** The projection's newest turn is one exchange from `cursor.start` on, so the next can re-project only that tail. */
   tail: boolean
   tools: ReturnType<typeof toolInputs>
@@ -75,16 +75,18 @@ export function projectLive(
           old.input === tool.input
         )
       })
+    /*
+     * Drawn from the tail on, grouped whole: what an exchange holds can reach back past where the tail starts (an
+     * answer to a prompt the saved history holds, notes a prompt opens with, a cause it folds), and grouping every
+     * message again asks nothing of the ones that haven't changed but their place (`isContinuation`).
+     */
     const result: LiveProjection = {
       messages,
       files: sameTools ? previous.files : touchedFiles(messages),
-      exchanges: [
-        ...previous.exchanges.slice(0, held.exchangeStart),
-        ...toExchanges(tail, previous.exchanges.slice(held.exchangeStart)),
-      ],
+      exchanges: releasedExchanges(toExchanges(messages, previous.exchanges), snapshot.releasedTurns, previous.exchanges),
       plan: live.plan,
     }
-    remember(result, snapshot, pendingPrompts, false, held)
+    remember(result, snapshot, pendingPrompts, false, live.starts, held)
     return result
   }
   const { starting } = promptDelivery({ ...snapshot, pendingPrompts })
@@ -152,7 +154,7 @@ export function projectLive(
     exchanges: releasedExchanges(toExchanges(messages, previous?.exchanges), snapshot.releasedTurns, previous?.exchanges),
     plan: live.plan,
   }
-  remember(result, snapshot, pendingPrompts, Boolean(starting))
+  remember(result, snapshot, pendingPrompts, Boolean(starting), live.starts)
   return result
 }
 
@@ -216,6 +218,7 @@ function remember(
   input: ProjectionInput,
   pending: PendingPrompt[] | undefined,
   starting: boolean,
+  drawn: readonly number[],
   previous?: ProjectionCache
 ): void {
   // A continuation goes on in the turn it continues (`toExchanges`), so the tail starts where that turn did.
@@ -240,16 +243,17 @@ function remember(
       : opener?.type === "provider-turn"
         ? `acp-turn-${absolute}`
         : undefined
+  /*
+   * The messages end with the ones this projection drew, one for each, in order (`drawn` says where each started), and
+   * hold before them what it kept: the saved history, or the messages before the tail it re-projected. So the tail's
+   * first message is where the kept ones end plus the drawn ones that start before it, the saved history's whole length
+   * when the tail is the newest turn under it, and the end when nothing drawn starts there.
+   */
+  const kept = result.messages.length - drawn.length
+  const before = drawn.findIndex((at) => at >= absolute)
+  const messageStart = kept + (before === -1 ? drawn.length : before)
   const unchanged = previous?.cursor.start === start
-  const messageStart = unchanged
-    ? previous.messageStart
-    : id
-      ? Math.max(
-          0,
-          result.messages.findIndex((message) => message.id === id)
-        )
-      : start >= input.blocks.length ? result.messages.length : 0
-  const opened = unchanged ? previous.exchangeStart : id ? result.exchanges.findIndex((exchange) => exchange.id === id) : undefined
+  const opened = unchanged ? undefined : id ? result.exchanges.findIndex((exchange) => exchange.id === id) : undefined
   cache.set(result, {
     input: { ...input, session: { ...input.session } },
     pending,
@@ -257,9 +261,6 @@ function remember(
     cursor: { start, turn, plan },
     messageStart,
     tools: toolInputs(result.messages.slice(messageStart)),
-    exchangeStart: opened !== undefined
-      ? Math.max(0, opened)
-      : start >= input.blocks.length ? result.exchanges.length : 0,
     // A continuation opens the tail only when the turn it continues began before these blocks (in the saved
     // history), and then it has no exchange of its own: the next projection reads the whole conversation again
     // rather than lose what came before.

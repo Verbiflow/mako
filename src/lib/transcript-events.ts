@@ -229,6 +229,8 @@ export function standingNotes<Note extends { message: { note?: Pick<TranscriptEv
  */
 export function foldLimitMoves(exchanges: Exchange[]): Exchange[] {
   return exchanges.map((exchange, at) => {
+    // Grouped on every update: an exchange with no limit's line has nothing to fold, and nothing to copy.
+    if (!exchange.system.some(({ message }) => message.note !== undefined && limitFailure(message.note))) return exchange
     const system = standingNotes(exchange.system, exchanges[at + 1]?.system ?? [])
     return system.length === exchange.system.length ? exchange : { ...exchange, system }
   })
