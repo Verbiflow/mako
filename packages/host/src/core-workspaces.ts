@@ -91,6 +91,10 @@ export function openCoreWorkspaces({ keptServers, git, preferences, config, prob
       .map(() => "an open provider"),
     working: async (path) => conversationsIn(path, (status) => status === "running"),
     workingFolders: async () => (late.conversations?.live.listed() ?? []).filter(({ session }) => session.status === "running").map(({ session }) => session.cwd),
+    workingThreads: () => (late.conversations?.live.listed() ?? []).flatMap(({ session }) => {
+      const thread = session.status === "running" ? store?.journalPlacement(session.id)?.thread : undefined
+      return thread ? [thread] : []
+    }),
     conversations: checkoutConversations({
       summaries: () => late.conversations?.live.summaries() ?? [],
       relocation: (id) => late.conversations?.live.relocation(id) ?? { kind: "never", reason: "isn't open" },
