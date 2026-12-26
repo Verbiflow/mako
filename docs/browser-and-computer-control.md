@@ -938,6 +938,51 @@ never their contents. `packages/control-runtime/test/driver-broker.mjs`
 covers it against a fake daemon, `scripts/benchmark-control-driver.mjs`
 measures the topology.
 
+### Testing the Mako CU v1 worker without a desktop
+
+The optional benchmark uses a private test daemon behind the real driver broker.
+A Control session calls `get_window_state` and `type_text` on one synthetic window.
+The test daemon translates those calls into TREE and a single RUN on the C++ worker's
+private pipes. A read supplies a single-use 64-bit generation. The worker checks the
+fake adapter's send count before and after the action. Only a verified increment
+counts. An uncertain result closes admission to the binding.
+
+Use Node 24 and Clang on macOS or Linux. Set `CU_SOURCE` to a trusted Mako CU
+source checkout at `f9ba8a76639e4ddc5efb17778b07a8a7b840b18c`. Use a short,
+absolute private scratch directory and an available assigned loopback port.
+Run from the Mako root. Only the test runner chooses the build directory.
+Never substitute a desktop adapter.
+
+```sh
+set -eu
+out=$(mktemp -d "${MAKO_THREAD_SCRATCH_DIR:?}/worker-XXXXXX")
+trap 'rm -rf "$out"' EXIT
+sh "${CU_SOURCE:?}/engine/build.sh" "$out" release --with-fake
+npm run build -w @mako/control-runtime
+node packages/control-runtime/test/cu-worker-test.mjs "$out"
+node packages/control-runtime/test/cu-benchmark.mjs "$out"
+```
+
+`MAKO_THREAD_PORT` serves the fixture's authenticated drive gate. The benchmark
+checks the final pause decision, a cancelled request, another lease, revocation,
+a different window, missing observation, unsupported input and lost delivery
+acknowledgement. The separate pipe test cancels a real outstanding WAIT.
+All durations are milliseconds. `bindMs` starts before spawn. `firstMs` starts
+at the same instant and includes listener setup, grant, lease and the first
+verified pair. Both exclude module loading. The next 200 pairs report Control
+latency and the TREE and RUN pipe intervals nested within it. Negative cases
+are outside timing. The fake's counter measures dispatch verification overhead.
+It cannot establish text delivery in an app or a speedup against a desktop driver.
+
+Production still needs a trusted, versioned worker and adapter distribution,
+a binding proven to match the authorized OS window ID across title changes
+and PID reuse, and a real postcondition for each supported action. The v1
+binding takes a PID and exact title. An accepted daemon call can outlive the
+broker caller. Revocation, pause and cancellation must reach the owner before
+dispatch, with uncertain completion held for reconciliation across lease or
+process loss. This fixture uses a synthetic host gate and no model, permission
+prompt, screenshots, or user applications. It changes no installed driver route.
+
 ## Granting computer use on a Mac: the permission card
 
 Computer use on a Mac needs two grants for Mako, which only the person can
