@@ -203,9 +203,26 @@ id-settled call makes (`sendWithRepeats`). The owner's answer settles it: taken,
 was answered differently. A refusal after a try that may have landed, over whatever path, is said as perhaps taken,
 and the window reads it back: the owner may have refused it for having taken that try (an approval already answered,
 a host that restarted and didn't raise it, an ask no longer open). An approval answered elsewhere or gone ends this way too, at the owner's next sign of being
-back. The same answer given again while one is held (another window, a reload) joins it. An owner the cloud found off
-before anything reached it refuses the answer as it refuses any change there, unless an earlier try may have reached
-it.
+back. The same answer given again while one is held (another window, a reload) joins it. An answer to a device that's
+off (asleep, or its app quit) waits the same way until the account says it woke (`device-quiet` with no `since`) or
+its own events come: an answer has no copy to go to, unlike a message, which waits in the account (`waitWhileOff`).
+The gateway refuses a call to a device only once its link has been down as long as the account takes to call it
+quiet, or once it said it's going, and keeps it for the device's next link before that (`docs/direct-routes.md`). One
+refused while the account doesn't call its device quiet (the gateway couldn't keep it as the device relinked: too
+large, past what it keeps, or its hold couldn't be written) gets the same word: the account says the device linked
+(`device-quiet` with no `since`) at its next link after any call to it the gateway refused as off, whether or not it
+had called it quiet, so the list here may never have held it quiet. Nothing on the watcher looks for the device
+meanwhile. Before, such an answer waited on the look for devices found off, every 15 seconds while a window had one
+of its conversations open, and an answer given from the Inbox, with no conversation open, waited until something
+else came. Before that, the answer failed as "is off", and the person answered again once the device woke. This
+needs a gateway that says so; an older one says it only for a device it called quiet. The account may say it more
+than once for one link (once for each refusal), so it starts this Mac's reads of the device again only when this Mac
+had it away: held quiet, found off here, or its reads paused as its link dropped. A read on its way to a device that's
+up is left alone: the gateway has no way to stop it there, so cut off here it would only run there twice. One that
+then fails as the link before it dropped is read again at once, not paused for a word that came already: the two
+come by different paths, in either order, and nothing else may come to start it. A word heard
+before the list is read (as the host starts, or after another account signed in, which lets every held write go) has
+nothing to send: nothing is held for a device until then, and a refusal after it gets its own word.
 
 An answer on its way is kept on disk from when it's first held until it ends here (`KeptAnswers`,
 `cloud/kept-answers.json`), so a host that stops (the person quits Mako, it updates, or it crashes) doesn't lose it:

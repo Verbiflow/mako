@@ -361,26 +361,30 @@ The desktop skips stream replays and known stale updates. The batch itself
 never proves the owner is back. A silent owner or clock skew can leave
 recovery to the regular check.
 
-An owner the gateway has just called off may only be replacing its link:
-a Mac waking, or one whose link went quiet while it sent, reconnects, and the
-gateway calls it off until the new link is in, a second or a few later. So
-for 5 seconds after an owner is first found off (`RELINK_MS`), what the
-person asks of its Thread (an approval, a message, a queued edit, a stop)
-doesn't fail with "is off" and isn't queued in the account. It waits while
-the desktop asks the owner every half second whether it's back (the passive
-`mako:live-state` check below). Once the owner answers, the change goes
-through, asked once more. The gateway's refusal applied nothing, and a
-refusal whose outcome is unknown is never sent again. Past those 5 seconds,
-or for an owner the account says went quiet (sleeping, quitting, signing
-out), the change is refused or queued at once, as before. A Session that
-moved to another owner while its change waited refuses the change rather
-than sending or queueing it for the old owner. Prompts the service sends,
-or that carry earlier ones forward, don't wait: only the person's own
-changes do. Without this
-wait, an approval answered just as its owner woke was refused, and for the
-next 15 seconds every message went to the account's queue while the owner
-was back (the sync scorecard's F8, on a direct route with the owner
-asleep).
+An owner whose link just dropped is usually only replacing it: a Mac
+waking, or one whose link went quiet while it sent, reconnects a second or
+a few later. The gateway keeps a call for that device until its next link
+is in and sends it there once, so the call is neither refused nor queued in
+the account; a repeat of the call's id joins it. A call already on its way
+as the link dropped goes to that next link again when a repeat of it does
+nothing more (`repeatable`: its owner settles it by its key, as it does an
+answer, a message or a steer); any other is answered as unknown once the
+device is back or the wait ends, and never sent again. It refuses the call,
+unapplied, only once the link has been down as long as the account takes to
+call the device quiet (30 seconds), or at once for a device that said it's
+going (sleeping, quitting, signing out). So nothing on the desktop waits for
+a relink or asks the owner every half second whether it's back: found off, a
+message waits in the account, and an answer waits in the desktop's host until
+the account says the device woke (`HeldWrites`, `docs/delivery-queue.md`).
+One the gateway refused while it couldn't keep it, the account not calling
+the device quiet, waits for the look for devices found off, as reads of a
+device found off already do. Before, the
+gateway refused at once, and the desktop asked the owner every half second
+for 5 seconds whether it was back; without that, an approval answered just
+as its owner woke was refused, and for the next 15 seconds every message
+went to the account's queue while the owner was back (the sync scorecard's
+F8, on a direct route with the owner asleep). The test gateway keeps calls
+the same way (`createFakeGateway`'s `nextLinkWaitMs`).
 
 A newly authenticated route to that runtime triggers a passive
 `mako:live-state` check. If the Session is missing or its reader closed

@@ -7,7 +7,8 @@ import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/ho
  * operation id. The owner settles each by its own id: an approval keeps one answer by its digest and a host that
  * restarted refuses one it didn't raise; a question's answer goes as the request of the question's id. So it's taken
  * once however often it goes. Before, a watcher's answer given while its link was down failed as "check that your last
- * action went through", and the person had to answer again once it was back.
+ * action went through", and the person had to answer again once it was back. An answer to a device that's off (asleep,
+ * or its app quit) has nowhere else to wait, so it waits here until the device wakes (`waitWhileOff`).
  *
  * A message or a steer is held too, but only once its answer was lost on its way, and goes again through the host the
  * first went to (`SendAgain`, `mako:live-resend`), never as itself: a repeat of one could reach an owner without the
@@ -43,13 +44,17 @@ type Stopped = { outcome: "cancelled" | "dropped"; reason: string }
 export type DropWhy = "unlisted" | "moved" | "account"
 
 /**
- * How a held write goes: a message's way to go again once lost; for an answer a host that stopped tried, that try's
- * loss (`lost`), so it's held as perhaps taken from the start; and what's done as it's first held here (`began`) and as
- * it ends here (`ended`, not as this host stops), which keeps an answer on disk meanwhile. A write made again that
- * joins the one held changes none of these.
+* How a held write goes: a message's way to go again once lost. `waitWhileOff`: refused by the cloud because its device
+ * is off, before anything reached it, it waits for the device to wake rather than failing as off. An answer has nowhere
+ * else to wait; a message isn't, as the account keeps it for its device by its id. The account says when the device
+ * links again after any call to it the gateway refused as off (`device-quiet` with no `since`), so nothing here looks.
+ * For an answer a host that stopped tried, that try's loss (`lost`), so it's held as perhaps taken from the start; and
+ * what's done as it's first held here (`began`) and as it ends here (`ended`, not as this host stops), which keeps an
+ * answer on disk meanwhile. A write made again that joins the one held changes none of these.
  */
 export type HeldHow<T> = {
   again?: SendAgain<T>
+  waitWhileOff?: true
   lost?: RuntimeDisconnectedError
   began?: () => void
   ended?: () => void
@@ -60,6 +65,8 @@ type Held<T> = {
   how: HeldHow<T>
   /** A message's way to go again once lost; an answer goes again as itself. */
   again?: SendAgain<T>
+  /** Refused as off before anything reached its device, it waits for the device to wake (`HeldHow`). */
+  waitWhileOff?: true
   /** The loss that may have reached the owner, once one did: from then on it's said as perhaps taken. */
   lost?: RuntimeDisconnectedError
   /** Shown in every window: an answer from its first try, a message once it's held. */
@@ -123,9 +130,9 @@ export class HeldWrites<T> {
    * Sends `send` until it's answered. A loss (`RuntimeDisconnectedError`: the link dropped, or the owner's did with the
    * write on its way) keeps it until `back` is next called for its owner, and it goes again; the owner's answer, a value
    * or a refusal, settles it. An owner the cloud found off before anything reached it refuses it as that, as any call
-   * to a device that's off is, unless an earlier try may have reached it: then it waits for the owner too. `send` is
-   * one operation, mostly: every call of it carries the same id, and it's told whether an earlier try may have reached
-   * the owner. `key` names what it sends.
+   * to a device that's off is, unless an earlier try may have reached it or it `waitWhileOff`: then it waits for the
+   * owner too. `send` is one operation, mostly: every call of it carries the same id, and it's told whether an earlier
+   * try may have reached the owner. `key` names what it sends.
    *
    * With `again` (a message or steer), a loss known to precede its owner fails at once, as it would unheld: its sender's
    * outbox sends it again in order. One that may have reached the owner is held, and `again` goes in its place.
@@ -148,9 +155,9 @@ export class HeldWrites<T> {
       return joined.delivered.catch(() => this.#join(key, of, send, how, stopped.lost ?? lost))
     }
     if (joined) return joined.delivered
-    const { again } = how
+    const { again, waitWhileOff } = how
     const carried = how.lost ?? (again && lost)
-    const held: Held<T> = { of, how, ...again && { again }, ...carried && { lost: carried }, listed: !again || !!carried }
+    const held: Held<T> = { of, how, ...again && { again }, ...waitWhileOff && { waitWhileOff }, ...carried && { lost: carried }, listed: !again || !!carried }
     how.began?.()
     const delivered = this.#settle(key, held, send)
     this.#held.set(key, { held, delivered })
@@ -193,7 +200,8 @@ export class HeldWrites<T> {
         // A loss that may have reached the owner stays the write's loss: a later one before anything did can't undo it.
         if (error.unconfirmed) held.lost ??= error
         if (held.stopped) throw this.#stopped(held, held.stopped)
-        if (!held.lost && (held.again || error instanceof OwnerUnavailableError)) throw error
+        const off = !held.lost && error instanceof OwnerUnavailableError
+        if (!held.lost && (held.again || (off && !held.waitWhileOff))) throw error
         // The gateway carries a message on its way across its owner's relink, and answers one it couldn't as unknown
         // only once that owner is back (or past its quiet moment); nothing else may follow, as its agent may have nothing
         // to say. So a message's first such loss goes again once at once, through its owner's check: an owner still
@@ -203,7 +211,7 @@ export class HeldWrites<T> {
           if (!this.#older(held)) continue
           held.behind = true
         }
-        this.#log("a write waits for the link to its owner", { stage: "send", outcome: "held", kind: held.of.kind, held: tries, delivery: held.lost ? "unconfirmed" : "not-applied" })
+        this.#log(off ? "a write waits for its owner to wake" : "a write waits for the link to its owner", { stage: "send", outcome: "held", kind: held.of.kind, held: tries, delivery: held.lost ? "unconfirmed" : "not-applied" })
         held.listed = true
         held.waiting = true
         this.#changed(this.held())
