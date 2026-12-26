@@ -91,11 +91,14 @@ What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`),
   the tag alone says, unless scratch itself sits in a checkout;
 - it isn't a link or a junction (nor reached through one) and holds no `.git`, of any case, anywhere inside; a folder or
   file in it that can't be read keeps it, since it could hide one. The one exception is a Cargo build script's own
-  clone in its output folder, `[<triple>/]<profile>/build/<package>/out/` at any depth (`-sys` crates clone the sources
-  they build there, as `release/build/manifold3d-sys-<hash>/out/manifold-src/.git`), matched in any case and with either
-  separator (`workspaces/build-script-output.ts`). There a `.git` folder, or a `.git` file naming a repository inside the
-  cache (a submodule's), doesn't keep it; a link named `.git`, or a `.git` file naming anything outside, still does. The
-  walks of a folder renamed aside and of one a cut-short removal left apply the same rule;
+  clone in its output folder (`-sys` crates clone the sources they build there, as
+  `release/build/manifold3d-sys-<hash>/out/manifold-src/.git`; `workspaces/build-script-output.ts`). The `.git` must
+  be a folder, not a link, at any depth below `[<triple>/]<profile>/build/<package>-<16 hex digits>/out`, with that
+  path split at the disk's own separator and `build` and `out` matched in any case, and the run folder must hold the
+  `output` and `root-output` files Cargo writes there. A `.git` file (a submodule's or a linked worktree's) names a
+  repository that may be anywhere, so it still keeps the cache, as does a `worktrees` or `commondir` anywhere in the
+  clone's `.git`, which ties it to a checkout outside. The walks of a folder renamed aside and of one a cut-short
+  removal left apply the same rule;
 - removing it frees at least 50 MB, a file with another name (a hard link) counting as nothing.
 
 Only a Thread's own worktree under Mako's worktrees folder, while it's still a linked worktree of the main checkout it was
