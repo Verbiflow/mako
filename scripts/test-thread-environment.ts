@@ -261,6 +261,11 @@ async function sharedBuildCache(): Promise<void> {
   assert.notEqual(elsewhere.buildCacheDir, main.buildCacheDir, "another repository has its own")
   assert.equal((await environments.forLaunch(started(store).conversationId))?.buildCacheDir, undefined, "a Thread with no folder has no project cache")
 
+  // A checkout on another drive than Mako's builds in its own folder: a cache across drives fills the wrong one.
+  const drives = new ThreadEnvironments({ git: gitRunner, store, dataRoot: join(root, "build-cache-data"), buildCacheRoot: cacheRoot, volume: async (path) => path.startsWith(other) ? 2 : 1, listening: async () => false, now })
+  assert.equal((await drives.forConversation(third.conversationId, "Tools", other))?.buildCacheDir, undefined, "a checkout on another volume gets no shared cache")
+  assert.equal((await drives.forConversation(first.conversationId, "Main", engine))?.buildCacheDir, main.buildCacheDir, "one on the cache's volume still does")
+
   const env = (base: NodeJS.ProcessEnv, environment: NonNullable<typeof main>) => { const copy = { ...base }; applyThreadEnvironment(copy, environment); return copy }
   const one = env({}, main)
   const two = env({}, fin)
@@ -268,6 +273,7 @@ async function sharedBuildCache(): Promise<void> {
   assert.equal(one.CARGO_TARGET_DIR, join(main.buildCacheDir, "cargo-target"), "Cargo builds into the project's cache")
   assert.equal(two.CARGO_TARGET_DIR, one.CARGO_TARGET_DIR, "every Thread of the project builds into the same target")
   assert.notEqual(env({}, elsewhere).CARGO_TARGET_DIR, one.CARGO_TARGET_DIR)
+  assert.equal(env({}, { ...main, buildCacheDir: undefined }).CARGO_TARGET_DIR, undefined, "without a cache Cargo builds in the checkout as before")
   assert.equal(env({ CARGO_TARGET_DIR: "/opt/target" }, main).CARGO_TARGET_DIR, "/opt/target", "the person's own target is left alone")
   assert.equal(env({}, { ...main, values: { CARGO_TARGET_DIR: "/srv/recipe-target" } }).CARGO_TARGET_DIR, "/srv/recipe-target", "the recipe's target wins")
 

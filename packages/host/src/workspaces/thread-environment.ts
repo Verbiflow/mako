@@ -1,6 +1,6 @@
 import type { Git } from "@mako/git"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir } from "node:fs/promises"
+import { mkdir, stat } from "node:fs/promises"
 import { connect } from "node:net"
 import { basename, join } from "node:path"
 import { hostWarn } from "../base/host-log.js"
@@ -62,7 +62,8 @@ export function applyThreadEnvironment(env: NodeJS.ProcessEnv, environment?: Thr
   if (environment.buildCacheDir) {
     env.MAKO_BUILD_CACHE_DIR = environment.buildCacheDir
     // Every checkout of the project builds into one Cargo target, so a new worktree's build reuses what the others
-    // built. Cargo locks a target while it builds, so two Threads' builds of one project take turns; one incremental
+    // built. Cargo locks a target while it builds, so two Threads' builds of one project take turns, and on Windows a
+    // program one Thread runs from the target keeps the next build from replacing it until it exits. One incremental
     // build waiting its turn still beats a cold build per Fin, on disk always and usually on time. Set before the
     // person's variables and the recipe's values, which win; a target the person already has is theirs.
     env.CARGO_TARGET_DIR ||= join(environment.buildCacheDir, CARGO_TARGET)
@@ -119,7 +120,11 @@ export function threadEnvironmentInstructions(environment: ThreadEnvironment, pl
   const values = `This Thread's own values, already in your shell's environment: ports ${environment.port}-${last} (MAKO_THREAD_PORT, MAKO_THREAD_PORTS), host ${environment.host} (${threadUrl(environment)} is MAKO_THREAD_URL; the name keeps this Thread's cookies apart), and a private data folder (MAKO_THREAD_DATA_DIR). Run anything you start for this Thread on those ports. ${sharing}`
   // Before this, agents were told clones and builds go in the data folder, and nothing removed it: 175 GB on one Mac.
   // Then each Fin copied the repository into its scratch and built it there from nothing: 577 GiB on one Windows PC.
-  const builds = environment.buildCacheDir ? `Build in your checkout, never in a copy of it: ${environment.buildCacheDir} (MAKO_BUILD_CACHE_DIR) holds build caches every Thread of this project shares, and Cargo builds into it (CARGO_TARGET_DIR) unless the person or the recipe set a target; another Thread's build of this project can hold its lock for a while, so wait for it. If you truly need a second copy of the repository, \`git clone --shared\` it from the main checkout, so its objects aren't copied.` : undefined
+  // A second copy made as Mako makes its own (`application/upstream-copy.ts`): `--shared`, borrowing the objects.
+  const copies = "If you truly need a second copy of the repository, `git clone --shared` it from the main checkout, so its objects aren't copied."
+  const builds = environment.buildCacheDir
+    ? `Build in your checkout, never in a copy of it: ${environment.buildCacheDir} (MAKO_BUILD_CACHE_DIR) holds build caches every Thread of this project shares, and Cargo builds into it (CARGO_TARGET_DIR) unless the person or the recipe set a target; another Thread's build of this project can hold its lock for a while, so wait for it. ${copies}`
+    : environment.scratchDir ? `Build in your checkout, never in a copy of it. ${copies}` : undefined
   const scratch = environment.scratchDir ? `Packaged apps, test homes, benchmark worlds and generated outputs go in ${environment.scratchDir} (MAKO_THREAD_SCRATCH_DIR), never in the checkout or the data folder. It belongs only to this Thread, and Mako removes it once the Thread is archived, a Fin finishes, or the Thread has been quiet for a few days; put a .keep file in it only if the person must keep something there.` : undefined
   const data = environment.threadDataDir ? "MAKO_THREAD_DATA_DIR is for small evidence someone reads afterwards (screenshots, reports, proofs), never a copy of the checkout or a build. A Fin’s goes after it finishes and every ancestor closes or is archived, once that cleanup is enabled; a .keep file retains it. Shared app state stays in MAKO_APP_DATA_DIR and recipe {data}; it is not retired with the Thread." : undefined
   return [values, data, builds, scratch, missingInstructions(environment), recipeInstructions(environment)].filter(Boolean).join(" ")
@@ -163,8 +168,13 @@ interface ThreadEnvironmentDependencies {
   dataRoot: string
   /** Where Mako keeps projects' recipes, one file per repository. */
   recipesRoot?: string
-  /** Where each project's shared build cache goes, one folder per repository (`ThreadEnvironment.buildCacheDir`). */
+  /**
+   * Where each project's shared build cache goes, one folder per repository (`ThreadEnvironment.buildCacheDir`). A
+   * visible folder of its own, so Maintenance measures it; Cargo never removes what it built there.
+   */
   buildCacheRoot?: string
+  /** Which volume a folder is on; the build cache is only used on the checkout's own. */
+  volume?: (path: string) => Promise<number>
   /** Where recipes run here: this computer or a cloud machine (`recipeIn`). */
   where?: RecipeWhere
   /** The account's authority for projects it keeps the recipes of. */
@@ -262,7 +272,8 @@ export class ThreadEnvironments {
     if (launched?.thread === placed.thread && launched.scratchDir) environment.scratchDir = launched.scratchDir
     await mkdir(environment.dataDir, { recursive: true, mode: 0o700 })
     if (!checkout) return environment
-    if (this.dependencies.buildCacheRoot) environment.buildCacheDir = join(this.dependencies.buildCacheRoot, await projectKey(this.git, checkout))
+    const buildCaches = this.dependencies.buildCacheRoot
+    if (buildCaches && await this.sameVolume(buildCaches, checkout)) environment.buildCacheDir = join(buildCaches, await projectKey(this.git, checkout))
     if (agent) {
       const variables = await this.dependencies.variables?.(checkout, placed.thread)
       if (variables && Object.keys(variables).length) environment.variables = variables
@@ -298,6 +309,22 @@ export class ThreadEnvironments {
     if (result.recipe?.kind === "ready" && linked.length) result.recipe.linked = linked
     if (result.recipe?.kind === "ready" && shared.length) result.recipe.shared = shared
     return result
+  }
+
+  /**
+   * Whether the build cache is on the checkout's volume. A checkout on another drive (D: beside ~/.mako on C:, an
+   * external disk) builds in its own folder as before: a cache across drives would move every write there and fill the
+   * drive Mako lives on instead.
+   */
+  private async sameVolume(root: string, checkout: string): Promise<boolean> {
+    const volume = this.dependencies.volume ?? (async (path: string) => (await stat(path)).dev)
+    try {
+      await mkdir(root, { recursive: true })
+      const [cache, here] = await Promise.all([volume(root), volume(checkout)])
+      return cache === here
+    } catch {
+      return false
+    }
   }
 
   /** What a Thread's worktree lacks of the main checkout's ignored files; nothing for a checkout that isn't one. */
