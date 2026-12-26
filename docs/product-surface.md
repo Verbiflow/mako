@@ -162,7 +162,10 @@ automation form's pieces (#2170): a rule reads as prose in the interface's font
 under it, a removed one struck, the rules it leaves folded under it; a server's
 or a hook's settings are labelled fields, its command or address the only inline
 code. A monospace `+` line diff was the rejected look: proposals read like a
-form. Each kind has its
+form. The proposing Thread's own card over the composer never approves
+unseen but is no dead end: Review the change opens the Inbox on that proposal's
+row, selected, so its change and Approve are under it (`reviewAgentProposal`),
+beside Decline. Each kind has its
 own "Agents may …" switch at its point of use (`agents.addServers` in MCP
 servers, `agents.editRules` in Memory, `agents.editHooks` in Hooks and commands,
 beside `agents.addTools` in Skills), off by default and following the account;
