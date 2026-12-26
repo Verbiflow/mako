@@ -850,6 +850,8 @@ async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<bo
   const answering = new Set<Socket>()
   // Keyed by whatever socket the link asks about, so the link's own type needs no cast to look one up.
   const arrived = new Map<unknown, number>()
+  // While set, a connection the link dials is refused before it opens.
+  let refusing = false
   class Socket extends EventTarget {
     static readonly OPEN = 1
     static readonly CONNECTING = 0
@@ -860,7 +862,11 @@ async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<bo
       super()
       Socket.all.push(this)
       arrived.set(this, 0)
-      queueMicrotask(() => { this.readyState = Socket.OPEN; this.dispatchEvent(new Event("open")) })
+      queueMicrotask(() => {
+        if (refusing) return this.close()
+        this.readyState = Socket.OPEN
+        this.dispatchEvent(new Event("open"))
+      })
     }
     send(data: string): void { if (data === PING && answering.has(this)) arrived.set(this, (arrived.get(this) ?? 0) + 10) }
     close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
@@ -883,12 +889,13 @@ async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<bo
     socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
     await advance(0)
   }
-  // Asks the link, and says later whether it answered that the link is there; a wake answers nothing to wait on.
+  // Asks the link, and says later whether it answered `expected` (by default, that the link is there); a wake answers
+  // nothing to wait on.
   const asked = () => {
     const answered = ask(link)
     let opened: boolean | undefined
     void answered?.then((value) => { opened = value })
-    return () => answered === undefined || opened === true
+    return (expected = true) => answered === undefined || opened === expected
   }
   const quiet = async () => {
     // Quieter than a heartbeat allows a heard link, not yet the minute that replaces a silent one.
@@ -935,6 +942,17 @@ async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<bo
     assert.equal(first.readyState, Socket.CLOSED, `a quiet ${name} link that doesn't answer is replaced`)
     assert.equal(link.heard, true, "by a connection that opened")
     assert.ok(silent(), "and the reach hears the connection after it opened")
+
+    // Quiet and dead, and nothing the link dials opens: the reach answers that the link is down.
+    const second = Socket.all.find((socket) => socket.readyState === Socket.OPEN)
+    assert.ok(second && second !== first)
+    refusing = true
+    await quiet()
+    const down = asked()
+    await settle()
+    assert.equal(second.readyState, Socket.CLOSED, `a quiet ${name} link that doesn't answer is replaced though nothing opens (${lines.join("; ")})`)
+    assert.equal(link.heard, false)
+    assert.ok(down(false), "and the reach answers that the link is down")
   } finally {
     link.stop()
     Reflect.set(globalThis, "WebSocket", original)
