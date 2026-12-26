@@ -165,15 +165,16 @@ export function readLine(socket: Socket, limit = REPLY_LIMIT): Promise<Buffer> {
 }
 
 /**
- * One request on a connection of its own, and its reply line, raw. Not
- * cancellable on purpose: the daemon runs a call it has read to the end
+ * Check cancellation after connecting. Once sent, wait for the raw reply:
+ * the daemon runs a call it has read to the end
  * (the proxy drops MCP cancellations too), and its connection is how the
  * caller learns that it ended. A daemon silent past the deadline is stuck.
  */
-export async function exchange(socket: string, request: DaemonRequest, deadlineMs = DAEMON_CALL_DEADLINE_MS, peer: DaemonPeer = {}): Promise<Buffer> {
+export async function exchange(socket: string, request: DaemonRequest, deadlineMs = DAEMON_CALL_DEADLINE_MS, peer: DaemonPeer = {}, beforeWrite?: () => void): Promise<Buffer> {
   const connection = await connect(socket, peer)
   const timer = setTimeout(() => connection.destroy(new Error(`no reply within ${deadlineMs / 1000} s`)), deadlineMs)
   try {
+    beforeWrite?.()
     connection.write(`${JSON.stringify(request)}\n`)
     return await readLine(connection)
   } finally {

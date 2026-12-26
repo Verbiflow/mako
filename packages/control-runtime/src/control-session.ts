@@ -1444,6 +1444,7 @@ export function createControlSession(
     invocation: DriverInvocation = {}
   ) => {
     const available = await tools()
+    signal.throwIfAborted()
     const connection = client
     if (!connection)
       throw new Error("Computer control connection is unavailable")
@@ -1594,6 +1595,7 @@ export function createControlSession(
         )
     }
     if (driven || pointed || checkPlace) await checkInput()
+    signal.throwIfAborted()
     const startedAt = Date.now()
     invocation.beforeDispatch?.(driverArgs)
     let reply: Awaited<ReturnType<ComputerDriverClient["callTool"]>>
@@ -1704,6 +1706,7 @@ export function createControlSession(
         ? basename(request.app_path, ".app")
         : (request.name ?? bundleId?.split(".").at(-1) ?? "app")
     const requestedIdentity = bundleId ?? label
+    signal.throwIfAborted()
     beforeDispatch?.()
     const launch = await runCommand(
       "/usr/bin/open",
@@ -2881,6 +2884,8 @@ export function createControlSession(
             if (orphaned) orphanedUnscoped = true
           }
         }
+        if (!detail && signal.aborted)
+          throw new ControlFault("cancelled", "Native call cancelled after dispatch. Observe the exact target before continuing.", "unknown")
         throw error
       }
     }
