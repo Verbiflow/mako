@@ -983,6 +983,51 @@ dispatch, with uncertain completion held for reconciliation across lease or
 process loss. This fixture uses a synthetic host gate and no model, permission
 prompt, screenshots, or user applications. It changes no installed driver route.
 
+### Manual Linux editor benchmark
+
+For a real text delivery check, use the same clean CU revision and installed
+Mako dependencies as above. From the Mako root with Docker available, run
+`sh packages/control-runtime/test/cu-mousepad.sh`. Set `CU_SOURCE`,
+`MAKO_THREAD_SCRATCH_DIR`, `MAKO_THREAD_DATA_DIR` and `MAKO_THREAD_PORT`.
+The script prints a new evidence directory. It downloads Debian packages in a
+disposable Node 24 container, disconnects the network before copying any source,
+then builds the release worker and Linux adapter there. It mounts no home,
+desktop, socket or checkout. Only the private loopback gate uses the port.
+
+Each trial starts its own Xvfb, session bus, Openbox, two unmodified Mousepad
+processes, Node session, broker, test daemon and worker. A Python observer seeds
+two unsaved documents so the title stays stable. It checks both child PIDs,
+the active XID, each unique window's title and XRes client PID, and both GTK
+text values through a separate AT-SPI client before binding and after every
+edit. The v1 worker binds by PID and exact title with foreground access in this
+private display. After OPEN, the worker observes GTK startup events until
+one 80 ms WAIT expires without a change, with a limit of 32 waits. This follows
+the CU GTK workflow. `firstMs` includes this interval, reported separately as
+`settleMs`. Each Control read checks the previous text and supplies a
+single-use generation. Each type request runs one insert with exact before and
+after text predicates. GTK can invalidate a tree mid-read. Up to four stale
+trees may be discarded within the measured read (`staleReads`). Failed input
+ends the run without retry. The same lease, pause and pre-cancellation checks
+run here, plus rejected requests for the real decoy and a final audit of both
+buffers.
+
+`summary.json` pools six numbered trials for six fresh and 120 warm pairs.
+Each input order starts three trials. It reports medians and nearest-rank p95
+(the maximum for six observations). The separate `capture-Ab` trial adds screenshots in
+`frames/` and is excluded from timing. `initial` and `samples` contain the same
+stage durations as the synthetic run, with `auditMs` measured separately after
+each pair. `firstMs` excludes editor setup, module loading and that audit.
+`resources` gives process CPU ticks and current RSS in KiB before the benchmark
+and after the last audit of measured input, before negative checks. Subtract
+the initial ticks (zero for the newly spawned worker) and divide by the clock
+rate on line one of `platform` for CPU seconds. These snapshots omit the display,
+bus and decoy processes and do not measure peak memory.
+
+This proves in-memory edits on a static desktop. The gate and daemon are test
+fixtures. The observer shares the OS accessibility service with the adapter.
+There is no atomic OS-window handoff, mid-dispatch revocation proof, saved-file
+check, production route or comparison against another driver.
+
 ## Granting computer use on a Mac: the permission card
 
 Computer use on a Mac needs two grants for Mako, which only the person can
