@@ -458,5 +458,67 @@ function saved(entries: Entry[], covered: number, updates: Update[], blockStart 
   asFresh("restart-search-linear", projection, input)
 }
 
+/*
+ * Where grouping starts again, each step projected from the one before and compared with a fresh projection. The last
+ * prompt before the seam is passed over; the one before it is where grouping starts, when it is clean.
+ */
+const direct = { to: "fin", fin: "00000000-0000-4000-8000-000000000000", request: "d1", received: "r1", delivery: "turn" as const, at: 5 }
+const running = (blocks: Entry[]) => live(blocks, { session: { status: "running", harness: "codex" } })
+
+// restart-steps-back: the last prompt before the seam is still open to it. A direct note after it doesn't take grouping
+// on, and a provider's turn at the seam is placed under it, unanswered; a move after the seam then makes the limit's
+// line in the exchange before it give way. Starting again at that last prompt would keep the line.
+advancing("restart-steps-back", running(reduceLiveUpdates([], [
+  { kind: "user", requestId: "p0", text: "Zero" },
+  { kind: "text", id: "a0", text: "Done." },
+  { kind: "user", requestId: "p2", text: "Two" },
+  { kind: "event", label: "Turn failed", detail: "You've hit your usage limit" },
+  { kind: "user", requestId: "p1", text: "One" },
+  { kind: "event", label: "Sent to fin", direct },
+  { kind: "provider-turn", reason: "Background finished" },
+])), [
+  [{ kind: "text", id: "x", text: "Working" }],
+  [{ kind: "event", label: "Moved to Claude Code" }],
+  [{ kind: "text", id: "x", text: " more" }],
+])
+
+// restart-not-past-opening-notes, restart-not-past-folded-cause: a prompt that took notes from before it, a setup note
+// the answer before it ended on or a cause nothing answered, isn't where grouping starts again: those notes would be
+// in neither the exchanges kept nor the ones grouped again.
+for (const [name, taken] of [
+  ["restart-not-past-opening-notes", { kind: "event", label: "MCP server s1 failed to start", setup: true }],
+  ["restart-not-past-folded-cause", { kind: "provider-turn", reason: "Background command finished" }],
+] as const) {
+  advancing(name, running(reduceLiveUpdates([], [
+    { kind: "user", requestId: "q0", text: "Zero" },
+    { kind: "text", id: "a0", text: "Done." },
+    taken,
+    { kind: "user", requestId: "qa", text: "A" },
+    { kind: "text", id: "aa", text: "Done." },
+    { kind: "user", requestId: "qb", text: "B" },
+    { kind: "text", id: "ab", text: "Done." },
+    { kind: "user", requestId: "qc", text: "C" },
+  ])), [
+    [{ kind: "text", id: "ac", text: "Working" }],
+    [{ kind: "text", id: "ac", text: " more" }],
+  ])
+}
+
+// restart-not-past-steer: a steer, before the seam, to a prompt before the one grouping would start again at. Grouped
+// from that prompt, the steer finds nothing to answer.
+advancing("restart-not-past-steer", running(reduceLiveUpdates([], [
+  { kind: "user", requestId: "q0", text: "Zero" },
+  { kind: "text", id: "a0", text: "Done." },
+  { kind: "user", requestId: "qa", text: "A" },
+  { kind: "text", id: "aa", text: "Done." },
+  { kind: "user", requestId: "s0", steeringFor: "q0", text: "And the other one" },
+  { kind: "user", requestId: "qb", text: "B" },
+  { kind: "text", id: "ab", text: "Done." },
+  { kind: "user", requestId: "qc", text: "C" },
+])), [
+  [{ kind: "text", id: "ac", text: "Working" }],
+  [{ kind: "text", id: "ac", text: " more" }],
+])
+
 assert.deepEqual(misses, [], `These didn't hold:\n${misses.join("\n")}`)
 console.log("projection tail: a released turn read back, and every tail, project as a fresh projection does")
