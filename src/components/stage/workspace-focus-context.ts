@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react"
-import { drivePath } from "@mako/host/contracts/worktree-paths"
+import { drivePath } from "@mako/protocol/local-folder"
 
 interface WorkspaceFocus {
   cwd?: string

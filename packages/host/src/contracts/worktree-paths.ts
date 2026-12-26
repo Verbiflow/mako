@@ -1,5 +1,5 @@
 import { windowsPath } from "@mako/protocol/attribution"
-import { linkableLocalFolder } from "./local-folder.js"
+import { drivePath } from "@mako/protocol/local-folder"
 import { worktreeCheckout } from "./thread-worktrees.js"
 
 /** macOS reaches /tmp, /var and /etc through /private, and harnesses record either spelling of one folder. */
@@ -21,22 +21,6 @@ export const pathInside = (folder: string, path: string) => {
   const plain = checkoutKey(path)
   const held = checkoutKey(folder)
   return plain === held || (plain.startsWith(held) && plain[held.length] === "/")
-}
-
-/**
- * A local drive's folder in its plain spelling (`C:\work`) when Windows gave its extended one (`\\?\C:\work`) and
- * Win32 reads both as the same folder; any other path as it is. The prefix stays on a name Win32 would read differently
- * (a trailing dot or space, a reserved device name, a forward slash), so two folders never become one.
- */
-export function drivePath(path: string): string {
-  if (!path.startsWith("\\\\?\\") && !path.startsWith("//?/")) return path
-  const drive = path.slice(4)
-  if (drive.includes(path[0] === "/" ? "\\" : "/") || !linkableLocalFolder(drive, true)) return path
-  const tail = worktreePathKey(drive).slice(3).replace(/\/$/, "")
-  return !tail || tail.split("/").every(part =>
-    part && !/[. ]$|[<>"|?*]/.test(part) &&
-    !/^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(\.|$)/.test(part)
-  ) ? drive : path
 }
 
 /**

@@ -9,7 +9,7 @@ import { workspaceLog, workspaceFailure, WorkspaceRefusal, type WorkspaceReason 
 import { onWindows } from "../base/platform.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import type { JsonValue } from "../contracts/json.js"
-import { linkableLocalFolder } from "../contracts/local-folder.js"
+import { linkableLocalFolder } from "@mako/protocol/local-folder"
 import type { PeerWorkspaceRead } from "../contracts/synced-project.js"
 import { checkoutOf, pathInside, checkoutKey } from "../contracts/worktree-paths.js"
 import { WorkspaceGit } from "../git/index.js"

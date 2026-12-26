@@ -18,6 +18,7 @@
  */
 
 import { createHash } from "node:crypto"
+import { drivePath } from "@mako/protocol/local-folder"
 import { checkReading, ColdRetries, recoverCold, verifyCold } from "./cold-recovery.js"
 import type { ForeignWrites, InstalledReading } from "./record-writers.js"
 import { UNREAD_INDEX_FILE, UnreadIndex } from "./unread-index.js"
@@ -227,9 +228,16 @@ class WorkspaceRoots {
     return path
   }
 
-  /** `ref`, naming the workspace its folder is in. */
-  ref(ref: ThreadRef | null): ThreadRef | null {
-    if (!ref) return null
+  /**
+   * `ref`, naming the workspace its folder is in. A harness on Windows can report a local drive's folder in the
+   * extended spelling (`\\?\C:\…`, Codex does), which the host refuses to open as a device path: every listed folder
+   * is in the plain one (`drivePath`), so nothing past the catalog sees the other.
+   */
+  ref(asked: ThreadRef | null): ThreadRef | null {
+    if (!asked) return null
+    const cwd = asked.cwd && drivePath(asked.cwd)
+    const currentCwd = asked.currentCwd && drivePath(asked.currentCwd)
+    const ref = cwd === asked.cwd && currentCwd === asked.currentCwd ? asked : { ...asked, ...cwd && { cwd }, ...currentCwd && { currentCwd } }
     const workspace = this.of(ref.cwd)
     return workspace && workspace !== ref.workspace ? { ...ref, workspace } : ref
   }

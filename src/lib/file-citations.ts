@@ -1,4 +1,4 @@
-import { misleadingPathText, windowsRemoteOrDevicePath } from "@mako/host/contracts/local-folder"
+import { misleadingPathText, windowsRemoteOrDevicePath } from "@mako/protocol/local-folder"
 import { z } from "zod"
 import { filePreviewFormat } from "@mako/host/contracts/file-preview"
 
