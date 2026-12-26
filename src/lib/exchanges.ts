@@ -526,24 +526,38 @@ export function toExchanges(
   const byId = new Map(previous.map((exchange) => [exchange.id, exchange]))
   return foldLimitMoves(foldUsageLimits(exchanges)).map((exchange) => {
     const old = byId.get(exchange.id)
-    return old &&
-      old.prompt === exchange.prompt &&
-      old.opener === exchange.opener &&
-      old.direct === exchange.direct &&
-      old.response.length === exchange.response.length &&
-      old.system.length === exchange.system.length &&
-      old.response.every(
-        (message, index) => message === exchange.response[index]
-      ) &&
-      old.system.every(
-        (note, index) =>
-          note.message === exchange.system[index]!.message &&
-          note.after === exchange.system[index]!.after
-      ) &&
-      sameRefused(old.refused, exchange.refused)
-      ? old
-      : exchange
+    return old && sameExchange(old, exchange) ? old : exchange
   })
+}
+
+/**
+ * One comparison for each field of an exchange, each reading its own by name: a field added to `Exchange` fails to
+ * compile until it says how it's compared. Its messages are the projection's, kept or made again by reconciling, so
+ * they're the same objects or not the same; the lists holding them are made for each grouping and compared by what they
+ * hold. A placeholder of a released turn and the turn read back say different things with the same messages.
+ */
+const EXCHANGE_FIELDS = {
+  id: (a, b) => a.id === b.id,
+  unloaded: (a, b) => a.unloaded === b.unloaded,
+  unloadedPrompt: (a, b) => a.unloadedPrompt === b.unloadedPrompt,
+  prompt: (a, b) => a.prompt === b.prompt,
+  opener: (a, b) => a.opener === b.opener,
+  direct: (a, b) => a.direct === b.direct,
+  timestamp: (a, b) => Object.is(a.timestamp, b.timestamp),
+  run: (a, b) => a.run === b.run,
+  refused: (a, b) => sameRefused(a.refused, b.refused),
+  response: (a, b) => a.response.length === b.response.length && a.response.every((message, index) => message === b.response[index]),
+  system: (a, b) =>
+    a.system.length === b.system.length &&
+    a.system.every((note, index) => note.message === b.system[index]!.message && note.after === b.system[index]!.after),
+} satisfies { [Key in keyof Required<Exchange>]-?: (a: Exchange, b: Exchange) => boolean }
+const exchangeFields = Object.values(EXCHANGE_FIELDS)
+
+/** Whether an exchange made again says what one held already does, so the held one can stand. */
+export function sameExchange(a: Exchange, b: Exchange): boolean {
+  if (a === b) return true
+  for (const same of exchangeFields) if (!same(a, b)) return false
+  return true
 }
 
 function sameRefused(left: Exchange["refused"], right: Exchange["refused"]): boolean {
