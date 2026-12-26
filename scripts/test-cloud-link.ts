@@ -672,7 +672,7 @@ await unseenArrivals()
 
 /**
  * What waits on `reach` hears the link opened before the probe ownership work waiting sends as it opens, which waits
- * for its connection to be joined: a watched send that waiter makes is probed, and ownership's probe shares that ping.
+ * for its connection to be joined (on the account's link, the one link with both).
  */
 async function reachBeforeOpeningProbe(): Promise<void> {
   const original = globalThis.WebSocket
@@ -692,20 +692,17 @@ async function reachBeforeOpeningProbe(): Promise<void> {
   mock.timers.enable({ apis: ["Date", "setTimeout"] })
   Reflect.set(globalThis, "WebSocket", Socket)
   const link = new CloudLink({
-    name: "runtime", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
+    name: "account", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
     signedIn: () => true, onState() {}, attach: () => ({ close() {} }), waiting: () => true,
   })
   try {
     link.start()
     let sentAtReach: number | undefined
-    const reached = link.reach().then((opened) => {
-      sentAtReach = sent.length
-      if (opened) link.probeIfSilent(0, ANSWER_MS)
-    })
+    const reached = link.reach().then(() => { sentAtReach = sent.length })
     await advance(0)
     await reached
     assert.equal(sentAtReach, 0, "a reach hears the link opened before ownership's probe goes out")
-    assert.deepEqual(sent, [PING], "ownership's probe shares the ping of the watched send made on hearing it")
+    assert.deepEqual(sent, [PING], "then ownership's probe goes out")
   } finally {
     link.stop()
     Reflect.set(globalThis, "WebSocket", original)
@@ -713,6 +710,68 @@ async function reachBeforeOpeningProbe(): Promise<void> {
   }
 }
 
+/**
+ * A minute of bytes waiting undelivered is one this process ran through: a pause of more than a minute just after a
+ * probe first found them, with ownership work waiting, counts for no more than the probes' own cadence. Every ping's
+ * answer reaches the connection and none is delivered, as behind a threadpool held past one deadline, then the pause.
+ */
+async function pauseAfterFinding(): Promise<void> {
+  const original = globalThis.WebSocket
+  let bytes = 0
+  class Socket extends EventTarget {
+    static readonly OPEN = 1
+    static readonly CONNECTING = 0
+    static readonly CLOSED = 3
+    readyState = Socket.CONNECTING
+    constructor() {
+      super()
+      opened = this
+      queueMicrotask(() => { this.readyState = Socket.OPEN; this.dispatchEvent(new Event("open")) })
+    }
+    send(data: string): void { if (data === PING) bytes += 10 }
+    close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
+  }
+  let opened: Socket | undefined
+  mock.timers.enable({ apis: ["Date", "setTimeout"] })
+  mockMonotonic()
+  Reflect.set(globalThis, "WebSocket", Socket)
+  const lines: Array<{ message: string; fields: LogFields }> = []
+  const link = new CloudLink({
+    name: "account", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
+    signedIn: () => true, onState() {}, waiting: () => true,
+    attach: () => ({ close() {} }),
+    arrivals: { bytesArrived: () => bytes, watched: 1 },
+    log: (message, fields = {}) => lines.push({ message, fields }),
+  })
+  const waits = () => lines.filter((line) => /ownership waits/.test(line.message))
+  const replaced = () => waits().find((line) => /reconnecting/.test(line.message))
+  const run = async (ms: number) => { for (let at = 0; at < ms; at += 1_000) await advance(1_000) }
+  try {
+    link.start()
+    await advance(0)
+    await advance(4_000)
+    assert.deepEqual(waits().map((line) => line.message), ["cloud account: answered while ownership waits, before this host read it; kept"], "a probe found its answer read and not delivered")
+    mock.timers.setTime(Date.now() + 61_000)
+    await advance(0)
+    await advance(4_000)
+    assert.equal(replaced(), undefined, `a pause just after it doesn't count as a minute undelivered (${JSON.stringify(replaced()?.fields)})`)
+    // Most of a minute more of findings, then a frame delivered: the minute starts over at the next finding.
+    await run(40_000)
+    assert.equal(replaced(), undefined)
+    opened?.dispatchEvent(new MessageEvent("message", { data: PONG }))
+    await run(40_000)
+    assert.equal(replaced(), undefined, "a delivered frame starts the minute over")
+    await run(30_000)
+    assert.equal(replaced()?.fields.arrivals, "undelivered", "a minute of findings after it replaces the link")
+  } finally {
+    link.stop()
+    Reflect.set(globalThis, "WebSocket", original)
+    mock.restoreAll()
+    mock.timers.reset()
+  }
+}
+
+await pauseAfterFinding()
 await reachBeforeOpeningProbe()
 
 /**
@@ -1029,7 +1088,7 @@ async function heldPeer(): Promise<void> {
       assert.equal(waiting.line?.message, "cloud held: unanswered while ownership waits; reconnecting", "ownership work waiting doesn't hold off the minute")
       assert.equal(waiting.line?.fields.arrivals, "undelivered", "it says its answers reached the connection but weren't delivered")
       assert.ok(waiting.sinceKeptMs !== undefined && waiting.sinceKeptMs >= 60_000 && waiting.sinceKeptMs <= 60_000 + WAITING_EVERY_MS + 1_000,
-        `while ownership work waits, replaced a minute after its answers were first found undelivered (${waiting.sinceKeptMs} ms)`)
+        `the stuck threadpool's bound: while ownership work waits, replaced a minute after its answers were first found undelivered (${waiting.sinceKeptMs} ms)`)
       assert.ok(waiting.goneMs !== undefined && waiting.goneMs <= 60_000 + 2 * WAITING_EVERY_MS + SLACK_MS.ownership + 1_000, `and within about a minute of the threadpool sticking (${waiting.goneMs} ms)`)
     }
 
