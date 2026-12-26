@@ -137,7 +137,12 @@ export interface Forwarded {
 /** Why a TCP listen here at `host` and `port` failed, or nothing when it didn't: what `heldHere` asks each address. */
 export type ListensAt = (port: number, host: string) => Promise<NodeJS.ErrnoException | undefined>
 
-/** Whether a TCP listen here at `host` and `port` fails, and why: listened and closed at once. */
+/**
+ * Whether a TCP listen here at `host` and `port` fails, and why: listened and closed at once. A listen at 0.0.0.0 or [::]
+ * is on every address for that moment, so a Mac's firewall may ask once whether node accepts incoming connections (when
+ * that node isn't Developer ID-signed, or signed software isn't allowed). Deny is fine: the listen still says whether
+ * the port is held, and serves nothing.
+ */
 const bindsAt: ListensAt = (port, host) => {
   return new Promise((resolve) => {
     // It takes no connection while it's up: one that arrives is closed at once.

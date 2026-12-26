@@ -257,8 +257,9 @@ try {
   for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await fetch(`${address}/fin-origin.git/HEAD`, { method })).status, 404, `a ${method} isn't answered`)
   // On loopback alone: the tunnel carries it to the other computer, and nothing on the network reaches it.
   const network = Object.values(networkInterfaces()).flat().find((each) => each?.family === "IPv4" && !each.internal)?.address
-  assert.ok(network, "this computer has an address on a network, to be refused at")
-  assert.ok(await refused(served, network), "it listens on loopback alone: this computer's network address is refused")
+  // A computer on no network (offline, a container with loopback alone) has no address to be refused at.
+  if (network === undefined) console.log("scorecard fin remote: no network address here, so loopback alone isn't tried")
+  else assert.ok(await refused(served, network), "it listens on loopback alone: this computer's network address is refused")
   files.close()
   assert.ok(await refused(served), "and once closed, not at all")
 } finally {

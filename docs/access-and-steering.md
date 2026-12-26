@@ -1662,7 +1662,9 @@ the owner reaches its own link at here too, a port free on both. Here that's
 checked by listening at 0.0.0.0, [::] and ::1 for a moment, which fails while
 any process of any user holds it there, since a loopback listen succeeds beside
 one (and a client refused at 127.0.0.1 tries ::1 next); a port that can't be
-told to be free is given up, saying so. Mako won't
+told to be free is given up, saying so. Those listens are on every address for
+that moment, so a Mac's firewall may ask once whether node accepts incoming
+connections; Deny is fine, since they serve nothing. Mako won't
 clone a folder on another computer, so the Fin's bare repository is then served
 from here, on loopback and to GET alone, over Git's read-only HTTP at an address
 that names it on both. The Apex
