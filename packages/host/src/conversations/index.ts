@@ -2,7 +2,7 @@ import { copyRefusals } from "../contracts/copy-history.js"
 import { WorkspaceLog } from "../base/workspace-log.js"
 import { readLastSleep } from "../base/machine-sleep.js"
 import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
-import type { AnswerOf, HeldAnswer } from "../contracts/held-answers.js"
+import type { HeldWrite, WriteOf } from "../contracts/held-writes.js"
 import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "../contracts/synced-project.js"
 import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
 export { ProjectSync, publishedProject, publicationMismatch } from "./project-sync.js"
@@ -68,8 +68,10 @@ import type { OwnPrices } from "../contracts/own-prices.js"
 import { harnessCloud, harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
 import { PeerArtifacts } from "./peer-artifacts.js"
 import { publishedWork } from "./fin-window.js"
+export { namesFin } from "./fin-window.js"
 import { peerLocation, readPeerChunk, readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { takeResent, type ResentArgument, type ResentChannel } from "../contracts/live-resend.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
 import { NativeRuns } from "./native-runs.js"
@@ -906,6 +908,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.readAccountApexes && { readAccountApexes: deps.readAccountApexes }),
       ...(deps.relayedTrust && { relayedTrust: deps.relayedTrust }),
+      ...(deps.publicationOwner && { owner: deps.publicationOwner }),
       remoteOf: folderRemote,
       checkoutOf: (remote) => checkouts.find(remote),
       // A Fin started elsewhere from a project folder: this device's own folder of the project, or its repositories cloned.
@@ -1160,8 +1163,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 }
 
 interface ConversationMethodsDeps {
-  /** The answers held for devices this computer can't reach now, after taking `cancel` back (`HeldAnswers`). */
-  heldAnswers?(cancel?: AnswerOf): Promise<HeldAnswer[]>
+  /** The answers and messages held for devices this computer can't reach now, after taking `cancel` back (`HeldWrites`). */
+  heldWrites?(cancel?: WriteOf): Promise<HeldWrite[]>
   workspacePermission?: WorkspacePermission
   savedWorktree?(request: SavedWorktreeRequest): Promise<SavedWorktreeReply | null>
   projectSync?: ProjectSync
@@ -1188,6 +1191,8 @@ interface ConversationMethodsDeps {
   files: ConversationFiles
   /** Calls this host's own methods, as a client would. */
   invoke: HostMethods["invoke"]
+  /** Calls one, answered here or not at all (`HostMethods.invokeHere`). */
+  invokeHere: HostMethods["invokeHere"]
   /** The folder of the tab in front, where a fresh native run starts. */
   workspace(): Promise<string>
   emit(event: HostEvent): void
@@ -1579,6 +1584,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
         carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {}))
       .finally(() => live.releaseAttachments(requestId))
   })
+  // A message or steer whose answer was lost, sent again once its sender's link is back: taken only by the process the
+  // first went to, which answers a repeat by its id as it answered the first (`live-resend.ts`). It goes in as the
+  // sender's own call would, with the same checks of who sent it, and only here: a conversation that moved away since
+  // has its owner elsewhere, which may lack the first's receipt.
+  methods.handle("mako:live-resend", (id: string, epoch: string, channel: ResentChannel, carried: ResentArgument[]) =>
+    takeResent(live.epoch, id, epoch, carried, (args) => deps.invokeHere(channel, args, hostClient()), (requestId) => live.took(id, requestId)))
   // A message whose history its provider refused goes on in a new session with the conversation ("Continue with history").
   methods.handle("mako:live-continue-with-history", (id: string, requestId: string) => live.continueWithHistory(id, requestId) ?? null)
   // A failed message sent again at a time: a usage limit's reset.
@@ -1593,7 +1604,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     live.permission(id, requestId, response)
   )
   // What this host holds for devices it can't reach, for a window that stopped waiting or came back; taking one back first.
-  methods.handle("mako:held-answers", (cancel?: AnswerOf) => deps.heldAnswers?.(cancel) ?? [])
+  methods.handle("mako:held-writes", (cancel?: WriteOf) => deps.heldWrites?.(cancel) ?? [])
   methods.handle("mako:live-mode", (id: string, modeId: string) => live.setMode(id, modeId))
   // Cancel the wait at admission. By the time the provider answers a newer turn may have armed another.
   const stopped = (id: string) => conversations.agents?.threadStopped(id, "stop")

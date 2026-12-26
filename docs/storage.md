@@ -484,6 +484,100 @@ owner. It uses the Fin's own start, journal activity,
 observed work and recorded result, leaving the parent's own time unchanged.
 A pending decision for the person keeps the parent listed. That decision alone
 does not qualify a copy. A Fin whose parent runs elsewhere has its own row.
+A Fin placed on this device by an Apex on another (`mako:agents-place`) belongs to exactly the account that owns the
+Apex that placed it, and only when this device took the call signed in to that same account. The Apex's device says
+whose its Apex is (`AgentsPlaceInput.owner`): the account its Apex's Session is on that device's list for, which is
+that device's own. It places nothing from an Apex another account owns or none does yet (adopted and waiting for the
+person's review), which would put that Session's brief and work on this account's list from another device. An Apex
+that moved here from another of the account's devices, or came back from the cloud, is the account's here as it was
+there, so it places as it did: a move's handoff carries the one account all the Thread's journals were launched for
+where it left, none still being vouched for (`Handoff.account`), and a device signed in to that same account owns those
+it doesn't hold yet as it claims the Thread (`ThreadStore.claim`): each journal that sits, once its Sessions are laid
+in, under the Session the handoff names it under, in the Thread it claims, those new here and one whose Session moved
+into it while it was away. A journal this device files under a Session the handoff doesn't name it under stays as it
+was. A journal that already has a row of the signed-in account's follows its Session: the row is pointed at where it is
+now, since publication reads a row only where it names the journal's Session and Thread, and a stale one would withhold
+the whole Thread. A row of another account's, or of a Fin still being vouched for, stays as it is. Rows a claim from
+before left stale are pointed the same way by the owner pass at sign-in (`followArrivedOwners`), from the handoffs this
+store recorded as it took each move; that pass owns nothing new. From a cloud machine, which no account signs in to,
+it's the device's own record of the Thread's departure there, never the machine's word. A Thread that left held for no
+one account, or arrives where another account is signed in, is owned by none there, as before. Here the
+Fin is the account's from its start, as a Thread the person starts here is (`startFin`), when the account the call
+named is the one this device was signed in to as the call arrived, read before its grant is checked (which can wait on
+the person). A call that names another account, or none (a device from before), starts a Fin that is nobody's, as
+every placed Fin was before. `place` marks the start with both accounts (`placed_admissions`,
+`ThreadStore.markPlacedStart`) until the start has launched or been refused, and that mark is what owns it: an edge of
+the same shape, which `mako:live-start` takes from any of its callers, owns nothing, then or later, and a live start
+never says whose a placement is: only the host writes `Placed.owner` (`keepPlacedEdge`, `keepReturningFin`), so one a
+start names is dropped, and the start isn't named among any Apex's Fins. A placement
+admitted under one account never starts under another. If the person switches this device's account while its grant is
+asked or its checkout is being made, the start is refused with why, and one that reaches its launch under another
+account fails there before anything is written. A mark left by a host that stopped between it and its start goes at
+the next open, as does any whose start has an edge, and one a day old.
+
+The owner pass at sign-in (`followArrivedOwners`) reads each arrival once per account. Where it stopped is kept in
+`store_meta`, one mark per account (`arrived-owners <account>`), so a start with nothing new since reads two rows. Only
+an account it hasn't read for, or a copy of the store that numbered its rows again, reads every arrival again. The mark
+of an account no longer signed in stays, one small row, so signing in to it again reads only what arrived since.
+
+It reads the arrivals 250 at a time, each batch in a write transaction of its own that moves the mark past it, with a
+turn of the event loop between. A store with many arrivals doesn't hold the host, and a pass the host quit part way
+through goes on from the mark at the next start. Each batch reads the store as it is then, and a row is only ever
+pointed at where its journal is now, so a claim between batches stands. A Session that came back inside another Thread
+is split into a Thread of its own at the next open of a store with one conversation per Thread (`splitThreads`); its row
+is followed there, from the move that laid it into the Thread it was split from (`thread_splits`). A recorded handoff
+that can't be read is left as it is and said once in the log; the rest are followed.
+
+A store runs one pass at a time. A second call for the account of the pass under way waits for it. A call for another
+account (the person signed in to it) stops the pass under way at its next batch and begins once that pass has ended, and
+so does a call for an account whose pass was stopped that way: signed in to A, then B, then A again, A's pass follows
+from its mark what the stopped one left. After the pass, launches are owned (`ownLaunches`) for the sign-in it was for,
+even if following failed (which is tried again at the next start), but only if this device is still signed in to it. If
+it was signed out of, or in to another account, while the desk was busy or while rows were followed, nothing is
+followed or owned for it then. Signing in again enrolls the device anew, a sign-in of its own that is looked at; should
+the same sign-in come back (it only blinked), the next ask looks again.
+
+Only a placement starts a Fin here for an Apex on another device, and only the calls its grant holds reach those Fins:
+`mako:agents-start`, `mako:agents-link`, `mako:agents-report`, `mako:agents-settle`, `mako:agents-wait`,
+`mako:agents-status` and `mako:turn-wait` refuse a caller that says it's another device's Apex, since nothing holds
+such a caller to the Thread it names. Another device's Apex places, cancels, lists, reads, messages, answers, stops and
+moves only from that device (`gateway:desktop:`) and under the grant this device gave it, checked against the
+account's key list (`held` in `agent-tools.ts`). A call that says it's such an Apex from anywhere else, a browser or a
+phone signed in to the account or this computer's own socket, is refused: nothing holds it to the Apex it names. A
+cloud machine keeps no grants, and a desktop's calls to it carry none, so it holds such a call to its account instead
+(`machineAgentCallTrust`, installed by `hostAgentCallTrust`). The gateway that brought the call is the account's, and
+it vouches for the device ID in the caller's stamp alone, which it took from the token the caller connected with; the
+`desktop` before it is the caller's own word, which every host says and a browser could too, so nothing trusts it. The
+machine reads the account's own list of its devices on its own credential (`machineDevicesPath`), which holds only
+those enrolled to run Mako's host: a Mac with its app (`desktop`) or a machine of the person's own with no window
+(`runtime`), never a browser, a terminal or a cloud machine. The call goes on only from a device on that list, for an
+Apex on that device. Another account's device isn't on it, and a machine that can't read the list refuses with why.
+The list is read again once 30 s old (by a monotonic clock), so a device taken off it is refused from then on. A host with neither (a fixture desk, a proof host) refuses every such call.
+Nothing places on a device for a cloud Apex: a machine's runtime can't call `mako:agents-place` (`runtimeAllows`), and
+the account relays a cloud Apex's start only to a cloud machine (`relayedCloud`), calling it directly. Without an owner
+a placed Fin's row never left its device, and its Apex's device listed it with nothing to open.
+
+Its Apex's row names it among its Fins (`SessionPublication.placed`, `namesFin`) for the account it was placed for,
+which its edge keeps (`Placed.owner`, the account its start said), and only while that account still owns the Apex's
+Session: a Session the person assigns to an account later brings none of the Fins it placed before, and a placed Fin
+isn't handed to another Apex. The edge carries that account when its Apex moves (`MoveTree`), so where the Apex
+arrives the Fin is named only for the account it was placed for, while that account owns the Apex there. A Fin that
+followed its Apex to another device and stayed there as its Apex came back is placed from then on
+(`keepReturningFin`). No placement admitted it, so its own launch record here says whose it is: every journal of it
+here is that account's, none still being vouched for, as it would be listed had it stayed (`test-device-moves.ts`, the
+partial group move). On the device it runs on, that row names it too, and it opens there as its own conversation
+(`finOpening`), never read through the Apex's device, which may be quiet.
+
+A Fin an older build placed stays as it was before: nobody's where it runs, and named under no Apex where its Apex runs.
+Its edge has no mark there and no account here, and its shape can't say whose its Apex was: an Apex of another account,
+or of none yet, places one of the same shape, so taking the shape as proof would list another account's work under this
+one. The owner pass (`ThreadStore.ownLaunches`) never owns a placement. It is still its own Thread on the device it runs
+on, and opens from its Apex's device by its index row. An older build that writes a placed edge again (the installed
+app and `dev` share one store) drops `Placed.owner`, which its schema doesn't know, so that Fin is named under no Apex
+from then on: it fails closed, never toward another account.
+`test-fins-placed.ts` (`found`, `found-account`, `forged-placements`, `cloud-machine`, `placement-account`,
+`placement-owner`, `placement-rows`, `older-placements`, `carried-placements`, `placed-by-pending-lead`, `placed-hand`),
+`test-journal-owners.ts`, `test-device-moves.ts` (the group moves) and `test-cloud-returns.ts` hold this.
 The device still checks catalog paths, archives and account ownership.
 Working in the parent alone never gives a quiet Fin live priority. Its reading copy follows its own activity.
 A Thread about to go cold is pushed first, whatever its age.

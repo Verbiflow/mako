@@ -16,7 +16,7 @@ import { HistoryIndex } from "./usage/index.js"
 import { harnessLabel } from "./harnesses/index.js"
 import { declareUnreadRecordMethods } from "./threads/index.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { folderRepository, QuietSessions, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CheckoutRepositories, ListedRepositories, readBackfill, windowStart, sessionOrderIn, CloudThreadIndex, declareThreadIndexMethods } from "./conversations/index.js"
+import { folderRepository, QuietSessions, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CheckoutRepositories, ListedRepositories, readBackfill, windowStart, sessionOrderIn, CloudThreadIndex, declareThreadIndexMethods, namesFin } from "./conversations/index.js"
 import { backgroundWork } from "./contracts/background-work.js"
 import { withChildren } from "./contracts/native-agents.js"
 import { projectFolderOf, worktreeIn } from "./contracts/worktree-paths.js"
@@ -125,10 +125,36 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
     const key = proof && JSON.stringify(proof)
     if (!proof || (!again && launchesLooked === key)) return
     launchesLooked = key
-    void shell.foreground.idle().then(() => {
+    // Nothing is owned for this sign-in now: forget it was looked at, unless a newer one has been asked for since, so
+    // should it come back with the same enrollment (it only blinked), the next ask looks again.
+    const lookAgain = () => {
+      if (launchesLooked === key) launchesLooked = undefined
+    }
+    void shell.foreground.idle().then(async () => {
       const store = threads.store
-      if (!store || JSON.stringify(launchProof()) !== key) return
+      // Signed out, or in to another account, while the desk was busy.
+      if (!store || JSON.stringify(launchProof()) !== key) {
+        lookAgain()
+        return
+      }
       const started = performance.now()
+      // A row a claim from before left naming where a moved Session's journal was follows it to where it came back. On
+      // its own: what it couldn't do is tried again at the next start, and the launches below are owned all the same.
+      try {
+        const followed = await store.followArrivedOwners(proof.owner)
+        if (followed) {
+          hostLog("threads", "owner rows followed journals a move laid into another Thread", { rows: followed })
+          sessions.changed()
+        }
+      } catch (error) {
+        hostWarn("threads", "owner rows of arrivals will be followed again at the next start", { error: String(error) })
+      }
+      // Following took turns of the event loop: signed out since, or in to another account (which has its own pass).
+      // Signing in again enrolls the device anew, a sign-in of its own; only a proof that blinked comes back the same.
+      if (JSON.stringify(launchProof()) !== key) {
+        lookAgain()
+        return
+      }
       const plan = store.ownLaunches({ ...proof, journalHere: id => existsSync(join(journalRoot, `${id}.sqlite`)) }, { again })
       if (!plan) return
       hostLog("threads", "owned launches made before their owner was recorded", {
@@ -258,7 +284,7 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
         background: heldWork(id),
         // Read off its listing line, which keeps it until its requests or actions change: no batch scans them again.
         promptedAt: held ? live.listedOne(id)?.promptedAt : undefined,
-        finAllowed: deviceInventory ? (fin) => publication().threads.has(fin) : undefined,
+        finAllowed: deviceInventory ? (fin) => namesFin(publication(), fin) : undefined,
         asking: (conversation) => finAsking(late.conversations?.agents?.personAsk(conversation)),
         asked: (conversation) => live.askWaiting(conversation),
         fins: (conversation) => listedFins(late.conversations?.agents?.roster(conversation)),

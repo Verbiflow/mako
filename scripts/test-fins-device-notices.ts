@@ -180,7 +180,8 @@ function device(account: Account, name: string, script: Script, how: { ceiling?:
     checkoutOf: async (remote) => (remoteKey(remote) === remoteKey(REMOTE) ? { folder: world.root } : { refused: "not found" }),
   })
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-  declareAgentMethods(methods, () => world.agents)
+  // Each device grants the others' Apexes, as a paired device's trust does: an Apex call without one is refused.
+  declareAgentMethods(methods, () => world.agents, async () => undefined)
   let served: ServedRuntime | undefined
   const made: Device = {
     id,

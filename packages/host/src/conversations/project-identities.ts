@@ -4,7 +4,8 @@ import { gitFileText, parseGitConfig } from "@mako/git"
 import { locateCheckout } from "../base/checkout-location.js"
 import { discoverRepositories } from "../git/index.js"
 import { isProjectFolderIdentity, PROJECT_FOLDER_REPOSITORIES, repositoryIdentity, type ProjectFolderRecord, type ProjectFolderRecords, type ProjectIdentity } from "../contracts/project-identity.js"
-import { checkoutKey, drivePath } from "../contracts/worktree-paths.js"
+import { drivePath } from "@mako/protocol/local-folder"
+import { checkoutKey } from "../contracts/worktree-paths.js"
 
 interface ProjectIdentitiesDeps {
   /**
