@@ -8,6 +8,7 @@ import type { Notice } from "./agent-wakes.js"
 import { namedUuid } from "./cloud-moves.js"
 import type { ApexMessages } from "./apex-messages.js"
 import type { AgentPlaces, AwayRefused, OutboxNotice, PlacedAsk } from "./agent-places.js"
+import type { ReturnFence } from "@mako/protocol/moves"
 import { createHash } from "node:crypto"
 import { TreeEvidenceAskSchema, sameTreeEdge, noticeIdOf, treeNoticeIdentity, TreeEdgeSchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import type { AgentsDeps } from "./agent-deps.js"
@@ -276,8 +277,11 @@ export class PlacedFins {
     if (!standing || !edge?.placed) return
     const epoch = edge.placed.epoch ?? 1
     this.engine.stopHeard(edge)
-    // A queued cloud update can outlive a stop or a new message. It must describe this exact turn.
-    if (edge.placed.target.kind === "cloud" && (standing.heard !== epoch || edge.placed.stop || edge.closedAt !== undefined)) return
+    // A queued cloud update can outlive a stop or a new message. It must describe this exact turn. One from before a
+    // message reached its machine is no word on the turn that message started, but it's no reason to stop asking either:
+    // its machine is asked below, as a device is. Dropped, a message whose answer was lost and that never arrived left
+    // the Fin at work here for good once its machine slept, so its edge never closed as finished.
+    if (edge.placed.target.kind === "cloud" && (standing.heard > epoch || edge.placed.stop || edge.closedAt !== undefined)) return
     const machine = place?.kind === "cloud" ? { name: place.machine, generation: place.generation } : undefined
     const last = edge.placed.machine
     if (last && machine && (last.name !== machine.name || machine.generation < last.generation)) return
@@ -566,6 +570,32 @@ export class PlacedFins {
       target = location === "cloud" ? { kind: "cloud", thread: route.thread } : current.placed.target
     }
     const passive = target.kind === "cloud" && (channel === "mako:agents-list" || channel === "mako:agents-read")
-    return this.places.ask<Answer>(target, channel, caller, input, what, passive, edge.child)
+    const answer = await this.places.ask<Answer>(target, channel, caller, input, what, passive, edge.child)
+    if ("refused" in answer && answer.fence && target.kind === "cloud") this.fencedOff(edge, target.thread, answer.fence, answer.why)
+    return answer
+  }
+
+  /**
+   * A return ended a Fin's cloud Thread for good: it went back to a device, or was archived (`finalReturnFence`).
+   * The gateway refuses every call for it from then, so its edge closes here, saying why, and no relink asks that
+   * Thread again (`placedTargets`); its record with the account ends with it. Left open, each
+   * relink asked it again and the Fin read as unconfirmed for good. The refusal doesn't name the device a returned
+   * Thread went to, so the edge can't follow it there.
+   */
+  private fencedOff(edge: ThreadParent, thread: string, fence: ReturnFence, why: string): void {
+    const store = this.store()
+    const current = store?.edges().of(edge.child)
+    const placed = current?.placed
+    if (!store || !current || !placed || current.op !== edge.op || current.closedAt !== undefined || placed.moving ||
+        placed.target.kind !== "cloud" || placed.target.thread !== thread) return
+    if (store.keepEdge({ ...current, closedAt: this.now(), closedReason: why }).closedAt === undefined) return
+    // It holds no place in the cloud now, nothing there is left to confirm, and a stop kept for it can't be delivered.
+    const shut = store.keepPlaced(edge.child, { working: false, unconfirmedAt: undefined, stop: undefined })
+    if (!shut) return
+    this.unconfirmedCloud.delete(edge.child)
+    hostLog("agents", "placed Fin closed: its cloud Thread ended there", { op: edge.op, child: edge.child, fence })
+    // As any placed Fin's edge that moves: its entry in its Apex's roster and what its conversations hear follow it,
+    // its record with the account ends (`recordPlaced`), and the place it held at work goes to a start waiting for one.
+    this.rows.childMoved(shut, false)
   }
 }

@@ -143,6 +143,20 @@ export class FollowRecorder {
   }
 }
 
+/**
+ * How a read of the account's whole list ended. A failure says its kind (`CloudFailure`), the reads that failed in a
+ * row and for how long, and what reads it again: the cloud's own time to ask again (`retryMs`), else whether a sign that
+ * may cure it is still to come (`signsLeft`); with neither, only a change or the person reads it again. A success after
+ * failures says how many there were. `signedOut`: there's no account to read it for now.
+ */
+export type ListRead =
+  | { failed: string; error: string; reads: number; failingMs: number; signsLeft: boolean; retryMs?: number }
+  | { ok: true; failedReads?: number; failingMs?: number }
+  | { signedOut: true }
+
+/** What the recorder hears of the account's list (`SyncRecorder.listFollowed`). */
+export type ListFollowed = { seq: number } | { gap: { after: number; seq: number; why: string } } | { read: ListRead }
+
 export class SyncRecorder {
   readonly #now: () => number
   readonly #follows = new Map<string, FollowRecorder>()
@@ -152,14 +166,14 @@ export class SyncRecorder {
   #owner: (() => OwnerReading) | undefined
   #rows: (() => Iterable<{ promptedAt?: string }>) | undefined
   #ownerChecks: (() => OwnerCheckReading[]) | undefined
-  #listListener: ((event: { seq: number } | { gap: { after: number; seq: number; why: string } }) => void) | undefined
+  #listListener: ((event: ListFollowed) => void) | undefined
 
   constructor(now: () => number = Date.now) {
     this.#now = now
   }
 
-  /** Hears the account's list stream as this recorder does: each number reached, and each gap (the sync areas' registry). */
-  listFollowed(listener: (event: { seq: number } | { gap: { after: number; seq: number; why: string } }) => void): void {
+  /** Hears the account's list as this recorder does: each number reached, each gap and each whole read (the sync areas' registry). */
+  listFollowed(listener: (event: ListFollowed) => void): void {
     this.#listListener = listener
   }
 
@@ -187,6 +201,11 @@ export class SyncRecorder {
   listGap(gap: { after: number; seq: number; why: string }): void {
     keep(this.#gaps, { at: this.#now(), ...gap }, KEPT_GAPS)
     this.#listListener?.({ gap })
+  }
+
+  /** A read of the whole list ended. */
+  listRead(read: ListRead): void {
+    this.#listListener?.({ read })
   }
 
   /** A row arrived that says when its owner changed it. */

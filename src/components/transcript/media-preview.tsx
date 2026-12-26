@@ -196,7 +196,7 @@ export function MediaUnavailable({
     >
       <ImageOffIcon className="size-3.5 shrink-0 text-faint" aria-hidden />
       <span className="min-w-0 max-w-2/5 shrink-0 truncate text-muted-foreground">{name}</span>
-      {/* What went wrong, and what to do, wraps rather than being cut off: the path and the name give way first. */}
+      {/* What went wrong, and what to do, wraps rather than being cut off: the path gives way first, the name only past 2/5. */}
       <span className="min-w-0 text-label text-pretty text-faint">{reason}</span>
       {where ? <span className="min-w-0 shrink-[8] truncate text-label text-faint" dir="rtl"><bdi>{where}</bdi></span> : null}
       {onRetry ? (
