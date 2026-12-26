@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { chmod, link, lstat, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, link, lstat, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { execFileSync } from "node:child_process"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -657,9 +657,57 @@ test("a checkout's installs never go in part: a file open in one, one no longer 
   await pass({ thread: id(), repositories: [unignored], onOpenFiles: () => { execFileSync("git", ["-C", unignored, "add", "-f", "web/node_modules/left-pad/package.json"]) } }).done.run("done")
   await whole(unignored, "a file in the second force-added just before")
 
-  // Reads of who else is at work: one as the pass starts, one for the unit, then one before each rename.
+  // Reads of who else is at work: one as the pass starts, one per folder for the unit, then, per folder, one as it's
+  // checked and one just before its rename: the sixth is the second folder's check, after the first was moved.
   const late = await two("group-late-hold")
-  const held = await pass({ thread: id(), repositories: [late], othersAtWorkFrom: 4 }).done.run("done")
+  const held = await pass({ thread: id(), repositories: [late], othersAtWorkFrom: 6 }).done.run("done")
   await whole(late, "a hold just before the second rename puts the first back")
   assert.equal(held.report.held[0]?.hold, "in use")
+})
+
+test("a file force-added and edited in a checkout's second install while the first is walked aside is never lost", async () => {
+  const repo = await repository("group-late-add", "node_modules/\n")
+  await install(join(repo, "node_modules"), 30 * MB)
+  await install(join(repo, "web", "node_modules"), 30 * MB)
+  let tried = false
+  await pass({ thread: id(), repositories: [repo], measured: async (path) => {
+    if (tried || !path.includes("mako-removing") || path.includes(join("web", "."))) return
+    tried = true
+    // Once both are aside this finds nothing to add; before, it would make the folder tracked work.
+    await git.output(repo, ["add", "-f", "web/node_modules/left-pad/package.json"]).catch(() => undefined)
+    await writeFile(join(repo, "web", "node_modules", "left-pad", "package.json"), "{\"edited\":true}\n").catch(() => undefined)
+  } }).done.run("done")
+  assert.ok(tried, "the first folder was walked aside")
+  const status = (await git.output(repo, ["status", "--porcelain"])).split("\n").filter(Boolean)
+  assert.deepEqual(status.filter((line) => /^.D|^D/.test(line)), [], "no tracked file was deleted")
+  const tracked = (await git.output(repo, ["ls-files", "web"])).trim()
+  if (tracked) assert.equal(await readFile(join(repo, "web", "node_modules", "left-pad", "package.json"), "utf8"), "{\"edited\":true}\n", "a file Git took in keeps its edit")
+})
+
+test("a removal that fails part way keeps its note for the next pass and puts the checkout's other install back", async () => {
+  const repo = await repository("group-remove-fails", "node_modules/\n")
+  await install(join(repo, "node_modules"), 30 * MB)
+  await install(join(repo, "web", "node_modules"), 30 * MB)
+  let stuck = ""
+  const world: World = { thread: id(), repositories: [repo], measured: async (path) => {
+    if (stuck || !path.includes("mako-removing") || path.includes(join("web", "."))) return
+    stuck = path
+    // Its entries can't be removed now: as a disk error or a file locked on Windows would refuse them.
+    await chmod(path, 0o555)
+  } }
+  const { done } = pass(world)
+  let report: DoneBuildsReport
+  try {
+    ;({ report } = await done.run("done"))
+  } finally {
+    if (stuck) await chmod(stuck, 0o755)
+  }
+  assert.ok(stuck, "the first folder was walked aside")
+  assert.equal(report.held[0]?.hold, "refused")
+  assert.ok(await exists(join(repo, "web", "node_modules", "left-pad", "index.js")), "the other install was put back where it was")
+  assert.deepEqual((await readdir(join(repo, "web"))).filter((name) => name.includes("mako-removing")), [], "nothing of it left aside")
+  const noted = JSON.parse(await readFile(join(root, `${world.thread}-aside.json`), "utf8")).aside.map((entry: { path: string }) => entry.path)
+  assert.deepEqual(noted, [stuck], "the folder cut short is noted, and only it")
+  await finishCutRemovals(join(root, `${world.thread}-aside.json`), walks)
+  assert.equal(await exists(stuck), false, "the next pass finishes it")
 })
