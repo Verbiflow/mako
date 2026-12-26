@@ -146,13 +146,17 @@ export class CloudLink {
   }
 
   /**
-   * Something waits on the cloud hearing this Mac now: a link that isn't heard (down, between backoff steps, or gone
-   * quiet) connects now, or the try under way is waited on, and this answers whether it opened. One heard answers at
-   * once; a stopped link, or one whose try failed, answers false.
+   * Something waits on the cloud hearing this Mac now: a link that's down or between backoff steps connects now, or
+   * the try under way is waited on, and this answers whether it opened. One heard answers at once; a stopped link, or
+   * one whose try failed, answers false. An open link gone quiet, as after a pause, is asked before it's replaced, as a
+   * wake asks it (`reconnect`), or a wake's probe already asking it is waited on: its answer may have reached the
+   * connection and wait undelivered behind this process's loop, and replacing it would lose what the cloud sent on it.
    */
   reach(): Promise<boolean> {
     if (!this.#running) return Promise.resolve(false)
     if (this.heard) return Promise.resolve(true)
+    const open = this.#open
+    if (open?.opened && open.socket.readyState === WebSocket.OPEN) return this.#asked(open).then((how) => how !== "down")
     const reached = new Promise<boolean>((resolve) => this.#reaching.push(resolve))
     if (!this.#open || this.#open.opened) {
       this.#attempt = 0
@@ -325,6 +329,19 @@ export class CloudLink {
     this.#waking = undefined
     this.#closeSpare(waking)
     waking?.done(how)
+  }
+
+  /** How the link comes back from asking `open`: a wake's probe asking it already is waited on, or one asks it now. */
+  #asked(open: Open): Promise<WokenLink> {
+    const waking = this.#waking
+    if (waking?.open !== open) return this.reconnect()
+    return new Promise((resolve) => {
+      const told = waking.done
+      waking.done = (how) => {
+        told(how)
+        resolve(how)
+      }
+    })
   }
 
   /**

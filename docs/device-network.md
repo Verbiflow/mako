@@ -908,7 +908,10 @@ crash, a pulled cable, a lost network) reads as off.
 A wake checks both the account link and the device runtime link, even when the last reply was recent. A network
 change can strand both sockets without closing either. Each open link gets one ping and the same 1.5 seconds to
 answer as a machine wake. Repeated wakes and watched sends share that check without extending the deadline.
-Only an unanswered link reconnects. An ordinary request to reach the account still trusts a recent frame.
+Only an unanswered link reconnects. An ordinary request to reach the account still trusts a recent frame. One that
+finds the account's link open but quiet, as after a pause, asks it as a wake does, or waits for the wake's ping
+already asking it, rather than replacing it at once: a turn's owner check that reaches the account just after a
+resume would otherwise drop a connection whose answer had already arrived, with whatever the cloud was sending on it.
 
 While signed in, a device host listens for address and default route changes even with direct routes off. On
 macOS the bundled helper watches System Configuration. On Windows the host helper listens to IP Helper. Linux
