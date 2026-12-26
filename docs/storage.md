@@ -89,21 +89,28 @@ What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`),
 - in a Git checkout, Git ignores it by a rule naming the folder itself (`ls-files --others --ignored --directory`, then
   `check-ignore`), so a folder whose files are each ignored, or one Git tracks, stays; in scratch outside any repository
   the tag alone says, unless scratch itself sits in a checkout;
-- it isn't a link or a junction and holds no `.git` anywhere inside;
+- it isn't a link or a junction (nor reached through one) and holds no `.git`, of any case, anywhere inside; a folder in
+  it that can't be read keeps it, since it could hide one;
 - removing it frees at least 50 MB, a file with another name (a hard link) counting as nothing.
 
-Only a Thread's own worktree under Mako's worktrees folder and its registered scratch are looked at, never a main
-checkout a Thread shares. Sources, uncommitted and untracked files, models, renders and the rest of scratch stay.
+Only a Thread's own worktree under Mako's worktrees folder, while it's still a linked worktree of the main checkout it was
+made from, and its scratch, while it's still the folder registered to the Thread, are looked at: never a main checkout
+a Thread shares, nor a clone or a folder put in their place. Sources, uncommitted and untracked files, models, renders and the rest of scratch stay.
 
 A Thread is looked at every five minutes once it has been Done ten minutes (a merge marks it Done as its agent's turn
 ends, and a mistaken Done is undone in seconds); an archived one, since it went quiet. Nothing goes while its turn runs
 or one is queued, while it continues elsewhere, while a provider, app, kept server or another Thread at work has its
 checkout open, or while a file in the folder is open (on Windows, which has no open-file reading, the rename is refused
-instead). A Fin is held while the Thread that started it works, since it may still build there. Just before each
-folder goes, its HEAD is read again, Git's `index.lock` and a worktree's `locked` are checked, and the folder qualifies
-again. It is renamed aside in one step first (`.<name>.mako-removing-<uuid>`), which needs no free space, then removed,
-so removal works on a full disk where writing anything first would fail; the folder aside is noted after the rename as
-far as the disk allows, and the next pass finishes one a crash cut short, only while it is still a tagged cache.
+instead). A Fin is held while the Thread that started it works, since it may still build there. Each folder is measured
+again first, the slow step; then everything quick is read again just before it goes, since any of it may have changed
+during the walk: who has the checkout open, which files are open, that Git still ignores the whole folder by its own
+rule with nothing in it tracked, its checkout's HEAD, Git folders and locks (`index.lock`, a worktree's `locked`), and
+that it is still the folder measured (its device, inode and birth time). Whether the Thread still rests is read last,
+with nothing waited on between it and the rename. The folder is renamed aside in one step (`.<name>.mako-removing-<uuid>`),
+which needs no free space, so removal works on a full disk where writing anything first would fail; what was renamed must
+be the folder measured, still tagged, or it is put back. The folder aside is noted after the rename with its identity, as
+far as the disk allows, and the next pass finishes one a crash cut short only while it is that very folder, with no
+repository inside; a note naming anything else is dropped and the folder kept.
 
 Reopening just works: any turn ends Done (`doneEndsAtWork`), and the build makes its cache again; there is nothing to
 restore and no warning. Every removal is logged (`removed a Done Thread's build output`), and each pass that removed
