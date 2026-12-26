@@ -221,6 +221,13 @@ export function loadReleasedLiveTurn(id: string, turnId: string): Promise<void> 
   return work
 }
 
+/**
+ * A released turn read back from the view, by its range in the window's own places (`historyTurns`). Those are the
+ * view's places only once the view is recaptured from what the window holds, which `loadReleasedLiveTurn` does first,
+ * and that recapture is load-bearing: under a view read before a retract, the range is shifted by the blocks withdrawn, so
+ * a turn holding a retract would come back with the withdrawn text and without its last block, and still pass the length
+ * check below.
+ */
 async function restoreReleasedTurn(id: string, turnId: string): Promise<void> {
   const held = acpStore.get().conversations[id]
   const turn = held?.releasedTurns?.find(item => item.id === turnId)
