@@ -81,8 +81,10 @@ interface World {
   openFiles?: string[]
   /** Runs as open files are read, the last wait before a rename. */
   onOpenFiles?: () => void
-  /** Another Thread at work sharing the checkout, as Mako's rows say; a function hears which read this is, from 1. */
-  othersAtWork?: string | ((read: number) => string | undefined)
+  /** Another Thread at work sharing the checkout, as Mako's rows say. */
+  othersAtWork?: string
+  /** From which read of who else is at work (counting from 1) another Thread is: one starting mid-pass. */
+  othersAtWorkFrom?: number
   /** Throws from the first read of who rests. */
   restingFails?: boolean
   /** Runs after each measurement of a cache, as the walk ends: what may change while it's slow. */
@@ -117,7 +119,7 @@ function pass(world: World) {
     quietAt: (thread) => (thread === world.thread ? world.quiet !== false : world.starterQuiet !== false) ? LONG_AGO : undefined,
     starter: () => world.starter,
     using: async () => world.using ?? [],
-    othersAtWork: () => typeof world.othersAtWork === "function" ? world.othersAtWork(++othersRead) : world.othersAtWork,
+    othersAtWork: () => ++othersRead >= (world.othersAtWorkFrom ?? Infinity) ? "another Thread at work" : world.othersAtWork,
     openFiles: async () => { world.onOpenFiles?.(); return world.openFiles ?? [] },
     title: () => "Rust port",
     changed: (report) => reports.push(report),
@@ -657,7 +659,7 @@ test("a checkout's installs never go in part: a file open in one, one no longer 
 
   // Reads of who else is at work: one as the pass starts, one for the unit, then one before each rename.
   const late = await two("group-late-hold")
-  const held = await pass({ thread: id(), repositories: [late], othersAtWork: (read) => read >= 4 ? "another Thread at work" : undefined }).done.run("done")
+  const held = await pass({ thread: id(), repositories: [late], othersAtWorkFrom: 4 }).done.run("done")
   await whole(late, "a hold just before the second rename puts the first back")
   assert.equal(held.report.held[0]?.hold, "in use")
 })
