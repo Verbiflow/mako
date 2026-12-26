@@ -52,7 +52,8 @@ const STATUS = { at: 1, day: "2026-11-23", planSandboxes: 4, sandboxCentsPerHour
 /** A host's own method table, with the schemas a real host checks each call's arguments by. */
 function methodsOf(world: AgentsWorld): HostMethods {
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-  declareAgentMethods(methods, () => world.agents)
+  // Each device grants the others' Apexes, as a paired device's trust does: an Apex call without one is refused.
+  declareAgentMethods(methods, () => world.agents, async () => undefined)
   return methods
 }
 
@@ -1246,7 +1247,9 @@ async function standingSetAside(): Promise<void> {
     assert.notEqual(edge()?.closedAt, undefined, "a queued notice that it's at work doesn't reopen a closed edge")
     console.log("set aside: a cloud Fin's notice that it was at work left its closed edge closed")
 
-    // A stop kept for it: a notice that it's idle, of its newest turn, doesn't settle the stop or what it does.
+    // A stop kept for it: a notice that it's idle, of its newest turn, doesn't settle the stop or what it does. This
+    // holds the pair, not the kept-stop check in standingHeard alone: the notice resends the stop first (`stopHeard`),
+    // and the send in flight sets the notice aside, so the case passes without that check as long as the resend stays.
     store.reopenEdge(child, Date.now())
     cloud.disconnected = true
     const stopped = await mac.world.agents.stop(apex.caller, { child, reason: "Not needed now." })

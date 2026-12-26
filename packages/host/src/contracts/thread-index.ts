@@ -76,7 +76,8 @@ export interface ThreadIndexOlder {
 export type ThreadIndexOpen =
   | { kind: "ref"; ref: ThreadRef }
   | { kind: "conversation"; conversation: string; thread: string }
-  | { kind: "remote"; thread: string; device?: string; title?: string }
+  /** `conversation`: its conversation on the device it runs on, which opens it while the window lists it. */
+  | { kind: "remote"; thread: string; device?: string; title?: string; conversation?: string }
   | { kind: "missing" }
 
 /**

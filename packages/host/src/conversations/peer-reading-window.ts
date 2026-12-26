@@ -172,6 +172,8 @@ export class PeerReadingWindow {
   readonly #working = new Set<string>()
   readonly #activity = new Map<string, number>()
   readonly #paused = new Set<string>()
+  /** How many times the account said each device linked again (`linked`), so a read knows if it did while it was out. */
+  readonly #linked = new Map<string, number>()
   readonly #busy = new Set<string>()
   #account?: string
   #closed = false
@@ -395,6 +397,19 @@ export class PeerReadingWindow {
       }
     }
     this.#schedule()
+  }
+
+  /** Whether reads from `device` wait for a sign it's back, the last one having failed as its link dropped. */
+  paused(device: string): boolean {
+    return this.#paused.has(device)
+  }
+
+  /**
+   * The account said `device` linked again. A read out to it as it did is left to finish, but one that then fails as its
+   * link dropped lost the link before, so it's read again at once rather than paused for a word that came already.
+   */
+  linked(device: string): void {
+    this.#linked.set(device, (this.#linked.get(device) ?? 0) + 1)
   }
 
   /** A new link or a repaired gap retries interrupted work, without rereading every completed Session. */
@@ -983,6 +998,7 @@ export class PeerReadingWindow {
     const named = earlier || job.recheck ? undefined : this.#unchangedFrom(job)
     const controller = new AbortController()
     job.running = controller
+    const linked = this.#linked.get(row.device)
     if (!earlier) {
       job.recheck = false
       job.started = Date.now()
@@ -1091,6 +1107,9 @@ export class PeerReadingWindow {
           // Validate it before accepting a late refusal from this older read.
           if (this.#foreground.has(job)) this.#consume(job)
           if (admitted()) this.refused(job.row, refusal)
+        } else if (error instanceof RuntimeDisconnectedError && this.#linked.get(row.device) !== linked) {
+          attempt.result("failed", "disconnected")
+          this.#queueHead(job)
         } else if (error instanceof RuntimeDisconnectedError) {
           attempt.result("paused", "disconnected")
           this.#paused.add(row.device)
