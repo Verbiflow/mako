@@ -4102,7 +4102,7 @@ test("an answer taken back isn't sent after the host starts again, while one sti
   other.catch(() => undefined)
   await soon("tried", () => peer.gatewayCalls.length > 1)
   await outlastRepeats(t)
-  assert.deepEqual((await peer.router.heldWrites(taken)).map((held) => held.requestId), ["approval-2"])
+  assert.deepEqual((await settles("the take-back ends", peer.router.heldWrites(taken))).map((held) => held.requestId), ["approval-2"])
   await assert.rejects(settles("the answer taken back ends", back), /took your answer back/)
   t.mock.timers.reset()
   const stopping = peer.restart()
@@ -4160,7 +4160,7 @@ test("a kept answer taken back while the restarted host is sending it again neve
   const started = await stopping
   await until("the resend is on its way", () => resend.state.held)
   assert.deepEqual((await started.router.heldWrites()).map((held) => [held.requestId, held.waiting]), [["approval", true]], "listed as waiting: Take back shows")
-  await started.router.heldWrites(answer)
+  await within("the take-back ends", started.router.heldWrites(answer))
   const told = heldTold(started.events).at(-1)
   assert.equal(told?.ended?.outcome, "cancelled", "said as taken back")
   resend.release()
@@ -4190,7 +4190,7 @@ test("a kept answer whose earlier try may have landed is said as perhaps taken w
   await assert.rejects(within("the call ends", sent))
   const started = await stopping
   await until("the resend is on its way", () => resend.state.held)
-  await started.router.heldWrites(answer)
+  await within("the take-back ends", started.router.heldWrites(answer))
   const ended = heldTold(started.events).find((told) => told.ended?.requestId === "approval")?.ended
   assert.deepEqual(peer.answers, ["approval"], "it was applied before the restart")
   assert.ok(ended && ended.outcome === "cancelled" && ended.perhapsTaken, `said ${JSON.stringify(ended)}: as perhaps taken, so the window reads it back`)
@@ -4214,7 +4214,7 @@ test("a kept answer sent again to an owner the cloud finds off waits for it, as 
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
   assert.equal(heldTold(started.events).find((told) => told.ended)?.ended, undefined, "not refused as off")
-  await started.router.heldWrites(answer)
+  await within("the take-back ends", started.router.heldWrites(answer))
   await until("said as ended", () => heldTold(started.events).some((told) => told.ended))
   const ended = heldTold(started.events).find((told) => told.ended)?.ended
   assert.ok(ended && ended.outcome === "cancelled" && ended.perhapsTaken, `said ${JSON.stringify(ended)}`)
@@ -4351,7 +4351,7 @@ test("an answer taken back is off the disk as the take-back returns, so a host t
   const peer = await peerRoutes("lan")
   const { answer, sent } = await heldThroughRepeats(peer, t)
   assert.equal((await keptSoon(peer, 1)).length, 1)
-  await peer.router.heldWrites(answer)
+  await within("the take-back ends", peer.router.heldWrites(answer))
   assert.deepEqual(await peer.kept(), [], "no longer on disk when the window hears it's taken back")
   await assert.rejects(within("the call ends", sent))
 })
@@ -4491,7 +4491,7 @@ test("a held answer the person takes back is never sent again, and the card hear
   await soon("tried", () => peer.gatewayCalls.length > 0)
   await outlastRepeats(t)
   const tries = peer.gatewayCalls.length
-  assert.deepEqual((await peer.router.heldWrites(answer)), [])
+  assert.deepEqual((await settles("the take-back ends", peer.router.heldWrites(answer))), [])
   await assert.rejects(settles("the call ends", sent), /took your answer back/)
   peer.control.online = true
   peer.control.linkDown = false
@@ -4601,7 +4601,7 @@ test("an answer taken back while a try is on its way stays on its way until that
   const sent = peer.router.route("mako:live-permission", args)
   sent.catch(() => undefined)
   await soon("on its way", () => peer.gatewayCalls.length > 0)
-  assert.deepEqual((await peer.router.heldWrites(answer)), [answer], "it may still land, so it isn't free to answer again yet")
+  assert.deepEqual((await settles("the take-back ends", peer.router.heldWrites(answer))), [answer], "it may still land, so it isn't free to answer again yet")
   assert.deepEqual(heldTold(peer.events).at(-1), { type: "held-writes", held: [answer] }, "every window hears it's no longer waiting")
   // Given again while that try is out: it doesn't join the one taken back, and goes once that try ends.
   const again = peer.router.route("mako:live-permission", args)
@@ -4624,7 +4624,7 @@ test("an answer taken back after a try may have reached its device ends said as 
   sent.catch(() => undefined)
   await soon("tried", () => peer.gatewayCalls.length > 0)
   await outlastRepeats(t)
-  assert.deepEqual((await peer.router.heldWrites(answer)), [])
+  assert.deepEqual((await settles("the take-back ends", peer.router.heldWrites(answer))), [])
   await assert.rejects(settles("the call ends", sent), /may have reached its device/)
   assert.deepEqual(heldTold(peer.events).at(-1)?.ended, { ...answer, outcome: "cancelled", reason: "You took your answer back before it was sent.", perhapsTaken: true })
 })
@@ -5199,7 +5199,7 @@ test("a held message dismissed from its row is never sent again, and is said as 
   await outlastRepeats(t)
   assert.deepEqual((await peer.router.heldWrites()), [{ ...held, waiting: true }])
   const tried = resends(peer).length
-  assert.deepEqual((await peer.router.heldWrites(held)), [], "dismissed")
+  assert.deepEqual((await settles("the take-back ends", peer.router.heldWrites(held))), [], "dismissed")
   await assert.rejects(settles("the call ends", sent), (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed && /may have reached its device/.test(error.message))
   assert.deepEqual(heldTold(peer.events).at(-1), { type: "held-writes", held: [], ended: { ...held, outcome: "cancelled", reason: "You dismissed your message before it was sent again.", perhapsTaken: true } })
   peer.control.online = true
@@ -5225,7 +5225,7 @@ test("a message made again behind one dismissed while its resend was out goes th
   peer.control.holdRefusal = true
   peer.link()
   await soon("the resend on its way", () => resends(peer).length > tried)
-  assert.deepEqual((await peer.router.heldWrites(held)), [held], "on its way: it may still land")
+  assert.deepEqual((await settles("the take-back ends", peer.router.heldWrites(held))), [held], "on its way: it may still land")
   const again = peer.router.route("mako:live-prompt", message)
   peer.control.holdRefusal = false
   peer.control.online = true
