@@ -938,10 +938,12 @@ only while plan mode is on, and clicking it turns plan mode off:
   harness declares its default, and no further: never the first level in the
   provider's list, which can be its widest. Past that, plan mode stays on and
   the desk says there's no level to go back to and to choose one under
-  Access, which leaves plan mode for that level. Every harness with a plan
-  mode declares a default, so a desk gets there only without the harness's
-  descriptor (another device's Thread on a harness not installed here) and
-  with nothing remembered or saved. A window that
+  Access, which leaves plan mode for that level. Each harness here that plans
+  through a mode declares a default, though nothing checks that one does. So,
+  with nothing remembered or saved, a desk gets there when it lacks the
+  harness's descriptor (another device's Thread on a harness not installed
+  here), or when the declared default isn't among the levels the live session
+  reports, as when the reply goes through another agent's binding. A window that
   reloaded, the web and a phone have no memory of their own, and a
   launch-only harness (OpenCode, Grok) refuses any level but the one its
   process launched at, so a saved default there failed OpenCode's Build. Grok's access tiers are launch-only, but its Plan is
