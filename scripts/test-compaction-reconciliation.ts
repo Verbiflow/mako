@@ -119,3 +119,64 @@ for (const name of ["deadline", "late", "retry-deadline", "automatic", "automati
     console.log(`PASS: compaction reconciliation ${name}`)
   } catch (error) { console.error(JSON.stringify({ name, control: owner.snapshot(id)?.control, session: owner.snapshot(id)?.session, requests: owner.snapshot(id)?.requests, logs: world.logs, launches: world.launches.length })); throw error } finally { barrier.resolve(); mock.timers.reset(); await world.close(); rmSync(root, { recursive: true, force: true }) }
 }
+
+/**
+ * A window opens the conversation while the deadline's read of the old session's record is in flight. A block its
+ * record wrote before saying it stands past what the base covers, which the base holds already, so the window's read
+ * would cover it (`heldByBase`); that cover changes the conversation under the recovery's read, which then never lands
+ * and waits 30 s for the next. The recovery's read covers every block itself, so the window leaves the cover to it, and
+ * the fresh binding follows the read with no wait.
+ */
+if (!process.argv.some(arg => arg.startsWith("--case=")) || process.argv.includes("--case=window-read")) {
+  const root = mkdtempSync(join(tmpdir(), "mako-compact-reconcile-"))
+  const late = { type: "text" as const, id: "late", text: "Written before it was said" }
+  let gained = false, reading = false, opened = false
+  const world = compactionWorld(root, { checkpoint: async () => "checkpoint-0", history: async page => {
+    // The record holds the late block once it has written it, whether or not the session has said it yet.
+    const entries = page.entries.filter(entry => !(entry.type === "text" && entry.text === late.text))
+    const recorded = gained ? { ...page, entries: [...entries, late], total: entries.length + 1 } : page
+    if (reading && !opened) {
+      opened = true
+      // A record is read from disk: the window opens once the read is under way.
+      await new Promise(resolve => setImmediate(resolve))
+      void world.owner.windowSnapshot(world.id)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    return recorded
+  } })
+  const { owner, id, calls } = world
+  try {
+    await world.start()
+    const originalBinding = owner.snapshot(id)!.control!.activeBindingId
+    owner.submit(id, randomUUID(), "an earlier turn")
+    await until("the earlier turn completes", () => owner.snapshot(id)!.requests.every(request => request.status === "completed"))
+    gained = true
+    await owner.windowSnapshot(id)
+    const covered = owner.snapshot(id)!.baseCoveredBlocks ?? 0
+    assert.ok(covered > 0 && owner.snapshot(id)!.base!.entries.some(entry => entry.type === "text" && entry.text === late.text), "the base holds the block the record wrote first")
+    await owner.act(id, { kind: "compact", id: randomUUID() })
+    const queued = randomUUID()
+    owner.submit(id, queued, "queued once, in order")
+    const call = calls.at(-1)!
+    world.result(call, { kind: "uncertain", reason: "Scripted reply lost" })
+    await until("uncertainty owns a durable reconciliation episode", () => owner.snapshot(id)!.control!.compactionRecovery?.state.kind === "reconcile")
+    // Said once the base holds it: past what the base covers.
+    const blocks = owner.snapshot(id)!.blocks.length
+    world.events.get(call.binding)!({ type: "live-update", id: call.binding, update: { kind: "text", id: late.id, text: late.text } })
+    await until("the late block is flushed past the count", () => owner.snapshot(id)!.blocks.length === blocks + 1)
+    assert.equal(owner.snapshot(id)!.baseCoveredBlocks, covered)
+    const recovery = owner.snapshot(id)!.control!.compactionRecovery!
+    assert.ok(recovery.state.kind === "reconcile")
+    mock.timers.enable({ apis: ["Date"], now: recovery.state.deadline + 1 })
+    reading = true
+    await owner.wakeDue(Date.now())
+    await owner.wakeDue(Date.now())
+    await until("a window opened during the recovery's read", () => opened)
+    await until("the deadline's read gives verified history a fresh binding, with no wait for the next", () => owner.snapshot(id)!.requests.find(request => request.id === queued)?.status === "completed")
+    assert.notEqual(owner.snapshot(id)!.control!.activeBindingId, originalBinding)
+    assert.equal(world.launches.length, 2)
+    assert.equal(world.prompts.filter(prompt => prompt.text.includes("queued once, in order")).length, 1)
+    assert.equal(calls.length, 1, "unknown outcomes never compact again")
+    console.log("PASS: compaction reconciliation window-read")
+  } catch (error) { console.error(JSON.stringify({ name: "window-read", control: owner.snapshot(id)?.control, session: owner.snapshot(id)?.session, blocks: owner.snapshot(id)?.blocks, covered: owner.snapshot(id)?.baseCoveredBlocks, logs: world.logs })); throw error } finally { mock.timers.reset(); await world.close(); rmSync(root, { recursive: true, force: true }) }
+}

@@ -88,6 +88,14 @@ export function currentSettingsTarget(
   })
 }
 
+/**
+ * The target a new tab's composer resolves to once the tab is on screen, with no conversation behind it: what a choice
+ * made for it before it shows (plan mode off, for a build) is set on.
+ */
+export function newTabSettingsTarget(harness: string): ComposerTarget {
+  return resolveSettingsTarget({ harness, workspace: store.get().meta?.cwd })
+}
+
 export function resolveSettingsTarget(input: {
   harness: string
   ref?: ThreadRef

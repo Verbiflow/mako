@@ -43,7 +43,21 @@ Object.assign(moduleStub, {
 function transportClass(source) {
   const start = locate(source, CLASS_START)
   assert.equal(start.count, 1, `@cursor/sdk ${version} changed its bidi transport's head; find it and anchor it here`)
-  return runInNewContext(`(${throughBlock(source, start.index)})`, bundleContext({}, moduleStub))
+  const transport = throughBlock(source, start.index)
+  return runInNewContext(`(${transport})`, bundleContext(sendWindow(source, transport), moduleStub))
+}
+
+/**
+ * From 1.7.0 the transport appends through a window of its module's own (`new g(this.maxSeqnoWindow)`), which holds
+ * seqnos, never messages. That class, taken by its name, runs as it is; a release without one is handed nothing.
+ */
+function sendWindow(source, transport) {
+  const name = /new ([\w$]+)\(this\.maxSeqnoWindow\)/.exec(transport)?.[1]
+  if (!name) return {}
+  const heads = [...source.matchAll(new RegExp(`class ${name.replaceAll("$", "\\$")}\\{`, "g"))].map((found) => found.index)
+  const at = heads.find((index) => throughBlock(source, index).includes("waitUntilSendable("))
+  assert.ok(at !== undefined, `@cursor/sdk ${version} appends through ${name}, and no class of that name has waitUntilSendable`)
+  return { [name]: runInNewContext(`(${throughBlock(source, at)})`, bundleContext({}, moduleStub)) }
 }
 
 const never = new Promise(() => {})

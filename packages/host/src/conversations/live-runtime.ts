@@ -144,6 +144,11 @@ export interface Resident {
   flushedAt?: number
   /** Whether the turn under way has flushed any of its words: its first text or thinking goes at once (`schedule`). */
   saidWords?: boolean
+  /**
+   * Whether a batch withdrew blocks the base covered since a merge last landed: the base still holds them, so a refresh
+   * reads the record again though a block stands past what it covers (`refreshedSnapshot`).
+   */
+  withdrawnUnderBase?: boolean
   /** The timer that says what waits ahead of its batch to this machine's windows (`LiveAhead`), and when it last did. */
   aheadTimer?: ReturnType<typeof setTimeout>
   aheadAt?: number

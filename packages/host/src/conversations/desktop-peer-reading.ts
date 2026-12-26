@@ -75,6 +75,7 @@ export class DesktopPeerReading {
       folder: options.folder,
       enrollment: () => this.#enrollment,
       authorized: key => this.authorized(key),
+      refusable: key => this.refusable(key),
       roster: options.roster,
       ...options.busyRefreshMs !== undefined && { busyRefreshMs: options.busyRefreshMs },
       accessChanged: (key, refusal) => {
@@ -194,8 +195,17 @@ export class DesktopPeerReading {
   }
 
   authorized(key: PeerReadingKey): boolean {
+    return !this.#repair && this.refusable(key)
+  }
+
+  /**
+   * Whether an owner's refusal of `key` is one for the reading this desktop holds and may read: as `authorized`, and
+   * during a repair too. A refusal only hides what it names, so the repair's uncertainty is no reason to drop it: once
+   * the owner is off, the copy would be served.
+   */
+  refusable(key: PeerReadingKey): boolean {
     const row = this.#rows.get(key.conversation)
-    return !this.#repair && !!row && sameReading(row, key) && this.#granted(row)
+    return !!row && sameReading(row, key) && this.#granted(row)
   }
 
   current(id: string): PeerReadingRow | undefined {
@@ -399,7 +409,7 @@ export class DesktopPeerReading {
   }
 
   refused(row: PeerReadingRow, client: string, reason: PeerRefusal): void {
-    if (this.current(row.conversation) !== row || !this.authorized(row)) return
+    if (this.current(row.conversation) !== row || !this.refusable(row)) return
     try { this.#window.refused(row, reason) }
     finally {
       // A repeated refusal has no listing event but still fences an older foreground answer, whatever the store did.
