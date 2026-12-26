@@ -263,7 +263,15 @@ Four rules hold this together, and each has a specific failure it prevents:
   turn in the session. Entries that are the same objects are told so by
   identity, and only ones read again are serialized to compare. A batch
   re-projects the tail from its last turn's start (`projectLive`), through a
-  change of requests or status too, where the prompts they name stand. A
+  change of requests or status too, where the prompts they name stand. It
+  keeps the messages before the tail by where each message it drew starts,
+  so a tail no live block opens (a saved prompt whose answer is live) keeps
+  the saved history before it. Its exchanges are grouped over all the
+  messages, as a fresh projection groups them: each prompt and note is
+  classified once a message (`continuations`, `noteKinds`), each setup note
+  is placed once, and an exchange whose fields are all the same is the same
+  object (`sameExchange`), so the turns before the tail cost a comparison
+  each and no reads (`test-projection-tail.ts`). A
   conversation that isn't shown isn't projected at each batch: what it last
   drew waits (`behind`), and opening it projects from that, so an open costs
   what its batches changed and every turn before them is the object it was

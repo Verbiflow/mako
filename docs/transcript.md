@@ -47,6 +47,11 @@ before it existed: **copy belongs to the whole answer**, not to each fragment
 of a long reply, and the turn navigator needs something meaningful to jump
 between. The prompt gets its own surface so it is unmistakably the user's.
 
+A live projection groups all its messages again on each update, so grouping does no more than the turns that
+changed need. It finds what each prompt and note is once a message, places each note an exchange opens with once,
+and decides which limit lines stand in one pass over a turn's notes. It reuses the previous exchange only when every
+field of it is the same (`sameExchange`): a released turn read back is the turn again, not its placeholder.
+
 Previous prompts and the Previous and Next prompt commands follow the person's
 questions by exchange ID. A wait, a report or a provider turn keeps its place in
 the transcript. The mark stays on the last question while the reader passes it.
