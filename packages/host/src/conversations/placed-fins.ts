@@ -224,12 +224,13 @@ export class PlacedFins {
   }
 
   missedStanding(edge: ThreadParent, why: string) {
-    // A late failure cannot qualify a newer notice or a turn sent while the check was in flight.
+    // A late failure cannot qualify a newer notice or a turn sent while the check was in flight. An edge closed by now,
+    // as a fence closes it before its list returns here, has nothing left to confirm.
     if (edge.placed?.target.kind === "cloud") {
       const store = this.store()
       const kept = store?.edges().of(edge.child)
       const current = kept?.placed
-      if (store && kept?.op === edge.op && current?.target.kind === "cloud" && current.target.thread === edge.placed.target.thread &&
+      if (store && kept?.op === edge.op && kept.closedAt === undefined && current?.target.kind === "cloud" && current.target.thread === edge.placed.target.thread &&
           current.epoch === edge.placed.epoch && current.said?.owner === edge.placed.said?.owner && current.said?.seq === edge.placed.said?.seq) {
         const epoch = current.epoch ?? 1
         this.unconfirmedCloud.set(edge.child, { epoch, why })
