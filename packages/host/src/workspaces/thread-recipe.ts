@@ -496,12 +496,20 @@ export async function projectRoot(git: Git, checkout: string): Promise<string> {
  * Named so a person can find it.
  */
 export async function recipePath(git: Git, root: string, checkout: string): Promise<string> {
+  return join(root, `${await projectKey(git, checkout)}.json`)
+}
+
+/**
+ * One name for a project on this machine, the same from its main checkout and every worktree of it (they share Git's
+ * common folder): the project's folder name and a digest of where it is, so a person can find what's named by it.
+ */
+export async function projectKey(git: Git, checkout: string): Promise<string> {
   const common = await commonDir(git, checkout)
   const folder = common || (await mirroredProject(checkout)) || checkout
   const identity = await realpath(folder).catch(() => folder)
   const project = common ? basename(dirname(identity)) : basename(identity)
   const digest = createHash("sha256").update(identity).digest("hex").slice(0, 8)
-  return join(root, `${project.replace(/[^A-Za-z0-9._-]+/g, "-")}-${digest}.json`)
+  return `${project.replace(/[^A-Za-z0-9._-]+/g, "-")}-${digest}`
 }
 
 type JsonRead = { kind: "absent" } | { kind: "json"; value: unknown } | { kind: "invalid"; message: string }
