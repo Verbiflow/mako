@@ -980,6 +980,9 @@ export class Apexes {
     if (!found || !edge || edge.parent !== fromThread) return { refused: "invalid", why: `${ref} isn't one of your ${FIN_WORD}s.` }
     if (target.thread === fromThread) return { refused: "invalid", why: `${ref} is yours already.` }
     if (edge.origin !== "attached" && edge.origin !== "started") return { refused: "invalid", why: `${ref} runs in your shell's process; it can't change ${APEX_WORD}s.` }
+    // A Fin on another device is that device's record, and its edge here keeps the account that placed it: as for a
+    // release, it's handed on there, never released here and written back as a new placement.
+    if (edge.placed || edge.remote) return { refused: "invalid", why: `${ref} ${edge.remote ? "works for a Thread on another device" : "runs on another device"}: hand it on there.` }
     // Its edge goes, and the other Apex gathers it, every refusal as for a Thread moved in by the person.
     const released = store.releaseEdge(edge.child, ["started"])
     if (!released) return { refused: "failed", why: `Mako couldn't let ${ref} go.` }

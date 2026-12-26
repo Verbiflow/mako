@@ -938,6 +938,7 @@ const inputs = {
           ]),
           records: z.literal(true).optional(),
         }),
+        owner: z.string().min(1).max(512).optional(),
         brief: z.object({
           objective: z.string(),
           doneWhen: z.array(z.string()).optional(),
@@ -4138,6 +4139,7 @@ const inputs = {
                   .optional(),
                 recorded: z.literal(true).optional(),
                 routed: z.literal(true).optional(),
+                owner: z.string().min(1).max(512).optional(),
                 heardAt: z.number().optional(),
                 model: z.string().optional(),
                 runsOn: z
@@ -4669,6 +4671,7 @@ const inputs = {
                 parent: z.string().optional(),
               })
             ),
+            account: z.string().min(1).max(512).optional(),
           })
           .optional(),
         nativeGroup: z.literal(true).optional(),
@@ -5018,6 +5021,7 @@ const inputs = {
                 parent: z.string().optional(),
               })
             ),
+            account: z.string().min(1).max(512).optional(),
           })
           .optional(),
       }),

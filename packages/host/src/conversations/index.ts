@@ -68,6 +68,7 @@ import type { OwnPrices } from "../contracts/own-prices.js"
 import { harnessCloud, harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
 import { PeerArtifacts } from "./peer-artifacts.js"
 import { publishedWork } from "./fin-window.js"
+export { namesFin } from "./fin-window.js"
 import { peerLocation, readPeerChunk, readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { takeResent, type ResentArgument, type ResentChannel } from "../contracts/live-resend.js"
@@ -907,6 +908,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.readAccountApexes && { readAccountApexes: deps.readAccountApexes }),
       ...(deps.relayedTrust && { relayedTrust: deps.relayedTrust }),
+      ...(deps.publicationOwner && { owner: deps.publicationOwner }),
       remoteOf: folderRemote,
       checkoutOf: (remote) => checkouts.find(remote),
       // A Fin started elsewhere from a project folder: this device's own folder of the project, or its repositories cloned.

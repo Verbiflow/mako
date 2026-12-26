@@ -35,7 +35,7 @@ const UuidSchema = z.uuid()
 
 /** The signature of a Thread store row: what, changed, is worth a row to the index. */
 function signature(patch: ThreadIndexPatch): string {
-  return JSON.stringify([patch.title, patch.createdAt, patch.parent])
+  return JSON.stringify([patch.title, patch.createdAt, patch.parent, patch.device, patch.conversation])
 }
 
 export function serveReader(post: (message: ReaderPost) => void): (ask: ReaderAsk) => void {
