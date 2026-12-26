@@ -222,6 +222,8 @@ export async function forwardPort<T extends { up: Promise<void>; child: { kill: 
   owners: (port: number) => Promise<PortOwners>
   say: (line: string) => void; attempts?: number; random?: () => number
 }): Promise<{ port: number; tunnel: T }> {
+  // Whether any port tried was taken or refused there, which the remote's ssh server may be why of.
+  let there = false
   for (let attempt = 1; ; attempt++) {
     const port = drawPort(taken, range, random)
     const tunnel = open(port)
@@ -235,7 +237,8 @@ export async function forwardPort<T extends { up: Promise<void>; child: { kill: 
     } catch (error) {
       tunnel.child.kill()
       if (!(error instanceof PortTaken)) throw error
-      if (attempt >= attempts) throw new Error(`${error.message}; ${attempts} ports tried, each taken or refused: its ssh server may not allow remote forwarding (AllowTcpForwarding, PermitListen)`)
+      there ||= !error.here
+      if (attempt >= attempts) throw new Error(`${error.message}; ${attempts} ports tried, ${there ? "each taken or refused: its ssh server may not allow remote forwarding (AllowTcpForwarding, PermitListen)" : "each taken on this computer"}`)
       say(`${error.message}; trying another port there`)
     }
   }

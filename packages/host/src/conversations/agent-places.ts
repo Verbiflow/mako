@@ -74,7 +74,7 @@ interface Room {
  * `fence`: a cloud Thread a return ended for good, as the gateway refused the call (`finalReturnFence`). It runs
  * nowhere in the cloud from then, so its Fin's edge there is over (`PlacedFins.fencedOff`).
  */
-export type AwayRefused = AgentRefused & { lost?: true; fence?: ReturnFence }
+export type AwayRefused = AgentRefused & { lost?: true; fence?: ReturnFence; asleep?: true }
 
 /**
  * The one device of the account a name names, whatever its case: this one (`here`), another, or why none does (no
@@ -424,7 +424,7 @@ export class AgentPlaces {
       return answer as Answer
     } catch (error) {
       if (passive && error instanceof OwnerUnavailableError && !error.unconfirmed)
-        return { refused: "place-unavailable", why: "No connected owner answered the passive check. A sleeping machine stays asleep." }
+        return { refused: "place-unavailable", why: "No connected owner answered the passive check. A sleeping machine stays asleep.", asleep: true }
       if (passive && error instanceof RuntimeDisconnectedError && error.unconfirmed)
         return { refused: "unavailable", why: "The connection was lost before the cloud owner confirmed the reading.", lost: true }
       const fence = target.kind === "cloud" && error instanceof ThreadFencedError ? finalReturnFence(error.title) : undefined

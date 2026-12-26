@@ -18,6 +18,9 @@ const CheckoutWalkSchema = z.lazy(() => z.object({
 }))
 
 const AllocatedSchema = z.lazy(() => z.number())
+const FootprintSchema = z.lazy(() => z.object({ bytes: z.number(), largest: z.array(z.object({ path: z.string(), bytes: z.number() })) }))
+/** A folder's allocated bytes and its biggest entries (`tree-walk-worker.ts`); a missing folder holds nothing. */
+export type FolderFootprint = z.infer<typeof FootprintSchema>
 const FolderFactsSchema = z.lazy(() => z.array(z.object({
   real: z.string().nullable(),
   keep: z.boolean(),
@@ -64,6 +67,7 @@ interface Asked {
 type Job =
   | { kind: "folders"; folders: FolderAsk[]; limit: number }
   | { kind: "allocated"; paths: string[] }
+  | { kind: "footprint"; path: string; skip: string[]; largest: number }
   | ({ kind: "checkout" } & CheckoutWalkJob)
 
 /**
@@ -88,6 +92,11 @@ export class TreeWalks {
   /** Allocated bytes of the trees at `paths`, as `du` counts them; links are not followed. */
   async allocatedBytes(paths: readonly string[]): Promise<number> {
     return this.#ask({ kind: "allocated", paths: [...paths] }, AllocatedSchema)
+  }
+
+  /** What the folder at `path` holds and its `largest` biggest entries, the top-level names in `skip` left out. */
+  async footprint(path: string, options: { skip?: readonly string[]; largest?: number } = {}): Promise<FolderFootprint> {
+    return this.#ask({ kind: "footprint", path, skip: [...options.skip ?? []], largest: options.largest ?? 3 }, FootprintSchema)
   }
 
   async checkout(job: CheckoutWalkJob): Promise<CheckoutWalk> {

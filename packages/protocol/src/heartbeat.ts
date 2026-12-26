@@ -147,6 +147,11 @@ export class AnswerTime {
   }
 }
 
+/** The longest any connection's `within(slackMs)` can be: `slackMs` past the most a round trip is taken to be. */
+export function mostWithin(slackMs: number): number {
+  return slackMs + ROUND_TRIP_MOST_MS
+}
+
 /**
  * How long a connection may take to open: `slackMs` and what a dial costs besides past its round trips, each
  * `roundTripMs` (what another connection or request to the same place has shown), or the most a round trip is taken to

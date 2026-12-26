@@ -34,6 +34,20 @@ assert.equal(await it.gone, "exited 0", "the device ended")
 const late = await settled(it.ask("status"), 2_000)
 assert.match(late, /^refused: device exited 0/, `an ask after the device ended is refused at once, not left ${late}`)
 
+// A device says each newer revision its desk holds, with the epoch that numbered it: the driver keeps them in order,
+// a new epoch's lower revision included, and a line that isn't one is only said.
+const revised = await peer("revised", spawned(process.execPath, ["-e", `
+  const say = (line, then) => process.stdout.write(JSON.stringify(line) + "\\n", then)
+  say({ ev: "ready", at: 0, platform: process.platform })
+  say({ ev: "revision", conversation: "c", revision: 3, epoch: "e1", at: 100 })
+  say({ ev: "revision", conversation: "c", revision: 1, epoch: "e2", at: 150 })
+  say({ ev: "revision", conversation: "c", revision: "four", at: 160 })
+  process.stdin.once("data", (line) => say({ id: JSON.parse(String(line).split("\\n")[0]).id, value: 1 }, () => process.exit(0)))
+`]))
+assert.equal(await revised.ask("clock"), 1, "a device that said its revisions answers")
+assert.deepEqual(revised.revisions.get("c"), [{ revision: 3, epoch: "e1", at: 100 }, { revision: 1, epoch: "e2", at: 150 }], "each revision is kept with its epoch, in order")
+await revised.gone
+
 // An ask pending as the device ends is refused too.
 const quiet = await peer("quiet", spawned(process.execPath, ["-e", "process.stdout.write(JSON.stringify({ ev: 'ready' }) + '\\n'); process.stdin.once('data', () => process.exit(0))"]))
 const pending = await settled(quiet.ask("status"), 2_000)

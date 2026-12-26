@@ -23,6 +23,8 @@ export interface StatusFinFacts {
   runsOn?: string
   where?: string
   unconfirmed?: string
+  /** A cloud Fin last known working whose machine a passive look found asleep, in words. */
+  asleep?: string
   startedAt: number
   /** Working with nothing to show since. */
   quietSince?: number
@@ -76,11 +78,11 @@ function prWords(pull: FinPullRequest, detail: boolean, oneRepository: boolean):
 }
 
 function finRow(fin: StatusFinFacts, detail: boolean, now: number, oneRepository: boolean): StatusFin {
-  const state = fin.unconfirmed ? "unconfirmed" : statusGroup(fin)
+  const state = fin.asleep ? "asleep" : fin.unconfirmed ? "unconfirmed" : statusGroup(fin)
   const wait = fin.limit ? "limit" : statusWait(fin.state)
   const report = fin.report && `${reportWord(fin.report)} ${age(now - fin.report.at)} ago: ${cut(oneLine(fin.report.line), detail ? 400 : 120)}`
   // A failure its report already says isn't said twice.
-  const said = fin.unconfirmed ?? whyOf(fin, now)
+  const said = fin.asleep ?? fin.unconfirmed ?? whyOf(fin, now)
   const why = said && !(fin.state.kind === "ended" && report?.includes(said.replace(/…$/, ""))) ? said : undefined
   return {
     name: fin.name,
@@ -317,7 +319,8 @@ export function statusAnswer(facts: StatusFacts, detail: boolean, now: number): 
   const fins: AgentsStatus["fins"] = { total: facts.fins.length, needs: 0, working: 0, queued: 0, idle: 0, failed: 0, done: 0 }
   const waits: Partial<Record<StatusWait, number>> = {}
   for (const fin of facts.fins) {
-    if (fin.unconfirmed) fins.unconfirmed = (fins.unconfirmed ?? 0) + 1
+    if (fin.asleep) fins.asleep = (fins.asleep ?? 0) + 1
+    else if (fin.unconfirmed) fins.unconfirmed = (fins.unconfirmed ?? 0) + 1
     else fins[statusGroup(fin)] += 1
     const wait = fin.limit ? "limit" : statusWait(fin.state)
     if (wait) waits[wait] = (waits[wait] ?? 0) + 1

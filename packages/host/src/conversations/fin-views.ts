@@ -45,6 +45,9 @@ const READ_ENTRIES = 120
 
 const READ_CHARS = 8_000
 
+/** A cloud Fin last known working whose machine a passive look found asleep, as `agents_list` and `agents_status` say it. */
+const CLOUD_FIN_ASLEEP = "Its cloud machine is asleep, so it runs no turn now. It was last known working, and it's asked how it stands once its machine is heard awake. A message wakes it."
+
 /** A listed Fin waiting on its Apex: a question or action open, blocked, or ended with a decision. */
 function needsApex(strip: AgentStrip): boolean {
   const { state } = strip
@@ -257,7 +260,11 @@ export class FinViews {
       const listed = await this.placed.listAway(apex, edge, { ...(input.scope === "tree" && { scope: "tree" as const }) })
       if ("unconfirmed" in listed) {
         const held = strips.find(strip => strip.child === edge.child)
-        if (held && (edge.placed?.target.kind === "cloud" || edge.placed?.moving)) held.unconfirmed = this.awayStops.unansweredStop(edge) ?? listed.unconfirmed
+        if (!held || (edge.placed?.target.kind !== "cloud" && !edge.placed?.moving)) return
+        const stop = this.awayStops.unansweredStop(edge)
+        const asleep = !stop && listed.asleep && held.state.kind === "working"
+        held.unconfirmed = stop ?? (asleep ? CLOUD_FIN_ASLEEP : listed.unconfirmed)
+        if (asleep) held.asleep = true
         return
       }
       for (const strip of listed.children) {
@@ -292,13 +299,18 @@ export class FinViews {
       const runsOn = reading.runsOn ? finTuningLine(reading.runsOn) : reading.model ?? edge.asked.model
       // Two cached readings disagree. Neither identifies a turn that ended, so keep its budget slot.
       const missed = this.placed.unconfirmedCloud.get(edge.child)
-      const unconfirmed = edge.placed?.target.kind === "cloud" && state.kind === "working" && (
-        this.awayStops.unansweredStop(edge) ?? (missed?.epoch === (edge.placed.epoch ?? 1) ? missed.why :
-        edge.placed.unconfirmedAt === (edge.placed.epoch ?? 1) ? "The last check could not confirm this Fin. List it again to check its owner without waking it." :
+      const cloudWorking = edge.placed?.target.kind === "cloud" && state.kind === "working" ? edge.placed : undefined
+      const stop = cloudWorking ? this.awayStops.unansweredStop(edge) : undefined
+      // A passive look found its machine asleep: it runs no turn while it sleeps, and is asked again once it wakes.
+      const asleep = cloudWorking && !stop && missed?.asleep && missed.epoch === (cloudWorking.epoch ?? 1)
+      const unconfirmed = cloudWorking && !asleep && (
+        stop ?? (missed?.epoch === (cloudWorking.epoch ?? 1) ? missed.why :
+        cloudWorking.unconfirmedAt === (cloudWorking.epoch ?? 1) ? "The last check could not confirm this Fin. List it again to check its owner without waking it." :
         !cloud?.unavailable && cloud?.running === 0 ? "The account last reported no running machines." : undefined)
       )
       fins.push({
         ...(unconfirmed && { unconfirmed: `Last known working. ${unconfirmed}` }),
+        ...(asleep && { asleep: CLOUD_FIN_ASLEEP }),
         name: edge.name,
         state,
         harness,

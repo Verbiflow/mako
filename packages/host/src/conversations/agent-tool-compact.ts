@@ -218,17 +218,26 @@ export function statusForModel(answer: AgentAnswer, detail: boolean): AgentAnswe
   const summary = StatusSummary.safeParse(result)
   if (!summary.success) return result
   const { list, spend } = summary.data
-  const uncertain = list.filter(row => row.state === "unconfirmed")
-  const unconfirmedWhy = uncertain.length > 1 && uncertain.every(row => row.why === uncertain[0]?.why) ? uncertain[0]?.why : undefined
+  const unconfirmedWhy = sharedWhy(list, "unconfirmed")
+  const asleepWhy = sharedWhy(list, "asleep")
   delete spend["byRole"]
   if (spend.basis === STATUS_SPEND_BASIS) spend.basis = "API prices, excludes billed units"
   for (const row of list) {
     delete row["on"]
     delete row["prs"]
-    if (unconfirmedWhy && row.state === "unconfirmed") delete row.why
-    if ((row.state === "working" || row.state === "unconfirmed") && (row.report?.startsWith("done ") || row.report?.startsWith("progress "))) delete row.report
+    if ((unconfirmedWhy && row.state === "unconfirmed") || (asleepWhy && row.state === "asleep")) delete row.why
+    if (LAST_KNOWN_WORKING.has(row.state) && (row.report?.startsWith("done ") || row.report?.startsWith("progress "))) delete row.report
   }
-  return { ...result, list, spend, ...(unconfirmedWhy && { unconfirmedWhy }) }
+  return { ...result, list, spend, ...(unconfirmedWhy && { unconfirmedWhy }), ...(asleepWhy && { asleepWhy }) }
+}
+
+/** States whose Fin was last known at work, so a routine report of its own says nothing status doesn't. */
+const LAST_KNOWN_WORKING = new Set(["working", "unconfirmed", "asleep"])
+
+/** The reason every listed Fin in `state` gives, when more than one shares it: said once beside the list. */
+function sharedWhy(list: readonly { state: string; why?: string | undefined }[], state: "unconfirmed" | "asleep"): string | undefined {
+  const rows = list.filter(row => row.state === state)
+  return rows.length > 1 && rows.every(row => row.why === rows[0]?.why) ? rows[0]?.why : undefined
 }
 
 /** A note's first sentence on one line, clipped to `max`. */

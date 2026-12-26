@@ -187,7 +187,7 @@ test("a cloud start that brings the folder's changes lays them on its machine's 
   }
   const starts: RuntimeEvent[] = []
   const captures: string[] = []
-  const router = new CloudConversations({
+  const router = new CloudConversations({ heardAwake: () => {},
     account: () => account,
     file: join(root, "conversations.json"),
     emit: (event) => void (event.type === "cloud-start-step" && starts.push(event)),

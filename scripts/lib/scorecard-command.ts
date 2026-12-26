@@ -54,9 +54,17 @@ export function boundedCommand(program: string, args: string[], { what, input, w
 
 /**
  * A port asked for on the remote computer was taken there, or its ssh server refused to listen on it (ssh says the same
- * for both): another can be drawn.
+ * for both), or the same port was taken on this computer (`here`): another can be drawn.
  */
-export class PortTaken extends Error {}
+export class PortTaken extends Error {
+  /** Taken on this computer, not the remote one: nothing the remote's ssh server did. */
+  readonly here: boolean
+
+  constructor(message: string, here = false) {
+    super(message)
+    this.here = here
+  }
+}
 
 /** A tunnel's ssh session: `up` once its command there has said so, and `ended` with how it ended. */
 export type Tunnel = { child: ChildProcess; up: Promise<void>; ended: Promise<string> }

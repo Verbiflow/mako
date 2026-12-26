@@ -171,13 +171,19 @@ function refTitle(ref: ThreadRef): string {
 }
 
 const approvals = new WeakMap<LivePermissionRequest, ApprovalInboxItem>()
+
+/** An agent's ask's row in the Inbox, so its Thread's card can open the Inbox on it. */
+export function agentAskInboxKey(conversation: string, ask: string): string {
+  return `agent-ask:${conversation}:${ask}`
+}
+
 const agentAskItems = new WeakMap<AgentAsk, AgentAskInboxItem>()
 
 function agentAskItem(conversation: LiveAcpConversation, ask: AgentAsk): AgentAskInboxItem {
   const held = agentAskItems.get(ask)
   const title = liveTitle(conversation)
   if (held?.title === title) return held
-  const item: AgentAskInboxItem = { kind: "agent-ask", key: `agent-ask:${conversation.key}:${ask.id}`, title, harness: conversation.harness, question: agentAskLine(ask.want), since: ask.at, conversation: conversation.key, ask }
+  const item: AgentAskInboxItem = { kind: "agent-ask", key: agentAskInboxKey(conversation.key, ask.id), title, harness: conversation.harness, question: agentAskLine(ask.want), since: ask.at, conversation: conversation.key, ask }
   agentAskItems.set(ask, item)
   return item
 }

@@ -17,6 +17,8 @@ const AddressSchema = z.object({ port: z.number() })
  * it was done, rather than failed partway with its host perhaps still there.
  */
 export const StoppedSchema = z.object({ left: z.array(z.string()), done: z.boolean() })
+/** A device's desk holding a newer revision of a conversation, or one of another epoch, at `at` on its clock. */
+const RevisionSchema = z.object({ conversation: z.string(), revision: z.number(), epoch: z.string().optional(), at: z.number() })
 export type Stopped = z.infer<typeof StoppedSchema>
 
 /**
@@ -137,6 +139,11 @@ export type Peer = {
   bound: number
   /** When its desk first drew each marker, on the driver's clock. */
   seen: Map<string, number>
+  /**
+   * Each revision its desk held of each conversation, oldest first, with the epoch that numbered it and when it first
+   * held it on the driver's clock: a revision says when, never that two desks draw the same.
+   */
+  revisions: Map<string, Array<{ revision: number; epoch?: string; at: number }>>
   platform: string
   /** Settles when its channel closes: the device has ended, or can no longer be reached. */
   gone: Promise<string>
@@ -266,11 +273,12 @@ export function peer(name: string, channel: Channel, { readyWithinMs = 120_000, 
   const waiting = new Map<number, { resolve: (value: JsonValue) => void; reject: (error: Error) => void; op: string }>()
   let next = 1
   const seen = new Map<string, number>()
+  const revisions: Peer["revisions"] = new Map()
   /** Why the channel closed, once it has: nothing sent after that is ever answered. */
   let closed: string | undefined
   let stoppedItself: (stopped: Stopped | undefined) => void = () => undefined
   const ownStop = new Promise<Stopped | undefined>((resolve) => void (stoppedItself = resolve))
-  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "", gone: channel.exited, folders: new Set(), hosts: new Set(), ownStop,
+  const it: Peer = { name, offset: 0, bound: 0, seen, revisions, platform: "", gone: channel.exited, folders: new Set(), hosts: new Set(), ownStop,
     ask: (op, askArgs = {}) => new Promise((resolve, reject) => {
       if (closed) return reject(new Error(`${name} ${closed} before ${op} was asked`))
       const id = next++
@@ -315,6 +323,14 @@ export function peer(name: string, channel: Channel, { readyWithinMs = 120_000, 
       }
       if (message.ev === "stopped") return stoppedItself(StoppedSchema.safeParse(message).data)
       if (message.ev === "seen") return void (seen.has(message.marker) || seen.set(message.marker, message.at - it.offset))
+      const revised = message.ev === "revision" ? RevisionSchema.safeParse(message).data : undefined
+      if (revised) {
+        const { conversation, at, ...revision } = revised
+        const held = revisions.get(conversation) ?? []
+        held.push({ ...revision, at: at - it.offset })
+        revisions.set(conversation, held)
+        return
+      }
       if (message.ev) return progress(`[${name}] ${line}`)
       const held = waiting.get(message.id)
       if (!held) return

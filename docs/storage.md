@@ -642,6 +642,54 @@ For these transcript files, recovery reads the last saved content and preserves
 the version history. Without that content, recovery stops before writing the
 Session. See [restoring older record bundles](../packages/sessions/README.md#restoring-older-record-bundles).
 
+## Each Thread's footprint
+
+Mako measures what each Thread keeps on this device (`workspaces/thread-footprints.ts`): its registered scratch, its
+own data folder, and the worktree Mako made for it without Git's metadata (its builds, installs and untracked files).
+Each Thread counts only its own roots: a Fin's scratch is the Fin's, never added to the Thread that started it. A
+Thread working in the main checkout has no worktree of its own, so nothing of that checkout counts.
+
+Walking a tree costs a stat of every entry, so a pass every ten minutes walks only the Threads with a turn at work now,
+and each once more after its turn ends, for what it wrote until then. A quiet Thread is never walked again. A Thread
+whose files a removal took is walked at the next pass, and a first start walks the Threads never measured a dozen at a
+time. Every walk runs on the tree-walk worker, counting allocated blocks, or a file's size where the disk reports none
+(some Windows and network volumes). What a pass found is kept in `thread-footprints.json` beside the scratch
+registries, so a restart walks nothing again; a Thread with no root left here is forgotten.
+
+A Thread's footprint is told of in steps: 20 GB, then each doubling (40, 80, 160 GB…), as the person asked on
+2026-12-25, after a PC was down to 21 GB free with most of it in Threads' scratch. A Thread that reaches a step is a
+crossing once: the step is kept with its footprint before anyone is told, so more writes, more files and a restart
+say nothing until the next step. Doubling bounds the words: a Thread growing without end hears a handful of lines,
+never one per file or write. A Thread that cleans up to under three quarters of its step can be told of it again when
+it grows back, and one merely hovering around the step isn't. A big, quiet Thread first measured (a first start after
+this update) is taken as it stands, so the person isn't told of every big Thread at once.
+
+The agent told is the one that wrote the files: the Thread or Fin whose root crossed, while it was at work and isn't
+finished. The Thread that started it, its siblings, an idle Thread and a closed or archived Fin hear nothing; only the
+person's notice names them. It hears one line on its next turn, through Mako's note (`makoNote`'s notices), which
+every harness's prompt carries the same way:
+
+> Storage: this Thread's own files on this computer reached 21.4 GB (scratch 18.2 GB, worktree 3.2 GB). Largest:
+> …/scratch/target (12.1 GB), …/scratch/models (4.0 GB). Delete with your shell what your work no longer needs (old
+> builds, downloaded models, renders) and keep what it still uses. You'll hear this again only past 40.0 GB.
+
+The line is kept with the footprint until a turn takes it, so a restart neither loses nor repeats it.
+`scripts/test-footprint-delivery.ts` sends it through LiveConversations and each harness's own input serializer.
+
+The person hears of the same crossings once per pass, in one calm notice on the desk, however many Threads crossed:
+"Render the trailer now keeps 21.4 GB on this Mac (scratch 18.2 GB, worktree 3.2 GB). Mako removes nothing unless you
+choose to." Several are named in the same sentence, three at most. Its one button, Review storage, opens Settings ›
+Maintenance, which lists each Thread's roots and removes what the person picks; nothing goes by itself (*Waste*, above).
+A notice reaches the windows open then; one that missed it still finds the sizes in Settings.
+
+Free space gets the same once-per-step treatment (`MakoStorage.watch`, every ten minutes). Under its line (50 GB, or 5%
+of a disk over a TB, at most 100 GB: `diskNoticeBytes`) the person hears once that space is getting low, with the
+three Threads keeping the most by their own footprint: "This Mac has 93.0 GB free. The Threads keeping the most: Render
+the trailer 41.0 GB, Rust port 17.2 GB, Audio stems 9.8 GB." Each halving below the line is a step of its own, down to
+the low line, where the low-disk pass's own notice speaks, naming the same Threads. The step is kept in
+`storage-notices.json`, so a restart says nothing again; free space climbing a quarter back over the step lets it be
+said again.
+
 ## What Mako writes
 
 macOS keeps a count of what each app writes and files a "disk writes" report past 2, 8, 34 and 137 GB in a day
@@ -714,6 +762,7 @@ captures, which the next start takes again from the harnesses' own files; a cras
 
 - `workspaces/worktree-retention.ts`, `thread-worktrees.ts`, `worktree-rebuildable.ts`: worktrees.
 - `workspaces/thread-scratch.ts`, `app-data-retention.ts`: scratch and Thread data.
+- `workspaces/thread-footprints.ts`: each Thread's own footprint.
 - `workspaces/snapshot-budget.ts`: rewind checkpoints; `conversations/live-journal.ts` (`SnapshotSettlementReader`): what the conversations say of them.
 - `application/local-updates.ts` (`pruneIdleCopies`): update builds.
 - `usage/storage.ts`: Settings › Maintenance, the low-disk pass, and the collectors.
