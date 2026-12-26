@@ -935,3 +935,21 @@ test("in installed packages a build script's clone keeps them, even where a pack
   assert.ok(await exists(join(modules, "left-pad", "index.js")), "and so does the install")
   assert.equal(outcomes.length, 0, "nothing removed")
 })
+
+test("a cut-short removal of installed packages keeps a build script's clone in them, tagged or not, as a record from before kinds says too", async () => {
+  // Noted aside, then cut short; a clone was put in before the next pass. The note carries no kind, as older ones don't.
+  const repo = await repository("install-cut", "node_modules/\n")
+  const modules = join(repo, `.node_modules.mako-removing-${randomUUID()}`)
+  const target = join(repo, `.target.mako-removing-${randomUUID()}`)
+  for (const folder of [modules, target]) {
+    await install(folder)
+    await writeFile(join(folder, "CACHEDIR.TAG"), TAG)
+    await clone(join(await scriptRun(folder), "src"))
+  }
+  const asideFile = join(root, "install-cut.json")
+  const note = async (path: string) => ({ path, ...(await folderIdentity(path))! })
+  await writeFile(asideFile, JSON.stringify({ version: 1, aside: [await note(modules), await note(target)] }))
+  await finishCutRemovals(asideFile, walks)
+  assert.ok(await exists(join(modules, RUN, "out", "src", ".git")), "the installed packages aside stay, the clone with them")
+  assert.equal(await exists(target), false, "a tagged cache aside with the same layout is finished")
+})
