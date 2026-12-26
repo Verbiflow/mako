@@ -27,13 +27,18 @@ export function fixtureWorker(directory) {
   const output = child.stdout[Symbol.asyncIterator]()
   let pending = Buffer.alloc(0)
   async function read(size) {
-    while (pending.length < size) {
-      const chunk = await output.next()
-      assert.ok(!chunk.done, "Worker reply lost")
-      pending = Buffer.concat([pending, chunk.value])
+    const data = Buffer.alloc(size)
+    let offset = 0
+    while (offset < size) {
+      if (!pending.length) {
+        const chunk = await output.next()
+        assert.ok(!chunk.done, "Worker reply lost")
+        pending = chunk.value
+      }
+      const copied = pending.copy(data, offset)
+      offset += copied
+      pending = pending.subarray(copied)
     }
-    const data = pending.subarray(0, size)
-    pending = pending.subarray(size)
     return data
   }
 
