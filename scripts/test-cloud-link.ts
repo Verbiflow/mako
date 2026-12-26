@@ -928,6 +928,18 @@ async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<bo
     assert.ok(duringProbe(), "and answers that the link is there")
     await delivered(first)
 
+    // A reach joins a wake's ask, and a newer wake asks again before the first is decided.
+    await quiet()
+    const superseded = link.reconnect()
+    const joined = asked()
+    const again = link.reconnect()
+    await settle()
+    assert.equal(await superseded, "down", "the wake a newer one asked over hears no more of the link")
+    assert.equal(await again, "kept")
+    assert.ok(joined(), `a reach that joined it hears how the newer wake found the ${name} link (${lines.join("; ")})`)
+    assert.equal(first.readyState, Socket.OPEN)
+    await delivered(first)
+
     await quiet()
     const whileQuiet = asked()
     await settle()
