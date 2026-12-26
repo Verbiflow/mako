@@ -67,8 +67,22 @@ type Held = { revision?: number; epoch?: string }
 export type Later = {
   /** The item's number, as its markers and its progress line have it. */
   item: number
+  /** Where the words part, for an item whose raw comparison found other words: what differs in what they draw, past any id. */
+  wordsDiff?: string | Failed
   /**
-   * The comparison made again once the watcher held the revision the owner's desk held as the raw sample was made:
+   * Each desk's state, read right after the raw sample in one pass with what it draws, so its fields are of the
+   * revision and epoch it says. `matchesRaw` says, for each desk, whether the item's families it draws now are the
+   * bytes the raw comparison read: only then does the state describe what was compared. Otherwise it describes a later
+   * drawing, never the same moment.
+   */
+  state?: { owner: z.infer<typeof StateSchema>; watcher: z.infer<typeof StateSchema>; matchesRaw: { owner: boolean; watcher: boolean } } | Failed
+  /**
+   * The exchanges the two desks return, read right after the raw sample: the ids, by place, where they don't hold the
+   * same (another id there, other contents, or one desk has none there), with the revision each was read at.
+   */
+  exchangesDiffer?: { owner: Held | null; watcher: Held | null; ids: string[] } | Failed
+  /**
+   * The comparison made again once the watcher holds the revision the owner's desk holds after the raw sample:
    * a turn's last items carry no marker (its closing words, a call's result), so the raw comparison can come before
    * the watcher has them. `lastMs` is how long after the owner's desk the watcher's held that revision; `behind`, that
    * it didn't within 30 s.
@@ -80,25 +94,11 @@ export type Later = {
    * `diff` how they still differed at the end; each read says the revision and epoch each desk held as it was read.
    */
   settle?: { ms?: number; diff?: string; reads: Array<{ ms: number; owner: Held | null; watcher: Held | null; same: boolean }> } | Failed
-  /** Where the words part, for an item whose raw comparison found other words: what differs in what they draw, past any id. */
-  wordsDiff?: string | Failed
-  /**
-   * Each desk's state, read right after the raw sample in one pass with what it draws, so its fields are of the
-   * revision and epoch it says. `matchesRaw` says, for each desk, whether the item's families it draws now are the
-   * bytes the raw comparison read: only then does the state describe what was compared. Otherwise it describes a later
-   * drawing, never the same moment.
-   */
-  state?: { owner: z.infer<typeof StateSchema>; watcher: z.infer<typeof StateSchema>; matchesRaw: { owner: boolean; watcher: boolean } } | Failed
   /**
    * An image item's bytes as each desk loads them, read again once the two drew the item the same (`held` or
    * `settle`): what the raw comparison loaded stays its `image`.
    */
   image?: { owner: Drawn; watcher: Drawn; complete: boolean } | Failed
-  /**
-   * The exchanges the two desks return, read right after the raw sample: the ids, by place, where they don't hold the
-   * same (another id there, other contents, or one desk has none there), with the revision each was read at.
-   */
-  exchangesDiffer?: { owner: Held | null; watcher: Held | null; ids: string[] } | Failed
 }
 /** The families each desk drew as the raw comparison read them. */
 type Drew = { mine?: Record<string, string>; theirs?: Record<string, string> }
@@ -107,7 +107,7 @@ type Drew = { mine?: Record<string, string>; theirs?: Record<string, string> }
 export type Disturbance = "none" | "cut" | "stall" | "owner-stall"
 /** A link the driver relays a device through, which it can cut, stall, or keep down for a while. */
 export type Link = { cut: () => void; freeze: () => void; thaw: () => void; down: () => void; up: () => void }
-/** What the comparison asks of a device: its name, the markers its desk drew, and its ops. */
+/** What the comparison asks of a device: its name, the markers its desk drew, the revisions it held, and its ops. */
 export type Desk = Pick<Peer, "name" | "seen" | "revisions" | "ask">
 /**
  * What one run gives the comparison. Only what reaches outside it is here: the devices and their links, randomness,
@@ -338,6 +338,7 @@ async function later<D extends Desk>(look: Look<D>): Promise<Later> {
 /** Where two desks' families part once how each item is kept is left out, for each family whose words differ. */
 function wordsDiff(families: string[], { mine, theirs }: Drew): string {
   return families.flatMap((key) => {
+    if (mine?.[key] === theirs?.[key]) return []
     const [shownMine, shownTheirs] = [mine?.[key], theirs?.[key]].map((text) => (text === undefined ? undefined : shownWords(text)))
     return shownMine === shownTheirs ? [] : [difference(key, shownMine, shownTheirs)]
   }).join("\n")
