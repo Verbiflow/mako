@@ -1,6 +1,9 @@
 {
   "name": "mako",
   "private": true,
+  "engines": {
+    "node": ">=22.12"
+  },
   "version": "0.0.1",
   "description": "Desktop app for Claude Code, Codex, Cursor, Grok, Devin, and OpenCode.",
   "author": "Verbiflow",

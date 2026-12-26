@@ -94,15 +94,34 @@ export function sealDeclarations() {
   }
 }
 
+/** docs/development.md's list of inert scripts, between these lines, written from the same classing as the seal's. */
+const DOCS_FILE = join(ROOT, "docs", "development.md")
+const DOCS_START = "<!-- inert-scripts: npm run generate:host-inputs writes this list (scripts/generate-harness-seal.ts) -->"
+const DOCS_END = "<!-- /inert-scripts -->"
+
+/** `docs` with its inert-script list rewritten from `inert`. */
+export function withInertScriptsListed(docs: string, inert: Record<string, string[]>): string {
+  const start = docs.indexOf(DOCS_START)
+  const end = docs.indexOf(DOCS_END)
+  if (start === -1 || end < start) throw new Error(`docs/development.md has no ${DOCS_START} ... ${DOCS_END} block`)
+  const lines = Object.entries(inert).map(([name, scripts]) => `- \`${name}\`: ${scripts.map((script) => `\`${script}\``).join(", ")}`)
+  return `${docs.slice(0, start)}${DOCS_START}\n${lines.join("\n")}\n${docs.slice(end)}`
+}
+
 if (import.meta.main) {
-  const text = `${JSON.stringify(sealDeclarations(), null, 2)}\n`
+  const declarations = sealDeclarations()
+  const text = `${JSON.stringify(declarations, null, 2)}\n`
+  const docs = readFileSync(DOCS_FILE, "utf8")
+  const listed = withInertScriptsListed(docs, declarations.inertScripts)
   if (process.argv.includes("--check")) {
     let written = ""
     try { written = readFileSync(SEAL_FILE, "utf8") } catch { /* missing is stale */ }
     if (written !== text) throw new Error("scripts/lib/harness-seal.json is stale. Run npm run generate:host-inputs.")
+    if (docs !== listed) throw new Error("docs/development.md's list of inert scripts is stale. Run npm run generate:host-inputs.")
     console.log("The seal's declarations verified")
   } else {
     writeFileSync(SEAL_FILE, text)
+    if (docs !== listed) writeFileSync(DOCS_FILE, listed)
     console.log("The seal's declarations generated")
   }
 }

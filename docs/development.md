@@ -219,15 +219,37 @@ and a guarded process passes it on by its file to every child, Node or not, wher
 held by `npm run test:credential-seal`:
 
 - **Inert scripts.** A script that only builds, lints, installs or starts the person's own app (`npm run dev`, which
-  runs `web`; `dev:host`, `dev:desk`, `build`, `lint`, `typecheck`, `package:*`, `postinstall`) isn't sealed: each
-  package's scripts are classed by what each step runs (`scripts/generate-harness-seal.ts`), a nested `npm run`
-  deciding for itself, and an unknown script is a test's. An inert process takes the `.npmrc`'s entry out of its
-  `NODE_OPTIONS`, so a Node its app starts in a folder outside this checkout starts. Inside a sealed tree a build stays
-  sealed. A dependency's own script (esbuild's install, as `npm ci` runs it before anything is built) is inert too,
-  outside a sealed tree. A script that starts the person's app, packages or releases it must be inert, and the suite
-  says so.
+  runs `web`) isn't sealed: each package's scripts are classed by what each step runs
+  (`scripts/generate-harness-seal.ts`), a nested `npm run` deciding for itself, and an unknown script is a test's.
+  Only the process npm started for the script is inert: the program its command names (its file, a package's program,
+  or npm itself for a nested run), and that process's worker threads. A process below it inherits npm's variables,
+  since the person's app passes them to every harness and shell it starts, and is sealed when it loads the guard. A
+  script that imports the guard itself is sealed under any npm script. An inert process takes the `.npmrc`'s entry
+  out of its `NODE_OPTIONS`, so a Node its app starts in a folder outside this checkout starts. Inside a sealed tree a
+  build stays sealed. A dependency's own script (esbuild's install, as `npm ci` runs it before anything is built) is
+  inert too, outside a sealed tree. A script that starts the person's app, packages or releases it must be inert, and
+  the suite says so. The inert scripts today, by package:
+
+<!-- inert-scripts: npm run generate:host-inputs writes this list (scripts/generate-harness-seal.ts) -->
+- `mako`: `build`, `build:browser-extension`, `build:control-runtime`, `build:electron`, `build:screen-native`, `control:build`, `control:test`, `desk:fixture`, `desktop`, `dev`, `dev:desk`, `dev:fixtures`, `dev:host`, `dev:hot`, `format`, `generate:codex-inputs`, `generate:host-inputs`, `icons:browser`, `install:mac:local`, `lint`, `lint:rules`, `package`, `package:mac`, `package:mac:local`, `package:win`, `postinstall`, `preview`, `protocol:build`, `release`, `typecheck`, `verify:sessions`, `web`, `web:production`
+- `@mako/client`: `build`
+- `@mako/control`: `build`, `typecheck`
+- `@mako/control-runtime`: `build`, `typecheck`
+- `@mako/git`: `build`
+- `@mako/host`: `build`
+- `@mako/lazy`: `build`
+- `@mako/protocol`: `build`
+- `@mako/sessions`: `build`
+- `@mako/web-client`: `build`
+<!-- /inert-scripts -->
+
 - **npm replaces `NODE_OPTIONS`.** A step that needs a Node option sets `npm_config_node_options` beside the guard
-  (`release.yml`'s lint heap), and no workflow sets `NODE_OPTIONS` around npm.
+  (`release.yml`'s lint heap), and no workflow sets `NODE_OPTIONS` around npm. That setting, in the environment or
+  as `--node-options=` on npm's command line, replaces the `.npmrc`'s, so one that leaves out
+  `--require=@mako/seal` runs npm's scripts unsealed (limit 8).
+- **Node 22.12 or later** (`engines` in package.json). The `.npmrc` loads the guard with `--require` on an ES module,
+  which needs Node's `require` of ES modules: an `--import` would run on the main thread alone, and leave a
+  `SHARE_ENV` worker unsealed.
 - **CI's direct entries.** What a workflow starts with Node and no npm (`node scripts/ci-gate.mjs`) is past the
   `.npmrc`: each takes the guard as its first import, or is listed as starting no test
   (`scripts/lib/workflow-entries.mjs`, read from every workflow's and composite action's `run:` lines: 47 today, 23
@@ -265,6 +287,9 @@ held by `npm run test:credential-seal`:
 7. A Node entry point started outside npm and any guarded process: a bare `node file` or `tsx file` from a shell, a
    package test run through one of its two computed imports, a `.sh` or `.ps1` that starts Node outside npm, or
    anything run outside this checkout, where its `.npmrc` isn't read.
+8. npm's own `node-options` setting given in the environment (`npm_config_node_options`) or on its command line
+   (`--node-options=`): npm takes it over the project's `.npmrc`, so the scripts it runs load no guard unless the
+   setting names `--require=@mako/seal` itself. A script that imports the guard itself is still sealed.
 
 On Linux, whether the keyring libraries refuse the `disabled:` session bus rather than start one is proven there; on
 Windows, the seal is proven on CI's runners (`host-windows.yml`, `cross-platform.yml`).
