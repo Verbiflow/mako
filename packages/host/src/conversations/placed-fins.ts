@@ -78,6 +78,9 @@ interface PlacedFinsParts {
   engine: PlacedFinsEngine
 }
 
+/** A place's word on a Fin that didn't come: why, and whether a passive look found its cloud machine asleep. */
+export type MissedStanding = { unconfirmed: string; asleep?: true }
+
 /**
  * This device's record of its Fins on other devices and in the cloud: how each stands by its device's last word, the
  * account's records of them, and the notices held here for Apexes elsewhere.
@@ -96,8 +99,15 @@ export class PlacedFins {
   private readonly callers: FinCallers
   private readonly queue: StartQueue
   private readonly engine: PlacedFinsEngine
-  /** A failed check qualifies the cached reading until that Fin speaks again or a new turn supersedes it. */
-  readonly unconfirmedCloud = new Map<string, { epoch: number; why: string }>()
+  /**
+   * A failed check qualifies the cached reading until that Fin speaks again or a new turn supersedes it. `asleep`: the
+   * check was a passive look that found its machine asleep, so it's asked again once its Thread is heard awake.
+   */
+  readonly unconfirmedCloud = new Map<string, { epoch: number; why: string; asleep?: true }>()
+  /** Cloud Threads whose Fins found asleep are being asked again after a wake: one ask at a time each (`heardAwake`). */
+  private readonly askingAwake = new Set<string>()
+  /** By cloud Thread: the wakes this host heard of it, so a look that was out across one knows its answer is older. */
+  private readonly wakesHeard = new Map<string, number>()
   /** Fins placed elsewhere with a message, an answer or a stop of their Apex's on its way to them: what their device says meanwhile may be from before it (`placedStands`). */
   private readonly placedSending = new Map<string, number>()
   /** Those whose device said how they stand while one was on its way: asked again once it has settled (`touchPlaced`). */
@@ -187,7 +197,7 @@ export class PlacedFins {
    * A place's own word on the Fins one Apex placed there (`mako:agents-list`), kept: each Fin's work as that place
    * says it, unless this device set it to work meanwhile. A failed lookup says why the cached row stands.
    */
-  async listAway(apex: Apex, edge: ThreadParent, input: AgentsListInput): Promise<{ children: AgentStrip[] } | { unconfirmed: string }> {
+  async listAway(apex: Apex, edge: ThreadParent, input: AgentsListInput): Promise<{ children: AgentStrip[] } | MissedStanding> {
     const target = edge.placed?.target
     const cloud = target?.kind === "cloud" || edge.placed?.moving !== undefined
     const before = new Map<string, number>()
@@ -197,8 +207,15 @@ export class PlacedFins {
         if (placed?.target.kind === "device" && placed.target.device === target.device && !placed.moving) before.set(child, placed.epoch ?? 1)
       }
     }
+    const thread = target?.kind === "cloud" ? target.thread : undefined
+    const wakes = thread ? this.wakesHeard.get(thread) ?? 0 : 0
     const listed = await this.askPlace<Extract<AgentsListResult, { children: AgentStrip[] }>>(apex, edge, "mako:agents-list", cloud ? { ...input, ended: true } : input, "list")
-    if ("refused" in listed) return this.missedStanding(edge, listed.why)
+    if ("refused" in listed) {
+      const missed = this.missedStanding(edge, listed.why, listed.asleep)
+      // Its machine was heard awake after this look left: the look's "asleep" is older than that, so it's asked again.
+      if (missed.asleep && thread && (this.wakesHeard.get(thread) ?? 0) !== wakes) void this.reconcilePlaced([this.store()?.edges().of(edge.child) ?? edge])
+      return missed
+    }
     if (!Array.isArray(listed.children) || listed.children.some(strip => !strip?.child))
       return this.missedStanding(edge, "The owner returned no usable list.")
     if (cloud) {
@@ -223,7 +240,9 @@ export class PlacedFins {
     return { children: listed.children.filter(strip => strip.under || before.has(strip.child)) }
   }
 
-  missedStanding(edge: ThreadParent, why: string) {
+  missedStanding(edge: ThreadParent, why: string, asleep?: true): MissedStanding {
+    // Only a Fin at work is in doubt while its machine sleeps: one idle or finished there is as it last said.
+    const sleeping = asleep && edge.placed?.working ? asleep : undefined
     // A late failure cannot qualify a newer notice or a turn sent while the check was in flight. An edge closed by now,
     // as a fence closes it before its list returns here, has nothing left to confirm.
     if (edge.placed?.target.kind === "cloud") {
@@ -233,11 +252,33 @@ export class PlacedFins {
       if (store && kept?.op === edge.op && kept.closedAt === undefined && current?.target.kind === "cloud" && current.target.thread === edge.placed.target.thread &&
           current.epoch === edge.placed.epoch && current.said?.owner === edge.placed.said?.owner && current.said?.seq === edge.placed.said?.seq) {
         const epoch = current.epoch ?? 1
-        this.unconfirmedCloud.set(edge.child, { epoch, why })
+        this.unconfirmedCloud.set(edge.child, { epoch, why, ...(sleeping && current.working && { asleep: sleeping }) })
         if (current.working && current.unconfirmedAt !== epoch) store.keepPlaced(edge.child, { unconfirmedAt: epoch })
       }
     }
-    return { unconfirmed: why }
+    return { unconfirmed: why, ...(sleeping && { asleep: sleeping }) }
+  }
+
+  /**
+   * A cloud Thread this host heard awake (a call answered there, or its events came): each Fin of this host's Apexes
+   * whose machine a passive look last found asleep there is asked how it stands now, as a relink asks, since nothing
+   * else tells this host its machine woke unless the Fin itself says something.
+   */
+  heardAwake(thread: string): void {
+    this.wakesHeard.set(thread, (this.wakesHeard.get(thread) ?? 0) + 1)
+    const store = this.store()
+    if (!store) return
+    const woke: ThreadParent[] = []
+    for (const [child, missed] of this.unconfirmedCloud) {
+      const edge = store.edges().of(child)
+      const placed = edge?.placed
+      if (!missed.asleep || !edge || edge.closedAt !== undefined || placed?.target.kind !== "cloud" || placed.target.thread !== thread ||
+          (placed.epoch ?? 1) !== missed.epoch || placed.moving) continue
+      woke.push(edge)
+    }
+    if (!woke.length || this.askingAwake.has(thread)) return
+    this.askingAwake.add(thread)
+    void this.reconcilePlaced(woke).finally(() => this.askingAwake.delete(thread))
   }
 
   /**

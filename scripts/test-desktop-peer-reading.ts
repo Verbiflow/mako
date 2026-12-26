@@ -261,7 +261,7 @@ async function pair(t: TestContext, count = 1, options: {
   })
   const launch = async (local: string) => {
     const cloud = account(local)
-    const router = new CloudConversations({
+    const router = new CloudConversations({ heardAwake: () => {},
       // Project setup works without a Files grant. Keep the separate snapshot worker off its mocked clock.
       ...snapshot && options.snapshot !== "project" && snapshot.options,
       account: () => cloud, file: join(root, local, "conversations.json"), emit: (event) => {

@@ -960,13 +960,13 @@ async function separateMachines(): Promise<void> {
     assert.equal(list.children.find(row => row.child === second.child)?.state.kind, "working")
     assert.ok(list.children.find(row => row.child === world.child)?.unconfirmed)
     const mixed = await mac.world.agents.status(apex.caller, {})
-    assert.ok("fins" in mixed && mixed.fins.working === 1 && mixed.fins.unconfirmed === 1)
+    assert.ok("fins" in mixed && mixed.fins.working === 1 && mixed.fins.asleep === 1 && !mixed.fins.unconfirmed, "a Fin whose machine sleeps is counted asleep")
     cloud.asleep = false
     const changed = await mac.world.agents.list(apex.caller, { since: list.mark })
     assert.ok("children" in changed)
     assert.deepEqual(changed.children.map(row => row.child), [world.child], "confirmation alone changes the row")
     const awake = await mac.world.agents.status(apex.caller, {})
-    assert.ok("fins" in awake && awake.fins.working === 2 && !awake.fins.unconfirmed)
+    assert.ok("fins" in awake && awake.fins.working === 2 && !awake.fins.unconfirmed && !awake.fins.asleep)
   } finally { await world.close() }
 }
 
@@ -1198,6 +1198,191 @@ async function doneAfterLostMessage(): Promise<void> {
 }
 
 /**
+ * A cloud Fin at work whose machine fell asleep: a passive look finds it so and leaves it asleep, and it reads as asleep,
+ * not as a Fin whose machine couldn't confirm it. Once this host hears its Thread awake, it's asked how it stands then.
+ */
+async function asleepThenAwake(): Promise<void> {
+  const world = await placed({ linked: false })
+  const { account, mac, cloud, apex, child, conversation } = world
+  try {
+    assert.equal(mac.world.store.edges().of(child)?.placed?.working, true)
+    cloud.asleep = true
+    account.calls.length = 0
+    mac.world.agents.knock()
+    await until("the passive look at its machine", () => account.calls.some((call) => call.channel === "mako:agents-list" && call.passive))
+    await until("the look's answer", () => mac.world.store.edges().of(child)?.placed?.unconfirmedAt !== undefined)
+    const sleeping = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in sleeping, JSON.stringify(sleeping))
+    assert.equal(sleeping.list[0]?.state, "asleep", "a Fin whose machine sleeps reads as asleep")
+    assert.match(sleeping.list[0]?.why ?? "", /machine is asleep/)
+    assert.equal(sleeping.fins.asleep, 1)
+    assert.equal(sleeping.fins.unconfirmed, undefined, "and not as one its machine couldn't confirm")
+    const listed = await mac.world.agents.list(apex.caller, {})
+    assert.ok("children" in listed && listed.children[0]?.asleep === true, JSON.stringify(listed))
+    assert.equal(cloud.wakes, 0, "nothing woke it")
+
+    // Its turn ended while nothing here heard; its machine wakes, and this host hears its Thread awake.
+    cloud.world.release(conversation)
+    await until("the Fin's turn to end", () => !cloud.world.live.atWork(conversation))
+    cloud.asleep = false
+    account.calls.length = 0
+    mac.world.agents.cloudThreadAwake(cloud.thread)
+    await until("its machine asked how it stands", () => account.calls.some((call) => call.channel === "mako:agents-list"))
+    await until("its word that it's idle", () => mac.world.store.edges().of(child)?.placed?.working === false)
+    const awake = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in awake && awake.fins.asleep === undefined && awake.list.every((fin) => fin.state !== "asleep"), JSON.stringify(awake))
+    console.log("asleep, then awake: a cloud Fin whose machine slept read as asleep, and was asked how it stood once its Thread was heard awake")
+  } finally { await world.close() }
+}
+
+/** A cloud Fin found asleep, marked so by a relink's passive look: what the case's world holds, and how many lists it saw. */
+async function foundAsleep() {
+  const world = await placed({ linked: false })
+  const { account, mac, cloud, child } = world
+  cloud.asleep = true
+  mac.world.agents.knock()
+  await until("the look's answer", () => mac.world.store.edges().of(child)?.placed?.unconfirmedAt !== undefined)
+  const lists = () => account.calls.filter((call) => call.channel === "mako:agents-list" && call.thread === cloud.thread).length
+  /** Holds every list call on its way until the answer it gives is released. */
+  const hold = () => {
+    let release = () => {}
+    account.holdCall = new Map([["mako:agents-list", new Promise<void>((resolve) => { release = resolve })]])
+    return () => { account.holdCall = undefined; release() }
+  }
+  return { ...world, lists, hold }
+}
+
+/** A burst of wakes heard while its Fin is being asked asks it once: each line of a Thread waking is a wake heard. */
+async function wakesWhileAsked(): Promise<void> {
+  const world = await foundAsleep()
+  const { mac, cloud, lists, hold } = world
+  try {
+    cloud.asleep = false
+    const release = hold()
+    const before = lists()
+    for (let wake = 0; wake < 25; wake += 1) mac.world.agents.cloudThreadAwake(cloud.thread)
+    await until("its machine asked", () => lists() > before)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(lists(), before + 1, "25 wakes heard during one ask send one")
+    release()
+    console.log("wakes while asked: a burst of wakes heard while a cloud Fin was asked asked it once")
+  } finally { await world.close() }
+}
+
+/**
+ * A wake heard while a passive look is on its way, which comes back saying its machine is asleep: the look crossed the
+ * wake, so its Fin is asked again rather than left asleep with nothing to ask it.
+ */
+async function wakeCrossesLook(): Promise<void> {
+  const world = await placed({ linked: false })
+  const { account, mac, cloud, child } = world
+  try {
+    const lists = () => account.calls.filter((call) => call.channel === "mako:agents-list" && call.thread === cloud.thread).length
+    let release = () => {}
+    account.holdCall = new Map([["mako:agents-list", new Promise<void>((resolve) => { release = resolve })]])
+    cloud.asleep = true
+    mac.world.agents.knock()
+    await until("the look on its way", () => lists() === 1)
+    mac.world.agents.cloudThreadAwake(cloud.thread)
+    account.holdCall = undefined
+    release()
+    await until("the look's answer", () => mac.world.store.edges().of(child)?.placed?.unconfirmedAt !== undefined)
+    await until("its Fin asked again, the look having crossed a wake", () => lists() === 2)
+    console.log("wake crosses look: a wake heard while a passive look was out asked its cloud Fin again once it came back asleep")
+  } finally { await world.close() }
+}
+
+/**
+ * An idle cloud Fin whose machine sleeps is no Fin "last known working": its list row says nothing of the machine, and a
+ * wake heard there asks it nothing, since nothing about it is in doubt.
+ */
+async function idleAsleep(): Promise<void> {
+  const world = await placed()
+  const { account, mac, cloud, apex, child, conversation } = world
+  try {
+    cloud.world.release(conversation)
+    await until("the Fin's turn to end", () => !cloud.world.live.atWork(conversation))
+    await until("its machine's word that it's idle", () => mac.world.store.edges().of(child)?.placed?.working === false)
+    cloud.asleep = true
+    const listed = await mac.world.agents.list(apex.caller, {})
+    assert.ok("children" in listed, JSON.stringify(listed))
+    const row = listed.children.find((each) => each.child === child)
+    assert.ok(row && row.state.kind !== "working", JSON.stringify(row))
+    assert.equal(row.asleep, undefined, "a Fin not at work isn't marked asleep")
+    assert.doesNotMatch(row.unconfirmed ?? "", /last known working/i, "nor said to be last known working")
+    account.calls.length = 0
+    mac.world.agents.cloudThreadAwake(cloud.thread)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(account.calls.length, 0, "a wake heard there asks an idle Fin nothing")
+    console.log("idle asleep: an idle cloud Fin whose machine slept read as idle, and a wake asked it nothing")
+  } finally { await world.close() }
+}
+
+/** A cloud Fin a look couldn't confirm, its machine not asleep, isn't asked when its Thread is heard awake: its look answers. */
+async function unconfirmedNotAsleep(): Promise<void> {
+  const world = await placed({ linked: false })
+  const { account, mac, cloud, apex, child } = world
+  try {
+    cloud.disconnected = true
+    mac.world.agents.knock()
+    await until("the look's answer", () => mac.world.store.edges().of(child)?.placed?.unconfirmedAt !== undefined)
+    const status = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in status && status.list[0]?.state === "unconfirmed", JSON.stringify(status))
+    cloud.disconnected = false
+    account.calls.length = 0
+    mac.world.agents.cloudThreadAwake(cloud.thread)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(account.calls.length, 0, "a wake asks only a Fin found asleep")
+    console.log("unconfirmed, not asleep: a wake heard there asked a cloud Fin its look couldn't confirm nothing")
+  } finally { await world.close() }
+}
+
+/** Two cloud Fins asleep on their own machines: a wake heard on one Thread asks that Thread's Fin alone. */
+async function wakeAsksItsThread(): Promise<void> {
+  const world = await placed()
+  const { account, mac, cloud, apex } = world
+  try {
+    const other = machine(account, "m-00000000000000a3", held)
+    account.next = other
+    const second = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the lexer." }, harness: "codex", name: "lexer", place: "cloud", clientKey: "k2", cwd: mac.world.root }))
+    const lexer = second.child
+    assert.ok(lexer)
+    await until("the second Fin at work", () => mac.world.store.edges().of(lexer)?.placed?.working === true)
+    const thread = other.thread
+    assert.ok(thread)
+    cloud.asleep = true
+    other.asleep = true
+    const list = await mac.world.agents.list(apex.caller, {})
+    assert.ok("children" in list && list.children.filter((row) => row.asleep).length === 2, JSON.stringify(list))
+    other.asleep = false
+    account.calls.length = 0
+    mac.world.agents.cloudThreadAwake(thread)
+    await until("the Fin on the Thread heard awake asked", () => account.calls.some((call) => call.channel === "mako:agents-list" && call.thread === thread))
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.deepEqual([...new Set(account.calls.map((call) => call.thread))], [thread], "the Fin asleep on another Thread isn't asked")
+    assert.equal(cloud.wakes, 0)
+    console.log("wake asks its Thread: a wake heard on one cloud Thread asked its Fin alone")
+  } finally { await world.close() }
+}
+
+/** A stop its machine never answered says more than its machine being asleep: status says the stop isn't known to have landed. */
+async function stopBeatsAsleep(): Promise<void> {
+  const world = await foundAsleep()
+  const { mac, apex, child } = world
+  try {
+    const asleep = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in asleep && asleep.list[0]?.state === "asleep", JSON.stringify(asleep))
+    mac.world.store.keepPlaced(child, { stop: { at: Date.now(), why: "Wrong file.", unanswered: Date.now() } })
+    const status = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in status, JSON.stringify(status))
+    assert.equal(status.list[0]?.state, "unconfirmed", "an unanswered stop is said over its machine sleeping")
+    assert.match(status.list[0]?.why ?? "", /You stopped it/)
+    assert.equal(status.fins.asleep, undefined)
+    console.log("stop beats asleep: a cloud Fin whose stop went unanswered read as unconfirmed, not asleep")
+  } finally { await world.close() }
+}
+
+/**
  * What a cloud Fin's notice is not taken for. One from before a message reached its machine is a reason to ask it,
  * but not while a message is still on its way, since its answer says more. A stop kept for it, or its edge closed
  * here, is a later word than any queued notice that says it's idle or at work.
@@ -1367,6 +1552,13 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["knock", knockLeavesMachinesAsleep],
   ["done-after-lost", doneAfterLostMessage],
   ["set-aside", standingSetAside],
+  ["asleep-then-awake", asleepThenAwake],
+  ["idle-asleep", idleAsleep],
+  ["wakes-while-asked", wakesWhileAsked],
+  ["wake-crosses-look", wakeCrossesLook],
+  ["unconfirmed-not-asleep", unconfirmedNotAsleep],
+  ["wake-asks-its-thread", wakeAsksItsThread],
+  ["stop-beats-asleep", stopBeatsAsleep],
   ["devices", deviceToDeviceUnchanged],
 ]
 

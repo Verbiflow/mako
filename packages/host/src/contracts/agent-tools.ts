@@ -200,6 +200,8 @@ export interface AgentsThreads {
 export interface AgentStrip {
   /** When present, the state is the last one held here. The cloud did not confirm it. */
   unconfirmed?: string
+  /** With `unconfirmed`: its cloud machine is asleep, so it runs no turn now; it's asked again once that machine wakes. */
+  asleep?: true
   child: string
   name: string
   /** Its Apex's name for it, for a descendant listed with `scope: tree`. */
@@ -576,9 +578,10 @@ export interface StatusFin {
   name: string
   /**
    * Where it stands, as every surface groups it (`childGroup`), except that a Fin waiting out its harness's usage limit
-   * is `queued` here. A cached claim of work the cloud could not confirm counts separately.
+   * is `queued` here. A cached claim of work the cloud could not confirm counts separately, and so does a cloud Fin
+   * last known working whose machine is asleep (`asleep`).
    */
-  state: ChildGroup | "unconfirmed"
+  state: ChildGroup | "unconfirmed" | "asleep"
   /** A queued one's reason (`StatusWait`), and what it waits on, asks or failed with, in words. */
   wait?: StatusWait
   why?: string
@@ -688,7 +691,7 @@ interface CloudHarnessStanding {
 
 export interface AgentsStatus {
   /** Fins by where each stands: `rollup`'s counts, with a Fin waiting out a usage limit counted queued. */
-  fins: Rollup & { unconfirmed?: number }
+  fins: Rollup & { unconfirmed?: number; asleep?: number }
   /** Pending follow-ups of your Fins or entrusted to you. Use the oldest one's read arguments in your own scope. */
   actions?: {
     total: number

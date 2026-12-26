@@ -303,6 +303,11 @@ const ControlActivityEventSchema = z.lazy(() => z.object({ type: z.literal("cont
 
 export type CloudConversationsOptions = {
   savedWorktreeChanged?(): void
+  /**
+   * A cloud Thread's machine was heard awake: a call answered there, or its events came (`Agents.cloudThreadAwake`).
+   * Required, so a host can't leave its Fins found asleep there unasked by leaving it out.
+   */
+  heardAwake(threadId: string): void
   holdsWorktreeValue?(bytes: Buffer): boolean
   workspaceKnown?(account: string, local: string): boolean
   workspaceGrant?(source: ProjectRequest["source"], local: string): { id: string; expires: number } | undefined
@@ -3784,6 +3789,7 @@ export class CloudConversations {
     // A cloud Thread's machine answered, or the account said it's awake: a write held for it goes now.
     this.#writes.back(threadId)
     if (this.#sleeping.delete(threadId)) this.#tellMachine(threadId, "awake")
+    this.#options.heardAwake(threadId)
     if (this.#moveFailed.delete(threadId)) hostLog("cloud-conversations", "a cloud Thread whose move failed is at work again; Mako's own sends go to it", { stage: "send", outcome: "released" })
   }
 
