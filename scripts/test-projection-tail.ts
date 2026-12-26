@@ -111,6 +111,16 @@ const said = (exchanges: Exchange[]) => exchanges.map((exchange) => ({ id: excha
   ]))
 }
 
+// standing-notes-own-move: a limit that failed a turn, then the line saying where it moved, in the same exchange. The
+// limit's line gives way there too.
+{
+  const failure = counted("failed", { label: "Turn failed", detail: "You've hit your usage limit" })
+  const move = counted("moved", { label: "Moved to Claude Code" })
+  pin("standing-notes-own-move: the limit's line gives way to the move after it", isDeepStrictEqual(said(toExchanges([prompt("q0"), failure, move])), [
+    { id: "q0", response: [], system: [["moved", 0]] },
+  ]))
+}
+
 // The same placements at their smallest, and where only part of a run moves: what grouping made before.
 {
   const opener: ChatMessage = { id: "opener", role: "system", opensTurn: true, blocks: [{ type: "text", text: "Background command finished" }] }
