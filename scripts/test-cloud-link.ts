@@ -841,7 +841,8 @@ async function slowPathStuck(): Promise<void> {
  * connection and wait undelivered. A reach while a wake's probe asks it waits for that probe; one with none asks it as a
  * wake would. Only a connection that doesn't answer is replaced, and the reach hears of the one after it. The account's
  * link is reached (`reach`); the runtime's is woken as a reach (`wake()`, as `reachAccount` does), which the same rule
- * holds to, though nothing waits to hear how it came back.
+ * holds to, though nothing waits to hear how it came back. A wake asks the link first as the desktop's resume does
+ * (`wake("network")`, a probe) and as a cloud machine's does (`reconnect`).
  */
 async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<boolean> | undefined): Promise<void> {
   const original = globalThis.WebSocket
@@ -909,6 +910,15 @@ async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<bo
     assert.equal(await woken, "kept", `a reach while a wake's probe asks the ${name} link leaves that probe to decide (${lines.join("; ")})`)
     assert.ok(duringWake(), "and hears the link it kept")
     assert.equal(first.readyState, Socket.OPEN, "whose connection stays open")
+    await delivered(first)
+
+    // The desktop's own resume: a network change's probe asks the link (`wake("network")`), and a turn reaches it then.
+    await quiet()
+    link.wake("network")
+    const duringProbe = asked()
+    await settle()
+    assert.equal(first.readyState, Socket.OPEN, `a reach while a network change's probe asks the ${name} link keeps its connection (${lines.join("; ")})`)
+    assert.ok(duringProbe(), "and answers that the link is there")
     await delivered(first)
 
     await quiet()
