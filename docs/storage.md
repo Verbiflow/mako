@@ -91,12 +91,17 @@ What goes is recognised as T3 Code recognises it (`workspaces/build-caches.ts`),
 - in a Git checkout, Git ignores it by a rule naming the folder itself (`ls-files --others --ignored --directory`, then
   `check-ignore`), so a folder whose files are each ignored, or one Git tracks, stays; in scratch outside any repository
   the tag alone says, unless scratch itself sits in a checkout;
-- it isn't a link or a junction (nor reached through one) and holds no `.git`, of any case, anywhere inside; a folder or
-  file in it that can't be read keeps it, since it could hide one;
+- it isn't a link or a junction (nor reached through one) and holds no `.git`, of any case, anywhere inside, nor a bare
+  repository's `HEAD`, `objects` and `refs` together; a folder or file in it that can't be read keeps it, since it
+  could hide one;
 - removing it frees at least 50 MB, a file with another name (a hard link) counting as nothing, and so does pnpm's
-  virtual store when `.modules.yaml` names a store on the same disk, since pnpm clones each file from it there (a
-  network path there is never looked at). A checkout's installs are one unit, as in T3 Code: measured together, they
-  must free 50 MB together, and one that must stay (a `.git` in a package from Git, say) keeps them all.
+  virtual store whenever `.modules.yaml` says pnpm made the install, since pnpm links or clones each file from its
+  store. That manifest is anyone's to write, so it is read only as a small regular file (never through a link, nor
+  from a pipe), and no path it names is looked at: a store there may be a network share, which Windows signs in to when
+  it's touched. A store on another disk makes real copies, so this counts less than it frees, which only keeps more.
+- a checkout's installs are one unit, as in T3 Code: measured together, they must free 50 MB together, and one that
+  must stay (a `.git` in a package from Git, say, or a file open in it) keeps them all. Every one passes the checks
+  before any is renamed, all are renamed aside before any is removed, and one that can't be puts back the others.
 
 Only a Thread's own worktree under Mako's worktrees folder, while it's still a linked worktree of the main checkout it was
 made from, and its scratch, while it's still the folder registered to the Thread, are looked at: never a main checkout
