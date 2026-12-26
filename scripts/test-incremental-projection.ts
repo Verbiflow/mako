@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
+import { isDeepStrictEqual } from "node:util"
 import { auditSnapshot, auditId } from "./performance-audit-fixtures"
-import { projectLive } from "../src/state/live-projection"
+import { projectLive, type LiveProjection } from "../src/state/live-projection"
+import { reconcileMessages, sameExact } from "../src/lib/reconcile"
+import type { ChatMessage } from "../src/lib/types"
+import type { Entry } from "@mako/sessions/entries"
 import {
   reduceLiveUpdates,
   mergeLiveUpdates,
@@ -225,6 +229,120 @@ assert.deepEqual(
   assert.equal(again.exchanges.length, before.exchanges.length)
   assert.ok(again.exchanges.every((exchange, index) => exchange === before.exchanges[index]), "A conversation read again keeps every turn")
 }
+
+/*
+ * Reuse compares every field. Each pin changes one field of one block, with ids, times, output and every other field
+ * the same, projects a step at a time up to just before the change and then over it, and compares the result with a
+ * fresh projection of the last input, on all four of its fields, by deep-strict equality and by their JSON. Every
+ * failing pin is named before the run stops, so a run on code that misses several says which.
+ */
+type ProjectionInput = Parameters<typeof projectLive>[0]
+const misses: string[] = []
+
+function pin(name: string, holds: boolean): void {
+  if (!holds) misses.push(name)
+}
+
+function asFresh(name: string, projection: LiveProjection, input: ProjectionInput): void {
+  const fresh = projectLive(structuredClone(input))
+  for (const field of ["messages", "exchanges", "plan", "files"] as const) {
+    pin(`${name}: ${field} as fresh`, isDeepStrictEqual(projection[field], fresh[field]))
+    pin(`${name}: ${field}'s JSON as fresh`, JSON.stringify(projection[field]) === JSON.stringify(fresh[field]))
+  }
+}
+
+function changing(blocks: Entry[], last: Entry): [ProjectionInput, ProjectionInput] {
+  const input = (shown: Entry[]): ProjectionInput => ({
+    blocks: shown,
+    base: null,
+    history: { token: "view", blockStart: 0, blockEnd: shown.length, turnStart: 0, earlierRequests: [], before: null },
+    session: { status: "ready", harness: "codex" },
+  })
+  return [input(blocks), input([...blocks.slice(0, -1), last])]
+}
+
+function overChange(name: string, blocks: Entry[], last: Entry): void {
+  const [before, after] = changing(blocks, last)
+  assert.ok(!isDeepStrictEqual(projectLive(before).messages, projectLive(after).messages), `${name}: the change is drawn`)
+  asFresh(name, projectLive(after, projectLive(before)), after)
+}
+
+const prompt: Entry = { type: "user", requestId: "r-field", text: "Look" }
+const lead: Entry = { type: "text", id: "lead", text: "Looking." }
+const read: Extract<Entry, { type: "tool" }> = { type: "tool", id: "call", title: "Read a.ts", name: "read_file", toolKind: "read", status: "completed", input: '{"path":"/tmp/a.ts"}', output: "export const a = 1", at: 10, endedAt: 20 }
+const command: Extract<Entry, { type: "tool" }> = {
+  type: "tool", id: "run", title: "Run ls", toolKind: "execute", status: "completed", input: '{"command":"ls"}', output: "a.ts", at: 10, endedAt: 20,
+  effects: [{ kind: "command", command: "ls", cwd: "/tmp/a", exitCode: 0 }],
+}
+{
+  // A call its harness names only by its words: they say what it is.
+  const titled: Extract<Entry, { type: "tool" }> = { type: "tool", id: "titled", title: "Fetch the release notes", status: "completed", output: "notes", at: 10, endedAt: 20 }
+  const [before, after] = changing([prompt, lead, titled], { ...titled, title: "Fetch the changelog" })
+  const calls = [before, after].map((input) => projectLive(input).messages.flatMap((message) => message.blocks.flatMap((block) => (block.type === "toolCall" ? [block] : []))))
+  assert.ok(calls[0]![0]!.name === calls[1]![0]!.name && !isDeepStrictEqual(calls[0]![0]!.tool, calls[1]![0]!.tool), "the title pin changes `tool` alone")
+  overChange("a call's title (tool)", [prompt, lead, titled], { ...titled, title: "Fetch the changelog" })
+}
+{
+  // read_file names the call whatever ACP's kind says, so only `kind` changes.
+  const [before, after] = changing([prompt, lead, read], { ...read, toolKind: "edit" })
+  const tools = [before, after].map((input) => projectLive(input).messages.flatMap((message) => message.blocks.flatMap((block) => (block.type === "toolCall" ? [block] : []))))
+  assert.ok(isDeepStrictEqual(tools[0]![0]!.tool, tools[1]![0]!.tool) && tools[0]![0]!.kind !== tools[1]![0]!.kind, "the kind pin changes `kind` alone")
+  overChange("a call's kind (kind)", [prompt, lead, read], { ...read, toolKind: "edit" })
+}
+overChange("a write naming sample.png (media)", [prompt, lead, read], { ...read, effects: [{ kind: "write", path: "/tmp/sample.png" }] })
+overChange("where the rest of a trimmed output is (rest)", [prompt, lead, read], { ...read, historyRest: { index: 2, length: 4096 } })
+overChange("a command's folder (cwd)", [prompt, lead, command], { ...command, effects: [{ kind: "command", command: "ls", cwd: "/tmp/b", exitCode: 0 }] })
+overChange("a command's exit (exitCode)", [prompt, lead, command], { ...command, effects: [{ kind: "command", command: "ls", cwd: "/tmp/a", exitCode: 1 }] })
+{
+  const event: Entry = { type: "event", id: "event", label: "Compacted the conversation", body: "Kept the last 20 turns." }
+  overChange("an event's amended body (note)", [prompt, lead, event], { ...event, body: "Kept the last 12 turns." })
+}
+{
+  const answer: Entry = { type: "text", id: "answer", text: "Done.", phase: "commentary" }
+  overChange("a text's phase (phase)", [prompt, lead, answer], { ...answer, phase: "final_answer" })
+}
+
+// Controls, which held before as well: a new order of a call's keys, a change deep in a result's details.
+{
+  const limited: Extract<Entry, { type: "tool" }> = { ...read, input: '{"path":"/tmp/a.ts","limit":2}' }
+  overChange("a call's keys in a new order", [prompt, lead, limited], { ...limited, input: '{"limit":2,"path":"/tmp/a.ts"}' })
+}
+{
+  const detailed: Extract<Entry, { type: "tool" }> = { ...read, details: [{ type: "location", path: "/tmp/a.ts", line: 1 }] }
+  overChange("a change deep in a result's details", [prompt, lead, detailed], { ...detailed, details: [{ type: "location", path: "/tmp/a.ts", line: 2 }] })
+}
+
+{
+  // A message that changed in one block of two keeps the other, and the projection is the rebuilt list: one message
+  // reused, one made again, neither list handed back whole.
+  const media = (path: string): ChatMessage => ({
+    id: "reply",
+    role: "assistant",
+    blocks: [
+      { type: "text", text: "Wrote it." },
+      { type: "toolResult", id: "1:call", name: "write", text: "", media: [{ key: path, kind: "image", evidence: "wrote", callId: "call", path }] },
+    ],
+  })
+  const question: ChatMessage = { id: "question", role: "user", blocks: [{ type: "text", text: "Draw it" }] }
+  const previous = [question, media("/tmp/old.png")]
+  const next = [structuredClone(question), media("/tmp/sample.png")]
+  const out = reconcileMessages(previous, next)
+  pin("partial reuse: the rebuilt list", out !== previous && out !== next)
+  pin("partial reuse: the unchanged message reused", out[0] === previous[0])
+  pin("partial reuse: the changed message made again", out[1] !== previous[1] && out[1]?.blocks[1] === next[1]!.blocks[1])
+  pin("partial reuse: its unchanged block kept", out[1]?.blocks[0] === previous[1]!.blocks[0])
+}
+
+// What `sameExact` tells apart that JSON doesn't, and what both do. No drawn value carries a key set to nothing where
+// its fresh draw leaves the key out (a drawing sets the same keys for the same entry), so presence is pinned here.
+pin("sameExact: a key set to nothing isn't one left out", !sameExact<object>({}, { a: undefined }))
+pin("sameExact: 0 and -0 differ", !sameExact(0, -0) && !sameExact({ exitCode: 0 }, { exitCode: -0 }))
+pin("sameExact: keys in a new order differ", !sameExact({ a: 1, b: 2 }, { b: 2, a: 1 }))
+pin("sameExact: a change deep inside differs", !sameExact({ a: [{ b: 1 }] }, { a: [{ b: 2 }] }))
+pin("sameExact: the same value read again is the same", sameExact({ a: [{ b: 1 }], c: "d" }, { a: [{ b: 1 }], c: "d" }))
+pin("sameExact: an array isn't an object with its keys", !sameExact<object>(["x"], { 0: "x" }))
+
+assert.deepEqual(misses, [], `Reuse kept what a fresh projection changed:\n${misses.join("\n")}`)
 
 /** Counts every read of these entries' kind, which any conversion of them makes first. */
 function watchReads(entries: readonly { type: string }[]) {
