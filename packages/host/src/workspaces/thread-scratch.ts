@@ -226,14 +226,15 @@ export class ThreadScratch {
   }
 
   /**
-   * The Thread's folder while it's the one registered to it, read under its lock: undefined when none is, it's being
-   * retired, or the folder there now was made in its place. What only computes the name (`path`) doesn't say.
+   * The Thread's folder while it's the one registered to it surely enough to remove from (`removableFolder`), read
+   * under its lock: undefined when none is, it's being retired, the folder there now was made in its place, or its disk
+   * keeps no time a folder was made, so a replacement can't be told apart. What only computes the name (`path`) doesn't say.
    */
   registered(thread: ThreadId): Promise<string | undefined> {
     return this.#locked(thread, async () => {
       const record = await this.#record(thread)
       if (!record || record.retiring || !record.identity) return undefined
-      return sameFolder(record, await this.#folder(thread)) ? this.path(thread) : undefined
+      return removableFolder(record, await this.#folder(thread)) ? this.path(thread) : undefined
     }).catch(() => undefined)
   }
 
