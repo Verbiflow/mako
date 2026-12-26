@@ -104,6 +104,8 @@ export class PlacedFins {
    * check was a passive look that found its machine asleep, so it's asked again once its Thread is heard awake.
    */
   readonly unconfirmedCloud = new Map<string, { epoch: number; why: string; asleep?: true }>()
+  /** Cloud Threads whose Fins found asleep are being asked again after a wake: one ask at a time each (`heardAwake`). */
+  private readonly askingAwake = new Set<string>()
   /** Fins placed elsewhere with a message, an answer or a stop of their Apex's on its way to them: what their device says meanwhile may be from before it (`placedStands`). */
   private readonly placedSending = new Map<string, number>()
   /** Those whose device said how they stand while one was on its way: asked again once it has settled (`touchPlaced`). */
@@ -263,7 +265,9 @@ export class PlacedFins {
           (placed.epoch ?? 1) !== missed.epoch || placed.moving) continue
       woke.push(edge)
     }
-    if (woke.length) void this.reconcilePlaced(woke)
+    if (!woke.length || this.askingAwake.has(thread)) return
+    this.askingAwake.add(thread)
+    void this.reconcilePlaced(woke).finally(() => this.askingAwake.delete(thread))
   }
 
   /**
