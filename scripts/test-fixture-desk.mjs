@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
@@ -16,6 +17,7 @@ import { publishDevRendererRegistration } from "@mako/host/control/dev-renderer-
 import { registeredDeskBrowsers } from "../packages/control-runtime/dist/desk-browser-registration.js"
 import { webHostProxy } from "../electron/web-dev-proxy.mjs"
 import { spawnHost } from "./lib/host-launch.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { AGENT_VIEWS_ENV } from "@mako/host/contracts/desktop-channel"
 import { desktopLaunchEnvironment } from "@mako/host/application/local-update-installer"
 
@@ -53,7 +55,9 @@ const server = await createServer({
 await server.listen()
 const url = server.resolvedUrls.local[0]
 const origin = new URL(url).origin
-const env = { ...process.env, MAKO_DATA_ROOT: dataRoot, MAKO_PROFILE: profile, MAKO_FIXTURE_DESK: "1", MAKO_WEB_SOCKET: location.socket }
+// None of this shell's account variables. The fixture host keeps this home, where its desk registers and its
+// thread store opens; it's sealed, so it starts no harness here and sends no credential to another computer.
+const env = { ...withoutAccounts(process.env), MAKO_DATA_ROOT: dataRoot, MAKO_PROFILE: profile, MAKO_FIXTURE_DESK: "1", MAKO_WEB_SOCKET: location.socket }
 for (const key of ["MAKO_PROD", "VITE_DEV_SERVER_URL"]) delete env[key]
 // --app=<Mako.app> runs the same checks against a packaged bundle's host.
 const app = process.argv.find((arg) => arg.startsWith("--app="))?.slice("--app=".length)

@@ -775,7 +775,7 @@ async function sleepyProxy(port: number) {
  */
 async function droppingProxy(port: number) {
   const pairs = new Set<{ near: Socket; far: Socket }>()
-  let dropping = 0, dropAfterMs = 0, holdMs = 0
+  let dropping = 0, dropAfterMs = 0, holdMs = 0, askDelayMs = 0
   const proxy = createTcpServer((near) => {
     const pair = { near, far: connect(port, "127.0.0.1") }
     let answered = false
@@ -786,6 +786,11 @@ async function droppingProxy(port: number) {
       pair.far.destroy()
     }
     near.on("data", (chunk: Buffer) => {
+      if (askDelayMs) {
+        const ms = askDelayMs
+        askDelayMs = 0
+        return void setTimeout(() => void (pair.far.destroyed || pair.far.write(chunk)), ms)
+      }
       if (answered && dropping > 0) {
         dropping -= 1
         return void setTimeout(end, dropAfterMs)
@@ -815,7 +820,7 @@ async function droppingProxy(port: number) {
   return { url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, dropKept: (times = 1, afterMs = 0) => {
     dropping = times
     dropAfterMs = afterMs
-  }, hold: (ms: number) => { holdMs = ms } }
+  }, hold: (ms: number) => { holdMs = ms }, delayNextAsk: (ms: number) => { askDelayMs = ms } }
 }
 
 /** A Mac signed in through a `droppingProxy`, with the account's request lines kept, its pool holding `kept` idle connections. */
@@ -988,18 +993,38 @@ test("a Retry-After is read as HTTP says it, seconds or a date; anything else is
 })
 
 test("a sign-out before a lost read goes once more is a sign-out to its caller, never the cloud unanswered", async () => {
-  const { network, mac, logged } = await behindDroppingProxy()
+  const { cloud, network, mac, logged } = await behindDroppingProxy()
   try {
     // The kept connection closes 150 ms after the list's read arrives; the Mac signs out before then, so the read
     // that would go again on a new connection is for an account that's gone.
     network.dropKept(1, 150)
     const read = mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
     await delay(50)
-    await mac.accounts.signOut()
+    const signingOut = mac.accounts.signOut()
+    // The loop held as the sign-out begins: the read goes once more, and its answer comes, after the cloud has
+    // removed this Mac and before the sign-out has forgotten the account.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150)
+    await signingOut
     const error = await read
     assert.ok(error instanceof SignedOut, `the account went before it went again: ${String(error)}`)
     const said = logged.filter((fields) => fields.route === "sessions.list" && fields.outcome !== "retry")
     assert.deepEqual(said, [], "nothing says the cloud left it unanswered")
+    assert.deepEqual(cloud.calls.filter((call) => call === "GET /v1/sessions"), [], "nor does it go again for an account whose sign-out has begun")
+  } finally { await mac.accounts.close() }
+})
+
+test("a read the cloud reaches only after a sign-out removed this Mac is a sign-out to its caller, never the cloud refusing it", async () => {
+  const { cloud, network, mac, logged } = await behindDroppingProxy()
+  try {
+    // The read is out before the sign-out begins, and reaches the cloud after the sign-out's removal of this Mac.
+    network.delayNextAsk(300)
+    const read = mac.accounts.sessionListings().then(() => undefined, (error: Error) => error)
+    await delay(50)
+    await mac.accounts.signOut()
+    const error = await read
+    assert.ok(error instanceof SignedOut, `the account went before the cloud read it: ${String(error)}`)
+    assert.deepEqual(cloud.calls.filter((call) => call === "GET /v1/sessions"), ["GET /v1/sessions"], "the cloud read it once, after the removal")
+    assert.deepEqual(logged.filter((fields) => fields.route === "sessions.list"), [], "nothing says the cloud refused it")
   } finally { await mac.accounts.close() }
 })
 

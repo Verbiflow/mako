@@ -1,4 +1,4 @@
-import { localWords } from "@mako/protocol/computer-words"
+import { computerWords, localComputerWords, localWords, type ComputerWords } from "@mako/protocol/computer-words"
 import type { ThreadId } from "./thread-identity.js"
 
 const GIB = 1024 ** 3
@@ -113,8 +113,8 @@ export function diskNoticeBytes(totalBytes: number): number {
   return Math.min(100 * GIB, Math.max(50 * GIB, Math.round(totalBytes * 0.05)))
 }
 
-/** The low-disk notice, in this computer's words, naming the Threads that keep the most here. */
-export function diskNoticeWords(freeBytes: number, biggest: readonly Pick<ThreadFootprint, "title" | "bytes">[]): string {
+/** The low-disk notice in the computer's words (`words`, else `localWords`' own), naming the Threads that keep the most here. */
+export function diskNoticeWords(freeBytes: number, biggest: readonly Pick<ThreadFootprint, "title" | "bytes">[], words: ComputerWords = localComputerWords()): string {
   const named = biggest.slice(0, 3)
-  return localWords(`This Mac has ${gigabytes(freeBytes)} free.${named.length ? ` The Threads keeping the most: ${threadsWords(named)}.` : ""}`)
+  return computerWords(`This Mac has ${gigabytes(freeBytes)} free.${named.length ? ` The Threads keeping the most: ${threadsWords(named)}.` : ""}`, words)
 }

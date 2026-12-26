@@ -16,6 +16,7 @@ import { standInTitle } from "@mako/host/threads/thread-titler"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { assertScratchEnvironment, scratchInstall, scratchKeychain, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel } from "./scripted-model.ts"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 /**
  * A Thread a split made reads as its own conversation, never as a copy of the Thread it came from
@@ -67,7 +68,7 @@ const LATER = `[Conversation 1: ${SOURCE}]\n\nCarry on with the texture atlas. R
 const SAY = /Reply with the single word ([A-Z0-9]+)\./g
 const model = await scriptedModel({ aside: SOURCE, reply: (text) => ({ text: [...text.matchAll(SAY)].at(-1)?.[1] ?? "OK" }) })
 await mkdir(join(home, ".config", "opencode"), { recursive: true })
-await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "split-titles-proof" } } } }, null, 2))
+await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify(openCodeStandIn(`${model.url}/v1`, "split-titles-proof"), null, 2))
 
 const project = join(home, "projects", "renderer-port")
 await mkdir(project, { recursive: true })

@@ -15,6 +15,7 @@ import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { assertScratchEnvironment, scratchInstall, scratchKeychain, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 /**
  * Fins stay with the conversation that started them (`docs/one-conversation.md`, "Who owns Fins"), on a real host of
@@ -97,7 +98,7 @@ const model = await scriptedModel({
   },
 })
 await mkdir(join(home, ".config", "opencode"), { recursive: true })
-await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "fin-ownership-proof" } } } }, null, 2))
+await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify(openCodeStandIn(`${model.url}/v1`, "fin-ownership-proof"), null, 2))
 
 const project = join(home, "projects", "renderer-port")
 await mkdir(project, { recursive: true })

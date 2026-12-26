@@ -57,9 +57,11 @@ execFileSync("git", ["config", "user.name", "Fixture"], { cwd })
     .filter((name) => {
       const source = readFileSync(join(scripts, name), "utf8")
       const initializes = /(?<!subtype:\s*)(?<!subtype\s*===\s*)(?<!z\.literal\()(?<!"-q?m",\s*)"init"/.test(source)
-      return initializes && !source.replace(/^#!.*\n/, "").startsWith('import "./lib/scratch-git.mjs"\n')
+      // The launch guard may come first, after a comment: it seals the process before anything reads its home, and runs
+      // no git.
+      return initializes && !source.replace(/^#!.*\n/, "").replace(/^(?:\/\/.*\n)*/, "").replace(/^import "\.\/lib\/harness-launch-guard\.mjs(?:\?seal-only)?"\n/, "").startsWith('import "./lib/scratch-git.mjs"\n')
     })
-  assert.deepEqual(unguarded, [], "scripts that run git init import ./lib/scratch-git.mjs first")
+  assert.deepEqual(unguarded, [], "scripts that run git init import ./lib/scratch-git.mjs first, or right after the launch guard")
   console.log("PASS: Mako's entry and every script that makes a repository forget the outer one first")
 } finally {
   rmSync(root, { recursive: true, force: true })

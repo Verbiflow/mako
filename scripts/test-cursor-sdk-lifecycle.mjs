@@ -6,12 +6,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CursorSdkClient } from '@mako/host/harnesses/cursor/sdk/client'
 import { CURSOR_SDK_EXIT } from '@mako/host/harnesses/cursor/sdk/wire'
+import { pointNowhere } from './lib/stand-in-configs.mjs'
 
 // Real SDK child, without auth or agent execution. A lost output reader used
 // to recurse through uncaughtException -> protocol log -> EPIPE indefinitely.
 for (const mode of ['broken-output', 'stdin-eof', 'explicit-close']) {
+  // It answers hello and exits, sending nothing; pointed nowhere so the launch guard can tell.
   const child = spawn(process.execPath, ['packages/host/dist/harnesses/cursor/sdk/child.js'], {
-    stdio: ['pipe', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...pointNowhere('cursor').env },
   })
   child.stderr.resume()
   const exited = once(child, 'exit')

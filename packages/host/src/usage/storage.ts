@@ -23,8 +23,8 @@ import {
   type StoragePart,
   type StorageReport,
 } from "../contracts/storage.js"
+import { computerWordsFor, localComputerWords, type ComputerWords } from "@mako/protocol/computer-words"
 import { diskNoticeBytes, diskNoticeWords, type ThreadFootprint } from "../contracts/thread-footprint.js"
-import { computerWords, computerWordsFor, localComputerWords, type ComputerWords } from "@mako/protocol/computer-words"
 const run = hostCommand
 
 /** Collectors run this often, the first a while after the host starts, so a start's own work goes first. */
@@ -419,7 +419,7 @@ export class MakoStorage {
     this.#deps.emit({
       type: "notice",
       level: "error",
-      message: computerWords(diskNoticeWords(disk.freeBytes, await this.#biggest()), this.#computerWords()),
+      message: diskNoticeWords(disk.freeBytes, await this.#biggest(), this.#computerWords()),
       action: builds > 0
         ? { label: `Remove ${gigabytes(builds)} of build output`, does: "free-done-builds" }
         : { label: `Free ${gigabytes(low - disk.freeBytes)}`, does: "open-storage" },
@@ -456,7 +456,7 @@ export class MakoStorage {
     }
     if (!say) return
     hostLog("storage", "free space is getting low", { free: disk.freeBytes, step })
-    this.#deps.emit({ type: "notice", level: "info", message: computerWords(diskNoticeWords(disk.freeBytes, await this.#biggest()), this.#computerWords()), action: { label: "Review storage", does: "open-storage" } })
+    this.#deps.emit({ type: "notice", level: "info", message: diskNoticeWords(disk.freeBytes, await this.#biggest(), this.#computerWords()), action: { label: "Review storage", does: "open-storage" } })
   }
 
   async #measure(): Promise<void> {
@@ -548,24 +548,6 @@ async function measureFolder(path: string, platform: ProcessPlatform): Promise<n
   return Number.isFinite(kilobytes) ? kilobytes * 1024 : null
 }
 
-/** The lowest step still over both `free` and the low line: `line`, then each halving; 0 at or over `line`. */
-function diskStep(free: number, line: number, low: number): number {
-  if (free >= line) return 0
-  let step = line
-  while (step / 2 > free && step / 2 > low) step /= 2
-  return step
-}
-
-/** The step a notices file keeps; 0 for a torn or hand-edited one. */
-function keptStep(text: string): number {
-  try {
-    const parsed = DiskNoticeSchema.safeParse(JSON.parse(text))
-    return parsed.success ? parsed.data.step : 0
-  } catch {
-    return 0
-  }
-}
-
 /**
  * `root` walked on a worker (`storage-measure-worker.ts`), for a system without `du`: a file's length rather than its
  * allocated blocks, links and junctions not followed, and a hard-linked file once a walk. What vanished or
@@ -598,6 +580,24 @@ function walk(root: string): Promise<{ total: number; entries: [string, number][
     worker.once("error", (error) => finish(error))
     worker.once("exit", (code) => finish(new Error(`The walk exited with ${code}.`)))
   })
+}
+
+/** The lowest step still over both `free` and the low line: `line`, then each halving; 0 at or over `line`. */
+function diskStep(free: number, line: number, low: number): number {
+  if (free >= line) return 0
+  let step = line
+  while (step / 2 > free && step / 2 > low) step /= 2
+  return step
+}
+
+/** The step a notices file keeps; 0 for a torn or hand-edited one. */
+function keptStep(text: string): number {
+  try {
+    const parsed = DiskNoticeSchema.safeParse(JSON.parse(text))
+    return parsed.success ? parsed.data.step : 0
+  } catch {
+    return 0
+  }
 }
 
 function classBytes(items: readonly ReclaimItem[], kind: ReclaimItem["class"]): number {

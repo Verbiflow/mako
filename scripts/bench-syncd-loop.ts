@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { spawn, type ChildProcess } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -331,7 +332,7 @@ try {
   const liveFrom = (roots[Math.max(0, roots.length - steps - 1)] ?? 0) + 1
   const harness = agy ? "antigravity" : "cursor"
   const chat = agy ? scratchAgy(home, agy, Math.max(1, agy.steps - steps)) : sdk ? scratchSdkAgent(home, { ...sdk, rows: source.rows }, liveFrom, steps) : scratchChat(home, source.rows, source.agentId, liveFrom)
-  const env: NodeJS.ProcessEnv = { ...process.env, ...ON_DEMAND_CATALOG_ENV, HOME: home }
+  const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), ...ON_DEMAND_CATALOG_ENV, HOME: home }
   for (const name of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_DATA_ROOT", "CURSOR_CONFIG_DIR", "GEMINI_HOME", "GEMINI_API_KEY", "MAKO_AGY_DATA_DIRECTORY"]) delete env[name]
   mkdirSync(join(home, ".mako"), { recursive: true })
   const profile = values["cpu-prof"] ? ["--cpu-prof", `--cpu-prof-dir=${resolve(values["cpu-prof"])}`] : []

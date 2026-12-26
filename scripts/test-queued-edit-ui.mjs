@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { isDeepStrictEqual } from "node:util"
 import { spawn } from "node:child_process"
@@ -47,7 +48,7 @@ if (process.versions.electron) {
   // Nothing of the person's: a home of its own for whatever the window reads.
   const home = join(root, "home")
   await mkdir(home, { recursive: true })
-  const env = { ...process.env, HOME: home, MAKO_UI_TEST_ROOT: root, MAKO_UI_TEST_URL: base }
+  const env = { ...withoutAccounts(process.env), HOME: home, MAKO_UI_TEST_ROOT: root, MAKO_UI_TEST_URL: base }
   delete env.ELECTRON_RUN_AS_NODE
   try {
     const child = spawn(resolve("node_modules/.bin/electron"), [root], { stdio: "inherit", env })

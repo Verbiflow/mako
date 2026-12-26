@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { testScratch } from "./lib/test-scratch.mjs"
 import { capturedPage } from "./lib/test-window.mjs"
+import { requireRealModels } from "./lib/real-models.mjs"
+
+requireRealModels("native approval reconciliation", "prompts to real harnesses, signed in as the person")
 
 const nativeStores = new NativeStores(false)
 

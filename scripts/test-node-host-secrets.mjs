@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -35,7 +36,7 @@ const dataRoot = join(root, "data")
 const home = join(root, "home")
 const deskHome = join(root, "desk-home")
 const deskKeychain = join(deskHome, "Library", "Keychains", "scratch.keychain-db")
-const deskSecurity = (...args) => run("security", args, { env: { ...process.env, HOME: deskHome } })
+const deskSecurity = (...args) => run("security", args, { env: { ...withoutAccounts(process.env), HOME: deskHome } })
 const electron = resolve("node_modules/.bin/electron")
 const apiKey = `sk-proof-${randomBytes(24).toString("base64url")}`
 const connection = { provider: "openai", model: "proof-model", contextTokens: 128_000 }
@@ -80,7 +81,7 @@ try {
     executable: resolve("node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"),
     args: [resolve(".")],
     cwd: resolve("."),
-    env: { ...process.env, HOME: home },
+    env: { ...withoutAccounts(process.env), HOME: home },
   })
   const client = crypto.randomUUID()
   const settings = () => invokeRuntime(host.socket, client, "mako:utility-model-settings", [])

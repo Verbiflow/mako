@@ -270,7 +270,7 @@ export class NativeRuns {
     let accountLaunch: AccountLaunch
     let dropped: string[] = []
     try {
-      const launch = await this.host.accounts.launch(harness, process.env, { holder: { kind: "run" } })
+      const launch = await this.host.accounts.launch(harness, process.env, { holder: { kind: "run" }, cwd })
       accountLaunch = launch
       accountHold = launch.hold
       assertPreparation()

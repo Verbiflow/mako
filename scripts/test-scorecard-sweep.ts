@@ -216,7 +216,7 @@ const longer = at(409, 4009, "python.exe", `python.exe ${deviceHome}2\\x.py`)
 assert.deepEqual(pids(lingering([codex, shell, tunnelShell, owner, notes, taskConsole, runnerShell, quoted, bare, longer], dead)), [400, 401, 407, 408], "what names its folder or a path in it, not its runner, log or a longer name")
 // Whatever follows its folder's name in a command line, but more of a name: each of these is a process working in it.
 for (const [line, why] of [
-  [`cmd.exe /d /c "cd /d ${deviceHome}&& npm test"`, "&&"], [`pwsh.exe -Command Set-Location ${deviceHome}; codex exec`, ";"],
+  [`cmd.exe /d /c "cd /d ${deviceHome}&& npm test"`, "&&"], [`pwsh.exe -Command Set-Location ${deviceHome}; npm test`, ";"],
   [`node.exe x.js --dirs=${deviceHome},C:\\other`, ","], [`cmd.exe /c dir ${deviceHome}>out.txt`, ">"], [`tool.exe (${deviceHome})`, ")"],
   [`python.exe -c "import os; os.chdir(r'${deviceHome}')"`, "'"], [`python.exe x.py ${deviceHome} --flag`, "a space"], [`python.exe x.py ${deviceHome}\tx`, "a tab"],
 ] as const) assert.deepEqual(pids(lingering([at(410, 4010, "x.exe", line)], dead)), [410], `its folder followed by ${why}`)

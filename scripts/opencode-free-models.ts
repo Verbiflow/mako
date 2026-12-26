@@ -5,8 +5,8 @@ import { createOpenCodeDriver } from "@mako/host/harnesses/opencode/live-driver"
 import { discoverOpenCodeCatalog } from "@mako/host/harnesses/opencode/profile"
 import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { allowLiveProviderTest } from "./fixtures/live-provider-test.ts"
 import { admitted } from "./fixtures/admitted-start.ts"
+import { assertRealModels } from "./lib/real-models.mjs"
 
 /** How long one model's one-word answer may take. */
 const ANSWER_MS = 90_000
@@ -19,7 +19,8 @@ const ANSWER_MS = 90_000
  * of the catalog's free models, Zen's default first, is asked for one word, until two answer.
  */
 export async function openCodeFreeModels(command: string, env: NodeJS.ProcessEnv, cwd: string): Promise<{ first: string; second: string }> {
-  allowLiveProviderTest(env)
+  // Zen's free models are real models: each is prompted here. The opt-in is this run's, not the child's environment.
+  assertRealModels("listing OpenCode's free models", "one-word prompts to OpenCode Zen's hosted free models")
   const chosen = [env.MAKO_OPENCODE_MODEL, env.MAKO_OPENCODE_SECOND_MODEL]
   if (chosen[0] && chosen[1]) return { first: chosen[0], second: chosen[1] }
   const catalog = await discoverOpenCodeCatalog(command, env, cwd, new OpenCodeServers())

@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { execFile, spawn } from "node:child_process"
 import { once } from "node:events"
 import { existsSync } from "node:fs"
@@ -53,8 +54,8 @@ export async function benchHeadlessHost({ runtime = "node", program, runs = 5, s
   const dataRoot = join(scratch, "data")
   const socket = join(scratch, "host.sock")
   await mkdir(home, { recursive: true })
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    !/^(MAKO_|CLAUDE_|CODEX_HOME|CURSOR_|GROK_|XAI_|npm_|ELECTRON_|NODE_OPTIONS$|VITE_)/.test(name)))
+  const env = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([name]) =>
+    !/^(MAKO_|npm_|ELECTRON_|NODE_OPTIONS$|VITE_)/.test(name)))
   Object.assign(env, {
     HOME: home,
     TMPDIR: join(scratch, "tmp"),

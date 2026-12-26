@@ -31,7 +31,7 @@ import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { admitted } from "./fixtures/admitted-start.ts"
 import { sealedDrivers } from "./fixtures/sealed-drivers.ts"
 import { sandboxed } from "./harness-sandbox.ts"
-import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
+import { pointAt, pointNowhere, SCRIPTED_GETS } from "./scripted-harness-env.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 const args = process.argv.slice(2)
@@ -47,11 +47,13 @@ const CHILD_TASK = "SUBAGENT-TASK: write sub.txt"
 // What Grok says loads, as a launch would ask it: its executable, the sealed home's environment and the folder.
 const timings: Record<string, number> = {}
 await sandboxed("mako-grok-inspect", "grok", async (sandbox) => {
-  const ask = (env: NodeJS.ProcessEnv = sandbox.env) => grokPersonCodeRuns(grokInspect("grok", env, sandbox.project), { servers: [] })
+  // `grok inspect` sends no prompt; pointed at a model nothing answers, so the launch guard lets it run, and a refusal never reads as "unsure".
+  const inspected = { ...sandbox.env, ...pointNowhere("grok").env }
+  const ask = (env: NodeJS.ProcessEnv = inspected) => grokPersonCodeRuns(grokInspect("grok", env, sandbox.project), { servers: [] })
   assert.equal(await ask(), false, "a trusted folder with nothing of the person's: writes can be held")
   // Kept: a second launch in the same folder, nothing Grok reads changed, takes Grok's last answer.
   const answers: GrokAnswers = new Map()
-  const launch = { executable: "grok", env: sandbox.env, cwd: sandbox.project, servers: [] }
+  const launch = { executable: "grok", env: inspected, cwd: sandbox.project, servers: [] }
   let began = performance.now()
   assert.equal(await grokPersonCode(launch, answers), false, "asked of Grok")
   timings.askedMs = Math.round(performance.now() - began)
@@ -65,10 +67,10 @@ await sandboxed("mako-grok-inspect", "grok", async (sandbox) => {
   await writeFile(join(sandbox.project, ".grok", "hooks", "pre.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: ".*", hooks: [{ type: "command", command: "true" }] }] } }))
   assert.equal(await grokPersonCode(launch, answers), true, "a hook added since is asked about again, not read from the kept answer")
   assert.equal(await ask(), true, "a folder Grok doesn't trust reports no hooks, so nothing is held")
-  assert.equal(await ask({ ...sandbox.env, GROK_FOLDER_TRUST: "0" }), true, "trusted, Grok names the person's hooks, and nothing is held")
+  assert.equal(await ask({ ...inspected, GROK_FOLDER_TRUST: "0" }), true, "trusted, Grok names the person's hooks, and nothing is held")
   // A hook file edited in place moves only its own time: the answer is asked again.
   const answersTrusted: GrokAnswers = new Map()
-  const trusted = { ...launch, env: { ...sandbox.env, GROK_FOLDER_TRUST: "0" } }
+  const trusted = { ...launch, env: { ...inspected, GROK_FOLDER_TRUST: "0" } }
   assert.equal(await grokPersonCode(trusted, answersTrusted), true)
   await delay(20)
   writeFileSync(join(sandbox.project, ".grok", "hooks", "pre.json"), JSON.stringify({ hooks: {} }))
