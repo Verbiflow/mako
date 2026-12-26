@@ -662,7 +662,7 @@ console.log("Mako's lines, stops, errors and system lines: one line where a prom
     { type: "user", requestId: "r1", text: "Read the config", stream: frames },
     { type: "text", text: "Reading it.", stream: { ...frames, ranges: [[120, 300]] } },
   ]
-  const streamedLive = entriesToMessages(blocks, { kind: "live", running: false, provider: "codex", cursor: { start: 0, turn: 0, plan: [], offset: 4, token: "view" } }).messages
+  const streamedLive = entriesToMessages(blocks, { kind: "live", running: false, provider: "codex", cursor: { start: 0, plan: [], offset: 4, token: "view" } }).messages
   assert.deepEqual(streamedLive.map((message) => message.origin), [
     { entries: [{ type: "user", stream: frames, at: { kind: "live", index: 4 } }] },
     { entries: [{ type: "text", stream: { ...frames, ranges: [[120, 300]] }, at: { kind: "live", index: 5 } }] },
@@ -793,7 +793,7 @@ console.log("Mako's lines, stops, errors and system lines: one line where a prom
   const line = (words: string) => JSON.stringify({ method: "item/agentMessage/delta", params: { delta: words } })
   const range = (file: string, from: number, words: string) => ({ kind: "range" as const, file, from, to: from + line(words).length, text: line(words) })
   const base = entriesToMessages([{ type: "text", id: "m1", text: first, record: { ranges: [[0, 180]] }, stream: frames(0, 120) }], { kind: "saved", provider: "codex", path: record, token: "view" }).messages
-  const live = entriesToMessages([{ type: "text", text: second, stream: frames(120, 260) }], { kind: "live", running: true, provider: "codex", cursor: { start: 0, turn: 0, plan: [], offset: 4, token: "view" } }).messages
+  const live = entriesToMessages([{ type: "text", text: second, stream: frames(120, 260) }], { kind: "live", running: true, provider: "codex", cursor: { start: 0, plan: [], offset: 4, token: "view" } }).messages
   const body = (entry: (typeof recordedLive)[number], reading: OriginalReading) => renderToStaticMarkup(<OriginalBody reading={read(reading)} recorded={entry} />)
   const side = (html: string, name: string) => text(new RegExp(`<section data-original-side="${name}"[^]*?</section>`).exec(html)?.[0] ?? "")
 

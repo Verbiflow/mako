@@ -27,7 +27,7 @@ interface ProjectionCache {
   input: ProjectionInput
   pending?: PendingPrompt[]
   starting: boolean
-  cursor: { start: number; turn: number; plan: PlanStep[] }
+  cursor: { start: number; plan: PlanStep[] }
   messageStart: number
   exchangeStart: number
   /** The projection's newest turn is one exchange from `cursor.start` on, so the next can re-project only that tail. */
@@ -115,8 +115,7 @@ export function projectLive(
     kind: "live",
     running: snapshot.session.status === "running",
     provider: snapshot.session.harness,
-    cursor: { start: localCovered(snapshot), turn: snapshot.history?.turnStart ?? 0, plan: [],
-      offset: snapshot.history?.blockStart, token: snapshot.history?.token },
+    cursor: { start: localCovered(snapshot), plan: [], offset: snapshot.history?.blockStart, token: snapshot.history?.token },
   })
   const base = snapshot.base
     ? entriesToMessages(snapshot.base.entries, {
@@ -223,11 +222,9 @@ function remember(
     localCovered(input),
     input.blocks.findLastIndex(opensTurn)
   )
-  let turn = previous?.cursor.turn ?? input.history?.turnStart ?? 0
   let plan = previous?.cursor.plan ?? []
   for (let index = previous?.cursor.start ?? localCovered(input); index < start; index++) {
     const block = input.blocks[index]
-    if (isTurnStart(block)) turn++
     if (block?.type === "plan") plan = block.entries
   }
   const opener = input.blocks[start]
@@ -254,7 +251,7 @@ function remember(
     input: { ...input, session: { ...input.session } },
     pending,
     starting,
-    cursor: { start, turn, plan },
+    cursor: { start, plan },
     messageStart,
     tools: toolInputs(result.messages.slice(messageStart)),
     exchangeStart: opened !== undefined

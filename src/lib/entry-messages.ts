@@ -30,8 +30,8 @@ type EntrySource =
       kind: "live"
       running: boolean
       provider?: string
-      /** The first entry this conversion reads, the turn and plan before it, the history window's offset and token. */
-      cursor?: { start: number; turn: number; plan: PlanStep[]; offset?: number; token?: string }
+      /** The first entry this conversion reads, the plan before it, the history window's offset and token. */
+      cursor?: { start: number; plan: PlanStep[]; offset?: number; token?: string }
     }
 
 interface EntryMessages {
@@ -95,7 +95,6 @@ class EntryDrawing {
   private readonly messages: ChatMessage[] = []
   private readonly starts: number[] = []
   private plan: PlanStep[]
-  private turn: number
   private turnProvider: string | undefined
   private reply: Reply | null = null
 
@@ -108,7 +107,6 @@ class EntryDrawing {
     this.path = source.kind === "live" ? undefined : source.path
     this.viewed = Boolean(source.kind === "live" ? cursor?.token : source.token)
     this.plan = cursor?.plan ?? []
-    this.turn = cursor?.turn ?? 0
     this.turnProvider = source.provider
   }
 
@@ -121,7 +119,6 @@ class EntryDrawing {
         case "user": {
           this.close()
           this.turnProvider = entry.provider ?? source.provider
-          if (!entry.steeringFor) this.turn += 1
           const message: ChatMessage = {
             id: live && entry.requestId ? `acp-request-${entry.requestId}` : this.named("user", entry, at),
             role: "user",
@@ -139,7 +136,6 @@ class EntryDrawing {
         }
         case "provider-turn":
           this.turnProvider = source.provider
-          this.turn += 1
           this.marker(entry, at, { label: entry.reason, ...entry.detail !== undefined && { detail: entry.detail }, ...entry.cause && { cause: entry.cause }, ...entry.body && { body: entry.body }, ...entry.tone && { tone: entry.tone }, ...entry.source && { source: entry.source } }, true)
           break
         case "event":
@@ -170,7 +166,7 @@ class EntryDrawing {
           break
         case "tool":
           // A call's blocks are named by the reply that holds them, so it opens first.
-          this.append(entry, at, toolBlocks(entry, this.turn, this.turnProvider, source, this.open(entry, at).message.id))
+          this.append(entry, at, toolBlocks(entry, at, this.turnProvider, source, this.open(entry, at).message.id))
           break
       }
     }
@@ -256,8 +252,9 @@ class EntryDrawing {
 
 /**
  * The harness's own id for the call a transcript row draws: what `toolBlocks`
- * made the row's id from (a live turn's number or a saved message's id, then
- * the entry's). A roster entry names its call by this id (`toolId`).
+ * made the row's id from (a live call's place among the conversation's blocks,
+ * or a saved message's id, then the entry's). A roster entry names its call by
+ * this id (`toolId`).
  */
 export function callEntryId(callId: string): string {
   const live = /^\d+:/.exec(callId)
@@ -267,10 +264,10 @@ export function callEntryId(callId: string): string {
 }
 
 /** A call and, once it returned or is shown cut short, its result. */
-function toolBlocks(entry: EntryOf<"tool">, turn: number, provider: string | undefined, source: EntrySource, message: string): Block[] {
+function toolBlocks(entry: EntryOf<"tool">, place: number, provider: string | undefined, source: EntrySource, message: string): Block[] {
   const live = source.kind === "live"
   const tool = entryToolIdentity(entry, provider)
-  const id = live ? `${turn}:${entry.id}` : `${message}-tool-${entry.id}`
+  const id = live ? `${place}:${entry.id}` : `${message}-tool-${entry.id}`
   const call: Block = { type: "toolCall", id, name: tool.name, tool, arguments: tool.input ?? entry.input }
   if (entry.toolKind) call.kind = entry.toolKind
   if (entry.at !== undefined) call.at = entry.at
