@@ -3,6 +3,7 @@ import { RecipeRefresh } from "./setup-runs.js"
 import type { PriorityClass } from "../contracts/leases.js"
 import { AppDataRetention } from "./app-data-retention.js"
 import { ColdWorktrees } from "./cold-worktrees.js"
+import { openFilePaths } from "./open-files.js"
 import { ColdCheckpoints, retiredCounts, savedWorktrees, type ColdAccountReader } from "./cold-checkpoint-store.js"
 import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
@@ -394,17 +395,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     if (onWindows()) throw new Error("Open-file inspection is unavailable on Windows.")
     const { stdout, stderr } = await reader.run("lsof", ["-nP", "-F0n", "-u", String(process.getuid?.())], { timeout: 10_000, maxBuffer: 32 * 1024 * 1024 })
     if (stderr.trim() || !stdout.trim()) throw new Error("Open-file inspection was incomplete.")
-    const paths: string[] = []
-    let processKnown = false
-    for (const raw of stdout.split("\0")) {
-      const field = raw.replace(/^\n/, "")
-      if (/^p[1-9]\d*$/.test(field)) processKnown = true
-      else if (field.startsWith("n") && processKnown) {
-        if (field.startsWith("n/")) paths.push(field.slice(1).replace(/ \(deleted\)$/, ""))
-      } else if (field.startsWith("f") && field !== "fNOFD") continue
-      else if (field.trim()) throw new Error("Open-file inspection was incomplete.")
-    }
-    return paths
+    return openFilePaths(stdout)
   }
 
   // The retention passes' walks of whole trees share one worker, off the main thread.

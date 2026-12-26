@@ -6,19 +6,9 @@ import { SnapshotCatalogWriter } from "./snapshot-catalog-writer.js"
 import type { SnapshotSettlement } from "../contracts/snapshot-budget.js"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync } from "node:fs"
-import { removeTree } from "../base/physical-files.js"
+import { diskFiles, removeTree } from "../base/physical-files.js"
 import { present } from "../base/present.js"
-import {
-  copyFile,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  readdir,
-  rename,
-  rm,
-} from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -61,6 +51,11 @@ import {
 import { copyGitIndex } from "./index-copy.js"
 import type { FileHistory, HistoryMark, HistoryRead } from "./live-history.js"
 import { gitRoot } from "../tools/index.js"
+
+// What a checkpoint reads of the checkout, the disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs`
+// opens an untracked `.asar` it meets as a folder, and keeps it open. Its own records keep `node:fs`.
+const { lstat, readdir, realpath } = diskFiles
+
 const OperationSchema = z.lazy(() => z.object({
   plan: RewindPlanSchema,
   backupId: z.string().uuid(),

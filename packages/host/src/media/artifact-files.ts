@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto"
-import { createReadStream } from "node:fs"
-import { lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, relative, sep } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -16,6 +14,12 @@ import { errorMessage } from "../base/error-message.js"
 import { z } from "zod"
 import { onMac } from "../base/platform.js"
 import { statedWrites } from "@mako/sessions/tool-effects"
+import { disk, diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { createReadStream } = disk
+const { lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } = diskFiles
 
 /** One file's bytes as they're sent and checked: its SHA-256, CRC-32, and, past one part, each part's SHA-256. */
 export type Measured = { bytes: number; sha256: string; crc32: number; parts?: string[] }

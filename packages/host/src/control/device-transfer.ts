@@ -2,11 +2,15 @@ import { ScratchReceiver, type Capacity } from "./device-transfer-receive.js"
 import { digest, SCRATCH_WINDOW, ScratchSource, type Check, type Receive } from "./device-transfer-scratch.js"
 import { createHash, randomUUID } from "node:crypto"
 import type { Stats } from "node:fs"
-import { lstat, mkdir, open, readdir, readlink, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { MAX_CHUNK, MAX_ENTRIES, MAX_PIECES, MIN_CHUNK, TransferTree, pageOf, type Entry, type ManifestPage, type Piece } from "./device-transfer-manifest.js"
 import { checkParents, destination, existing, portable, statKey, writeTransfer } from "./device-transfer-write.js"
 import { mapLimit } from "@mako/protocol/map-limit"
+import { diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstat, mkdir, open, readdir, readlink, rename, rm, stat, writeFile } = diskFiles
 export { EntriesSchema, EntrySchema, MANIFEST_PAGE, pageOf, type Entry, type ManifestPage, type Piece } from "./device-transfer-manifest.js"
 
 /*

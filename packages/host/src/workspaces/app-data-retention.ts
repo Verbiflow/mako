@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto"
-import { lstat, readdir, rename } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ReclaimClass, ReclaimItem } from "../contracts/storage.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { hostLog } from "../base/host-log.js"
-import { removeTree } from "../base/physical-files.js"
+import { diskFiles, removeTree } from "../base/physical-files.js"
 import { OpenFileIndex } from "./open-file-index.js"
 import { TreeWalks, type FolderFacts } from "./tree-walks.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstat, readdir, rename } = diskFiles
 
 /** How many entries a look for recent writes reads in one folder before it judges by those it read. */
 const RECENT_WALK_LIMIT = 20_000

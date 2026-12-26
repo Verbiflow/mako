@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import assert from "node:assert/strict"
 import { packArchive } from "./lib/pack-archive.mjs"
 import { copyBuildSource, verifyLocalCandidate } from "@mako/host/application/local-updates"
-import { physicalFiles } from "@mako/host/base/physical-files"
+import { diskFiles } from "@mako/host/base/physical-files"
 import { runElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
@@ -16,10 +16,9 @@ async function check() {
   const checkout = join(root, "source")
   await mkdir(checkout)
   try {
-    const files = await physicalFiles()
     if (process.env.MAKO_COPY_TEST_APP) {
       const candidate = join(checkout, "Mako.app")
-      await files.cp(source, candidate, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
+      await diskFiles.cp(source, candidate, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
       const build = await verifyLocalCandidate(candidate, process.env.MAKO_COPY_TEST_IDENTITY)
       const installer = await readFile(join(candidate, "Contents/Resources/app.asar/node_modules/@mako/host/dist/application/local-update-installer.js"))
       await writeFile(join(checkout, "installer.mjs"), installer)
@@ -29,15 +28,15 @@ async function check() {
     }
     await copyBuildSource(source, checkout)
     const archive = "node_modules/electron/dist/Electron.app/Contents/Resources/default_app.asar"
-    assert.equal((await files.lstat(join(checkout, archive))).isFile(), true)
-    assert.deepEqual(await files.readFile(join(checkout, archive)), await files.readFile(join(source, archive)))
-    for (const omitted of ["packages/site/.env.local", "packages/site/.next", "packages/site/.eve", "packages/site/.output"]) await assert.rejects(files.lstat(join(checkout, omitted)), { code: "ENOENT" })
+    assert.equal((await diskFiles.lstat(join(checkout, archive))).isFile(), true)
+    assert.deepEqual(await diskFiles.readFile(join(checkout, archive)), await diskFiles.readFile(join(source, archive)))
+    for (const omitted of ["packages/site/.env.local", "packages/site/.next", "packages/site/.eve", "packages/site/.output"]) await assert.rejects(diskFiles.lstat(join(checkout, omitted)), { code: "ENOENT" })
     console.log("Electron checkout copy preserves exact ASAR bytes and excludes nested environment files and build caches")
   } catch (error) {
     console.error(JSON.stringify({ message: error.message, code: error.code, syscall: error.syscall, path: error.path, dest: error.dest }, null, 2))
     process.exitCode = 1
   } finally {
-    await (await physicalFiles()).rm(checkout, { recursive: true, force: true })
+    await diskFiles.rm(checkout, { recursive: true, force: true })
   }
 }
 if (process.versions.electron) {

@@ -1,6 +1,6 @@
 import { hostCommand } from "../base/host-command.js"
 import { constants } from "node:fs"
-import { physicalFiles } from "../base/physical-files.js"
+import { diskFiles } from "../base/physical-files.js"
 import {
   lstat,
   mkdir,
@@ -148,7 +148,7 @@ export async function ensureBuildSpace(
  * copies, `node_modules` included, as if none of it were there yet.
  */
 export async function buildCopyBytes(source: string): Promise<number> {
-  const files = await physicalFiles()
+  const files = diskFiles
   let total = 0
   const visit = async (dir: string, top: boolean): Promise<void> => {
     const entries = await files.readdir(dir, { withFileTypes: true }).catch(() => [])
@@ -378,7 +378,7 @@ export class LocalUpdates {
 
   /** The ready build is no longer one to keep: another build started, the source changed, or it's the one running. */
   private async forgetReady(): Promise<void> {
-    await (await physicalFiles()).rm(join(this.root, READY), { force: true }).catch(() => undefined)
+    await diskFiles.rm(join(this.root, READY), { force: true }).catch(() => undefined)
   }
 
   snapshot() {
@@ -429,7 +429,7 @@ export class LocalUpdates {
   private async pruneBuilds(): Promise<string[]> {
     const removed: string[] = []
     const names: string[] = await readdir(this.root).catch(() => [])
-    const files = await physicalFiles()
+    const files = diskFiles
     for (const name of names) {
       if (!/^build-[A-Za-z0-9]+$/.test(name)) continue
       const path = join(this.root, name)
@@ -465,7 +465,7 @@ export class LocalUpdates {
       const aside = join(this.root, `.retiring-${name}-${randomUUID()}`)
       try {
         await rename(path, aside)
-        await (await physicalFiles()).rm(aside, { recursive: true, force: true })
+        await diskFiles.rm(aside, { recursive: true, force: true })
         removed.push(path)
       } catch (error) {
         kept += 1
@@ -734,7 +734,7 @@ export class LocalUpdates {
         await unregisterBundle(
           join(this.preparedRoot, "output/mac-arm64/Mako.app")
         )
-        await (await physicalFiles()).rm(this.preparedRoot, { recursive: true, force: true })
+        await diskFiles.rm(this.preparedRoot, { recursive: true, force: true })
       }
       this.preparedRoot = job
       this.candidate = candidate
@@ -752,7 +752,7 @@ export class LocalUpdates {
     } finally {
       if (this.preparedRoot !== job) {
         await unregisterBundle(join(output, "mac-arm64/Mako.app"))
-        await (await physicalFiles()).rm(job, { recursive: true, force: true })
+        await diskFiles.rm(job, { recursive: true, force: true })
       }
     }
   }
@@ -793,7 +793,7 @@ export async function runUpdateChecks(run: UpdateCheckRun): Promise<UnsurePerfor
  */
 async function checkPerformance(npm: string, checkout: string, script: string, env: NodeJS.ProcessEnv, folder: string, revision: string | undefined): Promise<UnsurePerformance | undefined> {
   const file = join(folder, VERDICTS)
-  await (await physicalFiles()).rm(file, { force: true })
+  await diskFiles.rm(file, { force: true })
   const started = Date.now()
   let failure: Error | undefined
   try {
@@ -865,7 +865,7 @@ const buildSourceFilter = (path: string) => {
 }
 
 async function entrySignature(
-  files: Awaited<ReturnType<typeof physicalFiles>>,
+  files: typeof diskFiles,
   path: string,
   entry: { isSymbolicLink(): boolean; isDirectory(): boolean }
 ): Promise<string> {
@@ -883,7 +883,7 @@ async function entrySignature(
  * and the per-name filter at every level below.
  */
 async function scanBuildSource(
-  files: Awaited<ReturnType<typeof physicalFiles>>,
+  files: typeof diskFiles,
   source: string
 ): Promise<Map<string, string>> {
   const entries = new Map<string, string>()
@@ -929,7 +929,7 @@ export async function syncBuildCheckout(
   source: string,
   checkout: string
 ): Promise<string> {
-  const files = await physicalFiles()
+  const files = diskFiles
   let manifest: BuildSyncManifest | null = await files
     .readFile(join(checkout, SYNC_MANIFEST), "utf8")
     .then((text) => syncManifestSchema.parse(JSON.parse(text)))
@@ -1026,7 +1026,7 @@ export async function syncBuildCheckout(
   return fingerprint.update(`deps ${deps}`).digest("hex")
 }
 
-async function checkLink(files: Awaited<ReturnType<typeof physicalFiles>>, root: string, link: string): Promise<void> {
+async function checkLink(files: typeof diskFiles, root: string, link: string): Promise<void> {
   const resolved = await files.realpath(link).catch(() => null)
   if (resolved && resolved !== root && !resolved.startsWith(`${root}/`))
     throw new StepError("copying", `The dependency link ${relative(root, link)} leaves the private build copy.`, { blame: "checkout", next: "Run npm install in the source checkout, then build again." })
@@ -1034,7 +1034,7 @@ async function checkLink(files: Awaited<ReturnType<typeof physicalFiles>>, root:
 
 /** Every link under `folder`'s node_modules resolves inside `folder`. */
 async function checkDependencyLinks(folder: string): Promise<void> {
-  const files = await physicalFiles()
+  const files = diskFiles
   const root = await files.realpath(folder)
   const pending = [join(root, "node_modules")]
   while (pending.length) {
@@ -1067,7 +1067,7 @@ export async function copyBuildSource(
   source: string,
   checkout: string
 ): Promise<void> {
-  const files = await physicalFiles()
+  const files = diskFiles
   const filter = (path: string) => {
     const name = basename(path)
     return !name.startsWith(".env") && !buildCaches.has(name) && !name.endsWith(".tsbuildinfo")

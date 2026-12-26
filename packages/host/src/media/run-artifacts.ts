@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto"
-import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { z } from "zod"
 import { basename, extname, join, normalize } from "node:path"
 import type { Entry } from "@mako/sessions/entries"
@@ -18,6 +17,11 @@ import { EMBEDDED, recordCheck } from "./conversation-media.js"
 import { evidenceStat, localEvidencePath, snapshot } from "./evidence-file.js"
 import { onMac, onWindows } from "../base/platform.js"
 import type { TurnMedia } from "./turn-media.js"
+import { diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } = diskFiles
 
 /**
  * What a turn produced, copied to the account's durable storage as the turn ends (`@mako/protocol/run-artifacts`), for

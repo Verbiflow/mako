@@ -1,6 +1,5 @@
 import type { ChildProcess } from "node:child_process"
 import type { Dirent } from "node:fs"
-import { lstat, mkdir, readdir, readFile, realpath, rm, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { parseGitConfig } from "@mako/git"
@@ -35,6 +34,11 @@ import {
   type FoundCheckoutsRequest,
 } from "../contracts/projects.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstat, mkdir, readdir, readFile, realpath, rm, stat } = diskFiles
 
 /** Folders a typed path lists at most: more than a palette shows. */
 const BROWSE_LIMIT = 60

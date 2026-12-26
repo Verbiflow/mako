@@ -342,6 +342,37 @@ test("a finished Fin keeps its build output while the Thread that started it wor
   assert.equal(await exists(join(repo, "target")), false, "finished long enough, with its starting Thread idle: it goes")
 })
 
+test("a Fin held because a file is open in its checkout stays held so when the Thread that started it works: Remove isn't offered bytes it can't free", async () => {
+  const repo = await repository("fin-open-then-starter")
+  await cache(join(repo, "target"))
+  const thread = id()
+  const world: World = { thread, repositories: [repo], starter: id(), starterQuiet: true, readings: finReadings(thread, { finishedAt: LONG_AGO }), openFiles: [join(repo, "target", "debug", "mako")] }
+  const { done } = pass(world)
+  let { report } = await done.run("done")
+  assert.equal(report.held[0]?.hold, "in use", "a file open in it holds it")
+  assert.equal(done.removableBytes(), 0)
+
+  // The next pass knows without reading its folders that the Thread that started it works. That's true too, but the
+  // file still open is why the person's Remove couldn't take it either.
+  world.starterQuiet = false
+  ;({ report } = await done.run("done"))
+  assert.equal(report.held[0]?.hold, "in use", "the file still open keeps the hold its folders gave")
+  assert.equal(report.held[0]?.reason, "A process has its checkout open.")
+  assert.equal(done.removableBytes(), 0, "so Maintenance offers nothing to remove")
+
+  // The file closes while the Thread that started it still works: what holds it now is what the person may waive.
+  world.openFiles = []
+  ;({ report } = await done.run("done"))
+  assert.equal(report.held[0]?.hold, "starter working", "a hold that's over isn't kept")
+  assert.ok(done.removableBytes() >= 60 * MB, "and Maintenance offers what Remove can free")
+
+  // Once the Thread that started it is idle, it goes.
+  world.starterQuiet = true
+  ;({ report } = await done.run("done"))
+  assert.equal(report.held.length, 0)
+  assert.equal(await exists(join(repo, "target")), false)
+})
+
 test("the person's Remove takes a finished Fin's build output while the Thread that started it works", async () => {
   const repo = await repository("fin-starter-working-remove")
   await cache(join(repo, "target"))

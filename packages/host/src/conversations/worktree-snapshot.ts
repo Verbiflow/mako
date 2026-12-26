@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto"
-import { lstat, realpath } from "node:fs/promises"
 import { basename, dirname, join, relative, sep } from "node:path"
 import { locate, type Git } from "@mako/git"
 import { CHECKPOINT_HEAVY_FOLDERS, namedLikeSecret } from "@mako/protocol/device-checkpoints"
@@ -14,6 +13,11 @@ import { discoverRepositories } from "../git/index.js"
 import { openConfined, readBlobs, secretPath, verifyReturningWorktree } from "../workspaces/index.js"
 import { projectOrigins } from "./synced-project.js"
 import { checkProjectFolder, checkProjectLinks, checkProjectSlots } from "./device-project.js"
+import { diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstat, realpath } = diskFiles
 
 export const snapshotChannel = "mako:peer-worktree-snapshot-v1"
 export { SYNC_WINDOW_MS as snapshotWindow } from "../contracts/sync-window.js"

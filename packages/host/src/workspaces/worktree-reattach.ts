@@ -1,13 +1,17 @@
 import { randomBytes } from "node:crypto"
-import { constants } from "node:fs"
 import { present } from "../base/present.js"
-import { access, lstat, mkdir, opendir, readdir, readFile, readlink, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve, sep } from "node:path"
 import { commonDirOf, fileStamp, PARALLEL_CHECKOUT, personalGitConfigFiles, type Git } from "@mako/git"
 import { sameFolder } from "../base/real-folders.js"
 import { endChildInput } from "@mako/sessions/child-input"
 import { hostCommand } from "../base/host-command.js"
 import type { ReturnProjectMissing } from "../contracts/cloud-threads.js"
+import { disk, diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { constants } = disk
+const { access, lstat, mkdir, opendir, readdir, readFile, readlink, rename, rm, writeFile } = diskFiles
 
 /**
  * A Thread's worktree that can't take the Thread back, because the project it was made from isn't on this Mac (moved or

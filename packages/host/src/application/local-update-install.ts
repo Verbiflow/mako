@@ -7,7 +7,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises"
-import { physicalFiles } from "../base/physical-files.js"
+import { diskFiles } from "../base/physical-files.js"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { cloneFolder } from "@mako/lazy/clone-file"
@@ -34,7 +34,7 @@ export async function prepareLocalInstall(
   const staging = await mkdtemp(join(dirname(target), ".mako-update-"))
   const app = join(staging, "Mako.app")
   // The app is over 800 MB. An ordinary copy wrote it all again for each update.
-  await cloneFolder(candidate.app, app, await physicalFiles())
+  await cloneFolder(candidate.app, app, diskFiles)
   const build = await verifyLocalCandidate(app, candidate.identity)
   const script = join(staging, "installer.mjs")
   await writeFile(script, await readFile(join(dirname(fileURLToPath(import.meta.url)), "local-update-installer.js")), { mode: 0o600 })

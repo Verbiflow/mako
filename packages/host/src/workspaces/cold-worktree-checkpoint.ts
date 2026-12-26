@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto"
-import { lstat, opendir, realpath } from "node:fs/promises"
 import { isAbsolute, join, sep } from "node:path"
 import { relativeInFolder } from "../base/real-folders.js"
 import { z } from "zod"
@@ -9,6 +8,11 @@ import { PROJECT_CHECKOUT_FILE, projectCheckoutText, type ThreadWorktree } from 
 import { copyBytes } from "./cloud-carry-read.js"
 import { captureMoveCheckpoint, MoveCheckpointError, verifyReturningWorktree, type CheckpointTrees, type KeptIndex } from "./move-checkpoint.js"
 import { rebuildable, type Rebuildable } from "./worktree-rebuildable.js"
+import { diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstat, opendir, realpath } = diskFiles
 
 type Repository = Pick<ThreadWorktree, "path" | "repoRoot">
 /** What a checkpoint left out, at most `LEFT_OUT_LISTED` of them by name, and how many in all. */

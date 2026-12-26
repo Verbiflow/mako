@@ -1,10 +1,14 @@
 import { grepMatches, listFileStates, type Git, type GrepMatch } from "@mako/git"
-import { constants } from "node:fs"
-import { lstat, open, readdir, realpath, stat } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import { FileIndexCore, type FileFindResults, type FileFolders, type FileFoldersOptions, type FileGrepOptions, type FileGrepResults } from "../contracts/file-index.js"
 import type { FileMatches, GitStatus, WorkspaceFile } from "../contracts/git-workspace-search.js"
 import type { TreeWatch } from "./tree-watcher.js"
+import { disk, diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { constants } = disk
+const { lstat, open, readdir, realpath, stat } = diskFiles
 
 /** Ceilings for the walk of a folder that isn't a repository, so a stray home folder can't hang the view. */
 const WALK_MAX_DEPTH = 8

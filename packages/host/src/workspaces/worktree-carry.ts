@@ -1,9 +1,7 @@
 import { hostCommand } from "../base/host-command.js"
 import { randomUUID } from "node:crypto"
-import { constants } from "node:fs"
-import { removeTree } from "../base/physical-files.js"
+import { disk, diskFiles, removeTree } from "../base/physical-files.js"
 import { present, presentOnly } from "../base/present.js"
-import { copyFile, cp, link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { belowAgents } from "../base/background-priority.js"
@@ -14,7 +12,6 @@ import { inputsDigest, type CarryEntry, type PrepareStep, type Recipe } from "./
 import { discoverRepositories } from "../git/index.js"
 import type { Git } from "@mako/git"
 import { onWindows, onLinux, onMac } from "../base/platform.js"
-import { physicalFiles } from "../base/physical-files.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import type { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { errorMessage } from "../base/error-message.js"
@@ -22,6 +19,11 @@ import { hostWarn } from "../base/host-log.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { cloneFile } from "@mako/lazy/clone-file"
 import { linkEntry as linkTo } from "../base/links.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { constants } = disk
+const { copyFile, cp, link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } = diskFiles
 
 const execute = hostCommand
 
@@ -323,7 +325,7 @@ async function pruneClone(clone: string, entry: string, stale: readonly string[]
       }
     }
     // Electron's own `node:fs` reads an `.asar` as a folder and can't remove one (`node_modules/electron` has it).
-    await (await physicalFiles()).rm(join(clone, path), { recursive: true, force: true })
+    await diskFiles.rm(join(clone, path), { recursive: true, force: true })
   })
 }
 

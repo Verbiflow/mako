@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto"
-import { lstat, mkdir, readdir, realpath, rename, rmdir, unlink } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type { Git } from "@mako/git"
 import { PROJECT_CHECKOUT_FILE, type RetiredRepository, type RetiredWorktree } from "../contracts/thread-worktrees.js"
@@ -7,6 +6,11 @@ import { copyBytes } from "./cloud-carry-read.js"
 import { isProjectMarker } from "./cold-worktree-checkpoint.js"
 import { pruneEmpty } from "./worktree-move.js"
 import { sourcePresent, verifySource } from "./worktree-sources.js"
+import { diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstat, mkdir, readdir, realpath, rename, rmdir, unlink } = diskFiles
 
 /** The folder is also the crash guard. It lives outside the trash and spare sweeps. */
 export function coldHolding(path: string): string {

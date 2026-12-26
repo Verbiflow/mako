@@ -1,6 +1,5 @@
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { createHash } from "node:crypto"
-import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir } from "node:fs/promises"
 import { isAbsolute, join, relative } from "node:path"
 import type { Git } from "@mako/git"
 import type { BorrowAnswer, BorrowPush, Borrower, Grant, Kind, Mode, Need, Refusal, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
@@ -8,6 +7,11 @@ import { LocalBorrowing, type LocalBorrowingOptions, type SourceFn } from "../ba
 import { bringFiles, carryFiles, withInstructionFiles, ignoredEntries, matchedEntries, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import { readProjectRecipe, recipeFingerprint, type CarryEntry, type RecipeApprovalCheck } from "./thread-recipe.js"
+import { diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstat, mkdir, readFile, readdir, realpath, rm, rmdir } = diskFiles
 
 /**
  * A worktree's files from its project's main checkout, as borrowing: the recipe's `carry` and `worktree_bring` are

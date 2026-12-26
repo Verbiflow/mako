@@ -1,6 +1,10 @@
-import { readdir, realpath, stat } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
 import type { Git } from "@mako/git"
+import { diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { readdir, realpath, stat } = diskFiles
 
 /** Polling spends at most one part in this many of the time between polls. */
 const DUTY = 20

@@ -1,15 +1,18 @@
 import { randomUUID } from "node:crypto"
 import type { BigIntStats } from "node:fs"
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir } from "node:fs/promises"
 import { dirname, join, sep } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { removeTree } from "../base/physical-files.js"
+import { diskFiles, removeTree } from "../base/physical-files.js"
 import { edgeStopped } from "../contracts/agents.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { ThreadScratchEntry, ThreadScratchReport, ThreadScratchSettings } from "../contracts/thread-scratch.js"
 import { SCRATCH_BUDGET_QUIET_MS, type ReclaimItem, type ScratchBudget } from "../contracts/storage.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir } = diskFiles
 
 export const SCRATCH_PASS_MS = 60 * 60_000
 export const ThreadScratchSettingsSchema = z.lazy(() => z.object({

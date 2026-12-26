@@ -33,6 +33,39 @@ const shipped = (path) => SOURCE.test(path) && /^(src|electron|packages\/[^/]+\/
 /** A harness's own folder, where its wire syntax and paths belong. */
 const harnessFolder = (path) => /^packages\/(host\/src\/harnesses\/[^/]+\/|sessions\/src\/harnesses\/)/.test(path)
 
+/**
+ * The host's walks, measures and reads of folders Mako doesn't own (checkouts, scratch, caches, artifacts, the person's
+ * home), which read through `base/physical-files.ts`: Electron's `node:fs` opens every `.asar` they meet and keeps it open.
+ */
+const DISK_READERS = new Set([
+  "packages/host/src/base/checkout-since.ts",
+  "packages/host/src/control/device-transfer.ts",
+  "packages/host/src/conversations/cloud-checkpoints.ts",
+  "packages/host/src/conversations/worktree-snapshot.ts",
+  "packages/host/src/media/artifact-files.ts",
+  "packages/host/src/media/machine-artifacts.ts",
+  "packages/host/src/media/run-artifacts.ts",
+  "packages/host/src/usage/storage-measure-worker.ts",
+  "packages/host/src/usage/storage.ts",
+  "packages/host/src/workspaces/app-data-retention.ts",
+  "packages/host/src/workspaces/build-caches.ts",
+  "packages/host/src/workspaces/checkout-borrowing.ts",
+  "packages/host/src/workspaces/cloud-carry-read.ts",
+  "packages/host/src/workspaces/cold-removal.ts",
+  "packages/host/src/workspaces/cold-worktree-checkpoint.ts",
+  "packages/host/src/workspaces/file-index.ts",
+  "packages/host/src/workspaces/move-carry.ts",
+  "packages/host/src/workspaces/move-checkpoint.ts",
+  "packages/host/src/workspaces/project-folders.ts",
+  "packages/host/src/workspaces/thread-scratch.ts",
+  "packages/host/src/workspaces/tree-poll.ts",
+  "packages/host/src/workspaces/tree-walk-worker.ts",
+  "packages/host/src/workspaces/tree-watcher.ts",
+  "packages/host/src/workspaces/worktree-carry.ts",
+  "packages/host/src/workspaces/worktree-reattach.ts",
+  "packages/host/src/workspaces/worktree-retention.ts",
+])
+
 export const RULES = [
   {
     id: "no-provider-id-branches",
@@ -64,6 +97,12 @@ export const RULES = [
     files: shipped,
     pattern: /["']mako:pi[:"'-]|\bPi(?:Provider|Bridge|Runtime|Session|Harness)\b|\b(?:provider|harness)\s*(?:===?|:)\s*["']pi["']/g,
     message: "Mako has no embedded runtime: never expose Pi as a provider, bridge, IPC namespace, message type, UI label or native path.",
+  },
+  {
+    id: "walks-read-the-disk",
+    files: (path) => DISK_READERS.has(path),
+    pattern: /^import\s+(?!type\b)[^\n]*\bfrom\s+["']node:fs(?:\/promises)?["']/g,
+    message: "This module walks or measures folders Mako doesn't own: read them through disk or diskFiles (base/physical-files.ts). Under Electron's Node, node:fs opens every .asar a read meets and keeps it open, so the host held checkouts in use itself.",
   },
 ]
 
@@ -133,6 +172,7 @@ function selfTest() {
     "src/lib/hosted.ts": `import { plan } from "../../mako-backend/plans"`,
     "electron/channels.ts": `const channel = "mako:pi-prompt"\nif (provider === "pi") legacy()`,
     "src/state/clean.ts": `const label = harnessLabel(harness)\nconst api = "mako:pick-folder"`,
+    "packages/host/src/workspaces/tree-walk-worker.ts": `import { lstat } from "node:fs/promises"\nimport type { Stats } from "node:fs"\nimport { disk } from "../base/physical-files.js"`,
   }
   const { counts } = scan(Object.keys(files), (path) => files[path])
   assert(counts["no-provider-id-branches"]["src/state/model.ts"] === 2, "a shared file's comparison and case label are flagged")
@@ -144,6 +184,7 @@ function selfTest() {
   assert(counts["no-hosted-imports"]["src/lib/hosted.ts"] === 1, "an import from mako-backend is flagged")
   assert(counts["no-pi-provider"]["electron/channels.ts"] === 2, "a Pi channel and a Pi provider id are flagged")
   assert(Object.values(counts).every((byFile) => !byFile["src/state/clean.ts"]), "clean code passes, mako:pick-folder included")
+  assert(counts["walks-read-the-disk"]["packages/host/src/workspaces/tree-walk-worker.ts"] === 1, "a walker's node:fs import is flagged; its type import isn't")
   const problems = compare({ "no-provider-id-branches": { "a.ts": 2, "b.ts": 1 } }, { "no-provider-id-branches": { "a.ts": 1, "b.ts": 3 } }, [RULES[0]])
   assert(problems.some((problem) => problem.kind === "new" && problem.path === "a.ts"), "a file past its baseline fails")
   assert(problems.some((problem) => problem.kind === "stale" && problem.path === "b.ts"), "a file under its baseline asks for it lowered")
