@@ -54,7 +54,10 @@ interface Deps {
    * last before each rename, since it may start while open files and Git are read.
    */
   othersAtWork(path: string, thread: ThreadId): string | undefined
-  /** Every open file here; absent on Windows, where renaming a folder with a file open in it is refused instead. */
+  /**
+   * Every open file here, and every process's working folder; absent on Windows, where renaming a folder with a file
+   * open in it is refused instead.
+   */
   openFiles?(): Promise<string[]>
   title(thread: ThreadId): string | undefined
   changed(report: DoneBuildsReport): void
@@ -78,6 +81,9 @@ const HOLD_WORDS = {
 function holdWords(hold: DoneBuildHold, rest: RestingThread): string {
   return hold === "just done" && rest.finished ? "It finished a moment ago." : HOLD_WORDS[hold]
 }
+
+/** Whether `path` is `folder` or inside it, as open-file paths are spelled. */
+const inside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}${sep}`)
 
 /** A folder that no longer qualifies just before it's moved: it, and the rest of its unit, simply stay. */
 class NoLongerStands extends Error {}
@@ -221,6 +227,7 @@ export class DoneBuildOutput {
         if (users.length) hold("in use", `Its checkout is open in ${users[0]}.`)
       }
     }
+    const roots = [...new Set([places.checkout, places.scratch, ...places.repositories.map(({ path }) => path)].filter((path): path is string => path !== undefined))]
     await guard()
     for (const unit of new Set(caches.map((entry) => entry.unit))) {
       // The unit measured afresh (the walk is slow), then everything quick looked at again just before it's moved
@@ -235,7 +242,11 @@ export class DoneBuildOutput {
         await guard()
         const open = await this.#deps.openFiles?.().catch(() => null)
         if (open === null) hold("in use", "Which files are open couldn't be read.")
-        if (open?.some((file) => file === cache.path || file.startsWith(`${cache.path}${sep}`))) hold("in use", "A process has a file open in it.")
+        if (open?.some((file) => inside(file, cache.path))) hold("in use", "A process has a file open in it.")
+        // A command the starting Thread runs in the checkout (`cd <checkout> && node check.mjs`) may hold nothing open
+        // in the cache between imports, but its working folder is in the checkout: as worktree retirement does,
+        // anything open anywhere in it keeps every cache.
+        if (open?.some((file) => roots.some((root) => inside(file, root)))) hold("in use", "A process has its checkout open.")
         const kept = await cacheStands(this.#deps.git, cache)
         if (kept) throw new NoLongerStands(kept)
       }
@@ -282,12 +293,13 @@ export class DoneBuildOutput {
    * that only finished, its starting Thread's turn, since that Thread may still build in it before it lands the work.
    * A Done mark or an archive says the work is over, so neither waits on the starting Thread: one that started a
    * hundred Fins works nearly all the time, and its Done Fins' caches stayed for good. A starting Thread actually in
-   * the checkout is still caught, by who has it open and which files are open, just before each folder goes.
+   * the checkout is still caught, by who has it open and which files and working folders are open in it, just before
+   * each folder goes. Where open files can't be read (Windows), a Done Fin waits on its starting Thread as before.
    */
   #holdNow(rest: RestingThread, trigger: "done" | "person"): DoneBuildHold | undefined {
     const { thread, since } = rest
     if (!this.#deps.stillResting(thread, since) || this.#deps.quietAt(thread) === undefined) return "working"
-    const starter = rest.finished ? this.#deps.starter(thread) : undefined
+    const starter = rest.finished || !this.#deps.openFiles ? this.#deps.starter(thread) : undefined
     if (trigger === "done" && starter && this.#deps.quietAt(starter) === undefined) return "starter working"
     if (trigger === "done" && this.#now() - since < DONE_FREES_AFTER_MS) return "just done"
     return undefined

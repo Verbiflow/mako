@@ -82,6 +82,8 @@ interface World {
   /** The main checkout each repository is a linked worktree of, as Mako's worktree rows say. */
   main?: Record<string, string>
   openFiles?: string[]
+  /** Open files can't be read here, as on Windows. */
+  noOpenFiles?: boolean
   /** Runs as open files are read, the last wait before a rename. */
   onOpenFiles?: () => void
   /** Another Thread at work sharing the checkout, as Mako's rows say. */
@@ -127,7 +129,7 @@ function pass(world: World) {
     starter: () => world.starter,
     using: async () => world.using ?? [],
     othersAtWork: () => ++othersRead >= (world.othersAtWorkFrom ?? Infinity) ? "another Thread at work" : world.othersAtWork,
-    openFiles: async () => { world.onOpenFiles?.(); return world.openFiles ?? [] },
+    ...!world.noOpenFiles && { openFiles: async () => { world.onOpenFiles?.(); return world.openFiles ?? [] } },
     title: () => "Rust port",
     changed: (report) => reports.push(report),
   })
@@ -239,6 +241,24 @@ test("a running Thread's build output is held, even from the person's Remove; a 
   ;({ report } = await doneFin.done.run("done"))
   assert.equal(await exists(join(fin, "target")), false, "a Fin marked Done goes though the Thread that started it works")
   assert.equal(report.held.length, 0)
+
+  // The starting Thread runs `cd <Fin's checkout> && node check.mjs`: between imports nothing in node_modules is open,
+  // but the command's working folder is the checkout, and lsof says so.
+  const visited = await repository("fin-visited", "/target\nnode_modules\n")
+  await install(join(visited, "node_modules"))
+  const cwd = pass({ thread: id(), repositories: [visited], starter: id(), starterQuiet: false, openFiles: [visited] })
+  ;({ report } = await cwd.done.run("done"))
+  assert.ok(await exists(join(visited, "node_modules")), "a command whose working folder is the checkout keeps its installs")
+  assert.equal(report.held[0]?.hold, "in use")
+  assert.equal(report.held[0]?.reason, "A process has its checkout open.")
+
+  // Where open files can't be read (Windows), a Done Fin still waits on the Thread that started it.
+  const blind = await repository("fin-blind")
+  await cache(join(blind, "target"))
+  const windows = pass({ thread: id(), repositories: [blind], starter: id(), starterQuiet: false, noOpenFiles: true })
+  ;({ report } = await windows.done.run("done"))
+  assert.ok(await exists(join(blind, "target")), "kept while the Thread that started it works")
+  assert.equal(report.held[0]?.hold, "starter working")
 
   const busy = await repository("in-use")
   await cache(join(busy, "target"))
@@ -532,7 +552,10 @@ test("Maintenance hears Removing… only while a pass waits, what's held leaves 
   await cache(join(repo, "out"))
   await writeFile(join(repo, ".gitignore"), "/target\n/out\n")
   await git.output(repo, ["commit", "-qam", "ignore out"])
-  const world: World = { thread: id(), repositories: [repo], openFiles: [join(repo, "target", "debug", "deps", "libmako.rlib")] }
+  // A file opens in target only once out is gone and target is measured again to go: anything open in the checkout
+  // keeps every cache still there.
+  const world: World = { thread: id(), repositories: [repo] }
+  world.measured = (path, count) => { if (path === join(repo, "target") && count === 2) world.openFiles = [join(repo, "target", "debug", "deps", "libmako.rlib")] }
   const { done, reports } = pass(world)
   const [first, second] = await Promise.all([done.run("done"), done.run("done")])
   assert.deepEqual(reports.map((report) => report.freeing), [true, false], "the first pass's report says another waits; the last says none does")
@@ -547,6 +570,7 @@ test("Maintenance hears Removing… only while a pass waits, what's held leaves 
   assert.equal(second.freedBytes, 0, "the second, nothing new")
 
   world.openFiles = []
+  world.measured = undefined
   const third = await done.run("person")
   assert.ok(third.freedBytes >= 60 * MB && third.freedBytes < 120 * MB, "a later pass says only what it freed, not the Thread's total")
   assert.ok((third.report.freed.find((entry) => entry.thread === world.thread)?.bytes ?? 0) >= 120 * MB, "while the rail's total counts both")
