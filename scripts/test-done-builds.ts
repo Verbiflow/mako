@@ -549,6 +549,8 @@ test("node_modules not ignored, ignored file by file, linked, holding a .git, un
   const cases: [string, string, (repo: string) => Promise<void>][] = [
     ["unignored", "", (repo) => install(join(repo, "node_modules"))],
     ["by-files", "node_modules/*\n", (repo) => install(join(repo, "node_modules"))],
+    // Git lists the whole folder when each file in it is ignored, though no rule names the folder.
+    ["every-file", "*.js\n*.json\n", (repo) => install(join(repo, "node_modules"))],
     ["linked", "node_modules\n", async (repo) => {
       const outside = join(root, "outside-install")
       await install(outside)
