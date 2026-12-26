@@ -167,6 +167,8 @@ async function pair(t: TestContext, count = 1, options: {
   const calls: string[] = []
   const ids: string[] = []
   const events: RuntimeEvent[] = []
+  /** Told of each event as a router emits it (`until`). */
+  const heard = new Set<() => void>()
   const operations: { op: string; passive: boolean }[] = []
   const eventsFor = new Map<string, (notice: AccountListNotice) => void>()
   const queued: LiveSnapshot["requests"] = []
@@ -261,7 +263,10 @@ async function pair(t: TestContext, count = 1, options: {
     const router = new CloudConversations({
       // Project setup works without a Files grant. Keep the separate snapshot worker off its mocked clock.
       ...snapshot && options.snapshot !== "project" && snapshot.options,
-      account: () => cloud, file: join(root, local, "conversations.json"), emit: (event) => events.push(event),
+      account: () => cloud, file: join(root, local, "conversations.json"), emit: (event) => {
+        events.push(event)
+        for (const listener of heard) listener()
+      },
       keepsNative: (_harness, id) => catalog.get(id), nativeChangedMs: 0,
       peerHistory: () => local === mac && state.enrolled ? {
         enrollment: mac, hidden, summary: id => id === parent ? page(row) : undefined,
@@ -524,7 +529,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { account, snapshot, home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, follows, operations, events, bridge, now, notice, change, get router() { return router },
+  return { account, snapshot, home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, follows, operations, events, heard, bridge, now, notice, change, get router() { return router },
     route: (...args: Parameters<NonNullable<typeof routeChanged>>) => { assert.ok(routeChanged, "a session listens for routes"); routeChanged(...args) },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
@@ -1148,7 +1153,31 @@ test("a newest page whose reply is lost while the listing is repaired isn't answ
   await repairCompletes(t, repaired)
 })
 
-test("an owner's refusal of a background read the listing's repair let go is heard on the read after the repair", async t => {
+/**
+ * Resolves once `check` holds, looked at as the host logs each line and as `d`'s routers emit each event: a wait on
+ * what happens, not on a clock. The test's own timeout bounds it.
+ */
+function until(d: Awaited<ReturnType<typeof pair>>, check: () => boolean): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const look = () => {
+    if (!check()) return
+    stop()
+    d.heard.delete(look)
+    resolve()
+  }
+  const stop = followHostLog(look)
+  d.heard.add(look)
+  look()
+  return promise
+}
+
+/** Whether a router told windows the owner refused reading `id` since `cursor`, for no longer sharing it. */
+const refusedSince = (d: Awaited<ReturnType<typeof pair>>, cursor: number, id: string) =>
+  accessNotices(d.events.slice(cursor)).some(item => item.session.id === id && item.readRefusal === "sharing")
+
+// Both wait out the window's refresh after each read (10 s), so each runs for some 20 s; what they wait on is the read
+// and the refusal themselves, so a slow computer only makes them slower.
+test("a background read a repair interrupts runs again once the repair completes, and keeps the owner's refusal then", { timeout: 120_000 }, async t => {
   const { d, path, expected } = await heldImage(t)
   const id = d.row.conversation
   assert.equal((await d.bridge.readLiveFile(id, path, "preview")).previewUrl, expected)
@@ -1164,20 +1193,53 @@ test("an owner's refusal of a background read the listing's repair let go is hea
     }
     throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
   }
-  // The listing never moves, so the window holds this revision's page, and only a repair has it read again: each
-  // repair that completes gives every reading a new revision (its repair id), so the copy is checked once its refresh
-  // is due. A first repair completes unchanged, and the window's background read of it is out.
+  // The listing never moves, so the window holds this revision's page: only a repair's new revision (its id) has it
+  // check the copy again. A first repair completes unchanged, and the window's background read of it goes out.
   await repairCompletes(t, await repairing(d))
-  await t.waitFor(() => assert.ok(held, "a repair has the window check its copy again"), { timeout: 15_000 })
   await asked.promise
-  // A second repair begins while it's out, which lets every read go: the owner's refusal of this one is answered
-  // meanwhile, and unheard.
+  // A second repair begins while that read is out: its start puts every row offline, which lets the read go, and the
+  // owner's refusal of it is answered meanwhile, unheard.
   const cursor = d.events.length
   const repaired = await repairing(d)
   refuse.resolve()
-  // That repair completing has the window read it again, and it keeps what the owner says then.
+  // The repair completing puts the rows online again, which runs the read it interrupted once more; that read keeps
+  // what the owner says.
   await repairCompletes(t, repaired)
-  await t.waitFor(() => assert.ok(accessNotices(d.events.slice(cursor)).some(item => item.session.id === id && item.readRefusal === "sharing")), { timeout: 15_000 })
+  await until(d, () => refusedSince(d, cursor, id))
+  d.state.before = async () => {}
+  await d.offline()
+  await assert.rejects(d.bridge.readLiveFile(id, imageReference(path), "preview"), /no longer shared/)
+})
+
+test("each repair that completes has the window check its copy again, with no read out as it began", { timeout: 120_000 }, async t => {
+  const { d, path, expected } = await heldImage(t)
+  const id = d.row.conversation
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).previewUrl, expected)
+  let lines = 0
+  t.after(followHostLog(line => {
+    if (line.scope === "peer-reading" && line.message.endsWith(" page")) lines++
+  }))
+  let refusing = false
+  let reads = 0
+  let answered = Infinity
+  d.state.before = async key => {
+    if (key !== id) return
+    reads++
+    if (refusing) throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
+    answered = lines
+  }
+  // The listing never moves, so the window holds this revision's page. A first repair completes unchanged, and its new
+  // revision has the window check the copy, which the owner answers; reads of one owner go one at a time, so the next
+  // page the window settles is this one, and nothing of it is out after.
+  await repairCompletes(t, await repairing(d))
+  await until(d, () => reads === 1 && lines > answered)
+  // The owner stops sharing, and a second repair begins and completes with nothing out. Only its own new revision can
+  // have the window read again: one that kept the first repair's would leave the copy as checked.
+  refusing = true
+  const cursor = d.events.length
+  await repairCompletes(t, await repairing(d))
+  await until(d, () => refusedSince(d, cursor, id))
+  assert.equal(reads, 2, "the second repair had the window read it once more")
   d.state.before = async () => {}
   await d.offline()
   await assert.rejects(d.bridge.readLiveFile(id, imageReference(path), "preview"), /no longer shared/)
