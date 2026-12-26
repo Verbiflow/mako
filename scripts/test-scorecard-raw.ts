@@ -122,9 +122,14 @@ assert.deepEqual({ revision: state(1).owner?.revision, epoch: state(1).owner?.ep
 assert.deepEqual(state(20).matchesRaw, { owner: true, watcher: false }, "a state of a later drawing says it isn't of what was compared")
 assert.equal(all[5]!.later?.state, undefined, "an item whose raw comparison read nothing has no state to match")
 
+// An image item's bytes are read again once the two desks drew it the same, and only then.
+assert.deepEqual(all[10]!.later?.image, { owner: { kind: "inline", sha256: "same", size: 10 }, watcher: { kind: "inline", sha256: "same", size: 10 }, complete: true }, "an image that converged has its bytes read again")
+assert.equal(all[11]!.later?.image && "complete" in all[11]!.later.image && all[11]!.later.image.complete, false, "other bytes are still other bytes")
+assert.equal(all[0]!.later?.image, undefined, "an item that isn't an image has none")
+
 // Each read after a raw sample refused in turn: the raw part is the golden's bytes, so no sample's raw fields, error or
 // pass count moved, and the report is still made, with the failure in the later part.
-for (const op of ["status", "items", "state"]) {
+for (const op of ["status", "items", "state", "media"]) {
   const refused = await replay({ sampler, scoreCard, retained }, FIXTURES.map((each) => ({ ...each, refuseLater: { op } })))
   assert.equal(`${JSON.stringify(refused.raw, null, 1)}\n`, golden, `a refused ${op} after the raw sample leaves the raw comparison's bytes as they were`)
   const report = JSON.parse(JSON.stringify({ card: refused.raw.card, table: refused.raw.table, samples: retained(refused.later.samples), later: laterOf(refused.later.samples) }))

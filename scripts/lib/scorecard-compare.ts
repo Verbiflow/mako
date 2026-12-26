@@ -87,6 +87,11 @@ export type Later = {
    * drawing, never the same moment.
    */
   state?: { owner: z.infer<typeof StateSchema>; watcher: z.infer<typeof StateSchema>; matchesRaw: { owner: boolean; watcher: boolean } } | Failed
+  /**
+   * An image item's bytes as each desk loads them, read again once the two drew the item the same (`held` or
+   * `settle`): what the raw comparison loaded stays its `image`.
+   */
+  image?: { owner: Drawn; watcher: Drawn; complete: boolean } | Failed
 }
 /** The families each desk drew as the raw comparison read them. */
 type Drew = { mine?: Record<string, string>; theirs?: Record<string, string> }
@@ -303,6 +308,11 @@ export async function attempt<T>(work: () => Promise<T>): Promise<T | Failed> {
   }
 }
 
+/** A later part that was read, or nothing for one that failed or wasn't read. */
+function read<T extends object>(part: T | Failed | undefined): T | undefined {
+  return part === undefined || "error" in part ? undefined : part
+}
+
 /** What's read of an item after its raw sample, each part in its own attempt. */
 async function later<D extends Desk>(look: Look<D>): Promise<Later> {
   const record: Later = { item: look.n }
@@ -312,6 +322,8 @@ async function later<D extends Desk>(look: Look<D>): Promise<Later> {
   if (drew) record.state = await attempt(() => stateOf(look, drew))
   record.held = await attempt(() => heldAgain(look))
   if (look.raw.diff !== undefined) record.settle = await attempt(() => settle(look))
+  const converged = read(record.held)?.complete === true || read(record.settle)?.ms !== undefined
+  if (look.kind === "image" && converged) record.image = await attempt(() => imageAgain(look))
   return record
 }
 
@@ -321,6 +333,12 @@ function wordsDiff(families: string[], { mine, theirs }: Drew): string {
     const [shownMine, shownTheirs] = [mine?.[key], theirs?.[key]].map((text) => (text === undefined ? undefined : shownWords(text)))
     return shownMine === shownTheirs ? [] : [difference(key, shownMine, shownTheirs)]
   }).join("\n")
+}
+
+/** The image an image item draws, as each desk loads its bytes now: complete where the owner's are some and the watcher's the same. */
+async function imageAgain<D extends Desk>({ owner, watcher, id, n }: Look<D>): Promise<NonNullable<Later["image"]>> {
+  const [mine, theirs] = await Promise.all([owner.ask("media", { conversation: id, name: `mkimg${n}w1.png` }), watcher.ask("media", { conversation: id, name: `mkimg${n}w1.png` })]).then((both) => both.map((each) => MediaSchema.parse(each)))
+  return { owner: mine!, watcher: theirs!, complete: Boolean(mine!.sha256) && mine!.sha256 === theirs!.sha256 }
 }
 
 /** Each desk's state with what it draws, and whether that is what the raw comparison read of the item's families. */

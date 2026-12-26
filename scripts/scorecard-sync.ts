@@ -54,7 +54,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * `behind` if it didn't in 30 s; where the words differ, where they part past any id (`wordsDiff`, from what the raw
  * comparison read); and, where the raw comparison differed, both read again for up to 30 s (`settle`): when
  * they first drew the same, or how they still differ, with the revision each held at each read, which tells an item
- * drawn late from one never drawn. What's read later never changes a raw sample, its error or what the card counts,
+ * drawn late from one never drawn; and an image's bytes as each desk loads them once the two drew it the same
+ * (`image`). What's read later never changes a raw sample, its error or what the card counts,
  * and a part that fails says so in that part. It does push the next item's start back, by up to a minute.
  *
  * Kinds: streamed text, thinking, a command and its output, a large output (its rest read as its row opens), a file edit
