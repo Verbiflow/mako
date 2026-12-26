@@ -2,6 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { chmod, link, lstat, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { execFileSync } from "node:child_process"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { Git } from "@mako/git"
@@ -80,8 +81,8 @@ interface World {
   openFiles?: string[]
   /** Runs as open files are read, the last wait before a rename. */
   onOpenFiles?: () => void
-  /** Another Thread at work sharing the checkout, as Mako's rows say. */
-  othersAtWork?: string
+  /** Another Thread at work sharing the checkout, as Mako's rows say; a function hears which read this is, from 1. */
+  othersAtWork?: string | ((read: number) => string | undefined)
   /** Throws from the first read of who rests. */
   restingFails?: boolean
   /** Runs after each measurement of a cache, as the walk ends: what may change while it's slow. */
@@ -93,6 +94,7 @@ function pass(world: World) {
   const outcomes: ReclaimOutcome[] = []
   const reports: DoneBuildsReport[] = []
   const measures = new Map<string, number>()
+  let othersRead = 0
   const done = new DoneBuildOutput({
     file: join(root, `${world.thread}-freed.json`),
     asideFile: join(root, `${world.thread}-aside.json`),
@@ -115,7 +117,7 @@ function pass(world: World) {
     quietAt: (thread) => (thread === world.thread ? world.quiet !== false : world.starterQuiet !== false) ? LONG_AGO : undefined,
     starter: () => world.starter,
     using: async () => world.using ?? [],
-    othersAtWork: () => world.othersAtWork,
+    othersAtWork: () => typeof world.othersAtWork === "function" ? world.othersAtWork(++othersRead) : world.othersAtWork,
     openFiles: async () => { world.onOpenFiles?.(); return world.openFiles ?? [] },
     title: () => "Rust port",
     changed: (report) => reports.push(report),
@@ -592,20 +594,70 @@ test("node_modules not ignored, ignored file by file, linked, holding a .git, un
   assert.equal(report.held[0]?.hold, "working")
 })
 
-test("pnpm's packages cloned from a store on the same disk count as nothing toward 50 MB; a store it can't find counts them", async () => {
-  const pnpm = async (name: string, storeDir: string) => {
+test("pnpm's virtual store counts as nothing toward 50 MB when its manifest says pnpm made it; a manifest through a link, or a pipe, isn't read", async () => {
+  const pnpm = async (name: string, manifest?: (modules: string, text: string) => Promise<void>) => {
     const repo = await repository(name, "node_modules\n")
     const modules = join(repo, "node_modules")
     await install(join(modules, ".pnpm", "left-pad@1.3.0", "node_modules"))
     await install(modules, 1024)
-    await writeFile(join(modules, ".modules.yaml"), `layoutVersion: 5\nstoreDir: ${JSON.stringify(storeDir)}\nvirtualStoreDir: .pnpm\n`)
+    // The store it names is never looked at: on another disk or a network share, it's all one.
+    const text = `layoutVersion: 5\nstoreDir: "//no-such-host/share/store"\nvirtualStoreDir: .pnpm\n`
+    if (manifest) await manifest(modules, text)
+    else await writeFile(join(modules, ".modules.yaml"), text)
     await pass({ thread: id(), repositories: [repo] }).done.run("done")
     return modules
   }
-  const store = join(root, "pnpm-store", "v10")
-  await mkdir(store, { recursive: true })
-  const shared = await pnpm("pnpm-shared", store)
-  assert.ok(await exists(join(shared, ".pnpm", "left-pad@1.3.0", "node_modules", "left-pad", "index.js")), "the store keeps its blocks: too little to free")
-  const missing = await pnpm("pnpm-missing-store", join(root, "no-such-store"))
-  assert.equal(await exists(missing), false, "without the store on this disk the copies are real bytes, and go")
+  const shared = await pnpm("pnpm-shared")
+  assert.ok(await exists(join(shared, ".pnpm", "left-pad@1.3.0", "node_modules", "left-pad", "index.js")), "pnpm's packages share the store's blocks: too little to free")
+  const plain = await pnpm("pnpm-no-manifest", async () => undefined)
+  assert.equal(await exists(plain), false, "with no manifest the files are real bytes, and go")
+  const linked = await pnpm("pnpm-linked-manifest", async (modules, text) => {
+    await writeFile(join(root, "pnpm-linked-manifest.yaml"), text)
+    await symlink(join(root, "pnpm-linked-manifest.yaml"), join(modules, ".modules.yaml"))
+  })
+  assert.equal(await exists(linked), false, "a manifest reached through a link isn't read: the files count, and go")
+  const piped = await pnpm("pnpm-piped-manifest", async (modules) => { execFileSync("mkfifo", [join(modules, ".modules.yaml")]) })
+  assert.equal(await exists(piped), false, "a pipe in the manifest's place doesn't stall the pass")
+})
+
+test("a bare repository, with no .git of its own, keeps the install or cache it's in", async () => {
+  const repo = await repository("bare-in-install", "node_modules/\n/target\n")
+  await install(join(repo, "node_modules"))
+  await git.output(root, ["init", "-q", "--bare", join(repo, "node_modules", "local.git")])
+  await bytes(join(repo, "node_modules", "unpublished.ts"), 1024)
+  await cache(join(repo, "target"))
+  await git.output(root, ["init", "-q", "--bare", join(repo, "target", "debug", "mirror")])
+  const { done, outcomes } = pass({ thread: id(), repositories: [repo] })
+  await done.run("done")
+  assert.ok(await exists(join(repo, "node_modules", "local.git", "HEAD")), "the bare repository in node_modules stays")
+  assert.ok(await exists(join(repo, "node_modules", "unpublished.ts")), "and the rest of that install")
+  assert.ok(await exists(join(repo, "target", "debug", "mirror", "HEAD")), "a bare repository in a tagged target keeps it too")
+  assert.equal(outcomes.length, 0)
+})
+
+test("a checkout's installs never go in part: a file open in one, one no longer ignored, or a hold before the last rename keeps them all", async () => {
+  const two = async (name: string) => {
+    const repo = await repository(name, "node_modules/\n")
+    await install(join(repo, "node_modules"), 30 * MB)
+    await install(join(repo, "web", "node_modules"), 30 * MB)
+    return repo
+  }
+  const whole = async (repo: string, why: string) => {
+    for (const folder of ["node_modules", "web/node_modules"]) assert.ok(await exists(join(repo, folder, "left-pad", "index.js")), `${why}: ${folder} stays`)
+    assert.deepEqual((await git.output(repo, ["status", "--porcelain", "--ignored"])).split("\n").map((line) => line.trim()).filter((line) => line.includes("mako-removing")), [], `${why}: nothing left aside`)
+  }
+  const open = await two("group-open")
+  const opened = await pass({ thread: id(), repositories: [open], openFiles: [join(open, "web", "node_modules", "left-pad", "index.js")] }).done.run("done")
+  await whole(open, "a file open in the second")
+  assert.equal(opened.report.held[0]?.hold, "in use")
+
+  const unignored = await two("group-unignored")
+  await pass({ thread: id(), repositories: [unignored], onOpenFiles: () => { execFileSync("git", ["-C", unignored, "add", "-f", "web/node_modules/left-pad/package.json"]) } }).done.run("done")
+  await whole(unignored, "a file in the second force-added just before")
+
+  // Reads of who else is at work: one as the pass starts, one for the unit, then one before each rename.
+  const late = await two("group-late-hold")
+  const held = await pass({ thread: id(), repositories: [late], othersAtWork: (read) => read >= 4 ? "another Thread at work" : undefined }).done.run("done")
+  await whole(late, "a hold just before the second rename puts the first back")
+  assert.equal(held.report.held[0]?.hold, "in use")
 })
