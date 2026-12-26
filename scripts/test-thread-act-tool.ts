@@ -24,6 +24,9 @@ const RetentionSet = z.object({ mode: z.string(), days: z.number(), kept: z.arra
 
 /** `thread`: Rename, Archive and Restore through the host calls the app's menu makes, asking below full access. */
 const agent = (session: string) => ({ kind: "agent" as const, session })
+const FreeUpLine = z.object({ at: z.string(), line: z.string() })
+const FinishedFreeUpReading = z.object({ freeUp: FreeUpLine }).loose()
+const FreeUpReading = z.object({ freeUp: z.json() }).loose()
 const person = { kind: "person" as const }
 const ActSchema = z.object({ action: z.enum(["rename", "archive", "restore", "file", "unfile", "status", "unread"]), apex: z.string().optional(), status: z.enum(["backlog", "in-progress", "in-review", "done", "none"]).optional(), title: z.string().optional(), clientKey: z.string() })
 const operationOf = (call: { args: unknown[] } | undefined) => z.object({ id: z.string() }).parse(call?.args[0]).id
@@ -393,13 +396,16 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
   assert.deepEqual(reclaimed, [["now", ["worktrees:/a"]]], "only what may go by itself, never what needs the person's OK")
   const reading = await tool.call(agent("s-mine"), { action: "read", clientKey: "ks" })
   assert.ok("settings" in reading)
-  assert.deepEqual(reading.settings.storage, { freeBytes: 10 * 1024 ** 3, totalBytes: 100 * 1024 ** 3, makoBytes: 50 * 1024 ** 3, canGoNowBytes: 3 * 1024 ** 3, withPersonsOkBytes: 1024 ** 3, lookedAt: "2026-11-30T00:00:00.000Z", hotDays: 14 })
+  const { freeUp, ...looked } = FinishedFreeUpReading.parse(reading.settings.storage)
+  assert.deepEqual(looked, { freeBytes: 10 * 1024 ** 3, totalBytes: 100 * 1024 ** 3, makoBytes: 50 * 1024 ** 3, canGoNowBytes: 3 * 1024 ** 3, withPersonsOkBytes: 1024 ** 3, lookedAt: "2026-11-30T00:00:00.000Z", hotDays: 14 })
+  assert.equal(freeUp.line, "Freed 3.0 GB: 1 folders removed.", "the last Free up's result reads back")
   tier = "auto"
   const askedFree = await tool.call(agent("s-mine"), { action: "set", setting: "free-space", value: "now", clientKey: "kf2" })
   assert.equal("outcome" in askedFree && askedFree.outcome, "asked", "below full access the person is asked first")
   assert.equal(agentAskLine(kept.get("mine")!.at(-1)!.want), "Wants to free up space on this Mac: what Mako can make again, which nothing uses")
   tier = "full"
   handlers.clear()
+  await freeUpWaitsOutALongLook()
   // Your models: the list top to bottom, a pinned model as harness:model, the harness order beside it; a harness left
   // out keeps its rows after, and `harness-order` keeps a named harness's pins.
   calls.length = 0
@@ -712,3 +718,102 @@ assert.deepEqual({ ...harnessInput(["harness", "update", "codex", "--key", "k"])
 assert.deepEqual({ ...harnessInput(["harness", "read", "--key", "k"]) }, { action: "read", clientKey: "k" })
 
 console.log("thread tool: ok")
+
+/**
+ * Free up on a Mac whose look at each store takes longer than a tool call waits (4.5 to 15 minutes, seen on
+ * 2026-12-26): a call joins the look under way or uses one from the last minutes instead of starting another, and a
+ * look or removal that outlasts the call finishes behind its answer, with one result line for the next read.
+ */
+async function freeUpWaitsOutALongLook() {
+  const items = [{ id: "worktrees:/a", class: "now", bytes: 3 * 1024 ** 3 }]
+  const plans: string[] = [], reclaims: unknown[] = []
+  let planningEnds = Infinity, reclaimingEnds = Infinity
+  type Storage = { at: null; disk: { freeBytes: number; totalBytes: number }; parts: { bytes: number }[]; plan: { at: string; items: typeof items } | null; planning: boolean; reclaiming: boolean; reclaims: JsonValue[] }
+  let storage: Storage = {
+    at: null, disk: { freeBytes: 10 * 1024 ** 3, totalBytes: 100 * 1024 ** 3 }, parts: [{ bytes: 1 }],
+    plan: { at: new Date(Date.now() - 60 * 60_000).toISOString(), items },
+    planning: true, reclaiming: false, reclaims: [],
+  }
+  const read = () => {
+    if (storage.planning && Date.now() >= planningEnds) storage = { ...storage, planning: false, plan: { at: new Date().toISOString(), items } }
+    if (storage.reclaiming && Date.now() >= reclaimingEnds) {
+      const receipt = { at: new Date(Date.parse("2026-12-26T00:00:00.000Z") + storage.reclaims.length * 1000).toISOString(), trigger: "person", consent: "now", freedBytes: 2 * 1024 ** 3, removed: items, kept: [] }
+      storage = { ...storage, reclaiming: false, reclaims: [receipt, ...storage.reclaims] }
+    }
+    return storage
+  }
+  const tool = new SettingsTool({
+    conversationOf: () => "mine", tier: () => "full", harnesses: () => [], gate: new AgentAskGate({ open: () => [], raise: () => undefined, settle: () => undefined }),
+    storageWait: { answerMs: 60, pollMs: 5 },
+    invoke: async (channel, args): Promise<JsonValue> => {
+      if (channel === "mako:storage") return read()
+      if (channel === "mako:storage-plan") {
+        plans.push(new Date().toISOString())
+        storage = { ...storage, planning: true }
+        return read()
+      }
+      if (channel === "mako:storage-reclaim") {
+        reclaims.push(args)
+        storage = { ...storage, reclaiming: true }
+        return read()
+      }
+      if (channel === "mako:worktree-retention") return { settings: { days: 14 } }
+      return {}
+    },
+  })
+  const freeSpace = async (clientKey: string) => {
+    const answer = await tool.call(agent("s-mine"), { action: "set", setting: "free-space", value: "now", clientKey })
+    assert.ok("outcome" in answer && answer.outcome === "set", JSON.stringify(answer))
+    return answer.note ?? ""
+  }
+  const freeUpRead = async () => {
+    const reading = await tool.call(agent("s-mine"), { action: "read", clientKey: "kr" })
+    assert.ok("settings" in reading)
+    return FreeUpReading.parse(reading.settings.storage).freeUp
+  }
+  // A look outlasts the call: it answers instead of failing, and a second call joins the same Free up.
+  const first = await freeSpace("k1")
+  assert.match(first, /under way/, "answers while the look goes on")
+  assert.deepEqual(plans, [], "the look under way is joined, never started again")
+  assert.equal(await freeUpRead(), "under way")
+  const second = await freeSpace("k2")
+  assert.match(second, /under way/)
+  assert.deepEqual(plans, [], "a second call joins too")
+  // The look and the removal finish behind the answers, once, with one result line.
+  planningEnds = Date.now()
+  await waitFor(() => reclaims.length === 1)
+  reclaimingEnds = Date.now()
+  await waitFor(async () => (await freeUpRead()) !== "under way")
+  const done = FreeUpLine.parse(await freeUpRead())
+  assert.equal(done.line, "Freed 2.0 GB: 1 folders removed.")
+  assert.deepEqual(reclaims, [["now", ["worktrees:/a"]]], "removed once for both calls")
+  assert.deepEqual(plans, [])
+  // A look from the last minutes is used as it is; an old one is looked at again.
+  storage = { ...storage, plan: { at: new Date(Date.now() - 60_000).toISOString(), items } }
+  reclaimingEnds = 0
+  const fresh = await freeSpace("k3")
+  assert.equal(fresh, "Freed 2.0 GB: 1 folders removed.")
+  assert.deepEqual(plans, [], "a recent look is used")
+  storage = { ...storage, plan: { at: new Date(Date.now() - 60 * 60_000).toISOString(), items } }
+  planningEnds = 0
+  const stale = await freeSpace("k4")
+  assert.equal(stale, "Freed 2.0 GB: 1 folders removed.")
+  assert.equal(plans.length, 1, "an old look is made again")
+  // A removal already under way finishes before Free up looks.
+  storage = { ...storage, reclaiming: true, plan: { at: new Date().toISOString(), items } }
+  reclaimingEnds = Infinity
+  const queued = freeSpace("k5")
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(reclaims.length, 3, "nothing more is asked while the earlier removal runs")
+  reclaimingEnds = 0
+  await queued
+  assert.equal(reclaims.length, 4)
+}
+
+async function waitFor(check: () => boolean | Promise<boolean>) {
+  const deadline = Date.now() + 5_000
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error("timed out")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
