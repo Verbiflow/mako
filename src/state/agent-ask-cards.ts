@@ -25,13 +25,13 @@ export function agentAskCard(conversationId: string, ask: AgentAsk, harness: str
   const line = agentAskLine(ask.want)
   const said = { who: harness, want: line.charAt(0).toLowerCase() + line.slice(1), description: words.description, detail: words.detail }
   if (ask.want.kind === "back" && !pressBack) return { ...said, note: "Bring it back from its Thread", choices: [] }
-  // A proposal is approved only where what it changes is shown (its card in the Inbox or Automations): this card leads
-  // there, and declines from here, but never approves unseen.
+  // A proposal is approved only where what it changes is shown (its card in the Inbox, or an automation's in
+  // Automations): this card leads there in one press, and declines from here, but never approves unseen. A surface
+  // with no way there (the Inbox, which shows the change itself; the web app) says where.
   if (ask.want.kind === "proposal") {
     const want = ask.want
     const decline = { answer: "keep" as const, label: words.keep, choose: () => answerAgentAsk(conversationId, ask, false) }
-    if (want.of !== "automation") return { ...said, note: "Approve it in the Inbox, where its change is shown", choices: [decline] }
-    if (!review) return { ...said, note: localWords("Approve it where its change is shown: the Inbox or Automations on the Mac"), choices: [decline] }
+    if (!review) return { ...said, note: want.of === "automation" ? localWords("Approve it where its change is shown: the Inbox or Automations on the Mac") : "Approve it in the Inbox, where its change is shown", choices: [decline] }
     return {
       ...said,
       choices: [
