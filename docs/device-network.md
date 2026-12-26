@@ -909,10 +909,14 @@ A wake checks both the account link and the device runtime link, even when the l
 change can strand both sockets without closing either. Each open link gets one ping and the same 1.5 seconds to
 answer as a machine wake. Repeated wakes and watched sends share that check without extending the deadline.
 Only an unanswered link reconnects. An ordinary request to reach the account still trusts a recent frame. One that
-finds the account's link open but quiet, as after a pause, asks it as a wake does, or waits for the wake's ping
-already asking it, rather than replacing it at once: a turn's owner check that reaches the account just after a
-resume would otherwise drop a connection whose answer had already arrived, with whatever the cloud was sending on it.
-The runtime link, which that request wakes too, is held to the same rule.
+finds the account's link open but quiet, as after a pause, asks it rather than replacing it at once: a turn's owner
+check that reaches the account just after a resume would otherwise drop a connection whose answer had already
+arrived, with whatever the cloud was sending on it. It sends its own ping and dials a spare connection beside it, as a
+cloud machine's wake does (`reconnect`), and the link is replaced only if that ping goes unanswered. Where such a
+wake is already asking the connection, the reach waits for it instead. A desktop's resume asks with a network change's
+ping, which the reach doesn't wait on: it asks again beside it, and whichever deadline finds the connection
+unanswered replaces it, once. The runtime link, which that request wakes too, is held to the same rule, and is left
+to a network change's ping already out.
 
 While signed in, a device host listens for address and default route changes even with direct routes off. On
 macOS the bundled helper watches System Configuration. On Windows the host helper listens to IP Helper. Linux

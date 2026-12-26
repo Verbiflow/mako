@@ -148,9 +148,11 @@ export class CloudLink {
   /**
    * Something waits on the cloud hearing this Mac now: a link that's down or between backoff steps connects now, or
    * the try under way is waited on, and this answers whether it opened. One heard answers at once; a stopped link, or
-   * one whose try failed, answers false. An open link gone quiet, as after a pause, is asked before it's replaced, as a
-   * wake asks it (`reconnect`), or a wake's probe already asking it is waited on: its answer may have reached the
-   * connection and wait undelivered behind this process's loop, and replacing it would lose what the cloud sent on it.
+   * one whose try failed, answers false. An open link gone quiet, as after a pause, is asked before it's replaced: its
+   * answer may have reached the connection and wait undelivered behind this process's loop, and replacing it would lose
+   * what the cloud sent on it. It's asked as a wake asks it (`reconnect`, a ping with a spare dialed beside it), or a
+   * wake already asking it is waited on (`#asked`). A probe already out (`wake("network")`, a desktop's resume) isn't:
+   * the link is asked again beside it, and whichever deadline finds it unanswered replaces it.
    */
   reach(): Promise<boolean> {
     if (!this.#running) return Promise.resolve(false)
