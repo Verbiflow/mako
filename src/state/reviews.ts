@@ -1,3 +1,4 @@
+import type { Origin } from "@/state/screen-origin"
 import type { ReviewTarget } from "@mako/host/contracts/live-reviews"
 import { acp } from "@/state/acp"
 import { descriptorFor } from "@/state/descriptors"
@@ -34,7 +35,7 @@ export function closeReviewPicker(): void {
 const REVIEW_WORDS: CommandWords = { act: "start the review", start: "a review", pick: "review the changes", feature: "review" }
 
 /** Starts the review where the composer would send a message; false leaves the picker open. */
-export async function startReview(target: ReviewTarget, cwd: string | undefined): Promise<boolean> {
+export async function startReview(by: Origin, target: ReviewTarget, cwd: string | undefined): Promise<boolean> {
   const route = commandRoute(cwd, REVIEW_WORDS)
   switch (route.kind) {
     case "elsewhere":
@@ -43,11 +44,11 @@ export async function startReview(target: ReviewTarget, cwd: string | undefined)
     case "conversation":
       return acp.review(target, route.key)
     case "thread":
-      return acp.resumeWith(route.ref, { review: target })
+      return acp.resumeWith(by, route.ref, { review: target })
     case "tab":
-      return startInThread(route.draft, route.harness, { review: target })
+      return startInThread(by, route.draft, route.harness, { review: target })
     case "new":
-      return acp.startWith(route.harness, route.cwd, { review: target })
+      return acp.startWith(by, route.harness, route.cwd, { review: target })
   }
 }
 

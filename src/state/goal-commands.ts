@@ -1,3 +1,4 @@
+import type { Origin } from "@/state/screen-origin"
 import { toast } from "sonner"
 import { GOAL_OBJECTIVE_LIMIT, type ConversationGoal, type StartGoal } from "@mako/host/contracts/live-goals"
 import { acp, acpStore, activeAcp, activeLiveAcp } from "@/state/acp"
@@ -79,7 +80,8 @@ export function goalRoute(cwd: string | undefined): CommandRoute {
 }
 
 /** Sends what a `/goal` draft asks where the composer is pointed; false keeps the draft. */
-export async function sendGoalLine(line: GoalLine, route: CommandRoute): Promise<boolean> {
+/** Sends a `/goal` line where `route` says, as `by` asked it. */
+export async function sendGoalLine(by: Origin, line: GoalLine, route: CommandRoute): Promise<boolean> {
   if (line.kind === "empty") {
     toast.info("Write the goal after /goal, such as “/goal the parser tests pass”. Add --budget 200k to cap the tokens it spends.")
     return false
@@ -114,11 +116,11 @@ export async function sendGoalLine(line: GoalLine, route: CommandRoute): Promise
   const goal: StartGoal = { objective: line.objective, tokenBudget: line.tokenBudget }
   switch (route.kind) {
     case "thread":
-      return acp.resumeWith(route.ref, { goal })
+      return acp.resumeWith(by, route.ref, { goal })
     case "tab":
-      return startInThread(route.draft, route.harness, { goal })
+      return startInThread(by, route.draft, route.harness, { goal })
     case "new":
-      return acp.startWith(route.harness, route.cwd, { goal })
+      return acp.startWith(by, route.harness, route.cwd, { goal })
   }
 }
 

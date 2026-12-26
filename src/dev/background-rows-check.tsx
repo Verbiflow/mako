@@ -5,6 +5,7 @@ import { WorkspaceFocusContext } from "@/components/stage/workspace-focus-contex
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { applyLiveSnapshot } from "@/state/live-recovery"
 import { acpStore } from "@/state/acp"
+import { asWindow } from "@/state/screen-origin"
 import { threadsStore } from "@/state/thread-store"
 import { store } from "@/state/session"
 import type { LiveRequest, LiveSnapshot, NativeAgent } from "@/lib/types"
@@ -61,7 +62,8 @@ threadsStore.set({ composerHarness: harness, descriptors: fixtureHarnesses })
 store.set({ messages: [], stream: null })
 mock.setLiveSnapshot(snapshot)
 applyLiveSnapshot(snapshot)
-acpStore.set({ activeKey: conversation })
+// The page shows its fixture as it starts: the window's own doing.
+asWindow(() => acpStore.set({ activeKey: conversation }))
 
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>

@@ -20,7 +20,7 @@ import { threads } from "@/state/threads"
 import { threadsStore, useThreads } from "@/state/thread-store"
 import { threadGroupsStore } from "@/state/thread-groups"
 import { inboxView } from "@/state/inbox-view"
-import type { landsLater } from "@/state/screen-origin"
+import { type Origin, personNow } from "@/state/screen-origin"
 
 const NO_CHILDREN: readonly NativeAgent[] = []
 
@@ -43,7 +43,9 @@ export function finOpening(state: AcpState, child: NativeAgent): FinOpening | un
   const source = finSources(state).get(thread)
   const conversation = source?.kind === "device" ? source.listed : childConversation(state, thread)
   if (conversation) {
-    const independent = source?.kind === "device" || (target.place && conversation.elsewhere === undefined)
+    // A Fin placed on this device by an Apex elsewhere runs here: its own conversation opens, never a read through
+    // that Apex's device. One opened through its Apex is held as elsewhere's, and a copy runs nowhere.
+    const independent = source?.kind === "device" || (conversation.elsewhere === undefined && (target.place !== undefined || !conversation.copy))
     if (!parent || (independent && matches(conversation))) return { kind: "conversation", key: conversation.key }
   }
   // A path from another host is never a path on this computer.
@@ -149,8 +151,8 @@ let cancelPending: (() => void) | undefined
 export function openFinInApex(apex: string, apexTitle: string, child: NativeAgent): void {
   cancelPending?.()
   // The person's open, from the moment they click: another device's Fin can take seconds to resolve, and an open the
-  // window held for its listing mustn't take the screen meanwhile (`open-when-listed.ts`).
-  inboxView.pendingOpen()
+  // window held for its listing mustn't take the screen meanwhile (`open-when-listed.ts`), nor one they made since.
+  const by = inboxView.pendingOpen()
   const choice = ++pick
   const { routes } = windowRoutesStore.get()
   if (routes?.fin) {
@@ -172,7 +174,7 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
     const current = () => {
       const now = acpStore.get()
       const held = now.conversations[parent]
-      if (choice !== pick || now.activeKey !== state.activeKey || threadsStore.get().viewing !== viewing ||
+      if (choice !== pick || !by.mine() || now.activeKey !== state.activeKey || threadsStore.get().viewing !== viewing ||
           remoteFinParent(now, thread) !== parent || held?.threadId !== apex || held.sessionId !== owner.sessionId ||
           held.elsewhere !== owner.elsewhere || held.placedOn !== owner.placedOn) return false
       const latest = threadChildren(now, apex).find((entry) => entry.child?.thread === thread)?.child
@@ -193,7 +195,7 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
       // The host just rechecked the exact Session. A retained copy stays on screen until its owner returns.
       const quiet = acpStore.get().conversations[parent]?.quietSince
       const retained = quiet !== undefined && summary.quietSince === quiet && held?.hydrated && held.copy
-      acp.open(summary.session.id, !retained)
+      acp.open(by, summary.session.id, !retained)
     })
     const failed = (error: Error) => {
       if (!current()) return
@@ -231,8 +233,8 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
     return
   }
   apexViewStore.set({ open: { apex, apexTitle, child: thread, shown: false } })
-  if (opening.kind === "conversation") acp.open(opening.key)
-  else void threads.view(opening.ref, "native")
+  if (opening.kind === "conversation") acp.open(by, opening.key)
+  else void threads.view(by, opening.ref, "native")
 }
 
 /** Back to the Apex: the Session last shown in it. */
@@ -247,7 +249,7 @@ export function backToApex(): void {
   const conversation =
     Object.values(state.conversations).find((candidate) => candidate.threadId === open.apex && candidate.sessionId === last) ??
     apexConversation(state, open.apex)
-  if (conversation) acp.open(conversation.key)
+  if (conversation) acp.open(personNow(), conversation.key)
 }
 
 /** Keeps the Fin view honest: it ends once anything else is on screen, a saved conversation with no Thread of its own too. */
@@ -366,24 +368,24 @@ export function unaddress(conversation: string): void {
 }
 
 /**
+ * A message addressed to an Apex: `send` takes it to the Apex's conversation as the person's, and once it's taken the
+ * Apex opens. The send waits on the Apex's owner, seconds away on a slow link, so the open lands as `by`, taken as the
+ * person sent: as theirs while they opened nothing since, else as the window's, so an ask made meanwhile (one held for
+ * its listing) still stands and opens.
+ */
+export async function sendToApex(by: Origin, conversation: string, send: () => Promise<boolean>): Promise<boolean> {
+  const sent = await send()
+  if (sent) acp.open(by, conversation)
+  return sent
+}
+
+/**
  * Sends the person's message from the Apex's conversation straight to one
  * of its Fins (`mako:agents-direct`): no turn of the Apex's runs, and its
  * transcript draws the routing line. `request` is the composer's id for the
  * message, so a retry delivers it once. Undefined when it couldn't, the
  * person told why.
  */
-/**
- * A message addressed to an Apex: `send` takes it to the Apex's conversation as the person's, and once it's taken the
- * Apex opens. The send waits on the Apex's owner, seconds away on a slow link, so the open lands by `land`, taken as the
- * person sent: as theirs while they opened nothing since, else as the window's, so an ask made meanwhile (one held for
- * its listing) still stands and opens.
- */
-export async function sendToApex(conversation: string, land: ReturnType<typeof landsLater>, send: () => Promise<boolean>): Promise<boolean> {
-  const sent = await send()
-  if (sent) land(() => acp.open(conversation))
-  return sent
-}
-
 export async function sendDirect(conversation: string, addressee: Addressee, request: string, text: string, attachments: PromptAttachment[]): Promise<AgentsDirected | undefined> {
   if (!hasBridge()) return undefined
   try {

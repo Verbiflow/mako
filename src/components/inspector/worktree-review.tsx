@@ -11,6 +11,7 @@ import { useBranchPull } from "@/state/github"
 import { usePrefs } from "@/state/prefs"
 import { actions, useSession } from "@/state/session"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { readWorktreeReviewDiffs, updateFromMain, useLeavingWorktrees, useWorktreeReview, useRepositoryWorktree, useWorktreeSummaries } from "@/state/worktrees"
 import { plural } from "@/lib/format"
 
@@ -63,7 +64,7 @@ export function WorktreeReview() {
   const agent = (harness && harnessLabels()[harness]) || "the agent"
   const from = review.behind?.from ?? into
   const openReview = () => {
-    void viewer.openDiff(`${branch} · ${comparison}`, async () => {
+    void viewer.openDiff(personNow(), `${branch} · ${comparison}`, async () => {
       const { diffs, truncated } = await readWorktreeReviewDiffs(worktree.path)
       return { diffs, base: review.target ?? review.into ?? review.base, root: worktree.path, note: truncated ? `${plural(truncated, "more file")} changed. Open them from the Changes list.` : undefined }
     })

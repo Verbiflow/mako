@@ -951,7 +951,12 @@ replacement (`arrivals`: `none`, `unseen` or `undelivered`). The join is by loca
 before the host's `SocketArrivals` existed, whose local end another connection to a different remote shares (Linux
 can allow it), would be joined to that other one; the host makes its `SocketArrivals` before it opens any link. An HTTP/2 WebSocket would be joined to its session's connection, whose bytes
 include other streams'; the HTTP client doesn't use HTTP/2 for these. Over `wss://`, TLS records that aren't frames
-count as bytes too. Each is bounded by the minute. A watched update and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
+count as bytes too. Each is bounded by the minute. The host's gateway sessions (`clientSessionOverSockets`, given
+the same `SocketArrivals` as `arrivals`) judge their checks the same way: a wake's, a follower's or a quiet
+connection's check is decided after an I/O turn, and bytes that reached the connection after its ping keep it and send
+what the check held. Their heartbeat, which counts only delivered frames, still ends a connection nothing was heard on
+for `silentMs`, the bound there. A session given no `arrivals` (a browser's, a direct route's) is answered by delivered
+frames alone. A watched update and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
 Each of these, and each viewer session's own checks, runs past its connection's round trip as it has shown it
 (`AnswerTime` in `@mako/protocol`): until the first pong, how long it took to open; from then on, a smoothed round trip
 plus four times its variation, as TCP times a retransmission (RFC 6298), so the deadline follows a path that gets slower

@@ -150,6 +150,15 @@ await setPlanMode({
   control: { kind: "mode", mode: claudeModes[2]!, active: true },
 }, false)
 assert.deepEqual(bridge.at(-1), ["rememberThreadMode", ["/sessions/two.jsonl", "acceptEdits"]], "leaving returns to the level it left")
+// With no level to go back to (nothing the session or this window kept, none saved, no declared default), plan mode
+// stays on and the error names the one place that fixes it.
+const unknownThread = { kind: "thread" as const, harness: "claude", cwd: "/work", path: "/sessions/three.jsonl" }
+const asked = bridge.length
+await assert.rejects(setPlanMode({
+  ...planContextFor(unknownThread), phase: "thread", modes: claudeModes, currentMode: "plan", saved: null, defaulted: null,
+  control: { kind: "mode", mode: claudeModes[2]!, active: true },
+}, false), { message: "There's no access level to go back to from plan mode. Choose one under Access." })
+assert.equal(bridge.length, asked, "and nothing is asked of the host")
 assert.deepEqual(prefsStore.get().providerSettings, before.settings)
 assert.deepEqual(accessChoicesStore.get().modes, before.modes, "plan mode is the session's, never the harness's default")
 
@@ -214,7 +223,7 @@ providerStore.set({
 })
 const sent: string[] = []
 let delivered = true
-acp.send = (text) => {
+acp.send = (_by, text) => {
   sent.push(text)
   return Promise.resolve(delivered)
 }

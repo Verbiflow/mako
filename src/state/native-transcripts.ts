@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import type { NativeAgent } from "@/lib/types"
 import { threads } from "@/state/threads"
 
@@ -7,8 +8,9 @@ import { threads } from "@/state/threads"
  */
 export function openTranscript(agent: NativeAgent): void {
   const child = agent.child
-  if (child?.path && child.nativeId) void threads.view({ harness: agent.provider, nativeId: child.nativeId, path: child.path, title: agent.title }, "native")
-  else if (agent.transcript) void threads.view({ harness: agent.provider, nativeId: agent.nativeId, path: agent.transcript.path, title: agent.title }, "native")
+  const by = personNow()
+  if (child?.path && child.nativeId) void threads.view(by, { harness: agent.provider, nativeId: child.nativeId, path: child.path, title: agent.title }, "native")
+  else if (agent.transcript) void threads.view(by, { harness: agent.provider, nativeId: agent.nativeId, path: agent.transcript.path, title: agent.title }, "native")
 }
 
 /** Whether a roster entry's transcript can be opened on its own. */

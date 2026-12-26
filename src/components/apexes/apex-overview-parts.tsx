@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { CheckIcon, ChevronRightIcon, MessageCircleQuestionIcon, PencilLineIcon, XIcon } from "lucide-react"
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
@@ -551,7 +552,7 @@ export function BetweenSection({ apex }: { apex: ApexEntry }) {
                   data-between-row={row.kind}
                   data-between-state={row.state}
                   disabled={!row.conversation}
-                  onClick={() => row.conversation && acp.open(row.conversation)}
+                  onClick={() => row.conversation && acp.open(personNow(), row.conversation)}
                   className="pressable grid w-full grid-cols-[3.25rem_minmax(0,auto)_minmax(0,1fr)_auto] items-baseline gap-x-2 px-2 py-1 text-left text-label hover:bg-fill-hover disabled:hover:bg-transparent"
                 >
                   <span className="tabular text-faint">{betweenTime(row.at, now)}</span>

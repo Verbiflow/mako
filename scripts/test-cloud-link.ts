@@ -12,7 +12,7 @@ import { mock } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
-import { PING, PONG, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS } from "@mako/protocol"
+import { clientSessionOverSockets, PING, PONG, PROBE_ANSWER_MS, sessionStream, SILENT_WHILE_WORKING_MS } from "@mako/protocol"
 import { CloudLink, type CloudLinkOptions } from "../packages/host/src/usage/cloud-link.ts"
 import { SocketArrivals } from "../packages/host/src/usage/socket-arrivals.ts"
 
@@ -747,6 +747,8 @@ server.on("connection", (socket) => socket.on("message", (data) => {
 const PeerListeningSchema = z.object({ port: z.number() })
 const ConnectedMessageSchema = z.object({ socket: z.instanceof(NetSocket) })
 
+/** How long a gateway session's check here allows past its connection's round trip. */
+const SESSION_ANSWER_MS = 700
 /** How often a link's heartbeat looks (cloud-link's `PING_MS`). */
 const PING_EVERY_MS = 25_000
 /** How often a link is probed while ownership work waits (cloud-link's `WAITING_PING_MS`). */
@@ -875,6 +877,32 @@ async function heldPeer(): Promise<void> {
       link.stop()
     }
   }
+  /**
+   * A gateway session's check, on a connection to the same peer as the host's sessions make them, asked as a wake
+   * asks, with this process's loop held from just after its ping went out until well past its deadline. Says whether its
+   * connection was kept. `seen`: the session is given the host's `arrivals`.
+   */
+  const sessionCheck = async (answers: boolean, seen: boolean) => {
+    await answering(true)
+    let dropped = 0
+    const session = clientSessionOverSockets(() => new WebSocket(`ws://127.0.0.1:${port}/`), {
+      ...(seen && { arrivals }),
+      onDrop: () => { dropped += 1 },
+    })
+    try {
+      session.subscribe({ stream: sessionStream("device", "held"), after: 0 })
+      assert.equal(await session.heard?.(OPENS_MS), true, "the session's connection opened and was heard")
+      await answering(answers)
+      session.wake(undefined, SESSION_ANSWER_MS)
+      // Its ping is written once its open socket's promise answers, a microtask on.
+      await Promise.resolve()
+      hold(SESSION_ANSWER_MS + 2_000)
+      await sleep(1_000)
+      return dropped === 0
+    } finally {
+      session.close()
+    }
+  }
   /** Just past each deadline: a decision a little late was where a healthy link was still replaced. */
   const PAST_MS = [15, 35, 55, 75, 95]
   try {
@@ -906,6 +934,10 @@ async function heldPeer(): Promise<void> {
       await freePool()
       replacedInTime(stuck, "a silent link whose threadpool is stuck")
     }
+
+    assert.ok(await sessionCheck(true, true), "a gateway session's connection that answered while the loop was held past its check is kept")
+    assert.ok(!(await sessionCheck(false, true)), "a silent one is ended")
+    assert.ok(!(await sessionCheck(true, false)), "without the host's arrivals, a check is answered by delivered frames alone")
 
     const unjoined = await probe("probe", false, () => {}, true)
     assert.equal(unjoined.connected?.arrivals, "unseen", "a connection that shares its end with another isn't joined to either")

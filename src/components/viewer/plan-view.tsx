@@ -9,6 +9,7 @@ import { Action, Chip } from "@/components/ui/kit"
 import { proposedPlanFilename, proposedPlanTitle } from "@/lib/proposed-plan"
 import { useLatestPlan, useSourcePlan } from "@/state/plan-mode"
 import { viewer, type PlanOf, type ViewerDocument } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { LazyBoundary } from "@/components/ui/lazy-boundary"
 import { LazyFailed } from "@/components/ui/lazy-failed"
 import { PatientFallback } from "@/components/ui/patient-fallback"
@@ -35,7 +36,7 @@ export function PlanDocumentView({ document, of }: { document: ViewerDocument; o
   const latestId = useLatestPlan(of.source)
   const latest = useSourcePlan(of.source, latestId ?? "")
   const build = (where: "here" | "new") => {
-    viewer.showAgent()
+    viewer.showAgent(personNow())
     start(where)
   }
   const preview = document.renderMode === "preview"

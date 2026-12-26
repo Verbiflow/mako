@@ -8,6 +8,7 @@ import { useCopy } from "@/components/ui/use-copy"
 import { useAcpConversation } from "@/state/acp-state"
 import { reviewer } from "@/state/reviews"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { formatTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useTranscriptSource } from "./source-context"
@@ -131,7 +132,7 @@ function Location({ finding }: { finding: ReviewFinding }) {
     <button
       type="button"
       title={`Open ${path}${lines}`}
-      onClick={() => void viewer.open(path, finding.line, source.threadPath, source.liveId)}
+      onClick={() => void viewer.open(personNow(), path, finding.line, source.threadPath, source.liveId)}
       className="pressable mt-0.5 block max-w-full truncate text-left font-mono text-label text-muted-foreground underline decoration-hairline underline-offset-2 hover:text-foreground hover:decoration-foreground"
     >
       {shown}

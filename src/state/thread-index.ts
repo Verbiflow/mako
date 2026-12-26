@@ -88,21 +88,22 @@ export function useOlderThreads(before: number | undefined, limit: number): Thre
 /**
  * Open a hit: as the window opens a Thread it lists, when it lists it; else by the row the host finds for it, which
  * reads its records back just in time if they went cold; else its journal's conversation; else, for another device's
- * Thread the account no longer lists, Cloud history, where its saved copy is read.
+ * Thread, its conversation there while the window still lists it, then Cloud history, where its saved copy is read.
  */
 export async function openIndexedThread(hit: Pick<ThreadIndexHit, "thread">): Promise<boolean> {
   if (openThreadById(hit.thread)) return true
   if (!hasBridge()) return false
   // The person's open: the host's answer opens it only if they opened nothing else while it was looked up.
-  const current = inboxView.pendingOpen()
+  const by = inboxView.pendingOpen()
   const found = await getMako().threadIndexOpen(hit.thread).catch(() => ({ kind: "missing" as const }))
-  if (!current()) return false
+  if (!by.mine()) return false
   if (found.kind === "ref") {
-    await threads.view(found.ref)
+    await threads.view(by, found.ref)
     return true
   }
-  if (found.kind === "conversation") return acp.open(found.conversation)
+  if (found.kind === "conversation") return acp.open(by, found.conversation)
   if (found.kind === "remote") {
+    if (found.conversation && acp.open(by, found.conversation)) return true
     search.history()
     return true
   }

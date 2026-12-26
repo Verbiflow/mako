@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import { AgentsPanel } from "@/components/inspector/agents-lazy"
 import { SetupPanel, SetupReading } from "@/components/inspector/setup-panel"
 import { useSetupOffered } from "@/components/inspector/setup-offered"
@@ -141,9 +142,14 @@ function composeDraft(text: string): Promise<boolean> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve(!window.dispatchEvent(new CustomEvent("mako:compose", { detail: { text }, cancelable: true })))))
 }
 
+/** A new Thread of the project, as the person asked for a setup request just now. */
+function draftInNewThread(root: string): Promise<boolean> {
+  return actions.newConversationIn(claimOpen(), root)
+}
+
 /** Setup's requests (a tool into the recipe, a file into its carry) start a Thread of the project with the words written. */
 function installSetupDrafter(): () => void {
-  setSetupDrafter(setupDrafter((root) => actions.newConversationIn(root), composeDraft))
+  setSetupDrafter(setupDrafter(draftInNewThread, composeDraft))
   return () => setSetupDrafter(undefined)
 }
 

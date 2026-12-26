@@ -787,6 +787,11 @@ export type AgentVerb = keyof AgentOperations
 export interface PlacementOperations {
   capabilities(): AgentsCapabilities
   place(input: AgentsPlaceInput): Promise<AgentsPlaced | AgentRefused>
+  /**
+   * A placement admitted under the account this device is signed in to now, as its call arrives and before its grant is
+   * checked, which can wait on the person: the place it returns starts the Fin under that account alone.
+   */
+  placing(): (input: AgentsPlaceInput) => Promise<AgentsPlaced | AgentRefused>
   /** `account`: the Thread the account itself acts on in this call, when the call is its own delivery (`accountCall`). */
   notice(input: AgentsNoticeCall, account?: string): Promise<AgentsNoticed>
   /** A message from another host's Apex the account delivers (`mako:apex-mail`); `account` as `notice`'s. */

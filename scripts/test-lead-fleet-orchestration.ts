@@ -427,7 +427,8 @@ test("two devices through the gateway: a placed lead's packet, touches and inher
       ...options,
     })
     const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (v) => v, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-    declareAgentMethods(methods, () => world.agents)
+    // Each device grants the others' Apexes, as a paired device's trust does: an Apex call without one is refused.
+    declareAgentMethods(methods, () => world.agents, async () => undefined)
     const served: ServedRuntime = await serveHostThroughGateway(await gateway.connectRuntime(), {
       runtimeId: `d-${id}`,
       build: "test",

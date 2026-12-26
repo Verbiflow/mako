@@ -129,7 +129,7 @@ async function checkWindow() {
     await navigate(window, `${base}?mock&cloud=signed-in&invited${scene}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the desk")
-    await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/Users/you/mako')).then(() => true)`)
+    await evaluate(`Promise.all([import('/src/state/session.ts'), import('/src/state/screen-origin.ts')]).then(([{ actions }, { claimOpen }]) => actions.newConversationIn(claimOpen(), '/Users/you/mako')).then(() => true)`)
     await until(`Boolean(document.querySelector('[data-run-place]'))`, "the place picker's chip")
     if (!inCloud) return
     await choose("cloud")
@@ -244,7 +244,7 @@ async function checkWindow() {
   await until(`[...document.querySelectorAll('[data-thread-row], [data-tab-title], h1, h2, span')].some((node) => node.textContent?.trim() === 'Set up mako')`, "the setup Thread, opened")
   await capture("cloud-start-08-setup-thread")
   // Back on the new cloud Thread, the line says the project is being set up, with nothing more to press.
-  await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/Users/you/mako')).then(() => true)`)
+  await evaluate(`Promise.all([import('/src/state/session.ts'), import('/src/state/screen-origin.ts')]).then(([{ actions }, { claimOpen }]) => actions.newConversationIn(claimOpen(), '/Users/you/mako')).then(() => true)`)
   await until(`Boolean(document.querySelector('[data-cloud-setup="started"]'))`, "setting up, said on the line")
   assert.equal(await text("[data-cloud-start]"), "From origin/main · Setting up")
   await both("cloud-start-09-setting-up")
@@ -275,7 +275,7 @@ async function checkWindow() {
   assert.equal(await evaluate(`import('/src/state/thread-store.ts').then(({ threadsStore }) => threadsStore.get().composerHarness)`), "claude")
   await setHarness("cursor")
   await until(`document.querySelector('[data-cloud-start]')?.dataset.cloudStart === 'harness'`, "Cursor's line again")
-  const sent = await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('cursor', '/Users/you/mako', 'look into the flaky login test', []))`)
+  const sent = await evaluate(`Promise.all([import('/src/state/new-thread-start.ts'), import('/src/state/screen-origin.ts')]).then(([{ startNewThread }, { personNow }]) => startNewThread(personNow(), 'cursor', '/Users/you/mako', 'look into the flaky login test', []))`)
   assert.equal(sent, false, "a cloud send on Cursor is refused before anything starts")
   assert.deepEqual(await runPlace(), { cloud: true, bring: false }, "and Cloud stays chosen, the message kept")
   await setHarness("claude")
@@ -338,7 +338,7 @@ async function checkWindow() {
   assert.equal(await evaluate(`Boolean(document.querySelector('[data-cloud-start]'))`), false, "no cloud line for a machine")
   await both("cloud-start-14-on-machine")
   await evaluate(`(window.__mockDeviceStarts.length = 0, true)`)
-  const onBox = await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('claude', '/Users/you/mako', 'rebuild the search index', []))`)
+  const onBox = await evaluate(`Promise.all([import('/src/state/new-thread-start.ts'), import('/src/state/screen-origin.ts')]).then(([{ startNewThread }, { personNow }]) => startNewThread(personNow(), 'claude', '/Users/you/mako', 'rebuild the search index', []))`)
   assert.equal(onBox, true, "started")
   await until(`window.__mockDeviceStarts.length === 1`, "the start sent to the machine")
   const [start] = await evaluate("window.__mockDeviceStarts")
@@ -409,9 +409,9 @@ async function checkWindow() {
   })()`)
   await evaluate("document.querySelector('.composer-input').focus()")
   await page.insertText("profile the importer")
-  const send = (missing) => evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => {
+  const send = (missing) => evaluate(`Promise.all([import('/src/state/new-thread-start.ts'), import('/src/state/screen-origin.ts')]).then(([{ startNewThread }, { personNow }]) => {
     window.stale = ${JSON.stringify(missing)}
-    return startNewThread('claude', '/Users/you/mako', 'profile the importer', [])
+    return startNewThread(personNow(), 'claude', '/Users/you/mako', 'profile the importer', [])
   })`)
   for (const missing of ["model", "account", "signed-out", "offline"]) {
     assert.equal(await send(missing), false, `a stale ${missing} choice holds the send`)
@@ -441,7 +441,7 @@ async function checkWindow() {
   assert.equal(await text("[data-device-start]"), "Codex isn't signed in on build-box Sign in on build-box")
   await both("cloud-start-18-machine-signed-out", [...composer, "[data-device-start]"])
   await evaluate(`(window.__mockDeviceStarts.length = 0, true)`)
-  assert.equal(await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('codex', '/Users/you/mako', 'look into the flaky login test', []))`), false, "held here")
+  assert.equal(await evaluate(`Promise.all([import('/src/state/new-thread-start.ts'), import('/src/state/screen-origin.ts')]).then(([{ startNewThread }, { personNow }]) => startNewThread(personNow(), 'codex', '/Users/you/mako', 'look into the flaky login test', []))`), false, "held here")
   assert.equal(await evaluate("window.__mockDeviceStarts.length"), 0, "build-box was never asked")
   // Its sign-in runs on build-box, its page opens here, and the code it shows goes back to build-box.
   await click('[data-device-start-act="sign-in"]')
@@ -513,7 +513,7 @@ async function checkWindow() {
   await until(`document.querySelector('[data-run-place]')?.title === 'Runs on build-box in /home/example/monorepo'`, "its folder there, on the chip")
   await setHarness("claude")
   await evaluate(`(window.__mockDeviceStarts.length = 0, true)`)
-  assert.equal(await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('claude', '/Users/you/mako', 'tidy the release notes', []))`), true)
+  assert.equal(await evaluate(`Promise.all([import('/src/state/new-thread-start.ts'), import('/src/state/screen-origin.ts')]).then(([{ startNewThread }, { personNow }]) => startNewThread(personNow(), 'claude', '/Users/you/mako', 'tidy the release notes', []))`), true)
   await until(`window.__mockDeviceStarts.length === 1`, "the start sent to build-box")
   assert.equal(await evaluate("window.__mockDeviceStarts[0].cwd"), "/home/example/monorepo", "in its own folder of the project, not a clone")
 
@@ -521,7 +521,7 @@ async function checkWindow() {
   await open("&app=synced-project", false)
   const welcome = "[data-empty-transcript]"
   await until(`document.querySelector('[data-empty-transcript]')?.innerText.includes('Claude Opus 5')`, "an ordinary local session retains its own model")
-  await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/unlisted/example', 'remote'))`)
+  await evaluate(`Promise.all([import('/src/state/session.ts'), import('/src/state/screen-origin.ts')]).then(([{ actions }, { claimOpen }]) => actions.newConversationIn(claimOpen(), '/unlisted/example', 'remote'))`)
   await until(`document.querySelector('[data-project-chip]')?.textContent === "example"`, "a draft with no owner selected")
   assert.doesNotMatch(await text(welcome), /Claude Opus 5/)
   const newStore = async () => {

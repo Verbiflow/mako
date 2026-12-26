@@ -1,3 +1,4 @@
+import { claimOpen, personNow } from "@/state/screen-origin"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { FileWarningIcon, PlusIcon, SparklesIcon } from "lucide-react"
 import type { AutomationProjectReading, AutomationProposal, AutomationTemplate, AutomationView } from "@mako/host/contracts/automations"
@@ -190,7 +191,7 @@ function AutomationsList() {
     selected,
     onSelect: select,
     onBack: automationsBack,
-    onOpen: (key) => (key.startsWith("proposed:") ? review(key) : void each(key, showAutomation)),
+    onOpen: (key) => (key.startsWith("proposed:") ? review(key) : void each(key, (project, id) => showAutomation(personNow(), project, id))),
     search,
     views: { count: FILTERS.length + owners.length, pick: (index) => automationsViewStore.set({ filter: FILTERS[index]?.value ?? `apex:${owners[index - FILTERS.length]?.handle ?? ""}` }) },
     onCheck: (key) => {
@@ -373,8 +374,9 @@ function useTemplates(): AutomationTemplate[] | null {
 /** A new Thread in the project with the words written in its composer: an automation is made by asking for one. */
 async function describeInThread(project: string | undefined, words: string) {
   closeAutomations()
+  const by = claimOpen()
   // In the project it's for; with none known yet, where a new Thread would start anyway.
-  if (!(await (project ? actions.newConversationIn(project) : actions.newSession()))) return
+  if (!(await (project ? actions.newConversationIn(by, project) : actions.newSession(by)))) return
   requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("mako:compose", { detail: { text: words } })))
 }
 

@@ -157,7 +157,7 @@ async function checkWindow() {
     // 2. A Thread whose unpushed commit holds a secret, as the host's settings say of the Thread on screen: the file,
     // the fix, and the project's switch.
     await open("none&app=busy")
-    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open("b0b0b0b0-0001-4000-8000-00000000b0b0"); return true })`)
+    await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => { acp.open(personNow(), "b0b0b0b0-0001-4000-8000-00000000b0b0"); return true })`)
     await until(`import('/src/state/acp-state.ts').then(({ acpStore, activeAcp }) => Boolean(activeAcp(acpStore.get())?.threadId))`, "the Thread on screen")
     await evaluate(`Promise.all([import('/src/state/acp-state.ts'), import('/src/state/handoff.ts')]).then(([{ acpStore, activeAcp }, { handOff }]) => handOff.loadSettings().then(() => {
       const thread = activeAcp(acpStore.get()).threadId

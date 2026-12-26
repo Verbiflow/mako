@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { selectAcpPresence } from "@/state/acp-presence"
@@ -87,7 +88,7 @@ export async function archiveSessionTab(tab: Extract<SessionTab, { kind: "sessio
     const sessions = currentThreadTabs(thread).filter((candidate) => candidate.kind === "session")
     const at = sessions.findIndex((candidate) => candidate.id === tab.id)
     const neighbour = sessions[at + 1] ?? sessions[at - 1]
-    if (neighbour) openSessionTab(neighbour)
+    if (neighbour) openSessionTab(personNow(), neighbour)
   }
   if (!(await threadLifecycle.archive([target], true, false))) return false
   const running = tab.presence?.status === "running" || tab.presence?.status === "starting"
