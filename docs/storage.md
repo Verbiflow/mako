@@ -676,6 +676,20 @@ every harness's prompt carries the same way:
 The line is kept with the footprint until a turn takes it, so a restart neither loses nor repeats it.
 `scripts/test-footprint-delivery.ts` sends it through LiveConversations and each harness's own input serializer.
 
+The person hears of the same crossings once per pass, in one calm notice on the desk, however many Threads crossed:
+"Render the trailer now keeps 21.4 GB on this Mac (scratch 18.2 GB, worktree 3.2 GB). Mako removes nothing unless you
+choose to." Several are named in the same sentence, three at most. Its one button, Review storage, opens Settings ›
+Maintenance, which lists each Thread's roots and removes what the person picks; nothing goes by itself (*Waste*, above).
+A notice reaches the windows open then; one that missed it still finds the sizes in Settings.
+
+Free space gets the same once-per-step treatment (`MakoStorage.watch`, every ten minutes). Under its line (50 GB, or 5%
+of a disk over a TB, at most 100 GB: `diskNoticeBytes`) the person hears once that space is getting low, with the
+three Threads keeping the most by their own footprint: "This Mac has 93.0 GB free. The Threads keeping the most: Render
+the trailer 41.0 GB, Rust port 17.2 GB, Audio stems 9.8 GB." Each halving below the line is a step of its own, down to
+the low line, where the low-disk pass's own notice speaks, naming the same Threads. The step is kept in
+`storage-notices.json`, so a restart says nothing again; free space climbing a quarter back over the step lets it be
+said again.
+
 ## What Mako writes
 
 macOS keeps a count of what each app writes and files a "disk writes" report past 2, 8, 34 and 137 GB in a day
