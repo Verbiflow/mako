@@ -638,6 +638,7 @@ test("a .git anywhere else in a target, outside a run folder Cargo made, a link 
       await clone(source)
       await git.output(source, ["worktree", "add", "-q", "-b", `topic-${outside}`, join(root, `outside-worktree-${outside++}`)])
     },
+    "a bare repository in out": async (target) => { await git.output(await scriptRun(target), ["init", "-q", "--bare", "mirror"]) },
     "a clone in out that is itself a linked worktree's Git folder": async (target) => {
       const source = join(await scriptRun(target), "src")
       await clone(source)
@@ -919,4 +920,18 @@ test("a removal that fails part way keeps its note for the next pass and puts th
   assert.deepEqual(noted, [stuck], "the folder cut short is noted, and only it")
   await finishCutRemovals(join(root, `${world.thread}-aside.json`), walks)
   assert.equal(await exists(stuck), false, "the next pass finishes it")
+})
+
+test("in installed packages a build script's clone keeps them, even where a package left a cache tag", async () => {
+  const repo = await repository("install-cargo-layout", "node_modules/\n")
+  const modules = join(repo, "node_modules")
+  await install(modules)
+  // A package that ships a Cargo target, tag and build script's clone included: in node_modules it's no build's to take.
+  await writeFile(join(modules, "CACHEDIR.TAG"), TAG)
+  await clone(join(await scriptRun(modules), "src"))
+  const { done, outcomes } = pass({ thread: id(), repositories: [repo] })
+  await done.run("done")
+  assert.ok(await exists(join(modules, RUN, "out", "src", ".git")), "the clone in node_modules stays")
+  assert.ok(await exists(join(modules, "left-pad", "index.js")), "and so does the install")
+  assert.equal(outcomes.length, 0, "nothing removed")
 })
