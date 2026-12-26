@@ -33,7 +33,7 @@ export function scratchBudgetBytes(totalBytes: number): number {
  * data). `keep`: in use, holding work, or of an owner Mako can't read.
  */
 export type ReclaimClass = "now" | "approve" | "keep"
-export type ReclaimStore = "scratch" | "thread-data" | "app-data" | "worktrees" | "snapshots" | "cold"
+export type ReclaimStore = "scratch" | "thread-data" | "app-data" | "worktrees" | "snapshots" | "cold" | "build-output"
 
 export interface ReclaimItem {
   /** `<store>:<path>`, stable between a preview and the removal it authorises. */
@@ -62,7 +62,8 @@ export interface ReclaimPlan {
 
 export interface ReclaimOutcome {
   at: string
-  trigger: "person" | "low disk"
+  /** `done`: Threads marked Done gave back their build output (`contracts/done-builds.ts`). */
+  trigger: "person" | "low disk" | "done"
   /** What the person agreed to, or `now` for Mako's own pass. */
   consent: "now" | "approve"
   /** Measured as the disk's free space before and after, so a clone's shared blocks don't count. */

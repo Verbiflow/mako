@@ -1,0 +1,58 @@
+/**
+ * A Done Thread's build output: the cache folders a build tool tagged as its own (`CACHEDIR.TAG`, as Cargo's `target`
+ * does) in the Thread's own worktree and scratch. They're made again by the next build from what's tracked, so once a
+ * Thread is Done and nothing runs in it they go, even from a checkout kept for its uncommitted changes. Sources,
+ * uncommitted files and the rest of scratch stay. `docs/storage.md`, "Build output of Done Threads", says why.
+ */
+
+/** A Thread stays Done this long before its build output goes: a merge lands while its agent's turn ends, and a mistaken Done is undone in seconds. */
+export const DONE_FREES_AFTER_MS = 10 * 60_000
+
+/** A cache folder smaller than this isn't worth a rebuild: it stays. */
+export const BUILD_CACHE_MIN_BYTES = 50 * 1024 ** 2
+
+/** The first bytes of a cache directory tag (https://bford.info/cachedir/), as Cargo, uv and others write it. */
+export const CACHE_TAG_SIGNATURE = "Signature: 8a477f597d28d172789f06886806bc55"
+
+/** A cache directory tag is a short file; a bigger one is something else of the same name. */
+export const CACHE_TAG_MAX_BYTES = 4096
+
+/** Why a Done Thread still holds its build output. */
+export type DoneBuildHold =
+  /** Its turn runs, one is queued, or whether it's idle is unknown: nothing goes. */
+  | "working"
+  /** A provider, an app, a server or a terminal has its checkout open: nothing goes. */
+  | "in use"
+  /** A Fin whose starting Thread is working: it may still build here. The person's Remove lets it go. */
+  | "starter working"
+  /** Done under `DONE_FREES_AFTER_MS` ago. The person's Remove lets it go. */
+  | "just done"
+  /** A removal was refused (a file open on Windows, a lock); the next pass tries again. */
+  | "refused"
+
+export interface DoneBuildHeld {
+  thread: string
+  title?: string
+  bytes: number
+  folders: number
+  hold: DoneBuildHold
+  /** What the person reads, in a sentence. */
+  reason: string
+}
+
+/** What Done Threads' build output came to (`mako:done-builds`, and told to windows as `done-builds`). */
+export interface DoneBuildsReport {
+  /** When the last pass ended; null before the first. */
+  at: number | null
+  /** Each Thread's build output freed by its latest removal, kept across restarts, so the rail can say what Done freed. */
+  freed: { thread: string; bytes: number; at: number }[]
+  /** What Done Threads still hold, and why, as the last pass found it. */
+  held: DoneBuildHeld[]
+  /** A pass running now. */
+  freeing: boolean
+}
+
+/** What the person's Remove may take: every hold but a Thread at work or a checkout in use. */
+export function personMayFree(hold: DoneBuildHold): boolean {
+  return hold === "starter working" || hold === "just done" || hold === "refused"
+}
