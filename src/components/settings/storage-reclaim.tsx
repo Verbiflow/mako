@@ -17,6 +17,7 @@ const STORES = {
   worktrees: "Worktree",
   snapshots: "Rewind",
   cold: "To your account",
+  "build-output": "Build output",
 } satisfies Record<ReclaimStore, string>
 
 const CLASSES = {
@@ -199,7 +200,7 @@ export function Biggest({ plan }: { plan: ReclaimPlan }) {
   )
 }
 
-const TRIGGERS = { person: "when you asked", "low disk": "when the disk ran low" } satisfies Record<ReclaimOutcome["trigger"], string>
+const TRIGGERS = { person: "when you asked", "low disk": "when the disk ran low", done: "from Done Threads' build output" } satisfies Record<ReclaimOutcome["trigger"], string>
 
 /** "Freed 41.2 GB when you asked, just now: 12 folders removed, 1 kept (in use)." */
 function reclaimLine(outcome: ReclaimOutcome): string {
