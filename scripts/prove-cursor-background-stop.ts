@@ -20,7 +20,9 @@ import { readCursorCliApiKey } from "@mako/host/harnesses/cursor/sdk/cli-keychai
 import { CursorSdkClient } from "@mako/host/harnesses/cursor/sdk/client"
 import type { SdkEvent } from "@mako/host/harnesses/cursor/sdk/wire"
 import { sandboxed } from "./harness-sandbox.ts"
+import { requireRealModels, shellApiKey } from "./lib/real-models.mjs"
 
+requireRealModels("Cursor background Stop", "turns to Cursor's model on the person's Cursor account")
 const { values } = parseArgs({ options: { model: { type: "string", default: "claude-haiku-5-5" } } })
 const TURN_MS = 120_000
 const run = promisify(execFile)
@@ -47,7 +49,7 @@ await build({
   entryPoints: ["packages/host/src/harnesses/cursor/sdk/child.ts"], outfile: entry,
   bundle: true, platform: "node", format: "esm", packages: "external", target: "node22", logLevel: "warning",
 })
-const key = process.env.CURSOR_API_KEY || await readCursorCliApiKey()
+const key = shellApiKey("CURSOR_API_KEY", "turns to Cursor's model on the person's Cursor account") || await readCursorCliApiKey()
 assert.ok(key, "Cursor isn't signed in; run `cursor-agent login`")
 
 await sandboxed("mako-prove-background-stop", "cursor", async (sandbox) => {
