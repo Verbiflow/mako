@@ -178,6 +178,55 @@ test("a direct route that never wins says so: the watcher followed through the c
     /^Error: the direct route never won: the watcher followed main and approvals through the cloud, and the owner's listener had a watcher of 0 of 2 within 120 ms$/)
 })
 
+test("a direct route that never wins says so even when its last ask's timer fires before the driver's clock reads the deadline", async () => {
+  // A round trip of 30 ms and 100 ms to wait, through the real bound: asked at 0, answered at 30, again at 40 and 70,
+  // then at 80 with 20 ms left, which no answer comes back in. The driver's clock moves only as the owner answers, so it
+  // reads 80 when the bound gives up, as a timer that fires a little early leaves it: the wait still ends as one that
+  // ran out, since the owner answered all along.
+  const time = clock()
+  const roundTripMs = 30
+  const read = () => new Promise<number>((resolve) => setTimeout(() => {
+    time.at.now += roundTripMs
+    resolve(1)
+  }, roundTripMs))
+  const direct: OwnerWatch = { route: "direct", reading: "server.watching", read }
+  await assert.rejects(untilWatched(direct, 2, 100, "main and approvals", time, 10),
+    /^Error: the direct route never won: the watcher followed main and approvals through the cloud, and the owner's listener had a watcher of 1 of 2 within 100 ms$/)
+  assert.equal(time.at.now < 100, true, "the driver's clock hadn't read the deadline when the bound gave up")
+})
+
+test("an owner that answered and then hung with a round trip and more left is named as not saying, not as a route that never won", async () => {
+  // It answered in 5 ms and then hung, its next ask given the 85 ms left: a host that stopped answering, said as one
+  // even though the driver's clock reads the deadline as the bound gives up.
+  const hung = clock()
+  let asks = 0
+  const hangs = () => {
+    asks += 1
+    if (asks === 1) {
+      hung.at.now += 5
+      return Promise.resolve(1)
+    }
+    hung.at.now = 100
+    return new Promise<number>(() => {})
+  }
+  await assert.rejects(untilWatched({ route: "direct", reading: "server.watching", read: hangs }, 2, 100, "main and approvals", hung, 10),
+    /^Error: the owner's host didn't say what it knew watched over the direct route \(server\.watching\): no answer within 85 ms$/)
+})
+
+test("an owner whose last ask fails at the deadline, rather than going unanswered, keeps its own words", async () => {
+  // It answered, then its next ask failed as the deadline came: that's the failure to report, not a wait that ran out.
+  const time = clock()
+  let asks = 0
+  const fails = async () => {
+    asks += 1
+    if (asks === 1) return 1
+    time.at.now = 100
+    throw new Error("the owner's host closed its channel")
+  }
+  await assert.rejects(untilWatched({ route: "direct", reading: "server.watching", read: fails }, 2, 100, "main and approvals", time, 10),
+    /^Error: the owner's host didn't say what it knew watched over the direct route \(server\.watching\): the owner's host closed its channel$/)
+})
+
 test("the owner's count is read from the cloud's word through the cloud, and from its own listener's watchers over a direct route", async () => {
   const asked: string[] = []
   const readings = new Map<string, JsonValue>([
@@ -241,6 +290,8 @@ test("a time from a re-listing says so; a first listing doesn't", () => {
 test("a deadline reads in milliseconds below a second", () => {
   assert.equal(within(50), "50 ms")
   assert.equal(within(999), "999 ms")
+  assert.equal(within(23.4567), "23 ms", "a deadline's time left, fractional on the driver's clock, reads whole")
+  assert.equal(within(999.6), "1 s", "rounded before its unit is chosen")
   assert.equal(within(1_000), "1 s", "a second exactly reads in seconds")
   assert.equal(within(60_000), "60 s")
 })
