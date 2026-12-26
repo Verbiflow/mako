@@ -266,10 +266,14 @@ export function loadLiveHistoryDetail(id: string, token: string, at: LiveHistory
     const current = acpStore.get().conversations[id]
     if (current?.kind !== "live" || current.history?.token !== read) return
     if (at.kind === "live") {
-      const local = at.index - current.history.blockStart
-      const before = current.blocks[local]
-      if (before?.type !== "tool" || !before.historyRest || value.type !== "tool") return
-      // A later tool update owns the displayed version and clears historyRest.
+      if (value.type !== "tool") return
+      // The address is the call's place in the view, where the window held it when it was read. A retract since moves
+      // the calls after it up the window, so another call can sit there now: the call is the one that preview still
+      // names, with this id. A later tool update owns the displayed version and clears historyRest.
+      const named = (block: Entry | undefined) => block?.type === "tool" && block.historyRest?.index === at.index && block.id === value.id
+      const placed = at.index - current.history.blockStart
+      const local = named(current.blocks[placed]) ? placed : current.blocks.findLastIndex(named)
+      if (local < 0) return
       const blocks = current.blocks.slice()
       blocks[local] = value
       const next = { ...current, blocks }
