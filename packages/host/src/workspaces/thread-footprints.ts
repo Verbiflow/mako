@@ -5,7 +5,7 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
-import { FOOTPRINT_PARTS, FOOTPRINT_REARM_SHARE, footprintStep, type FootprintCrossing, type FootprintParts, type ThreadFootprint } from "../contracts/thread-footprint.js"
+import { FOOTPRINT_PARTS, FOOTPRINT_REARM_SHARE, footprintAgentLine, footprintStep, type FootprintCrossing, type FootprintParts, type ThreadFootprint } from "../contracts/thread-footprint.js"
 import type { FolderFootprint } from "./tree-walks.js"
 
 /** How often the pass looks: the disk watch's cadence (`DISK_EVERY_MS`). */
@@ -19,6 +19,8 @@ const PartsSchema = z.lazy(() => z.object({ scratch: z.number(), data: z.number(
 const EntrySchema = z.lazy(() => z.object({
   thread: ThreadIdSchema, bytes: z.number(), parts: PartsSchema, largest: z.array(z.object({ path: z.string(), bytes: z.number() })).max(LARGEST),
   measuredAt: z.number(), step: z.number().default(0),
+  /** The line its agent hears on its next turn, kept until a turn takes it. */
+  line: z.string().max(4_000).optional(),
 }).strict())
 const StateSchema = z.lazy(() => z.object({ version: z.literal(1), threads: z.array(EntrySchema) }).strict())
 type Entry = z.infer<typeof EntrySchema>
@@ -36,6 +38,8 @@ interface Deps {
   roots(thread: ThreadId): FootprintRoots
   /** Threads with a turn at work now: only they write, so only they're measured again. */
   working(): ThreadId[]
+  /** A Fin closed or a Thread archived: its agent isn't told, only the person. */
+  ended?(thread: ThreadId): boolean
   title?(thread: ThreadId): string | undefined
   measure(path: string, skip: readonly string[]): Promise<FolderFootprint>
   now?(): number
@@ -52,34 +56,52 @@ interface Deps {
  * A Thread that reaches a step (`footprintStep`: 20 GB, then each doubling) is a crossing once: the step is kept with
  * its footprint before the pass answers, so neither another write nor a restart says it again. One already over a step
  * when first measured, and quiet, is taken as it stands, so a first start doesn't announce every big Thread at once.
+ *
+ * The agent that wrote the files hears one line on its next turn (`notices`), only when it was at work and isn't
+ * finished: never the Thread that started it, a sibling, or an idle or finished Fin. The line is kept until a turn takes
+ * it, so a restart neither loses nor repeats it.
  */
 export class ThreadFootprints {
   readonly #deps: Deps
-  #state: State | undefined
+  /** What's kept, read once: every reader shares the one map. */
+  #state: Promise<State> | undefined
   #pass: Promise<FootprintCrossing[]> | undefined
   /** At work at the last pass: measured once more after their turn ends. */
   #working = new Set<ThreadId>()
   readonly #dirty = new Set<ThreadId>()
+  /** Saves in order, so an older snapshot never lands after a newer one. */
+  #saving: Promise<void> = Promise.resolve()
 
   constructor(deps: Deps) { this.#deps = deps }
 
   #now(): number { return (this.#deps.now ?? Date.now)() }
 
-  async #load(): Promise<State> {
-    if (this.#state) return this.#state
+  #load(): Promise<State> {
+    this.#state ??= this.#read().catch((error) => {
+      this.#state = undefined
+      throw error
+    })
+    return this.#state
+  }
+
+  async #read(): Promise<State> {
     const text = await readFile(this.#deps.file, "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null
       throw error
     })
-    const parsed = text === null ? undefined : StateSchema.safeParse(JSON.parse(text))
-    if (parsed && !parsed.success) hostWarn("storage", "thread footprints were unreadable; measuring again", { file: this.#deps.file })
-    this.#state = new Map(parsed?.success ? parsed.data.threads.map((entry) => [entry.thread, entry]) : [])
-    return this.#state
+    const kept = text === null ? [] : keptEntries(text)
+    if (!kept) hostWarn("storage", "thread footprints were unreadable; measuring again", { file: this.#deps.file })
+    return new Map((kept ?? []).map((entry) => [entry.thread, entry]))
   }
 
-  async #save(state: State): Promise<void> {
-    await mkdir(dirname(this.#deps.file), { recursive: true, mode: 0o700 })
-    await writeFileAtomically(this.#deps.file, JSON.stringify({ version: 1, threads: [...state.values()] }), { mode: 0o600 })
+  #save(state: State): Promise<void> {
+    const text = JSON.stringify({ version: 1, threads: [...state.values()] })
+    const write = this.#saving.then(async () => {
+      await mkdir(dirname(this.#deps.file), { recursive: true, mode: 0o700 })
+      await writeFileAtomically(this.#deps.file, text, { mode: 0o600 })
+    })
+    this.#saving = write.catch(() => undefined)
+    return write
   }
 
   /** One pass at a time; a second asker shares it. It answers the Threads that reached a step they weren't told of. */
@@ -110,11 +132,15 @@ export class ThreadFootprints {
       const before = state.get(thread), reached = footprintStep(entry.bytes)
       // A Thread that cleaned up well under the step it heard of can hear of it again if it grows back.
       let step = before && entry.bytes >= before.step * FOOTPRINT_REARM_SHARE ? before.step : Math.min(before?.step ?? 0, reached)
+      // A line not yet heard stays, unless a newer one replaces it.
+      let line = before?.line
       if (reached > step) {
-        if (before || worked.has(thread)) crossings.push({ footprint: this.#footprint({ ...entry, step: reached }) })
         step = reached
+        const told = worked.has(thread) && this.#deps.ended?.(thread) !== true
+        if (told) line = footprintAgentLine({ ...entry, step })
+        if (before || worked.has(thread)) crossings.push({ footprint: this.#footprint({ ...entry, step }), told })
       }
-      state.set(thread, { ...entry, step })
+      state.set(thread, { ...entry, step, ...line !== undefined && { line } })
     }
     // A Thread with no root left here (removed, moved away) is forgotten, and measured afresh if it comes back.
     const present = new Set(known)
@@ -125,12 +151,28 @@ export class ThreadFootprints {
     return crossings
   }
 
+  /** The footprint as a reader sees it: the line is its agent's alone. */
   #footprint(entry: Entry): ThreadFootprint {
     const title = this.#deps.title?.(entry.thread)
-    return { ...entry, ...title !== undefined && { title } }
+    const { thread, bytes, parts, largest, measuredAt, step } = entry
+    return { thread, bytes, parts, largest, measuredAt, step, ...title !== undefined && { title } }
   }
 
-  async #measure(thread: ThreadId): Promise<Omit<Entry, "step">> {
+  /**
+   * What the Thread's turn that starts now hears of its storage: its line once, through Mako's note, which every
+   * harness's prompt carries (`makoNote`'s notices). Taken as it's read: the turn after hears nothing.
+   */
+  async notices(thread: ThreadId): Promise<string[]> {
+    const state = await this.#load()
+    const entry = state.get(thread)
+    if (entry?.line === undefined) return []
+    const { line, ...rest } = entry
+    state.set(thread, rest)
+    await this.#save(state).catch((error) => hostWarn("storage", "a heard storage line could not be saved", { thread, error: errorMessage({ error }) }))
+    return [line]
+  }
+
+  async #measure(thread: ThreadId): Promise<Omit<Entry, "step" | "line">> {
     const roots = this.#deps.roots(thread)
     const parts: FootprintParts = { scratch: 0, data: 0, worktree: 0 }
     const largest: Entry["largest"] = []
@@ -154,5 +196,15 @@ export class ThreadFootprints {
   async list(): Promise<ThreadFootprint[]> {
     const state = await this.#load()
     return [...state.values()].map((entry) => this.#footprint(entry)).sort((a, b) => b.bytes - a.bytes)
+  }
+}
+
+/** What the file keeps; undefined for a torn or hand-edited one, which the next passes measure again. */
+function keptEntries(text: string): Entry[] | undefined {
+  try {
+    const parsed = StateSchema.safeParse(JSON.parse(text))
+    return parsed.success ? parsed.data.threads : undefined
+  } catch {
+    return undefined
   }
 }
