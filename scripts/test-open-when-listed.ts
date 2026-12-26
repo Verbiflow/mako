@@ -42,7 +42,7 @@ const { installNotificationEnvironment, notificationsStore, openSubjectId } = aw
 const { openWhenListed, heldOpen } = await import("../src/state/open-when-listed")
 const { automationsPane, inboxView, inboxViewStore } = await import("../src/state/inbox-view")
 const { openNotificationSubject } = await import("../src/state/notification-open")
-const { actions } = await import("../src/state/session")
+const { actions, store } = await import("../src/state/session")
 const { tabsStore } = await import("../src/state/tabs")
 const { viewer, viewerStore } = await import("../src/state/viewer")
 const { closeWorkbenchPane, focusWorkbenchPane, openInPane, tabFor, watchSessionPanes } = await import("../src/state/session-panes")
@@ -1871,6 +1871,35 @@ await test("a first start on a slow host gives way to the Inbox the person opene
   } finally {
     slow.mock.restore()
     events.mock.restore()
+  }
+})
+
+await test("a reconnect's retry, after the person opened the Inbox, gives way to it as the first try would have", async () => {
+  const own = elsewhere(1271)
+  local.setItem("mako:last-conversation", own.session.id)
+  const boot = getMako().boot.bind(getMako())
+  let calls = 0
+  const flaky = mock.method(getMako(), "boot", async () => {
+    calls += 1
+    if (calls === 1) throw new Error("The boot dropped on its way")
+    return boot()
+  })
+  try {
+    // The window never got as far as ready, so the boot the host answers puts back what the window last showed.
+    store.set({ phase: "booting" })
+    await actions.reconnect(personNow())
+    assert.equal(calls, 1, "the first try failed, and its retry waits")
+    inboxView.open()
+    for (let n = 0; calls < 2 && n < 250; n++) await sleep(20)
+    assert.equal(calls, 2, "the retry asked the host again")
+    await settled()
+    assert.equal(store.get().phase, "ready", "and the retry brought the window up")
+    list(own)
+    await settled()
+    assert.notEqual(acpStore.get().activeKey, own.session.id, "the conversation the app last showed doesn't open under the Inbox")
+  } finally {
+    flaky.mock.restore()
+    inboxViewStore.set({ open: false, automations: false, pulls: false })
   }
 })
 
