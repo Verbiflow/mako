@@ -4,8 +4,8 @@
  * costs their quota and can leave sessions in their accounts, so none runs unless `MAKO_REAL_MODELS=1` is set by the
  * person. Agents never set it: they prove a change with a scripted model or a sealed home (`scripts/scripted-model.ts`,
  * `scripts/harness-sandbox.ts`). A suite that chains a real-model script passes it `--if-real-models`, so the chain
- * skips that part with a line and goes on (`npm run test:live`). `scripts/test-real-model-guard.ts` holds every script
- * that reaches a real model to calling this.
+ * skips that part with a line and goes on (`npm run test:live`); without the flag the chain stops at the refusal, which
+ * says what it would send. `scripts/test-real-model-guard.ts` holds each refusal and skip.
  */
 import { basename } from "node:path"
 

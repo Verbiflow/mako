@@ -1,6 +1,7 @@
 /**
- * Loaded into every script that can start a harness (`scripts/test-real-model-guard.ts` holds each to it, directly or
- * through the sealed-run helpers that import it). It does two things, unless the person set `MAKO_REAL_MODELS=1`.
+ * Loaded into every Node process npm or CI starts here (the `.npmrc`, CI's entries) and every child of a guarded
+ * process, and imported by scripts that start a harness or a host themselves, directly or through the sealed-run
+ * helpers. It does two things, unless the person set `MAKO_REAL_MODELS=1`.
  *
  * It runs this process in a home of its own (the seal, `harness-seal.mjs`), with none of the person's sign-ins.
  *

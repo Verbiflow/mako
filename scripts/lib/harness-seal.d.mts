@@ -18,7 +18,9 @@ export function installTop(env?: NodeJS.ProcessEnv, entry?: string): Seal & { ma
 export function installChild(seal: Seal, env?: NodeJS.ProcessEnv): Seal
 export function withoutNpmGuard(options?: string): string
 export function loadsNpmGuard(options?: string): boolean
-export function inertHere(env?: NodeJS.ProcessEnv): boolean
+export function namedByScript(script?: string, main?: string, env?: NodeJS.ProcessEnv): boolean
+export function inertHere(env?: NodeJS.ProcessEnv, main?: string, mainThread?: boolean): boolean
+export function markInert(env?: NodeJS.ProcessEnv): void
 export function installSeal(env?: NodeJS.ProcessEnv): Seal
 export function sealFor(env?: NodeJS.ProcessEnv): Seal
 export function activeSeal(): Seal | undefined

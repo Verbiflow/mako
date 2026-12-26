@@ -155,6 +155,7 @@
     "bench:rail-load": "tsx --tsconfig tsconfig.scripts.json scripts/bench-rail-load.ts",
     "test:scripted-model": "tsx scripts/test-scripted-model-pace.ts",
     "test:real-model-guard": "tsx scripts/test-real-model-guard.ts",
+    "check:real-model-reach": "tsx scripts/check-real-model-reach.ts",
     "test:credential-seal": "tsx --tsconfig tsconfig.scripts.json scripts/test-credential-seal.ts",
     "bench:sync-latency": "npm run -s build:electron 1>&2 && tsx --tsconfig tsconfig.scripts.json scripts/bench-sync-latency.ts",
     "test:scorecard": "tsx scripts/test-scorecard-peer.ts && tsx scripts/test-scorecard-owner-turn.ts && tsx scripts/test-scorecard-sweep.ts && tsx scripts/test-scorecard-device.ts && tsx scripts/test-scorecard-driver.ts && tsx scripts/test-scorecard-command.ts && tsx scripts/test-scorecard-tunnel.ts && tsx scripts/test-scorecard-rail-open.ts",

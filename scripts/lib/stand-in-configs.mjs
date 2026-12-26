@@ -13,7 +13,8 @@ const OPENCODE_SMALL_MODELS = new Map([["anthropic", "claude-haiku-4-5"], ["open
  * An OpenCode config that sends every model request to the stand-in at `baseURL`, `provider`'s wire. Every stand-in
  * config goes through here: OpenCode's own hosted models (Zen) answer whenever another provider is enabled, and the
  * small model it titles a session with can sit on any enabled provider, so the provider list and small model are set
- * every time. test:real-model-guard faults a config that names a baseURL without it.
+ * every time. The guard and a sealed host refuse a config that enables a provider with no base URL on this computer, and
+ * `npm run check:real-model-reach` warns about a config written by hand.
  */
 export function openCodeStandIn(baseURL, apiKey, provider = "anthropic") {
   const small = OPENCODE_SMALL_MODELS.get(provider)

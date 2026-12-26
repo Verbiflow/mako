@@ -386,19 +386,11 @@ A host anywhere below is still sealed.
   every child); a harness's script run through a link of another name under `--preserve-symlinks`; and its source
   run with `new Function` or `vm`. A loader sees a module by its file, and these never name one.
 
-The test's static check keeps the first four out of the repository, and fails closed rather than read a command as the
-shell would. A string in a script, an npm script, or a call's program and arguments read as one line, that changes its
-PATH (`PATH=`, zsh's `path=(…)`, `env -i`, `-P` or `-S`, `env -u PATH`, `unset PATH`, fish's `set PATH`, PowerShell's
-`$env:PATH =`, Python's `os.environ['PATH'] =`) or names one of those shells (`zsh --norcs`, `bash --rcfile`, `sh -l`,
-busybox's, yash and nu as well) is refused if any word in it is a harness's name, wherever it stands. In a shell script,
-where a PATH change lasts, each such word after the change or the shell is, its comment lines aside, and the hit names
-its line. A word is what lies between spaces and the shell's operators, its quotes and backslashes taken off, read once
-across its quotes and once with each quoted part on its own: `c"laude"`, `$'claude'`, `env -S"claude -p"` and
-`C:\tools\claude.exe` name claude, and `scripts/agent.ts`, `test:agent` and `agent-x` are words of their own. So a line
-that changes PATH and only echoes or greps a harness's name is refused too; split it in two. It reads each string and
-each call on its own, so a PATH change in one doesn't flag a harness in another, and a harness named only by a variable,
-or built from more than one string, it doesn't see. A workflow's steps run in CI's own shell, which the guard never runs
-under; what they reach is the CI check's.
+An advisory lint, `npm run check:real-model-reach`, warns about the common forms of the first and fourth of these in the
+repository's own scripts and npm scripts: a line that changes its PATH (`PATH=`, zsh's `path=(…)`, `env -i`, `-P` or
+`-S`, `unset PATH`, fish's `set -x PATH`, PowerShell's `$env:PATH =`, Python's `os.environ['PATH'] =`) and names a
+harness. It reads common spellings, not every way a shell can spell one, and CI never runs it: what holds at run time
+is the seal and the guard. A workflow's steps run in CI's own shell, which the guard never runs under.
 
 `pointAt` points each harness at a scripted model; a run that sends no prompt (listing servers, reading hooks,
 generating a schema) points it nowhere with `pointNowhere`, a closed port on this computer, so a prompt it sent anyway
@@ -428,25 +420,33 @@ through a shim costs one Node start for the check. A zsh or bash a guarded scrip
 guard's per stage, with no process of its own. A sealed host pays one settings read per harness launch, on a path that
 starts a process anyway.
 
-`npm run test:real-model-guard` (in the pull request gate) holds all of this. No script reads a credential, API key,
-token or keychain item unless a guard call comes before the read in the same function (or a counted exemption says why
-it sends nothing). Every chain and CI list skips its real parts, including a script that reaches a chokepoint only
-through a helper it imports. Every script that can start a harness or a host loads the launch guard (or starts its
-host through a helper that seals it), every child given a home of its own starts from `withoutAccounts`, every
-OpenCode stand-in config comes from `openCodeStandIn`, and no script starts a harness in one of the shell forms above
-that the guard doesn't hold, which a hit names by its line and form. Each harness is refused with nothing pointing it
-at a stand-in, by name or path from Node and by name from a shell, and starts once `pointAt` points it at one; each
-other way of starting one the guard knows of is refused (a probe of a program the computer lacks is counted as not
-run); each reader holds the cases a reader once got wrong; a harness is held after a shell's startup files put its
-folder first (a home whose every startup file does, and an alias), by its install's real file or a symbolic link of
-any name to it (Grok's `agent` as Grok, Cursor's as Cursor), as `cursor agent`, by its script loaded in a process of
-its own or a worker thread, through either spawn binding from a process or a worker (whose child is sealed), from a
-worker of a process run with V8 and process-wide flags or given an `execArgv` of its own, from a child given no PATH
-or two cases of it, and without a folder it must be told; a sealed host refuses each harness on a hosted model or in the user's own home, sends no credential to another
+`npm run test:real-model-guard` (in the pull request gate) holds the mechanism by running it, never by reading which
+files do what. The guard refuses and skips as it says, and each chokepoint refuses before it makes or reads anything.
+Each harness is refused with nothing pointing it at a stand-in, by name or path from Node and by name from a shell, and
+starts once `pointAt` points it at one. Each other way of starting one the guard knows of is refused; a probe of a
+program the computer lacks is counted as not run. Each reader holds the cases a reader once got wrong. A harness is held:
+- after a shell's startup files put its folder first (a home whose every startup file does, and an alias);
+- by its install's real file or a symbolic link of any name to it (Grok's `agent` as Grok, Cursor's as Cursor), and as
+  `cursor agent`;
+- by its script loaded in a process of its own or a worker thread;
+- through either spawn binding from a process or a worker (whose child is sealed);
+- from a worker of a process run with V8 and process-wide flags, or given an `execArgv` of its own;
+- from a child given no PATH or two cases of it, and without a folder it must be told.
+
+A sealed host refuses each harness on a hosted model or in the user's own home, sends no credential to another
 computer, reads a session's, a native run's and a utility call's launch end to end, and reaches no account through a
-launch with no holder or a harness process it spawns; and the guard refuses and skips as it says. It runs on Windows
-too: `npx tsx scripts/test-real-model-guard.ts`. No file in the repository sets `MAKO_REAL_MODELS`, not a suite, a
-workflow or a script: only the person does, on the command line of a run of their own. No CI job runs a real model.
+launch with no holder or a harness process it spawns. It runs on Windows too: `npx tsx scripts/test-real-model-guard.ts`.
+
+What would reach a real model if the seal weren't there is the advisory lint's (`npm run check:real-model-reach`, run
+by hand, never by CI, always exit 0). It warns about:
+- a file that sets `MAKO_REAL_MODELS`, which only the person sets, on the command line of a run of their own;
+- an OpenCode provider config written by hand rather than with `openCodeStandIn`;
+- the PATH lines above;
+- code a script writes for Node that imports a bare path, which Windows reads as a URL;
+- a host file that gathers several harnesses outside `harness-list.ts`;
+- a helper that starts a host without sealing it.
+
+Its few named files are the ones that show or implement what a rule looks for. No CI job runs a real model.
 
 ## Testing a host or desk change
 
