@@ -8,7 +8,7 @@ import { keepRoutedSend } from "@/state/routing"
 import { ChildComposerNote } from "@/components/stage/child-view"
 import { useApexStop } from "@/components/composer/stop-apex"
 import { address, addressableFins, addresseeOf, addresseeStore, pickedFin, sendDirect, sendToApex, threadChildren, unaddress, useAddressee, useThreadChildren, type Addressee } from "@/state/apex-fins"
-import { landsLater } from "@/state/screen-origin"
+import { personNow, type Origin } from "@/state/screen-origin"
 import { savedContinuation } from "@mako/host/contracts/turn-continuation"
 import { FIN_WORD } from "@mako/host/contracts/agents"
 import { useOnScreen } from "@/state/thread-sessions"
@@ -243,7 +243,7 @@ function sayOpeningHolds(held: NonNullable<ReturnType<typeof openingHoldsSend>>)
       id: SEND_HELD_TOAST,
       description: notice.description,
       duration: ACTION_TOAST_MS,
-      action: { label: notice.retry, onClick: () => void threads.view(held.ref) },
+      action: { label: notice.retry, onClick: () => void threads.view(personNow(), held.ref) },
     })
   else toast(notice.title, { id: SEND_HELD_TOAST })
 }
@@ -811,9 +811,11 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   const submitDraft = useCallback(
     /**
      * `deliver` takes the message instead of the routing below; false keeps the draft. `addressee`
-     * sends it from the Apex's conversation straight to that Fin, which was handed nothing yet.
+     * sends it from the Apex's conversation straight to that Fin, which was handed nothing yet. `by`: the press that
+     * sent it, taken before the awaits below (the route settling, attachments staging), so what the send opens lands
+     * as theirs only while they opened nothing since.
      */
-    async (mode?: SendMode, deliver?: (message: string, files: PromptAttachment[]) => Promise<boolean>, addressee?: { conversation: string; to: Addressee }, pick?: PickGuard) => {
+    async (by: Origin, mode?: SendMode, deliver?: (message: string, files: PromptAttachment[]) => Promise<boolean>, addressee?: { conversation: string; to: Addressee }, pick?: PickGuard) => {
       if (addressee) {
         const request = crypto.randomUUID()
         deliver = async (message, files) => Boolean(await sendDirect(addressee.conversation, addressee.to, request, message, files))
@@ -861,7 +863,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
           toast.error("A goal is words only. Remove the attachments to set it, or send them as a message.")
           return
         }
-        if (await sendGoalLine(goalLine, goalRoute(cwd))) {
+        if (await sendGoalLine(by, goalLine, goalRoute(cwd))) {
           clearCapturedDraft(submittedDraftKey, storedDraft, draftPlans)
           draftRef.current = draftText(submittedDraftKey)
           setMention(null)
@@ -1041,8 +1043,9 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             harness === viewingRef.harness &&
             !viewingRef.copyOnly &&
             !viewingRef.resumeUnavailable
-              ? await threads.reply(viewingRef, full, acpAttachments)
+              ? await threads.reply(by, viewingRef, full, acpAttachments)
               : await threads.moveAndSend(
+                  by,
                   viewingRef,
                   harness,
                   full,
@@ -1051,10 +1054,11 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         } else if (activeConversation) {
           if (harness !== activeConversation.harness) {
             if (liveSession)
-              ok = await acp.handoff(harness, full, acpAttachments)
+              ok = await acp.handoff(by, harness, full, acpAttachments)
             else {
-              acp.deactivate()
+              acp.deactivate(by)
               ok = await acp.startFresh(
+                by,
                 harness,
                 cwd ?? activeConversation.cwd,
                 full,
@@ -1063,17 +1067,17 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             }
           } else {
             if (mode === "interrupt") {
-              ok = await acp.interruptWith(full, acpAttachments)
+              ok = await acp.interruptWith(by, full, acpAttachments)
             } else if (mode === "steer" && acp.canSteer()) {
-              ok = await acp.steer(full, acpAttachments)
+              ok = await acp.steer(by, full, acpAttachments)
             } else {
-              ok = await acp.send(full, acpAttachments)
+              ok = await acp.send(by, full, acpAttachments)
             }
           }
         } else if (sessionDraft) {
-          ok = await startInThread(sessionDraft, harness, { prompt: full, attachments: acpAttachments })
+          ok = await startInThread(by, sessionDraft, harness, { prompt: full, attachments: acpAttachments })
         } else {
-          ok = await startNewThread(harness, cwd ?? "", full, acpAttachments)
+          ok = await startNewThread(by, harness, cwd ?? "", full, acpAttachments)
         }
       } catch (error) {
         interruptSendingDraft(recoveryId)
@@ -1158,18 +1162,19 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
    * as the line over the field says; one another device changed first takes these words over its own.
    */
   const saveEdit = useCallback(async (mode?: Exclude<SendMode, "interrupt">) => {
+    const by = personNow()
     const edit = queuedEditOf(ownDraftKey)
     if (!edit) return
     const standing = editStanding(edit)
     if (standing.kind === "missing") return
     let done = false
     if (standing.kind === "sent" || standing.kind === "removed") {
-      await submitDraft(mode, async (message, files) => {
-        done = mode === "steer" && acp.canSteer() ? await acp.steer(message, files) : await sendAsNew(edit, message, files)
+      await submitDraft(by, mode, async (message, files) => {
+        done = mode === "steer" && acp.canSteer() ? await acp.steer(by, message, files) : await sendAsNew(by, edit, message, files)
         return done
       })
     } else {
-      await submitDraft(undefined, async (message, files) => {
+      await submitDraft(by, undefined, async (message, files) => {
         try {
           await saveQueuedEdit(edit, message, files, standing.kind === "changed" ? standing.text : undefined)
         } catch (error) {
@@ -1178,7 +1183,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
           return false
         }
         done = true
-        if (mode === "steer") void acp.steerQueued(edit.requestId)
+        if (mode === "steer") void acp.steerQueued(by, edit.requestId)
         return true
       })
     }
@@ -1189,11 +1194,13 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
 
   const planDecision = usePlanDecision()
   const submit = useCallback(async (mode?: SendMode, pick?: PickGuard) => {
+    // The press, taken before anything awaits: every send and open below lands as it (`Origin`).
+    const by = personNow()
     if (preparingSends.current.has(draftKey)) return
     preparingSends.current.add(draftKey)
     try {
       if (pick) {
-        if (pick.current()) await submitDraft(mode, undefined, undefined, pick)
+        if (pick.current()) await submitDraft(by, mode, undefined, undefined, pick)
         return
       }
       if (queuedEditOf(ownDraftKey)) {
@@ -1203,9 +1210,8 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       // Addressed to an Apex: it goes to that Apex's conversation as the person's, and the Apex opens.
       const apex = apexAddresseeStore.get().to[draftKey]
       if (apex) {
-        // Taken as the person sends: the Apex opens once the send is taken, which can be seconds later.
-        const land = landsLater()
-        await submitDraft(mode, (message, files) => sendToApex(apex.conversation, land, async () => {
+        // The Apex opens once the send is taken, which can be seconds later: as the press that sent it.
+        await submitDraft(by, mode, (message, files) => sendToApex(by, apex.conversation, async () => {
           const request = crypto.randomUUID()
           const sent = await sendTo(apex.conversation, message, files, request)
           if (sent) {
@@ -1220,7 +1226,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       const conversation = activeLiveAcp(acpStore.get())?.key
       const to = conversation ? addresseeStore.get().to[conversation] : undefined
       if (conversation && to) {
-        await submitDraft(mode, undefined, { conversation, to })
+        await submitDraft(by, mode, undefined, { conversation, to })
         return
       }
       // A reply to a plan the harness is waiting on asks for changes. A
@@ -1228,11 +1234,11 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       // its own terminal sends them; otherwise the plan is turned down first,
       // so the reply isn't queued behind its approval.
       if (planDecision?.approval && draft.trim() && attachments.items.length === 0 && planTakesFeedback(planDecision.approval)) {
-        await submitDraft(mode, (message) => keepPlanning(planDecision, message))
+        await submitDraft(by, mode, (message) => keepPlanning(planDecision, message))
         return
       }
       if (planDecision?.approval && (draft.trim() || attachments.items.length > 0)) await keepPlanning(planDecision)
-      await submitDraft(mode)
+      await submitDraft(by, mode)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
     } finally {
@@ -2005,10 +2011,10 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
  * An edited message that left the queue before its save, sent as a new one, as the line over the field offered: to
  * the live conversation, or the native session it waited in.
  */
-async function sendAsNew(edit: QueuedEdit, message: string, files: PromptAttachment[]): Promise<boolean> {
-  if (edit.target.kind === "live") return acp.send(message, files)
+async function sendAsNew(by: Origin, edit: QueuedEdit, message: string, files: PromptAttachment[]): Promise<boolean> {
+  if (edit.target.kind === "live") return acp.send(by, message, files)
   const viewing = threadsStore.get().viewing?.ref
-  return viewing?.path === edit.target.path ? threads.reply(viewing, message, files) : false
+  return viewing?.path === edit.target.path ? threads.reply(by, viewing, message, files) : false
 }
 
 /** A prompt the person wrote, to recall: not empty, and not Mako's words picking up a turn cut short (`savedContinuation`). */

@@ -1,3 +1,4 @@
+import { claimOpen, personNow } from "@/state/screen-origin"
 import { toast } from "sonner"
 import { ENVIRONMENT_SETUP_PROMPT } from "@mako/host/contracts/thread-environments"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
@@ -89,20 +90,23 @@ export function useThreadAgent(): SetupAgent | undefined {
  * recorded as a setup Thread; a Thread asked in place keeps what it was.
  */
 export async function setUpInThisThread(cwd: string, project: string): Promise<boolean> {
+  const by = personNow()
   const to = recipient(threadsStore.get().viewing?.ref, activeAcp(acpStore.get()))
-  if (to.kind === "reply") return threads.reply(to.ref, ENVIRONMENT_SETUP_PROMPT)
-  if (to.kind === "live") return acp.send(ENVIRONMENT_SETUP_PROMPT)
+  if (to.kind === "reply") return threads.reply(by, to.ref, ENVIRONMENT_SETUP_PROMPT)
+  if (to.kind === "live") return acp.send(by, ENVIRONMENT_SETUP_PROMPT)
   const agent = currentSetupAgent()
   if (!agent) return false
-  return acp.startSetup(agent.harness, cwd, ENVIRONMENT_SETUP_PROMPT, setupTitle(project), false)
+  return acp.startSetup(by, agent.harness, cwd, ENVIRONMENT_SETUP_PROMPT, setupTitle(project), false)
 }
 
 /** Start setting a project up at once: a new Thread in a worktree of its own, with the plain request as its first message. */
 export async function startProjectSetup(root: string, project: string): Promise<void> {
   const agent = currentSetupAgent()
   if (!agent) return
-  if (!(await actions.newConversationIn(root))) return
-  await acp.startSetup(agent.harness, root, ENVIRONMENT_SETUP_PROMPT, setupTitle(project), true)
+  // The press's open: the new Thread lands as it, and so does the setup started in it.
+  const by = claimOpen()
+  if (!(await actions.newConversationIn(by, root))) return
+  await acp.startSetup(by, agent.harness, root, ENVIRONMENT_SETUP_PROMPT, setupTitle(project), true)
 }
 
 function setupTitle(project: string): string {

@@ -14,6 +14,7 @@ import { overviewChildren } from "../src/state/apex-overview"
 import { personAsks } from "../src/state/fin-asks"
 import { applyLiveBatch, applyLiveSnapshot, listLive } from "../src/state/live-recovery"
 import { auditSnapshot } from "./performance-audit-fixtures"
+import { personNow } from "../src/state/screen-origin"
 
 /**
  * An Apex's Fins as the window reads them for its Shiver card, its right rail's Agents row and its composer's chip,
@@ -117,7 +118,7 @@ test("a Fin opened in place, and everything that can come after: one Fin at a ti
   const agents = boot()
   const stop = watchApexView()
   try {
-    acp.activate(APEX, false)
+    acp.activate(personNow(), APEX, false)
     const counts = threadRollup(acpStore.get(), apexThread)
     assert.equal(overviewChildren(railAcpStore.get(), apexThread).length, 5, "the Overview draws the Apex's five")
     assert.equal(counts.total, 5)
@@ -143,7 +144,7 @@ test("a Fin opened in place, and everything that can come after: one Fin at a ti
 
     // Straight to another Thread with the Fin open: nothing of the Apex comes along.
     openFinInApex(apexThread, "Mobile polish", sheet)
-    acp.activate(OTHER, false)
+    acp.activate(personNow(), OTHER, false)
     assert.equal(apexViewStore.get().open, null, "another Thread on screen ends the Fin view")
     assert.equal(rosterOnScreen(acpStore.get()).thread, otherThread, "the right rail reads that Thread")
     assert.equal(rosterOnScreen(acpStore.get()).counts.total, 0, "with none of the Apex's Fins")
@@ -152,7 +153,7 @@ test("a Fin opened in place, and everything that can come after: one Fin at a ti
     assert.equal(agentsChipReading(acpStore.get()).running, 1)
 
     // Back on the Apex: its roster as before.
-    acp.activate(APEX, false)
+    acp.activate(personNow(), APEX, false)
     assert.equal(words(), "2 need you")
     assert.equal(apexViewStore.get().open, null)
   } finally {
@@ -171,9 +172,9 @@ test("Agents follows the Session on screen inside a Thread: each Session's own w
   const second = "other-2"
   listLive([summary(second, { threadId: otherThread, sessionId: SessionIdSchema.parse(randomUUID()) })])
   applyLiveBatch(batch(second, { nativeAgents: { agents: [{ ...explorer, bindingId: second, nativeId: "a" }, { ...explorer, bindingId: second, nativeId: "b" }, { ...explorer, bindingId: second, nativeId: "c", state: { kind: "completed" } }], limited: false } }))
-  acp.activate(OTHER, false)
+  acp.activate(personNow(), OTHER, false)
   assert.equal(words(), "1 running")
-  acp.activate(second, false)
+  acp.activate(personNow(), second, false)
   assert.equal(words(), "2 running", "the other Session's tab counts its own")
   assert.equal(agentsChipReading(acpStore.get()).running, 2, "as its chip does")
 })
@@ -189,7 +190,7 @@ test("an older Session of an Apex on screen, its own roster empty: the chip coun
     conversations: { ...state.conversations, [APEX]: { ...shown, sessionId: older, nativeAgents: { agents: [], limited: false } }, [NEWER]: { ...shown, key: NEWER, sessionId: apexSession } },
     threadSessions: { ...state.threadSessions, [apexThread]: [older, apexSession] },
   })
-  acp.activate(APEX, false)
+  acp.activate(personNow(), APEX, false)
   assert.equal(threadChildren(acpStore.get(), apexThread).length, agents.length, "the Thread has its Fins in its newest Session")
   const chip = agentsChipReading(acpStore.get())
   assert.equal(chip.finsLabel, rollupLabel(rollup(agents)), "counting the Thread's Fins, in the words every surface uses")
@@ -199,16 +200,16 @@ test("an older Session of an Apex on screen, its own roster empty: the chip coun
 
 test("Fins that move while their Apex is off screen are what it reads the moment it's back", () => {
   const agents = boot()
-  acp.activate(APEX, false)
+  acp.activate(personNow(), APEX, false)
   const before = personAsks(threadChildren(acpStore.get(), apexThread)).map((ask) => ask.question)
   assert.deepEqual(before, ["Plain or springy?", "Ship the bar before the review?"])
   // Away on another Thread, the Apex's host says: every ask answered and its Fin done, but for one asking something new.
-  acp.activate(OTHER, false)
+  acp.activate(personNow(), OTHER, false)
   const moved = agents.slice(0, 4).map((agent, index) => ({ ...agent, child: { ...agent.child!, state: index === 0 ? asks("Ship the sheet now or after the review?", "report:fresh:ship") : ({ kind: "ended", outcome: "done", reason: "Done." } satisfies ChildState) } }))
   applyLiveBatch(batch(APEX, { nativeAgents: { agents: moved, limited: false } }))
   assert.deepEqual(personAsks(threadChildren(acpStore.get(), apexThread)).map((ask) => ask.question), ["Ship the sheet now or after the review?"], "taken in while it's off screen")
   // Back: the first read is the host's last word, with no ask answered meanwhile and nothing else to wait for.
-  acp.activate(APEX, false)
+  acp.activate(personNow(), APEX, false)
   const asked = personAsks(threadChildren(acpStore.get(), apexThread)).map((ask) => ask.question)
   assert.deepEqual(asked, ["Ship the sheet now or after the review?"], "its one ask, alone")
   for (const stale of before) assert.ok(!asked.includes(stale), `no ask answered while away: ${stale}`)
@@ -227,7 +228,7 @@ test("the Apex's session through every transition, on every harness: its Fins an
     revisions.set(APEX, 2)
     snapshot.nativeAgents = { agents, limited: false }
     applyLiveSnapshot(snapshot)
-    acp.activate(APEX, false)
+    acp.activate(personNow(), APEX, false)
     const held = () => {
       const live = acpStore.get().conversations[APEX]
       assert.equal(live?.kind, "live")

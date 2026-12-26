@@ -1,3 +1,5 @@
+import { claimOpen, personNow } from "@/state/screen-origin"
+import { inboxView } from "@/state/inbox-view"
 import { useEffect } from "react"
 import { openPullsPage } from "@/components/pulls/open-pulls-page"
 import { openNewApex } from "@/state/apexes"
@@ -80,7 +82,7 @@ function closeActiveTab() {
     state.panes.find((candidate) => candidate.id === state.focusedPaneId) ??
     state.panes[0]
   if (pane?.activeId && pane.activeId !== AGENT_TAB_ID) {
-    viewer.closeTab(pane.id, pane.activeId)
+    viewer.closeTab(personNow(), pane.id, pane.activeId)
     return
   }
   if (closeSessionDraft()) return
@@ -157,7 +159,7 @@ const DESK_COMMANDS: DeskCommand[] = [
     title: "New thread",
     section: "Session",
     keys: "mod+n",
-    run: () => void actions.newSession(),
+    run: () => void actions.newSession(claimOpen()),
   },
   {
     id: "apex.new",
@@ -182,7 +184,7 @@ const DESK_COMMANDS: DeskCommand[] = [
     hint: "A new session in the Thread on screen, any agent; outside a Thread, another attached session",
     keys: "mod+t",
     run: () => {
-      if (!newSessionInThread()) void actions.openTab()
+      if (!newSessionInThread(personNow())) void actions.openTab(inboxView.beginOpen())
     },
   },
   {
@@ -245,7 +247,7 @@ const DESK_COMMANDS: DeskCommand[] = [
     when: () => onScreenSessionTab() !== null,
     run: () => {
       const found = onScreenSessionTab()
-      if (found) void viewer.openTranscript({ live: found.tab.presence?.key, path: found.tab.ref?.path ?? found.tab.presence?.threadPath }, found.title)
+      if (found) void viewer.openTranscript(personNow(), { live: found.tab.presence?.key, path: found.tab.ref?.path ?? found.tab.presence?.threadPath }, found.title)
     },
   },
   {
@@ -796,7 +798,7 @@ export function useDeskCommands() {
       if (mod && event.shiftKey && !event.altKey && !(event.metaKey && event.ctrlKey) && digit > 0) {
         event.preventDefault()
         if (digit === 1) {
-          viewer.showAgent()
+          viewer.showAgent(personNow())
           stage.showChat()
           stage.close()
         } else {

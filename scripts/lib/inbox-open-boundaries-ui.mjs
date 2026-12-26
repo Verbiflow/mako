@@ -46,7 +46,7 @@ export async function checkInboxOpenBoundaries({ window, base, evaluate, until, 
   await frames()
   assert.deepEqual(await evaluate(`({once: window.openBoundary.activations.length === 1 && window.openBoundary.activations[0] === window.openBoundary.key, reads: window.openBoundary.reads})`), {once: true, reads: 1}, "related open activates once without a second hydration")
   await click('[data-rail-top-row="inbox"]')
-  await evaluate(`import('/src/state/acp.ts').then(async ({acp}) => {window.openBoundary.invalid = acp.open('missing-navigation-target'); await acp.openRelated('missing-navigation-target')})`)
+  await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(async ([{ acp }, { personNow }]) => {window.openBoundary.invalid = acp.open(personNow(), 'missing-navigation-target'); await acp.openRelated('missing-navigation-target')})`)
   assert.equal(await evaluate(`window.openBoundary.invalid`), false)
   assert.equal(await evaluate(`Boolean(document.querySelector('[data-inbox]'))`), true, "invalid direct and related targets preserve Inbox")
 

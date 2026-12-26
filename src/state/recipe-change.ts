@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import type { ProjectAppSetup } from "@mako/host/contracts/project-app"
 import { recipeChangeContext } from "@/lib/app-setup-context"
 import { actions, draftStillOpen } from "@/state/session"
@@ -11,7 +12,7 @@ export async function changeWithAgent(setup: ProjectAppSetup, request = ""): Pro
   const context = recipeChangeContext(setup)
   if (!context) return
   window.dispatchEvent(new CustomEvent("mako:close-settings"))
-  if (!(await actions.newConversationIn(setup.root))) return
+  if (!(await actions.newConversationIn(claimOpen(), setup.root))) return
   const current = draftStillOpen(setup.root)
   requestAnimationFrame(() => {
     if (!current()) return

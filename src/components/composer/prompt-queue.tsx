@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useCloudHold } from "@/state/cloud-recovery"
 import { usageLimitWait } from "@/state/usage-limit-wait"
 import { clockText } from "@/state/request-recovery"
@@ -298,7 +299,7 @@ function QueueRow({
     setWaiting(false)
     try {
       // Not taken now, it goes first by itself once this step ends: a note, never a dead end to press again.
-      if (!(await acp.steerQueued(request.id))) setWaiting(true)
+      if (!(await acp.steerQueued(personNow(), request.id))) setWaiting(true)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {

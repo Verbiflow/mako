@@ -1,3 +1,4 @@
+import { claimOpen, type Origin } from "@/state/screen-origin"
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import {
   DownloadIcon,
@@ -175,26 +176,28 @@ function OpenProjectDialog() {
     focusField()
   }
 
-  async function begin(repository: string, folder: string) {
-    const id = await startClone(repository, folder)
+  async function begin(by: Origin, repository: string, folder: string) {
+    const id = await startClone(by, repository, folder)
     setShownClone(id)
   }
 
   async function cloneElsewhere(repository: string) {
+    const by = claimOpen()
     const folder = await chooseCloneFolder()
-    if (folder) await begin(repository, folder)
+    if (folder) await begin(by, repository, folder)
     focusField()
   }
 
-  async function make(path: string, git: boolean) {
+  async function make(by: Origin, path: string, git: boolean) {
     setCreating({ path })
-    const error = await createProject(path, git)
+    const error = await createProject(by, path, git)
     if (error) setCreating({ path, error })
   }
 
   async function createElsewhere(project: string) {
+    const by = claimOpen()
     const folder = await chooseCloneFolder()
-    if (folder) await make(`${folder}/${project}`, true)
+    if (folder) await make(by, `${folder}/${project}`, true)
   }
 
   /** A row chosen: Enter or a click, ⌘ or ⌥ held as `how` says. */
@@ -202,22 +205,22 @@ function OpenProjectDialog() {
     if (!action) return
     switch (action.kind) {
       case "open":
-        return void openProject(action.path)
+        return void openProject(claimOpen(), action.path)
       case "recent":
-        return how.meta ? openLatestThread(action.project) : void openProject(action.project.path)
+        return how.meta ? openLatestThread(action.project) : void openProject(claimOpen(), action.project.path)
       case "mode":
         return toMode(action.mode)
       case "finder":
         return chooseInFinder()
       case "clone":
-        return how.alt ? void cloneElsewhere(action.repository) : void begin(action.repository, action.into)
+        return how.alt ? void cloneElsewhere(action.repository) : void begin(claimOpen(), action.repository, action.into)
       case "clone-elsewhere":
         return void cloneElsewhere(action.repository)
       case "retry-clone":
         dropClone(action.id)
-        return action.signIn ? void begin(action.repository, action.into) : void cloneElsewhere(action.repository)
+        return action.signIn ? void begin(claimOpen(), action.repository, action.into) : void cloneElsewhere(action.repository)
       case "make":
-        return how.alt && action.name ? void createElsewhere(action.name) : void make(action.path, action.git)
+        return how.alt && action.name ? void createElsewhere(action.name) : void make(claimOpen(), action.path, action.git)
       case "privacy":
         return openPrivacySettings()
       case "scan-guarded":

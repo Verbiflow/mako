@@ -84,7 +84,7 @@ export function watchPromptVersions(conversation: string, owner: TranscriptOwner
 /** Opens the conversation holding another version, read in first when this window hasn't it yet. */
 export async function showPromptVersion(conversation: string): Promise<void> {
   // The person's open, from the click: read in seconds later on a slow link, it opens only if they opened nothing since.
-  const current = inboxView.pendingOpen()
+  const by = inboxView.pendingOpen()
   if (!acpStore.get().conversations[conversation]) await readLive(conversation, () => getMako().liveSnapshot(conversation))
-  if (current()) acp.open(conversation)
+  if (by.mine()) acp.open(by, conversation)
 }

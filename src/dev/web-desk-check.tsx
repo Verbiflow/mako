@@ -1,4 +1,5 @@
 // Explicit isolated fixture for the web app's desk form; never imported by the application entry point.
+import { personNow } from "@/state/screen-origin"
 import { lazy, Suspense, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { QuietWhySchema, type ListedSession } from "@mako/protocol/thread-listing"
@@ -337,9 +338,9 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
       const snapshot = opened(session)
       mock.setLiveSnapshot(snapshot)
       applyLiveSnapshot(snapshot)
-      acp.activate(session.row.conversation, false)
+      acp.activate(personNow(), session.row.conversation, false)
       return () => {
-        if (acpStore.get().activeKey === session.row.conversation) acp.deactivate()
+        if (acpStore.get().activeKey === session.row.conversation) acp.deactivate(personNow())
       }
     },
     // A waiting card reads its Session in place (`WebConversations.peek`); the fixture reads one only when it's opened.

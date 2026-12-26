@@ -24,17 +24,21 @@ import { settleMessage } from "@/state/message-outbox"
 import { listedDraftKey } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
 import { openListed, openWhenListed } from "@/state/open-when-listed"
-import { asWindow } from "@/state/screen-origin"
+import { asWindow, type Origin } from "@/state/screen-origin"
 import type { LiveListing } from "@mako/host/contracts/host-events-boot"
 import { isHostReconnectingError, PEER_REFUSALS, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
 import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import { CATCHING_UP, readAgain, readAgainCount, whenReadAgain } from "@/state/transcript-owner"
-import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
+import { closeLive, currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, goneSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
 /** A read out, and how it went out. */
 type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean }
+/**
+ * Each conversation's read in flight, which a caller shares (`hydrateLive`) and what's asked again waits on (`rereads`).
+ * One the person closed the conversation during is no longer it (`closeLiveConversation`).
+ */
 const fetching = new Map<string, Hydration>()
 const pending = new Map<string, HeardLiveBatch[]>()
 
@@ -66,8 +70,9 @@ function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "re
   if (out && !out.size) readsOut.delete(id)
   readsSettled()
   if (!snapshot) return "take"
-  // Of a conversation its host stopped listing here while it was out: nothing the window holds, nor brings back.
-  if (read.unlisted) return "past"
+  // Of a conversation its host stopped listing here, or the person closed, while it was out: nothing the window holds,
+  // nor brings back.
+  if (read.unlisted || read.closed) return "past"
   // Behind a batch of its own start the stream sent while it was out: older, so a window that holds it keeps only its
   // view, and one that doesn't never takes it. Unless every batch after it, through the newest heard, waits on it
   // here: taken, it replays them (`takeSnapshot`), which brings it to where the stream is, as reading again would.
@@ -133,14 +138,14 @@ function openRead(id: string | undefined): LiveRead {
   return id === undefined ? { since: unplacedReadGoesOut() } : { id, since: readsSince(), out: readGoesOut(id) }
 }
 
-/** The read's answer is `snapshot`: its verdict (`readVerdict`, or past when its conversation was unlisted since). */
+/** The read's answer is `snapshot`: its verdict (`readVerdict`, or past when its conversation was unlisted or closed since). */
 function answerVerdict(read: LiveRead, snapshot: LiveSnapshot): "take" | "waited" | "older" | "past" {
   if (read.out && read.id === snapshot.session.id) {
     const verdict = readVerdict(read.id, read.out, snapshot)
     read.out = undefined
     return verdict
   }
-  return unlistedSince(snapshot.session.id, read.since) ? "past" : "take"
+  return goneSince(snapshot.session.id, read.since) ? "past" : "take"
 }
 
 /**
@@ -202,9 +207,10 @@ function closeRead(read: LiveRead): void {
  * out from the moment it's asked until it's answered, so what reaches the window meanwhile goes on its record
  * (`receiveLive`). The snapshot its answer holds (`snapshotOf`) goes to `take`, by default the door
  * (`applyLiveSnapshot`), unless it's past: older than what the window took meanwhile, of a start it can't place, or of
- * a Session its host stopped listing here while it was out. `id` is undefined where the window learns which
- * conversation it is from the answer (a path's owner); one that names another (a fork, a capture) is weighed by what
- * was unlisted while it was out. Resolves with the answer, taken or not; an ask that fails rejects, its read closed.
+ * a Session its host stopped listing here, or the person closed, while it was out. `id` is undefined where the window
+ * learns which conversation it is from the answer (a path's owner); one that names another (a fork, a capture) is
+ * weighed by what was unlisted or closed while it was out (`goneSince`). Resolves with the answer, taken or not; an
+ * ask that fails rejects, its read closed.
  */
 export async function readLiveFrom<Answer>(id: string | undefined, ask: () => Promise<Answer>, snapshotOf: (answer: Answer) => LiveSnapshot | null | undefined, take: Take<Answer> = takeWhole): Promise<Answer> {
   const read = openRead(id)
@@ -675,10 +681,11 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
   const since = readsSince()
   const read = readGoesOut(id)
   // A saved reading page gives us something to draw while the owner answers. Leave the
-  // stream cursor, pending messages and hydration state alone until the live snapshot.
+  // stream cursor, pending messages and hydration state alone until the live snapshot. One the person closed the
+  // Session during is no picture of it held again, and nothing would clear it (`finally` settles nothing then).
   const preview = (page: LiveSnapshot) => {
     const current = acpStore.get().conversations[id]
-    if (read.unlisted || hydration.superseded || current?.kind !== "live" || current.readRefusal) return false
+    if (read.unlisted || read.closed || hydration.superseded || current?.kind !== "live" || current.readRefusal) return false
     if (!current.hydrated && !read.moved)
       receiveLive(id, { from: "answer" }, () => replaceAcpConversation(id, {
         ...current, base: page.base, blocks: page.blocks, copy: page.copy,
@@ -689,13 +696,13 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
   const requested = checkHold ? readLiveSnapshot(id, "check", undefined, undefined, why) : readLiveSnapshot(id, true, undefined, opening && !fresh ? preview : undefined, why)
   const answer = requested
     .then((snapshot) => {
-      if (hydration.superseded || read.unlisted) return false
+      if (hydration.superseded || read.unlisted || read.closed) return false
       restored = true
       // Its canonical answer may name another conversation. Weigh that conversation's retirement before settling
-      // the requested read: settling the last read clears the record of what was unlisted while it was out.
-      const unlisted = snapshot && !("kind" in snapshot) && unlistedSince(snapshot.session.id, since)
+      // the requested read: settling the last read clears the record of what went (unlisted or closed) while it was out.
+      const gone = snapshot && !("kind" in snapshot) && goneSince(snapshot.session.id, since)
       // Taken newer meanwhile, held still or not (let go of, or no longer listed): that's newer than what it says.
-      if (readAnswered(id, read, snapshot && !("kind" in snapshot) ? snapshot : null, fresh) || unlisted) {
+      if (readAnswered(id, read, snapshot && !("kind" in snapshot) ? snapshot : null, fresh) || gone) {
         if (!acpStore.get().conversations[id]) pending.delete(id)
         restoredLive(id)
         const state = acpStore.get()
@@ -724,7 +731,8 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
     })
     .catch((error) => {
       const description = error instanceof Error ? error.message : String(error)
-      if (read.unlisted || hydration.superseded) return false
+      // Of a Session no longer listed here, or closed by the person: nothing to refresh, so nothing to say or record.
+      if (read.unlisted || read.closed || hydration.superseded) return false
       if (cloudHold(id)) {
         restoredLive(id)
         return false
@@ -767,7 +775,9 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
     })
     .finally(() => {
       readAnswered(id, read, null)
-      fetching.delete(id)
+      if (fetching.get(id) === hydration) fetching.delete(id)
+      // Closed while it was out: what reads the Session now, if it was opened again, is another read's to settle.
+      if (read.closed) return
       const shown = acpStore.get().conversations[id]
       if (shown?.kind === "live" && shown.copy?.preview && !read.unlisted)
         replaceAcpConversation(id, { ...shown, copy: { ...shown.copy, preview: undefined } })
@@ -811,12 +821,25 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
     })
     .then((result) => {
       if (!hydration.superseded) return result
-      if (read.unlisted || !acpStore.get().conversations[id]) return false
+      // Closed while it was out: the Session held now, if it was opened again, is read by what opened it.
+      if (read.unlisted || read.closed || !acpStore.get().conversations[id]) return false
       return hydrateLive(id, quiet && !hydration.reopened, false, false, "superseded")
     })
   const hydration: Hydration = { answer }
   fetching.set(id, hydration)
   return answer
+}
+
+/**
+ * The person closes conversation `id` (`closeLive`). A read of it out now answers for nothing, so it's no longer the
+ * Session's read in flight: an open that follows reads the Session itself, and a batch, a reread or a fresh read of
+ * the Session listed or opened again goes on as if no read were out. What was asked again of the closed read goes with
+ * it, and its end, however late, settles nothing of what reads the Session then (`hydrateLive`).
+ */
+export function closeLiveConversation(id: string, take: () => void): void {
+  fetching.delete(id)
+  rereads.delete(id)
+  closeLive(id, take)
 }
 
 /** Listed Sessions read again whole (`refreshListed`), to be let go again once their last read settles. */
@@ -1309,13 +1332,15 @@ export function listLive(summaries: LiveListing[], ownerBack = false): void {
   openListed()
 }
 
-/** A conversation this window restores or was asked to open, opened as the window's start opens one it lists. */
-function openRestored(id: string): void {
+/** A conversation this window restores, opened as `by`, the restore's origin, as the window's start opens one it lists. */
+function openRestored(id: string, by: Origin): void {
   const held = acpStore.get().conversations[id]
   if (!held) return
-  acpStore.set({ activeKey: id })
-  threadsStore.set({ composerHarness: held.harness })
-  refreshOnOpen(id)
+  by.apply(() => {
+    acpStore.set({ activeKey: id })
+    threadsStore.set({ composerHarness: held.harness })
+    refreshOnOpen(id)
+  })
 }
 
 function samePeer(held: LiveAcpConversation, summary: LiveSummary): boolean {
@@ -1352,10 +1377,16 @@ function lastShown(): string | null {
   }
 }
 
+/**
+ * The host's listing as a start or a reconnect takes it in. A start (`restore`) puts back what the window showed, as
+ * the origin the start took as it began: it notes the person's intent then, so it gives way to whatever they open while
+ * the host boots or the conversation is read. A reconnect puts nothing back.
+ */
 export function hydrateLiveSummaries(
   summaries: LiveListing[],
-  reconnect = false
+  how: "reconnect" | { restore: Origin }
 ): void {
+  const reconnect = how === "reconnect"
   admitLiveSummaries(summaries, reconnect ? "reconnect" : "boot")
   const active = acpStore.get().activeKey
   if (active && summaries.some((summary) => summary.session.id === active))
@@ -1364,7 +1395,8 @@ export function hydrateLiveSummaries(
   else if (active && reconnect) supersedeHydration(active)
   // An ask held before this listing, such as the menu bar's that reached the window before its boot did, opens now.
   openListed()
-  if (reconnect) return
+  if (how === "reconnect") return
+  const by = how.restore
   const requested = globalThis.sessionStorage?.getItem("mako:reload-conversation")
   const shownLast = lastShown()
   const chosen = acpStore.get().activeKey
@@ -1382,7 +1414,7 @@ export function hydrateLiveSummaries(
         // Another device's conversation this host doesn't list yet, on a slow link seconds after its owner did: the
         // listing that names it opens it.
         asWindow(() => acpStore.set({ activeKey: null }))
-        openWhenListed(key, "reload", openRestored)
+        openWhenListed(by, key, "reload", openRestored)
       }
     })
     return
@@ -1398,7 +1430,7 @@ export function hydrateLiveSummaries(
   // A first start whose last conversation this host doesn't list yet shows what it lists meanwhile, and that one once
   // it's listed.
   if (!chosen && !requested && shownLast && shownLast !== "new" && !summaries.some((summary) => summary.session.id === shownLast))
-    openWhenListed(shownLast, "launch", openRestored)
+    openWhenListed(by, shownLast, "launch", openRestored)
 }
 
 /** Where a listing comes from: the host's first, one after it reconnected, a change, or a naming (`ownerBack`). */

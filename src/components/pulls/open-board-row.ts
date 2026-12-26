@@ -3,6 +3,7 @@ import type { GitDiff } from "@mako/host/contracts/git-workspace-search"
 import { readBoardPull } from "@/state/project-board"
 import { desktop } from "@/state/desktop"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 
 /**
  * Enter on a row. A pull request opens as a tab of its own, the diff tab every change opens in: its files as GitHub's
@@ -15,7 +16,7 @@ export function openBoardRow(row: BoardPull | BoardIssue, multi: ReadonlySet<str
     return
   }
   // Named by its code alone: a tab's name reads as a path, and titles hold slashes.
-  void viewer.openDiff(rowCode(row, multi), async () => {
+  void viewer.openDiff(personNow(), rowCode(row, multi), async () => {
     const detail = await readBoardPull({ repository: row.repository, number: row.number })
     return { diffs: pullDiffs(detail, row.url), note: pullTabNote(row, detail), base: row.base }
   })

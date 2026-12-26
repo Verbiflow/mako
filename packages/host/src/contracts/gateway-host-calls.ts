@@ -68,9 +68,10 @@ export type GatewayHostCalls = {
    * id, one correlation ID and one encoding of its arguments, so the gateway answers a repeat
    * with the first answer and the host's log shows the repeat beside the first try. Its value
    * comes as the host encoded it, for the caller to decode or forward. A forward can carry the
-   * original correlation ID while starting a separate operation.
+   * original correlation ID while starting a separate operation. `operationId` continues one a host that stopped
+   * was sending, which its owner settles by that id.
    */
-  call(channel: string, args: readonly unknown[], correlationId?: string): SendAttempt
+  call(channel: string, args: readonly unknown[], correlationId?: string, operationId?: string): SendAttempt
 }
 
 /**
@@ -84,8 +85,8 @@ export function gatewayHostCalls(session: ClientSession & { operationLog?: Gatew
     ? { kind: "thread" as const, threadId: options.threadId }
     : { kind: "runtime" as const, runtimeId: options.runtimeId }
   return {
-    call(channel, args, inherited) {
-      const id = crypto.randomUUID()
+    call(channel, args, inherited, operationId) {
+      const id = operationId ?? crypto.randomUUID()
       const correlationId = safeCorrelation(inherited) ?? crypto.randomUUID()
       let input: Payload | undefined
       return async (attempt, signal) => {

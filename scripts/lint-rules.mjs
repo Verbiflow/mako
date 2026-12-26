@@ -26,7 +26,7 @@ const CHECKS = [
   "node scripts/check-ui-sleeps.mjs --test",
   "node scripts/check-centered-modals.mjs --test",
   "node scripts/check-actionable-toasts.mjs",
-  "node scripts/check-late-landings.mjs --test",
+  "node scripts/check-late-origins.mjs --test",
   "node scripts/check-computer-words.mjs",
   "node scripts/check-script-paths.mjs",
   "node scripts/check-host-electron.mjs",

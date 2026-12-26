@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { MediaGalleryScope } from "@/components/viewer/media-gallery"
 import { PlanContextChips } from "@/components/composer/plan-context"
@@ -588,7 +589,7 @@ function CarriedLine({ carried, time }: { carried: CarriedHistory; time?: number
         <button
           type="button"
           data-open-transcript=""
-          onClick={() => void viewer.open(carried.file)}
+          onClick={() => void viewer.open(personNow(), carried.file)}
           title="The transcript the agent was given"
           className="pressable flex h-5 items-center gap-1 px-1 hover:text-foreground focus-visible:text-foreground"
         >
@@ -1648,7 +1649,7 @@ function ForkButton({ exchange }: { exchange: ExchangeData }) {
             type="button"
             onClick={() => {
               setOpen(false)
-              void threads.forkAt(viewing, anchor, target)
+              void threads.forkAt(personNow(), viewing, anchor, target)
             }}
             className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-ui text-foreground/90 transition-colors duration-100 hover:bg-fill-hover"
           >

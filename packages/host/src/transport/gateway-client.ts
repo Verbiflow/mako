@@ -22,10 +22,10 @@ export function gatewayHostCalls(session: ClientSession & { operationLog?: Opera
   })
   const reader = "runtimeId" in options ? options.runtimeId : `thread:${options.threadId}`
   return {
-    call: (channel, args, inherited = hostCorrelation()) => {
+    call: (channel, args, inherited = hostCorrelation(), operationId) => {
       const bases = session.historyBases
       const read = bases && channel === "mako:live-read" ? HistoryCallSchema.safeParse(args) : undefined
-      if (!bases || !read?.success) return calls.call(channel, args, inherited)
+      if (!bases || !read?.success) return calls.call(channel, args, inherited, operationId)
       const [conversation, input] = read.data
       const asked = askPacked(input, historyKey(reader, conversation, input), bases)
       const send = calls.call(channel, [conversation, asked.input], inherited)

@@ -6,6 +6,7 @@ import { harnessLabel } from "@/lib/harness-label"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { acpStore } from "@/state/acp-state"
 import { inboxView } from "@/state/inbox-view"
+import { WINDOW } from "@/state/screen-origin"
 import { readLive } from "@/state/live-recovery"
 import { createHook, createStore } from "@/state/store"
 import { acknowledgeThread } from "@/state/thread-lifecycle"
@@ -30,9 +31,9 @@ export function projectName(project: string): string {
 
 async function show(conversationId: string): Promise<void> {
   if (!acpStore.get().conversations[conversationId]) return
-  const current = inboxView.beginOpen()
+  const by = inboxView.beginOpen()
   const { acp } = await import("@/state/acp")
-  if (current()) acp.open(conversationId)
+  if (by.mine()) acp.open(by, conversationId)
 }
 
 export function applyWorkspaceMoves(moves: WorkspaceMoves): void {
@@ -235,7 +236,10 @@ export async function workspaceMoved(event: Extract<HostEvent, { type: "workspac
   if (active !== event.from) return
   const fork = await readLive(event.to, () => getMako().liveSnapshot(event.to).catch(() => null))
   if (!fork) return
-  await show(event.to)
+  // The window follows the Session it shows to where it moved, as its own: an ask the person made meanwhile still
+  // stands, and nothing follows once they opened another.
+  const { acp } = await import("@/state/acp")
+  if (acpStore.get().activeKey === event.from) acp.open(WINDOW, event.to)
   if (event.outcome && !event.lead) {
     movedToast(event.to, event.branch, event.outcome, event.told)
     return

@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { memo, useMemo, useState, type KeyboardEvent, type ReactNode } from "react"
 import { ArchiveIcon, Columns2Icon, PencilLineIcon, PlusIcon, Rows2Icon, ScrollTextIcon, XIcon } from "lucide-react"
 import { ThreadMark } from "@/components/rail/thread-status"
@@ -103,14 +104,14 @@ function SessionTabMenu({ tab, thread, title, alone, children }: {
     <ContextMenu modal={false}>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-52">
-        <MenuItem data-session-action="open-transcript" onSelect={() => { void viewer.openTranscript({ live: tab.presence?.key, path: tab.ref?.path ?? tab.presence?.threadPath }, title) }}>
+        <MenuItem data-session-action="open-transcript" onSelect={() => { void viewer.openTranscript(personNow(), { live: tab.presence?.key, path: tab.ref?.path ?? tab.presence?.threadPath }, title) }}>
           <ScrollTextIcon className="size-3.5" />Open transcript
         </MenuItem>
         <MenuSeparator />
-        <MenuItem onSelect={() => { openInPane(tab, thread, "right") }}>
+        <MenuItem onSelect={() => { openInPane(personNow(), tab, thread, "right") }}>
           <Columns2Icon className="size-3.5" />Open to the right
         </MenuItem>
-        <MenuItem onSelect={() => { openInPane(tab, thread, "down") }}>
+        <MenuItem onSelect={() => { openInPane(personNow(), tab, thread, "down") }}>
           <Rows2Icon className="size-3.5" />Open below
         </MenuItem>
         <MenuSeparator />
@@ -166,7 +167,7 @@ function SessionTabButton({
     tab.kind === "draft"
       ? selected ? composerHarness : tab.draft.harness
       : (tab.presence?.harness ?? tab.ref?.harness)
-  const open = () => openTabInPane(paneId, thread, tab)
+  const open = () => openTabInPane(personNow(), paneId, thread, tab)
   const close = tab.kind === "draft" || closable
     ? () => {
         if (tab.kind === "draft") closeDraftTab(tab.draft)
@@ -296,7 +297,7 @@ export function SessionTabList({
 /** The strip's `+`: a new Thread in this Thread's place, or on an Apex a new conversation of it (`draftWords`). */
 function AddSessionButton({ apex }: { apex: boolean }) {
   return (
-    <IconAction label={draftWords(apex).tab} keys={formatChord("mod+t")} size="xs" data-add-session="new" className="shrink-0" onClick={() => { newSessionInThread() }}>
+    <IconAction label={draftWords(apex).tab} keys={formatChord("mod+t")} size="xs" data-add-session="new" className="shrink-0" onClick={() => { newSessionInThread(personNow()) }}>
       <PlusIcon />
     </IconAction>
   )

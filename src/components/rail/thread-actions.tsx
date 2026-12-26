@@ -17,6 +17,7 @@ import { archivedWithWorktree, removeWorktree, useWorktrees, useWorktreeSummarie
 import { discardSessionDraft, useThreadGroups } from "@/state/thread-groups"
 import { wholeThreadTargets } from "@/state/session-archive"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { lostVersions } from "@/state/lost-versions"
 import { CodePiece } from "@/components/ui/code-piece"
 import { pressedAnchor, type PressedPlace } from "@/lib/pressed-anchor"
@@ -196,7 +197,7 @@ function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: Re
       ) : null}
       {path || target.kind === "live" ? <MenuSeparator /> : null}
       {path || target.kind === "live" ? (
-        <MenuItem data-thread-action="open-transcript" onSelect={() => { void viewer.openTranscript({ live: target.kind === "live" ? target.id : undefined, path }, title) }}>
+        <MenuItem data-thread-action="open-transcript" onSelect={() => { void viewer.openTranscript(personNow(), { live: target.kind === "live" ? target.id : undefined, path }, title) }}>
           <ScrollTextIcon className="size-3.5" />Open transcript
         </MenuItem>
       ) : null}

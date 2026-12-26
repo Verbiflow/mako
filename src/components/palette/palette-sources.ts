@@ -1,3 +1,4 @@
+import { claimOpen, personNow } from "@/state/screen-origin"
 import { useEffect, useMemo, useState } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { formatChord, keysFor, useCommands, type DeskCommand } from "@/extend/commands"
@@ -156,8 +157,8 @@ function timeOf(ref: ThreadRef): number | undefined {
 function openBeside(ref: ThreadRef): void {
   const thread = ref.threadId
   const tab = thread ? currentThreadTabs(thread).find((candidate) => candidate.kind === "session" && (candidate.id === ref.sessionId || candidate.ref?.path === ref.path)) : undefined
-  if (thread && tab && openInPane(tab, thread, "right")) return
-  void threads.view(ref)
+  if (thread && tab && openInPane(personNow(), tab, thread, "right")) return
+  void threads.view(personNow(), ref)
 }
 
 const rowCache = new WeakMap<ThreadRef, { archived: boolean; named: string | undefined; apexTitle: string | undefined; item: PaletteItem }>()
@@ -224,7 +225,7 @@ export function catalogItems(refs: readonly ThreadRef[], archives: ReadonlySet<s
         ...(project && { project }),
         ...(archived && { queryOnly: true }),
         alternate: { label: "Open beside", run: () => openBeside(ref) },
-        run: () => void threads.view(ref),
+        run: () => void threads.view(personNow(), ref),
       }
       rowCache.set(ref, { archived, named, apexTitle, item })
     }
@@ -254,7 +255,7 @@ export function catalogItems(refs: readonly ThreadRef[], archives: ReadonlySet<s
       project: remoteProjectName(row), sessionTitle: row.title, offline: row.quietSince !== undefined, archived: archivedLive(row, archives),
       standing: row.status === "needs-permission" ? "waiting" : row.status === "failed" ? "failed" : row.status === "ready" ? "idle" : "working",
       apex: row.apex ? parentTitle(row.apex) ?? "Apex" : undefined,
-      open: () => openConversation(row),
+      open: () => openConversation(personNow(), row),
     })
     items.push(aliases(id, listed))
   }
@@ -345,7 +346,7 @@ export function useProjectItems(open: boolean): PaletteItem[] {
             suggested: index,
             verb: "New Thread",
             alternate: { label: "Project settings", run: () => openProjectSettings(project.path) },
-            run: () => void actions.newConversationIn(project.path),
+            run: () => void actions.newConversationIn(claimOpen(), project.path),
           }))
         : [],
     [open, refs, kept, chatRoot]
@@ -372,7 +373,7 @@ export function useAutomationItems(open: boolean): PaletteItem[] {
           ...(Number.isFinite(at) && { at }),
           icon: { kind: "glyph", name: "automation" },
           project: view.project,
-          run: () => showAutomation(view.project, view.definition.id),
+          run: () => showAutomation(personNow(), view.project, view.definition.id),
         }
       })
     )

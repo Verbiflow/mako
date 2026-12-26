@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { everyWhileShown } from "@/lib/window-shown"
 import { Fragment, useEffect, useState, type ReactNode } from "react"
@@ -571,7 +572,7 @@ function SetupChoice({ action, agent, onSelect, children }: { action: string; ag
 
 /** A new Thread in the project with the request written; the person picks the agent and sends it. */
 async function newThreadWith(root: string, text: string): Promise<void> {
-  if (!(await actions.newConversationIn(root))) return
+  if (!(await actions.newConversationIn(claimOpen(), root))) return
   requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("mako:compose", { detail: { text } })))
 }
 
@@ -631,9 +632,9 @@ async function openConversation(id: string): Promise<void> {
     toast("That Thread isn't open in this window")
     return
   }
-  const current = inboxView.beginOpen()
+  const by = inboxView.beginOpen()
   const { acp } = await import("@/state/acp")
-  if (current() && !acp.open(id)) toast("That Thread isn't open in this window")
+  if (by.mine() && !acp.open(by, id)) toast("That Thread isn't open in this window")
 }
 
 function ReadyMenu({ cwd, view, target }: { cwd: string; view: Ready; target: string | undefined }) {

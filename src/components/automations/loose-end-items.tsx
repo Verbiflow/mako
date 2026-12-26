@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { z } from "zod"
 import { ArchiveIcon, ChevronRightIcon, GitPullRequestIcon, Trash2Icon } from "lucide-react"
 import type { AutomationRun } from "@mako/host/contracts/automations"
@@ -94,8 +95,9 @@ export function LooseEndItems({ run }: { run: AutomationRun }) {
 }
 
 async function openConversation(conversation: string): Promise<void> {
+  const by = personNow()
   const { acp } = await import("@/state/acp")
-  acp.open(conversation)
+  acp.open(by, conversation)
 }
 
 async function archiveConversation(conversation: string): Promise<void> {

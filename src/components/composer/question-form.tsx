@@ -11,6 +11,7 @@ import { askedWords } from "@/lib/question-steps"
 import type { LivePermissionRequest } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
+import { heldAnswerWords, takeBackAnswer, useAnswerHeld, useAnswerSending } from "@/state/live-approvals"
 
 /*
  * An agent's questions over the composer and in the Inbox, read where they're used (`question-form-slot.tsx`): a tab
@@ -194,8 +195,12 @@ export function QuestionPermission({
   permission: LivePermissionRequest
   onAnswer?: (answers: Record<string, string[]> | null) => void | Promise<void>
 }) {
-  const [submitting, setSubmitting] = useState(false)
+  const [answering, setSubmitting] = useState(false)
+  // Answered from another window, or before this card drew again: still on its way to the device that asked.
+  const submitting = useAnswerSending(permission.id) || answering
+  const held = useAnswerHeld(permission.id)
   const harness = useAcp((state) => activeLiveAcp(state)?.harness)
+  const elsewhere = useAcp((state) => activeLiveAcp(state)?.elsewhere)
   const labels = useHarnessLabels()
   const answer = (values: Record<string, string[]> | null) => {
     if (submitting) return
@@ -234,10 +239,15 @@ export function QuestionPermission({
         onSend={send}
         footer={
           <>
-            <AskQuiet data-question-decline title="Answer none of these: the agent goes on without them" disabled={submitting} onClick={() => answer(null)}>
-              {DECLINE}
-            </AskQuiet>
-            <AskSend label="Send answers" ready={ready} busy={submitting} onSend={send} />
+            {held ? (
+              // Held while the device that asked can't be reached: taken back, the card asks again.
+              <AskQuiet data-answer-take-back onClick={() => void takeBackAnswer(permission.id)}>Take back</AskQuiet>
+            ) : (
+              <AskQuiet data-question-decline title="Answer none of these: the agent goes on without them" disabled={submitting} onClick={() => answer(null)}>
+                {DECLINE}
+              </AskQuiet>
+            )}
+            <AskSend label={submitting ? "Sending…" : "Send answers"} ready={ready} busy={submitting} onSend={send} />
           </>
         }
       >
@@ -253,6 +263,7 @@ export function QuestionPermission({
             onSend={send}
           />
         ) : null}
+        {held ? <p data-answer-sending className="text-label text-faint">{heldAnswerWords(elsewhere)}</p> : null}
       </AskCard>
     </div>
   )

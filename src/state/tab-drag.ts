@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { createHook, createStore } from "@/state/store"
 import { apexesStore, confirmMoveIn, moveIntoApex } from "@/state/apexes"
 import { threadTitle } from "@/state/thread-titles"
@@ -82,7 +83,7 @@ function sameZone(left: DropZone | null, right: DropZone | null): boolean {
 function reference(drag: TabDrag, token: string): void {
   const shown = drag.shown ? tabFor(drag.shown) : undefined
   const pane = viewerStore.get().focusedPaneId
-  if (drag.shown && shown && pane) openTabInPane(pane, drag.shown.thread, shown)
+  if (drag.shown && shown && pane) openTabInPane(personNow(), pane, drag.shown.thread, shown)
   let frames = 0
   const insert = () => {
     const here = onScreenSession()
@@ -107,7 +108,7 @@ function draggedTab(drag: TabDrag): SessionTab | undefined {
 function moveInto(drag: TabDrag, apex: string): void {
   const shown = drag.shown ? tabFor(drag.shown) : undefined
   const pane = viewerStore.get().focusedPaneId
-  if (drag.shown && shown && pane) openTabInPane(pane, drag.shown.thread, shown)
+  if (drag.shown && shown && pane) openTabInPane(personNow(), pane, drag.shown.thread, shown)
   const name = apexesStore.get().byThread[apex]?.name ?? threadTitle(apex)
     ?? document.querySelector(`[data-apex-drop="${CSS.escape(apex)}"] [data-row-title]`)?.textContent ?? "the Apex"
   void moveIntoApex({ thread: apex, name }, [drag.thread], confirmMoveIn)
@@ -124,11 +125,11 @@ function drop(drag: TabDrag, zone: DropZone): void {
   const { panes, split } = viewerStore.get()
   if (panes.length > 1) {
     const first = panes[0]?.id === zone.paneId
-    openInPane(tab, drag.thread, split === "right" ? (first ? "left" : "right") : first ? "up" : "down", drag.shown)
+    openInPane(personNow(), tab, drag.thread, split === "right" ? (first ? "left" : "right") : first ? "up" : "down", drag.shown)
     return
   }
-  if (zone.side === "center") openTabInPane(zone.paneId, drag.thread, tab)
-  else openInPane(tab, drag.thread, zone.side, drag.shown)
+  if (zone.side === "center") openTabInPane(personNow(), zone.paneId, drag.thread, tab)
+  else openInPane(personNow(), tab, drag.thread, zone.side, drag.shown)
 }
 
 /**
