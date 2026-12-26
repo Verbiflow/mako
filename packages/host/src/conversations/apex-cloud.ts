@@ -8,7 +8,7 @@ import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog } from "../base/host-log.js"
 import { hostStopping, untilStopped } from "../base/host-stopping.js"
-import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { OwnerUnavailableError, RuntimeDisconnectedError, ThreadFencedError } from "../contracts/host-connection.js"
 import type { PlaceLink, TreeAccount } from "./agent-places.js"
 import type { AccountApex } from "./apex-mail.js"
 import { accountNotices, type NoticeLink } from "./notice-post.js"
@@ -162,6 +162,8 @@ function relayedValue(called: { status: number; text: string }, forbidden: strin
     case "lost": throw new RuntimeDisconnectedError(true)
     case "unsupported": throw new Error("This host has no such call")
     case "forbidden": return { refused: "access", why: forbidden }
+    // As the gateway refuses a call straight to that Thread: `AgentPlaces.ask` reads a final one as its Fin's end there.
+    case "fenced": throw new ThreadFencedError(answer.why ?? "")
     default: throw new Error(answer.why ?? `the account refused it (${answer.reason})`)
   }
 }
