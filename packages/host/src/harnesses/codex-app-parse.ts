@@ -1,3 +1,4 @@
+import { drivePath } from "@mako/protocol/local-folder"
 import { codexFailureEvidence } from "./codex/failure.js"
 import type { ProviderFailureEvidence } from "../contracts/provider-failure-evidence.js"
 import { CodexAsyncQuestionsSchema } from "./codex/questions.js"
@@ -477,7 +478,9 @@ export function parseThreadResponse(
   if (!model.valid || !serviceTier.valid || !reasoningEffort.valid)
     return invalidResult("Codex app-server returned invalid thread metadata")
   const parsedThread: ThreadResponse["thread"] = { id }
-  if (cwd.value !== undefined) parsedThread.cwd = cwd.value
+  // Codex on Windows reports a local drive's folder in the extended spelling (`\\?\C:\…`), which the host refuses to
+  // open as a device path: the session takes it in the plain one.
+  if (cwd.value !== undefined) parsedThread.cwd = drivePath(cwd.value)
   if (path.value !== undefined) parsedThread.path = path.value
   if (turns.value !== undefined) parsedThread.turns = turns.value
   const response: ThreadResponse = { thread: parsedThread }

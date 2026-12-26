@@ -141,6 +141,8 @@ type DeviceArrivalsDeps = {
     allowed(grant?: Grant): Promise<boolean>
     explicit?(remotes: readonly string[], allowed: () => Promise<boolean>): DesktopGitAccess | undefined
   }
+  /** The account this device is signed in to as it claims a Thread, which owns what was that account's where it came from. */
+  owner?: () => string | undefined
   /** Loaded during preparation, checked again in the claim, including after restart. */
   finAccess?: { load(): Promise<void>; allowed(): boolean }
   /** Where each move's record is kept: `<data root>/moves/devices`. */
@@ -157,7 +159,7 @@ type DeviceArrivalsDeps = {
     readonly self: ExecutionOwner
     person(): Actor
     execution(session: SessionId): SessionExecution | undefined
-    claim(input: { following?: { parent: string; op: string; from: string; groupMove: string }; operationId: string; handoff: Handoff; actor: Actor; adopt?: () => void }): ClaimReceipt
+    claim(input: { following?: { parent: string; op: string; from: string; groupMove: string }; operationId: string; handoff: Handoff; actor: Actor; adopt?: () => void; owner?: string | undefined }): ClaimReceipt
     refuse(input: { operationId: string; handoff: Handoff; reason: string; actor: Actor }): Refusal
     arrivalAnswer(move: MoveId): { kind: "claimed"; receipt: ClaimReceipt } | { kind: "refused"; refusal: Refusal } | undefined
     lastDeparture(thread: string): MoveId | undefined
@@ -778,7 +780,7 @@ export class DeviceArrivals {
         await this.#check(record, true)
         threads.claim({
           ...record.following && { following: { ...record.following, from: record.from } },
-          operationId: namedUuid(`mako device move\0${handoff.move}\0claim`), handoff, actor: threads.person(),
+          operationId: namedUuid(`mako device move\0${handoff.move}\0claim`), handoff, actor: threads.person(), owner: this.#deps.owner?.(),
           adopt: () => {
             threads.assertMovePlace(record.thread, paths)
             adopt?.()

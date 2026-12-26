@@ -67,6 +67,8 @@ export function openCloudConversations({ git, late, environment, fixtureDesk, co
     ? undefined
     : new CloudConversations({
         savedWorktreeChanged: () => emit({ type: "saved-worktree-changed" }),
+        // A Fin there whose machine a passive look found asleep is asked how it stands, now that it's up.
+        heardAwake: (threadId) => late.conversations?.agents?.cloudThreadAwake(threadId),
         holdsWorktreeValue: bytes => (variableValues.redaction()?.mask(bytes) ?? bytes) !== bytes,
         workspaceKnown: (account, local) => !!late.conversations && deviceTrust?.trust.workspaceKnown(account, local) === true,
         workspaceGrant: (source, local) => deviceTrust?.access.elsewhere()
@@ -257,6 +259,7 @@ export function openCloudConversations({ git, late, environment, fixtureDesk, co
     listed: () => cloudConversations?.listedRows() ?? [],
     // Every device's Threads of any age, by their words, from the account's Thread index (`CloudThreadIndex`).
     cloudSearch: async (text) => (await searchThreadIndex(late.cloud, { text }))?.rows ?? [],
+    edges: (listener) => threads.store?.onEdges(listener) ?? (() => undefined),
   })
   late.threadIndex = threadIndex
   threadIndex.declare(methods)

@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react"
+import { drivePath } from "@mako/protocol/local-folder"
 
 interface WorkspaceFocus {
   cwd?: string
@@ -45,7 +46,10 @@ export function workspaceFocusOf({
   const viewingOwnsFocus = Boolean(
     viewing && (!live || viewing.path !== liveThreadPath)
   )
-  const cwd = viewingOwnsFocus ? viewing?.cwd : live?.cwd ?? sessionCwd
+  // A harness on Windows can report a local drive's folder in the extended spelling (`\\?\C:\…`, Codex does), which
+  // the host refuses to open as written: it's opened, and compared with the host's folder, in the plain one.
+  const reported = viewingOwnsFocus ? viewing?.cwd : live?.cwd ?? sessionCwd
+  const cwd = reported && drivePath(reported)
   const title = viewingOwnsFocus
     ? viewing?.title
     : live?.title ?? sessionTitle

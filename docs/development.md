@@ -753,7 +753,19 @@ only (`test-live-refresh.ts`).
 Every `live-batch` and `LiveSummary` carries the host's `epoch`, minted per
 `LiveConversations` instance: its start on its data root (`g<generation>.<root>.…`,
 `takeHostStart`, one past the last, kept on disk before it's used), or, from a
-build before starts, none. Revisions climb within one epoch, but a recovering
+build before starts, none. On a cloud machine the root is made from the machine
+runtime its agent started the host as (`MAKO_MACHINE_RUNTIME_ID`) and kept only
+for that runtime: a host started on a machine restored or forked from another's
+disk never says that one's epochs, however alike their randomness, so it never
+takes a resend meant for the lost host as its own (`live-resend.ts`). A copy
+made from a memory snapshot still runs the copied host, under the copied epoch,
+until its agent starts it again as the copy's own runtime at its boot. What keeps
+resends from it meanwhile is its agent: it unlinks the host (`unlink`) once it
+notices the copy, at its next identity check (every 100 ms), and the copy holds
+only the copied machine's credential, which links no longer once a newer
+generation of that machine runs. A record's
+rename is made durable too, so a power loss never brings back the start before.
+Revisions climb within one epoch, but a recovering
 host rewrites what it reopens at the same revision and two hosts never share a
 counter, so `live-recovery.ts` merges a batch onto held state only within the
 epoch, and orders what hosts said by their start, then revision (`olderThan`),
@@ -807,7 +819,10 @@ snapshot. Callers of the retired read still receive no answer they can act on.
 batches and listings while reads are out (300 runs, in `test:notifications`);
 `test-live-door.ts` drives each way in under a watch of the store that fails on
 any write around the door (`watchDoor`), which the window's suites keep on too
-(`failAroundTheDoor`).
+(`failAroundTheDoor`). The watch names a write by the source file of the code
+that made it, so a suite run from a bundle carries its source map
+(`--sourcemap`, then `node --enable-source-maps`, as test:prompt-delivery does);
+without one, the watch refuses to start rather than count nothing.
 
 A window reads a conversation's earlier history, released turns and full
 outputs through a view the host captured (`LiveHistoryReader`). A

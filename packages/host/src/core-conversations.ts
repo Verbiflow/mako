@@ -358,7 +358,10 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
       notices: async (conversationId, signal) => {
         const returned = await late.cloudReturns?.notices(conversationId, signal) ?? []
         signal.throwIfAborted()
-        return [...(workspaces.worktrees?.notices(conversationId) ?? []), ...returned]
+        // The Thread's own storage line, once, for the Thread that wrote the files (`ThreadFootprints.notices`).
+        const thread = threads.store?.journalPlacement(conversationId)?.thread
+        const storage = thread ? await workspaces.footprints?.notices(thread) ?? [] : []
+        return [...(workspaces.worktrees?.notices(conversationId) ?? []), ...returned, ...storage]
       },
     }),
     revokeTools: (bindingId, conversationId) => {

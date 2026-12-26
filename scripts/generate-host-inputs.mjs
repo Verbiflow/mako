@@ -4,6 +4,7 @@ import { z } from "zod"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
+import { propertyWire, wireTag } from "./lib/wire-tags.mjs"
 
 /**
  * Handlers and the client call list live in electron/ and in @mako/host's
@@ -58,19 +59,24 @@ function wireOf(node) {
   if (!node || !ts.isTypeReferenceNode(node)) return undefined
   let symbol = checker.getSymbolAtLocation(node.typeName)
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol)
-  for (const declaration of symbol?.declarations ?? [])
-    for (const tag of ts.getJSDocTags(declaration))
-      if (tag.tagName.text === "wire") {
-        const value = ts.getTextOfJSDocComment(tag.comment)?.trim()
-        if (!value) throw new Error(`${symbol.name}'s @wire tag is empty`)
-        return value
-      }
+  for (const declaration of symbol?.declarations ?? []) {
+    const value = wireTag(declaration, symbol.name)
+    if (value) return value
+  }
   return undefined
+}
+/**
+ * A property of a type zod infers has no declared type, only the schema's own property: its `@wire` tag, when it has
+ * one, says what TypeScript can't of it, as a type alias's does, and must be that property's schema (`propertyWire`).
+ */
+function inferredWire(symbol) {
+  const declaration = symbol.valueDeclaration ? undefined : symbol.declarations?.[0]
+  return declaration && ts.isPropertyAssignment(declaration) ? propertyWire(declaration, symbol.name) : undefined
 }
 function declaredSchema(symbol) {
   const declaration = symbol.valueDeclaration
   const type = declaration && (ts.isPropertySignature(declaration) || ts.isParameter(declaration)) ? declaration.type : undefined
-  const value = wireOf(type)
+  const value = wireOf(type) ?? inferredWire(symbol)
   const optional = symbol.flags & ts.SymbolFlags.Optional || (declaration && ts.isParameter(declaration) && declaration.questionToken)
   return value && (optional ? `${value}.optional()` : value)
 }

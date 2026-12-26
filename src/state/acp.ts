@@ -68,6 +68,7 @@ import {
   liveAcpForThread,
   removeAcpConversation,
   replaceAcpConversation,
+  replyAgent,
   updateAcpConversation,
   useAcp,
   type AcpConversation,
@@ -161,7 +162,7 @@ function activateNow(key: string, conversation: AcpConversation, refresh: boolea
   acpStore.set({ activeKey: key })
   if (conversation.kind === "live" && refresh)
     refreshOnOpen(key)
-  threadsStore.set({ composerHarness: conversation.control?.bindings.find((binding) => binding.id === conversation.replyBindingId)?.provider ?? conversation.harness })
+  threadsStore.set({ composerHarness: replyAgent(conversation) })
   // Opening the conversation acknowledges its failure, the way opening a
   // thread acknowledges an unread answer; the rail row and its folder's
   // chip go back to showing time.

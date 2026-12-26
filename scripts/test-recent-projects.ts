@@ -303,7 +303,7 @@ test("the verified desktop roster schedules before any click and cancels on a li
     readCheckpoint: unexpected, beginReturn: unexpected, releaseReturn: unexpected, cancelReturn: unexpected, giveBackReturn: unexpected,
     finishReturn: unexpected, archiveReturn: unexpected, returnState: unexpected, wake() {}, stop() {},
   }
-  const router = new CloudConversations({
+  const router = new CloudConversations({ heardAwake: () => {},
     file: join(folder, "conversations.json"), peerFolder: folder, account: () => cloud, emit() {}, repositoryOf: unexpected,
   })
   const signals: AbortSignal[] = []
