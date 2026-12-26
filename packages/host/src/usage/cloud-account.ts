@@ -612,6 +612,11 @@ export class CloudAccounts {
   #state: CloudAccountState = { status: "signed-out" }
   #stored: Stored | undefined
   #enrollment: AccountEventScope | undefined
+  /**
+   * The enrollment a sign-out under way is removing, from its start until it has forgotten the account: the cloud
+   * removes the device on its asking, so an answer that comes for it meanwhile is the sign-out's, not the cloud's.
+   */
+  #leaving: AccountEventScope | undefined
   /** A wake hint only. Each clone reads its own approval from the service. */
   #projectRead?: { id: string; verified: boolean }
   /** The last event of the account's stream this device heard: kept with `#stored` when it's next written. */
@@ -2441,18 +2446,24 @@ export class CloudAccounts {
     await this.#ready
     const stored = this.#stored
     let unfinished: UnfinishedSignOut | undefined
-    if (stored) {
-      // Said first, so the account's other devices stop waiting on this one at once, whether or not the removal lands.
-      this.#goingQuiet("sign-out")
-      try {
-        letGo(await this.#call("devices.remove", "DELETE", `/v1/devices/${encodeURIComponent(stored.device.id)}`, undefined, false, [401, 404]))
-      } catch (error) {
-        this.#options.log?.("cloud sign-out didn't reach the cloud; it's finished later", { error: errorMessage({ error }) })
-        unfinished = { version: 1, cloud: stored.cloud, credential: stored.credential, device: stored.device.id }
-        await this.#keepUnfinished(unfinished)
+    const leaving = this.#enrollment
+    this.#leaving = leaving
+    try {
+      if (stored) {
+        // Said first, so the account's other devices stop waiting on this one at once, whether or not the removal lands.
+        this.#goingQuiet("sign-out")
+        try {
+          letGo(await this.#call("devices.remove", "DELETE", `/v1/devices/${encodeURIComponent(stored.device.id)}`, undefined, false, [401, 404]))
+        } catch (error) {
+          this.#options.log?.("cloud sign-out didn't reach the cloud; it's finished later", { error: errorMessage({ error }) })
+          unfinished = { version: 1, cloud: stored.cloud, credential: stored.credential, device: stored.device.id }
+          await this.#keepUnfinished(unfinished)
+        }
       }
+      await this.#forget()
+    } finally {
+      if (this.#leaving === leaving) this.#leaving = undefined
     }
-    await this.#forget()
     if (unfinished) {
       this.#set({ status: "signed-out", finishing: true })
       this.#finishSignOutSoon(0)
@@ -3021,9 +3032,14 @@ export class CloudAccounts {
     return refreshed.connection.token
   }
 
-  /** A call for an account signed out or switched since it began: no failure of the cloud's (`SignedOut`). */
+  /** A call for an account signed out, signing out or switched since it began: no failure of the cloud's (`SignedOut`). */
   #checkEnrollment(scope: AccountEventScope | undefined): void {
-    if (scope && scope !== this.#enrollment) throw new SignedOut("The account changed.")
+    if (scope && this.#gone(scope)) throw new SignedOut("The account changed.")
+  }
+
+  /** Whether `scope` is no longer the account's: signed out or switched, or a sign-out of it is under way (`#leaving`). */
+  #gone(scope: AccountEventScope): boolean {
+    return scope !== this.#enrollment || scope === this.#leaving
   }
 
   /**
@@ -3248,6 +3264,9 @@ export class CloudAccounts {
           void fresh?.close().catch(() => undefined)
           trace.end()
         }
+        // An answer for an account signed out, or signing out, since the call began says nothing of the cloud: after this
+        // Mac asked it to remove the device, a refusal is the sign-out's own. Its caller hears of the sign-out.
+        if (scope && this.#gone(scope)) return response
         report(response.ok || expected.includes(response.status) ? "ok" : response.status < 500 ? "refused" : "failed", response.status, { reached: trace.describe() })
         return response
       }
