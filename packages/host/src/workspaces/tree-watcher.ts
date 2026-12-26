@@ -1,5 +1,4 @@
 import type { Git } from "@mako/git"
-import { existsSync, readdirSync, realpathSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, relative, resolve, sep } from "node:path"
 import { chatsRoot } from "../base/chats.js"
@@ -8,6 +7,11 @@ import { CALM_POLL_MS } from "../contracts/watcher-child.js"
 import { pollTree, type TreePoll } from "./tree-poll.js"
 import type { WatchBackend, WatchSubscription } from "./watch-backend.js"
 import { onMac } from "../base/platform.js"
+import { disk } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { existsSync, readdirSync, realpathSync } = disk
 
 export const QUIET = new RegExp(`(^|/)(${QUIET_FOLDERS.map((name) => name.replace(".", "\\.")).join("|")})(/|$)`)
 /** FSEventStreamSetExclusionPaths ignores the whole list when it holds more than eight. */

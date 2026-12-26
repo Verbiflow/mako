@@ -1,5 +1,4 @@
 import { hostCommand } from "../base/host-command.js"
-import { mkdir, readdir, readFile, statfs } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { Worker } from "node:worker_threads"
 import { z } from "zod"
@@ -25,6 +24,11 @@ import {
 } from "../contracts/storage.js"
 import { computerWordsFor, localComputerWords, type ComputerWords } from "@mako/protocol/computer-words"
 import { diskNoticeBytes, diskNoticeWords, type ThreadFootprint } from "../contracts/thread-footprint.js"
+import { diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { mkdir, readdir, readFile, statfs } = diskFiles
 const run = hostCommand
 
 /** Collectors run this often, the first a while after the host starts, so a start's own work goes first. */

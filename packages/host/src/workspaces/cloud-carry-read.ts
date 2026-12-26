@@ -1,8 +1,12 @@
-import { constants } from "node:fs"
-import { lstat, open, opendir, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import type { Git } from "@mako/git"
 import { ignoredEntries, matchedEntries } from "./worktree-carry.js"
+import { disk, diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { constants } = disk
+const { lstat, open, opendir, realpath } = diskFiles
 
 export class CarryError extends Error {}
 

@@ -1,7 +1,12 @@
-import { lstatSync, readdirSync, type Stats } from "node:fs"
 import { join } from "node:path"
 import { parentPort, workerData } from "node:worker_threads"
 import { z } from "zod"
+import type { Stats } from "node:fs"
+import { disk } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstatSync, readdirSync } = disk
 
 /*
  * Settings › Maintenance's measurement where there is no `du` (Windows): a walk of `root` (`walk` in `storage.ts`), each

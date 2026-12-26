@@ -1,7 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-import { createReadStream } from "node:fs"
 import { present } from "../base/present.js"
-import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
 import { dirname, join, relative, sep } from "node:path"
 import { z } from "zod"
 import type { Git, RunOptions } from "@mako/git"
@@ -14,6 +12,12 @@ import {
   MOVE_CHECKPOINT_MAX_BYTES, MOVE_OUTSIDE_BYTES, MOVE_OUTSIDE_FILE_BYTES, MoveCarrySchema, MoveTreeSchema,
   type MoveCarry, type MoveCarryRef, type MoveCarryRepository, type MoveLeft, type MoveOutsideFile, type MoveTree,
 } from "@mako/protocol/moves"
+import { disk, diskFiles } from "../base/physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { createReadStream } = disk
+const { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile } = diskFiles
 
 /**
  * A move's carry (`MoveCarrySchema`): what a Thread takes besides its checkout, in one Git bundle named by its SHA-256.

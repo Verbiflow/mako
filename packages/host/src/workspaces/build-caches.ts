@@ -1,15 +1,18 @@
 import { randomUUID } from "node:crypto"
-import { constants } from "node:fs"
-import { lstat, open, readFile, realpath, rename } from "node:fs/promises"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { Git } from "@mako/git"
 import { heavy } from "../base/heavy-packages.js"
-import { removeTree } from "../base/physical-files.js"
+import { disk, diskFiles, removeTree } from "../base/physical-files.js"
 import { onWindows } from "../base/platform.js"
 import { BUILD_CACHE_MIN_BYTES, CACHE_TAG_MAX_BYTES, CACHE_TAG_SIGNATURE } from "../contracts/done-builds.js"
 import type { CacheSize, TreeWalks } from "./tree-walks.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { constants } = disk
+const { lstat, open, readFile, realpath, rename } = diskFiles
 
 /*
  * Build caches Mako may remove (`contracts/done-builds.ts`), recognised as T3 Code recognises them: a folder its own

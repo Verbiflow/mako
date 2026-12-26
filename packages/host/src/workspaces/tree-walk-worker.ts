@@ -1,4 +1,4 @@
-import { lstat, readFile, readdir, realpath } from "node:fs/promises"
+import { diskFiles } from "../base/physical-files.js"
 import { dirname, join, relative, sep } from "node:path"
 import { parentPort } from "node:worker_threads"
 import { z } from "zod"
@@ -6,6 +6,10 @@ import { errorMessage } from "../base/error-message.js"
 import { onWindows } from "../base/platform.js"
 import { strictlyInside } from "../base/real-folders.js"
 import { buildScriptRun } from "./build-script-output.js"
+
+// The disk as it is: these walks go through checkouts, scratch and caches, and every `node_modules/electron` holds an
+// `.asar` that `node:fs` would open, and keep open, as a folder (`base/physical-files.ts`).
+const { lstat, readFile, readdir, realpath } = diskFiles
 
 /*
  * The retention passes' walks of whole trees (`TreeWalks`), each a stat of every entry: the hourly passes ran up to

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { lstat, mkdir, readFile, realpath, rename, rm, rmdir } from "node:fs/promises"
 import { dirname, join, sep } from "node:path"
-import { removeTree } from "../base/physical-files.js"
+import { diskFiles, removeTree } from "../base/physical-files.js"
 import { relativeInFolder, strictlyInside } from "../base/real-folders.js"
 import { setImmediate } from "node:timers/promises"
 import { z } from "zod"
@@ -12,6 +11,10 @@ import type { ReclaimItem } from "../contracts/storage.js"
 import type { RetiredWork, ThreadWorktree, WorktreeRetentionReport, WorktreeRetentionSettings, WorktreeRetirement } from "../contracts/thread-worktrees.js"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "../contracts/thread-worktrees.js"
 import { TreeWalks } from "./tree-walks.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { lstat, mkdir, readFile, realpath, rename, rm, rmdir } = diskFiles
 
 export const WORKTREE_RETENTION_MS = 60 * 60_000
 export const MIN_RETIREMENT_PASS_MS = 10 * 60_000

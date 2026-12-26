@@ -1,8 +1,12 @@
 import { hostExecFile } from "./host-command.js"
-import { existsSync, readdirSync, realpathSync } from "node:fs"
-import { lstat } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import type { BranchChanges, RepositoryChanges } from "../contracts/resume-account.js"
+import { disk, diskFiles } from "./physical-files.js"
+
+// The disk as it is (`base/physical-files.ts`): under Electron's Node, `node:fs` opens an `.asar` it meets (every
+// `node_modules/electron` holds one) as a folder, and keeps it open.
+const { existsSync, readdirSync, realpathSync } = disk
+const { lstat } = diskFiles
 
 /**
  * What moved in a checkout after `since` (epoch ms), read from what Git and
