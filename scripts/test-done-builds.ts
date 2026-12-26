@@ -704,6 +704,9 @@ test("a build script's output folder is [<triple>/]<profile>/build/<package>-<ha
     // On POSIX `\` is part of a name: this is one folder, not a run folder's `out`.
     `release\\build\\${PACKAGE}\\out`,
     `${posix}/long-out`,
+    // Names Cargo never gives a package: a run folder renamed by hand.
+    "release/build/my crate.backup-0123456789abcdef/out",
+    "release/build/-manifold3d-sys-0123456789abcdef/out",
   ]) assert.equal(run(outside), undefined, outside)
 })
 
@@ -744,7 +747,11 @@ test("in Cargo's newer build-dir layout a build script's output folder is [<trip
     `a/b/release/build/manifold3d-sys/${HASH}/out`,
     `build/manifold3d-sys/${HASH}/out`,
     `release/deps/manifold3d-sys/${HASH}/out`,
+    `release/build/my crate.backup/${HASH}/out`,
+    `release/build/manifold3d-sys.old/${HASH}/out`,
+    `release/build/-manifold3d-sys/${HASH}/out`,
   ]) assert.equal(run(outside), undefined, outside)
+  assert.equal(run(`release/build/manifold3d_sys-2/${HASH}/out`)?.out, `release/build/manifold3d_sys-2/${HASH}/out`, "letters, digits, _ and - are Cargo's")
 })
 
 test("a target whose only repositories are build scripts' clones in their out folders is freed, in a worktree and in scratch", async () => {
@@ -843,6 +850,19 @@ test("a .git anywhere else in a target, outside a run folder Cargo made, a link 
     "newer layout: a .git beside out": async (target) => { await hashedRun(target); await init(join(target, HASHED)) },
     "newer layout: a .git in the package folder": async (target) => { await hashedRun(target); await init(join(target, HASHED, "..")) },
     "newer layout: a sibling of out whose name ends in out": async (target) => { await hashedRun(target); await clone(join(target, HASHED, "long-out", "src")) },
+    "newer layout: a package folder renamed to a name Cargo never gives, with Cargo's run files kept": async (target) => {
+      await hashedRun(target)
+      const renamed = join(target, "release", "build", "my crate.backup", HASH)
+      await mkdir(dirname(renamed), { recursive: true })
+      await rename(join(target, HASHED), renamed)
+      await init(join(renamed, "out", "work"))
+    },
+    "a stable run folder renamed to a name Cargo never gives": async (target) => {
+      await scriptRun(target)
+      const renamed = join(target, "release", "build", `my crate.backup-${HASH}`)
+      await rename(join(target, RUN), renamed)
+      await init(join(renamed, "out", "work"))
+    },
     "newer layout: a bare repository in out": async (target) => { await git.output(await hashedRun(target), ["init", "-q", "--bare", "mirror"]) },
     "a clone in out that is itself a linked worktree's Git folder": async (target) => {
       const source = join(await scriptRun(target), "src")
