@@ -10,10 +10,11 @@ const RUN_FOLDER = /^.+-[0-9a-f]{16}$/i
 
 /**
  * When `relative`, a folder's path inside a tagged cache split at `separator` (the disk's own, so a POSIX name holding
- * `\` stays one name), is a build script's output folder or below one: the path of that script's run folder,
- * `[<triple>/]<profile>/build/<package>-<hash>`, whose Cargo files the caller then checks. `build` and `out` match in
- * any case, since Windows's and macOS's disks ignore it. A path through a `.git` on the way down, or one leaving the
- * cache, never matches.
+ * `\` stays one name), is a build script's output folder or below one: the path of that output folder,
+ * `[<triple>/]<profile>/build/<package>-<hash>/out`, as the disk spells it. `build` and `out` match in any case, since
+ * Windows's and macOS's disks ignore it; on a disk that doesn't, `OUT` beside Cargo's `out` is another folder, so the
+ * caller checks the one matched is the folder Cargo's spelling names, and that its run folder holds Cargo's files. A
+ * path through a `.git` on the way down, or one leaving the cache, never matches.
  */
 export function buildScriptRun(relative: string, separator: string): string[] | undefined {
   const parts = relative.split(separator)
@@ -23,7 +24,7 @@ export function buildScriptRun(relative: string, separator: string): string[] | 
     const run = build + 1, out = build + 2
     if (parts.length <= out || parts[build]!.toLowerCase() !== "build" || parts[out]!.toLowerCase() !== "out") continue
     if (!RUN_FOLDER.test(parts[run]!) || parts.slice(0, out + 1).some((part) => part.toLowerCase() === ".git")) continue
-    return parts.slice(0, run + 1)
+    return parts.slice(0, out + 1)
   }
   return undefined
 }

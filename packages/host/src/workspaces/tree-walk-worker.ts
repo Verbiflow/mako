@@ -194,16 +194,26 @@ const RUN_FILES = ["output", "root-output"]
  */
 const TIED = new Set(["worktrees", "commondir"])
 
+/** The folder at `path` as the disk knows it, when it's a folder and not a link. */
+async function folderAt(path: string): Promise<string | undefined> {
+  const info = await lstat(path, { bigint: true }).catch(() => undefined)
+  return info?.isDirectory() && !info.isSymbolicLink() ? `${info.dev}:${info.ino}` : undefined
+}
+
 /**
  * Whether the `.git` at `entry`, in the cache at `root`, is a build script's own clone (`build-script-output.ts`): a
- * folder, not a link, in the output folder of a run folder Cargo made, holding the files Cargo writes there. A `.git`
- * file (a submodule's or a linked worktree's) names a repository that may be anywhere, so it keeps the cache.
+ * folder, not a link, in the output folder of a run folder Cargo made, holding the files Cargo writes there. The output
+ * folder matched must be the very folder Cargo's own spelling (`build`, `out`) names: on a case-sensitive disk an `OUT`
+ * beside Cargo's `out` is a folder of someone else's. A `.git` file (a submodule's or a linked worktree's) names a
+ * repository that may be anywhere, so it keeps the cache.
  */
 async function buildScriptClone(root: string, entry: string): Promise<boolean> {
-  const run = buildScriptRun(relative(root, dirname(entry)), sep)
-  if (!run) return false
-  const info = await lstat(entry).catch(() => undefined)
-  if (!info?.isDirectory() || info.isSymbolicLink()) return false
+  const out = buildScriptRun(relative(root, dirname(entry)), sep)
+  if (!out) return false
+  const run = out.slice(0, -1)
+  const matched = await folderAt(join(root, ...out))
+  if (!matched || matched !== await folderAt(join(root, ...run.slice(0, -2), "build", run.at(-1)!, "out"))) return false
+  if (!await folderAt(entry)) return false
   for (const file of RUN_FILES) {
     const written = await lstat(join(root, ...run, file)).catch(() => undefined)
     if (!written?.isFile()) return false
