@@ -495,7 +495,7 @@ async function measureFolder(path: string, platform: ProcessPlatform): Promise<n
 
 /**
  * `root` walked on a worker (`storage-measure-worker.ts`), for a system without `du`: a file's length rather than its
- * allocated blocks, links and junctions not followed, and a hard link counted at each of its names. What vanished or
+ * allocated blocks, links and junctions not followed, and a hard-linked file once a walk. What vanished or
  * couldn't be read is left out, and a walk past `MEASURE_TIMEOUT_MS` answers with what it counted, as `du` does.
  */
 function walk(root: string): Promise<{ total: number; entries: [string, number][] }> {

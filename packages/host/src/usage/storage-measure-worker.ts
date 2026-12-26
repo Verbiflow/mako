@@ -4,11 +4,12 @@ import { parentPort, workerData } from "node:worker_threads"
 import { z } from "zod"
 
 /*
- * Settings › Maintenance's measurement where there is no `du` (Windows): a walk of `root` (`measureByWalk`), each
+ * Settings › Maintenance's measurement where there is no `du` (Windows): a walk of `root` (`walk` in `storage.ts`), each
  * entry read with lstat, so a symlink or a junction counts nothing and is never followed. A Windows home holds
  * millions of files: the walk's calls are synchronous on this worker's own thread, one at a time, so neither the
- * host's thread nor libuv's pool waits on it. A file that vanishes or can't be read is left out and the rest still
- * counts; past `deadline` the walk stops and answers with what it counted.
+ * host's thread nor libuv's pool waits on it. A file with several names (Mako links a shared file by a hard link on
+ * Windows, `base/links.ts`) counts once in a walk, at the first name read, as `du` counts it. A file that vanishes or
+ * can't be read is left out and the rest still counts; past `deadline` the walk stops and answers with what it counted.
  */
 const { root, deadline } = z.object({ root: z.string(), deadline: z.number() }).parse(workerData)
 
@@ -16,13 +17,33 @@ const { root, deadline } = z.object({ root: z.string(), deadline: z.number() }).
 const CLOCK_EVERY = 1024
 
 let read = 0, partial = false, timedOut = false
+/** Each file with more than one name already counted, by its volume and file index. */
+const counted = new Set<string>()
+
+/** A file's length, or nothing when another of its names was counted already. */
+function fileBytes(path: string, info: Stats): number {
+  if (info.nlink <= 1) return info.size
+  // The exact index: as a number, Windows' 64-bit file index can lose its low bits.
+  const exact = (() => {
+    try {
+      return lstatSync(path, { bigint: true })
+    } catch {
+      return null
+    }
+  })()
+  if (!exact) return info.size
+  const key = `${exact.dev}:${exact.ino}`
+  if (counted.has(key)) return 0
+  counted.add(key)
+  return info.size
+}
 
 /** The bytes of every file under `path`, a file's own when it is one; null when `path` itself can't be read. */
 function bytesUnder(path: string): number | null {
   const top = lstatOrNull(path)
   if (!top) return null
   if (top.isSymbolicLink()) return 0
-  if (!top.isDirectory()) return top.size
+  if (!top.isDirectory()) return fileBytes(path, top)
   let total = 0
   const folders = [path]
   while (folders.length) {
@@ -43,7 +64,7 @@ function bytesUnder(path: string): number | null {
       const info = lstatOrNull(child)
       if (!info) partial = true
       else if (info.isDirectory()) folders.push(child)
-      else if (!info.isSymbolicLink()) total += info.size
+      else if (!info.isSymbolicLink()) total += fileBytes(child, info)
     }
   }
   return total

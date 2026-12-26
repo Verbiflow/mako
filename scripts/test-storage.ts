@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, truncate, utimes, writeFile } from "node:fs/promises"
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, truncate, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -94,6 +94,8 @@ test("on Windows each folder is measured by a walk on a worker, not `du`, and a 
   await writeFile(join(nested, "deeper", "big.bin"), "")
   await truncate(join(nested, "deeper", "big.bin"), 64 * 1024 ** 2)
   await writeFile(join(nested, "beside.txt"), "x".repeat(500))
+  // A second name for the same file, as Mako links a shared file on Windows: it counts once.
+  await link(join(nested, "deeper", "big.bin"), join(nested, "twin.bin"))
   await writeFile(join(root, "top.txt"), "x".repeat(1234))
   await writeFile(join(outside, "elsewhere.bin"), "")
   await truncate(join(outside, "elsewhere.bin"), 80 * 1024 ** 2)
@@ -112,7 +114,7 @@ test("on Windows each folder is measured by a walk on a worker, not `du`, and a 
     const storage = new MakoStorage({ roots: [root], platform: "win32", collectors: () => [], reclaimers: () => [store], emit: () => {}, disk: async () => ({ freeBytes: 400 * GB, totalBytes: 926 * GB }) })
     const report = await storage.measure()
     assert.deepEqual(report.parts.map((part) => [part.id, part.path, part.bytes]), [["nested", nested, 64 * 1024 ** 2 + 500], ["rest", "", 1234]],
-      "each top-level entry by its files' bytes; the links count nothing and what they point at isn't walked")
+      "each top-level entry by its files' bytes, a hard-linked file once; the links count nothing and what they point at isn't walked")
     const plan = await storage.plan()
     assert.deepEqual(plan.items.map((item) => [item.label, item.bytes]), [["root", 64 * 1024 ** 2 + 1734], ["/nested", 64 * 1024 ** 2 + 500], ["/gone", null]],
       "a reclaim item's whole folder, and none for one that isn't there")

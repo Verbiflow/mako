@@ -719,6 +719,6 @@ captures, which the next start takes again from the harnesses' own files; a cras
 - `usage/storage.ts`: Settings › Maintenance, the low-disk pass, and the collectors.
   Folders are measured by `du` in a low-priority process. Windows has no `du`, so there `usage/storage-measure-worker.ts`
   walks each folder on a worker thread with lstat. It counts each file's length, never follows a symlink or a
-  junction, and counts a hard link once per name. It leaves out what vanished or couldn't be read, and after five
-  minutes it answers with what it has counted.
+  junction, and counts a file with several hard links once per walk, as `du` does. It leaves out what vanished or
+  couldn't be read, and after five minutes it answers with what it has counted.
 - `usage/cold-records.ts`, `SessionCatalog.evictCold`: cold Threads' records.
