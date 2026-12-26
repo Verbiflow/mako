@@ -1235,6 +1235,32 @@ async function asleepThenAwake(): Promise<void> {
 }
 
 /**
+ * An idle cloud Fin whose machine sleeps is no Fin "last known working": its list row says nothing of the machine, and a
+ * wake heard there asks it nothing, since nothing about it is in doubt.
+ */
+async function idleAsleep(): Promise<void> {
+  const world = await placed()
+  const { account, mac, cloud, apex, child, conversation } = world
+  try {
+    cloud.world.release(conversation)
+    await until("the Fin's turn to end", () => !cloud.world.live.atWork(conversation))
+    await until("its machine's word that it's idle", () => mac.world.store.edges().of(child)?.placed?.working === false)
+    cloud.asleep = true
+    const listed = await mac.world.agents.list(apex.caller, {})
+    assert.ok("children" in listed, JSON.stringify(listed))
+    const row = listed.children.find((each) => each.child === child)
+    assert.ok(row && row.state.kind !== "working", JSON.stringify(row))
+    assert.equal(row.asleep, undefined, "a Fin not at work isn't marked asleep")
+    assert.doesNotMatch(row.unconfirmed ?? "", /last known working/i, "nor said to be last known working")
+    account.calls.length = 0
+    mac.world.agents.cloudThreadAwake(cloud.thread)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(account.calls.length, 0, "a wake heard there asks an idle Fin nothing")
+    console.log("idle asleep: an idle cloud Fin whose machine slept read as idle, and a wake asked it nothing")
+  } finally { await world.close() }
+}
+
+/**
  * What a cloud Fin's notice is not taken for. One from before a message reached its machine is a reason to ask it,
  * but not while a message is still on its way, since its answer says more. A stop kept for it, or its edge closed
  * here, is a later word than any queued notice that says it's idle or at work.
@@ -1403,6 +1429,7 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["done-after-lost", doneAfterLostMessage],
   ["set-aside", standingSetAside],
   ["asleep-then-awake", asleepThenAwake],
+  ["idle-asleep", idleAsleep],
   ["devices", deviceToDeviceUnchanged],
 ]
 
