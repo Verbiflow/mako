@@ -76,7 +76,10 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   updateAcpConversation(id, (current) => ({ ...current, sending: true }))
   assert.deepEqual(door.strays.splice(0), [], "what only the window says needs no door")
   updateAcpConversation(id, (current) => current.kind === "live" ? { ...current, permission: approval("around") } : current)
-  assert.deepEqual(door.strays.splice(0).map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["permission"] }], "a host's word written around the door is caught")
+  const written = door.strays.splice(0)
+  assert.deepEqual(written.map(({ key, fields }) => ({ key, fields })), [{ key: id, fields: ["permission"] }], "a host's word written around the door is caught")
+  // Named by what wrote it, a write that runs in no scope of the window's (`asWindow`) as a removal does: this suite.
+  assert.match(written[0]?.by ?? "", /scripts\/test-live-door\.ts/, `named by its writer, not ${written[0]?.by}`)
   receiveLive(id, { from: "answer" }, () => updateAcpConversation(id, (current) => current.kind === "live" ? { ...current, permission: null } : current))
   assert.deepEqual(door.strays.splice(0), [], "and through it, isn't")
   // A removal counts as a change does: an unlisting around the door is caught, and through it, or as the window's own
