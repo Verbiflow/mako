@@ -185,12 +185,17 @@ interface CacheSize {
   stopped?: string
 }
 
+/** What a bare repository (`git init --bare`, a mirror) holds with no `.git` of its own, in any case, as T3 Code tells it. */
+const BARE = ["head", "objects", "refs"]
+const bareRepository = (names: readonly string[]) => BARE.every((part) => names.some((name) => name.toLowerCase() === part))
+
 /**
  * The bytes removing the folder at `path` frees: each file's allocated blocks (its size on Windows, which reports none),
- * none for a file with more than one name, since its other name keeps its blocks, nor for one in a folder of `shared`,
- * whose files share their blocks with a store elsewhere (pnpm's clones), though those are walked. Links are not followed. A `.git` of
- * any case anywhere inside ends the walk: that folder holds a repository, and is never a build's to remove. So does a
- * folder or file that can't be read, which could hide one.
+ * none for a file with more than one name, since its other name keeps its blocks, nor for anything in a folder of
+ * `shared`, whose files share their blocks with a store elsewhere (pnpm's clones), though it's walked. Links are not
+ * followed. A `.git` of any case anywhere inside, or a bare repository's `HEAD`, `objects` and `refs` together, ends
+ * the walk: that folder holds a repository, and is never a build's to remove. So does a folder or file that can't be
+ * read, which could hide one.
  */
 async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSize> {
   const size: CacheSize = { bytes: 0, nestedGit: false }
@@ -203,16 +208,18 @@ async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSiz
     // Gone since its folder was read: nothing of it to free or to hide. Any other failure could hide a repository.
     if (info === null) continue
     if (!info) return { ...size, stopped: "A file in it couldn't be read." }
+    const shared = job.shared?.some((folder) => strictlyInside(folder, path)) ?? false
     if (info.isDirectory()) {
-      size.bytes += info.blocks * 512
+      if (!shared) size.bytes += info.blocks * 512
       const names = await readdir(path).catch(() => undefined)
       if (!names) return { ...size, stopped: "A folder in it couldn't be read." }
+      if (bareRepository(names)) return { ...size, nestedGit: true }
       for (const name of names) {
         // Any case: on a disk that ignores it, `.GIT` is the repository's folder too.
         if (name.toLowerCase() === ".git") return { ...size, nestedGit: true }
         queue.push(join(path, name))
       }
-    } else if (info.isFile() && info.nlink === 1 && !job.shared?.some((folder) => strictlyInside(folder, path))) size.bytes += onWindows() ? info.size : info.blocks * 512
+    } else if (info.isFile() && info.nlink === 1 && !shared) size.bytes += onWindows() ? info.size : info.blocks * 512
   }
   return size
 }
