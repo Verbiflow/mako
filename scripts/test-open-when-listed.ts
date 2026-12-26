@@ -1472,6 +1472,25 @@ await test("a plan built in a new session, its planning session out of plan mode
   }
 })
 
+await test("a plan built in a new session of a conversation replying through another agent starts the tab on that agent, out of plan mode", async () => {
+  const build = await planBuild(2055)
+  try {
+    // The planning session is Claude's, in plan mode; the person chose to reply from an earlier binding on Codex.
+    const live = acpStore.get().conversations[build.a.session.id]
+    assert.ok(live?.kind === "live")
+    const binding = (id: string, provider: string) => ({ id, provider, nativeId: `native-${id}`, path: `/${provider}/${id}`, coveredBlocks: 0, includesBase: true })
+    const control = { merges: [], transfers: [], activeBindingId: "own", bindings: [binding("own", live.harness), binding("earlier", "codex")] }
+    acpStore.set({ conversations: { ...acpStore.get().conversations, [live.key]: { ...live, control, replyBindingId: "earlier" } } })
+    await build.build()
+    const draft = threadGroupsStore.get().drafts[build.a.threadId!]
+    assert.ok(draft, "the build's new tab is beside the plan's own Thread")
+    assert.equal(draft.harness, "codex", "on the agent the conversation replies through, as its composer showed")
+    assert.equal(draft.access, undefined, "without the Claude session's plan mode, another agent's")
+  } finally {
+    build.done()
+  }
+})
+
 await test("a plan built in a new session, the person moving the screen without an open during the cancel, as a shared link does, keeps what they moved to", async () => {
   const build = await planBuild(2043)
   try {

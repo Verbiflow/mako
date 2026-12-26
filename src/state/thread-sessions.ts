@@ -537,8 +537,10 @@ export interface SessionPlace {
 /**
  * The Thread a conversation, or else a Thread row, is in: read from them, never from the screen, for an action whose
  * own Thread may not be the one on screen (a plan's tab stays open over another). None when it's in no Thread.
+ * `agent`: the one the conversation replies through, which a reply binding can make another than its session's
+ * (`liveSettingsTarget`). The place starts on it, so its session's mode, another agent's, isn't carried over.
  */
-export function placeOf(live: AcpConversation | undefined, ref: ThreadRef | undefined): SessionPlace | undefined {
+export function placeOf(live: AcpConversation | undefined, ref: ThreadRef | undefined, agent = live?.harness): SessionPlace | undefined {
   const { threadOf } = threadGroupsStore.get()
   const places = worktreesStore.get()
   if (live) {
@@ -553,8 +555,8 @@ export function placeOf(live: AcpConversation | undefined, ref: ThreadRef | unde
       thread,
       cwd: moved ? workingFolder(places, { cwd: live.cwd, currentCwd: moved }) : live.cwd,
       title: threadTitle(thread, live.threadPath) ?? live.title,
-      harness: live.harness,
-      ...(access && { access }),
+      harness: agent,
+      ...(access?.harness === agent && { access }),
     }
   }
   const thread = ref && rowThread(ref, threadOf)
