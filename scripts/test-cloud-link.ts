@@ -722,16 +722,16 @@ async function pauseAfterFinding(): Promise<void> {
     static readonly OPEN = 1
     static readonly CONNECTING = 0
     static readonly CLOSED = 3
+    static readonly all: Socket[] = []
     readyState = Socket.CONNECTING
     constructor() {
       super()
-      opened = this
+      Socket.all.push(this)
       queueMicrotask(() => { this.readyState = Socket.OPEN; this.dispatchEvent(new Event("open")) })
     }
     send(data: string): void { if (data === PING) bytes += 10 }
     close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
   }
-  let opened: Socket | undefined
   mock.timers.enable({ apis: ["Date", "setTimeout"] })
   mockMonotonic()
   Reflect.set(globalThis, "WebSocket", Socket)
@@ -758,7 +758,7 @@ async function pauseAfterFinding(): Promise<void> {
     // Most of a minute more of findings, then a frame delivered: the minute starts over at the next finding.
     await run(40_000)
     assert.equal(replaced(), undefined)
-    opened?.dispatchEvent(new MessageEvent("message", { data: PONG }))
+    Socket.all.at(-1)?.dispatchEvent(new MessageEvent("message", { data: PONG }))
     await run(40_000)
     assert.equal(replaced(), undefined, "a delivered frame starts the minute over")
     await run(30_000)
