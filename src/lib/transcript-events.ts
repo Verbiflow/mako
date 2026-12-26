@@ -180,12 +180,23 @@ function saysMove(note: Pick<TranscriptEvent, "label">): boolean {
   return note.label.startsWith("Moved to ") || note.label.startsWith("Continued on ") || note.label.startsWith("Switched to ") || note.label.startsWith(WAITED_UNTIL) || / ran out( until |$)/.test(note.label)
 }
 
-/** The notes of an exchange that stand, given the notes of the one after it: a limit's gives way to a line saying what came of it. */
+/**
+ * The notes of an exchange that stand, given the notes of the one after it: a limit's gives way to a line saying what
+ * came of it. Read from the end, whether such a line comes later is known at each note, so each is read once: a long
+ * run of limits joined every one's later notes, again for each.
+ */
 export function standingNotes<Note extends { message: { note?: Pick<TranscriptEvent, "label" | "detail"> } }>(system: readonly Note[], later: readonly Note[]): Note[] {
-  return system.filter(({ message }, index) => {
-    if (!message.note || !limitFailure(message.note)) return true
-    return ![...system.slice(index + 1), ...later].some((note) => note.message.note && saysMove(note.message.note))
-  })
+  let moved: boolean | undefined
+  const gone = new Set<number>()
+  for (let index = system.length - 1; index >= 0; index--) {
+    const note = system[index]!.message.note
+    if (note && limitFailure(note)) {
+      moved ??= later.some((next) => next.message.note !== undefined && saysMove(next.message.note))
+      if (moved) gone.add(index)
+    }
+    if (note && !moved && saysMove(note)) moved = true
+  }
+  return system.filter((_, index) => !gone.has(index))
 }
 
 /**

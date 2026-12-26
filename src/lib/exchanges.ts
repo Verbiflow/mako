@@ -372,15 +372,17 @@ export function responseSections(
   return sections
 }
 
-/** Takes the setup notes an exchange ends on, after all of its answer. */
-function openingNotes(exchange: Exchange): ExchangeNote[] {
-  let start = exchange.system.length
-  while (start > 0) {
-    const note = exchange.system[start - 1]!
-    if (note.after < exchange.response.length || !note.message.note?.setup) break
-    start--
-  }
-  return exchange.system.splice(start)
+/**
+ * Takes the `run` setup notes an exchange ends on, after all of its answer, placed at the start of the prompt they go
+ * to. Every one of them was placed after the answer as it stands, so where they sit is that length. Notes that are all
+ * the exchange holds go as they are: a prompt nothing answered passes them on whole, so a run of them moves for no more
+ * than one does however many prompts it passes, and each is placed again at most once.
+ */
+function openingNotes(exchange: Exchange, run: number): ExchangeNote[] {
+  if (!run) return []
+  const notes = run === exchange.system.length ? exchange.system : exchange.system.splice(exchange.system.length - run)
+  if (notes === exchange.system) exchange.system = []
+  return exchange.response.length ? notes.map((note) => ({ message: note.message, after: 0 })) : notes
 }
 
 /** A reply's prose as its row draws it (`Response`): its text blocks, one after another. */
@@ -412,6 +414,17 @@ export function toExchanges(
   const exchanges: Exchange[] = []
   const prompts = new Map<string, Exchange>()
   let current: Exchange | null = null
+  // How many setup notes each exchange ends on after all of its answer, kept as its notes and answer grow: found again
+  // at each prompt, a run of N setup notes ahead of N prompts nothing answered was read N times over.
+  const setupRuns = new Map<Exchange, number>()
+  const answer = (exchange: Exchange, message: ChatMessage) => {
+    exchange.response.push(message)
+    setupRuns.delete(exchange)
+  }
+  const place = (exchange: Exchange, note: ExchangeNote) => {
+    exchange.system.push(note)
+    setupRuns.set(exchange, note.after >= exchange.response.length && note.message.note?.setup ? (setupRuns.get(exchange) ?? 0) + 1 : 0)
+  }
 
   for (const message of messages) {
     if (message.role === "user") {
@@ -419,7 +432,7 @@ export function toExchanges(
         ? prompts.get(message.steeringFor)
         : undefined
       if (steered) {
-        steered.response.push(message)
+        answer(steered, message)
         continue
       }
       // Mako's words picking up a turn that was cut short are not a new
@@ -433,7 +446,7 @@ export function toExchanges(
           current = { id: LEAD_EXCHANGE_ID, response: [], system: [], timestamp: message.timestamp }
           exchanges.push(current)
         }
-        current.response.push(message)
+        answer(current, message)
         continue
       }
       if (isContinuation(message)) {
@@ -441,7 +454,7 @@ export function toExchanges(
           current = { id: LEAD_EXCHANGE_ID, response: [], system: [], timestamp: message.timestamp }
           exchanges.push(current)
         }
-        current.response.push(message)
+        answer(current, message)
         prompts.set(message.id, current)
         continue
       }
@@ -454,7 +467,7 @@ export function toExchanges(
           exchanges.unshift(leading)
         }
         current ??= leading
-        leading.response.push(message)
+        answer(leading, message)
         continue
       }
       // A cause nothing answered was delivered with this prompt, as Claude
@@ -466,18 +479,21 @@ export function toExchanges(
       // What a session said as it opened (servers that did not start) is
       // about the prompt it opened for, whichever side of that prompt the
       // harness reported it on: never the end of the answer before it.
-      const opening: ExchangeNote[] = !folded && current && exchanges.at(-1) === current ? openingNotes(current) : []
+      const opening: ExchangeNote[] = !folded && current && exchanges.at(-1) === current ? openingNotes(current, setupRuns.get(current) ?? 0) : []
+      if (current && opening.length) setupRuns.delete(current)
       if (current && opening.length && current.id === LEAD_EXCHANGE_ID && !current.response.length && !current.system.length)
         exchanges.pop()
       current = {
         id: message.requestId ? `acp-request-${message.requestId}` : message.id,
         prompt: message,
         response: [],
-        system: folded?.opener
-          ? [{ message: folded.opener, after: 0 }, ...folded.system]
-          : opening.map((note) => ({ message: note.message, after: 0 })),
+        system: folded?.opener ? [{ message: folded.opener, after: 0 }, ...folded.system] : opening,
         timestamp: message.timestamp,
       }
+      // The notes it opens with end it as they ended what they came from: behind a folded cause, the cause's own run,
+      // and the cause itself too if every note was one.
+      const run = folded?.opener ? setupRuns.get(folded) ?? 0 : opening.length
+      setupRuns.set(current, folded?.opener && run === folded.system.length && folded.opener.note?.setup ? run + 1 : run)
       exchanges.push(current)
       prompts.set(message.id, current)
       continue
@@ -491,7 +507,7 @@ export function toExchanges(
 
     if (message.role === "system" && message.opensTurn) {
       if (current && current.id !== LEAD_EXCHANGE_ID && current.response.length === 0) {
-        current.system.push({ message, after: 0 })
+        place(current, { message, after: 0 })
         continue
       }
       current = {
@@ -518,9 +534,8 @@ export function toExchanges(
       exchanges.push(current)
     }
 
-    if (message.role === "system")
-      current.system.push({ message, after: current.response.length })
-    else current.response.push(message)
+    if (message.role === "system") place(current, { message, after: current.response.length })
+    else answer(current, message)
   }
 
   const byId = new Map(previous.map((exchange) => [exchange.id, exchange]))
