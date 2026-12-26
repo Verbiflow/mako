@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import { ToolDelivery } from "@mako/host/harnesses/tool-delivery"
 // How an ACP turn its agent's store decides is carried on, through Mako's real ACP engine against a stand-in agent
 // (`fixtures/acp-recovery-agent.mjs`) that plays agy 1.5.24's part, with the store's decisions scripted:

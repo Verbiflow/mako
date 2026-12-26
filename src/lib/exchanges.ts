@@ -503,10 +503,9 @@ export function toExchanges(
         system: folded?.opener ? [{ message: folded.opener, after: 0 }, ...folded.system] : opening,
         timestamp: message.timestamp,
       }
-      // The notes it opens with end it as they ended what they came from: behind a folded cause, the cause's own run,
-      // and the cause itself too if every note was one.
-      const run = folded?.opener ? setupRuns.get(folded) ?? 0 : opening.length
-      setupRuns.set(current, folded?.opener && run === folded.system.length && folded.opener.note?.setup ? run + 1 : run)
+      // The notes it opens with end it as they ended what they came from: behind a folded cause, the cause's own run. A
+      // cause is a provider's turn starting, never a setup note (`entry-messages.ts`), so it ends no run.
+      setupRuns.set(current, folded?.opener ? setupRuns.get(folded) ?? 0 : opening.length)
       exchanges.push(current)
       prompts.set(message.id, current)
       continue
@@ -556,6 +555,78 @@ export function toExchanges(
     const old = byId.get(exchange.id)
     return old && sameExchange(old, exchange) ? old : exchange
   })
+}
+
+/**
+ * `toExchanges(messages, previous)`, where `previous` grouped the same messages up to `seam` and what follows is drawn
+ * again: grouped again from a prompt before the seam that nothing after it reaches past, and the exchanges before that
+ * prompt kept as they are. What grouping carries from one message to the next starts again at a prompt (the turn a
+ * continuation goes on in, the limit a refused turn folds under), unless the prompt took something from before it (notes
+ * it opens with, a cause it folds) or a steer after it is to a prompt before it. The exchange before it reads the notes of
+ * the one after (`foldLimitMoves`), so a later prompt must have taken grouping past it before the seam: the last prompt
+ * before the seam is passed over, clean or not, and the exchange it ends is folded again, with what the seam adds.
+ * Grouped whole where there is no such prompt.
+ */
+export function regroupedExchanges(messages: ChatMessage[], previous: readonly Exchange[], seam: number): Exchange[] {
+  const restart = restartOf(messages, previous, seam)
+  if (!restart) return toExchanges(messages, [...previous])
+  return [...previous.slice(0, restart.exchange), ...toExchanges(messages.slice(restart.message), previous.slice(restart.exchange))]
+}
+
+/**
+ * Where grouping can start again before `seam` (`regroupedExchanges`): the exchange and its prompt's message. Read once
+ * from the newest exchange back: each message is indexed once as the search passes it, and each note is weighed once,
+ * held as from before the prompt until its message is passed.
+ */
+function restartOf(messages: readonly ChatMessage[], previous: readonly Exchange[], seam: number): { exchange: number; message: number } | undefined {
+  // The messages from `from` on, and the notes of the exchanges passed whose messages are before `from`.
+  let from = seam
+  const passedMessages = new Set(messages.slice(seam))
+  const before = new Set<ChatMessage>()
+  // The last prompt before the seam leaves the exchange before it open to the seam: a direct exchange after it doesn't
+  // take grouping past it. Grouping starts again at a prompt before that one, which need not be clean itself.
+  let skipped = false
+  for (let at = previous.length - 1; at >= 0; at--) {
+    const exchange = previous[at]!
+    if (exchange.unloaded !== undefined) return undefined
+    for (const note of exchange.system) if (!passedMessages.has(note.message)) before.add(note.message)
+    const { prompt } = exchange
+    if (!prompt) continue
+    // Searched only before `from`: from -1, `lastIndexOf` would search from the end.
+    const found = from > 0 ? messages.lastIndexOf(prompt, from - 1) : -1
+    // A prompt drawn again after the seam.
+    if (found < 0) {
+      if (skipped) return undefined
+      continue
+    }
+    for (let index = from - 1; index >= found; index--) {
+      const message = messages[index]!
+      passedMessages.add(message)
+      before.delete(message)
+    }
+    from = found
+    if (!skipped) {
+      skipped = true
+      continue
+    }
+    // Only notes move back past a prompt (ones it opens with, a cause it folds): none from it on is from before it.
+    if (before.size) continue
+    return steersWithin(messages, from) ? { exchange: at, message: from } : undefined
+  }
+  return undefined
+}
+
+/** Whether every steer from `from` on is to a prompt from there on, as grouping finds the prompt it steers. */
+function steersWithin(messages: readonly ChatMessage[], from: number): boolean {
+  const prompts = new Set<string>()
+  for (let at = from; at < messages.length; at++) {
+    const message = messages[at]!
+    if (message.role !== "user") continue
+    if (message.steeringFor && !prompts.has(message.steeringFor)) return false
+    // What a steer finds: a prompt, or a continuation; never a resume account.
+    if (!message.steeringFor && resumedAccount(message) === undefined) prompts.add(message.id)
+  }
+  return true
 }
 
 /**

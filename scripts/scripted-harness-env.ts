@@ -1,7 +1,11 @@
+import "./lib/harness-launch-guard.mjs"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Sandbox } from "./harness-sandbox.ts"
 import type { ScriptedReply } from "./scripted-model.ts"
+import { openCodeStandIn } from "./lib/stand-in-configs.mjs"
+
+export { NOWHERE, openCodeStandIn, pointNowhere, type OpenCodeStandIn, type Pointed } from "./lib/stand-in-configs.mjs"
 
 /**
  * Pointing a harness that Mako's own host launches at a local stand-in for
@@ -16,6 +20,7 @@ export const SCRIPTED_GETS: ReadonlyMap<string, string> = new Map([
   ["/v1/api-key", JSON.stringify({ redacted_api_key: "xai-...questions", user_id: "questions", name: "questions", acls: ["api-key:model:*", "api-key:endpoint:*"], api_key_blocked: false, api_key_disabled: false, team_blocked: false })],
   ["/v1/models", JSON.stringify({ object: "list", data: [{ id: "grok-4.6", object: "model", name: "Grok", context_window: 256_000 }] })],
 ])
+
 
 /** Points the harness Mako launches at the stand-in model, through what the person's own setup would hold. */
 export async function pointAt(harness: string, sandbox: Sandbox, url: string, env: NodeJS.ProcessEnv, key: string): Promise<void> {
@@ -40,7 +45,7 @@ export async function pointAt(harness: string, sandbox: Sandbox, url: string, en
       if (process.env.OPENCODE_BIN_PATH) env.OPENCODE_BIN_PATH = process.env.OPENCODE_BIN_PATH
       Object.assign(env, {
         // Anthropic's models only, through the stand-in: OpenCode's own free hosted models would answer otherwise.
-        OPENCODE_CONFIG_CONTENT: JSON.stringify({ enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${url}/v1`, apiKey: key } } } }),
+        OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeStandIn(`${url}/v1`, key)),
         OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_AUTOUPDATE: "1",
       })
       return

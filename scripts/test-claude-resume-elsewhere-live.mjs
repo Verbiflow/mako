@@ -5,6 +5,7 @@
 // keeps writing the one session file it started. Forked into a third folder
 // (`--fork-session`, the SDK's `forkSession`), as a move into a Thread's
 // worktree makes, the fork carries the turns and is a session of that folder.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { execFile, execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs"

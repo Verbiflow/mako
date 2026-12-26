@@ -12,6 +12,7 @@ import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { assertScratchEnvironment, scratchInstall, scratchKeychain, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 /**
  * Move into Apex and Remove from Apex on a real host of this checkout's build, in a scratch home: a real OpenCode, its
@@ -57,7 +58,7 @@ const model = await scriptedModel({
   },
 })
 await mkdir(join(home, ".config", "opencode"), { recursive: true })
-await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "adopt-proof" } } } }, null, 2))
+await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify(openCodeStandIn(`${model.url}/v1`, "adopt-proof"), null, 2))
 
 async function project(name: string): Promise<string> {
   const folder = join(home, "projects", name)

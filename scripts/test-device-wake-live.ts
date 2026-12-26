@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -67,7 +68,7 @@ async function startHost(name: string, reach = cloud.url): Promise<Host> {
   await mkdir(join(dataRoot, "cloud"), { recursive: true, mode: 0o700 })
   await writeFile(join(dataRoot, "cloud", "sign-ins.json"), JSON.stringify({ version: 2, sharing: false, accessOnly: true, inStep: {} }), { mode: 0o600 })
   const { socket } = runtimeLocation(dataRoot)
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach, MAKO_SCREENLESS: "1", MAKO_DIRECT_ROUTES: "0", MAKO_WAKE_PORTS: String(port) }
+  const env: NodeJS.ProcessEnv = { ...withoutAccounts(process.env), HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach, MAKO_SCREENLESS: "1", MAKO_DIRECT_ROUTES: "0", MAKO_WAKE_PORTS: String(port) }
   for (const variable of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[variable]
   const command = hostCommand({ executable: electron, args: [process.cwd()], env })
   const child = spawn(command.executable, command.args, { env: command.env, stdio: "ignore" })

@@ -17,6 +17,7 @@ import { imagePlatform } from "./device-image.ts"
 import { assertOwnHarnessStores } from "./proof-host.ts"
 import { containerExec, localExec, markerOn, type Exec, type Searched } from "./placed-proof-evidence.ts"
 import { assertScratchEnvironment, seedScratchHome } from "../scratch-harness-home.ts"
+import { openCodeStandIn } from "../scripted-harness-env.ts"
 import { scriptedModel, type ScriptedReply } from "../scripted-model.ts"
 
 /**
@@ -74,7 +75,7 @@ export interface DeviceSetup {
 }
 
 /** OpenCode's settings pointing the Anthropic provider at the scripted model, as a person's own `opencode.json` would. */
-export const openCodeSettings = (baseURL: string) => JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL, apiKey: "device-proof" } } } }, null, 2)
+export const openCodeSettings = (baseURL: string) => JSON.stringify(openCodeStandIn(baseURL, "device-proof"), null, 2)
 /** Codex's settings and key pointing it at the scripted model, as `scripted-harness-env.ts` writes them. */
 const codexConfig = (url: string) => `openai_base_url = "${url}/v1"\nchatgpt_base_url = "${url}/backend-api"\n\n[features]\nplugins = false\n`
 const CODEX_AUTH = JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "device-proof" })

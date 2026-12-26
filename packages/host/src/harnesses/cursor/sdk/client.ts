@@ -27,6 +27,9 @@ import {
 } from "./wire.js"
 import { z } from "zod"
 import { cursorSdkInstallRoot, installedCursorSdkRoot } from "./installed.js"
+import { cursorSdkChildEntry } from "./child-entry.js"
+import { assertSealedLaunch } from "../../sealed-launch.js"
+import { cursorModelEndpoint } from "../model-endpoint.js"
 
 /** Which line a refused one was, read without its content. */
 const LineEnvelopeSchema = z.lazy(() => z.object({
@@ -162,9 +165,7 @@ export type CursorSdkExit = {
   memory: boolean
 }
 
-export function cursorSdkChildEntry(): string {
-  return join(dirname(fileURLToPath(import.meta.url)), "child.js")
-}
+export { cursorSdkChildEntry } from "./child-entry.js"
 
 /** What the child loads first where the host carries no SDK of its own (`installed-sdk.ts`). */
 function installedSdkLoader(): string {
@@ -226,6 +227,8 @@ export class CursorSdkClient {
 
   constructor(options: CursorSdkClientOptions) {
     this.options = options
+    // Every child Mako starts, a session's, a prefetch's or a sign-in's check: a sealed host holds each to a stand-in.
+    assertSealedLaunch("cursor", cursorModelEndpoint, { env: options.entry ? { ...options.env, CURSOR_SDK_CHILD: options.entry } : options.env, cwd: options.cwd })
     const child = cursorSdkChild(options)
     this.child = spawnProviderProcess(child.command, child.args, {
       cwd: options.cwd,

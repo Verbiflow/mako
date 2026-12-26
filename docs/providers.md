@@ -1473,17 +1473,23 @@ fence while a return is still under way isn't final, since that return can
 be cancelled, and the Fin stays as it was. `scripts/test-fins-cloud.ts`
 covers these.
 
-An Apex on a cloud machine doesn't see the fence. Its calls for a cloud Fin
-go through the account's relay, which asks the Fin's machine directly and
-never consults the Thread's returns. An archived or returned cloud Thread has
-no machine, so the relay answers that its owner is offline, as it answers for
-a machine that's asleep. That Fin's edge stays open and unconfirmed until the
-relay carries the fence, and it costs time for as long as it stays open. Each
-list, relink, read, send, answer and stop from that Apex to the Fin waits out the cloud
-relay's whole call bound, close to a minute, before it answers offline, and
-every later call waits again. A stop sent from there is kept and sent again,
-and an hour later the Apex is told the Fin was never confirmed stopped, though
-nothing runs there to stop.
+An Apex on a cloud machine calls its cloud Fins through the account's relay,
+which asks the Fin's machine directly. The relay answers a call for a Thread
+that a return fences as `fenced`, with the fence's title, as a call straight
+to that Thread is refused, and the Apex's host reads it as the same fence
+(`ThreadFencedError`), so its Fin's edge closes the same way, at once. An
+account from before that relay has no machine to ask for an archived or
+returned Thread and answers that its owner is offline, as it answers for a
+machine that's asleep. Then each list, relink, read, send, answer and stop
+from that Apex waits out the relay's call bound, close to a minute, the Fin
+stays unconfirmed, and a stop sent from there is kept until an hour later the
+Apex is told the Fin was never confirmed stopped. The relay answers
+`fenced` only on a call that says its host reads it (`fenced=1` on the call's
+path, `CLOUD_FIN_CALL_READS_FENCED`), and `offline` to the rest, as before. A
+host from before the `fenced` answer can't parse it and would read it as a
+call whose answer was lost: a message or an answer would mark the Fin at
+work, which an idle Fin on an archived Thread would then read as for as long
+as its edge stayed open, and a stop would be kept with nothing closed.
 
 A replacement opened from a save without its parent record cannot prove
 the relationship. The parent can still read a result it already received.
@@ -3497,6 +3503,30 @@ its open files are listed under `node`. Store writes are seeded from
 `updatedAt` at boot so the first paint after a restart is right.
 `scripts/test-thread-activity.ts` covers the promotion, settle, and identity
 rules.
+
+## Where a harness's model is, and a sealed host
+
+Each harness's definition says where its model's requests go (`modelEndpoint`, the harness contract's "Sealed
+launches"): it reads the launch's environment, command line, folder and home as the harness itself reads them, and
+names a hosted service in words or a URL. Beside it, `runsAs` says what the harness runs as: its commands' names, the
+real files of installs not named as its command, the script it is when Node runs it, the variables that name its
+folders (and which of them a launch must name, as Codex's `CODEX_HOME`) and those that sign it in. A harness joins one
+list, `harnesses/harness-list.ts`, which holds what each runs as; where each reads its model is a table keyed by that
+list's ids (`harnesses/model-endpoints.ts`), as is the host's install of each. `installHarness` holds each definition to
+them, so a script's launch guard reads each harness the one way the host does without loading the host.
+
+Only a sealed host reads them: one started with `MAKO_SEALED=1`, as every test, bench, throwaway host and
+packaged-app proof starts one. `HarnessAccounts.launch` refuses any launch (a session's, a run's, a utility call's, a
+sign-in's, a model list's, a profile's) whose model isn't on this computer or whose home is the user's own, but not an
+account read that starts nothing (`readOnly`, Tools reading MCP or skill config, which a Thread's prompt waits on), and
+`spawnProviderProcess` checks every harness process the host starts by what it runs as (`harnesses/sealed-spawn.ts`),
+so a usage reading or a prefetch on an account's environment is held too. The host is where this holds, rather than
+the command that started it, because only the host knows which harness it starts and where that harness's model
+points, and the variable reaches it through any wrapper, shell, Electron or packaged app. The person's host isn't
+sealed, reads no endpoint, and pays one field test per launch and per request, and one variable read per harness
+process. A sealed host's own requests take no credential to another computer (`base/host-fetch.ts`).
+`docs/development.md` ("Real models and the person's accounts") has the rest, and `npm run test:real-model-guard`
+holds it for every harness.
 
 ## What a harness started ends with it
 

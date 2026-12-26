@@ -3,6 +3,7 @@
 // unmet twice and then met, all in one turn. Each unmet verdict reaches Mako
 // while the turn runs, from the Stop hook's feedback, and the turn's result
 // carries the met record Claude has written by then, so the bar never lags.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"

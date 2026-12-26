@@ -271,7 +271,7 @@ export class View implements SessionView {
 
   /**
    * `parts` are the databases of `meta.parts`, in order, which other views of the session can share: `releaseParts` lets
-   * them go as this one closes. `identity` is the file's, where it was read from one.
+   * them go as this one closes. `identity` is the file's number, where it was read from one.
    */
   constructor(readonly meta: ViewMeta, private readonly db: DatabaseSync, parts: readonly DatabaseSync[] = [], private readonly releaseParts?: () => void, readonly identity?: bigint) {
     const described = meta.parts ?? []
@@ -573,7 +573,8 @@ async function keepAsPart(file: string, part: string, view: View): Promise<void>
   // Until the view naming it is in place, a sweep elsewhere goes by the part's own age, which is the view's last use.
   const now = new Date()
   await utimes(part, now, now)
-  // A link is the very file the view was read from; a copy says so by its meta.
+  // A link is the very file the view was read from; a copy says so by its meta. Only a link shares the number: a copy is
+  // a new file beside the one it copies, which holds the number the view knew it by.
   if (view.identity !== undefined && (await stat(part, { bigint: true })).ino === view.identity) return
   const meta = view.meta
   let db: DatabaseSync | undefined
@@ -682,6 +683,19 @@ function* continueView(db: DatabaseSync, previous: View, meta: Omit<ViewMeta, "t
   }
 }
 
+/**
+ * Whether a reader holds the very file it reads, so the number the file is known by stays its own while the view is
+ * open: a file put in its place gets another. On Windows a reader holds a snapshot, a link or a copy, so the file that
+ * replaces the one it read can be given the same number (a FAT volume's file IDs are a place in the folder, and its
+ * creation times tunnel to the file renamed in), and a view held under that number has to be checked.
+ */
+const readersHoldTheirFile = (): boolean => !onWindows()
+
+/** Whether `view` is the one `view()` was asked for. */
+function fits(view: View | WholeView, stamp: ViewStamp, current: boolean, translator: (harness: string) => string): boolean {
+  return sameStamp(view.meta, stamp) && (!current || view.meta.translator === translator(view.meta.ref.harness))
+}
+
 function sameStamp(meta: ViewMeta, stamp: ViewStamp): boolean {
   return meta.bytes === stamp.bytes && meta.mtimeMs === stamp.mtimeMs && meta.revision === stamp.revision
 }
@@ -721,9 +735,10 @@ export class ViewCache {
 
   /** The view of `path` made from exactly `stamp`: by this build, or by any when `current` is false. */
   async view(path: string, stamp: ViewStamp, current = true): Promise<View | WholeView | null> {
-    const view = await this.opened(path)
-    if (!view) return null
-    if (!sameStamp(view.meta, stamp) || (current && view.meta.translator !== this.translator(view.meta.ref.harness))) return null
+    let view = await this.opened(path)
+    // One held under the number of a file that has since been replaced is read from the file again (`readersHoldTheirFile`).
+    if (view instanceof View && !readersHoldTheirFile() && !fits(view, stamp, current, this.translator)) view = await this.opened(path, true)
+    if (!view || !fits(view, stamp, current, this.translator)) return null
     if (this.folder) {
       const now = new Date()
       // An unrelated read can evict this view while the access time is being written.
@@ -863,8 +878,11 @@ export class ViewCache {
     this.memory.clear()
   }
 
-  /** The view open for `path`, opening its file when none is or the one open is out of date. */
-  private async opened(path: string): Promise<View | WholeView | null> {
+  /**
+   * The view open for `path`, opening its file when none is or the one open is out of date. `again` reads the file even
+   * when a view is held under its number, which then stays held only if the file is still the one it was read from.
+   */
+  private async opened(path: string, again = false): Promise<View | WholeView | null> {
     const held = this.memory.get(path)
     if (held) return held.view
     if (!this.folder) return null
@@ -873,7 +891,7 @@ export class ViewCache {
     if (!info) return null
     const key = `${path}\0${info.ino}`
     const open = this.open.get(key)
-    if (open) {
+    if (open && !again) {
       this.open.delete(key)
       this.open.set(key, open)
       return open
@@ -886,7 +904,7 @@ export class ViewCache {
     }
     // Another request can finish opening this same view while Windows makes the snapshot.
     const opened = this.open.get(key)
-    if (opened) {
+    if (opened && opened !== open) {
       db.close()
       return opened
     }
@@ -896,6 +914,10 @@ export class ViewCache {
       db.close()
       if (!newer) await discardFile(file)
       return null
+    }
+    if (open && JSON.stringify(open.meta) === JSON.stringify(meta)) {
+      db.close()
+      return open
     }
     const names = (meta.parts ?? []).map((part) => join(this.folder ?? "", part.file))
     const parts: DatabaseSync[] = []
@@ -911,10 +933,15 @@ export class ViewCache {
       return null
     }
     const raced = this.open.get(key)
-    if (raced) {
+    if (raced && raced !== open) {
       release()
       db.close()
       return raced
+    }
+    // The view a replaced file had stays open for whoever reads it, under a key no file has, until it ages out.
+    if (open) {
+      this.open.delete(key)
+      this.open.set(`${key}\0${randomUUID()}`, open)
     }
     const view = new View(meta, db, parts, release, info.ino)
     this.open.set(key, view)

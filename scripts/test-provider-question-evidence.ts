@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, writeFile, rm } from "node:fs/promises"

@@ -85,6 +85,43 @@ function callIds(messages: ChatMessage[]): string[] {
     )
 }
 
+// tail-path: a window from block 37, drawn a batch at a time as the desk draws it, names each call as a fresh drawing
+// of the same blocks does. Only the newest turn changes, so each step draws from where it starts (the tail).
+{
+  const window = (blocks: Entry[]) => ({
+    blocks, base: null,
+    history: { token: "view", blockStart: 37, blockEnd: 37 + blocks.length, turnStart: 3, earlierRequests: [], before: null },
+    session: { status: "running" as const, harness: "codex" },
+  })
+  const ids = (messages: ChatMessage[]) =>
+    messages.flatMap((message) => message.blocks.flatMap((block) => ((block.type === "toolCall" || block.type === "toolResult") && block.id !== undefined ? [block.id] : [])))
+  let blocks = reduceLiveUpdates([], [
+    { kind: "user", requestId: "r1", text: "Read a" }, { kind: "text", id: "a1", text: "One" },
+    { kind: "tool", id: "c1", title: "Read", status: "completed", output: "x" },
+    { kind: "user", requestId: "r2", text: "Read b" }, { kind: "text", id: "a2", text: "Two" },
+  ])
+  let drawn = projectLive(window(blocks))
+  const steps: LiveUpdate[][] = [
+    [{ kind: "tool", id: "c2", title: "Read", status: "running", input: "{}" }],
+    [{ kind: "tool-update", id: "c2", output: "y", status: "completed" }],
+    [{ kind: "tool", id: "c3", title: "Edit", status: "running", input: "{}" }],
+  ]
+  let kept = 0
+  for (const [at, step] of steps.entries()) {
+    blocks = reduceLiveUpdates(blocks, step)
+    const next = projectLive(window(blocks), drawn)
+    const fresh = projectLive(window(blocks))
+    // The earlier turn's message is the one drawn before: the step drew only the tail.
+    if (next.messages[0] === drawn.messages[0]) kept++
+    assert.deepEqual(ids(next.messages), ids(fresh.messages), `tail-path: step ${at + 1} names each call as a fresh drawing does`)
+    assert.deepEqual(next.messages, fresh.messages, `tail-path: step ${at + 1} draws the messages a fresh drawing does`)
+    assert.deepEqual(next.exchanges, fresh.exchanges, `tail-path: step ${at + 1} draws the exchanges a fresh drawing does`)
+    drawn = next
+  }
+  assert.equal(kept, steps.length, "tail-path: every step drew only the tail")
+  assert.deepEqual(ids(drawn.messages), ["39:c1", "39:c1", "42:c2", "42:c2", "43:c3"], "tail-path: each call is named by its place from block 37")
+}
+
 // Controls, which held before as well.
 {
   const blocks = reduceLiveUpdates([], [{ kind: "user", requestId: "r1", text: "Read a" }, ...call])

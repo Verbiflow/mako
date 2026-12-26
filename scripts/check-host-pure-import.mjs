@@ -26,6 +26,7 @@ const PROGRAMS = new Map([
   ["conversations/journal-backup-worker.ts", "the journal backup and restore worker (conversations/journal-backups.ts)"],
   ["conversations/journal-words-worker.ts", "the Thread index's journal reader (conversations/journal-words.ts)"],
   ["attribution/journal-vacuum-worker.ts", "the record of changes' compaction worker (attribution/journal-vacuum.ts)"],
+  ["usage/storage-measure-worker.ts", "Settings › Maintenance's walk where there is no du (usage/storage.ts)"],
   ["attribution/journal-reader-worker.ts", "the record of changes' reader worker (attribution/journal-reader.ts)"],
   ["attribution/writer-main.ts", "the record of changes' writing owner child (attribution/writer-client.ts)"],
   ["attribution/journal-collect-worker.ts", "the record of changes' collection worker (attribution/journal-reader.ts)"],

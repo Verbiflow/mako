@@ -1,3 +1,6 @@
+// CI starts this with Node directly, past the .npmrc that loads the guard into what npm starts: it seals itself first.
+import "./lib/harness-launch-guard.mjs?seal-only"
+import { sealSummary } from "./lib/harness-seal.mjs"
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
 import { appendFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -27,6 +30,8 @@ export const STEPS = [
   [3, "tsx scripts/test-trash-claims.ts"],
   // The protocol's conformance suite, every host call over the socket and the gateway, the host as a cloud machine's runtime and the way back from the cloud.
   [8, "node scripts/generate-host-inputs.mjs --check"],
+  // The seal's declarations (scripts/lib/harness-seal.json) match each harness's runs-as.ts.
+  [1, "tsx --tsconfig tsconfig.scripts.json scripts/generate-harness-seal.ts --check"],
   [21, "npm run test:protocol"],
   [1, "npx tsx scripts/test-host-liveness.ts"],
   // A host without the desktop app holds none of browser and computer use until its first use (create-host's control domain).
@@ -608,6 +613,8 @@ export const STEPS = [
   // A moved Grok session's replayed context and summary name its new folder (relocateGrokSession).
   [1, "tsx scripts/test-grok-retarget.ts"],
   [6, "tsx scripts/test-scratch-home.ts"],
+  // Nothing reaches a real model or the person's accounts without MAKO_REAL_MODELS=1, and chains skip their real parts.
+  [2, "tsx scripts/test-real-model-guard.ts"],
   [1, "tsx scripts/test-session-usage.ts"],
   // Where each harness compacts, learned from its own reports, for the room agents_status and a lead's note say.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-context-room.ts"],
@@ -684,7 +691,8 @@ export const STEPS = [
   [7, "tsx scripts/test-cursor-sdk.ts"],
   [1, "tsx scripts/test-cursor-seed-readback.ts"],
   [1, "tsx scripts/test-daemon-vintage.ts"],
-  [1, "tsx scripts/test-devin-fork.ts"],
+  // Devin's fork runs on the person's Devin account: skipped here, as it always was on a runner with no Devin.
+  [1, "tsx scripts/test-devin-fork.ts --if-real-models"],
   [1, "tsx scripts/test-devin-permissions.ts"],
   [1, "tsx scripts/test-devin-resume.ts"],
   [1, "tsx scripts/test-devin-session-mcp.ts"],
@@ -1263,6 +1271,9 @@ const lines = [
   "| step | exit | seconds |",
   "|---|---|---|",
   ...results.map(({ command, code, seconds }) => `| \`${command}\` | ${code ?? "none"} | ${seconds} |`),
+  "",
+  // What the seal did for this shard, by name only: a green shard that ran unsealed would say so here.
+  `Seal: ${sealSummary()}`,
 ]
 console.log(lines.join("\n"))
 if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)

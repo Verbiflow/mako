@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util"
 import { auditSnapshot, auditId } from "./performance-audit-fixtures"
 import { projectLive, type LiveProjection } from "../src/state/live-projection"
 import { reconcileMessages, sameExact } from "../src/lib/reconcile"
-import type { ChatMessage } from "../src/lib/types"
+import type { Block, ChatMessage, MessageOrigin, OriginEntry } from "../src/lib/types"
 import type { Entry } from "@mako/sessions/entries"
 import {
   reduceLiveUpdates,
@@ -341,6 +341,152 @@ pin("sameExact: keys in a new order differ", !sameExact({ a: 1, b: 2 }, { b: 2, 
 pin("sameExact: a change deep inside differs", !sameExact({ a: [{ b: 1 }] }, { a: [{ b: 2 }] }))
 pin("sameExact: the same value read again is the same", sameExact({ a: [{ b: 1 }], c: "d" }, { a: [{ b: 1 }], c: "d" }))
 pin("sameExact: an array isn't an object with its keys", !sameExact<object>(["x"], { 0: "x" }))
+
+/*
+ * Every field, one at a time. A table per type reuse compares, with one edit for each of its fields: a field added to
+ * the type fails to compile here until it has a case, as it does in reconcile's tables until it says how it's compared.
+ * Each edit changes that field alone, of a message holding one block of every kind, beside a message that stays. The
+ * edit must stop the message's reuse, keep every block it didn't touch, and give what the new message says. A field
+ * that reuse can't tell apart without another field telling first is named as left out (`Same`), with why.
+ */
+type Edits<Value, Same extends keyof Value = never> = { [Key in Exclude<keyof Required<Value>, Same>]-?: (value: Value) => Value }
+type Change = (message: ChatMessage) => ChatMessage
+type BlockOf<Type extends Block["type"]> = Extract<Block, { type: Type }>
+const isOf = <Type extends Block["type"]>(type: Type) => (block: Block): block is BlockOf<Type> => block.type === type
+
+const entryEdits = {
+  id: (entry) => ({ ...entry, id: "o2" }),
+  type: (entry) => ({ ...entry, type: "tool" }),
+  label: (entry) => ({ ...entry, label: "Edit" }),
+  record: (entry) => ({ ...entry, record: { file: "f", ranges: [[0, 2]] } }),
+  stream: (entry) => ({ ...entry, stream: { file: "g", ranges: [[0, 2]] } }),
+  at: (entry) => ({ ...entry, at: { kind: "live", index: 2 } }),
+} satisfies Edits<OriginEntry>
+const originEdits = {
+  path: (origin) => ({ ...origin, path: "/records/other.jsonl" }),
+  entries: (origin) => ({ ...origin, entries: [...origin.entries, { type: "text" }] }),
+} satisfies Edits<MessageOrigin>
+// Each kind of block leaves out `type`: `sameBlock` matches the kind before its table runs.
+const planEdits = {
+  id: (block) => ({ ...block, id: "plan-2" }),
+  text: (block) => ({ ...block, text: "Step two" }),
+  status: (block) => ({ ...block, status: "proposed" }),
+  truncated: (block) => ({ ...block, truncated: true }),
+} satisfies Edits<BlockOf<"proposed-plan">, "type">
+const textEdits = {
+  text: (block) => ({ ...block, text: "Hello again" }),
+  phase: (block) => ({ ...block, phase: "final_answer" }),
+} satisfies Edits<BlockOf<"text">, "type">
+const thinkingEdits = {
+  thinking: (block) => ({ ...block, thinking: "Thinking again" }),
+} satisfies Edits<BlockOf<"thinking">, "type">
+const attachmentEdits = {
+  id: (block) => ({ ...block, id: "image-2" }),
+  name: (block) => ({ ...block, name: "b.png" }),
+  mimeType: (block) => ({ ...block, mimeType: "image/jpeg" }),
+  source: (block) => ({ ...block, source: { kind: "file", path: "/tmp/b.png" } }),
+} satisfies Edits<BlockOf<"attachment">, "type">
+const callEdits = {
+  id: (block) => ({ ...block, id: "2:call" }),
+  name: (block) => ({ ...block, name: "edit" }),
+  kind: (block) => ({ ...block, kind: "edit" }),
+  tool: (block) => ({ ...block, tool: { kind: "read", name: "read_file", label: "Read b.ts" } }),
+  arguments: (block) => ({ ...block, arguments: { path: "/tmp/b.ts" } }),
+  at: (block) => ({ ...block, at: 11 }),
+} satisfies Edits<BlockOf<"toolCall">, "type">
+const resultEdits = {
+  id: (block) => ({ ...block, id: "2:call" }),
+  name: (block) => ({ ...block, name: "edit" }),
+  text: (block) => ({ ...block, text: "export const a = 2" }),
+  isError: (block) => ({ ...block, isError: true }),
+  isCanceled: (block) => ({ ...block, isCanceled: true }),
+  isCutOff: (block) => ({ ...block, isCutOff: true }),
+  exitCode: (block) => ({ ...block, exitCode: 1 }),
+  cwd: (block) => ({ ...block, cwd: "/tmp/b" }),
+  streaming: (block) => ({ ...block, streaming: false }),
+  endedAt: (block) => ({ ...block, endedAt: 21 }),
+  attachments: (block) => ({ ...block, attachments: [{ type: "attachment", name: "c.png", mimeType: "image/png", source: { kind: "url", url: "https://example.com/c.png" } }] }),
+  details: (block) => ({ ...block, details: [{ type: "location", path: "/tmp/a.ts", line: 2 }] }),
+  media: (block) => ({ ...block, media: [{ key: "/tmp/b.png", kind: "image", evidence: "wrote", callId: "call", path: "/tmp/b.png" }] }),
+  rest: (block) => ({ ...block, rest: { length: 4096, entry: "saved-2" } }),
+} satisfies Edits<BlockOf<"toolResult">, "type">
+const blocks: Block[] = [
+  { type: "proposed-plan", id: "plan", text: "Step one", status: "drafting", truncated: false },
+  { type: "text", text: "Hello", phase: "commentary" },
+  { type: "thinking", thinking: "Thinking" },
+  { type: "attachment", id: "image", name: "a.png", mimeType: "image/png", source: { kind: "file", path: "/tmp/a.png" } },
+  { type: "toolCall", id: "1:call", name: "read", kind: "read", tool: { kind: "read", name: "read_file", label: "Read a.ts" }, arguments: { path: "/tmp/a.ts" }, at: 10 },
+  {
+    type: "toolResult", id: "1:call", name: "read", text: "export const a = 1", isError: false, isCanceled: false, isCutOff: false, exitCode: 0, cwd: "/tmp/a",
+    streaming: true, endedAt: 20, attachments: [], details: [{ type: "location", path: "/tmp/a.ts", line: 1 }],
+    media: [{ key: "/tmp/a.png", kind: "image", evidence: "wrote", callId: "call", path: "/tmp/a.png" }], rest: { length: 4096, entry: "saved-1" },
+  },
+]
+const message: ChatMessage = {
+  id: "reply", role: "assistant", requestId: "r", steeringFor: "s", timestamp: 1, model: "model-a", provider: "codex", error: "Stopped",
+  failure: "auth", toolName: "read", toolCallId: "call", isError: false, streaming: false, opensTurn: false,
+  anchor: { index: 1, id: "a" }, note: { label: "Compacted the conversation", body: "Kept the last 20 turns." },
+  origin: { path: "/records/rollout.jsonl", entries: [{ id: "o", type: "text", label: "Read", record: { file: "f", ranges: [[0, 1]] }, stream: { file: "g", ranges: [[0, 1]] }, at: { kind: "live", index: 1 } }] },
+  blocks,
+}
+const originOf = (edit: (origin: MessageOrigin) => MessageOrigin): Change => (held) => ({ ...held, origin: held.origin && edit(held.origin) })
+// A message leaves out `id`: it's matched by its id, so another id is another message.
+const messageEdits = {
+  role: (held) => ({ ...held, role: "user" }),
+  requestId: (held) => ({ ...held, requestId: "r2" }),
+  steeringFor: (held) => ({ ...held, steeringFor: "s2" }),
+  timestamp: (held) => ({ ...held, timestamp: 2 }),
+  model: (held) => ({ ...held, model: "model-b" }),
+  provider: (held) => ({ ...held, provider: "claude" }),
+  error: (held) => ({ ...held, error: "Failed" }),
+  failure: (held) => ({ ...held, failure: "network" }),
+  toolName: (held) => ({ ...held, toolName: "edit" }),
+  toolCallId: (held) => ({ ...held, toolCallId: "call-2" }),
+  isError: (held) => ({ ...held, isError: true }),
+  streaming: (held) => ({ ...held, streaming: true }),
+  anchor: (held) => ({ ...held, anchor: { index: 2, id: "a" } }),
+  opensTurn: (held) => ({ ...held, opensTurn: true }),
+  note: (held) => ({ ...held, note: { label: "Compacted the conversation", body: "Kept the last 12 turns." } }),
+  origin: (held) => ({ ...held, origin: undefined }),
+  blocks: (held) => ({ ...held, blocks: [...held.blocks, { type: "text", text: "More" }] }),
+} satisfies Edits<ChatMessage, "id">
+const tables: [string, Record<string, Change>][] = [["message", messageEdits]]
+for (const [key, edit] of Object.entries(originEdits)) tables.push(["origin", { [key]: originOf(edit) }])
+for (const [key, edit] of Object.entries(entryEdits))
+  tables.push(["origin entry", { [key]: originOf((origin) => ({ ...origin, entries: origin.entries.map((entry, index) => (index === 0 ? edit(entry) : entry)) })) }])
+/** A table of one kind of block's edits as edits of the message holding that block at `at`. */
+function blockEdits<Type extends Block["type"]>(type: Type, edits: Record<string, (block: BlockOf<Type>) => BlockOf<Type>>): [string, Record<string, Change>] {
+  const of = isOf(type)
+  const at = blocks.findIndex(of)
+  const changes: Record<string, Change> = {}
+  for (const [key, edit] of Object.entries(edits))
+    changes[key] = (held) => ({ ...held, blocks: held.blocks.map((block, index) => (index === at && of(block) ? edit(block) : block)) })
+  return [type, changes]
+}
+tables.push(blockEdits("proposed-plan", planEdits), blockEdits("text", textEdits), blockEdits("thinking", thinkingEdits),
+  blockEdits("attachment", attachmentEdits), blockEdits("toolCall", callEdits), blockEdits("toolResult", resultEdits))
+let edited = 0
+for (const [table, edits] of tables)
+  for (const [key, edit] of Object.entries(edits)) {
+    const held = structuredClone(message)
+    const next = edit(structuredClone(message))
+    const name = `${table} ${key}`
+    assert.ok(!isDeepStrictEqual(held, next), `${name}: the edit changes the message`)
+    // Beside a message that stays, as a reply grows below its prompt: the list is rebuilt, and with it what's kept.
+    const prompt: ChatMessage = { id: "prompt", role: "user", blocks: [{ type: "text", text: "Look" }] }
+    const [, out] = reconcileMessages([prompt, held], [structuredClone(prompt), next])
+    pin(`${name}: changed alone, it stops the message's reuse`, out !== held)
+    pin(`${name}: changed alone, the message says what the new one does`, isDeepStrictEqual(out, next))
+    // A block the edit didn't touch is the one held, whichever block it touched.
+    const untouched = next.blocks.flatMap((block, index) => (isDeepStrictEqual(block, held.blocks[index]) ? [index] : []))
+    pin(`${name}: the blocks it didn't touch are kept`, out !== undefined && out.blocks.length === next.blocks.length && untouched.every((index) => out.blocks[index] === held.blocks[index]))
+    edited++
+  }
+console.log(`reuse: ${edited} fields, each changed alone, stop it`)
+{
+  const held = structuredClone(message)
+  pin("every field: the same message read again is reused", reconcileMessages([held], [structuredClone(message)])[0] === held)
+}
 
 assert.deepEqual(misses, [], `Reuse kept what a fresh projection changed:\n${misses.join("\n")}`)
 

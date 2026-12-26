@@ -1,5 +1,5 @@
 import { HostFailureError } from "../../contracts/provider-failure.js"
-import { hostFetch } from "../../base/host-stopping.js"
+import { accountFetch } from "../../base/host-fetch.js"
 import { existsSync } from "node:fs"
 import { chmod, mkdir, readdir, readFile, readlink, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
@@ -132,7 +132,7 @@ async function fetchDevinStatus(path: string): Promise<DevinStatus | null> {
   if (!apiKey) return null
   const server =
     devinCredential(contents, "api_server_url") ?? "https://server.codeium.com"
-  const response = await hostFetch(
+  const response = await accountFetch(
     `${server}/exa.seat_management_pb.SeatManagementService/GetUserStatus`,
     {
       method: "POST",

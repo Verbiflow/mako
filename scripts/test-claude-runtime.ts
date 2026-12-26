@@ -1,3 +1,4 @@
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { readFileSync, realpathSync } from "node:fs"
@@ -115,10 +116,12 @@ try {
         register: (value: ProviderUpdateSource) => {
           if (key === "updateSources") sources.push(value)
         },
+        readsModelAt: () => undefined,
       }),
     }
   )
-  // SAFETY: installClaude only calls `register` on host registries, which this proxy answers for every key.
+  // SAFETY: installClaude only calls `register` on host registries and `readsModelAt` on its accounts, which this proxy
+  // answers for every key.
   installClaude(collect as ProviderHost, detachedHarnessContext(nativeStores))
   const [source] = sources
   assert.ok(source)

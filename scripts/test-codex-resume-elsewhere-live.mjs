@@ -5,6 +5,7 @@
 // the first, and the model is told the new folder. A fork of it into a third
 // folder, as a move into a Thread's worktree makes, goes on there the same way
 // through `thread/fork { threadId, lastTurnId, cwd }`.
+import "./lib/harness-launch-guard.mjs"
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"

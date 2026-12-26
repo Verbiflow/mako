@@ -10,6 +10,7 @@ import { invokeRuntime, runtimeInfo } from "@mako/host/transport/connection"
 import { runtimeLocation } from "@mako/host/transport/service"
 import { assertScratchEnvironment, scratchInstall, scratchKeychain, seedScratchHome } from "./scratch-harness-home.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 /**
  * An automation's run that starts Fins and waits on them, in the real desktop app on a scratch home: its run stays at
@@ -67,7 +68,7 @@ const model = await scriptedModel({
   },
 })
 await mkdir(join(home, ".config", "opencode"), { recursive: true })
-await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "automation-run-proof" } } } }, null, 2))
+await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify(openCodeStandIn(`${model.url}/v1`, "automation-run-proof"), null, 2))
 
 const project = join(home, "projects", "bumps")
 await mkdir(join(project, ".mako"), { recursive: true })

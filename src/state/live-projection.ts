@@ -4,7 +4,7 @@ import type { LiveSnapshot, ChatMessage } from "@/lib/types"
 import { entriesToMessages, type PlanStep } from "@/lib/entry-messages"
 import { reconcileMessages } from "@/lib/reconcile"
 import { foldTools } from "@/lib/tools"
-import { toExchanges, type Exchange } from "@/lib/exchanges"
+import { regroupedExchanges, toExchanges, type Exchange } from "@/lib/exchanges"
 import { changedEntryStart, isTurnStart } from "@mako/sessions/live-content"
 import { touchedFiles, type TouchedFile } from "@/lib/context-files"
 import { nativePromptRequestIds } from "@mako/host/contracts/native-prompt-identity"
@@ -30,8 +30,6 @@ interface ProjectionCache {
   cursor: { start: number; plan: PlanStep[] }
   /** The first of the projection's messages drawn from `cursor.start` on: the tail the next re-projects. */
   messageStart: number
-  /** The projection's newest turn is one exchange from `cursor.start` on, so the next can re-project only that tail. */
-  tail: boolean
   tools: ReturnType<typeof toolInputs>
   /** The base's prompts the requests name (`nativePromptRequestIds`), read when a change of requests asks. */
   names?: Map<string, string>
@@ -76,14 +74,15 @@ export function projectLive(
         )
       })
     /*
-     * Drawn from the tail on, grouped whole: what an exchange holds can reach back past where the tail starts (an
-     * answer to a prompt the saved history holds, notes a prompt opens with, a cause it folds), and grouping every
-     * message again asks nothing of the ones that haven't changed but their place (`isContinuation`).
+     * Drawn from the tail on, grouped again from before it: what an exchange holds can reach back past where the tail
+     * starts (an answer to a prompt the saved history holds, notes a prompt opens with, a cause it folds), so grouping
+     * starts again at a prompt before the tail's that nothing after reaches past (`regroupedExchanges`). The exchanges
+     * before it stand as they were.
      */
     const result: LiveProjection = {
       messages,
       files: sameTools ? previous.files : touchedFiles(messages),
-      exchanges: releasedExchanges(toExchanges(messages, previous.exchanges), snapshot.releasedTurns, previous.exchanges),
+      exchanges: releasedExchanges(regroupedExchanges(messages, previous.exchanges, held.messageStart), snapshot.releasedTurns, previous.exchanges),
       plan: live.plan,
     }
     remember(result, snapshot, pendingPrompts, false, live.starts, held)
@@ -163,7 +162,6 @@ function canProjectTail(
   pending?: PendingPrompt[]
 ): boolean {
   if (
-    !held.tail ||
     held.starting ||
     held.input.base !== input.base ||
     held.input.releasedTurns !== input.releasedTurns ||
@@ -230,16 +228,7 @@ function remember(
     const block = input.blocks[index]
     if (block?.type === "plan") plan = block.entries
   }
-  const opener = input.blocks[start]
   const absolute = start + (input.history?.blockStart ?? 0)
-  const id =
-    opener?.type === "user"
-      ? opener.requestId
-        ? `acp-request-${opener.requestId}`
-        : `acp-user-${absolute}`
-      : opener?.type === "provider-turn"
-        ? `acp-turn-${absolute}`
-        : undefined
   /*
    * The messages end with the ones this projection drew, one for each, in order (`drawn` says where each started), and
    * hold before them what it kept: the saved history, or the messages before the tail it re-projected. So the tail's
@@ -249,8 +238,6 @@ function remember(
   const kept = result.messages.length - drawn.length
   const before = drawn.findIndex((at) => at >= absolute)
   const messageStart = kept + (before === -1 ? drawn.length : before)
-  const unchanged = previous?.cursor.start === start
-  const opened = unchanged ? undefined : id ? result.exchanges.findIndex((exchange) => exchange.id === id) : undefined
   cache.set(result, {
     input: { ...input, session: { ...input.session } },
     pending,
@@ -258,10 +245,6 @@ function remember(
     cursor: { start, plan },
     messageStart,
     tools: toolInputs(result.messages.slice(messageStart)),
-    // A continuation opens the tail only when the turn it continues began before these blocks (in the saved
-    // history), and then it has no exchange of its own: the next projection reads the whole conversation again
-    // rather than lose what came before.
-    tail: !(opened === -1 && opener?.type === "user" && savedContinuation(opener.text)),
   })
 }
 

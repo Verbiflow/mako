@@ -4,6 +4,7 @@ import { dirname, join } from "node:path"
 import { z } from "zod"
 import { hostCommand } from "../../base/host-command.js"
 import { hostLog } from "../../base/host-log.js"
+import { assertSealedSpawn } from "../sealed-spawn.js"
 
 /**
  * What `grok inspect --json` says Grok will load for a folder (1.0.70). Hooks, plugins and repo-local MCP and LSP
@@ -29,7 +30,10 @@ interface GrokLaunch {
 
 /** Grok's own account of a folder, as `grok inspect --json` prints it: the launch's executable, environment and folder. */
 export function grokInspect(executable: string, env: NodeJS.ProcessEnv, cwd: string): () => Promise<string> {
-  return async () => (await hostCommand(executable, ["inspect", "--json"], { cwd, env, timeout: INSPECT_MS, maxBuffer: 16 * 1024 * 1024 })).stdout
+  return async () => {
+    assertSealedSpawn(executable, ["inspect", "--json"], env, cwd)
+    return (await hostCommand(executable, ["inspect", "--json"], { cwd, env, timeout: INSPECT_MS, maxBuffer: 16 * 1024 * 1024 })).stdout
+  }
 }
 
 /**

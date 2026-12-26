@@ -1,4 +1,6 @@
+import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -113,7 +115,7 @@ exit 2
 `, { mode: 0o755 })
 
 const env = {
-  ...process.env,
+  ...withoutAccounts(process.env),
   HOME: home,
   MAKO_DATA_ROOT: dataRoot,
   MAKO_WEB_SOCKET: location.socket,

@@ -2,6 +2,8 @@ import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import { tmpdir } from "node:os"
 import type { AccountUsage } from "../../contracts/accounts.js"
 import { claudeRuntime } from "./runtime.js"
+import { assertSealedLaunch } from "../sealed-launch.js"
+import { claudeModelEndpoint } from "./model-endpoint.js"
 import { heavy } from "../../base/heavy-packages.js"
 
 const PROBE_TIMEOUT_MS = 20_000
@@ -18,6 +20,8 @@ export async function claudeProbeUsage(
   env: NodeJS.ProcessEnv,
   parse: (contents: string) => Extract<AccountUsage, { status: "ok" }>
 ): Promise<AccountUsage | null> {
+  // A probe signs in and refreshes the account's token: a sealed host holds it as it does a session.
+  assertSealedLaunch("claude", claudeModelEndpoint, { env, cwd: tmpdir() })
   const runtime = claudeRuntime(env)
   let release: () => void = () => {}
   const idle = new Promise<void>((resolve) => { release = resolve })

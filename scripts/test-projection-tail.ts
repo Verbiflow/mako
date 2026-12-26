@@ -6,8 +6,8 @@
 import assert from "node:assert/strict"
 import { isDeepStrictEqual } from "node:util"
 import { projectLive, type LiveProjection } from "../src/state/live-projection"
-import { historyTurns, releaseEntries } from "../src/state/transcript-residency"
-import { toExchanges, type Exchange } from "../src/lib/exchanges"
+import { historyTurns, releasedExchanges, releaseEntries } from "../src/state/transcript-residency"
+import { regroupedExchanges, toExchanges, type Exchange } from "../src/lib/exchanges"
 import type { ChatMessage } from "../src/lib/types"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
@@ -60,6 +60,11 @@ function live(blocks: Entry[], more: Partial<ProjectionInput> = {}): ProjectionI
   pin("release-restore-identity: the same placeholder again is the same object", again.exchanges[0] === released.exchanges[0])
   pin("release-restore-identity: the turn read back isn't the placeholder", restored.exchanges[0] !== released.exchanges[0])
   pin("release-restore-identity: the unchanged prompt after it keeps its exchange", restored.exchanges[1] === released.exchanges[1])
+
+  // release-relabel: the same turn released under other words is a placeholder made again, not the one held.
+  const relabeled = turns.map((turn) => ({ ...turn, label: "Q0, renamed", prompt: "Q0, renamed" }))
+  const renamed = releasedExchanges(toExchanges(released.messages, released.exchanges), relabeled, released.exchanges)
+  pin("release-relabel: the placeholder says the new words", renamed[0]?.unloaded === "Q0, renamed" && renamed[0].unloadedPrompt === "Q0, renamed")
 }
 
 /*
@@ -108,6 +113,47 @@ const said = (exchanges: Exchange[]) => exchanges.map((exchange) => ({ id: excha
     { id: "q0", response: [], system: [] },
     { id: "q1", response: [], system: moves.map((note) => [note.id, 0]) },
   ]))
+}
+
+// standing-notes-own-move: a limit that failed a turn, then the line saying where it moved, in the same exchange. The
+// limit's line gives way there too.
+{
+  const failure = counted("failed", { label: "Turn failed", detail: "You've hit your usage limit" })
+  const move = counted("moved", { label: "Moved to Claude Code" })
+  pin("standing-notes-own-move: the limit's line gives way to the move after it", isDeepStrictEqual(said(toExchanges([prompt("q0"), failure, move])), [
+    { id: "q0", response: [], system: [["moved", 0]] },
+  ]))
+}
+
+// release-restore-provider-turn: a turn the provider started, released and read back. It has no person's prompt, so
+// its placeholder says only what `unloaded` does.
+{
+  const blocks = reduceLiveUpdates([], [
+    { kind: "provider-turn", reason: "Background command finished" },
+    { kind: "text", id: "t0", text: "Saw it." },
+    { kind: "user", requestId: "q1", text: "Q1" },
+  ])
+  const whole = projectLive(live(blocks))
+  const turns = historyTurns(whole.exchanges, blocks, 0, [], 0)
+  assert.deepEqual(turns.map((turn) => turn.id), ["acp-turn-0"], "the provider's turn is the one released")
+  const released = projectLive(live(releaseEntries(blocks, 0, turns, "blocks"), { releasedTurns: turns }), whole)
+  assert.equal(released.exchanges[0]?.unloaded, "Background command finished", "released, it's a placeholder")
+  const restored = projectLive(live(blocks), released)
+  pin("release-restore-provider-turn: read back, it's no placeholder", restored.exchanges[0]?.unloaded === undefined)
+  asFresh("release-restore-provider-turn", restored, live(blocks))
+
+  // Grouped again beside its placeholder, a turn that holds what the placeholder does (its opener, nothing after it)
+  // is still the turn: only `unloaded` tells them apart.
+  const opener = whole.messages[0]!
+  const direct: ChatMessage = { id: "direct", role: "system", blocks: [{ type: "text", text: "Sent to the Apex" }], note: {
+    label: "Sent to the Apex",
+    direct: { to: "fin", fin: "00000000-0000-4000-8000-000000000000", request: "r1", received: "r1", delivery: "turn", at: 1 },
+  } }
+  const messages = [opener, direct, prompt("q2")]
+  const grouped = toExchanges(messages)
+  assert.deepEqual(said(grouped), [{ id: opener.id, response: [], system: [] }, { id: "direct", response: [], system: [] }, { id: "q2", response: [], system: [] }], "the turn holds only its opener")
+  const placeholder: Exchange = { ...grouped[0]!, unloaded: "Background command finished" }
+  pin("release-restore-provider-turn: a turn holding what its placeholder does isn't the placeholder", toExchanges(messages, [placeholder, ...grouped.slice(1)])[0]?.unloaded === undefined)
 }
 
 // The same placements at their smallest, and where only part of a run moves: what grouping made before.
@@ -308,7 +354,7 @@ function saved(entries: Entry[], covered: number, updates: Update[], blockStart 
 }
 
 /*
- * projection-settled-prompts-unread: a projection grouped whole on each update reads none of the settled prompts it
+ * projection-settled-prompts-unread: a projection grouped again on each update reads none of the settled prompts it
  * holds. Observed through getters on the projection's own messages, over 20 updates streaming the last answer.
  */
 {
@@ -330,6 +376,157 @@ function saved(entries: Entry[], covered: number, updates: Update[], blockStart 
   }
   pin(`projection-settled-prompts-unread: ${count} reads of 30 settled prompts over 20 updates, none`, count === 0)
   asFresh("projection-settled-prompts-unread", projection, input)
+}
+
+/*
+ * tail-regroups-the-tail: each update streaming the last answer groups again only the last turns, however long the
+ * conversation. Counted as the messages whose role grouping reads on each update, through getters on the projection's
+ * own messages: the same for 50 turns and for 500, and none of the turns before the last three.
+ */
+{
+  const regrouped = (turns: number) => {
+    const updates: Update[] = Array.from({ length: turns }, (_, index) => [
+      { kind: "user" as const, requestId: `p${index}`, text: `Prompt ${index}` },
+      { kind: "text" as const, id: `a${index}`, text: "Done." },
+      { kind: "event" as const, label: "Compacted the conversation" },
+    ]).flat()
+    let input = live(reduceLiveUpdates([], [...updates, { kind: "user", requestId: "last", text: "Last" }]))
+    let projection = projectLive(input)
+    let read = new Set<ChatMessage>()
+    const settled = projection.messages.length - 3 * 3 - 1
+    let early = 0
+    projection.messages.forEach((message, at) => {
+      const role = message.role
+      const get = () => {
+        read.add(message)
+        if (at < settled) early++
+        return role
+      }
+      Object.defineProperty(message, "role", { get, enumerable: true })
+    })
+    let most = 0
+    for (let step = 0; step < 20; step++) {
+      read = new Set()
+      input = { ...input, blocks: reduceLiveUpdates(input.blocks, [{ kind: "thinking", id: `t${step}`, text: "Thinking." }]) }
+      projection = projectLive(input, projection)
+      most = Math.max(most, read.size)
+    }
+    const counted = { most, early }
+    asFresh(`tail-regroups-the-tail, ${turns} turns`, projection, input)
+    return counted
+  }
+  const short = regrouped(50)
+  const long = regrouped(500)
+  pin(`tail-regroups-the-tail: at most ${short.most} messages regrouped an update for 50 turns, ${long.most} for 500, the same`, short.most === long.most)
+  pin(`tail-regroups-the-tail: ${long.early} reads of the turns before the last three over 20 updates, none`, long.early === 0)
+}
+
+/*
+ * restart-search-linear: where every prompt folds a cause nothing answered, no prompt is one grouping can start again
+ * at, and the search for one weighs each message once an update, not once for every prompt after it. Counted as the
+ * values put in sets (`Set.prototype.add`, which a set made from a list calls for each value too) over 20 updates
+ * streaming the last answer of 500 turns.
+ */
+{
+  const updates: Update[] = Array.from({ length: 500 }, (_, index) => [
+    { kind: "provider-turn" as const, reason: `Background command ${index} finished` },
+    { kind: "user" as const, requestId: `p${index}`, text: `Prompt ${index}` },
+    { kind: "text" as const, id: `a${index}`, text: "Done." },
+  ]).flat()
+  let input = live(reduceLiveUpdates([], [...updates, { kind: "provider-turn", reason: "Background last" }, { kind: "user", requestId: "last", text: "Last" }]))
+  let projection = projectLive(input)
+  const add = Set.prototype.add
+  let added = 0
+  function counting<Value>(this: Set<Value>, value: Value): Set<Value> {
+    added++
+    return add.call(this, value)
+  }
+  let most = 0
+  Object.defineProperty(Set.prototype, "add", { value: counting, configurable: true, writable: true })
+  try {
+    for (let step = 0; step < 20; step++) {
+      added = 0
+      input = { ...input, blocks: reduceLiveUpdates(input.blocks, [{ kind: "text", id: `t${step}`, text: "Going." }]) }
+      projection = projectLive(input, projection)
+      most = Math.max(most, added)
+    }
+  } finally {
+    Object.defineProperty(Set.prototype, "add", { value: add, configurable: true, writable: true })
+  }
+  const messages = projection.messages.length
+  pin(`restart-search-linear: at most ${most} values put in sets an update for ${messages} messages, at most 4 each`, most <= 4 * messages)
+  asFresh("restart-search-linear", projection, input)
+}
+
+/*
+ * Where grouping starts again, each step projected from the one before and compared with a fresh projection. The last
+ * prompt before the seam is passed over; the one before it is where grouping starts, when it is clean.
+ */
+const direct = { to: "fin", fin: "00000000-0000-4000-8000-000000000000", request: "d1", received: "r1", delivery: "turn" as const, at: 5 }
+const running = (blocks: Entry[]) => live(blocks, { session: { status: "running", harness: "codex" } })
+
+// restart-steps-back: the last prompt before the seam is still open to it. A direct note after it doesn't take grouping
+// on, and a provider's turn at the seam is placed under it, unanswered; a move after the seam then makes the limit's
+// line in the exchange before it give way. Starting again at that last prompt would keep the line.
+advancing("restart-steps-back", running(reduceLiveUpdates([], [
+  { kind: "user", requestId: "p0", text: "Zero" },
+  { kind: "text", id: "a0", text: "Done." },
+  { kind: "user", requestId: "p2", text: "Two" },
+  { kind: "event", label: "Turn failed", detail: "You've hit your usage limit" },
+  { kind: "user", requestId: "p1", text: "One" },
+  { kind: "event", label: "Sent to fin", direct },
+  { kind: "provider-turn", reason: "Background finished" },
+])), [
+  [{ kind: "text", id: "x", text: "Working" }],
+  [{ kind: "event", label: "Moved to Claude Code" }],
+  [{ kind: "text", id: "x", text: " more" }],
+])
+
+// restart-not-past-opening-notes, restart-not-past-folded-cause: a prompt that took notes from before it, a setup note
+// the answer before it ended on or a cause nothing answered, isn't where grouping starts again: those notes would be
+// in neither the exchanges kept nor the ones grouped again.
+for (const [name, taken] of [
+  ["restart-not-past-opening-notes", { kind: "event", label: "MCP server s1 failed to start", setup: true }],
+  ["restart-not-past-folded-cause", { kind: "provider-turn", reason: "Background command finished" }],
+] as const) {
+  advancing(name, running(reduceLiveUpdates([], [
+    { kind: "user", requestId: "q0", text: "Zero" },
+    { kind: "text", id: "a0", text: "Done." },
+    taken,
+    { kind: "user", requestId: "qa", text: "A" },
+    { kind: "text", id: "aa", text: "Done." },
+    { kind: "user", requestId: "qb", text: "B" },
+    { kind: "text", id: "ab", text: "Done." },
+    { kind: "user", requestId: "qc", text: "C" },
+  ])), [
+    [{ kind: "text", id: "ac", text: "Working" }],
+    [{ kind: "text", id: "ac", text: " more" }],
+  ])
+}
+
+// restart-not-past-steer: a steer, before the seam, to a prompt before the one grouping would start again at. Grouped
+// from that prompt, the steer finds nothing to answer.
+advancing("restart-not-past-steer", running(reduceLiveUpdates([], [
+  { kind: "user", requestId: "q0", text: "Zero" },
+  { kind: "text", id: "a0", text: "Done." },
+  { kind: "user", requestId: "qa", text: "A" },
+  { kind: "text", id: "aa", text: "Done." },
+  { kind: "user", requestId: "s0", steeringFor: "q0", text: "And the other one" },
+  { kind: "user", requestId: "qb", text: "B" },
+  { kind: "text", id: "ab", text: "Done." },
+  { kind: "user", requestId: "qc", text: "C" },
+])), [
+  [{ kind: "text", id: "ac", text: "Working" }],
+  [{ kind: "text", id: "ac", text: " more" }],
+])
+
+// restart-at-seam-zero: with nothing kept before the seam, nothing is where grouping starts again, though the prompts
+// after the seam are the ones grouped before.
+{
+  const later = [prompt("q1"), prompt("q2")]
+  const previous = toExchanges([prompt("q0"), ...later])
+  const messages = [prompt("q0"), answer("a0"), ...later]
+  pin("restart-at-seam-zero: grouped as a fresh grouping is", isDeepStrictEqual(said(regroupedExchanges(messages, previous, 0)), said(toExchanges(messages))))
 }
 
 assert.deepEqual(misses, [], `These didn't hold:\n${misses.join("\n")}`)

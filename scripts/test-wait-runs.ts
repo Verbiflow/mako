@@ -84,7 +84,8 @@ try {
 
   {
     // The host stops mid-run: the command goes on, and the next host hears its end. One that ended between is heard too.
-    const long = await start(step(["sleep 1200", "say over", "exit 4"]))
+    // Long enough to outlast starting the other, the stop and the next host on a slow Windows runner, where 1.2 s didn't.
+    const long = await start(step(["sleep 4000", "say over", "exit 4"]))
     const short = await start(step(["sleep 100", "say short"]))
     const cut = runs.ended(long, never)
     runs.close()

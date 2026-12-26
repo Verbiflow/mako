@@ -1,3 +1,4 @@
+import { withoutAccounts } from "./lib/account-variables.mjs"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
@@ -113,7 +114,8 @@ const model = await (harness === "devin" ? scriptedWindsurf : scriptedModel)({
   },
 })
 
-const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|GEMINI_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_|npm_)/
+/** Beside every account variable (`withoutAccounts`): Mako's own, and npm's. */
+const INHERITED = /^(MAKO_|npm_)/
 const home = join(root, "home")
 const project = join(root, "project")
 await mkdir(join(project, ".git"), { recursive: true })
@@ -122,7 +124,7 @@ await mkdir(home, { recursive: true })
 
 /** The one home's environment, with `build`'s folder first on PATH. */
 async function envFor(build: string): Promise<NodeJS.ProcessEnv> {
-  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !INHERITED.test(key)))
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(withoutAccounts(process.env)).filter(([key]) => !INHERITED.test(key)))
   Object.assign(env, await sealedHomeEnv(home), {
     // OpenCode files a session under `$PWD` when it's set, not the working folder it runs in.
     PWD: project, TMPDIR: join(root, "tmp"), PATH: [build, env.PATH].filter(Boolean).join(delimiter),

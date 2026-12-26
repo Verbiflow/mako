@@ -836,9 +836,222 @@ async function slowPathStuck(): Promise<void> {
   }
 }
 
+/**
+ * A reach of an open link gone quiet, as after a pause, asks it before replacing it: its answer may have reached the
+ * connection and wait undelivered. A reach while a wake's probe asks it waits for that probe; one with none asks it as a
+ * wake would. Only a connection that doesn't answer is replaced, and the reach hears of the one after it. The account's
+ * link is reached (`reach`); the runtime's is woken as a reach (`wake()`, as `reachAccount` does), which the same rule
+ * holds to, though nothing waits to hear how it came back. A wake asks the link first as the desktop's resume does
+ * (`wake("network")`, a probe) and as a cloud machine's does (`reconnect`).
+ */
+async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<boolean> | undefined): Promise<void> {
+  const original = globalThis.WebSocket
+  // Bytes reach a connection on each ping while it answers, and none of them is delivered: its answer is held.
+  const answering = new Set<Socket>()
+  // Keyed by whatever socket the link asks about, so the link's own type needs no cast to look one up.
+  const arrived = new Map<unknown, number>()
+  // While set, a connection the link dials is refused before it opens.
+  let refusing = false
+  class Socket extends EventTarget {
+    static readonly OPEN = 1
+    static readonly CONNECTING = 0
+    static readonly CLOSED = 3
+    static readonly all: Socket[] = []
+    readyState = Socket.CONNECTING
+    constructor() {
+      super()
+      Socket.all.push(this)
+      arrived.set(this, 0)
+      queueMicrotask(() => {
+        if (refusing) return this.close()
+        this.readyState = Socket.OPEN
+        this.dispatchEvent(new Event("open"))
+      })
+    }
+    send(data: string): void { if (data === PING && answering.has(this)) arrived.set(this, (arrived.get(this) ?? 0) + 10) }
+    close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
+  }
+  mock.timers.enable({ apis: ["Date", "setTimeout"] })
+  mockMonotonic()
+  Reflect.set(globalThis, "WebSocket", Socket)
+  const lines: string[] = []
+  const link = new CloudLink({
+    name, url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
+    signedIn: () => true, onState() {},
+    attach: () => ({ close() {} }),
+    arrivals: { bytesArrived: (socket) => arrived.get(socket), watched: 1 },
+    log: (message, fields) => lines.push(`${Date.now()} ${message} ${JSON.stringify(fields)}`),
+  })
+  // Past the longest a probe waits, its round trip at the most it's taken to be.
+  const settle = async () => { for (let at = 0; at < 15_000; at += 100) await advance(100) }
+  // The held answer is delivered at last: the link is heard, and a later pause finds it quiet afresh.
+  const delivered = async (socket: Socket) => {
+    socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
+    await advance(0)
+  }
+  // Asks the link, and says later whether it answered `expected` (by default, that the link is there); a wake answers
+  // nothing to wait on.
+  const asked = () => {
+    const answered = ask(link)
+    let opened: boolean | undefined
+    void answered?.then((value) => { opened = value })
+    return (expected = true) => answered === undefined || opened === expected
+  }
+  const quiet = async () => {
+    // Quieter than a heartbeat allows a heard link, not yet the minute that replaces a silent one.
+    mock.timers.setTime(Date.now() + 40_000)
+    await advance(0)
+  }
+  try {
+    link.start()
+    await advance(0)
+    const first = Socket.all[0]!
+    answering.add(first)
+    assert.equal(link.heard, true)
+
+    await quiet()
+    assert.equal(link.heard, false, "a link quiet through a pause isn't heard")
+    const woken = link.reconnect()
+    const duringWake = asked()
+    await settle()
+    assert.equal(await woken, "kept", `a reach while a wake's probe asks the ${name} link leaves that probe to decide (${lines.join("; ")})`)
+    assert.ok(duringWake(), "and hears the link it kept")
+    assert.equal(first.readyState, Socket.OPEN, "whose connection stays open")
+    await delivered(first)
+
+    // The desktop's own resume: a network change's probe asks the link (`wake("network")`), and a turn reaches it then.
+    await quiet()
+    link.wake("network")
+    const duringProbe = asked()
+    await settle()
+    assert.equal(first.readyState, Socket.OPEN, `a reach while a network change's probe asks the ${name} link keeps its connection (${lines.join("; ")})`)
+    assert.ok(duringProbe(), "and answers that the link is there")
+    await delivered(first)
+
+    // A reach joins a wake's ask, and a newer wake asks again before the first is decided.
+    await quiet()
+    const superseded = link.reconnect()
+    const joined = asked()
+    const again = link.reconnect()
+    await settle()
+    assert.equal(await superseded, "down", "the wake a newer one asked over hears no more of the link")
+    assert.equal(await again, "kept")
+    assert.ok(joined(), `a reach that joined it hears how the newer wake found the ${name} link (${lines.join("; ")})`)
+    assert.equal(first.readyState, Socket.OPEN)
+    await delivered(first)
+
+    await quiet()
+    const whileQuiet = asked()
+    await settle()
+    assert.equal(first.readyState, Socket.OPEN, `a reach of a quiet ${name} link whose answer reached it keeps its connection (${lines.join("; ")})`)
+    assert.ok(whileQuiet(), "and answers that the link is there")
+    await delivered(first)
+
+    answering.delete(first)
+    await quiet()
+    const silent = asked()
+    await settle()
+    assert.equal(first.readyState, Socket.CLOSED, `a quiet ${name} link that doesn't answer is replaced`)
+    assert.equal(link.heard, true, "by a connection that opened")
+    assert.ok(silent(), "and the reach hears the connection after it opened")
+
+    // Quiet and dead, and nothing the link dials opens: the reach answers that the link is down.
+    const second = Socket.all.find((socket) => socket.readyState === Socket.OPEN)
+    assert.ok(second && second !== first)
+    refusing = true
+    await quiet()
+    const down = asked()
+    await settle()
+    assert.equal(second.readyState, Socket.CLOSED, `a quiet ${name} link that doesn't answer is replaced though nothing opens (${lines.join("; ")})`)
+    assert.equal(link.heard, false)
+    assert.ok(down(false), "and the reach answers that the link is down")
+  } finally {
+    link.stop()
+    Reflect.set(globalThis, "WebSocket", original)
+    mock.restoreAll()
+    mock.timers.reset()
+  }
+}
+
 await pauseAfterFinding()
 await slowPathStuck()
 await reachBeforeOpeningProbe()
+await reachQuietLink("account", (link) => link.reach())
+await reachQuietLink("runtime", (link) => { link.wake(); return undefined })
+
+/**
+ * A reach joins a wake, and a newer wake asks while the probed connection is closing (the cloud's close frame is in,
+ * its close event not yet): the newer wake finds the link not open and waits for the next connection, and the reach
+ * that joined the first hears of that one. It answers true once a connection opens, and false when none can; either
+ * way it answers by the deadline, rather than never.
+ */
+async function joinedReachWhileClosing(opens: boolean): Promise<void> {
+  const original = globalThis.WebSocket
+  let refusing = false
+  class Socket extends EventTarget {
+    static readonly OPEN = 1
+    static readonly CONNECTING = 0
+    static readonly CLOSING = 2
+    static readonly CLOSED = 3
+    static readonly all: Socket[] = []
+    readyState = Socket.CONNECTING
+    constructor() {
+      super()
+      Socket.all.push(this)
+      queueMicrotask(() => {
+        if (refusing) return this.close()
+        this.readyState = Socket.OPEN
+        this.dispatchEvent(new Event("open"))
+      })
+    }
+    send(): void {}
+    close(): void {
+      if (this.readyState === Socket.CLOSED) return
+      this.readyState = Socket.CLOSED
+      this.dispatchEvent(new Event("close"))
+    }
+  }
+  mock.timers.enable({ apis: ["Date", "setTimeout"] })
+  mockMonotonic()
+  Reflect.set(globalThis, "WebSocket", Socket)
+  const lines: string[] = []
+  const link = new CloudLink({
+    name: "account", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
+    signedIn: () => true, onState() {},
+    attach: () => ({ close() {} }),
+    arrivals: { bytesArrived: () => 0, watched: 1 },
+    log: (message, fields) => lines.push(`${Date.now()} ${message} ${JSON.stringify(fields)}`),
+  })
+  const run = async (ms: number) => { for (let at = 0; at < ms; at += 100) await advance(100) }
+  try {
+    link.start()
+    await advance(0)
+    const first = Socket.all[0]!
+    mock.timers.setTime(Date.now() + 40_000)
+    await advance(0)
+    const superseded = link.reconnect()
+    let reached: boolean | undefined
+    void link.reach().then((opened) => { reached = opened })
+    first.readyState = Socket.CLOSING
+    refusing = !opens
+    const again = link.reconnect()
+    await run(200)
+    first.close()
+    // Past the longest a wake's probe waits, its round trip at the most it's taken to be.
+    await run(15_000)
+    assert.equal(await superseded, "down")
+    assert.equal(await again, opens ? "replaced" : "down")
+    assert.equal(reached, opens, `a reach that joined a wake asked over while its connection closed answers ${opens} (${lines.join("; ")})`)
+  } finally {
+    link.stop()
+    Reflect.set(globalThis, "WebSocket", original)
+    mock.restoreAll()
+    mock.timers.reset()
+  }
+}
+
+await joinedReachWhileClosing(true)
+await joinedReachWhileClosing(false)
 
 /**
  * What `SocketArrivals` joins, told of connections made up here on the HTTP client's own channels: a WebSocket is
