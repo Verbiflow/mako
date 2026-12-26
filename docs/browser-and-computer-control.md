@@ -1001,7 +1001,7 @@ the active XID, each unique window's title and XRes client PID, and both GTK
 text values through a separate AT-SPI client before binding and after every
 edit. The v1 worker binds by PID and exact title with foreground access in this
 private display. After OPEN, the worker observes GTK startup events until
-one 80 ms WAIT expires without a change, with a limit of 32 waits. This follows
+one 80 ms WAIT expires without a change, within a four-second startup budget. This follows
 the CU GTK workflow. `firstMs` includes this interval, reported separately as
 `settleMs`. Each Control read checks the previous text and supplies a
 single-use generation. Each type request runs one insert with exact before and

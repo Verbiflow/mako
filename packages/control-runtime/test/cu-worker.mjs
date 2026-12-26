@@ -104,7 +104,9 @@ function pipe(directory, env, editor) {
       // Observe startup layout changes before publishing the first generation.
       // Match the GTK workflow's 80 ms event window. Never wait after dispatch.
       let current = await call(2, [Buffer.alloc(8)])
-      for (let events = 0; events < 32; events++) {
+      // Event frequency depends on the display. Bound elapsed work, not event count.
+      const deadline = performance.now() + 4000
+      for (let events = 0; performance.now() + 80 <= deadline; events++) {
         assert.equal(current.status, 1)
         const after = Buffer.alloc(8)
         after.writeBigUInt64LE(current.generation)
