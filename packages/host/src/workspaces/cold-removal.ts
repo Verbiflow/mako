@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { lstat, mkdir, readFile, readdir, realpath, rename, rmdir, unlink } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type { Git } from "@mako/git"
-import { PROJECT_CHECKOUT_FILE, projectCheckoutText, type RetiredRepository, type RetiredWorktree } from "../contracts/thread-worktrees.js"
+import { isProjectCheckoutText, PROJECT_CHECKOUT_FILE, type RetiredRepository, type RetiredWorktree } from "../contracts/thread-worktrees.js"
 import { pruneEmpty } from "./worktree-move.js"
 import { sourcePresent, verifySource } from "./worktree-sources.js"
 
@@ -45,17 +45,20 @@ interface Checks {
  * any time. If Git's answer is lost, keep both paths and the retirement record.
  * Never sweep an uncertain move as trash, including on the next host start.
  */
-export async function removeCold(git: Git, record: RetiredWorktree, project: string, checks: Checks): Promise<void> {
+export async function removeCold(git: Git, record: RetiredWorktree, checks: Checks): Promise<void> {
   const { path, repositories } = record
   const hold = coldHolding(path)
   const shell = join(hold, "project")
   const marker = join(shell, PROJECT_CHECKOUT_FILE)
-  const markerMatches = async () => {
+  // Mako's own marker, whichever checkout it names: a Fin's checkout made from another Thread's names that one, and
+  // asking for the project folder's name instead failed every such retirement at its last step, each pass again.
+  const markerText = async () => {
     const info = await lstat(marker)
-    if (!info.isFile() || info.size > 16 * 1024) return false
+    if (!info.isFile() || info.size > 16 * 1024) return undefined
     const text = await readFile(marker, "utf8")
-    return text === projectCheckoutText(project) || text === projectCheckoutText(record.project)
+    return isProjectCheckoutText(text) ? text : undefined
   }
+  let found: string | undefined
   const moved: Move[] = []
   const pinned: RetiredRepository[] = []
   const interrupted = `Check the saved files at ${hold} and ${path} before continuing. Mako could not finish retiring this checkout.`
@@ -78,8 +81,8 @@ export async function removeCold(git: Git, record: RetiredWorktree, project: str
       await rename(path, shell)
       shellMoved = true
       const files = await readdir(shell)
-      if (files.length !== 1 || files[0] !== PROJECT_CHECKOUT_FILE || !await markerMatches())
-        throw new Error("Files outside the repositories keep this project checkout.")
+      found = files.length === 1 && files[0] === PROJECT_CHECKOUT_FILE ? await markerText() : undefined
+      if (found === undefined) throw new Error("Files outside the repositories keep this project checkout.")
     }
     for (const { member, aside, id } of moved) {
       // Verification also checks the moved registration against this source.
@@ -98,7 +101,7 @@ export async function removeCold(git: Git, record: RetiredWorktree, project: str
       await git.output(member.repoRoot, ["worktree", "remove", "--force", aside], true)
     }
     if (shellMoved) {
-      if (!await markerMatches()) throw new Error(interrupted)
+      if (found === undefined || await markerText() !== found) throw new Error(interrupted)
       await unlink(marker)
       await rmdir(shell)
     }

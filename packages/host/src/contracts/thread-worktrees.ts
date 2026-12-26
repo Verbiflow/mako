@@ -1,5 +1,6 @@
 import { windowsPath } from "@mako/protocol/attribution"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
+import { z } from "zod"
 import type { ThreadId } from "./thread-identity.js"
 
 /** A worktree Mako made for a Thread on this device. */
@@ -28,6 +29,22 @@ export const PROJECT_CHECKOUT_FILE = ".mako-project.json"
 
 /** What `PROJECT_CHECKOUT_FILE` holds for a checkout of `project`, to the byte. */
 export const projectCheckoutText = (project: string) => `${JSON.stringify({ project })}\n`
+
+const ProjectCheckoutSchema = z.lazy(() => z.object({ project: z.string().min(1) }))
+
+/**
+ * Whether `text` is what Mako writes in `PROJECT_CHECKOUT_FILE` for some project, to the byte. A checkout made from
+ * another Thread's checkout names that one rather than the project folder, so which project it names isn't compared.
+ */
+export function isProjectCheckoutText(text: string): boolean {
+  let named: ReturnType<typeof ProjectCheckoutSchema.safeParse>
+  try {
+    named = ProjectCheckoutSchema.safeParse(JSON.parse(text))
+  } catch {
+    return false
+  }
+  return named.success && text === projectCheckoutText(named.data.project)
+}
 
 /**
  * The folder a Thread works in that this worktree is part of. A project of

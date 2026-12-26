@@ -326,7 +326,8 @@ open files and retention settings. Explicitly kept checkouts stay local, includi
 
 For a project folder, each checkpoint covers one repository. Mako checks the directories leading to those repositories
 before capture and after the uploads. A file beside them, a link in the way or an unreadable folder keeps the entire
-checkout local. Only Mako’s exact project marker is disposable. Loose files are never added to the upload.
+checkout local. Only Mako’s exact project marker is disposable, whichever checkout it names: a Fin's checkout made from
+another Thread's names that one. Loose files are never added to the upload.
 
 After upload Mako compares the original branch, commit, staging area and working files with the checkout again, including
 new files and private ignored files. It checks Git settings, repository identity and the registered members too. A change

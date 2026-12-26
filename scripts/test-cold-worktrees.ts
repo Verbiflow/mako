@@ -306,7 +306,9 @@ async function projectCheckout() {
     await during(async () => { await git.output(app, ["config", "--local", "test.revision", "2"]) })
 
     account.afterSend = undefined
-    assert.equal(await cold.run(), 1)
+    // A Fin's checkout made from another Thread's checkout names that one in its marker, not the project folder.
+    await writeFile(marker, projectCheckoutText(join(root, "group-worktrees", "lead")))
+    assert.equal(await cold.run(), 1, "Mako's marker goes with the checkout whichever checkout it names")
     assert.equal(existsSync(checkout), false)
     assert.equal((await service.restoreRetired(checkout))?.kind, "restored")
     assert.equal(await git.output(app, ["show", ":readme.md"]), "new stage")
