@@ -181,6 +181,25 @@ test("the low-disk warning names a Windows PC as a computer", async () => {
   assert.doesNotMatch(notice.message, /\bMac\b/)
 })
 
+test("under the low line, Done Threads' build output still held is the warning's one action, and a pass's removals list with the rest", async () => {
+  const events: HostEvent[] = []
+  let held = 6 * GB
+  const storage = new MakoStorage({ roots: ["/user"], collectors: () => [], emit: (event) => events.push(event), measure: async () => new Map(), doneBuilds: () => held, disk: async () => ({ freeBytes: STORAGE_LOW_BYTES - GB, totalBytes: 926 * GB }) })
+  await storage.watch()
+  const notice = events.find((event) => event.type === "notice")
+  assert.ok(notice?.type === "notice")
+  assert.deepEqual(notice.action, { label: "Remove 6.0 GB of build output", does: "free-done-builds" })
+  held = 0
+  const plain = new MakoStorage({ roots: ["/user"], collectors: () => [], emit: (event) => events.push(event), measure: async () => new Map(), doneBuilds: () => held, disk: async () => ({ freeBytes: STORAGE_LOW_BYTES - GB, totalBytes: 926 * GB }) })
+  await plain.watch()
+  const second = events.filter((event) => event.type === "notice").at(-1)
+  assert.ok(second?.type === "notice")
+  assert.equal(second.action?.does, "open-storage", "with none held, the warning opens Maintenance as before")
+  const outcome = { at: new Date().toISOString(), trigger: "done" as const, consent: "now" as const, freedBytes: 60 * 1024 ** 2, removed: [], kept: [] }
+  storage.record(outcome)
+  assert.deepEqual(storage.report().reclaims[0], outcome)
+})
+
 test("copies a process died before renaming go once it's gone and they're an hour old; nothing else does", async () => {
   const root = join(scratch, "leftovers")
   await mkdir(join(root, "folder.41.tmp"), { recursive: true })
