@@ -21,6 +21,7 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
+import type { LiveAcpConversation } from "../src/state/acp-state.ts"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
@@ -46,7 +47,9 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * An item is complete when the watcher draws exactly what the owner draws for it.
  *
  * That raw comparison (scripts/lib/scorecard-compare.ts) is made as it always was. Then each item is read again, and
- * what that finds goes in the report's `later`, one record per sample, passes included: the comparison once the
+ * what that finds goes in the report's `later`, one record per sample, passes included: each desk's state, read in
+ * one pass with what it draws (`state`; `matchesRaw` where what it draws is the bytes compared, else it's of a later
+ * drawing); the comparison once the
  * watcher holds the revision the owner's desk held (`held`), with how long after the owner it held it (`lastMs`), or
  * `behind` if it didn't in 30 s; where the words differ, where they part past any id (`wordsDiff`, from what the raw
  * comparison read); and, where the raw comparison differed, both read again for up to 30 s (`settle`): when
@@ -413,6 +416,22 @@ async function device(): Promise<void> {
   let listings: ReturnType<typeof listingTimes> | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
 
+  /**
+   * What the desk draws of each item family of a conversation, for comparing two devices' desks: each family's
+   * transcript, plan and file items that carry its markers, one JSON line each.
+   */
+  const itemsOf = (held: LiveAcpConversation, shownBy: typeof import("../src/state/live-projection.ts")) => {
+    const shown = shownBy.projectAcp(held)
+    const families = new Map<string, string[]>()
+    // A paged output's read token is each reader's own view of it, never what it shows.
+    const withoutTokens = (name: string, each: JsonValue) => (name === "token" ? undefined : each)
+    const add = (text: string) => {
+      const keys = new Set([...text.matchAll(MARKER)].map((match) => `${match[1]}${match[2]}`))
+      for (const family of keys) families.set(family, [...(families.get(family) ?? []), text])
+    }
+    for (const each of [...shown.messages, ...shown.plan, ...shown.files]) add(JSON.stringify(each, withoutTokens))
+    return Object.fromEntries([...families].map(([key, parts]) => [key, parts.join("\n")]))
+  }
   /** What the desk draws of `conversation`, as text: its transcript, its plan and files, the approval it asks and its Fins. */
   const drawn = (conversation: string) => {
     const held = acp?.acpStore.get().conversations[conversation]
@@ -654,16 +673,35 @@ async function device(): Promise<void> {
       const conversation = TextSchema.parse(args.conversation)
       const held = acp?.acpStore.get().conversations[conversation]
       if (!held || held.kind !== "live" || !projection) return {}
-      const shown = projection.projectAcp(held)
-      const families = new Map<string, string[]>()
-      // A paged output's read token is each reader's own view of it, never what it shows.
-      const withoutTokens = (name: string, each: JsonValue) => (name === "token" ? undefined : each)
-      const add = (text: string) => {
-        const keys = new Set([...text.matchAll(MARKER)].map((match) => `${match[1]}${match[2]}`))
-        for (const family of keys) families.set(family, [...(families.get(family) ?? []), text])
+      return itemsOf(held, projection)
+    },
+    /**
+     * The desk's state of a conversation and what it draws, read in one pass over its store, so both are of the same
+     * revision: each family's sha256 (of what `items` answers for it), the revision and its epoch, the history window's
+     * start and whether it has a read token (never the token), the history page's start and length, how many blocks it
+     * covers, the turns released, the rows still drawn from a preview, the prompts waiting, each request's status and
+     * receipt, the session's status and harness, and whether it opened from a preview.
+     */
+    state: async (args) => {
+      const conversation = TextSchema.parse(args.conversation)
+      const held = acp?.acpStore.get().conversations[conversation]
+      if (!held || held.kind !== "live" || !projection) return null
+      const digest = (text: string) => createHash("sha256").update(text).digest("hex")
+      return {
+        epoch: held.epoch ?? null,
+        revision: held.revision ?? null,
+        families: Object.fromEntries(Object.entries(itemsOf(held, projection)).map(([key, text]) => [key, digest(text)])),
+        history: held.history ? { blockStart: held.history.blockStart, token: held.history.token !== "" } : null,
+        base: held.base ? { start: held.base.start, length: held.base.entries.length } : null,
+        baseCoveredBlocks: held.baseCoveredBlocks ?? null,
+        releasedTurns: (held.releasedTurns ?? []).map((turn) => turn.id),
+        // A live call with the rest of its output still to read, and a page's call with its content left out.
+        previews: [...held.blocks, ...held.base?.entries ?? []].flatMap((entry) => (entry.type === "tool" && (entry.historyRest || entry.contentOmitted) ? [entry.id] : [])),
+        pendingPrompts: held.queued.length,
+        requests: (held.requests ?? []).map((request) => ({ id: request.id, status: request.status, receipt: request.nativeDelivery?.evidence.kind ?? null })),
+        session: { status: held.session.status, harness: held.session.harness },
+        fromPreview: held.copy?.preview === true,
       }
-      for (const each of [...shown.messages, ...shown.plan, ...shown.files]) add(JSON.stringify(each, withoutTokens))
-      return Object.fromEntries([...families].map(([key, parts]) => [key, parts.join("\n")]))
     },
     /** Opens each paged tool output of `conversation` whose call names `call`, as its row reads the rest when opened. */
     expand: async (args) => {

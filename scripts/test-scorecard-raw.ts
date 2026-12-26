@@ -111,9 +111,20 @@ assert.ok(!String(all[19]!.later?.wordsDiff).includes('"id"'), "past its ids")
 assert.match(JSON.stringify(all[27]!.later?.wordsDiff), /"error":".*JSON/, "a family that can't be read fails in its later part")
 assert.equal(samples[27]!.error, undefined, "and leaves the raw sample without an error")
 
+// Each desk's state, read right after the raw sample, says whether it's of what was compared.
+const state = (n: number) => {
+  const record = all[n - 1]!.later?.state
+  assert.ok(record && !("error" in record), `item ${n}'s state was read`)
+  return record
+}
+assert.deepEqual(state(1).matchesRaw, { owner: true, watcher: true }, "a state of the drawing compared says so")
+assert.deepEqual({ revision: state(1).owner?.revision, epoch: state(1).owner?.epoch }, { revision: 10, epoch: "epoch-1" }, "with the revision and epoch it's of")
+assert.deepEqual(state(20).matchesRaw, { owner: true, watcher: false }, "a state of a later drawing says it isn't of what was compared")
+assert.equal(all[5]!.later?.state, undefined, "an item whose raw comparison read nothing has no state to match")
+
 // Each read after a raw sample refused in turn: the raw part is the golden's bytes, so no sample's raw fields, error or
 // pass count moved, and the report is still made, with the failure in the later part.
-for (const op of ["status", "items"]) {
+for (const op of ["status", "items", "state"]) {
   const refused = await replay({ sampler, scoreCard, retained }, FIXTURES.map((each) => ({ ...each, refuseLater: { op } })))
   assert.equal(`${JSON.stringify(refused.raw, null, 1)}\n`, golden, `a refused ${op} after the raw sample leaves the raw comparison's bytes as they were`)
   const report = JSON.parse(JSON.stringify({ card: refused.raw.card, table: refused.raw.table, samples: retained(refused.later.samples), later: laterOf(refused.later.samples) }))

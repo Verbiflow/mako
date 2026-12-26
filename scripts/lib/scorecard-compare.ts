@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { z } from "zod"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { caughtUp, undrawnApproval, unsettledTurn } from "./scorecard-owner-turn.ts"
@@ -30,6 +31,8 @@ export const FAMILY = {
   text: "text", thinking: "thk", command: "out", "large-output": "big", edit: "edit", plan: "plan", image: "img", question: "quest", approval: "ask", "watcher-send": "sent",
 } as const satisfies Record<Kind, string>
 export const words = (family: string, n: number, count: number) => Array.from({ length: count }, (_, index) => `mk${family}${n}w${index + 1}`)
+/** A desk's state of a conversation with each family's sha256, read in one pass (the device's `state`); the rest is kept as said. */
+const StateSchema = z.object({ epoch: z.string().nullable(), revision: z.number().nullable(), families: z.record(z.string(), z.string()) }).loose().nullable()
 
 /** The fields that say how an item is kept, not what a desk draws of it: a record's entry and the live item differ in them. */
 const KEPT_AS = new Set(["id", "anchor", "origin", "timestamp", "requestId"])
@@ -77,6 +80,13 @@ export type Later = {
   settle?: { ms?: number; diff?: string; reads: Array<{ ms: number; owner: Held | null; watcher: Held | null; same: boolean }> } | Failed
   /** Where the words part, for an item whose raw comparison found other words: what differs in what they draw, past any id. */
   wordsDiff?: string | Failed
+  /**
+   * Each desk's state, read right after the raw sample in one pass with what it draws, so its fields are of the
+   * revision and epoch it says. `matchesRaw` says, for each desk, whether the item's families it draws now are the
+   * bytes the raw comparison read: only then does the state describe what was compared. Otherwise it describes a later
+   * drawing, never the same moment.
+   */
+  state?: { owner: z.infer<typeof StateSchema>; watcher: z.infer<typeof StateSchema>; matchesRaw: { owner: boolean; watcher: boolean } } | Failed
 }
 /** The families each desk drew as the raw comparison read them. */
 type Drew = { mine?: Record<string, string>; theirs?: Record<string, string> }
@@ -298,6 +308,8 @@ async function later<D extends Desk>(look: Look<D>): Promise<Later> {
   const record: Later = { item: look.n }
   const { drew } = look
   if (look.raw.sameWords === false && drew) record.wordsDiff = await attempt(async () => wordsDiff(familiesOf(look.kind, look.n), drew))
+  // Read first of what's after: the nearer the raw read, the likelier the state describes what was compared.
+  if (drew) record.state = await attempt(() => stateOf(look, drew))
   record.held = await attempt(() => heldAgain(look))
   if (look.raw.diff !== undefined) record.settle = await attempt(() => settle(look))
   return record
@@ -309,6 +321,14 @@ function wordsDiff(families: string[], { mine, theirs }: Drew): string {
     const [shownMine, shownTheirs] = [mine?.[key], theirs?.[key]].map((text) => (text === undefined ? undefined : shownWords(text)))
     return shownMine === shownTheirs ? [] : [difference(key, shownMine, shownTheirs)]
   }).join("\n")
+}
+
+/** Each desk's state with what it draws, and whether that is what the raw comparison read of the item's families. */
+async function stateOf<D extends Desk>({ owner, watcher, id, kind, n }: Look<D>, { mine, theirs }: Drew): Promise<NonNullable<Later["state"]>> {
+  const [ownerState, watcherState] = await Promise.all([owner.ask("state", { conversation: id }), watcher.ask("state", { conversation: id })]).then((both) => both.map((each) => StateSchema.parse(each)))
+  const digest = (text: string | undefined) => (text === undefined ? undefined : createHash("sha256").update(text).digest("hex"))
+  const matches = (state: z.infer<typeof StateSchema>, read: Record<string, string> | undefined) => state !== null && familiesOf(kind, n).every((key) => state.families[key] === digest(read?.[key]))
+  return { owner: ownerState!, watcher: watcherState!, matchesRaw: { owner: matches(ownerState!, mine), watcher: matches(watcherState!, theirs) } }
 }
 
 /** The families an item draws, as the raw comparison names them. */

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import { FAMILY, KINDS, words, type Desk, type Disturbance, type Kind, type Link, type retained, type sampler, type Sample, type scoreCard } from "./scorecard-compare.ts"
 
@@ -18,6 +20,8 @@ import { FAMILY, KINDS, words, type Desk, type Disturbance, type Kind, type Link
  */
 
 type Side = "owner" | "watcher"
+/** A desk's items, each family's text. */
+const FamiliesSchema = z.record(z.string(), z.string())
 type Answer = JsonValue | "refuse"
 
 /** One item's answers. Times are milliseconds after its prompt was asked, on the fake clock. */
@@ -50,6 +54,8 @@ export interface Fixture {
   converges?: number
   /** An op a desk refuses only once the raw sample is made: what's read after it fails, and nothing before it. */
   refuseLater?: { side?: Side; op: string }
+  /** The watcher's state, read after the raw sample, is of a later drawing: the owner's. */
+  stateAhead?: true
 }
 
 /** What the comparison under test is: the functions scorecard-compare.ts exports, or another implementation of them. */
@@ -181,16 +187,21 @@ export async function replay(comparison: Comparison, fixtures: readonly Fixture[
         if (value === "refuse") throw new Error(`${side} ${op}: the stand-in refuses it`)
         return value ?? otherwise
       }
+      /** What `of`'s desk draws of the item's families, as the fixture says or the same on both. */
+      const drawn = (of: Side) => answer(fixture.items?.(current)[of], drawnBoth(fixture.kind, current, markersOf(fixture.kind, current)))
       switch (op) {
         case "call":
           if (args.channel === "mako:live-prompt") draw(current, "prompt")
           if (args.channel === "mako:live-permission") draw(current, "answer")
           return null
-        case "items": {
-          const drawn = (of: Side) => answer(fixture.items?.(current)[of], drawnBoth(fixture.kind, current, markersOf(fixture.kind, current)))
+        case "items":
           // Once the raw sample is made, the watcher draws what the owner does after `converges` reads.
           if (made && side === "watcher" && fixture.converges !== undefined && reads++ >= fixture.converges) return drawn("owner")
           return drawn(side)
+        case "state": {
+          const families = FamiliesSchema.parse(drawn(fixture.stateAhead && side === "watcher" ? "owner" : side))
+          const digests = Object.entries(families).map(([key, text]) => [key, createHash("sha256").update(text).digest("hex")])
+          return { epoch: epochOf(side), revision: revision(current), families: Object.fromEntries(digests), history: null, base: null, pendingPrompts: 0, requests: [], session: { status: "ready", harness: "codex" }, fromPreview: false }
         }
         case "expand": return answer(fixture.expand?.[side], 1)
         case "media": return answer(fixture.media?.[side], { kind: "inline", sha256: "same", size: 10 })
@@ -320,8 +331,9 @@ export const FIXTURES: readonly Fixture[] = [
   { kind: "approval", disturbance: "cut", seen: { watcher: () => undefined } },
   // 19. The watcher draws the command but never its approval.
   { kind: "approval", approval: [null] },
-  // 20. A message from the watcher, whose reply's words differ on the watcher until its third read after.
-  { kind: "watcher-send", converges: 3, items: (n) => ({ watcher: { [`sent${n}`]: itemLines([`mksent${n}w1`]), [`reply${n}`]: itemLines([`mkreply${n}w1 other words`]) } }) },
+  // 20. A message from the watcher, whose reply's words differ on the watcher until its third read after; its state,
+  // read after the raw sample, is already of the owner's drawing.
+  { kind: "watcher-send", converges: 3, stateAhead: true, items: (n) => ({ watcher: { [`sent${n}`]: itemLines([`mksent${n}w1`]), [`reply${n}`]: itemLines([`mkreply${n}w1 other words`]) } }) },
   // 21. Its sent message under another id, and its reply missing on the watcher, its link stalled.
   { kind: "watcher-send", disturbance: "stall", items: (n) => ({ watcher: { [`sent${n}`]: itemLines([`mksent${n}w1`], "b") } }) },
   // 22. The owner's turn never settles.
