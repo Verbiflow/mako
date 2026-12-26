@@ -22,9 +22,11 @@ import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
+import { caughtUp, undrawnApproval, unsettledTurn } from "./lib/scorecard-owner-turn.ts"
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
+import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { accepted, askStop, boundedCall, connected, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
+import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -134,8 +136,10 @@ if (values["fail-stop"] && (values.role === "device" ? values.listen !== undefin
   throw new Error("--fail-stop is a test's, for a device on this computer or a driver with --owner local and no --remote")
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
-// A silence that isn't a number of milliseconds would end the device at its first tick, or never.
-if (values["driver-silence"] !== undefined && !(Number(values["driver-silence"]) > 0)) throw new Error(`--driver-silence is milliseconds, not ${JSON.stringify(values["driver-silence"])}`)
+// A silence that isn't a number of milliseconds would end the device at its first tick, or never (Infinity is one, and
+// 1e300 as good as one). A test's silence only shortens the one a device has anyway.
+if (values["driver-silence"] !== undefined && !(Number(values["driver-silence"]) > 0 && Number(values["driver-silence"]) <= DRIVER_SILENCE_MS))
+  throw new Error(`--driver-silence is milliseconds, not ${JSON.stringify(values["driver-silence"])}: more than 0 and at most ${DRIVER_SILENCE_MS}, the silence it shortens`)
 /** The checkout its hosts start from: a test's stand-in, or this one, as an absolute path, which is how a host's command line names it. */
 const hostCheckout = resolve(values["host-folder"] ?? process.cwd())
 
@@ -156,6 +160,7 @@ type Kind = (typeof KINDS)[number]
 // Each schema is made once here: one made in a function is made and compiled again on every call.
 const TextSchema = z.string()
 const CountSchema = z.number()
+const RestoredSchema = z.object({ ms: z.number(), held: z.boolean() })
 const RailOpenedSchema = z.object({ listedAt: z.number(), relisted: z.literal(true).optional(), failed: z.string().optional() })
 const MaybeCountSchema = z.number().optional()
 const FlagSchema = z.boolean()
@@ -300,24 +305,6 @@ function killHost(child: ChildProcess | undefined): void {
   }
 }
 
-/**
- * What a connection to `socket` meets now, within `ms` (at most a second): the code a refused one fails with (ENOENT,
- * ECONNREFUSED), or that something takes it.
- */
-function connectFailure(socket: string, ms: number): Promise<string> {
-  return new Promise((resolve) => {
-    const probe = connect(socket)
-    const met = (what: string) => {
-      clearTimeout(timer)
-      probe.destroy()
-      resolve(what)
-    }
-    const waited = Math.max(1, Math.min(1_000, ms))
-    const timer = setTimeout(() => met(`no answer to a connection in ${(waited / 1000).toFixed(1)} s`), waited)
-    probe.once("connect", () => met("something takes connections there now, but didn't take the call's")).once("error", (error: NodeJS.ErrnoException) => met(error.code ?? error.message))
-  })
-}
-
 /** Why a call to the host on `socket` failed, as what happened there rather than the desk's words for it, looked at within `ms`. */
 async function callFailure(error: Error, socket: string, ms: number): Promise<string> {
   if (error instanceof HostCallTimeoutError) return "it didn't answer in time"
@@ -404,7 +391,9 @@ async function device(): Promise<void> {
   const seen = new Map<string, number>()
   const rereads: Array<{ at: number; why: string; bytes: number }> = []
   let state: typeof import("../src/state/live-recovery.ts") | undefined
+  let deskBridge: ReturnType<typeof createMakoBridge> | undefined
   let acp: typeof import("../src/state/acp-state.ts") | undefined
+  let held: typeof import("../src/state/open-when-listed.ts") | undefined
   let listings: ReturnType<typeof listingTimes> | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
 
@@ -540,7 +529,7 @@ async function device(): Promise<void> {
       if (state) return true
       Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => setTimeout(run, 16) })
       const listeners = new Set<(event: HostEvent) => void>()
-      const bridge = createMakoBridge({
+      const bridge = deskBridge = createMakoBridge({
         async invoke<Result>(channel: string, ...callArgs: unknown[]) {
           const encoded = await invokeRuntimeEncoded(socket, client, channel, callArgs)
           if (channel === "mako:live-read" || channel === "mako:live-snapshot") {
@@ -562,6 +551,7 @@ async function device(): Promise<void> {
       Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: bridge } })
       state = await import("../src/state/live-recovery.ts")
       acp = await import("../src/state/acp-state.ts")
+      held = await import("../src/state/open-when-listed.ts")
       listings = listingTimes(acp.acpStore, now)
       projection = await import("../src/state/live-projection.ts")
       const desk = state
@@ -592,6 +582,21 @@ async function device(): Promise<void> {
       }, () => say({ ev: "events-ended", at: now() }), { history: true, live: WINDOW_LIVE_FORM })
       setInterval(scan, 50).unref()
       return true
+    },
+    /**
+     * The desk's start, as a window opening on the conversation the app last showed, made as its owner creates it
+     * (`restoreAtStart`). Its reads are counted apart from the rereads the scorecard compares across runs.
+     */
+    restore: async (args) => {
+      const conversation = TextSchema.parse(args.conversation)
+      followed.add(conversation)
+      if (!state || !acp || !held || !deskBridge) throw new Error("no desk")
+      const bridge = deskBridge
+      const from = rereads.length
+      const restored = await restoreAtStart({ boot: () => bridge.boot(), hydrateLiveSummaries: state.hydrateLiveSummaries, store: acp.acpStore, heldOpen: held.heldOpen }, conversation)
+      for (const read of rereads.slice(from)) read.why = `restore:${read.why}`
+      scan()
+      return { ms: restored.ms, held: restored.held }
     },
     /**
      * Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease; says what the
@@ -1327,6 +1332,11 @@ async function driver(): Promise<void> {
   // When the owner was asked to create each, by the driver's clock: how long the watcher's desk took to list it from
   // then is a person's wait.
   const created = new Map([[conversation, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] }))]])
+  // The watcher's desk starts on the conversation as its owner creates it, as a window opening on the one the app last
+  // showed: on a slow link it isn't listed there yet, and the start holds it for the listing.
+  const restoring = watcher.ask("restore", { conversation })
+  // Awaited once the owner's first turn is done; a run that stops before then says why it stopped, not this.
+  restoring.catch(() => {})
   await owner.ask("open", { conversation })
   // The owner's turn must reach the stand-in model: a harness that found a real sign-in stops the scorecard here.
   let heard = false
@@ -1342,6 +1352,8 @@ async function driver(): Promise<void> {
   await idle(owner, approvals)
   progress(`tools offered: ${JSON.stringify(await owner.ask("tools"))}`)
   if (process.env.SCORECARD_PROMPTS) await owner.ask("dumpPrompt", { path: process.env.SCORECARD_PROMPTS })
+  const restored = RestoredSchema.parse(await restoring)
+  progress(`the watcher's desk opened the conversation at its start, ${restored.held ? "held until it was listed" : "listed already"}, read ${Math.round(restored.ms)} ms later`)
   // The watcher opens both, as a desk opening them from its rail: each once it's listed, waited for once. One whose
   // read then fails is said as not opened, so what it then didn't draw isn't taken for drawn nothing.
   const unopened: Opened = { listedMs: NaN }
@@ -1391,6 +1403,8 @@ async function driver(): Promise<void> {
     const sample: Sample = { kind, round, disturbance, markers, ownerAt: [], watcherAt: [], complete: null }
     try {
       let answeredAt: number | undefined
+      // The approval the watcher answered: an owner turn still asking it waits on an answer the watcher's route lost.
+      let answered: string | undefined
       const sentAt = now()
       const text = `CARD-${kind}-${n} ${kind === "watcher-send" ? `mksent${n}w1 from the watcher` : "please"}`
       const disturb = async () => {
@@ -1419,20 +1433,32 @@ async function driver(): Promise<void> {
       if (kind === "approval") {
         // Asked on the owner; answered from the watcher once its desk draws it and its computer is awake, as the person would.
         await disturbed
-        for (const deadline = Date.now() + 60_000; !watcher.seen.has(`mkask${n}w1`); await sleep(50))
-          if (Date.now() > deadline) throw new Error(`the watcher never drew the approval; the owner ${owner.seen.has(`mkask${n}w1`) ? "drew" : "never drew"} it, asking ${JSON.stringify(await owner.ask("approval", { conversation: id }))}, status ${JSON.stringify(await owner.ask("status", { conversation: id }))}`)
+        for (const deadline = Date.now() + 60_000; !watcher.seen.has(`mkask${n}w1`); await sleep(50)) {
+          if (Date.now() <= deadline) continue
+          const status = StatusSchema.parse(await owner.ask("status", { conversation: id }))
+          sample.ownerTurn = undrawnApproval(owner.seen.has(`mkask${n}w1`), status?.status)
+          throw new Error(`the watcher never drew the approval; the owner ${owner.seen.has(`mkask${n}w1`) ? "drew" : "never drew"} it, asking ${JSON.stringify(await owner.ask("approval", { conversation: id }))}, status ${JSON.stringify(status)}`)
+        }
         // The command shows in its call as its approval is asked: what's answered is the approval the watcher holds.
         let permission: z.infer<typeof PermissionSchema> | undefined
         for (const deadline = Date.now() + 30_000; !(permission = MaybePermissionSchema.parse(await watcher.ask("approval", { conversation: id })) ?? undefined); await sleep(50))
           if (Date.now() > deadline) throw new Error("the watcher drew the command but never its approval")
         const allow = permission.options.find((option) => option.kind === "allow_once") ?? permission.options[0]!
         answeredAt = now()
+        answered = permission.id
         await watcher.ask("call", { channel: "mako:live-permission", args: [id, permission.id, { kind: "choice", optionId: allow.optionId }] })
       }
       await disturbed
       await sleep(500)
       // A turn that failed on the owner draws nothing on either desk: say so, rather than leave it to look like a sync gap.
-      const ended = await idle(owner, id)
+      let ended: string
+      try {
+        ended = await idle(owner, id)
+      } catch (error) {
+        const unsettled = await unsettledTurn(async () => MaybePermissionSchema.parse(await owner.ask("approval", { conversation: id }))?.id ?? null, answered)
+        sample.ownerTurn = unsettled.ownerTurn
+        throw new Error(`${error instanceof Error ? error.message : String(error)}: ${unsettled.why}`)
+      }
       if (ended !== "ready") sample.ownerTurn = ended
       // What the watcher still has to catch up, after a disturbance or a slow link.
       for (const deadline = Date.now() + 30_000; Date.now() < deadline && markers.some((marker) => !watcher.seen.has(marker)); await sleep(100));
@@ -1516,16 +1542,7 @@ async function driver(): Promise<void> {
     })).sort((a, b) => a - b)
     const drawn = steady.reduce((sum, sample) => sum + sample.watcherAt.filter((at) => at !== undefined).length, 0)
     const total = steady.reduce((sum, sample) => sum + sample.markers.length, 0)
-    // How many items the watcher caught up on after each disturbance, of those whose owner turn ran: one that failed on
-    // the owner drew nothing to catch up on, so it's counted apart rather than as the watcher's miss.
-    const survived = (disturbance: string): string | null => {
-      const disturbed = samples.filter((each) => each.kind === kind && each.disturbance === disturbance)
-      if (!disturbed.length) return null
-      const ran = disturbed.filter((sample) => !sample.ownerTurn)
-      const passed = ran.filter((sample) => sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error).length
-      const failed = disturbed.length - ran.length
-      return `${passed}/${ran.length}${failed ? ` (${failed} owner turn${failed === 1 ? "" : "s"} failed)` : ""}`
-    }
+    const survived = (disturbance: string) => caughtUp(samples.filter((each) => each.kind === kind && each.disturbance === disturbance))
     return {
       kind,
       shown: notOpened(kind) ? `not opened (${drawn}/${total})` : `${drawn}/${total}`,

@@ -212,7 +212,9 @@ again) reads it again, and so does a refusal of it heard after the naming. Nothi
 that keeps dropping refuses again until a read of the list completes, then asks once more. The
 host logs that a read waits on the list once for each read of the list it waits on, and that the
 repair stalled once for each time it does. A conversation closed while it waits stops waiting: the
-host forgets a closed reader's refusal and never names it. Turns refused together are logged once for
+host forgets a closed reader's refusal and never names it. An owner's refusal answered while the list
+is read again is kept all the same, for the reading this desktop holds (`refusable`): it only hides what
+it names, and dropped, the copy would be served once the owner is off. Turns refused together are logged once for
 each naming of their conversation (`firstRefusalSince`). An earlier page waits for a read of the conversation already in flight (the one an owner
 coming back starts), which draws over the window it began with and would take a page put before it
 meanwhile away.

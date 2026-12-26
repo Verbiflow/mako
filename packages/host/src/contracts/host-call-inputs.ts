@@ -5994,6 +5994,7 @@ const inputs = {
         topLevel: z.boolean().optional(),
       }),
     ]),
+  "mako:thread-list-read-again": () => z.tuple([]),
   "mako:thread-mark": () =>
     z.tuple([
       z.string(),
@@ -7056,6 +7057,7 @@ const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:thread-index-older", "threads"],
   ["mako:thread-index-open", "threads"],
   ["mako:thread-index-search", "threads"],
+  ["mako:thread-list-read-again", "conversations"],
   ["mako:thread-mark", "threads"],
   ["mako:thread-marks", "threads"],
   ["mako:thread-move", "conversations"],

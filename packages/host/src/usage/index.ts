@@ -21,6 +21,7 @@ export { readMacBanners } from "./mac-banners.js"
 export { LEND_BEAT_MS, Lending } from "./lending.js"
 export { describeThisDevice } from "./device-description.js"
 export type { CloudThreadMaking } from "./cloud-account.js"
+export { answeredFailure, cloudFailure, failureRetryAfterMs, type CloudFailure } from "./cloud-failure.js"
 export type { MachineRuntime, MachineGatewayLink } from "./machine-runtime.js"
 export { MachineWorkspace, WORKSPACE_RETRY_MS, type MachineWorkspaceOutcome } from "./machine-workspace.js"
 /** `mako-host join`, `status` and `leave`, loaded only for those commands. */

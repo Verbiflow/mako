@@ -460,9 +460,14 @@ export function openItem(item: NotificationItem): void {
   environment?.open(current.subject)
 }
 
+/**
+ * A notification's subject, opened as its card is: from a desktop banner's click or a `mako:` link. A link can name a
+ * conversation this window holds no notice of, which opens all the same (once it's listed).
+ */
 export function openSubjectId(id: string): void {
   const item = notificationsStore.get().items.find((entry) => entry.subject.id === id)
   if (item) openItem(item)
+  else if (id.startsWith("live:")) environment?.open({ id, target: { kind: "live", key: id.slice("live:".length) }, title: "", agent: "" })
 }
 
 /* ------------------------------------------------------------------ */

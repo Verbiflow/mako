@@ -535,12 +535,14 @@ class Repack {
   }
 
   /**
-   * Lock files a crash left in `owners/`, on macOS, the one platform whose
-   * lock is the file itself: an owner's lock whose intents are cleared and
-   * whose lock is free (its id was its process's alone, so nothing takes it
-   * again), and a lock still being taken (`takingPath`) whose process is
-   * gone. A taking file is judged by its pid, never probed: on macOS a probe
-   * takes the lock it asks about, and could refuse the take it judges.
+   * Lock files a crash left in `owners/`, run on macOS only: an owner's lock
+   * whose intents are cleared and whose lock is free (its id was its
+   * process's alone, so nothing takes it again), and a lock still being taken
+   * (`takingPath`) whose process is gone. A taking file is judged by its pid,
+   * never probed: on macOS a probe takes the lock it asks about, and could
+   * refuse the take it judges. Windows' lock is its file too, which an owner
+   * leaves even when it lets go, and a crash on Linux leaves the file of its
+   * lock's name: neither is cleared.
    */
   private async clearOwnerLocks(): Promise<void> {
     const owners = join(this.parts.folder, OWNERS)

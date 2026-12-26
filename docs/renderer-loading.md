@@ -225,6 +225,49 @@ conversation the app last showed (`mako:last-conversation`, written with the
 selection; "new" opens New thread), not the newest live one; a reload keeps
 its own window's (`reloadSelection`, `test-reload-selection.ts`).
 
+Another device's conversation reaches this host's list only once the account's word does, seconds after its owner
+reported it on a slow link, and a desk opens only what it lists. So a window holds one it was asked for before then
+(`open-when-listed.ts`): the one it last showed at its first start, a reload's that its first read didn't find, and
+one a notification, a `mako:` link or the menu bar names, even one that reaches the window before its boot does
+(`client-main.ts` sends those just before it answers `mako:boot`). The listing that names it, the boot's included,
+opens it as the person's own open does, read, followed and watched, unless the person acted meanwhile. The held ask
+watches the screen itself, one choke point rather than each way there is to move: any change to what's shown (the
+active conversation, the Thread in view, the panes and the focused one) lets it go unless the window made it, so a
+Thread they started, a tab they closed, a fork, a shared link or a path added later all count. The window marks its
+own changes where it makes them, by running them in `asWindow` (`screen-origin.ts`, which nests): its start choosing
+what it shows, the panes and focus a reload puts back and what it shows in them, a pane beside closed because its
+Session went and what the pane left then shows, a conversation it no longer lists taken off screen, a Thread it learns
+is an internal review taken off screen, a Thread followed where its record moved, and the held open's own apply. A
+store batch can tell of a change late, so the watch looks again as each of the window's changes starts and ends: what
+moved before one began is still the person's. An `asWindow` scope ends when its callback returns, so a change that
+lands after an await (a Thread's page or its owner named, a fork, a rewind, a capture, a transfer, a reply that reopens
+its conversation, a tab closed, a plan's build in its conversation, an automation made from a
+Thread, a message sent to an Apex that opens it) checks the intent it began under as it lands (`landing`, and
+`landsLater` for an action that captures it as it starts): if something was asked since, such as an ask held for its
+listing, it lands as the window's doing, shown while that ask waits, and the ask still opens once listed. A plan built
+in a new session asks more: its tab shows only if nothing on screen changed by the person's hand during the stop, by
+the held ask's own rule (`personMoves`), and else waits beside the plan's Thread without the screen or focus. A send made
+that way is the window's too, and lets no ask go, and so is an action begun inside it (the resume a reply goes on to,
+a draft's start, a plan's request), whenever that one lands. A late open that's only an open (a search hit, another version of a
+prompt, a run's Thread, a Cloud history row) doesn't land at all once the person opened something since, and a fork,
+as a rewind, opens only while the screen still shows what it was made from. The window's own reread of an open the
+host's outage broke is the window's, as a Thread it follows where its record moved is. The browser has no async
+context, so nothing can tell a late change from one made in the person's click as it's made, and treating every
+unmarked change as the window's would let a held ask take the screen from any person's change nobody marked; so an
+unmarked change stays the person's, and `scripts/check-late-landings.mjs` (in `npm run lint`) fails any change to the
+screen in `src/state` made after an await without `land`, `asWindow` or an intent check. The focused Session a reload puts back waits for its Thread's modules, so
+it gives way to an ask held before it starts, and one asked while it's read outranks it the same way. An open the
+person starts (a conversation, a Thread, a pane beside, a Fin in its Apex, the Inbox, Automations or Pulls, a rewind,
+a fork) moves `inboxView`'s intent at the click, so going elsewhere and back before the screen settles still counts,
+and a fork or rewind that takes seconds isn't overtaken by a listing meanwhile. The same open made as the window's
+(inside `asWindow`, a late one landing as the window's among them) moves no intent: it claims nothing of the person's,
+so it never drops a held ask that `heldOpen()` would still name. Typing in a composer, sending,
+replying, a steer, a queued message sent now, an interrupt, a fresh start, a handoff or a Stop lets it go though
+nothing moved. A person's ask outranks the window's own restore, which never replaces it while that ask still stands,
+and the Inbox a notice was opened from stays open until its conversation does. There's no timer: the menu bar's open used to give up after 8 s, which a link 3 s off each way
+outlasts, and an ask ends on the person's own activity, not on time. An ask that's never listed is let go by the
+next (`test-open-when-listed.ts`, `test-open-before-boot.ts`).
+
 The window was already shown on its first paint (`ready-to-show`): the copy
 is that paint. Drawing it costs 2–7 ms to parse and 12–19 ms of layout for a
 135 KB, 1,072-node desk.

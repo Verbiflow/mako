@@ -6,7 +6,8 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { readPower } from "./base/power.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
-import { SyncAreas, syncArea } from "./base/sync-areas.js"
+import { SyncAreas } from "./base/sync-areas.js"
+import { followThreadList } from "./base/thread-list-area.js"
 import { HeapWatch, afterCollections, afterFullCollections, readHeap } from "./base/heap-watch.js"
 import { NativeUnknown } from "./base/native-unknown.js"
 import { ViewHints } from "./workspaces/index.js"
@@ -319,11 +320,7 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
   // Where each sync area stands (`mako:sync-areas`), from what the areas report while this host runs.
   const syncAreas = new SyncAreas()
   shell.stopping.signal.addEventListener("abort", syncAreas.follow(), { once: true })
-  // The account's list of Threads, as a sync area: each event heard is a success with no line; a gap is one.
-  const threadList = syncArea("thread-list", "The account's list of Threads")
-  syncReadings.listFollowed((event) => "seq" in event
-    ? threadList.heard({ seq: event.seq })
-    : threadList.outcome({ op: "follow list", outcome: "pending", reason: event.gap.why, fields: { after: event.gap.after, seq: event.gap.seq } }))
+  followThreadList(syncReadings)
   // The publisher owns its pending-row and reconcile deadlines; the link tells it when it is served or gone.
   // The heap, watched so a host filling up says who with while it still can: an out-of-memory report has no
   // JavaScript stack. The line names what memory holds and who read it in; the whole readout goes beside the log.

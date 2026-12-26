@@ -23,6 +23,8 @@ import { toast } from "sonner"
 import { settleMessage } from "@/state/message-outbox"
 import { listedDraftKey } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
+import { openListed, openWhenListed } from "@/state/open-when-listed"
+import { asWindow } from "@/state/screen-origin"
 import type { LiveListing } from "@mako/host/contracts/host-events-boot"
 import { isHostReconnectingError, PEER_REFUSALS, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
@@ -31,9 +33,8 @@ import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading
 import { CATCHING_UP, readAgain, readAgainCount, whenReadAgain } from "@/state/transcript-owner"
 import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
-/** A read out, and how it went out. `waited`: sent while this window waited for the conversation's naming after a
- * repair (`waitForNaming`), which the host answers only once it has repaired the conversation. */
-type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean; waited?: boolean }
+/** A read out, and how it went out. */
+type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean }
 const fetching = new Map<string, Hydration>()
 const pending = new Map<string, HeardLiveBatch[]>()
 
@@ -599,13 +600,14 @@ export function refreshOnOpen(id: string): void {
 
 /**
  * A read sent before the owner came back cannot confirm the state of the new connection. A repair's naming (`named`)
- * is the exception for a read sent while this window waited for that very naming, and waits still: the host answers
+ * is the exception for a read out while this window waits for that very naming (`waitForNaming`): the host answers
  * it only once the conversation is repaired, which is all the naming says, and refuses it otherwise, which asks
- * again (`waitForNaming`). Reading it again would only read the same view twice.
+ * again. Reading it again would only read the same view twice. Such a read was sent while it waited: the wait begins
+ * in the refusal of the one read out before, and reads go out one at a time.
  */
 function supersedeHydration(id: string, named = false): void {
   const existing = fetching.get(id)
-  if (existing && !(named && existing.waited && failures.get().byId.get(id)?.waiting)) existing.superseded = true
+  if (existing && !(named && failures.get().byId.get(id)?.waiting)) existing.superseded = true
 }
 
 export function refreshReconnectedOwner(id: string): Promise<boolean> {
@@ -665,7 +667,6 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
   if (existing) return existing.answer
   if (failures.get().byId.get(id)?.transient) restoredLive(id)
   const askedAt = readAgainCount(id)
-  const waited = failures.get().byId.get(id)?.waiting === true
   let restored = false
   let missing: "listing" | undefined
   const covers = windowStart(acpStore.get().conversations[id])
@@ -734,9 +735,10 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       if (unrepairedRead(description)) {
         console.warn(`A conversation's view waits for the account's list ${JSON.stringify({ id, why, error: description })}`)
         // Named since it went out (a read sent while this window waited, which the naming left be): the naming it would
-        // wait for has come, so it's read again once this read settles, as one superseded is.
-        if (readAgainCount(id) !== askedAt) hydration.superseded = true
-        else waitForNaming(id, askedAt)
+        // wait for has come, so it's read again once this read settles, as one superseded is, if it's still on screen.
+        // Off screen nothing waits on it: opening it, or a batch it can't merge, reads it then.
+        if (readAgainCount(id) === askedAt) waitForNaming(id, askedAt)
+        else if (acpStore.get().activeKey === id) hydration.superseded = true
         return false
       }
       const refusal = peerReadRefusal(description)
@@ -812,7 +814,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       if (read.unlisted || !acpStore.get().conversations[id]) return false
       return hydrateLive(id, quiet && !hydration.reopened, false, false, "superseded")
     })
-  const hydration: Hydration = { answer, ...waited && { waited } }
+  const hydration: Hydration = { answer }
   fetching.set(id, hydration)
   return answer
 }
@@ -1304,6 +1306,16 @@ export function listLive(summaries: LiveListing[], ownerBack = false): void {
   else if (active && !active.hydrated && (ownerBack || active.kind !== "live" || !active.readRefusal) &&
       summaries.some(summary => summary.session.id === activeKey && summary.readRefusal === undefined))
     void hydrateLive(active.key, false, false, false, "listing")
+  openListed()
+}
+
+/** A conversation this window restores or was asked to open, opened as the window's start opens one it lists. */
+function openRestored(id: string): void {
+  const held = acpStore.get().conversations[id]
+  if (!held) return
+  acpStore.set({ activeKey: id })
+  threadsStore.set({ composerHarness: held.harness })
+  refreshOnOpen(id)
 }
 
 function samePeer(held: LiveAcpConversation, summary: LiveSummary): boolean {
@@ -1350,27 +1362,43 @@ export function hydrateLiveSummaries(
     void hydrateLive(active, false, false, !reconnect, reconnect ? "reconnect" : "open")
   // A remote Thread can be absent from this host's boot list. The reconnect still reads it by its saved route.
   else if (active && reconnect) supersedeHydration(active)
+  // An ask held before this listing, such as the menu bar's that reached the window before its boot did, opens now.
+  openListed()
   if (reconnect) return
-  const selection = reloadSelection(summaries, globalThis.sessionStorage?.getItem("mako:reload-conversation"), acpStore.get().activeKey, lastShown())
+  const requested = globalThis.sessionStorage?.getItem("mako:reload-conversation")
+  const shownLast = lastShown()
+  const chosen = acpStore.get().activeKey
+  const selection = reloadSelection(summaries, requested, chosen, shownLast)
   if (selection?.kind === "elsewhere") {
     // The selected conversation may belong to another host and therefore be
     // absent from this host's boot list. Its persisted route can restore it.
-    const requested = selection.key
-    acpStore.set({ activeKey: requested })
-    void hydrateLive(requested, false, false, false, "open").then(() => {
-      if (acpStore.get().activeKey !== requested) return
-      const restored = acpStore.get().conversations[requested]
+    const key = selection.key
+    asWindow(() => acpStore.set({ activeKey: key }))
+    void hydrateLive(key, false, false, false, "open").then(() => {
+      if (acpStore.get().activeKey !== key) return
+      const restored = acpStore.get().conversations[key]
       if (restored) threadsStore.set({ composerHarness: restored.harness })
-      else acpStore.set({ activeKey: null })
+      else {
+        // Another device's conversation this host doesn't list yet, on a slow link seconds after its owner did: the
+        // listing that names it opens it.
+        asWindow(() => acpStore.set({ activeKey: null }))
+        openWhenListed(key, "reload", openRestored)
+      }
     })
     return
   }
   if (selection?.kind === "listed") {
     const selected = selection.summary
-    acpStore.set({ activeKey: selected.session.id })
-    threadsStore.set({ composerHarness: selected.session.harness })
-    refreshOnOpen(selected.session.id)
+    asWindow(() => {
+      acpStore.set({ activeKey: selected.session.id })
+      threadsStore.set({ composerHarness: selected.session.harness })
+      refreshOnOpen(selected.session.id)
+    })
   }
+  // A first start whose last conversation this host doesn't list yet shows what it lists meanwhile, and that one once
+  // it's listed.
+  if (!chosen && !requested && shownLast && shownLast !== "new" && !summaries.some((summary) => summary.session.id === shownLast))
+    openWhenListed(shownLast, "launch", openRestored)
 }
 
 /** Where a listing comes from: the host's first, one after it reconnected, a change, or a naming (`ownerBack`). */
