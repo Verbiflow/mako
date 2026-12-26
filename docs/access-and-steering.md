@@ -1640,6 +1640,23 @@ every push fails and goes again, which once counted as 1.1 MB of the owner's
 originals in 30 turns. It stops before measuring unless the owner's first turn reached the
 stand-in model, so a harness that found a real sign-in never answers it.
 
+Each item's raw comparison (`scripts/lib/scorecard-compare.ts`) is made as it
+always was, and its sample, the card and the samples the report keeps come from
+it alone. `scripts/test-scorecard-raw.ts` replays thirty-seven fixed items through it
+on a fake clock and compares every byte it makes with a golden file recorded
+when it moved out of `scorecard-sync.ts`. Only then is the item read again,
+into the report's `later`, one record per sample, passes included: each desk's
+state read in one pass with what it draws (`matchesRaw` only where those are the
+bytes compared; otherwise it's of a later drawing), where their exchanges and
+their words part, the comparison once the watcher holds the owner's revision
+under the same epoch (`held`, with `lastMs`, or `behind` after 30 s), reads
+every 250 ms for up to 30 s where the raw comparison differed (`settle`), and an
+image's bytes once both draw it alike. Each part fails on its own, in its
+place, and none can set a raw sample's error or change what the card counts;
+the test refuses each read in turn to show it. They do push the next item back,
+by up to a minute, so a run's timings and steady counts aren't a run without
+them. Revisions say when a desk held something, never that two draw the same.
+
 The account's rows here (`CloudConversations`) take nothing from a catalog that
 isn't read: until `catalog.ready()`, and while a lost reader is replaced,
 `keepsNative` says nothing (undefined), and a row it would decide is left as it
