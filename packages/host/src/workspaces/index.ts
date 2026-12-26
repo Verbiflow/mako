@@ -8,7 +8,8 @@ import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
 import { declareThreadScratchMethods } from "./thread-scratch-methods.js"
 import { FOOTPRINT_PASS_MS, ThreadFootprints } from "./thread-footprints.js"
-import { DONE_BUILDS_PASS_MS, DoneBuildOutput, type RestingThread } from "./done-build-output.js"
+import { DONE_BUILDS_PASS_MS, DoneBuildOutput } from "./done-build-output.js"
+import { restingThreads } from "./resting-threads.js"
 import { footprintNoticeWords } from "../contracts/thread-footprint.js"
 import { AppOutputHints } from "./app-output-hints.js"
 import type { BuildSlots } from "./build-slots.js"
@@ -521,29 +522,31 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       if (crossed.length) emit({ type: "notice", level: "info", message: footprintNoticeWords(crossed), action: { label: "Review storage", does: "open-storage" } })
     }, { firstAfterMs: 2 * 60_000 })
   }
-  // Done Threads give back their tagged build caches, kept checkouts and scratch included, once idle (`DoneBuildOutput`).
+  // Done Threads and finished Fins give back their tagged build caches, kept checkouts and scratch included, once idle (`DoneBuildOutput`).
   const doneBuilds = !deps.readOnly && store && shared && worktrees ? new DoneBuildOutput({
     file: join(shared, "done-builds.json"),
     asideFile: join(shared, "done-builds-aside.json"),
     git,
     walks,
-    resting: async () => {
-      const resting = new Map<ThreadId, number>()
-      for (const mark of store.marks()) {
+    ...restingThreads({
+      doneMarks: () => store.marks().flatMap((mark) => {
         const thread = ThreadIdSchema.safeParse(mark.thread)
-        if (mark.status === "done" && mark.statusAt !== null && thread.success) resting.set(thread.data, mark.statusAt)
-      }
-      // Archive goes further than Done: an archived Thread, with a worktree or only scratch, rests since it went quiet.
-      for (const thread of new Set([...store.worktrees().map((row) => row.thread), ...await scratch?.owners() ?? []])) {
-        const quiet = deps.scratchOwner?.(thread)?.quietAt
-        if (!resting.has(thread) && quiet !== undefined && threadArchived(store, deps.archived, thread)) resting.set(thread, quiet)
-      }
-      return [...resting].map(([thread, since]): RestingThread => ({ thread, since }))
-    },
-    stillResting: (thread, since) => {
-      const mark = store.markEntry(thread)
-      return (mark?.status === "done" && mark.statusAt === since) || threadArchived(store, deps.archived, thread)
-    },
+        return mark.status === "done" && mark.statusAt !== null && thread.success ? [{ thread: thread.data, at: mark.statusAt }] : []
+      }),
+      doneAt: (thread) => {
+        const mark = store.markEntry(thread)
+        return mark?.status === "done" && mark.statusAt !== null ? mark.statusAt : undefined
+      },
+      holders: async () => [...store.worktrees().map((row) => row.thread), ...await scratch?.owners() ?? []],
+      archived: (thread) => threadArchived(store, deps.archived, thread),
+      quietAt: (thread) => deps.scratchOwner?.(thread)?.quietAt,
+      fin: (thread) => {
+        const edge = store.edges().of(thread)
+        return edge && { placed: edge.placed !== undefined }
+      },
+      lastReport: (thread) => store.reportsOf(thread).at(-1)?.status,
+      finishedAt: (thread) => deps.scratchOwner?.(thread)?.finishedAt,
+    }),
     places: async (thread) => {
       // Only a worktree of Mako's, linked to the main checkout it was made from (never that checkout, nor a clone put in
       // its place), and only one no Thread at work shares; scratch only while it's the folder registered to the Thread.

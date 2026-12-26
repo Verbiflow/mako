@@ -1,5 +1,5 @@
 /**
- * A Done Thread's build output: the cache folders a build tool tagged as its own (`CACHEDIR.TAG`, as Cargo's `target`
+ * A Done Thread's build output, and a finished Fin's, which never carries a Done mark: the cache folders a build tool tagged as its own (`CACHEDIR.TAG`, as Cargo's `target`
  * does) in the Thread's own worktree and scratch, and its checkouts' Git-ignored `node_modules`. The next build or
  * install makes them again from what's tracked, so once a Thread is Done and nothing runs in it they go, even from a
  * checkout kept for its uncommitted changes. Sources, uncommitted files and the rest of scratch stay. `docs/storage.md`, "Build output of Done Threads", says why.
@@ -25,7 +25,7 @@ export type DoneBuildHold =
   | "in use"
   /** A Fin whose starting Thread is working: it may still build here. The person's Remove lets it go. */
   | "starter working"
-  /** Done under `DONE_FREES_AFTER_MS` ago. The person's Remove lets it go. */
+  /** Done, or a Fin finished, under `DONE_FREES_AFTER_MS` ago. The person's Remove lets it go. */
   | "just done"
   /** A removal was refused (a file open on Windows, a lock); the next pass tries again. */
   | "refused"

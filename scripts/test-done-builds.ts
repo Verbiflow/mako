@@ -12,6 +12,8 @@ import type { ReclaimOutcome } from "@mako/host/contracts/storage"
 import { cacheQualifies, finishCutRemovals, folderIdentity, removeCache } from "@mako/host/workspaces/build-caches"
 import { buildScriptRun } from "@mako/host/workspaces/build-script-output"
 import { DoneBuildOutput } from "@mako/host/workspaces/done-build-output"
+import { restingThreads, type RestReadings } from "@mako/host/workspaces/resting-threads"
+import type { ReportStatus } from "@mako/host/contracts/agents"
 import { TreeWalks, type CacheWalk } from "@mako/host/workspaces/tree-walks"
 import { testScratch } from "./lib/test-scratch.mjs"
 
@@ -90,6 +92,8 @@ interface World {
   restingFails?: boolean
   /** Runs after each measurement of a cache, as the walk ends: what may change while it's slow. */
   measured?: (path: string, count: number) => Promise<void> | void
+  /** Who rests, read as Mako reads its store (`restingThreads`), in place of `resting` and `since`. */
+  readings?: RestReadings
 }
 
 /** The pass over one Thread, with what it reads of Mako given here. */
@@ -111,13 +115,15 @@ function pass(world: World) {
         return size
       },
     },
-    resting: () => {
-      if (world.restingFails) { world.restingFails = false; throw new Error("the store couldn't be read") }
-      return world.resting === false ? [] : [{ thread: world.thread, since: world.since ?? LONG_AGO }]
+    ...world.readings ? restingThreads(world.readings) : {
+      resting: () => {
+        if (world.restingFails) { world.restingFails = false; throw new Error("the store couldn't be read") }
+        return world.resting === false ? [] : [{ thread: world.thread, since: world.since ?? LONG_AGO }]
+      },
+      stillResting: () => world.resting !== false,
     },
-    stillResting: () => world.resting !== false,
     places: async () => ({ repositories: (world.repositories ?? []).map((path) => ({ path, ...world.main?.[path] && { main: world.main[path] } })), ...world.repositories?.[0] && { checkout: world.repositories[0] }, ...world.scratch && { scratch: world.scratch } }),
-    quietAt: (thread) => (thread === world.thread ? world.quiet !== false : world.starterQuiet !== false) ? LONG_AGO : undefined,
+    quietAt: (thread) => world.readings && thread === world.thread ? world.readings.quietAt(thread) : (thread === world.thread ? world.quiet !== false : world.starterQuiet !== false) ? LONG_AGO : undefined,
     starter: () => world.starter,
     using: async () => world.using ?? [],
     othersAtWork: () => ++othersRead >= (world.othersAtWorkFrom ?? Infinity) ? "another Thread at work" : world.othersAtWork,
@@ -255,6 +261,103 @@ test("a Thread Done a moment ago keeps its build output until its ten minutes ar
   world.since = LONG_AGO
   await done.run("done")
   assert.equal(await exists(join(repo, "target")), false, "Done long enough: it goes")
+})
+
+/** A Fin with no Done mark, as its row and its reports read: finished long ago, its last report done, unless told otherwise. */
+interface Fin {
+  last?: ReportStatus
+  /** When its row says it finished and went quiet; undefined while it works or isn't ended. */
+  finishedAt?: number
+  placed?: boolean
+  archived?: boolean
+}
+
+function finReadings(thread: ThreadId, fin: Fin): RestReadings {
+  return {
+    doneMarks: () => [],
+    doneAt: () => undefined,
+    holders: async () => [thread],
+    archived: () => fin.archived === true,
+    quietAt: (each) => each === thread && fin.finishedAt !== undefined ? fin.finishedAt : undefined,
+    fin: (each) => each === thread ? { placed: fin.placed === true } : undefined,
+    lastReport: (each) => each === thread ? fin.last ?? "done" : undefined,
+    finishedAt: (each) => each === thread ? fin.finishedAt : undefined,
+  }
+}
+
+test("a finished Fin with no Done mark gives back its build output once it and the Thread that started it are idle", async () => {
+  const repo = await repository("finished-fin", "/target\nnode_modules\n")
+  await cache(join(repo, "target"))
+  await install(join(repo, "node_modules"))
+  const thread = id()
+  const { done, outcomes } = pass({ thread, repositories: [repo], starter: id(), readings: finReadings(thread, { finishedAt: LONG_AGO }) })
+  const { report, freedBytes } = await done.run("done")
+  assert.equal(await exists(join(repo, "target")), false, "its tagged target goes")
+  assert.equal(await exists(join(repo, "node_modules")), false, "and its checkout's installed packages")
+  assert.ok(await exists(join(repo, "src", "main.rs")), "its sources stay")
+  assert.ok(freedBytes >= 120 * MB)
+  assert.equal(report.freed.find((entry) => entry.thread === thread)?.bytes, freedBytes, "counted in the same freed total Done's are")
+  assert.match(outcomes[0]!.removed[0]!.reason, /^Its Fin finished; the next (build|install) makes it again\.$/)
+})
+
+test("a finished Fin keeps its build output while the Thread that started it works, and through its first ten minutes", async () => {
+  const repo = await repository("fin-starter-working")
+  await cache(join(repo, "target"))
+  const thread = id()
+  const fin: Fin = { finishedAt: LONG_AGO }
+  const world: World = { thread, repositories: [repo], starter: id(), starterQuiet: false, readings: finReadings(thread, fin) }
+  const { done } = pass(world)
+  let { report } = await done.run("done")
+  assert.ok(await exists(join(repo, "target")), "held while the Thread that started it works")
+  assert.equal(report.held[0]?.hold, "starter working")
+
+  world.starterQuiet = true
+  fin.finishedAt = Date.now()
+  ;({ report } = await done.run("done"))
+  assert.ok(await exists(join(repo, "target")), "a Fin that finished a moment ago keeps it")
+  assert.equal(report.held[0]?.hold, "just done")
+  assert.equal(report.held[0]?.reason, "It finished a moment ago.", "in words that don't say it was marked Done")
+
+  fin.finishedAt = LONG_AGO
+  await done.run("done")
+  assert.equal(await exists(join(repo, "target")), false, "finished long enough, with its starting Thread idle: it goes")
+})
+
+test("a Fin that hasn't finished keeps its build output: still at work, last report not done, sent back to work, or placed elsewhere", async () => {
+  const cases: [string, Fin][] = [
+    ["its row doesn't read as ended and quiet", { last: "done" }],
+    ["its last report is progress", { last: "progress", finishedAt: LONG_AGO }],
+    ["its last report is failed", { last: "failed", finishedAt: LONG_AGO }],
+    ["its last report asks a question", { last: "needs-input", finishedAt: LONG_AGO }],
+    ["it runs on another device", { placed: true, finishedAt: LONG_AGO }],
+  ]
+  for (const [why, fin] of cases) {
+    const repo = await repository(`unfinished-${randomUUID().slice(0, 8)}`)
+    await cache(join(repo, "target"))
+    const thread = id()
+    const { done } = pass({ thread, repositories: [repo], starter: id(), readings: finReadings(thread, fin) })
+    const { report, freedBytes } = await done.run("person")
+    assert.ok(await exists(join(repo, "target")), `kept: ${why}`)
+    assert.equal(freedBytes, 0)
+    assert.equal(report.held.length, 0, `nothing to offer the person either: ${why}`)
+  }
+})
+
+test("a finished Fin picked up again just before the rename keeps its build output, and gives it back once it finishes again", async () => {
+  const repo = await repository("fin-picked-up")
+  await cache(join(repo, "target"))
+  const thread = id()
+  const fin: Fin = { finishedAt: LONG_AGO }
+  const world: World = { thread, repositories: [repo], starter: id(), readings: finReadings(thread, fin), onOpenFiles: () => { fin.finishedAt = undefined } }
+  const { done } = pass(world)
+  const { report } = await done.run("done")
+  assert.ok(await exists(join(repo, "target")), "a message reached it while its folders were read: nothing goes")
+  assert.equal(report.held[0]?.hold, "working")
+
+  world.onOpenFiles = undefined
+  fin.finishedAt = LONG_AGO + 1
+  await done.run("done")
+  assert.equal(await exists(join(repo, "target")), false, "finished again, and idle ten minutes: it goes")
 })
 
 test("reopening a Done Thread just works: its next build makes target again, which stays while it works and goes once it's Done again", async () => {
