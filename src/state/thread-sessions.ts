@@ -1,6 +1,6 @@
 import { projectRowKey, type ProjectRow, type RailTime, type RailTimes } from "@/lib/thread-folders"
 import { parentWorkedAt, threadRollup } from "@/state/fin-rollup"
-import { railDerived } from "@/state/acp-state"
+import { railDerived, replyAgent } from "@/state/acp-state"
 import { useEffect, useMemo, useState } from "react"
 import { everyWhileShown } from "@/lib/window-shown"
 import type { ThreadGroup } from "@mako/host/contracts/thread-groups"
@@ -542,13 +542,18 @@ export interface SessionPlace {
   /** The agent the draft starts with, unless it already has a pick of its own. */
   harness?: string
   access?: SessionDraft["access"]
-  /** A mode the draft mustn't start in, a build's plan mode: a tab the Thread kept in it takes `access` instead. */
-  notIn?: SessionDraft["access"]
+  /**
+   * For a build: what a tab the Thread kept starts in instead of its own access, when that's its agent's plan mode
+   * (pressed + while planning); undefined, it keeps its own. Asked as the tab is reused, of the agent it's on by then.
+   */
+  outOfPlan?: (harness: string, access: NonNullable<SessionDraft["access"]>) => { access: SessionDraft["access"] } | undefined
 }
 
 /**
  * The Thread a conversation, or else a Thread row, is in: read from them, never from the screen, for an action whose
- * own Thread may not be the one on screen (a plan's tab stays open over another). None when it's in no Thread.
+ * own Thread may not be the one on screen (a plan's tab stays open over another). None when it's in no Thread. It
+ * starts on the agent the conversation replies through (`replyAgent`), which a reply binding can make another than
+ * its session's, so the session's mode, another agent's, isn't carried over.
  */
 export function placeOf(live: AcpConversation | undefined, ref: ThreadRef | undefined): SessionPlace | undefined {
   const { threadOf } = threadGroupsStore.get()
@@ -558,14 +563,13 @@ export function placeOf(live: AcpConversation | undefined, ref: ThreadRef | unde
     if (!thread) return undefined
     const moved = live.elsewhere ? undefined : movedTo(threadsStore.get(), live)
     const row = ref ?? (live.threadPath ? threadsStore.get().threads.find((each) => each.path === live.threadPath) : undefined)
-    const access = live.kind === "live" && live.session.currentMode
-      ? { harness: live.harness, mode: live.session.currentMode }
-      : row?.accessMode ? { harness: row.harness, mode: row.accessMode } : undefined
+    const agent = replyAgent(live)
+    const access = liveAccess(live, row, agent)
     return {
       thread,
       cwd: moved ? workingFolder(places, { cwd: live.cwd, currentCwd: moved }) : live.cwd,
       title: threadTitle(thread, live.threadPath) ?? live.title,
-      harness: live.harness,
+      harness: agent,
       ...(access && { access }),
     }
   }
@@ -581,13 +585,13 @@ export function placeOf(live: AcpConversation | undefined, ref: ThreadRef | unde
 }
 
 /** The draft beside `place`'s Thread: the one it has, else a fresh one, reusing an empty Session a failed start left. */
-function draftBeside({ thread, cwd, title, harness, access, notIn }: SessionPlace): SessionDraft {
+function draftBeside({ thread, cwd, title, harness, access, outOfPlan }: SessionPlace): SessionDraft {
   const { drafts, groups } = threadGroupsStore.get()
   const kept = drafts[thread]
   if (kept) {
     const named = kept.harness || !harness ? kept : { ...kept, harness }
-    if (!notIn || kept.access?.harness !== notIn.harness || kept.access.mode !== notIn.mode) return named
-    return { ...named, access }
+    const instead = outOfPlan && named.harness && kept.access ? outOfPlan(named.harness, kept.access) : undefined
+    return instead ? { ...named, access: instead.access } : named
   }
   const empty = groups[thread]?.sessions.find((session) => !session.started)
   return {
@@ -626,8 +630,19 @@ function accessOnScreen(): SessionDraft["access"] {
   const { opening, viewing } = threadsStore.get()
   const ref = opening?.ref ?? viewing?.ref
   const live = ref ? acpForThread(acpStore.get(), ref) : activeAcp(acpStore.get())
-  if (live?.kind === "live" && live.session.currentMode) return { harness: live.harness, mode: live.session.currentMode }
-  return ref?.accessMode ? { harness: ref.harness, mode: ref.accessMode } : undefined
+  if (!live) return ref?.accessMode ? { harness: ref.harness, mode: ref.accessMode } : undefined
+  return liveAccess(live, ref, replyAgent(live))
+}
+
+/**
+ * The mode `live` runs under, or else its row recorded, for a draft on `agent`: none when that's another agent's, as
+ * the session's is once the conversation replies through another agent's binding.
+ */
+function liveAccess(live: AcpConversation, ref: ThreadRef | undefined, agent: string): SessionDraft["access"] {
+  const access = live.kind === "live" && live.session.currentMode
+    ? { harness: live.harness, mode: live.session.currentMode }
+    : ref?.accessMode ? { harness: ref.harness, mode: ref.accessMode } : undefined
+  return access?.harness === agent ? access : undefined
 }
 
 /** A pick in an open draft's access picker: the draft starts there, whatever the Thread it was opened beside ran under. */
