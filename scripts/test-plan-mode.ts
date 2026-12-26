@@ -90,8 +90,16 @@ const leave = (remembered: string | undefined, saved: string | null, defaulted: 
   leavePlanMode({ modes: claudeModes, plan: "plan", remembered, saved, defaulted })
 assert.equal(leave("acceptEdits", "default", "default"), "acceptEdits")
 assert.equal(leave("plan", "plan", "default"), "default", "plan is never where plan mode returns to")
-assert.equal(leave("gone", null, null), "default", "a level the harness no longer offers is skipped")
+assert.equal(leave("gone", null, "default"), "default", "a level the harness no longer offers is skipped")
 assert.equal(leavePlanMode({ modes: [claudeModes[2]!], plan: "plan", saved: null, defaulted: null }), undefined)
+// With nothing remembered, saved or declared, the list's order says nothing: its first level may be the widest.
+const widestFirst: LiveSessionMode[] = [
+  { id: "plan", name: "Plan", access: "plan" },
+  { id: "bypassPermissions", name: "Bypass permissions", access: "full" },
+  { id: "default", name: "Default", access: "ask" },
+]
+assert.equal(leavePlanMode({ modes: widestFirst, plan: "plan", saved: null, defaulted: null }), undefined, "never the list's first level")
+assert.equal(leavePlanMode({ modes: widestFirst, plan: "plan", saved: null, defaulted: "default" }), "default", "the harness's declared default")
 // The running session's own word comes first: the mode it says Plan replaced, or the level its process launched at.
 // A window that reloaded, the web or a phone has no memory of its own, and the person's saved default (Ask here) is
 // a level a launch-only harness such as OpenCode refuses once its process runs at Full access.

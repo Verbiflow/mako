@@ -302,6 +302,26 @@ export type MoveAnswer = z.infer<typeof MoveAnswerSchema>
 /** The operation a Thread takes while it's returning: its machine's departure, and nothing else. */
 export const RETURN_DEPARTURE_OP = "host.move-depart"
 
+/**
+ * The titles of the gateway's `fenced` refusals of a cloud Thread that a return ended for good: it went back to a
+ * device, or to the archive. Every call for it is refused so from then, and only an archive's restore lifts that one.
+ * A refusal says no more than its title: neither which device took the Thread back, nor the return's phase as data.
+ * A fence while a return is under way (`returning`, `released`) has other titles and isn't final, since that
+ * return can still be cancelled or given back.
+ */
+export const RETURN_FENCE_TITLES = {
+  returned: "This Thread went back to its device, which runs it now",
+  archived: "This Thread is archived: restore it to work in it again",
+} as const
+export type ReturnFence = keyof typeof RETURN_FENCE_TITLES
+
+/** Which return ended a cloud Thread for good, by a `fenced` refusal's title; undefined for any other fence. */
+export function finalReturnFence(title: string): ReturnFence | undefined {
+  if (title === RETURN_FENCE_TITLES.returned) return "returned"
+  if (title === RETURN_FENCE_TITLES.archived) return "archived"
+  return undefined
+}
+
 /** Each unit of a session's records by its key, at the version its sender holds: what the taker must hold at least. */
 export const ReturnHoldingsSchema = z.lazy(() => z.record(z.string().min(1).max(4_096), z.number().int().min(-1)))
 

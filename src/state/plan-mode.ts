@@ -15,6 +15,7 @@ import {
   composerSettingsInput,
   currentSettingsTarget,
   liveSettingsTarget,
+  newTabSettingsTarget,
   settingsConversation,
   settingsTargetKey,
   threadSettingsTarget,
@@ -22,6 +23,7 @@ import {
 } from "@/state/composer-settings"
 import { draftText, rememberDraft, rememberDraftPlan } from "@/state/drafts"
 import { answerLiveApproval } from "@/state/live-approvals"
+import { personMoves } from "@/state/open-when-listed"
 import { personNow } from "@/state/screen-origin"
 import { shownMode, switchLiveMode, useSwitching } from "@/state/live-mode"
 import {
@@ -42,8 +44,9 @@ import {
   savedProviderMode,
   threadAccessMode,
 } from "@/state/provider-access"
-import { openSessionDraft, sessionDraftKey, threadGroupsStore } from "@/state/thread-groups"
-import { newSessionInThread } from "@/state/thread-sessions"
+import { sessionDraftKey } from "@/state/thread-groups"
+import { keepDraftBeside, placeOf, showDraftBeside, type SessionPlace } from "@/state/thread-sessions"
+import { windowRoutesStore } from "@/state/window-routes"
 import type { ThreadsState } from "@/state/thread-state"
 import { threadsStore, useThreads } from "@/state/thread-store"
 import { threads } from "@/state/threads"
@@ -112,10 +115,13 @@ export function nativePlan(control: Exclude<PlanControl, { kind: "none" }>): Nat
 /**
  * The access mode a mode-backed plan returns to: the one the running session
  * says Plan replaced, else the level its process launched at, else the one
- * this window saw it leave, else the harness's saved or default level, else
- * its first level that is not planning. The session's own word comes first:
- * it holds after a reload, on the web or a phone, and a launch-only harness
- * (OpenCode, Grok) can only return to the level its process launched at.
+ * this window saw it leave, else the person's saved level, else the level the
+ * harness declares its default; none past that. The session's own word comes
+ * first: it holds after a reload, on the web or a phone, and a launch-only
+ * harness (OpenCode, Grok) can only return to the level its process launched
+ * at. A provider's list of modes is never read for its order: its first level
+ * that isn't planning can be its widest (bypass), and leaving plan mode must
+ * not hand out more access than anyone chose.
  */
 export function leavePlanMode(input: {
   modes: readonly LiveSessionMode[]
@@ -132,8 +138,7 @@ export function leavePlanMode(input: {
     usable(input.kept) ??
     usable(input.remembered) ??
     usable(input.saved) ??
-    usable(input.defaulted) ??
-    input.modes.find((mode) => mode.access !== "plan")?.id
+    usable(input.defaulted)
   )
 }
 
@@ -280,7 +285,7 @@ export async function setPlanMode(context: PlanContext, on: boolean): Promise<vo
   const next = on
     ? control.mode.id
     : leavePlanMode({ modes: context.modes, plan: control.mode.id, kept: context.kept, remembered: returnMode(target), saved: context.saved, defaulted: context.defaulted })
-  if (!next) throw new Error(`${harnessLabel(target.harness)} offers no other mode to leave plan mode for.`)
+  if (!next) throw new Error(`${harnessLabel(target.harness)} names no level to leave plan mode for. Pick one in the access picker.`)
   if (on && context.currentMode && context.currentMode !== control.mode.id) rememberReturnMode(target, context.currentMode)
   if (context.phase === "live" && context.conversation) {
     if (!hasBridge()) return
@@ -505,6 +510,21 @@ export async function buildPlan(source: PlanSource, plan: ProposedPlan): Promise
 }
 
 /**
+ * A build's place, out of plan mode: its Thread's access, except plan mode, which gives way to the mode leaving it
+ * returns to (`leavePlanMode`), or to the default for new conversations where there's none. The planning session runs
+ * in plan mode, and so may a tab the Thread kept (pressed + while planning): a tab started there would plan again.
+ */
+function outOfPlan(place: SessionPlace, target: ComposerTarget, conversation: AcpConversation | undefined): SessionPlace {
+  const context = planContextFor(target, conversation)
+  const { control } = context
+  if (control.kind !== "mode") return place
+  const notIn = { harness: target.harness, mode: control.mode.id }
+  if (place.access?.harness !== notIn.harness || place.access.mode !== notIn.mode) return { ...place, notIn }
+  const mode = leavePlanMode({ modes: context.modes, plan: control.mode.id, kept: context.kept, remembered: returnMode(target), saved: context.saved, defaulted: context.defaulted })
+  return { ...place, access: mode ? { harness: notIn.harness, mode } : undefined, notIn }
+}
+
+/**
  * Record the plans a sent message builds: those attached to it whose
  * implementation request the message still carries. A revision request
  * attaches the plan too, and builds nothing.
@@ -517,29 +537,42 @@ export function recordSentPlanBuilds(text: string, plans: readonly ProposedPlan[
 /**
  * Build the plan in a new session of the same Thread. The planning session
  * is settled first — a turn still running or waiting on its plan approval is
- * stopped — so it cannot carry on beside the build. The new tab opens with
- * the implementation request and the plan attached, not in plan mode, on the
- * same agent; pick another before sending if you like.
+ * stopped — so it cannot carry on beside the build. The new tab opens beside
+ * the plan's own Thread, whatever is on screen, with the implementation
+ * request and the plan attached, not in plan mode, on the same agent; pick
+ * another before sending if you like.
  */
 export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPlan): Promise<void> {
   assertBuildable(plan)
-  // Stopping a running turn takes seconds on a slow link: the new session shows as the window's once something was
-  // asked since, such as an ask held for its listing, which still opens.
+  // The press's own origin, taken before the stop it waits on (`personMoves`).
   const by = personNow()
+  // A window that routes (the web desk) draws none of the desktop's new tabs: refused before the planning turn stops.
+  if (windowRoutesStore.get().routes) throw new Error("This window can't open a new session beside it. Build it here instead.")
   const conversation = sourceConversation(acpStore.get(), source)
-  if (conversation?.kind === "live" && (conversation.session.status === "running" || conversation.permission)) {
-    if (acpStore.get().activeKey !== conversation.key) acp.activate(by, conversation.key, false)
-    await acp.cancel()
+  const ref = source.threadPath ? threadRef(threadsStore.get(), source.threadPath) : undefined
+  // The plan's own Thread, read from the plan, never the screen: a plan's tab stays open over other Threads.
+  const thread = placeOf(conversation, ref)
+  if (!thread) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
+  const target = conversation ? liveSettingsTarget(conversation) : ref ? threadSettingsTarget(ref) : undefined
+  const place = target ? outOfPlan(thread, target, conversation) : thread
+  // Stopping a running turn takes seconds on a slow link. It stops that conversation by its key, so nothing here moves
+  // the screen; whatever the person opens meanwhile stays, and the build waits as a new tab beside the plan's Thread.
+  const person = personMoves(by)
+  try {
+    if (conversation?.kind === "live" && (conversation.session.status === "running" || conversation.permission))
+      await acp.cancelConversation(conversation.key)
+  } finally {
+    person.stop()
   }
-  if (!newSessionInThread(by))
-    throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
-  const draft = openSessionDraft(threadGroupsStore.get())
+  const shown = !person.moved()
+  const draft = shown ? showDraftBeside(by, place) : keepDraftBeside(place)
   const key = sessionDraftKey(draft)
   if (!key) throw new Error("The draft beside this Thread didn't open.")
-  setPendingPlan(currentSettingsTarget(), null)
+  // Plan mode stays off where the tab will start, shown now or opened later.
+  if (draft.harness) setPendingPlan(newTabSettingsTarget(draft.harness), null)
   rememberDraftPlan(key, plan)
   const request = proposedPlanReply(plan, "implement")
   const current = draftText(key)
   if (!current.includes(request)) rememberDraft(key, current.trim() ? `${current}\n\n${request}` : request)
-  window.dispatchEvent(new CustomEvent("mako:focus-composer"))
+  if (shown) window.dispatchEvent(new CustomEvent("mako:focus-composer"))
 }

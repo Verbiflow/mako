@@ -15,7 +15,7 @@ import { hostChannels, type HostChannel } from "./host-call-inputs.js"
 import { isHostScreenCall, socketCalls } from "./client-calls.js"
 import { GATEWAY_ALLOWED, MACHINE_REFUSED, runtimeAllows } from "./gateway-allowed.js"
 import { hostCallReplay, type HostCallReplay } from "./host-call-policy.js"
-import { HOST_CLOSED_CODE, HOST_RESTARTING_CODE } from "./host-connection.js"
+import { HOST_CLOSED_CODE, HOST_RESTARTING_CODE, ThreadFencedError } from "./host-connection.js"
 import { RuntimeArgsSchema, decodeRuntimeArgs, runtimeArgs, runtimeFailureError, type RuntimeFailure } from "./runtime.js"
 import type { EncodedValue } from "./runtime-value.js"
 import { exactReadable } from "./provider-failure-evidence.js"
@@ -154,6 +154,9 @@ export function hostFailure(id: string, correlationId: string, reply: RuntimeFai
 export function hostReplyValue(reply: Reply): EncodedValue {
   // A kind the answering host sent for older readers is taken back here, where every reader of this build decodes it.
   if (reply.ok) return exactReadable(reply.value?.text)
+  // Said as itself, so a caller can tell a Thread a return ended from a failure that passes (`AgentPlaces.ask`).
+  // It crosses a socket as the plain error it always was (`runtimeFailure`).
+  if (problemType(reply.problem) === "fenced") throw new ThreadFencedError(reply.problem.title, reply.problem.detail)
   throw runtimeFailureError(toRuntimeFailure(reply))
 }
 

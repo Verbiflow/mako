@@ -46,7 +46,7 @@ import { CloudConversations } from "@mako/host/conversations/cloud-conversations
 import { DesktopPeerReading } from "@mako/host/conversations/desktop-peer-reading"
 import { peerLocation, readPeerChunk, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
-import { AdmissionRefusedError, PEER_FILES_DENIED, PEER_REFUSALS } from "@mako/host/contracts/host-connection"
+import { AdmissionRefusedError, OwnerUnavailableError, PEER_FILES_DENIED, PEER_REFUSALS, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { QueuedPromptEditSchema } from "@mako/host/contracts/live-queue"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
@@ -160,6 +160,8 @@ async function pair(t: TestContext, count = 1, options: {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
     account: "a", unreachable: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
     published: !options.unpublished, beforeReply: async () => {},
+    /** Whether an operation's reply is lost on this desktop's link, after its owner answered it. */
+    replyLost: (_operation: { op: string }) => false,
     before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, epoch: "owner", revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
   const hidden = new Set<string>()
@@ -194,12 +196,14 @@ async function pair(t: TestContext, count = 1, options: {
   const watched = new Set<string>()
   /** The streams this desktop follows now, by name, for a test to end one as a dropped link would. */
   const follows = new Map<string, Subscription>()
+  /** What this desktop's session is told of a direct route to a runtime, for a test to send as a route coming back. */
+  let routeChanged: Parameters<CloudAccount["session"]>[0]
   const account = (local: string): CloudAccount => ({
     token: async () => undefined, gateway: () => new URL("https://example.com"), id: async () => state.enrolled ? state.account : undefined,
     accountId: () => state.enrolled ? state.account : undefined, sessionEnrollment: () => state.enrolled ? local : undefined,
     currentDevice: () => state.enrolled ? { account: state.account, device: local, origin: "https://example.com", revision: 1 } : undefined,
     deviceId: async () => state.enrolled ? local : undefined, cloudBlocked: async () => "no-cloud",
-    session: () => ({
+    session: (changed) => (routeChanged = changed, {
       call: async (operation, signal) => {
         assert.equal(local, windows)
         assert.deepEqual(operation.target, { kind: "runtime", runtimeId: "d-" + mac })
@@ -210,6 +214,7 @@ async function pair(t: TestContext, count = 1, options: {
           return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
             problem: problem("unavailable", "Reconnecting", operation.correlationId, "not-applied", { status: 503 }) }
         const response = await client.call(operation, signal)
+        if (state.replyLost(operation)) throw new Error("The link dropped before the reply came")
         if (!response.ok) state.failures++
         if (options.unpublished && !operation.passive && operation.op === "host.live-read") await state.beforeReply()
         state.bytes += Buffer.byteLength(JSON.stringify(response))
@@ -521,6 +526,7 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
   return { account, snapshot, home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, follows, operations, events, bridge, now, notice, change, get router() { return router },
+    route: (...args: Parameters<NonNullable<typeof routeChanged>>) => { assert.ok(routeChanged, "a session listens for routes"); routeChanged(...args) },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -1071,6 +1077,42 @@ test("a page of a peer's history asked for while the listing is repaired loads o
   assert.equal((await page)?.session.id, d.row.conversation)
 })
 
+test("an owner's refusal answered while the listing is repaired is kept, so its image isn't served from the copy once it's off", async t => {
+  const { d, path, expected } = await heldImage(t)
+  const id = d.row.conversation
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).previewUrl, expected)
+  // A read of the conversation is out when a repair begins, and the owner answers it with a refusal meanwhile.
+  const asked = Promise.withResolvers<void>()
+  const refuse = Promise.withResolvers<void>()
+  d.state.before = async () => {
+    asked.resolve()
+    await refuse.promise
+    throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
+  }
+  const read = d.bridge.liveRead(id, { kind: "snapshot" })
+  await asked.promise
+  const repaired = await repairing(d)
+  refuse.resolve()
+  await assert.rejects(read, /no longer shared/)
+  d.state.before = async () => {}
+  // The repair leaves the listing as it was; then the owner goes off, and the image is asked for from the copy.
+  await repairCompletes(t, repaired)
+  await d.offline()
+  await assert.rejects(d.bridge.readLiveFile(id, imageReference(path), "preview"), /no longer shared/)
+})
+
+test("a tool image of an owner that's off, asked for while the listing is repaired, loads once the repair completes", async t => {
+  const { d, path, expected } = await heldImage(t)
+  const id = d.row.conversation
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).previewUrl, expected)
+  await d.offline()
+  // Answered from this desktop's copy, the read waits for the repair and is judged by what it left: the same reading.
+  const repaired = await repairing(d)
+  const answer = d.bridge.readLiveFile(id, imageReference(path), "preview")
+  repaired.resolve()
+  assert.equal((await answer).previewUrl, expected)
+})
+
 test("a tool image of an owner that's off, asked for while the listing's repair fails, is refused saying so", async t => {
   const { d, path, expected } = await heldImage(t)
   assert.equal((await d.bridge.readLiveFile(d.row.conversation, path, "preview")).previewUrl, expected)
@@ -1080,6 +1122,66 @@ test("a tool image of an owner that's off, asked for while the listing's repair 
   const answer = d.bridge.readLiveFile(d.row.conversation, imageReference(path), "preview")
   repaired.resolve()
   await assert.rejects(answer, /couldn't read the account's Threads again/)
+})
+
+test("a newest page whose reply is lost while the listing is repaired isn't answered from the copy", async t => {
+  const { d } = await heldImage(t)
+  const id = d.row.conversation
+  // The page is out to its owner when a repair begins, and its reply is lost on this desktop's link meanwhile.
+  const asked = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  d.state.before = async () => {
+    asked.resolve()
+    await answer.promise
+  }
+  d.state.replyLost = operation => operation.op === "host.live-read"
+  let settled: unknown
+  const page = d.bridge.liveRead(id, { kind: "snapshot" }).then(() => "answered", (error: Error) => error)
+  void page.then(outcome => (settled = outcome))
+  await asked.promise
+  const repaired = await repairing(d)
+  answer.resolve()
+  // Whether the person may still read this Session is what the repair decides: until it has, the window hears the
+  // loss as it came, rather than wait on the repair for the copy (`authorized`, not only `refusable`).
+  await t.waitFor(() => assert.ok(settled !== undefined, "the page settles while the listing is repaired"), { timeout: 3_000 })
+  assert.ok(settled instanceof RuntimeDisconnectedError && !(settled instanceof OwnerUnavailableError), `the loss reaches the window, not ${String(settled)}`)
+  d.state.replyLost = () => false
+  await repairCompletes(t, repaired)
+})
+
+test("an owner's refusal of a background read the listing's repair let go is heard on the read after the repair", async t => {
+  const { d, path, expected } = await heldImage(t)
+  const id = d.row.conversation
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).previewUrl, expected)
+  // The owner stops sharing: the window's next read is held, then refused, as every read after it is.
+  const asked = Promise.withResolvers<void>()
+  const refuse = Promise.withResolvers<void>()
+  let held = false
+  d.state.before = async key => {
+    if (key === id && !held) {
+      held = true
+      asked.resolve()
+      await refuse.promise
+    }
+    throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
+  }
+  // The owner's turn ends: the listing moves, and the window reads the newest page in the background.
+  const ended = new Date().toISOString()
+  const moved = { ...d.row, activityAt: ended, changedAt: ended }
+  d.state.rows = d.state.rows.map(row => row.session === d.row.session ? moved : row)
+  d.change({ type: "sessions-listed", sessions: [moved] })
+  await asked.promise
+  // A repair begins while it's out, which lets every read go: the owner's refusal of this one is answered meanwhile.
+  const cursor = d.events.length
+  const repaired = await repairing(d)
+  refuse.resolve()
+  // The repair gives each reading a new revision, so the window reads it again once its refresh is due, and keeps
+  // what the owner says then.
+  await repairCompletes(t, repaired)
+  await t.waitFor(() => assert.ok(accessNotices(d.events.slice(cursor)).some(item => item.session.id === id && item.readRefusal === "sharing")), { timeout: 15_000 })
+  d.state.before = async () => {}
+  await d.offline()
+  await assert.rejects(d.bridge.readLiveFile(id, imageReference(path), "preview"), /no longer shared/)
 })
 
 /**
@@ -1401,6 +1503,25 @@ test("a conversation refused while the listing was repaired isn't told to read a
   const cursor = d.events.length
   await repairCompletes(t, passes[2]!.release)
   assert.deepEqual(returnedReaders(d.events.slice(cursor)).filter(each => each === id), [])
+})
+
+test("a direct route back after a pass found the account signed out names no conversation refused during the repair", async t => {
+  const { d, path } = await heldImage(t)
+  const id = d.row.conversation
+  const repaired = await repairing(d, true)
+  const refused = d.bridge.readLiveFile(id, path, "preview")
+  repaired.resolve()
+  await assert.rejects(refused, /couldn't read the account's Threads again/)
+  // Signed out with no account notice yet: the next pass finds no account and resets the reading, which keeps what it
+  // refused (only a pass for another account forgets it) while its session still hears routes.
+  d.state.beforeList = async () => {}
+  d.state.enrolled = false
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await new Promise(resolve => setTimeout(resolve, 300))
+  const cursor = d.events.length
+  d.route("d-" + d.mac, { via: "direct", kind: "lan", since: Date.now() })
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.deepEqual(returnedReaders(d.events.slice(cursor)).filter(each => each === id), [], "a route names nothing for an account it can't confirm")
 })
 
 test("a read that joins one already out is asked again past the count that one began at", async t => {

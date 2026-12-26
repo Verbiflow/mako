@@ -57,6 +57,11 @@ export const diagnostics = {
     return getMako().syncAreas()
   },
 
+  /** Reads the account's list again now, when nothing else will (a "read-again" fix); resolves as that read ends. */
+  threadListReadAgain(): Promise<void> {
+    return getMako().threadListReadAgain()
+  },
+
   /** What Mako's own processes and file watching cost this Mac now. */
   footprint(): Promise<MakoFootprint> {
     return getMako().makoFootprint()

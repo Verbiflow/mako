@@ -49,8 +49,12 @@ moved only in the blocks the merge covers, however they changed, with as many
 blocks, every block past them and everything else the same, is one the merge
 keeps nothing of (`movedUnder`). The merge lands on it as it is then: the
 call's block keeps its newest output, and the conversation shows the record's
-copy of it, as of every block the merge covers, until the next merge. Fenced on the whole snapshot, a read that outlasted the 50 ms frame
-while a covered call streamed never landed (`scripts/test-record-merge-read-ends.ts`).
+copy of it, as of every block the merge covers, until the next merge. Fenced
+on the whole snapshot, a read that outlasted the 50 ms frame while a covered
+call streamed never landed (`scripts/test-record-merge-read-ends.ts`). Blocks
+may move only under the count the read began with: one a read covers past it,
+as the stale-base read below does, was never covered, so a frame that swapped
+it is a change.
 A batch that withdraws blocks takes what the base and each binding cover down
 by the ones it withdrew under them (`withdrawnUnder`, from the indexes
 `deliverLiveUpdates` names): left where it was, the count hid the blocks that
@@ -71,9 +75,39 @@ stream with no mismatch, as it does a stopped turn's calls, so with the
 declarations a late call no record held read as held, and a base without it
 hid it. The duplicate goes only at that refresh, a window's read or the
 background sweep of journals (`settleBases`), not as the block arrives in a
-window already open; the
-record entries the cover pairs were reported as the record's own by the
-merge that read the base, so the cover reports nothing of its own.
+window already open; the record entries the cover pairs were reported as the
+record's own by the merge that read the base, so the cover reports nothing of
+its own. A refresh that finds a read of the record in flight leaves the cover
+to the next: covering under that read changed the conversation it read, so
+its merge never landed, and a compaction recovery's deadline read, which
+covers every block itself, waited 30 s for its next try
+(`scripts/test-compaction-reconciliation.ts`, `window-read`). Every read is
+begun by a refresh that found none in flight and covered first, unless it's a
+completion's or a recovery's, so the cover lands at the latest with the first
+refresh after the read in flight ends. The base can't tell a block from one said in its place, though: a
+batch that withdraws an answer the base covers and says another left the base
+holding the one withdrawn, shown with the new one after it, and no refresh
+merged while the new one stood past the count. The host marks such a batch
+(`withdrawnUnderBase`), and while the mark stands and a block stands past the
+count, a refresh reads the record: what the record holds past the count, up
+to the first block it doesn't (a note Mako gave, a person's message to a Fin, a
+stopped turn's late call), is covered with the merge, and the rest stay past
+the count, as `heldByBase` leaves them. The merge holds the whole record, so
+while a block stays past the count it lands only if the record holds nothing
+past what it holds of the blocks: a call the record holds after a note Mako
+gave would be in the base and past the count, shown twice, whether the stream
+said it in the same batch or says it later. While the record holds none of
+them, or holds more past one it doesn't, nothing merges and the next refresh
+reads again. That is one record read per refresh, shared by the windows
+refreshing at once, only between such a batch and the merge that clears the
+mark, or the next turn's end; an ordinary refresh never reads for it. A first
+block past the count that its harness declares no record holds (an opening
+notice, a person's message to a Fin) keeps the count where it is for good, so
+nothing is read for it then. One no harness declares, such as a note Mako gave,
+is read for at each refresh while the mark stands, and the block withdrawn
+stays shown until the next turn's end. The mark is the host's alone: a host that
+restarts before the merge shows the withdrawn block until the next turn's end
+merges the record.
 The conversation's history page the merge makes (`base`, up to 512 entries) is the
 page before with the turn's entries added: a window or another host over a
 direct route that reads page patches (live form 4, `BASE_PATCH_LIVE_FORM`)

@@ -48,22 +48,47 @@ function letGo(): void {
 /** Holds `ask`, and lets it go at the first change to what's on screen that the window didn't make itself. */
 function hold(ask: HeldOpen): void {
   held = ask
-  if (unwatch) return
+  if (!unwatch) unwatch = watchScreen(letGo)
+}
+
+/**
+ * Calls `changed` at the first change to what's on screen that the window didn't make itself, and at each after until
+ * stopped: the active conversation, the Thread viewed or the panes, even if it changes back. Returns what stops it.
+ */
+function watchScreen(changed: () => void): () => void {
   let shown = screen()
-  const changed = () => {
+  const compare = () => {
     const now = screen()
     if (now === shown) return
     shown = now
-    if (!windowChanging()) letGo()
+    if (!windowChanging()) changed()
   }
   const window = onWindowChange({
     starting: () => {
-      if (screen() !== shown) letGo()
+      if (screen() !== shown) changed()
     },
     settled: () => void (shown = screen()),
   })
-  const stops = [acpStore.subscribe(changed), threadsStore.subscribe(changed), viewerStore.subscribe(changed), window]
-  unwatch = () => stops.forEach((stop) => stop())
+  const stops = [acpStore.subscribe(compare), threadsStore.subscribe(compare), viewerStore.subscribe(compare), window]
+  return () => stops.forEach((stop) => stop())
+}
+
+/** A watch on the person, taken before an action waits (`personMoves`). */
+export interface PersonMoves {
+  /** True once the person moved the screen since, and from then on. */
+  moved: () => boolean
+  /** Ends the watch, once the wait is over. */
+  stop: () => void
+}
+
+/**
+ * Whether the person moves the screen from here before an action of `by`'s that waits lands: an explicit open since
+ * `by` was taken, or any change to what's on screen the window didn't make, by the same rule that lets a held ask go.
+ */
+export function personMoves(by: Origin): PersonMoves {
+  let changed = false
+  const stop = watchScreen(() => (changed = true))
+  return { moved: () => changed || !by.mine(), stop }
 }
 
 /**

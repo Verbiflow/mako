@@ -88,6 +88,20 @@ export class OwnerUnavailableError extends RuntimeDisconnectedError {
 /** A business rule rejected this particular input before admission. An unexpected handler error cannot say that. */
 export class AdmissionRefusedError extends Error {}
 
+/**
+ * The gateway refused a call for a cloud Thread as `fenced`, unapplied: it went back to a device, was archived, or is on
+ * its way to one of them, or its machine no longer runs it under the generation asked. Its `title` is the refusal's,
+ * which says which (`finalReturnFence` in `@mako/protocol/moves`); its message reads as any refusal's.
+ */
+export class ThreadFencedError extends Error {
+  readonly title: string
+  constructor(title: string, detail?: string) {
+    super(detail ? `${title}: ${detail}` : title)
+    this.name = "ThreadFencedError"
+    this.title = title
+  }
+}
+
 export const PEER_WORKSPACE_CHANGED = "The remote workspace changed. Reopen the Thread from the sidebar."
 export const PEER_FILES_DENIED = "Check file access in Settings → Devices on the computer running this Thread."
 /**
