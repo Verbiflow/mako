@@ -104,10 +104,11 @@ type Arrivals = "arrived" | "none" | "unseen" | "undelivered"
 type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; undelivered?: { at: number; ms: number }; detach: CloudLinkAttachment | undefined; received: number; answer: AnswerTime; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
 
 /**
- * A wake's probe of its connection (`reconnect`): who waits to hear how the link came back, and the connection opened
- * beside it (`spare`), which is taken up only once the probed one is known gone, so it never replaces one that survived.
+ * A wake's probe of its connection (`reconnect`): who waits to hear how the link came back (`done`, which tells the
+ * reaches that `joined` it too), and the connection opened beside it (`spare`), which is taken up only once the probed
+ * one is known gone, so it never replaces one that survived.
  */
-type Waking = { open: Open; asked: number; done: (how: WokenLink) => void; spare?: Open }
+type Waking = { open: Open; asked: number; done: (how: WokenLink) => void; joined: Array<(how: WokenLink) => void>; spare?: Open }
 
 /** How a wake's link came back (`reconnect`): its connection answered, a new one opened, or neither. */
 export type WokenLink = "kept" | "replaced" | "down"
@@ -252,17 +253,27 @@ export class CloudLink {
    */
   reconnect(): Promise<WokenLink> {
     if (!this.#running) return Promise.resolve("down")
+    // The wake this one asks over hears no more of the link; the reaches that joined it hear how this one finds it.
+    const joined = this.#waking?.joined.splice(0) ?? []
     this.#wokeDone("down")
     const open = this.#open
     if (!open?.opened || open.socket.readyState !== WebSocket.OPEN) {
       this.#attempt = 0
       this.#reconnect(0)
-      return this.#nextOpen()
+      const next = this.#nextOpen()
+      for (const tell of joined) void next.then(tell)
+      return next
     }
     const asked = Date.now()
     this.#clearProbe(open, "waiting")
-    return new Promise<WokenLink>((done) => {
-      const waking: Waking = { open, asked, done }
+    return new Promise<WokenLink>((resolve) => {
+      const waking: Waking = {
+        open, asked, joined,
+        done: (how) => {
+          resolve(how)
+          for (const tell of waking.joined.splice(0)) tell(how)
+        },
+      }
       this.#waking = waking
       const probeMs = open.answer.within(RESUME_PROBE_MS)
       // What was measured before the pause may describe a path it no longer takes: its answer measures it afresh.
@@ -330,7 +341,10 @@ export class CloudLink {
     return new Promise((resolve) => this.#reaching.push((opened) => resolve(opened ? "replaced" : "down")))
   }
 
-  /** A wake's probe settled some other way (the link stopped, or a newer wake asked): who waited hears `how`. */
+  /**
+   * A wake's probe settled some other way (the link stopped, or a newer wake asked): who waited hears `how`, and so do
+   * the reaches that joined it, unless a newer wake took them over first (`reconnect`).
+   */
   #wokeDone(how: WokenLink): void {
     const waking = this.#waking
     this.#waking = undefined
@@ -345,13 +359,7 @@ export class CloudLink {
   #asked(open: Open): Promise<WokenLink> {
     const waking = this.#waking
     if (waking?.open !== open) return this.reconnect()
-    return new Promise((resolve) => {
-      const told = waking.done
-      waking.done = (how) => {
-        told(how)
-        resolve(how)
-      }
-    })
+    return new Promise((resolve) => waking.joined.push(resolve))
   }
 
   /**
