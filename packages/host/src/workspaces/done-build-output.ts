@@ -16,10 +16,12 @@ export const DONE_BUILDS_PASS_MS = 5 * 60_000
 /** The freed records kept, newest first. */
 const KEPT_FREED = 2_000
 
-/** A Thread at rest: marked Done, or archived, and since when. */
+/** A Thread at rest: marked Done, archived, or a Fin that finished (`restingThreads`), and since when. */
 export interface RestingThread {
   thread: ThreadId
   since: number
+  /** A Fin that finished with no Done mark: what's held and removed says it finished, not that it was marked Done. */
+  finished?: true
 }
 
 interface Deps {
@@ -29,9 +31,9 @@ interface Deps {
   asideFile: string
   git: Pick<Git, "run">
   walks: Pick<TreeWalks, "cacheSize" | "taggedFolders">
-  /** Every Thread marked Done, or archived, here. */
+  /** Every Thread marked Done, archived, or a Fin that finished, here. */
   resting(): readonly RestingThread[] | Promise<readonly RestingThread[]>
-  /** Whether `thread` is still at rest since `since`: reopened (any turn ends Done), it's not. */
+  /** Whether `thread` is still at rest since `since`: reopened (any turn ends Done, a Fin's new turn ends its finish), it's not. */
   stillResting(thread: ThreadId, since: number): boolean
   /**
    * The Thread's own worktree repositories under Mako's worktrees folder, each with the main checkout it's a linked
@@ -72,12 +74,17 @@ const HOLD_WORDS = {
   refused: "Its removal was refused; the next pass tries again.",
 } satisfies Record<DoneBuildHold, string>
 
+/** What a hold says of `rest`: a Fin that finished was never marked Done. */
+function holdWords(hold: DoneBuildHold, rest: RestingThread): string {
+  return hold === "just done" && rest.finished ? "It finished a moment ago." : HOLD_WORDS[hold]
+}
+
 /** A folder that no longer qualifies just before it's moved: it, and the rest of its unit, simply stay. */
 class NoLongerStands extends Error {}
 
 class Held extends Error {
   readonly hold: DoneBuildHold
-  constructor(hold: DoneBuildHold, reason = HOLD_WORDS[hold]) {
+  constructor(hold: DoneBuildHold, reason: string) {
     super(reason)
     this.hold = hold
   }
@@ -85,9 +92,10 @@ class Held extends Error {
 
 /**
  * Done Threads give back their build output (`contracts/done-builds.ts`): a Thread marked Done, by the person or by
- * its pull request merging or its issues closing, or archived, loses the tagged build caches in its own worktree and
- * scratch, and its checkouts' ignored `node_modules`, once it has been Done ten minutes and nothing runs in it, even
- * when its checkout stays for its local changes. Its next turn ends Done and builds or installs again. Each folder is looked at again just before it goes.
+ * its pull request merging or its issues closing, archived, or a Fin that finished (`restingThreads`), loses the tagged
+ * build caches in its own worktree and scratch, and its checkouts' ignored `node_modules`, once it has rested ten
+ * minutes and nothing runs in it, even when its checkout stays for its local changes. Its next turn ends Done, or the
+ * Fin's finish, and builds or installs again. Each folder is looked at again just before it goes.
  */
 export class DoneBuildOutput {
   readonly #deps: Deps
@@ -142,11 +150,12 @@ export class DoneBuildOutput {
     const resting = await this.#deps.resting()
     const restingIds = new Set(resting.map(({ thread }) => thread))
     for (const thread of this.#held.keys()) if (!restingIds.has(thread)) this.#held.delete(thread)
-    for (const { thread, since } of resting) {
+    for (const rest of resting) {
+      const { thread, since } = rest
       if (trigger === "done" && this.#looked.get(thread) === since) continue
       const tally = { bytes: 0 }
       try {
-        await this.#free(thread, since, trigger, outcome, tally)
+        await this.#free(rest, trigger, outcome, tally)
         this.#held.delete(thread)
         this.#looked.set(thread, since)
       } catch (error) {
@@ -169,11 +178,12 @@ export class DoneBuildOutput {
    * Frees one Thread's caches, adding what went to `tally`. A hold is noted with what it keeps and thrown. One already
    * noted isn't measured again while it holds: a working Thread's caches aren't walked every pass.
    */
-  async #free(thread: ThreadId, since: number, trigger: "done" | "person", outcome: ReclaimOutcome, tally: { bytes: number }): Promise<void> {
+  async #free(rest: RestingThread, trigger: "done" | "person", outcome: ReclaimOutcome, tally: { bytes: number }): Promise<void> {
+    const { thread, since } = rest
     const known = this.#held.get(thread), early = this.#holdNow(thread, since, trigger)
     if (known && early) {
-      this.#held.set(thread, { ...known, hold: early, reason: HOLD_WORDS[early] })
-      throw new Held(early)
+      this.#held.set(thread, { ...known, hold: early, reason: holdWords(early, rest) })
+      throw new Held(early, holdWords(early, rest))
     }
     const places = await this.#deps.places(thread)
     const found: FoundCache[] = []
@@ -192,7 +202,7 @@ export class DoneBuildOutput {
     }
     if (!caches.length) return
     // What's held is what's still there: a folder removed before the hold isn't counted again.
-    const hold = (kind: DoneBuildHold, reason?: string): never => {
+    const hold = (kind: DoneBuildHold, reason = holdWords(kind, rest)): never => {
       const held = new Held(kind, reason), left = caches.filter((entry) => !entry.removed)
       this.#held.set(thread, { thread, ...this.#deps.title(thread) !== undefined && { title: this.#deps.title(thread) }, bytes: left.reduce((sum, { bytes }) => sum + bytes, 0), folders: left.length, hold: kind, reason: held.message })
       throw held
@@ -244,7 +254,8 @@ export class DoneBuildOutput {
         caches.find((each) => each.cache === cache)!.removed = true
         hostLog("storage", "removed a Done Thread's build output", { thread, path: cache.path, bytes })
         tally.bytes += bytes
-        const reason = cache.kind === "packages" ? "Its Thread is Done; the next install makes it again." : "Its Thread is Done; the next build makes it again."
+        const why = rest.finished ? "Its Fin finished" : "Its Thread is Done"
+        const reason = cache.kind === "packages" ? `${why}; the next install makes it again.` : `${why}; the next build makes it again.`
         const item: ReclaimItem = { id: `build-output:${cache.path}`, store: "build-output", path: cache.path, label: this.#deps.title(thread) ?? `Thread ${thread}`, thread, bytes, class: "now", reason }
         outcome.removed.push(item)
         outcome.freedBytes += bytes
