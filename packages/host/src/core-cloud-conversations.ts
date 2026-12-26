@@ -67,6 +67,8 @@ export function openCloudConversations({ git, late, environment, fixtureDesk, co
     ? undefined
     : new CloudConversations({
         savedWorktreeChanged: () => emit({ type: "saved-worktree-changed" }),
+        // A Fin there whose machine a passive look found asleep is asked how it stands, now that it's up.
+        heardAwake: (threadId) => late.conversations?.agents?.cloudThreadAwake(threadId),
         holdsWorktreeValue: bytes => (variableValues.redaction()?.mask(bytes) ?? bytes) !== bytes,
         workspaceKnown: (account, local) => !!late.conversations && deviceTrust?.trust.workspaceKnown(account, local) === true,
         workspaceGrant: (source, local) => deviceTrust?.access.elsewhere()
