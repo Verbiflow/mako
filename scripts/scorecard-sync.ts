@@ -48,7 +48,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * That raw comparison (scripts/lib/scorecard-compare.ts) is made as it always was. Then each item is read again, and
  * what that finds goes in the report's `later`, one record per sample, passes included: the comparison once the
  * watcher holds the revision the owner's desk held (`held`), with how long after the owner it held it (`lastMs`), or
- * `behind` if it didn't in 30 s; and, where the raw comparison differed, both read again for up to 30 s (`settle`): when
+ * `behind` if it didn't in 30 s; where the words differ, where they part past any id (`wordsDiff`, from what the raw
+ * comparison read); and, where the raw comparison differed, both read again for up to 30 s (`settle`): when
  * they first drew the same, or how they still differ, with the revision each held at each read, which tells an item
  * drawn late from one never drawn. What's read later never changes a raw sample, its error or what the card counts,
  * and a part that fails says so in that part. It does push the next item's start back, by up to a minute.

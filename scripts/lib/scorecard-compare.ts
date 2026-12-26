@@ -75,7 +75,11 @@ export type Later = {
    * `diff` how they still differed at the end; each read says the revision and epoch each desk held as it was read.
    */
   settle?: { ms?: number; diff?: string; reads: Array<{ ms: number; owner: Held | null; watcher: Held | null; same: boolean }> } | Failed
+  /** Where the words part, for an item whose raw comparison found other words: what differs in what they draw, past any id. */
+  wordsDiff?: string | Failed
 }
+/** The families each desk drew as the raw comparison read them. */
+type Drew = { mine?: Record<string, string>; theirs?: Record<string, string> }
 
 /** What a link does while an item is made: nothing, cut the watcher's, or stall the watcher's or the owner's. */
 export type Disturbance = "none" | "cut" | "stall" | "owner-stall"
@@ -130,6 +134,8 @@ export function sampler<D extends Desk>(sampling: Sampling<D>) {
     const id = kind === "approval" ? approvals : conversation
     const markers = markersOf(kind, n)
     const sample: Sample = { kind, round, disturbance, markers, ownerAt: [], watcherAt: [], complete: null }
+    /** What the raw comparison read, for what's read after it to start from without reading again. */
+    let drew: Drew | undefined
     try {
       let answeredAt: number | undefined
       // The approval the watcher answered: an owner turn still asking it waits on an answer the watcher's route lost.
@@ -242,6 +248,7 @@ export function sampler<D extends Desk>(sampling: Sampling<D>) {
       sample.watcherAt = markers.map((marker) => watcher.seen.get(marker))
       const family = `${FAMILY[kind]}${n}`
       const [mine, theirs] = await Promise.all([owner.ask("items", { conversation: id }), watcher.ask("items", { conversation: id })]).then((both) => both.map((each) => ItemsSchema.parse(each)))
+      drew = { mine, theirs }
       const families = kind === "watcher-send" ? [`sent${n}`, `reply${n}`] : [family]
       const differs = families.filter((key) => mine?.[key] !== theirs?.[key])
       sample.complete = families.every((key) => mine?.[key] !== undefined) ? differs.length === 0 : null
@@ -261,7 +268,7 @@ export function sampler<D extends Desk>(sampling: Sampling<D>) {
     const shown = sample.watcherAt.filter((at) => at !== undefined).length
     progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.ownerTurn ? `, owner turn ${sample.ownerTurn}` : ""}${sample.error ? `, error ${sample.error}` : ""}`)
     // The raw sample is made and said. What's read after it goes only into its `later`.
-    sample.later = await later({ owner, watcher, id, kind, n, raw: sample, madeAt: now(), now, sleep })
+    sample.later = await later({ owner, watcher, id, kind, n, raw: sample, drew, madeAt: now(), now, sleep })
   }
   return { samples, item }
 }
@@ -272,10 +279,10 @@ const HELD_MS = 30_000
 const SETTLE_MS = 30_000
 
 /**
- * What reading an item again after its raw sample needs: the two desks, the conversation, the item, its raw sample,
- * which it only reads, when that was made, and the clock.
+ * What reading an item again after its raw sample needs: the two desks, the conversation, the item, its raw sample and
+ * what that read, which it only reads, when that was made, and the clock.
  */
-type Look<D extends Desk> = { owner: D; watcher: D; id: string; kind: Kind; n: number; raw: Readonly<Sample>; madeAt: number; now: () => number; sleep: (ms: number) => Promise<void> }
+type Look<D extends Desk> = { owner: D; watcher: D; id: string; kind: Kind; n: number; raw: Readonly<Sample>; drew: Drew | undefined; madeAt: number; now: () => number; sleep: (ms: number) => Promise<void> }
 
 /** `work`'s record, or why it failed: one part's failure is said in that part, and the others are still read. */
 async function attempt<T>(work: () => Promise<T>): Promise<T | Failed> {
@@ -288,9 +295,20 @@ async function attempt<T>(work: () => Promise<T>): Promise<T | Failed> {
 
 /** What's read of an item after its raw sample, each part in its own attempt. */
 async function later<D extends Desk>(look: Look<D>): Promise<Later> {
-  const record: Later = { item: look.n, held: await attempt(() => heldAgain(look)) }
+  const record: Later = { item: look.n }
+  const { drew } = look
+  if (look.raw.sameWords === false && drew) record.wordsDiff = await attempt(async () => wordsDiff(familiesOf(look.kind, look.n), drew))
+  record.held = await attempt(() => heldAgain(look))
   if (look.raw.diff !== undefined) record.settle = await attempt(() => settle(look))
   return record
+}
+
+/** Where two desks' families part once how each item is kept is left out, for each family whose words differ. */
+function wordsDiff(families: string[], { mine, theirs }: Drew): string {
+  return families.flatMap((key) => {
+    const [shownMine, shownTheirs] = [mine?.[key], theirs?.[key]].map((text) => (text === undefined ? undefined : shownWords(text)))
+    return shownMine === shownTheirs ? [] : [difference(key, shownMine, shownTheirs)]
+  }).join("\n")
 }
 
 /** The families an item draws, as the raw comparison names them. */

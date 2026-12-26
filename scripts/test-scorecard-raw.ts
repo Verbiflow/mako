@@ -102,6 +102,15 @@ assert.equal(settle(2).ms, undefined, "one never the same says so")
 assert.match(settle(2).diff ?? "", /^text2 at /, "and how they still differ")
 assert.ok(settle(2).reads.at(-1)!.ms >= 30_000, "after 30 s of reads")
 
+// Where the words part, from what the raw comparison read: past ids, and only for an item whose words differ.
+assert.equal(all[2]!.later?.wordsDiff, undefined, "the same words under other ids part nowhere")
+assert.match(String(all[19]!.later?.wordsDiff), /^reply20 at \d+ of /, "a reply whose words differ says where they part")
+assert.ok(!String(all[19]!.later?.wordsDiff).includes('"id"'), "past its ids")
+// The raw comparison stops at the first family whose words differ, so it never read item 28's reply, which isn't JSON;
+// reading it after fails there, and the raw sample has no error.
+assert.match(JSON.stringify(all[27]!.later?.wordsDiff), /"error":".*JSON/, "a family that can't be read fails in its later part")
+assert.equal(samples[27]!.error, undefined, "and leaves the raw sample without an error")
+
 // Each read after a raw sample refused in turn: the raw part is the golden's bytes, so no sample's raw fields, error or
 // pass count moved, and the report is still made, with the failure in the later part.
 for (const op of ["status", "items"]) {
