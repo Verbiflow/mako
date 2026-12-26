@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { lstat, open, readFile, realpath, rename, stat } from "node:fs/promises"
+import { constants } from "node:fs"
+import { lstat, open, readFile, realpath, rename } from "node:fs/promises"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -204,31 +205,47 @@ export async function cacheQualifies(git: GitRun, walks: Walks, cache: FoundCach
 }
 
 const PnpmModulesSchema = z.lazy(() => z.object({ storeDir: z.string().min(1), virtualStoreDir: z.string().min(1).optional() }))
+/** pnpm's manifest is a few KB; anything far bigger isn't one. */
+const PNPM_MANIFEST_MAX_BYTES = 1024 * 1024
 
 /**
- * pnpm's virtual store inside the installs at `folder`, when its store is on the same disk: pnpm then clones (or
- * reflinks) each package file from the store, one name sharing the store's blocks, so removing it frees almost
- * nothing. A store elsewhere makes real copies, which count. `.modules.yaml` is anyone's to write, so a network path
- * in it is never looked at (on Windows that signs in to its host), and a store it names wrongly only counts less.
+ * pnpm's virtual store inside the installs at `folder`, when `.modules.yaml` says pnpm made them: pnpm links or clones
+ * each package file from its store, so removing them frees almost nothing, and they count as nothing. The manifest is
+ * anyone's to write, so it's read only as a regular file in the folder itself (never through a link, never a pipe that
+ * could stall the pass), and no path it names is ever looked at: a store or link there may be a network share, which
+ * Windows signs in to when it's touched. A store on another disk makes real copies, so this counts less than frees,
+ * which only keeps more.
  */
 async function pnpmSharedStore(folder: string): Promise<string | undefined> {
-  const text = await readFile(join(folder, ".modules.yaml"), "utf8").catch(() => undefined)
-  if (text === undefined || text.length > 1024 * 1024) return undefined
-  let parsed: z.infer<typeof PnpmModulesSchema>
+  const text = await readSmallFile(join(folder, ".modules.yaml"), PNPM_MANIFEST_MAX_BYTES)
+  if (text === undefined) return undefined
   try {
     const { parse } = await heavy.yaml.load("pnpm's install manifest")
-    const result = PnpmModulesSchema.safeParse(parse(text))
-    if (!result.success) return undefined
-    parsed = result.data
+    const parsed = PnpmModulesSchema.safeParse(parse(text))
+    if (!parsed.success) return undefined
+    const virtualStore = resolve(folder, parsed.data.virtualStoreDir ?? ".pnpm")
+    return virtualStore.startsWith(`${folder}${sep}`) ? virtualStore : undefined
   } catch {
     return undefined
   }
-  const network = (path: string) => /^[\\/]{2}/.test(path)
-  if (network(parsed.storeDir) || network(parsed.virtualStoreDir ?? "")) return undefined
-  const virtualStore = resolve(folder, parsed.virtualStoreDir ?? ".pnpm")
-  if (!virtualStore.startsWith(`${folder}${sep}`)) return undefined
-  const [store, virtual] = await Promise.all([stat(parsed.storeDir).catch(() => undefined), stat(virtualStore).catch(() => undefined)])
-  return store && virtual && store.dev === virtual.dev ? virtualStore : undefined
+}
+
+/** The text of the regular file at `path`, not reached through a link, when it's at most `max` bytes. */
+async function readSmallFile(path: string, max: number): Promise<string | undefined> {
+  const before = await lstat(path).catch(() => undefined)
+  if (!before?.isFile() || before.size > max) return undefined
+  // No-follow and non-blocking where the system has them: a link or a pipe put there since isn't read.
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch(() => undefined)
+  if (!file) return undefined
+  try {
+    const info = await file.stat()
+    if (!info.isFile() || info.size > max || info.dev !== before.dev || info.ino !== before.ino) return undefined
+    const buffer = Buffer.alloc(info.size)
+    const { bytesRead } = await file.read(buffer, 0, info.size, 0)
+    return buffer.subarray(0, bytesRead).toString("utf8")
+  } finally {
+    await file.close()
+  }
 }
 
 const AsideSchema = z.lazy(() => z.object({
@@ -237,41 +254,71 @@ const AsideSchema = z.lazy(() => z.object({
 }).strict())
 type Aside = z.infer<typeof AsideSchema>["aside"][number]
 
+/** A cache folder to remove: where it is, the folder measured there, and its kind. */
+export interface CacheToRemove { path: string; identity: FolderIdentity; kind?: FoundCache["kind"] }
+
+/** A cache folder moved aside by `removeCaches`, not yet removed. */
+interface MovedCache extends CacheToRemove { aside: string }
+
+/** Whether what's at `moved.aside` is still the folder measured: its own, not a link, tagged unless it's packages. */
+const stillMoved = async (moved: MovedCache) => sameIdentity(await folderIdentity(moved.aside), moved.identity) && await ownFolder(moved.aside) && (moved.kind === "packages" || await cacheTagged(moved.aside))
+
+/** Puts a folder moved aside back where it was; one that can't go back stays aside, whole. */
+const putBack = (moved: MovedCache) => rename(moved.aside, moved.path).then(() => "it was put back", () => `it was left at ${moved.aside}`)
+
 /**
  * Removes a cache folder: renamed aside in one step first (a rename needs no free space, so this works on a full disk,
  * where writing anything first would fail), then removed. `last` runs just before the rename and throws to keep it.
- * What was renamed must be the folder measured (`identity`), still tagged (unless it's installed packages, `kind`), and, walked again now that nothing reaches
- * it by its old name, hold no repository moved in since it was measured; otherwise it's put back. The folder aside is
- * written down after that with its identity, as far as the disk lets it, so a removal a crash cut short is finished by
- * the next pass (`finishCutRemovals`), and only for that same folder. It's looked at once more just before removal:
- * one put in its place during the walk is left where it is.
+ * What was renamed must be the folder measured (`identity`), still tagged (unless it's installed packages), and,
+ * walked again now that nothing reaches it by its old name, hold no repository moved in since it was measured;
+ * otherwise it's put back. A folder put in its place during that walk is someone else's, and is neither removed nor
+ * moved. The folder aside is written down then with its identity, as far as the disk lets it, so a removal a crash cut
+ * short is finished by the next pass (`finishCutRemovals`), and only for that same folder, looked at once more just
+ * before it goes.
  */
 export async function removeCache(path: string, identity: FolderIdentity, asideFile: string, walks: Walks, last: () => void, kind?: FoundCache["kind"]): Promise<void> {
-  const aside = join(dirname(path), `.${basename(path)}.mako-removing-${randomUUID()}`)
-  const stillIt = async () => sameIdentity(await folderIdentity(aside), identity) && await ownFolder(aside) && (kind === "packages" || await cacheTagged(aside))
-  if (!sameIdentity(await folderIdentity(path), identity)) throw new Error("The folder was replaced while it was looked at.")
+  await removeCaches([{ path, identity, ...kind && { kind } }], asideFile, walks, last)
+}
+
+/**
+ * Removes `caches` together, as `removeCache` removes one: each is moved aside and checked first, and only once all
+ * are aside does any go. One that can't be moved or has changed puts back those moved before it and throws, so a
+ * checkout's installs never go in part.
+ */
+export async function removeCaches(caches: readonly CacheToRemove[], asideFile: string, walks: Walks, last: () => void): Promise<void> {
+  const moved: MovedCache[] = []
+  try {
+    for (const cache of caches) moved.push(await moveAside(cache, walks, last))
+  } catch (error) {
+    for (const each of moved.reverse()) await putBack(each)
+    throw error
+  }
+  for (const [index, each] of moved.entries()) {
+    await noteAside(asideFile, (list) => [...list, { path: each.aside, ...each.identity }]).catch(() => undefined)
+    // Looked at once more as the note ends, just before the removal; those not reached yet go back.
+    if (!await stillMoved(each)) {
+      await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== each.aside)).catch(() => undefined)
+      for (const rest of moved.slice(index + 1)) await putBack(rest)
+      throw new Error(`The folder aside was replaced; what's at ${each.aside} now is kept.`)
+    }
+    await removeTree(each.aside)
+    await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== each.aside)).catch(() => undefined)
+  }
+}
+
+/** One cache moved aside and walked again there, or put back (or left as found) with why. */
+async function moveAside(cache: CacheToRemove, walks: Walks, last: () => void): Promise<MovedCache> {
+  const moved: MovedCache = { ...cache, aside: join(dirname(cache.path), `.${basename(cache.path)}.mako-removing-${randomUUID()}`) }
+  if (!sameIdentity(await folderIdentity(cache.path), cache.identity)) throw new Error("The folder was replaced while it was looked at.")
   last()
-  await rename(path, aside)
+  await rename(cache.path, moved.aside)
   // What the rename took was at the folder's place a moment ago: if it isn't the folder measured, it goes back there.
-  if (!await stillIt()) {
-    const back = await rename(aside, path).then(() => "it was put back", () => `it was left at ${aside}`)
-    throw new Error(`The folder changed as it was moved aside; ${back}.`)
-  }
-  const changed = await walks.cacheSize(aside, CACHE_WALK_LIMIT).then((size) => size.nestedGit ? "holds a repository now" : size.stopped ? "couldn't be read through again" : undefined, () => "couldn't be read through again")
-  const record: Aside = { path: aside, ...identity }
-  if (!changed) await noteAside(asideFile, (list) => [...list, record]).catch(() => undefined)
-  // Looked at once more as the walk and the note end, just before the removal: a folder put in its place during
-  // either is someone else's, and is neither removed nor moved.
-  if (!await stillIt()) {
-    await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== aside)).catch(() => undefined)
-    throw new Error(`The folder aside was replaced while it was walked; what's at ${aside} now is kept.`)
-  }
-  if (changed) {
-    const back = await rename(aside, path).then(() => "it was put back", () => `it was left at ${aside}`)
-    throw new Error(`The folder ${changed}; ${back}.`)
-  }
-  await removeTree(aside)
-  await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== aside)).catch(() => undefined)
+  if (!await stillMoved(moved)) throw new Error(`The folder changed as it was moved aside; ${await putBack(moved)}.`)
+  const changed = await walks.cacheSize(moved.aside, CACHE_WALK_LIMIT).then((size) => size.nestedGit ? "holds a repository now" : size.stopped ? "couldn't be read through again" : undefined, () => "couldn't be read through again")
+  // A folder put in its place during the walk is someone else's, and is neither removed nor moved.
+  if (!await stillMoved(moved)) throw new Error(`The folder aside was replaced while it was walked; what's at ${moved.aside} now is kept.`)
+  if (changed) throw new Error(`The folder ${changed}; ${await putBack(moved)}.`)
+  return moved
 }
 
 /**
