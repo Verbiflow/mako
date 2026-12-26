@@ -561,10 +561,10 @@ export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPl
   if (windowRoutesStore.get().routes) throw new Error("This window can't open a new session beside it. Build it here instead.")
   const conversation = sourceConversation(acpStore.get(), source)
   const ref = source.threadPath ? threadRef(threadsStore.get(), source.threadPath) : undefined
-  // The agent it replies through, which the tab starts on and which plan mode is left for, so the two agree.
+  // The agent it replies through (`replyAgent`), which the tab starts on too: plan mode is left for that one.
   const target = conversation ? liveSettingsTarget(conversation) : ref ? threadSettingsTarget(ref) : undefined
   // The plan's own Thread, read from the plan, never the screen: a plan's tab stays open over other Threads.
-  const thread = placeOf(conversation, ref, target?.harness)
+  const thread = placeOf(conversation, ref)
   if (!thread) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
   const place = target ? outOfPlan(thread, target, conversation) : thread
   // Stopping a running turn takes seconds on a slow link. It stops that conversation by its key, so nothing here moves
