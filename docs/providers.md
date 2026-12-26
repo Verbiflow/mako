@@ -1439,6 +1439,33 @@ and takes none of the cloud's room. Only one direct row for that Fin with a newe
 can confirm the list. Regaining confirmation counts as a change for a
 list's `since` mark.
 
+A cloud Fin whose Thread went back to a device, or was archived, is no
+passing failure. The gateway refuses every call for that Thread as
+`fenced`, and only its title says which (`RETURN_FENCE_TITLES` in
+`@mako/protocol/moves`). On either answer, to a list, a read, a message,
+an answer or a stop, the Apex's device closes the Fin's edge with the
+reason, so no relink or list asks that Thread again
+(`PlacedFins.fencedOff`). A stop to an archived Fin reads as stopped. One
+to a Fin gone back to a device is refused, since a stop can't reach it
+there. Neither keeps a stop to send again. The refusal doesn't name the
+device a returned Thread went to, so the edge can't follow it there, not
+even when it went back to the Apex's own device, which holds it then. A
+fence while a return is still under way isn't final, since that return can
+be cancelled, and the Fin stays as it was. `scripts/test-fins-cloud.ts`
+covers these.
+
+An Apex on a cloud machine doesn't see the fence. Its calls for a cloud Fin
+go through the account's relay, which asks the Fin's machine directly and
+never consults the Thread's returns. An archived or returned cloud Thread has
+no machine, so the relay answers that its owner is offline, as it answers for
+a machine that's asleep. That Fin's edge stays open and unconfirmed until the
+relay carries the fence, and it costs time for as long as it stays open. Each
+list, relink, send and stop from that Apex to the Fin waits out the cloud
+relay's whole call bound, close to a minute, before it answers offline, and
+every later call waits again. A stop sent from there is kept and sent again,
+and an hour later the Apex is told the Fin was never confirmed stopped, though
+nothing runs there to stop.
+
 A replacement opened from a save without its parent record cannot prove
 the relationship. The parent can still read a result it already received.
 The replacement grants no transcript access on that basis. Only a newer
