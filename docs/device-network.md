@@ -938,15 +938,20 @@ runtime link six times in an hour, and each replacement held the reads waiting o
 probe notes how many bytes its connection had read when it pinged, and at the deadline, after an I/O turn, any more
 means the connection answered (`CloudLink`'s `#arrivalsSince`, `socket-arrivals.ts`). A probe with nothing more is
 decided at its deadline, as before, however busy the threadpool is. Bytes that arrive and are never delivered (a
-threadpool stuck for good) keep the link only while something was delivered within the last minute, the bound the
+threadpool stuck for good) keep the link only for a minute from when a probe first found them waiting, the bound the
 heartbeat holds an idle link to. Every probe holds it, not the heartbeat alone: while ownership work waits, the
 heartbeat leaves the link to that work's own probes every five seconds, so the first of those past the minute replaces
-it (`arrivals: undelivered`). The probe ownership work sends as a link opens waits for the open's channel message
-(below), so it's judged by bytes like every other. The connection is found through the HTTP client's documented diagnostics channels (`undici:client:connected`,
+it (`arrivals: undelivered`). The minute is counted from that first finding, not from the last delivery: a pause of
+the whole machine lengthens the time since the last delivery though nothing went undelivered, and a link whose answer
+came across a pause of more than a minute is kept (an idle link's heartbeat still replaces it after such a pause, as
+nothing was heard for a minute). The probe ownership work sends as a link opens waits for the open's channel message
+(below), so it's judged by bytes like every other; whoever waited on the link's `reach` hears it opened first, and a
+watched send they make is probed then, which ownership's probe shares. The connection is found through the HTTP client's documented diagnostics channels (`undici:client:connected`,
 `undici:websocket:open`), joined by the connection's local end, by one `SocketArrivals` per host that its account's
 links share. A cloud machine's runtime link isn't given one and judges by messages. Where that end is shared or unknown, as a proxied
 `wss://` link's tunnel and the TLS connection inside it share one, the link judges by messages alone. It says so once
-per connection (`cloud <link>: connected`, with `arrivals: unseen` and the negotiated `extensions`) and on each
+per connection (`cloud <link>: connected`, with `arrivals: unseen`, the negotiated `extensions`, and `watched`, how
+many connections the host's `SocketArrivals` watches, which a leak would grow) and on each
 replacement (`arrivals`: `none`, `unseen` or `undelivered`). The join is by local end alone: a WebSocket on a connection opened
 before the host's `SocketArrivals` existed, whose local end another connection to a different remote shares (Linux
 can allow it), would be joined to that other one; the host makes its `SocketArrivals` before it opens any link. An HTTP/2 WebSocket would be joined to its session's connection, whose bytes

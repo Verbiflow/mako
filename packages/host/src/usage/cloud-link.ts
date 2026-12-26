@@ -15,7 +15,7 @@ import type { SocketArrivals } from "./socket-arrivals.js"
  *   healthy connection seconds from the cloud answers in time and is kept, as one tens of milliseconds away always was.
  * - Any frame after a probe's ping answers it, and so do bytes that reached its connection after the ping but aren't
  *   delivered yet (`#arrivalsSince`): this process's own holds don't make a connection that answered look silent. Bytes
- *   answer only while something was delivered within the last minute, so undelivered ones keep no link past that.
+ *   answer only for a minute from when a probe first found them waiting, so undelivered ones keep no link past that.
  * - Going away on purpose (`quiet`, as the Mac goes to sleep or shuts down), it closes at once and waits for `wake`.
  * - It reports "offline" only once it has been down for `offlineAfterMs`. A reconnect that's over in seconds, after
  *   a deploy or a network change, is never shown.
@@ -51,7 +51,7 @@ export type CloudLinkOptions = {
    * What reaches each connection below its messages, for the host's links to share (`SocketArrivals`). Without it, a
    * probe is answered by messages alone.
    */
-  arrivals?: Pick<SocketArrivals, "bytesArrived">
+  arrivals?: Pick<SocketArrivals, "bytesArrived" | "watched">
   /** Current account ownership work, not an idle subscription. `checkWaiting` notices changes at once. */
   waiting?: () => boolean
 }
@@ -87,7 +87,11 @@ const OFFLINE_AFTER_MS = 15_000
 /** What reached a probed connection that no frame answered (`#arrivalsSince`). */
 type Arrivals = "arrived" | "none" | "unseen" | "undelivered"
 
-type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; received: number; answer: AnswerTime; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
+/**
+ * `undelivered`: since when bytes its connection read have waited undelivered, as a probe first found them
+ * (`#arrivalsSince`), until the next frame is delivered.
+ */
+type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; undelivered?: number; detach: CloudLinkAttachment | undefined; received: number; answer: AnswerTime; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
 
 /**
  * A wake's probe of its connection (`reconnect`): who waits to hear how the link came back, and the connection opened
@@ -380,16 +384,20 @@ export class CloudLink {
    * that `arrived` answer it, as any frame after a ping does, though this process hasn't delivered them yet: a frame can
    * wait long after its bytes came in, behind a hold of this process's loop or its threadpool (the cloud's frames are
    * inflated there). Read after an I/O turn (`#afterIO`), so what came in during a hold has been read off the
-   * connection. They answer only while something was delivered within `SILENT_MS`, the bound the heartbeat holds an
-   * idle link to: bytes that are never delivered (`undelivered`, a threadpool stuck for good) keep no link longer, on
-   * any probe's path, ownership waiting's included, whose own probes stand in for the heartbeat's. `unseen` where they
-   * can't be seen, and `none` where nothing came.
+   * connection. They answer only for `SILENT_MS` from when a probe first found bytes waiting undelivered, the bound the
+   * heartbeat holds an idle link to: bytes that are never delivered (`undelivered`, a threadpool stuck for good) keep
+   * no link longer, on any probe's path, ownership waiting's included, whose own probes stand in for the heartbeat's.
+   * That minute is one this process ran through, finding them waiting. It isn't the time since the last delivery,
+   * which a pause of the whole machine also lengthens though nothing went undelivered: a link that answered across a
+   * pause of more than a minute is kept. `unseen` where they can't be seen, and `none` where nothing came.
    */
   #arrivalsSince(open: Open, before: number | undefined): Arrivals {
     const now = this.#arrived(open)
     if (before === undefined || now === undefined) return "unseen"
     if (now <= before) return "none"
-    return Date.now() - open.lastHeard < SILENT_MS ? "arrived" : "undelivered"
+    // No frame answered since `before`, so what came since waits undelivered.
+    open.undelivered ??= Date.now()
+    return Date.now() - open.undelivered < SILENT_MS ? "arrived" : "undelivered"
   }
 
   /** The bytes that have reached `open`'s connection so far, where they can be seen. */
@@ -457,6 +465,7 @@ export class CloudLink {
     socket.addEventListener("message", () => {
       if (open !== this.#open) return
       open.lastHeard = Date.now()
+      open.undelivered = undefined
       open.received += 1
       // A send after this frame needs its own check, even in the same millisecond.
       this.#clearProbe(open, "watched")
@@ -484,11 +493,14 @@ export class CloudLink {
     this.#reached(true)
     // Its open's channel message, which joins it to its connection (`SocketArrivals`), comes just after the event this
     // runs in. What's said of it, and the probe ownership work waiting sends at once, wait for that: a probe asked
-    // before it would be judged by messages alone.
+    // before it would be judged by messages alone. So whoever waited on `reach` hears first, and a watched send it makes
+    // is probed then, which ownership's probe shares: one probe at a time, with the earlier deadline.
     queueMicrotask(() => {
       if (open !== this.#open) return
-      // Once per connection, what was negotiated and whether what reaches it can be seen.
-      this.#options.log?.(`cloud ${this.#options.name}: connected`, { extensions: open.socket.extensions || "none", arrivals: this.#arrived(open) === undefined ? "unseen" : "seen" })
+      // Once per connection: what was negotiated, whether what reaches it can be seen, and how many connections the
+      // host watches to see it (one per open connection, closed ones gone).
+      const watched = this.#options.arrivals?.watched
+      this.#options.log?.(`cloud ${this.#options.name}: connected`, { extensions: open.socket.extensions || "none", arrivals: this.#arrived(open) === undefined ? "unseen" : "seen", ...watched !== undefined && { watched } })
       this.checkWaiting()
     })
   }
