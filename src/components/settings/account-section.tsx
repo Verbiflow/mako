@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { lazy, Suspense, useEffect, useState } from "react"
 import {
   CopyIcon,
@@ -242,7 +243,7 @@ function SignedInView({ state, cloud }: { state: SignedIn; cloud: string | null 
       <SharedLinks onOpen={(share) => {
         // Its Thread, on the desk: Settings steps aside.
         window.dispatchEvent(new Event("mako:close-settings"))
-        acp.activate(share.conversation)
+        acp.activate(personNow(), share.conversation)
       }} />
     </>
   )

@@ -94,16 +94,16 @@ export async function openIndexedThread(hit: Pick<ThreadIndexHit, "thread">): Pr
   if (openThreadById(hit.thread)) return true
   if (!hasBridge()) return false
   // The person's open: the host's answer opens it only if they opened nothing else while it was looked up.
-  const current = inboxView.pendingOpen()
+  const by = inboxView.pendingOpen()
   const found = await getMako().threadIndexOpen(hit.thread).catch(() => ({ kind: "missing" as const }))
-  if (!current()) return false
+  if (!by.mine()) return false
   if (found.kind === "ref") {
-    await threads.view(found.ref)
+    await threads.view(by, found.ref)
     return true
   }
-  if (found.kind === "conversation") return acp.open(found.conversation)
+  if (found.kind === "conversation") return acp.open(by, found.conversation)
   if (found.kind === "remote") {
-    if (found.conversation && acp.open(found.conversation)) return true
+    if (found.conversation && acp.open(by, found.conversation)) return true
     search.history()
     return true
   }

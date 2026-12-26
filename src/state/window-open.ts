@@ -1,3 +1,4 @@
+import type { Origin } from "@/state/screen-origin"
 import type { AcpPresence } from "@/state/acp-presence"
 import { acp } from "@/state/acp"
 import { inboxView } from "@/state/inbox-view"
@@ -15,10 +16,12 @@ export function toggleAgentsPanel(): void {
 }
 
 /** Open a listed conversation: in place on the desktop, at its address where the window routes. */
-export function openConversation(presence: AcpPresence): void {
+export function openConversation(by: Origin, presence: AcpPresence): void {
   const { routes } = windowRoutesStore.get()
   if (routes) {
-    inboxView.close()
-    routes.open(presence)
-  } else acp.open(presence.key)
+    by.apply(() => {
+      inboxView.close()
+      routes.open(presence)
+    })
+  } else acp.open(by, presence.key)
 }

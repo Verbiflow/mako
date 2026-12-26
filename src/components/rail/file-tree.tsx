@@ -8,6 +8,7 @@ import { setPref, usePrefs } from "@/state/prefs"
 import { useWorkspaceTransition } from "@/state/workspace-transition"
 import { actions, useSession } from "@/state/session"
 import { viewer, useViewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 
 /**
  * The project, as a tree, in the right sidebar's Files.
@@ -28,7 +29,7 @@ export function FileTree() {
   const source = useMemo(() => (focus.cwd ? workspaceFiles(focus.cwd, owner) : undefined), [focus.cwd, owner])
   const open = useMemo(() => new Set(openDirs), [openDirs])
   const onOpenChange = useCallback((next: string[]) => setPref("openDirs", next), [])
-  const onOpenFile = useCallback((path: string, line?: number) => void viewer.open(path, line), [])
+  const onOpenFile = useCallback((path: string, line?: number) => void viewer.open(personNow(), path, line), [])
   const onMention = useCallback((path: string) => window.dispatchEvent(new CustomEvent("mako:insert", { detail: `@${path} ` })), [])
 
   if (transition.kind === "failed") return <Blank icon={<FolderIcon />} title="Couldn’t open this folder" body={transition.message}

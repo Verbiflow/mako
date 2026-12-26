@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import type { ReactNode } from "react"
 import { IconAction } from "@/components/ui/kit"
 import { Slot } from "@/extend/slot"
@@ -72,7 +73,7 @@ export function TitleBar() {
             <IconAction
               label="New thread"
               keys={formatChord("mod+n")}
-              onClick={() => void actions.newSession()}
+              onClick={() => void actions.newSession(claimOpen())}
             >
               <PlusIcon />
             </IconAction>

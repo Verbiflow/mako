@@ -277,7 +277,7 @@ async function check() {
     await navigate(window, `${base}?mock&app=long-thread&questions=200${query}&theme=dark`)
     // Opened as its row opens it: the rail holds many Threads above it.
     await until(`import('/src/state/acp-state.ts').then(({ acpStore }) => Boolean(acpStore.get().conversations[${JSON.stringify(long)}]))`, "the long Thread listed")
-    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
+    await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.open(personNow(), ${JSON.stringify(long)}), true))`)
     await until(`${held}.then((count) => count > 0)`, "the long Thread's newest page")
   }
   const openLong = async (setUp) => {
@@ -472,7 +472,7 @@ async function check() {
   // merge with no view held, doesn't ask for the view again; the account changing does, though the host names
   // nothing, and once the repair completed the view is read.
   await showLong("&repairing&cloud=signed-in")
-  await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
+  await evaluate("Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.deactivate(personNow()), true))")
   await until(`import('/src/state/live-recovery.ts').then(({ unloadLive }) => unloadLive(${JSON.stringify(long)}))`, "the long Thread let go of")
   await evaluate(`(() => {
     const read = window.mako.liveRead
@@ -483,7 +483,7 @@ async function check() {
     }
     return true
   })()`)
-  await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
+  await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.open(personNow(), ${JSON.stringify(long)}), true))`)
   const viewWaiting = "document.querySelector('[data-view-waiting]')"
   await until(`${refusal}.test(${viewWaiting}?.innerText ?? "")`, "the pane says it's catching up")
   assert.equal(await evaluate(held), 0, "nothing held to draw")
@@ -521,10 +521,10 @@ async function check() {
   // Let go of and opened again during a repair, the long Thread's view is refused: it waits, with nothing held.
   const waitForView = async () => {
     await showLong("&repairing&cloud=signed-in")
-    await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
+    await evaluate("Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.deactivate(personNow()), true))")
     await until(`import('/src/state/live-recovery.ts').then(({ unloadLive }) => unloadLive(${JSON.stringify(long)}))`, "the long Thread let go of")
     await evaluate(countViews)
-    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
+    await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.open(personNow(), ${JSON.stringify(long)}), true))`)
     await until(`${refusal}.test(${viewWaiting}?.innerText ?? "")`, "the pane says it's catching up")
   }
 
@@ -568,7 +568,7 @@ async function check() {
   {
     await waitForView()
     const asked = await views()
-    await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
+    await evaluate("Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.deactivate(personNow()), true))")
     await evaluate("window.longScene.repaired(), true")
     await wait(1_500)
     assert.equal(await views(), asked, "the naming reads nothing that isn't on screen")
@@ -584,7 +584,7 @@ async function check() {
       }
       return true
     })()`)
-    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
+    await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.open(personNow(), ${JSON.stringify(long)}), true))`)
     await until("window.__released.length > 0", "its view read out, held")
     await wait(500)
     assert.equal(await evaluate(`Boolean(${viewWaiting})`), false, "opened once named, it doesn't say it's catching up")
@@ -597,7 +597,7 @@ async function check() {
   // then, but it no longer waits, so a batch it can't merge afterwards asks for its view, once.
   {
     await drawnWaits()
-    await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
+    await evaluate("Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.deactivate(personNow()), true))")
     await evaluate(countViews)
     await evaluate("window.longScene.repaired(), true")
     await wait(1_500)
@@ -612,7 +612,7 @@ async function check() {
   // Its view's read is out when the repair is named, and refused after: read again all the same.
   {
     await showLong("&repairing&cloud=signed-in")
-    await evaluate("import('/src/state/acp.ts').then(({ acp }) => (acp.deactivate(), true))")
+    await evaluate("Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.deactivate(personNow()), true))")
     await until(`import('/src/state/live-recovery.ts').then(({ unloadLive }) => unloadLive(${JSON.stringify(long)}))`, "the long Thread let go of")
     await evaluate(`(() => {
       const read = window.mako.liveRead
@@ -627,7 +627,7 @@ async function check() {
       }
       return true
     })()`)
-    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => (acp.open(${JSON.stringify(long)}), true))`)
+    await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => (acp.open(personNow(), ${JSON.stringify(long)}), true))`)
     await until("window.__released.length > 0", "the view's read out, held")
     await evaluate("(window.longScene.repaired(), true)")
     await wait(300)
@@ -724,7 +724,7 @@ async function check() {
   {
     await waitForView()
     const before = await evaluate(waitingNow)
-    await evaluate("import('/src/state/acp.ts').then(({ acp }) => acp.close())")
+    await evaluate("Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => acp.close(personNow()))")
     await until(`import('/src/state/acp-state.ts').then(({ acpStore }) => !acpStore.get().conversations[${JSON.stringify(long)}])`, "the long Thread closed")
     assert.equal(await evaluate(waitingNow), before - 1, "closed, nothing waits for its naming")
     console.log("A Thread closed while it waits for its view no longer waits for its naming")

@@ -83,6 +83,7 @@ Object.assign(globalThis, {
 })
 const { actions, store } = await import("../src/state/session.ts")
 const { hostConnectionStore } = await import("../src/state/host-connection.ts")
+const { claimOpen } = await import("../src/state/screen-origin.ts")
 const schedule = globalThis.setTimeout
 mock.method(globalThis, "setTimeout", (callback: () => void, ms: number) => schedule(callback, ms === 45_000 ? 5 : ms))
 try {
@@ -126,7 +127,7 @@ try {
   assert.equal(store.get().platform, "linux", "An older successful boot must not overwrite a newer one")
   disposeStale()
   const before = gitReads
-  assert.equal(await actions.openTab({ cwd: root }), true)
+  assert.equal(await actions.openTab(claimOpen(), { cwd: root }), true)
   assert.equal(store.get().meta?.cwd, root)
   assert.equal(store.get().git, undefined, "The new composer renders while Git is pending")
   assert.equal(gitReads, before + 1, "New requests Git after adopting the tab")

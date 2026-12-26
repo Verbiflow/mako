@@ -1,3 +1,4 @@
+import { WINDOW } from "@/state/screen-origin"
 import { useContext, useEffect } from "react"
 import { z } from "zod"
 import { accountListStore } from "./account-list"
@@ -33,8 +34,9 @@ export function startFiles(client: WebClient, link: FileLink = filesLink(client)
     account: account.id,
     prompt: async (conversation, id, text, attachments) => void (await (await client.conversations()).call(conversation, "mako:live-prompt", [conversation, id, text, attachments])),
     direct: async (conversation, message) => RefusedSchema.safeParse(await (await client.conversations()).call(conversation, "mako:agents-direct", [conversation, message])).data?.why,
+    // A held message going once its files are there: the window finishing an older send, not the person acting now.
     toHarness: async (message, harness, text, attachments) =>
-      (await import("./harness-switch")).continueOnHarness({ conversation: message.conversation, ...(message.owner.kind === "cloud" && { cloudThread: message.owner.threadId }) }, harness, text, attachments),
+      (await import("./harness-switch")).continueOnHarness(WINDOW, { conversation: message.conversation, ...(message.owner.kind === "cloud" && { cloudThread: message.owner.threadId }) }, harness, text, attachments),
     listed: (signal) => new Promise((resolve, reject) => {
       const look = () => {
         if (!signal.aborted && accountListStore.get().phase !== "live") return

@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useLayoutEffect, useRef, useState } from "react"
 import type { ProposedPlan } from "@mako/sessions/content"
 import { ChevronDownIcon, ClipboardListIcon, Maximize2Icon, SendIcon } from "lucide-react"
@@ -93,7 +94,7 @@ function PlanLead({ state, folded, onFold }: { state: PlanState; folded: boolean
       {state.openBuild ? (
         <button
           type="button"
-          onClick={() => acp.open(state.openBuild!)}
+          onClick={() => acp.open(personNow(), state.openBuild!)}
           className="pressable px-1 text-faint underline-offset-2 hover:text-foreground hover:underline"
         >
           Open that session

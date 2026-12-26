@@ -1,8 +1,13 @@
 import assert from "node:assert/strict"
-import { AdmissionRefusedError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import { AdmissionRefusedError, HostCallTimeoutError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import type { HeldAnswer } from "@mako/host/contracts/held-answers"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
+import { createElement } from "react"
+import { renderToString } from "react-dom/server"
+import { toast } from "sonner"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
+import { personNow } from "../src/state/screen-origin"
 
 /**
  * One door for what reaches the window about a live conversation (`receiveLive`, `src/state/live-door.ts`). The
@@ -18,7 +23,14 @@ const reads: ((snapshot: LiveSnapshot) => void)[] = []
 let answer: ((id: string) => LiveSnapshot) | undefined
 const read = (id: string) => answer ? Promise.resolve(answer(id)) : new Promise<LiveSnapshot>((done) => reads.push(done))
 let approvalCalls = 0
-const legacy = { liveSnapshot: read, livePermission: async () => { approvalCalls++ }, liveEarlier: (id: string) => read(id), liveTransfer: (id: string) => read(id), liveAcknowledgeAction: async () => {}, answerAgentAsk: async (id: string, ask: string, allow: boolean) => { const want = held(id)?.control?.asks?.find(each => each.id === ask)?.want; return want ? { outcome: "answered", ask, allow, want } : { outcome: "missing", ask } },
+/** What the host says it's sending, and the answers taken back from it. */
+let hostHeld: HeldAnswer[] = []
+const takenBack: HeldAnswer[] = []
+const legacy = { liveSnapshot: read, livePermission: async () => { approvalCalls++ },
+  heldAnswers: async (cancel?: HeldAnswer) => {
+    if (cancel) takenBack.push(cancel)
+    return hostHeld
+  }, liveEarlier: (id: string) => read(id), liveTransfer: (id: string) => read(id), liveAcknowledgeAction: async () => {}, answerAgentAsk: async (id: string, ask: string, allow: boolean) => { const want = held(id)?.control?.asks?.find(each => each.id === ask)?.want; return want ? { outcome: "answered", ask, allow, want } : { outcome: "missing", ask } },
   // A rewind answers with the fork it makes; a capture, with the conversation that holds its session, which may be one
   // already there.
   liveRewind: (_id: string, input: { id: string }) => read(input.id), liveCapture: (id: string) => read(id),
@@ -35,7 +47,7 @@ Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeo
 const { acpStore, removeAcpConversation, updateAcpConversation } = await import("../src/state/acp-state")
 const recovery = await import("../src/state/live-recovery")
 const { letGoLive, readingLive, receiveLive, receivingLive } = await import("../src/state/live-door")
-const { answerLiveApproval } = await import("../src/state/live-approvals")
+const { answerLiveApproval, answerSending, heldAnswersChanged, readHeldAnswers, takeBackAnswer, useAnswerHeld } = await import("../src/state/live-approvals")
 const { answerAgentAsk } = await import("../src/state/agent-ask-cards")
 const { threadMoveStepped, threadReturnStepped } = await import("../src/state/cloud-moves")
 const { threadContinueStepped } = await import("../src/state/cloud-continues")
@@ -165,6 +177,208 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   answer = undefined
 }
 
+// An answer its host holds while the link to the device that asked is down: the card says it's on its way while this
+// window's call is out or its host has it, a second click sends nothing, and a window that stopped waiting (its own
+// call's 45 s) hears from its host how the answer ended: taken, refused (the card asks again), or gone with a host that
+// stopped. The person can take a held one back.
+{
+  const id = "held-answer", epoch = "g1.doorroot0.h"
+  const live = snapshot(id, epoch, 1, [approval("held")])
+  answer = () => live
+  recovery.applyLiveSnapshot(live)
+  const calls: PromiseWithResolvers<void>[] = []
+  const permission = legacy.livePermission
+  legacy.livePermission = () => {
+    const call = Promise.withResolvers<void>()
+    calls.push(call)
+    return call.promise
+  }
+  const allow = { kind: "choice", optionId: "allow" } as const
+  const held = { conversationId: id, requestId: "held" }
+  const first = answerLiveApproval(id, "held", allow)
+  await settle()
+  assert.equal(answerSending("held"), true, "the card says it's sending")
+  assert.equal(await answerLiveApproval(id, "held", allow), false, "a second click while it's on its way")
+  assert.equal(calls.length, 1, "sends nothing")
+  calls[0]!.resolve()
+  assert.equal(await first, true)
+  assert.equal(answerSending("held"), false, "taken")
+
+  // The host holds it past this window's own wait, and later says the device refused it: the card asks again.
+  const waited = answerLiveApproval(id, "held", allow)
+  await settle()
+  heldAnswersChanged([held])
+  calls[1]!.reject(new HostCallTimeoutError(true))
+  assert.equal(await waited, false)
+  assert.equal(answerSending("held"), true, "this window stopped waiting; its host holds the answer still")
+  heldAnswersChanged([], { ...held, outcome: "refused", reason: "That approval is no longer pending on this connection" })
+  await settle()
+  assert.equal(answerSending("held"), false, "refused where it was asked, with the approval still showing: the card asks again")
+
+  // Held again, and the host stops before it's sent: the window reads what its new host holds, none, and asks again.
+  const lost = answerLiveApproval(id, "held", allow)
+  await settle()
+  heldAnswersChanged([held])
+  calls[2]!.reject(new HostCallTimeoutError(true))
+  await lost
+  hostHeld = []
+  await readHeldAnswers()
+  assert.equal(answerSending("held"), false, "gone with the host that held it: the card asks again")
+
+  // Held, then taken back from the card: the host is told, and the card asks again once it says so.
+  heldAnswersChanged([held])
+  assert.equal(answerSending("held"), true, "another window's answer, held by this window's host, shows as on its way")
+  await takeBackAnswer("held")
+  assert.deepEqual(takenBack, [held])
+  assert.equal(answerSending("held"), false)
+
+  // Taken back while its host is away: nothing throws, and the card shows what its host last said until it's back.
+  const holds = legacy.heldAnswers
+  legacy.heldAnswers = async () => { throw new Error("The host stopped") }
+  heldAnswersChanged([{ ...held, waiting: true }])
+  await takeBackAnswer("held")
+  assert.equal(answerSending("held"), true, "still on its way, as its host last said")
+  legacy.heldAnswers = holds
+  heldAnswersChanged([])
+
+  // Taken back after a try may have reached the device: a window that stopped waiting for it reads it back, since it may
+  // have been taken. One taken back before any try could land is the person's own doing, and asks again as it is.
+  let readBack = 0
+  const reading = legacy.liveSnapshot
+  legacy.liveSnapshot = (asked: string) => (readBack++, reading(asked))
+  for (const unconfirmed of [true, false]) {
+    const given = answerLiveApproval(id, "held", allow)
+    await settle()
+    heldAnswersChanged([held])
+    assert.equal(calls.length, unconfirmed ? 4 : 5, "sent")
+    calls.at(-1)!.reject(new HostCallTimeoutError(true))
+    await given
+    readBack = 0
+    heldAnswersChanged([], { ...held, outcome: "cancelled", reason: "You took your answer back before it was sent.", ...unconfirmed && { unconfirmed } })
+    await settle()
+    assert.equal(answerSending("held"), false)
+    assert.equal(readBack, unconfirmed ? 1 : 0, unconfirmed ? "perhaps taken: read back" : "not sent: nothing to read")
+  }
+
+  // The window that gave the answer offers Take back as soon as its host says the answer waits, with its own call still
+  // out (#3094's F4a: it showed only once that call's 45 s were up). Taken back, the call ends with the host's "took your
+  // answer back", whichever the window hears first: nothing is said as a failure, nothing is read back, and the card
+  // asks again.
+  const shown = () => {
+    let value = false
+    renderToString(createElement(() => ((value = useAnswerHeld("held")), null)))
+    return value
+  }
+  const toasts = () => toast.getHistory().length
+  const cancelled = { ...held, outcome: "cancelled", reason: "You took your answer back before it was sent." } as const
+  for (const endFirst of [false, true]) {
+    const given = answerLiveApproval(id, "held", allow)
+    await settle()
+    heldAnswersChanged([{ ...held, waiting: true }])
+    assert.equal(shown(), true, "Take back shows while this window's own call is out")
+    hostHeld = []
+    await takeBackAnswer("held")
+    const before = toasts()
+    readBack = 0
+    if (endFirst) heldAnswersChanged([], cancelled)
+    calls.at(-1)!.reject(new Error(cancelled.reason))
+    assert.equal(await given, false)
+    if (!endFirst) heldAnswersChanged([], cancelled)
+    await settle()
+    assert.equal(toasts(), before, `taken back${endFirst ? ", its end heard first" : ""}: not said as a failure`)
+    assert.equal(readBack, 0, "not sent: nothing to read")
+    assert.equal(answerSending("held"), false, "the card asks again")
+  }
+
+  // A Take back that races the start of a try: the try lands, and the person is told their answer had already gone
+  // (#3094's F4b: the card went from sending to answered with nothing said). Once, whether it was this window's answer
+  // or another's.
+  for (const own of [true, false]) {
+    const given = own ? answerLiveApproval(id, "held", allow) : undefined
+    await settle()
+    heldAnswersChanged([{ ...held, waiting: true }])
+    hostHeld = [held]
+    await takeBackAnswer("held")
+    assert.equal(answerSending("held"), true, "its try is on its way: still sending")
+    assert.equal(shown(), false, "and can't be taken back")
+    const before = toast.getHistory().length
+    heldAnswersChanged([], { ...held, outcome: "taken" })
+    if (own) {
+      calls.at(-1)!.resolve()
+      assert.equal(await given, true)
+    }
+    await settle()
+    const said = toast.getHistory().slice(before)
+    assert.deepEqual(said.map((each) => "title" in each ? each.title : undefined), ["Your answer was already sent"], own ? "said once, in the window that gave it" : "said in the window that took it back")
+    hostHeld = []
+  }
+
+  // The app quits with an answer held and starts again, and its host lets the answer go as it starts: the window that
+  // starts takes up what the last one left unsaid, and says it wasn't sent (#3094's N5: only the host's log said it).
+  const stored = new Map<string, string>()
+  const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value),
+    removeItem: (key: string) => void stored.delete(key), key: (at: number) => [...stored.keys()][at] ?? null, get length() { return stored.size } }
+  Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true })
+  /** A window that opens loads the module anew; the query makes this load another instance of it. */
+  const windowOf = async (name: string) => {
+    const specifier: string = `../src/state/live-approvals.ts?window=${name}`
+    // SAFETY: the same module as above, loaded again.
+    return await import(specifier) as typeof import("../src/state/live-approvals")
+  }
+  const titles = (from: number) => toast.getHistory().slice(from).map((each) => "title" in each ? each.title : undefined)
+  const realNow = Date.now
+  const clock = { ahead: 0 }
+  Date.now = () => realNow() + clock.ahead
+
+  // A window opens, or one reloads, while another window's answer is on its way and the host doesn't list it (a Thread
+  // on this Mac, or a remote one a moment before it's held): it isn't taken up, as that window says how it ends
+  // (review-f5-delta2's F3: the window that opened said "Your answer wasn't sent" while it was on its way).
+  const out = answerLiveApproval(id, "held", allow)
+  await settle()
+  assert.equal(stored.size, 1, "left in the profile's storage as it goes")
+  const beforeOpen = toast.getHistory().length
+  const opened = await windowOf("opened")
+  await opened.readHeldAnswers()
+  await settle()
+  assert.deepEqual(titles(beforeOpen), [], "nothing said by the window that opened")
+  assert.equal(stored.size, 1, "nor taken up")
+  calls.at(-1)!.resolve()
+  assert.equal(await out, true, "the window that gave it says it was taken")
+  await settle()
+  assert.equal(stored.size, 0)
+  assert.deepEqual(titles(beforeOpen).filter((title) => title === "Your answer wasn't sent"), [], "and nobody says it wasn't sent")
+
+  const quit = answerLiveApproval(id, "held", allow)
+  await settle()
+  heldAnswersChanged([held])
+  calls.at(-1)!.reject(new HostCallTimeoutError(true))
+  assert.equal(await quit, false)
+  assert.equal(stored.size, 1, "left unsaid in the profile's storage")
+  hostHeld = []
+  const before = toast.getHistory().length
+  // The app starts again within seconds: the answer is younger than a call can be out, so it waits till it's older.
+  clock.ahead = 44_950
+  const started = await windowOf("started")
+  await started.readHeldAnswers()
+  await settle()
+  assert.deepEqual(titles(before), [], "not yet: a window's call could still be out for it")
+  clock.ahead = 46_000
+  for (let turn = 0; turn < 100 && stored.size; turn++) await new Promise((resolve) => setTimeout(resolve, 10))
+  await settle()
+  assert.deepEqual(titles(before), ["Your answer wasn't sent"], "said by the window that started, once it's older, with nothing else asking")
+  assert.equal(stored.size, 0, "and taken out")
+  Date.now = realNow
+  // The window from before, still open, doesn't say it again.
+  await readHeldAnswers()
+  await settle()
+  assert.equal(toast.getHistory().length, before + 1, "said once")
+  Reflect.deleteProperty(globalThis, "localStorage")
+  legacy.liveSnapshot = reading
+  legacy.livePermission = permission
+  recovery.unlistLive([id])
+  answer = undefined
+}
+
 // Every way in.
 {
   const id = "door", epoch = "g1.doorroot0.a"
@@ -193,11 +407,11 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   answer = (asked) => snapshot(asked, epoch, 8)
   // SAFETY: a transfer as the switch sends it; this bridge reads only its id.
   const transfer = { id: "transfer-1", provider: "claude" } as never
-  await through("a transfer's answer", id, async () => { await submitTransfer(id, transfer) })
+  await through("a transfer's answer", id, async () => { await submitTransfer(personNow(), id, transfer) })
   answer = (asked) => snapshot(asked, epoch, 9)
   await through("an action acknowledged, read back", id, () => acknowledgeLiveAction(id, "action-1"))
   answer = undefined
-  await through("a reconnect's summary", id, () => recovery.hydrateLiveSummaries([summary(id, epoch, 7, { waitingOn: "Approve" })], true))
+  await through("a reconnect's summary", id, () => recovery.hydrateLiveSummaries([summary(id, epoch, 7, { waitingOn: "Approve" })], "reconnect"))
   await through("its owner gone", id, () => recovery.markLiveOwnerDisconnected([id]))
   // SAFETY: each step as its host event says it, with only the fields its handler reads for the conversation.
   await through("a move's step", id, () => threadMoveStepped(id, "move-1", { kind: "moved", conversations: [id] } as never))
@@ -206,7 +420,7 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   // SAFETY: as above.
   await through("a continue's step", id, () => threadContinueStepped(id, "op-1", { kind: "continued", cloudThread: "t-door" } as never))
   await through("a listing", id, () => recovery.listLive([summary(id, epoch, 8, { elsewhere: "another Mac", waitingOn: "Approve: run" })]))
-  await through("a boot's summary", "door-boot", () => recovery.hydrateLiveSummaries([summary("door-boot", epoch, 1)]))
+  await through("a boot's summary", "door-boot", () => recovery.hydrateLiveSummaries([summary("door-boot", epoch, 1)], { restore: personNow() }))
   acpStore.set({ activeKey: null })
   await through("an unlisting", id, () => recovery.unlistLive([id]))
   answer = undefined
@@ -317,7 +531,7 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   const target = kind === "fork" ? fork : source
   recovery.applyLiveSnapshot(snapshot(source, epoch, 1))
   const pending = kind === "transfer"
-    ? submitTransfer(source, { id: "identity-transfer", provider: "codex", text: "", attachments: [] })
+    ? submitTransfer(personNow(), source, { id: "identity-transfer", provider: "codex", text: "", attachments: [] })
     : recovery.readLive(fork, () => legacy.liveFork(source, { id: fork }))
   await settle()
   assert.equal(reads.length, 1, `${kind}: the read is out`)
@@ -394,7 +608,7 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   let starts = 0
   const send = async (failure: Error, requestId?: string) => {
     Object.assign(legacy, { liveStart: async () => { starts++; throw failure } })
-    const starting = beginStart({ cwd, harness: "fixture", projectDraft, blocks: [{ type: "user", text }], hiddenUserPrompt: null })
+    const starting = beginStart(personNow(), { cwd, harness: "fixture", projectDraft, blocks: [{ type: "user", text }], hiddenUserPrompt: null })
     answer = id => snapshot(id, "g1.project.a", 1)
     const files: import("../src/lib/types").PromptAttachment[] = []
     if (requestId) identifyMessage(files, requestId)

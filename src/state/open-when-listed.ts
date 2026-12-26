@@ -1,6 +1,5 @@
 import { acpStore } from "@/state/acp-state"
-import { inboxView } from "@/state/inbox-view"
-import { onWindowChange, unmoved, windowChanging } from "@/state/screen-origin"
+import { onWindowChange, windowChanging, type Origin } from "@/state/screen-origin"
 import { threadsStore } from "@/state/thread-store"
 import { viewerStore } from "@/state/viewer"
 
@@ -10,9 +9,9 @@ export type ListedOpenCause = "launch" | "reload" | "notification" | "link" | "m
 interface HeldOpen {
   id: string
   cause: ListedOpenCause
-  open: (id: string) => void
-  /** True while the person hasn't opened anything since the ask (`inboxView`'s intent). */
-  current: () => boolean
+  open: (id: string, by: Origin) => void
+  /** Where the ask came from: the person's while they haven't opened anything since it (`inboxView`'s intent). */
+  by: Origin
 }
 
 /** What the window does on its own at a start or a reload; the others are the person's asks. */
@@ -83,39 +82,40 @@ export interface PersonMoves {
 }
 
 /**
- * Whether the person moves the screen from here before an action that waits lands: an explicit open, or any change to
- * what's on screen the window didn't make, by the same rule that lets a held ask go.
+ * Whether the person moves the screen from here before an action of `by`'s that waits lands: an explicit open since
+ * `by` was taken, or any change to what's on screen the window didn't make, by the same rule that lets a held ask go.
  */
-export function personMoves(): PersonMoves {
-  const mine = unmoved()
+export function personMoves(by: Origin): PersonMoves {
   let changed = false
   const stop = watchScreen(() => (changed = true))
-  return { moved: () => changed || !mine(), stop }
+  return { moved: () => changed || !by.mine(), stop }
 }
 
 /**
- * Opens `id` with `open` if this window lists it; else holds it until it's listed (`openListed`). `current`: the
- * person's intent, when the ask claimed it before something it awaited; by default a person's ask claims it now, and
- * a restore only notes it, so it doesn't count as the person's open.
+ * Opens `id` with `open` if this window lists it; else holds it until it's listed (`openListed`), handing `open` the
+ * ask's origin, `ask`. A person's ask claims their intent as it's made (`inboxView.pendingOpen`); a restore only notes it
+ * (`personNow`), so it doesn't count as the person's open and gives way to whatever they open after. Either is taken
+ * where the ask began, before anything it awaited.
  */
-export function openWhenListed(id: string, cause: ListedOpenCause, open: (id: string) => void, current?: () => boolean): void {
+export function openWhenListed(ask: Origin, id: string, cause: ListedOpenCause, open: (id: string, by: Origin) => void): void {
   const restoring = restores.has(cause)
-  if (restoring && held && !restores.has(held.cause) && held.current()) return
-  const mine = current ?? (restoring ? inboxView.unmoved() : inboxView.pendingOpen())
+  if (restoring && held && !restores.has(held.cause) && held.by.mine()) return
   letGo()
   if (acpStore.get().conversations[id]) {
-    if (mine()) open(id)
+    if (ask.mine()) open(id, ask)
     return
   }
-  hold({ id, cause, open, current: mine })
+  hold({ id, cause, open, by: ask })
 }
 
 /**
- * The person typed in a composer or sent: they're at work where they are, and a held ask is let go. Not when the window
- * makes the send, as an older action of theirs lands after the ask (`landing`): the newer ask still stands.
+ * The person typed in a composer or sent: they're at work where they are, and a held ask is let go. Not when the send
+ * is the window's, as an older action of theirs lands after the ask (`Origin`): the newer ask still stands.
  */
-export function personActed(): void {
-  if (held && !windowChanging()) letGo()
+export function personActed(by: Origin): void {
+  by.apply(() => {
+    if (held && !windowChanging()) letGo()
+  })
 }
 
 /** Called once a listing is taken in: the held ask it names is opened, if the person hasn't moved since. */
@@ -123,7 +123,7 @@ export function openListed(): void {
   const ask = held
   if (!ask || !acpStore.get().conversations[ask.id]) return
   letGo()
-  if (ask.current()) ask.open(ask.id)
+  if (ask.by.mine()) ask.open(ask.id, ask.by)
 }
 
 /** The ask still held: what the window's own restore gives way to, and what its tests read. */

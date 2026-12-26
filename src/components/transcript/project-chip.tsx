@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import { useEffect, useRef, useState } from "react"
 import { ChevronDownIcon, FolderIcon, FolderOpenIcon, MessageCircleIcon, SearchIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -82,7 +83,7 @@ function ProjectMenu({ cwd, children }: { cwd: string | undefined; children: Rea
     setOpen(false)
     const project = projects[at]
     if (project) {
-      if (project.path !== cwd) void moveDraft(() => actions.newConversationIn(project.path))
+      if (project.path !== cwd) void moveDraft(() => actions.newConversationIn(claimOpen(), project.path))
       return
     }
     actionsList[at - projects.length]?.run()

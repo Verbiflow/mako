@@ -54,11 +54,13 @@ async function desk(t: TestContext, independent = false) {
   const operations: { op: string; passive: boolean }[] = []
   const updates: Parameters<FinWindow["update"]>[0][] = []
   const removed: string[] = []
-  const state = { origin: row.session, wrongSession: false, missing: false, afterLookup: async () => {}, beforeRead: async () => {}, beforeLookup: async () => {} }
+  const state = { origin: row.session, wrongSession: false, missing: false, afterLookup: async () => {}, beforeRead: async () => {}, beforeLookup: async () => {}, beforeAnswer: async () => {} }
   const events: RuntimeEvent[] = []
   const listeners = new Set<(event: HostEvent) => void>()
   const notify = (event: HostEvent) => { for (const listener of listeners) listener(event) }
   const lookups: string[] = []
+  /** The answers the owner took, by conversation and approval. */
+  const permissions: string[] = []
   const page = (listed: ListedSession): LiveSnapshot => ({
     ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
     requests: [], permissions: [], base: null, blocks: [{ type: "text", text: "Live history", id: "answer" }],
@@ -74,6 +76,11 @@ async function desk(t: TestContext, independent = false) {
       if (channel === "mako:live-fin") {
         await state.beforeLookup()
         return encodeRuntimeValue(finLocation(row, agents, String(args[1])))
+      }
+      if (channel === "mako:live-permission") {
+        await state.beforeAnswer()
+        permissions.push(`${id} ${String(args[1])}`)
+        return encodeRuntimeValue(null)
       }
       const agent = agents.find((agent) => agent.child.conversation === id)
       const value = id === parent ? snapshot : agent && { ...page(childRow(agent.child)), revision: state.wrongSession ? 1 : 2, ...(state.wrongSession && { sessionId: randomUUID() }), parent: { thread: row.thread, session: state.origin } }
@@ -141,7 +148,7 @@ async function desk(t: TestContext, independent = false) {
   })
   const key = { account: "account", device: mac, generation: 1, thread: row.thread, session: row.session, conversation: parent, harness: row.harness }
   const locations = agents.flatMap(({ child }) => finLocation(row, agents, child.thread) ?? [])
-  return { listeners, notify, lookups, rows, key, locations, operations, updates, removed, state, row, own, agents, parent, first, events, copies, calls, bridge, watched, mac, get router() { return router },
+  return { listeners, notify, lookups, permissions, windows, root, rows, key, locations, operations, updates, removed, state, row, own, agents, parent, first, events, copies, calls, bridge, watched, mac, get router() { return router },
     change(event: AccountListHeard["event"]) { hear({ seq: ++seq, event }) },
     /** `meanwhile` is what another build does to the files between the two hosts. */
     restart: async (meanwhile?: (folder: string) => Promise<void>) => { await router.dispose(); await meanwhile?.(root); router = await launch() },
@@ -234,6 +241,86 @@ test("Fin routes are kept apart from the conversations, and what an older build 
     await writeFile(join(folder, "fin-routes.json"), JSON.stringify(routes))
   })
   assert.equal((await d.bridge.remoteFin(d.parent, d.first.thread).catch(() => undefined))?.session.id, undefined, "routes an older build has since let go don't come back")
+})
+
+// A Fin's conversation isn't kept by the host, which knows it again only once something opens it through its parent:
+// what a stopped host was sending to it goes as the host starts, opened as a window would, with its device up or off
+// (review-f5-delta2: such an answer was let go as "no longer listed here").
+for (const device of ["up", "off"] as const)
+  test(`an answer a stopped host was sending to a Fin goes again as the host starts, with the Fin's device ${device}, though nothing opened the Fin`, async (t) => {
+    const d = await desk(t)
+    d.router.finRoster(d.key, d.locations, { revision: 1 })
+    const fin = d.first
+    let asked = false
+    const taking = Promise.withResolvers<void>()
+    d.state.beforeAnswer = () => ((asked = true), taking.promise)
+    await d.restart(async (folder) => {
+      if (device === "off") d.off()
+      await writeFile(join(folder, "kept-answers.json"), JSON.stringify({ version: 1, answers: [{
+        owner: "d-" + d.mac, account: "account", device: d.windows, conversationId: fin.conversation, channel: "mako:live-permission",
+        args: [fin.conversation, "approval", { kind: "choice", optionId: "allow" }], correlationId: randomUUID(), operationId: randomUUID(),
+        fin: { parent: d.parent, thread: fin.thread },
+      }] }))
+    })
+    if (device === "off") {
+      await t.waitFor(() => assert.ok(d.router.has(fin.conversation)), { timeout: 3_000 })
+      assert.deepEqual(d.permissions, [], "its device is off")
+      await d.back()
+    }
+    // Held as it goes again, it's kept as the Fin's, so a host that stops again opens it the same way.
+    await t.waitFor(() => assert.ok(asked, "the Fin's owner is asked"), { timeout: 3_000 })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.deepEqual(JSON.parse(await readFile(join(d.root, "kept-answers.json"), "utf8")).answers.map((kept: { fin?: unknown }) => kept.fin),
+      [{ parent: d.parent, thread: fin.thread }])
+    taking.resolve()
+    await t.waitFor(() => assert.deepEqual(d.permissions, [`${fin.conversation} approval`]), { timeout: 3_000 })
+    await t.waitFor(async () => assert.deepEqual(JSON.parse(await readFile(join(d.root, "kept-answers.json"), "utf8")).answers, []), { timeout: 3_000 })
+  })
+
+// A Fin the starting host can't open (its device off, no routes saved for it) while its parent is listed: the answer
+// waits for it, and goes once something opens the Fin (`#registerFin`).
+test("an answer a stopped host was sending to a Fin it can't open yet waits, and goes once a window opens the Fin", async (t) => {
+  const d = await desk(t)
+  const fin = d.first
+  const kept = async () => JSON.parse(await readFile(join(d.root, "kept-answers.json"), "utf8")).answers
+  await d.restart(async (folder) => {
+    d.off()
+    await writeFile(join(folder, "kept-answers.json"), JSON.stringify({ version: 1, answers: [{
+      owner: "d-" + d.mac, account: "account", device: d.windows, conversationId: fin.conversation, channel: "mako:live-permission",
+      args: [fin.conversation, "approval", { kind: "choice", optionId: "allow" }], correlationId: randomUUID(), operationId: randomUUID(),
+      fin: { parent: d.parent, thread: fin.thread },
+    }] }))
+  })
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(d.router.has(fin.conversation), false, "the Fin couldn't be opened")
+  assert.equal((await kept()).length, 1, "the answer waits for its Fin, not let go")
+  assert.deepEqual(d.permissions, [])
+  await d.back()
+  // A window opens the Fin once its device is back.
+  await t.waitFor(async () => assert.equal((await d.bridge.remoteFin(d.parent, fin.thread).catch(() => null))?.session.id, fin.conversation), { timeout: 3_000 })
+  await t.waitFor(() => assert.deepEqual(d.permissions, [`${fin.conversation} approval`]), { timeout: 3_000 })
+  await t.waitFor(async () => assert.deepEqual(await kept(), []), { timeout: 3_000 })
+})
+
+test("an answer a stopped host was sending to a Fin it can't open yet is let go once the Fin's parent is no longer listed", async (t) => {
+  const d = await desk(t)
+  const fin = d.first
+  const kept = async () => JSON.parse(await readFile(join(d.root, "kept-answers.json"), "utf8")).answers
+  await d.restart(async (folder) => {
+    d.off()
+    await writeFile(join(folder, "kept-answers.json"), JSON.stringify({ version: 1, answers: [{
+      owner: "d-" + d.mac, account: "account", device: d.windows, conversationId: fin.conversation, channel: "mako:live-permission",
+      args: [fin.conversation, "approval", { kind: "choice", optionId: "allow" }], correlationId: randomUUID(), operationId: randomUUID(),
+      fin: { parent: d.parent, thread: fin.thread },
+    }] }))
+  })
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal((await kept()).length, 1, "it waits for its Fin while the parent is listed")
+  // The parent leaves the list: nothing can open its Fin here now, so the answer goes with it, and off the disk.
+  d.rows.length = 0
+  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+  await t.waitFor(async () => assert.deepEqual(await kept(), []), { timeout: 3_000 })
+  assert.deepEqual(d.permissions, [])
 })
 
 test("a confirmed live lookup persists independently of whether its native copy has arrived", async (t) => {

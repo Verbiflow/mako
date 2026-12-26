@@ -63,6 +63,7 @@ async function check() {
       const t = await import('/src/state/threads.ts');
       const v = await import('/src/state/thread-viewing.ts');
       const tabs = await import('/src/state/thread-tabs.ts');
+      const {personNow} = await import('/src/state/screen-origin.ts');
       const base = {harness:'codex', cwd:'/fixture/project', updatedAt:new Date().toISOString()};
       const internal = {...base, path:'/fixture/internal.jsonl', nativeId:'internal', title:'Guardian review', nativeAgent:{kind:'internal-review', source:'guardian_review', role:'guardian'}};
       const worker = {...base, path:'/fixture/worker.jsonl', nativeId:'worker', title:'Guardian worker conversation', nativeAgent:{kind:'agent', role:'guardian'}};
@@ -76,7 +77,7 @@ async function check() {
       window.mako.threadRun = async () => null;
       window.mako.followThread = async () => {};
       window.mako.unfollowThread = async () => {};
-      window.reviewFixture = {t,v,tabs,internal,worker,unknown,stale};
+      window.reviewFixture = {t,v,tabs,internal,worker,unknown,stale,personNow};
       t.applyThreads(refs);
       return true;
     })()`)
@@ -92,8 +93,8 @@ async function check() {
       try {
         result = await reader.webContents.executeJavaScript(`(async () => {
         const {installMockBridge}=await import('/src/dev/mock-bridge.ts');installMockBridge();
-        const t=await import('/src/state/threads.ts'),v=await import('/src/state/thread-viewing.ts'),tabs=await import('/src/state/thread-tabs.ts');
-        const f={t,v,tabs,unknown:{harness:'codex',cwd:'/fixture/project',updatedAt:new Date().toISOString(),title:'Unknown source conversation'}};
+        const t=await import('/src/state/threads.ts'),v=await import('/src/state/thread-viewing.ts'),tabs=await import('/src/state/thread-tabs.ts'),{personNow}=await import('/src/state/screen-origin.ts');
+        const f={t,v,tabs,personNow,unknown:{harness:'codex',cwd:'/fixture/project',updatedAt:new Date().toISOString(),title:'Unknown source conversation'}};
         const d=await import('/src/state/drafts.ts'),owners=await import('/src/state/thread-store.ts');
         const before=window.mako.pageThread,results=[],races=[];
         const setup=(kind,suffix,sessionId)=>{
@@ -152,7 +153,7 @@ async function check() {
           const oldToken=f.t.threadsStore.get().viewing.loadingEarlier;
           if(mode==='retire')f.t.applyThreadRef({...placed,nativeAgent:{kind:'internal-review',source:'guardian_review',role:'guardian'}});
           else if(mode!=='failure'&&mode!=='same-overlap')await f.v.loadReleasedThreadTurn(ref.path,'released');
-          if(mode==='offscreen')f.v.threadViewingActions.closeViewer();
+          if(mode==='offscreen')f.v.threadViewingActions.closeViewer(f.personNow());
           let newer,newToken;
           if((mode==='overlap'||mode==='same-overlap')){
             await f.v.readThreadForPane(ref.path);phase='new';
@@ -370,7 +371,7 @@ async function check() {
       console.log("PASS rail/search preserve worker and unknown source")
     }
     if (!only || only === "open") {
-      await evaluate("reviewFixture.t.threads.view(reviewFixture.stale,'native').then(()=>true)")
+      await evaluate("reviewFixture.t.threads.view(reviewFixture.personNow(),reviewFixture.stale,'native').then(()=>true)")
       await frame()
       assert.equal(await evaluate("reviewFixture.t.threadsStore.get().viewing?.ref.path === reviewFixture.internal.path"), false, "stale direct open cannot keep internal review in the viewer")
       assert.equal(await evaluate("reviewFixture.tabs.threadTabsStore.get().tabs.includes(reviewFixture.internal.path)"), false, "stale internal opened tab retired")
@@ -387,10 +388,10 @@ async function check() {
       await evaluate(`(() => {const f=reviewFixture;f.v.rememberThread(f.v.viewedThread({ref:f.stale,entries:[]}));f.tabs.openThreadTab(f.stale.path);f.t.threadsStore.set({viewing:f.v.viewedThread({ref:f.stale,entries:[]})});f.t.applyThreads([f.internal,f.worker,f.unknown]);return true})()`)
       assert.equal(await evaluate("reviewFixture.t.threadsStore.get().viewing?.ref.path === reviewFixture.internal.path"), false, "rehydration retires a restored internal view too")
     }
-    await evaluate("reviewFixture.t.threads.view(reviewFixture.worker,'native').then(()=>true)")
+    await evaluate("reviewFixture.t.threads.view(reviewFixture.personNow(),reviewFixture.worker,'native').then(()=>true)")
     await until("document.body.textContent.includes('Ordinary worker prompt')", "real worker transcript")
     assert.equal(await evaluate("reviewFixture.t.threadsStore.get().viewing.ref.nativeAgent.kind"), "agent")
-    await evaluate("reviewFixture.t.threads.view(reviewFixture.internal).then(()=>true)")
+    await evaluate("reviewFixture.t.threads.view(reviewFixture.personNow(),reviewFixture.internal).then(()=>true)")
     assert.equal(await evaluate("reviewFixture.t.threadsStore.get().viewing.ref.path"), "/fixture/worker.jsonl", "a known internal open cannot displace an unrelated worker")
     await evaluate("reviewFixture.t.applyThreadRef(reviewFixture.internal); true")
     assert.equal(await evaluate("reviewFixture.t.threadsStore.get().viewing.ref.path"), "/fixture/worker.jsonl", "a late internal update cannot close another conversation")

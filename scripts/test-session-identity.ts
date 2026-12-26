@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { acpForThread, acpStore } from "../src/state/acp-state.ts"
 import { applyLiveSnapshot, applyLiveBatch, hydrateLiveSummaries } from "../src/state/live-recovery.ts"
+import { personNow } from "../src/state/screen-origin"
 import { canonicalThreadRefs, selectAcpPresence, selectSessionOwners } from "../src/state/acp-presence.ts"
 import { threadStatus } from "../src/state/thread-status.ts"
 import { threadsStore } from "../src/state/thread-store.ts"
@@ -50,7 +51,7 @@ const questionControl = {...snapshot.control!,questions:[{id:randomUUID(),bindin
 applyLiveSnapshot({...snapshot,revision:6,session:{...snapshot.session,status:"closed"},control:questionControl})
 assert.equal(acpForThread(acpStore.get(),alias)?.key,id,"A closed native process cannot hide saved session questions")
 acpStore.set({activeKey:null,conversations:{}})
-hydrateLiveSummaries([{...snapshot,session:{...snapshot.session,status:"closed"},hasSessionQuestions:true}])
+hydrateLiveSummaries([{...snapshot,session:{...snapshot.session,status:"closed"},hasSessionQuestions:true}], { restore: personNow() })
 assert.equal(acpForThread(acpStore.get(),alias)?.key,id,"The lightweight restart summary must permit question hydration from the history row")
 const grok: ThreadRef = { harness: "grok", nativeId: "grok-1", path: "/grok/session/updates.jsonl" }
 const codex: ThreadRef = { harness: "codex", nativeId: "codex-1", path: "/codex/rollout-codex-1.jsonl" }
@@ -59,7 +60,7 @@ hydrateLiveSummaries([{
   session: { ...snapshot.session, harness: "codex", nativeId: codex.nativeId, status: "closed", title: "Remember the codeword" },
   threadPath: codex.path, nativePaths: [grok.path, original.path, codex.path],
   revision: 1, createdAt: 1, hasSessionQuestions: false,
-}])
+}], { restore: personNow() })
 assert.deepEqual(selectAcpPresence(acpStore.get()), [], "A closed conversation is not a live row")
 assert.deepEqual(canonicalThreadRefs([grok, original, { ...codex, title: "Remember this codeword for later: …" }], selectSessionOwners(acpStore.get()), []), [{ ...codex, title: "Remember the codeword" }], "A closed conversation that moved across harnesses is still one row, its current session under its own name")
 const root = await mkdtemp(join(tmpdir(), "mako-identity-"))

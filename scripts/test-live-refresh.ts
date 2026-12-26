@@ -8,6 +8,7 @@ import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 import { isHostReadTimeout } from "../src/lib/quiet-retry"
 import { HostCallTimeoutError, interruptionWords, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import type { LiveSnapshot, LiveStartOptions } from "@mako/host/contracts/live-conversations"
+import { personNow } from "../src/state/screen-origin"
 
 Object.defineProperty(globalThis, "window", { value: {}, configurable: true })
 const { installMockBridge } = await import("../src/dev/mock-bridge")
@@ -95,10 +96,10 @@ try {
       if (++reads === 1) return opening.promise
       return { ...first, revision: 2 }
     })
-    acp.activate(id)
+    acp.activate(personNow(), id)
     for (let i = 0; i < 32; i++) {
-      acp.activate(other)
-      acp.activate(id)
+      acp.activate(personNow(), other)
+      acp.activate(personNow(), id)
     }
     assert.equal(requests.mock.callCount(), 2, "repeated switches share both outstanding reads")
     assert.equal(acpStore.get().conversations[id]?.blocks, original)
@@ -112,10 +113,10 @@ try {
     requests.mock.restore()
 
     const failure = mock.method(getMako(), "liveSnapshot", async () => { throw slow })
-    acp.activate(other, false)
-    acp.activate(id)
-    acp.activate(other, false)
-    acp.activate(id)
+    acp.activate(personNow(), other, false)
+    acp.activate(personNow(), id)
+    acp.activate(personNow(), other, false)
+    acp.activate(personNow(), id)
     await tick()
     assert.equal(failure.mock.callCount(), 2, "a persistent outage stops after the replacement")
     retryLiveRead(id)
@@ -127,13 +128,13 @@ try {
     failure.mock.restore()
 
     const current = mock.method(getMako(), "liveSnapshot", async () => ({ ...first, revision: 4 }))
-    acp.activate(id)
-    acp.activate(other, false)
-    acp.activate(id)
+    acp.activate(personNow(), id)
+    acp.activate(personNow(), other, false)
+    acp.activate(personNow(), id)
     await tick()
     assert.equal(current.mock.callCount(), 1, "a successful read also answers the return")
     current.mock.restore()
-    acp.deactivate()
+    acp.deactivate(personNow())
   }
 
   // A move can withdraw the row and list the same conversation ID on a new device before the old read fails.
@@ -146,19 +147,19 @@ try {
     const requests = mock.method(getMako(), "liveSnapshot", async () => second)
     requests.mock.mockImplementationOnce(() => old.promise)
     listLive([first])
-    acp.activate(id)
+    acp.activate(personNow(), id)
     const retired = hydrateLive(id)
     unlistLive([id])
     listLive([second])
-    acp.activate(id)
-    if (!visible) acp.deactivate()
+    acp.activate(personNow(), id)
+    if (!visible) acp.deactivate(personNow())
     old.reject(new Error("The previous owner no longer holds this conversation"))
     assert.equal(await retired, false, "a caller of the retired read cannot act on a new owner's answer")
     await tick()
     assert.equal(requests.mock.callCount(), visible ? 2 : 1, "only an open re-listed Session needs a new snapshot")
     assert.equal(acpStore.get().conversations[id]?.hydrated, visible)
     requests.mock.restore()
-    acp.deactivate()
+    acp.deactivate(personNow())
   }
 
   // The device came back while its copy was still being checked. The old connection's refusal
@@ -172,9 +173,9 @@ try {
     const offline = Promise.withResolvers<typeof owner>()
     const requests = mock.method(getMako(), "liveSnapshot", async () => owner)
     requests.mock.mockImplementationOnce(() => offline.promise)
-    acp.activate(id)
+    acp.activate(personNow(), id)
     if (listed) listLive([owner])
-    else hydrateLiveSummaries([], true)
+    else hydrateLiveSummaries([], "reconnect")
     const reconnect = hydrateLive(id)
     offline.reject(new Error(interruptionWords({ interruption: "device", unconfirmed: false })))
     assert.ok(await reconnect, "a remote conversation survives reconnect even outside the local boot list")
@@ -184,7 +185,7 @@ try {
     assert.ok(current?.hydrated && !current.copy)
     assert.equal(current.revision, owner.revision, "the live owner's revision supersedes the copy's timestamp")
     requests.mock.restore()
-    acp.deactivate()
+    acp.deactivate(personNow())
   }
 
   const { store, actions } = await import("../src/state/session")
@@ -299,7 +300,7 @@ try {
   assert.equal(store.get().workspaceOwner, undefined)
   assert.equal(store.get().git, undefined, "a reselected peer tab checks its grant again even at the same path")
   tabsStore.set(savedTabs)
-  acp.deactivate()
+  acp.deactivate(personNow())
   const { github, githubStore } = await import("../src/state/github")
   const root = "/same"
   const repository = await getMako().githubStatus()
@@ -754,7 +755,7 @@ try {
       if (calls === 2) throw new Error("The conversation's record is unreadable")
       return Promise.withResolvers<LiveSnapshot | null>().promise
     })
-    const starting = beginStart({ cwd: "/fixture", harness: providers[0]!, blocks: [{ type: "user", text: "Start here" }], hiddenUserPrompt: null })
+    const starting = beginStart(personNow(), { cwd: "/fixture", harness: providers[0]!, blocks: [{ type: "user", text: "Start here" }], hiddenUserPrompt: null })
     const id = starting.key
     const launched = launch(starting, {}, "Start here")
     for (let i = 0; i < 400 && calls < 1; i++) await new Promise((resolve) => setTimeout(resolve, 5))
@@ -875,7 +876,7 @@ try {
       asked = options
       return answer.promise
     })
-    const starting = beginStart({ cwd: "/fixture", harness, blocks: [{ type: "user", text: "Start here" }], hiddenUserPrompt: null })
+    const starting = beginStart(personNow(), { cwd: "/fixture", harness, blocks: [{ type: "user", text: "Start here" }], hiddenUserPrompt: null })
     const id = starting.key
     stagePrompt(id, { id: "follow-up", text: "And then this", attachments: [] })
     const launched = launch(starting, {}, "Start here")
@@ -932,7 +933,7 @@ try {
       asked = options
       return answer.promise
     })
-    const starting = beginStart({ cwd: "/fixture", harness, blocks: [{ type: "user", text: "Steer here" }], hiddenUserPrompt: null })
+    const starting = beginStart(personNow(), { cwd: "/fixture", harness, blocks: [{ type: "user", text: "Steer here" }], hiddenUserPrompt: null })
     const id = starting.key
     const steerId = "00000000-0000-4000-8000-00000000057e"
     stagePrompt(id, { id: steerId, text: "Steer it this way", attachments: [] })

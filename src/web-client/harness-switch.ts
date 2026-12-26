@@ -1,3 +1,4 @@
+import type { Origin } from "@/state/screen-origin"
 import { cloudHold } from "@/state/cloud-recovery"
 import { useEffect, useState } from "react"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
@@ -81,10 +82,10 @@ function withOwn(found: readonly PlaceHarness[], harness: string): PlaceHarness[
 /**
  * The person's message, carried onto another harness: the Thread goes on there with its whole conversation, as the
  * desk's composer sends one when its harness changed (`acp.handoff`, `mako:live-transfer` on the Thread's owner). A
- * cloud Thread's machine is woken first, as a message to it is.
+ * cloud Thread's machine is woken first, as a message to it is, so it goes as `by`, taken as the person sent it.
  */
-export async function continueOnHarness(target: SendTarget, harness: string, text: string, attachments: PromptAttachment[]): Promise<boolean> {
+export async function continueOnHarness(by: Origin, target: SendTarget, harness: string, text: string, attachments: PromptAttachment[]): Promise<boolean> {
   if (target.cloudThread) await wakeThread(target.cloudThread, target.conversation)
   if (cloudHold(target.conversation)) return false
-  return acp.handoff(harness, text, attachments)
+  return acp.handoff(by, harness, text, attachments)
 }

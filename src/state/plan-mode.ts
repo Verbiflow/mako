@@ -24,7 +24,7 @@ import {
 import { draftText, rememberDraft, rememberDraftPlan } from "@/state/drafts"
 import { answerLiveApproval } from "@/state/live-approvals"
 import { personMoves } from "@/state/open-when-listed"
-import { landsLater } from "@/state/screen-origin"
+import { personNow } from "@/state/screen-origin"
 import { shownMode, switchLiveMode, useSwitching } from "@/state/live-mode"
 import {
   planChoiceStore,
@@ -480,8 +480,9 @@ function assertBuildable(plan: ProposedPlan): void {
  */
 export async function buildPlan(source: PlanSource, plan: ProposedPlan): Promise<void> {
   assertBuildable(plan)
-  // Its request goes once plan mode is off and the build is claimed, seconds later on a slow link (`landsLater`).
-  const land = landsLater()
+  // Its request goes once plan mode is off and the build is claimed, seconds later on a slow link: as the person's
+  // while they opened nothing since (`Origin`).
+  const by = personNow()
   const conversation = sourceConversation(acpStore.get(), source)
   const approval = planApproval(conversation, plan)
   if (conversation && approval?.implementsPlan) {
@@ -500,11 +501,11 @@ export async function buildPlan(source: PlanSource, plan: ProposedPlan): Promise
   if (context.control.kind !== "none") await setPlanMode(context, false)
   const request = appendPlanContext(proposedPlanReply(plan, "implement"), [plan])
   const sent = conversation
-    ? await buildOnce(plan, { conversation: conversation.key }, () => land(() => {
-        if (acpStore.get().activeKey !== conversation.key) acp.activate(conversation.key, false)
-        return acp.send(request)
-      }))
-    : ref ? await buildOnce(plan, { thread: ref.path }, () => land(() => threads.reply(ref, request, []))) : false
+    ? await buildOnce(plan, { conversation: conversation.key }, () => {
+        if (acpStore.get().activeKey !== conversation.key) acp.activate(by, conversation.key, false)
+        return acp.send(by, request)
+      })
+    : ref ? await buildOnce(plan, { thread: ref.path }, () => threads.reply(by, ref, request, [])) : false
   if (!sent) throw new Error("The implementation request was not sent.")
 }
 
@@ -543,6 +544,8 @@ export function recordSentPlanBuilds(text: string, plans: readonly ProposedPlan[
  */
 export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPlan): Promise<void> {
   assertBuildable(plan)
+  // The press's own origin, taken before the stop it waits on (`personMoves`).
+  const by = personNow()
   // A window that routes (the web desk) draws none of the desktop's new tabs: refused before the planning turn stops.
   if (windowRoutesStore.get().routes) throw new Error("This window can't open a new session beside it. Build it here instead.")
   const conversation = sourceConversation(acpStore.get(), source)
@@ -554,7 +557,7 @@ export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPl
   const place = target ? outOfPlan(thread, target, conversation) : thread
   // Stopping a running turn takes seconds on a slow link. It stops that conversation by its key, so nothing here moves
   // the screen; whatever the person opens meanwhile stays, and the build waits as a new tab beside the plan's Thread.
-  const person = personMoves()
+  const person = personMoves(by)
   try {
     if (conversation?.kind === "live" && (conversation.session.status === "running" || conversation.permission))
       await acp.cancelConversation(conversation.key)
@@ -562,7 +565,7 @@ export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPl
     person.stop()
   }
   const shown = !person.moved()
-  const draft = shown ? showDraftBeside(place) : keepDraftBeside(place)
+  const draft = shown ? showDraftBeside(by, place) : keepDraftBeside(place)
   const key = sessionDraftKey(draft)
   if (!key) throw new Error("The draft beside this Thread didn't open.")
   // Plan mode stays off where the tab will start, shown now or opened later.

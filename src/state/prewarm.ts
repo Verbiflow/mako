@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { getMako } from "@/lib/bridge"
 import { acpStore, activeAcp, activeLiveAcp } from "@/state/acp-state"
@@ -42,7 +43,7 @@ function due(key: string, now: number, every = PREWARM_EVERY_MS): boolean {
  */
 export function noteComposing(text: string, now = Date.now()): void {
   // The person is writing where they are: an open the window held for its listing doesn't take the screen from them.
-  personActed()
+  personActed(personNow())
   if (!text.trim()) {
     // Nothing written: the next draft is timed from its own first key.
     composingSince.clear()

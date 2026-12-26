@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { IconAction } from "@/components/ui/kit"
 import { ShareButton } from "@/components/share/share-button"
 import { StillMark } from "@/components/transcript/message-avatar"
@@ -96,7 +97,7 @@ export function StageStrip({
                 size="xs"
                 disabled={!canSplit}
                 data-on={hasSecondPane && split === "right"}
-                onClick={() => viewer.splitPane("right")}
+                onClick={() => viewer.splitPane(personNow(), "right")}
               >
                 <Columns2Icon />
               </IconAction>
@@ -105,7 +106,7 @@ export function StageStrip({
                 size="xs"
                 disabled={!canSplit}
                 data-on={hasSecondPane && split === "down"}
-                onClick={() => viewer.splitPane("down")}
+                onClick={() => viewer.splitPane(personNow(), "down")}
               >
                 <Rows2Icon />
               </IconAction>
@@ -115,7 +116,7 @@ export function StageStrip({
               label="Close pane"
               size="xs"
               className="m-1"
-              onClick={() => closeWorkbenchPane(pane.id)}
+              onClick={() => closeWorkbenchPane(personNow(), pane.id)}
             >
               <XIcon />
             </IconAction>
@@ -169,11 +170,11 @@ export function StageStrip({
               }
               onMouseDown={(event) => {
                 if (event.button === 0 && event.detail > 0) {
-                  viewer.activate(pane.id, id)
+                  viewer.activate(personNow(), pane.id, id)
                 }
               }}
               onClick={(event) => {
-                if (event.detail === 0) viewer.activate(pane.id, id)
+                if (event.detail === 0) viewer.activate(personNow(), pane.id, id)
               }}
               onKeyDown={(event) => {
                 if (
@@ -197,7 +198,7 @@ export function StageStrip({
                             pane.tabIds.length
                         ]
                 if (!next) return
-                viewer.activate(pane.id, next)
+                viewer.activate(personNow(), pane.id, next)
                 const list = event.currentTarget.closest('[role="tablist"]')
                 requestAnimationFrame(() => {
                   list
@@ -208,7 +209,7 @@ export function StageStrip({
                 })
               }}
               onAuxClick={(event) => {
-                if (!agent && event.button === 1) viewer.closeTab(pane.id, id)
+                if (!agent && event.button === 1) viewer.closeTab(personNow(), pane.id, id)
               }}
               onDoubleClick={() => {
                 if (!agent) viewer.pin(id)
@@ -232,7 +233,7 @@ export function StageStrip({
               <button
                 type="button"
                 aria-label={`Close ${title}`}
-                onClick={() => viewer.closeTab(pane.id, id)}
+                onClick={() => viewer.closeTab(personNow(), pane.id, id)}
                 className={cn(
                   "pressable -ml-1 flex size-5 shrink-0 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground",
                   active

@@ -2,10 +2,11 @@ import { toast } from "sonner"
 import { inboxModel, inboxView, inboxViewStore, openInboxItem } from "@/state/inbox"
 import { stage } from "@/state/stage"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 
 /** The Inbox in the main pane, over the conversation, and the first item ready for Enter. */
 export function openInbox(): void {
-  viewer.showAgent()
+  viewer.showAgent(personNow())
   stage.showChat()
   inboxView.open()
   requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-inbox-item]")?.focus())

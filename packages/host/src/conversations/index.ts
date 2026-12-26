@@ -2,6 +2,7 @@ import { copyRefusals } from "../contracts/copy-history.js"
 import { WorkspaceLog } from "../base/workspace-log.js"
 import { readLastSleep } from "../base/machine-sleep.js"
 import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
+import type { AnswerOf, HeldAnswer } from "../contracts/held-answers.js"
 import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "../contracts/synced-project.js"
 import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
 export { ProjectSync, publishedProject, publicationMismatch } from "./project-sync.js"
@@ -1161,6 +1162,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 }
 
 interface ConversationMethodsDeps {
+  /** The answers held for devices this computer can't reach now, after taking `cancel` back (`HeldAnswers`). */
+  heldAnswers?(cancel?: AnswerOf): Promise<HeldAnswer[]>
   workspacePermission?: WorkspacePermission
   savedWorktree?(request: SavedWorktreeRequest): Promise<SavedWorktreeReply | null>
   projectSync?: ProjectSync
@@ -1591,6 +1594,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-permission", (id: string, requestId: string, response: LivePermissionResponse) =>
     live.permission(id, requestId, response)
   )
+  // What this host holds for devices it can't reach, for a window that stopped waiting or came back; taking one back first.
+  methods.handle("mako:held-answers", (cancel?: AnswerOf) => deps.heldAnswers?.(cancel) ?? [])
   methods.handle("mako:live-mode", (id: string, modeId: string) => live.setMode(id, modeId))
   // Cancel the wait at admission. By the time the provider answers a newer turn may have armed another.
   const stopped = (id: string) => conversations.agents?.threadStopped(id, "stop")

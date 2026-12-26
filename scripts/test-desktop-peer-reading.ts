@@ -65,6 +65,7 @@ import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
 import { withheldFile } from "@mako/host/contracts/git-workspace-search"
 import { viewer, viewerStore } from "../src/state/viewer"
+import { personNow } from "../src/state/screen-origin"
 import { readTranscriptFile, readTranscriptMedia, forgetTranscriptFiles } from "../src/state/transcript-media"
 import { readAgain, readAgainCount, readBeganAt, transcriptOwner } from "../src/state/transcript-owner"
 import { acpStore } from "../src/state/acp-state"
@@ -2679,7 +2680,7 @@ test("a later window and a restarted desktop see the exact refusal until a confi
     acpStore.set({ activeKey })
     unlistLive([id])
   })
-  hydrateLiveSummaries([first])
+  hydrateLiveSummaries([first], { restore: personNow() })
   const held = () => acpStore.get().conversations[id]
   const closed = held()
   assert.ok(closed?.kind === "live" && closed.readRefusal === "sharing" && !closed.hydrated)
@@ -2843,32 +2844,32 @@ test("the viewer requests workspace access for a click, never an inline load or 
   const count = reads()
   assert.ok((await readTranscriptFile({ liveId: id, path })).withheld)
   assert.equal(reads(), count)
-  await viewer.open(path, 7, undefined, id)
+  await viewer.open(personNow(), path, 7, undefined, id)
   assert.equal(viewerStore.get().file?.contents, "dirty")
   assert.equal(viewerStore.get().line, 7)
   await viewer.refresh(path)
   assert.equal(reads(), count + 1)
   const recorded = join(d.row.folder!, "note.md")
   snapshot.blocks.push({ type: "tool", id: "record", status: "completed", effects: [{ kind: "write", path: recorded, content: "original" }] })
-  await viewer.open(recorded, undefined, undefined, id)
+  await viewer.open(personNow(), recorded, undefined, undefined, id)
   assert.equal(viewerStore.get().file?.contents, "original")
   assert.equal(reads(), count + 1)
   const nested = join(d.row.folder!, "nested")
   await mkdir(nested)
   try {
     await writeFile(join(nested, "absent"), "a different file")
-    await viewer.open(join(d.row.folder!, "absent"), undefined, undefined, id)
+    await viewer.open(personNow(), join(d.row.folder!, "absent"), undefined, undefined, id)
     assert.match(viewerStore.get().file?.withheld ?? "", /not found/)
   } finally {
     await rm(nested, { recursive: true })
   }
-  await viewer.open(path, undefined, undefined, id)
+  await viewer.open(personNow(), path, undefined, undefined, id)
   d.state.before = async () => { throw new Error(PEER_FILES_DENIED) }
-  await viewer.open(path, undefined, undefined, id)
+  await viewer.open(personNow(), path, undefined, undefined, id)
   assert.equal(viewerStore.get().file?.withheld, PEER_FILES_DENIED)
   d.state.before = async () => {}
   await d.offline()
-  await viewer.open(path, undefined, undefined, id)
+  await viewer.open(personNow(), path, undefined, undefined, id)
   assert.match(viewerStore.get().file?.withheld ?? "", /online/)
 })
 
@@ -3249,7 +3250,7 @@ test("only an uninterrupted owner view can answer repeated desktop selections lo
   d.state.before = async () => { arrivals.resolve(); await release.promise }
   const at = performance.now()
   acpStore.set({ activeKey: null })
-  hydrateLiveSummaries(d.router.summaries().filter(row => row.session.id === parent))
+  hydrateLiveSummaries(d.router.summaries().filter(row => row.session.id === parent), { restore: personNow() })
   assert.equal(acpStore.get().activeKey, parent)
   const first = hydrateLive(parent)
   await arrivals.promise

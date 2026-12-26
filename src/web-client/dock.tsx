@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useCloudHold } from "@/state/cloud-recovery"
 import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { useAccountList } from "./account-list"
@@ -150,13 +151,14 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   const partOf = useShownOffer(leads ? undefined : (threadId ?? listedThread), running)
   const switchTo = useSwitchTo(conversation)
   const send = async (text: string, attachments: PromptAttachment[], id: string): Promise<boolean> => {
+    const by = personNow()
     // Written to one of an Apex's Fins: it goes there straight, under the message's ID, so a retry delivers it once.
     if (addressee) return Boolean(await sendDirect(conversation, addressee, id, text, attachments))
     if (answering && attachments.length === 0 && typed.current?.(text)) return true
     // Comments on a turn's lines waiting in this Session's draft go with it, as its context, marked with its ID
     // while it goes, so a reload never sends them twice (`review-notes.ts`).
     // Another harness chosen for it (its chip, or a move's Use <harness>): the Thread goes on there with these words.
-    if (switchTo) return sendWithReviewNotes(conversation, id, text, (message) => continueOnHarness(target, switchTo, message, attachments))
+    if (switchTo) return sendWithReviewNotes(conversation, id, text, (message) => continueOnHarness(by, target, switchTo, message, attachments))
     return sendWithReviewNotes(conversation, id, text, (message) => sendMessage(target, id, message, attachments))
   }
   // Files too large to go inside a message are sent to the Thread's computer as they're picked, and the message goes
@@ -331,7 +333,7 @@ function useSteering(): Steering {
     const live = activeLiveAcp(state)
     return Boolean(live && takesSteer(live))
   })
-  return useMemo(() => ({ canSteer: lands !== null && working, lands, steer: (text, attachments, id) => acp.steer(text, attachments, id) }), [lands, working])
+  return useMemo(() => ({ canSteer: lands !== null && working, lands, steer: (text, attachments, id) => acp.steer(personNow(), text, attachments, id) }), [lands, working])
 }
 
 interface QueuedEditor {
@@ -371,6 +373,7 @@ function useEditingQueued(draftKey: string, send: (text: string, attachments: Pr
       draftKey: kept,
       standing,
       save: async (text, how) => {
+        const by = personNow()
         // The words the person changed, before what Mako appended to them, which goes as it was.
         const words = text + edit.expectedText.slice(body.length)
         const now = editStanding(edit)
@@ -389,7 +392,7 @@ function useEditingQueued(draftKey: string, send: (text: string, attachments: Pr
           if (editStanding(edit).kind === "editing") toast.error(error instanceof Error ? error.message : String(error))
           return false
         }
-        if (how === "steer") void acp.steerQueued(edit.requestId)
+        if (how === "steer") void acp.steerQueued(by, edit.requestId)
         endQueuedEdit(draftKey)
         return true
       },

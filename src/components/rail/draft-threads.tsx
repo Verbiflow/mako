@@ -1,3 +1,4 @@
+import { claimOpen } from "@/state/screen-origin"
 import { useState } from "react"
 import { legacyProjectDraft } from "@/state/project-draft"
 import { PencilLineIcon } from "lucide-react"
@@ -59,7 +60,7 @@ export function DraftThreads() {
           key={draft.key}
           draft={draft}
           project={project}
-          open={() => void (tab ? actions.switchTab(tab.id) : target ? actions.resumeProjectDraft(target) : actions.newConversationIn(project))}
+          open={() => void (tab ? actions.switchTab(tab.id) : target ? actions.resumeProjectDraft(claimOpen(), target) : actions.newConversationIn(claimOpen(), project))}
         />
       ))}
       {rows.length > 4 && <button type="button" className="px-2 text-label text-faint" onClick={() => expand(!expanded)}>
