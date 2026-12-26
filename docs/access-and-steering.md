@@ -936,7 +936,12 @@ only while plan mode is on, and clicking it turns plan mode off:
   (`leavePlanMode`: its `planReturn`, else its `launchMode`), then what this
   window saw it leave, then the person's saved level, then the level the
   harness declares its default, and no further: never the first level in the
-  provider's list, which can be its widest. A window that
+  provider's list, which can be its widest. Past that, plan mode stays on and
+  the desk says there's no level to go back to and to choose one under
+  Access, which leaves plan mode for that level. Every harness with a plan
+  mode declares a default, so a desk gets there only without the harness's
+  descriptor (another device's Thread on a harness not installed here) and
+  with nothing remembered or saved. A window that
   reloaded, the web and a phone have no memory of their own, and a
   launch-only harness (OpenCode, Grok) refuses any level but the one its
   process launched at, so a saved default there failed OpenCode's Build. Grok's access tiers are launch-only, but its Plan is
@@ -975,10 +980,14 @@ prompt would run the work twice. Without an approval it leaves plan mode and
 sends the implement request. An earlier plan revision never answers the
 current approval. "Build in new session" stops the planning session's turn by
 its own key, then opens a new tab in the plan's own Thread with the request
-and the plan attached, on the same agent, out of plan mode: no plan choice
+and the plan attached, on the same agent, out of plan mode. The agent is the
+one the conversation replies through, which a reply from an earlier binding
+can make another than its session's; plan mode is left for that agent, and
+the session's own mode, another agent's, isn't carried over. No plan choice
 waits where the tab starts, and it starts in the mode the planning session
 would leave plan for (`leavePlanMode`), not in plan mode, even when it's a tab
-the Thread kept from a + pressed while planning.
+the Thread kept from a + pressed while planning, and even once the planning
+session itself left plan mode.
 The plan's Thread is read from the plan, never from the screen: a plan's tab
 stays open over other Threads. The stop takes seconds on a slow link. If the
 person changes nothing on screen meanwhile, the new tab shows with its
