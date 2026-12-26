@@ -3,15 +3,16 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { chmod, link, lstat, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { execFileSync } from "node:child_process"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { after, test } from "node:test"
 import { Git } from "@mako/git"
 import { CACHE_TAG_SIGNATURE, DONE_FREES_AFTER_MS, type DoneBuildsReport } from "@mako/host/contracts/done-builds"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import type { ReclaimOutcome } from "@mako/host/contracts/storage"
 import { cacheQualifies, finishCutRemovals, folderIdentity, removeCache } from "@mako/host/workspaces/build-caches"
+import { buildScriptRun } from "@mako/host/workspaces/build-script-output"
 import { DoneBuildOutput } from "@mako/host/workspaces/done-build-output"
-import { TreeWalks } from "@mako/host/workspaces/tree-walks"
+import { TreeWalks, type CacheWalk } from "@mako/host/workspaces/tree-walks"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /*
@@ -103,8 +104,8 @@ function pass(world: World) {
     git,
     walks: {
       taggedFolders: (path, depth, limit) => walks.taggedFolders(path, depth, limit),
-      cacheSize: async (path, limit, shared) => {
-        const size = await walks.cacheSize(path, limit, shared)
+      cacheSize: async (path, limit, of) => {
+        const size = await walks.cacheSize(path, limit, of)
         measures.set(path, (measures.get(path) ?? 0) + 1)
         await world.measured?.(path, measures.get(path)!)
         return size
@@ -431,8 +432,8 @@ test("a cut-short removal is finished only for its own folder: not one swapped i
   // As the walk of the folder aside ends, it's moved away and a folder of the person's made by its name.
   await finishCutRemovals(asideFile, {
     taggedFolders: (path, depth, limit) => walks.taggedFolders(path, depth, limit),
-    cacheSize: async (path, limit) => {
-      const size = await walks.cacheSize(path, limit)
+    cacheSize: async (path, limit, of) => {
+      const size = await walks.cacheSize(path, limit, of)
       await rename(path, join(repo, "moved-away"))
       await mkdir(path)
       await writeFile(join(path, "notes.md"), "the person's\n")
@@ -506,8 +507,8 @@ test("a folder put in a cache's place while it's walked aside is left alone, not
   // As the walk of the folder aside ends, it's moved away and a folder of the person's made by its name.
   const swapping = {
     taggedFolders: walks.taggedFolders.bind(walks),
-    cacheSize: async (path: string, limit: number) => {
-      const size = await walks.cacheSize(path, limit)
+    cacheSize: async (path: string, limit: number, of: CacheWalk) => {
+      const size = await walks.cacheSize(path, limit, of)
       aside = path
       await rename(path, join(repo, "moved-away"))
       await mkdir(path)
@@ -520,6 +521,215 @@ test("a folder put in a cache's place while it's walked aside is left alone, not
   assert.equal(await exists(target), false, "and isn't moved to the cache's old name")
   assert.ok(await exists(join(repo, "moved-away", "CACHEDIR.TAG")), "the cache that was moved away is untouched")
   assert.deepEqual(JSON.parse(await readFile(asideFile, "utf8").catch(() => '{"aside":[]}')).aside, [], "and no note names the folder there")
+})
+
+const PACKAGE = "manifold3d-sys-0123456789abcdef"
+const RUN = join("release", "build", PACKAGE)
+
+/** The run folder Cargo makes for a build script at `run` inside `target`: the files it writes there, and `out`. */
+async function scriptRun(target: string, run = RUN): Promise<string> {
+  const folder = join(target, run)
+  await mkdir(join(folder, "out"), { recursive: true })
+  for (const file of ["output", "stderr", "invoked.timestamp"]) await writeFile(join(folder, file), "")
+  await writeFile(join(folder, "root-output"), join(folder, "out"))
+  return join(folder, "out")
+}
+
+/** A repository the build scripts clone from. */
+const upstream = await repository("build-script-upstream")
+
+/** A build script's clone at `folder`, as `git clone` leaves one. */
+async function clone(folder: string): Promise<void> {
+  await mkdir(dirname(folder), { recursive: true })
+  await git.output(dirname(folder), ["clone", "-q", upstream, basename(folder)])
+}
+
+/** A repository started at `folder`, which may already hold files. */
+async function init(folder: string): Promise<void> {
+  await mkdir(folder, { recursive: true })
+  await git.output(folder, ["init", "-q", "-b", "main"])
+}
+
+/** Whether the disk the test runs on tells `a` from `A`, as Linux's do and Windows's and macOS's by default don't. */
+const caseSensitive = await (async () => {
+  const probe = join(root, "case-probe")
+  await writeFile(probe, "")
+  return !await exists(join(root, "CASE-PROBE"))
+})()
+
+test("a build script's output folder is [<triple>/]<profile>/build/<package>-<hash>/out, split at the disk's own separator, in any case", () => {
+  const run = (relative: string, separator = "/") => buildScriptRun(relative, separator)?.join("/")
+  const posix = `release/build/${PACKAGE}`
+  assert.equal(run(`${posix}/out`), `${posix}/out`)
+  assert.equal(run(`${posix}/out/manifold-src/extern/glm`), `${posix}/out`)
+  assert.equal(run(`x86_64-unknown-linux-gnu/debug/build/${PACKAGE}/out/src`), `x86_64-unknown-linux-gnu/debug/build/${PACKAGE}/out`)
+  assert.equal(run(`release\\build\\${PACKAGE}\\out\\manifold-src`, "\\"), `${posix}/out`, "Windows separators")
+  assert.equal(run(`x86_64-pc-windows-msvc\\release\\build\\${PACKAGE}\\out`, "\\"), `x86_64-pc-windows-msvc/release/build/${PACKAGE}/out`)
+  assert.equal(run(`Release\\BUILD\\${PACKAGE.toUpperCase()}\\Out\\src`, "\\"), `Release/BUILD/${PACKAGE.toUpperCase()}/Out`, "any case, as the disk spells it")
+  for (const outside of [
+    "",
+    "release",
+    "release/build",
+    posix,
+    `${posix}/src`,
+    `${posix}/out-old`,
+    `release/deps/${PACKAGE}/out`,
+    `build/${PACKAGE}/out`,
+    `a/b/release/build/${PACKAGE}/out`,
+    "release/build/client/out",
+    "release/build/manifold3d-sys-0123/out",
+    "release/build/manifold3d-sys-0123456789abcdeg/out",
+    `${posix}/out/../../../../vendor`,
+    `release//build/${PACKAGE}/out`,
+    `.git/build/${PACKAGE}/out`,
+    `x86_64-unknown-linux-gnu/.git/build/${PACKAGE}/out`,
+    // On POSIX `\` is part of a name: this is one folder, not a run folder's `out`.
+    `release\\build\\${PACKAGE}\\out`,
+  ]) assert.equal(run(outside), undefined, outside)
+})
+
+test("a target whose only repositories are build scripts' clones in their out folders is freed, in a worktree and in scratch", async () => {
+  const repo = await repository("build-script-clone")
+  const target = join(repo, "target")
+  await cache(target)
+  await clone(join(await scriptRun(target), "manifold-src"))
+  const { done, outcomes } = pass({ thread: id(), repositories: [repo] })
+  await done.run("done")
+  assert.equal(await exists(target), false, "the target went, its build script's clone with it")
+  assert.equal(outcomes.length, 1)
+  assert.equal(await git.output(repo, ["status", "--porcelain"]), "", "and nothing of it is left aside")
+
+  const scratch = join(root, "scratch-triple")
+  const tripled = join(scratch, "tool", "target")
+  await cache(tripled)
+  await clone(join(await scriptRun(tripled, join("x86_64-unknown-linux-gnu", "debug", "build", PACKAGE)), "src"))
+  await pass({ thread: id(), scratch }).done.run("done")
+  assert.equal(await exists(tripled), false, "a clone in <triple>/debug/build/<package>/out doesn't keep it either")
+})
+
+test("a .git anywhere else in a target, outside a run folder Cargo made, a link or file, or tied to a checkout outside still keeps it", async () => {
+  const elsewhere = join(root, "elsewhere-repository")
+  await init(elsewhere)
+  let outside = 0
+  const cases = {
+    "target/.git": (target) => init(target),
+    "target/release/.git": (target) => init(join(target, "release")),
+    "build/<package>/.git, beside out": async (target) => { await scriptRun(target); await init(join(target, RUN)) },
+    "build/<package>/src/.git": async (target) => { await scriptRun(target); await init(join(target, RUN, "src")) },
+    "deps/<package>/out/.git": (target) => clone(join(target, "release", "deps", PACKAGE, "out", "src")),
+    "out without the files Cargo writes beside it": (target) => clone(join(target, "backup", "build", PACKAGE, "out", "work")),
+    "a package folder without Cargo's hash": async (target) => clone(join(await scriptRun(target, join("release", "build", "client")), "work")),
+    "a link named .git in out": async (target) => symlink(join(elsewhere, ".git"), join(await scriptRun(target), ".git"), "junction"),
+    "a submodule's .git file in out": async (target) => {
+      const source = join(await scriptRun(target), "src")
+      await clone(source)
+      await mkdir(join(source, ".git", "modules", "glm"), { recursive: true })
+      await mkdir(join(source, "extern", "glm"), { recursive: true })
+      await writeFile(join(source, "extern", "glm", ".git"), "gitdir: ../../.git/modules/glm\n")
+    },
+    "a .git file in out naming a repository through a link": async (target) => {
+      const out = await scriptRun(target)
+      await symlink(elsewhere, join(out, "bridge"), "junction")
+      await mkdir(join(out, "src"))
+      await writeFile(join(out, "src", ".git"), "gitdir: ../bridge/.git\n")
+    },
+    "a clone in out with a linked worktree outside": async (target) => {
+      const source = join(await scriptRun(target), "src")
+      await clone(source)
+      await git.output(source, ["worktree", "add", "-q", "-b", `topic-${outside}`, join(root, `outside-worktree-${outside++}`)])
+    },
+    "a bare repository in out": async (target) => { await git.output(await scriptRun(target), ["init", "-q", "--bare", "mirror"]) },
+    "a clone in out that is itself a linked worktree's Git folder": async (target) => {
+      const source = join(await scriptRun(target), "src")
+      await clone(source)
+      await writeFile(join(source, ".git", "commondir"), `${join(elsewhere, ".git")}\n`)
+    },
+    // Where the disk tells them apart, `OUT` beside Cargo's `out` is someone else's folder, Cargo's files beside it or not.
+    ...caseSensitive && {
+      "an OUT beside Cargo's out on a case-sensitive disk": async (target) => { await scriptRun(target); await init(join(target, RUN, "OUT", "work")) },
+    },
+    ...process.platform !== "win32" && {
+      "a POSIX folder whose one name spells a run folder's out": async (target) => {
+        // Cargo's files where a split at `\` as well would look for them.
+        await scriptRun(target)
+        await clone(join(target, `release\\build\\${PACKAGE}\\out`, "work"))
+      },
+    },
+  } satisfies Record<string, (target: string) => Promise<void>>
+  let index = 0
+  for (const [name, plant] of Object.entries(cases)) {
+    const scratch = join(root, `scratch-kept-${index++}`)
+    const target = join(scratch, "tool", "target")
+    await cache(target)
+    await plant(target)
+    assert.deepEqual(await cacheQualifies(git, walks, { path: target }), { kept: "It holds a repository." }, name)
+    await pass({ thread: id(), scratch }).done.run("done")
+    assert.ok(await exists(join(target, "CACHEDIR.TAG")), `${name}: the cache stays`)
+  }
+  assert.ok(await exists(join(elsewhere, ".git", "HEAD")), "what a link or a .git file names stays")
+  assert.ok(await exists(join(root, "outside-worktree-0", "src", "main.rs")), "and so does the linked worktree outside")
+})
+
+test("the walk of a folder renamed aside, and of one a cut-short removal left, passes over build scripts' clones only", async () => {
+  const repo = await repository("aside-clone")
+  const target = join(repo, "target")
+  // Something changes in the folder aside as it's walked again, before the walk reads it.
+  const changing = (change: (aside: string) => Promise<void>) => ({
+    taggedFolders: walks.taggedFolders.bind(walks),
+    cacheSize: async (path: string, limit: number, of: CacheWalk) => {
+      await change(path)
+      return walks.cacheSize(path, limit, of)
+    },
+  })
+  const asideFile = join(root, "aside-clone.json")
+  await cache(target)
+  await scriptRun(target)
+  await removeCache(target, (await folderIdentity(target))!, asideFile, changing((aside) => clone(join(aside, RUN, "out", "src"))), () => undefined)
+  assert.equal(await exists(target), false, "a build script's clone made during the walk doesn't keep it")
+
+  await cache(target)
+  await scriptRun(target)
+  await assert.rejects(removeCache(target, (await folderIdentity(target))!, asideFile, changing((aside) => clone(join(aside, "release", "vendor"))), () => undefined), /holds a repository now; it was put back/)
+  assert.ok(await exists(join(target, "release", "vendor", ".git")), "a repository anywhere else keeps it, put back where it was")
+
+  await rm(target, { recursive: true })
+  await cache(target)
+  await clone(join(await scriptRun(target), "src"))
+  const addWorktree = async (aside: string) => { await git.output(join(aside, RUN, "out", "src"), ["worktree", "add", "-q", "-b", "aside-topic", join(root, "aside-worktree")]) }
+  await assert.rejects(removeCache(target, (await folderIdentity(target))!, asideFile, changing(addWorktree), () => undefined), /holds a repository now; it was put back/)
+  assert.ok(await exists(join(target, RUN, "out", "src", ".git", "worktrees")), "a clone tied to a worktree made during the walk keeps it")
+
+  const cut = join(repo, `.target.mako-removing-${randomUUID()}`)
+  const holding = join(repo, `.held.mako-removing-${randomUUID()}`)
+  for (const folder of [cut, holding]) await cache(folder)
+  await clone(join(await scriptRun(cut), "src"))
+  await scriptRun(holding)
+  await clone(join(holding, RUN, "src"))
+  const note = async (path: string) => ({ path, ...(await folderIdentity(path))! })
+  await writeFile(asideFile, JSON.stringify({ version: 1, aside: [await note(cut), await note(holding)] }))
+  await finishCutRemovals(asideFile, walks)
+  assert.equal(await exists(cut), false, "a cut-short removal holding only a build script's clone is finished")
+  assert.ok(await exists(join(holding, RUN, "src", ".git")), "one holding a repository elsewhere stays")
+})
+
+test("a build script's clone is passed over only in a folder tagged as a cache: the same layout untagged keeps its folder", async () => {
+  // As installed packages (node_modules) are: untagged, so a Cargo-shaped folder in them is no build's to take.
+  const untagged = join(root, "untagged-layout")
+  await clone(join(await scriptRun(untagged), "src"))
+  await bytes(join(untagged, "big.bin"), 60 * MB)
+  assert.equal((await walks.cacheSize(untagged, 100_000, { tagged: false })).nestedGit, true, "untagged, the clone is a repository")
+  assert.equal((await walks.cacheSize(untagged, 100_000, { tagged: true })).nestedGit, false, "the walk itself is told, not left to guess")
+
+  // A removal cut short after the tag went: the clone left in it keeps it, though everything else says it may go.
+  const repo = await repository("untagged-cut")
+  const cut = join(repo, `.target.mako-removing-${randomUUID()}`)
+  await cache(cut)
+  await clone(join(await scriptRun(cut), "src"))
+  await rm(join(cut, "CACHEDIR.TAG"))
+  const asideFile = join(root, "untagged-cut.json")
+  await writeFile(asideFile, JSON.stringify({ version: 1, aside: [{ path: cut, ...(await folderIdentity(cut))! }] }))
+  await finishCutRemovals(asideFile, walks)
+  assert.ok(await exists(join(cut, RUN, "out", "src", ".git")), "the untagged folder aside stays, its clone with it")
 })
 
 test("Done frees a checkout's ignored node_modules together, even with uncommitted work; sources and lockfile stay", async () => {
@@ -710,4 +920,36 @@ test("a removal that fails part way keeps its note for the next pass and puts th
   assert.deepEqual(noted, [stuck], "the folder cut short is noted, and only it")
   await finishCutRemovals(join(root, `${world.thread}-aside.json`), walks)
   assert.equal(await exists(stuck), false, "the next pass finishes it")
+})
+
+test("in installed packages a build script's clone keeps them, even where a package left a cache tag", async () => {
+  const repo = await repository("install-cargo-layout", "node_modules/\n")
+  const modules = join(repo, "node_modules")
+  await install(modules)
+  // A package that ships a Cargo target, tag and build script's clone included: in node_modules it's no build's to take.
+  await writeFile(join(modules, "CACHEDIR.TAG"), TAG)
+  await clone(join(await scriptRun(modules), "src"))
+  const { done, outcomes } = pass({ thread: id(), repositories: [repo] })
+  await done.run("done")
+  assert.ok(await exists(join(modules, RUN, "out", "src", ".git")), "the clone in node_modules stays")
+  assert.ok(await exists(join(modules, "left-pad", "index.js")), "and so does the install")
+  assert.equal(outcomes.length, 0, "nothing removed")
+})
+
+test("a cut-short removal of installed packages keeps a build script's clone in them, tagged or not, as a record from before kinds says too", async () => {
+  // Noted aside, then cut short; a clone was put in before the next pass. The note carries no kind, as older ones don't.
+  const repo = await repository("install-cut", "node_modules/\n")
+  const modules = join(repo, `.node_modules.mako-removing-${randomUUID()}`)
+  const target = join(repo, `.target.mako-removing-${randomUUID()}`)
+  for (const folder of [modules, target]) {
+    await install(folder)
+    await writeFile(join(folder, "CACHEDIR.TAG"), TAG)
+    await clone(join(await scriptRun(folder), "src"))
+  }
+  const asideFile = join(root, "install-cut.json")
+  const note = async (path: string) => ({ path, ...(await folderIdentity(path))! })
+  await writeFile(asideFile, JSON.stringify({ version: 1, aside: [await note(modules), await note(target)] }))
+  await finishCutRemovals(asideFile, walks)
+  assert.ok(await exists(join(modules, RUN, "out", "src", ".git")), "the installed packages aside stay, the clone with them")
+  assert.equal(await exists(target), false, "a tagged cache aside with the same layout is finished")
 })

@@ -9,7 +9,7 @@ import { heavy } from "../base/heavy-packages.js"
 import { removeTree } from "../base/physical-files.js"
 import { onWindows } from "../base/platform.js"
 import { BUILD_CACHE_MIN_BYTES, CACHE_TAG_MAX_BYTES, CACHE_TAG_SIGNATURE } from "../contracts/done-builds.js"
-import type { TreeWalks } from "./tree-walks.js"
+import type { CacheSize, TreeWalks } from "./tree-walks.js"
 
 /*
  * Build caches Mako may remove (`contracts/done-builds.ts`), recognised as T3 Code recognises them: a folder its own
@@ -146,6 +146,15 @@ async function ignoredByOwnRule(git: GitRun, root: string, names: readonly strin
   return new Set(checked?.stdout.toString("utf8").split("\0") ?? [])
 }
 
+/**
+ * The cache walk of the folder at `path`, told whether it's tagged as a cache now: only then may a build script's clone
+ * in it go. Installed packages never are, whatever tag a package put there, and their store's clones free nothing.
+ */
+async function measure(walks: Walks, path: string, kind?: FoundCache["kind"], shared?: string): Promise<CacheSize> {
+  const tagged = kind !== "packages" && await cacheTagged(path)
+  return walks.cacheSize(path, CACHE_WALK_LIMIT, { tagged, ...shared !== undefined && { shared: [shared] } })
+}
+
 /** Whether `folder` is in a Git work tree: undefined when Git can't say, which keeps what's there. */
 async function inWorkTree(git: GitRun, folder: string): Promise<boolean | undefined> {
   const result = await git.run({ cwd: folder, args: ["rev-parse", "--is-inside-work-tree"], read: true, idle: true, codes: [128] }).catch(() => undefined)
@@ -197,7 +206,7 @@ export async function cacheQualifies(git: GitRun, walks: Walks, cache: FoundCach
   const identity = await folderIdentity(cache.path)
   if (!identity) return { kept: "It's a link, or no longer there." }
   const shared = cache.kind === "packages" ? await pnpmSharedStore(cache.path) : undefined
-  const size = await walks.cacheSize(cache.path, CACHE_WALK_LIMIT, shared === undefined ? undefined : [shared])
+  const size = await measure(walks, cache.path, cache.kind, shared)
   if (size.nestedGit) return { kept: "It holds a repository." }
   if (size.stopped) return { kept: size.stopped }
   if (size.bytes < floor) return { kept: "It's too small to be worth a rebuild." }
@@ -343,7 +352,7 @@ async function moveAside(cache: CacheToRemove, last: () => void): Promise<MovedC
  * place during the walk is someone else's: it's neither removed nor moved.
  */
 async function walkedAgain(moved: MovedCache, walks: Walks): Promise<void> {
-  const changed = await walks.cacheSize(moved.aside, CACHE_WALK_LIMIT).then((size) => size.nestedGit ? "holds a repository now" : size.stopped ? "couldn't be read through again" : undefined, () => "couldn't be read through again")
+  const changed = await measure(walks, moved.aside, moved.kind).then((size) => size.nestedGit ? "holds a repository now" : size.stopped ? "couldn't be read through again" : undefined, () => "couldn't be read through again")
   if (!await stillMoved(moved)) throw new Error(`The folder aside was replaced while it was walked; what's at ${moved.aside} now is kept.`)
   if (changed) throw new Error(`The folder ${changed}; it was put back.`)
 }
@@ -351,7 +360,9 @@ async function walkedAgain(moved: MovedCache, walks: Walks): Promise<void> {
 /**
  * Each folder aside a removal left: removed when it's still the very folder that removal moved aside (by its name and
  * identity, birth time included, since an inode alone is reused at once on ext4), not a link, with no repository
- * inside, and still that folder once the walk that says so ends. Its tag may be gone, taken by the removal cut short.
+ * inside, and still that folder once the walk that says so ends. Its tag may be gone, taken by the removal cut short;
+ * then a build script's clone left in it keeps it, as anything untagged does. So does one in installed packages, told
+ * by the name the folder was moved aside under (`asideKind`), which a record from before kinds were noted has too.
  * A record no longer naming that folder, or one from a disk that keeps no birth time, is dropped and the folder kept.
  */
 export async function finishCutRemovals(asideFile: string, walks: Walks): Promise<void> {
@@ -359,13 +370,23 @@ export async function finishCutRemovals(asideFile: string, walks: Walks): Promis
     const still = async () => record.born !== undefined && sameIdentity(await folderIdentity(record.path), record) && ASIDE.test(basename(record.path)) && await ownFolder(record.path)
     let drop = !await still()
     if (!drop) {
-      const size = await walks.cacheSize(record.path, CACHE_WALK_LIMIT).catch(() => undefined)
+      const size = await measure(walks, record.path, asideKind(record.path)).catch(() => undefined)
       if (!size || size.stopped) continue
       if (size.nestedGit || !await still()) drop = true
       else drop = await removeTree(record.path).then(() => true, () => false)
     }
     if (drop) await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== record.path)).catch(() => undefined)
   }
+}
+
+/**
+ * What a folder moved aside was, by the name `moveAside` gave it (`.<name>.mako-removing-<uuid>`): installed packages
+ * when it was a `node_modules`, in any case, so a crash between the note and the removal can't make one a cache.
+ */
+function asideKind(path: string): FoundCache["kind"] {
+  const name = basename(path)
+  const was = name.slice(1, name.lastIndexOf(".mako-removing-"))
+  return was.toLowerCase() === PACKAGES ? "packages" : undefined
 }
 
 async function readAside(file: string): Promise<Aside[]> {

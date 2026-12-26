@@ -1,10 +1,11 @@
 import { lstat, readFile, readdir, realpath } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { parentPort } from "node:worker_threads"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { onWindows } from "../base/platform.js"
 import { strictlyInside } from "../base/real-folders.js"
+import { buildScriptRun } from "./build-script-output.js"
 
 /*
  * The retention passes' walks of whole trees (`TreeWalks`), each a stat of every entry: the hourly passes ran up to
@@ -22,7 +23,7 @@ const JobSchema = z.lazy(() => z.object({
     z.object({ kind: z.literal("allocated"), paths: z.array(z.string()) }),
     z.object({ kind: z.literal("footprint"), path: z.string(), skip: z.array(z.string()), largest: z.number() }),
     z.object({ kind: z.literal("checkout"), path: z.string(), members: z.array(z.string()), marker: z.string(), markerMaxBytes: z.number(), cutoff: z.number(), limit: z.number() }),
-    z.object({ kind: z.literal("cache"), path: z.string(), limit: z.number(), shared: z.array(z.string()).optional() }),
+    z.object({ kind: z.literal("cache"), path: z.string(), limit: z.number(), tagged: z.boolean(), shared: z.array(z.string()).optional() }),
     z.object({ kind: z.literal("tagged"), path: z.string(), depth: z.number(), limit: z.number() }),
   ]),
 }))
@@ -185,6 +186,44 @@ interface CacheSize {
   stopped?: string
 }
 
+/** Files Cargo writes beside a build script's `out` folder when it runs the script. */
+const RUN_FILES = ["output", "root-output"]
+/**
+ * Inside a clone's `.git`, what ties it to a checkout outside the cache: a linked worktree's records, whose checkout
+ * shares the clone's objects, and a `commondir` making it one such checkout itself.
+ */
+const TIED = new Set(["worktrees", "commondir"])
+
+/** The folder at `path` as the disk knows it, when it's a folder and not a link. */
+async function folderAt(path: string): Promise<string | undefined> {
+  const info = await lstat(path, { bigint: true }).catch(() => undefined)
+  return info?.isDirectory() && !info.isSymbolicLink() ? `${info.dev}:${info.ino}` : undefined
+}
+
+/**
+ * Whether the `.git` at `entry`, in the cache at `root`, is a build script's own clone (`build-script-output.ts`): a
+ * folder, not a link, in the output folder of a run folder Cargo made, holding the files Cargo writes there. The output
+ * folder matched must be the very folder Cargo's own spelling (`build`, `out`) names: on a case-sensitive disk an `OUT`
+ * beside Cargo's `out` is a folder of someone else's. A `.git` file (a submodule's or a linked worktree's) names a
+ * repository that may be anywhere, so it keeps the cache.
+ */
+async function buildScriptClone(root: string, entry: string): Promise<boolean> {
+  const out = buildScriptRun(relative(root, dirname(entry)), sep)
+  if (!out) return false
+  const run = out.slice(0, -1)
+  const matched = await folderAt(join(root, ...out))
+  if (!matched || matched !== await folderAt(join(root, ...run.slice(0, -2), "build", run.at(-1)!, "out"))) return false
+  if (!await folderAt(entry)) return false
+  for (const file of RUN_FILES) {
+    const written = await lstat(join(root, ...run, file)).catch(() => undefined)
+    if (!written?.isFile()) return false
+  }
+  return true
+}
+
+/** Whether `path`, inside the cache at `root`, is in a build script's clone's `.git`, the only one a walk goes into. */
+const inClone = (root: string, path: string) => relative(root, path).split(sep).some((part) => part.toLowerCase() === ".git")
+
 /** What a bare repository (`git init --bare`, a mirror) holds with no `.git` of its own, in any case, as T3 Code tells it. */
 const BARE = ["head", "objects", "refs"]
 const bareRepository = (names: readonly string[]) => BARE.every((part) => names.some((name) => name.toLowerCase() === part))
@@ -194,8 +233,10 @@ const bareRepository = (names: readonly string[]) => BARE.every((part) => names.
  * none for a file with more than one name, since its other name keeps its blocks, nor for anything in a folder of
  * `shared`, whose files share their blocks with a store elsewhere (pnpm's clones), though it's walked. Links are not
  * followed. A `.git` of any case anywhere inside, or a bare repository's `HEAD`, `objects` and `refs` together, ends
- * the walk: that folder holds a repository, and is never a build's to remove. So does a folder or file that can't be
- * read, which could hide one.
+ * the walk: that folder holds a repository, and is never a build's to remove. The one exception, only in a folder
+ * tagged as a cache (`tagged`), is a build script's own clone in its output folder, walked and counted like the rest,
+ * unless something in its `.git` ties it to a checkout outside. A folder or file that can't be read ends it too, since
+ * it could hide one.
  */
 async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSize> {
   const size: CacheSize = { bytes: 0, nestedGit: false }
@@ -213,11 +254,16 @@ async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSiz
       if (!shared) size.bytes += info.blocks * 512
       const names = await readdir(path).catch(() => undefined)
       if (!names) return { ...size, stopped: "A folder in it couldn't be read." }
-      if (bareRepository(names)) return { ...size, nestedGit: true }
+      // A clone's own `.git` (and a submodule's folder in it) holds `HEAD`, `objects` and `refs` too: the walk only
+      // goes in there once the clone was taken for a build script's, and anywhere else that's a bare repository.
+      if (bareRepository(names) && !inClone(job.path, path)) return { ...size, nestedGit: true }
       for (const name of names) {
+        const entry = join(path, name)
         // Any case: on a disk that ignores it, `.GIT` is the repository's folder too.
-        if (name.toLowerCase() === ".git") return { ...size, nestedGit: true }
-        queue.push(join(path, name))
+        const lower = name.toLowerCase()
+        if (lower === ".git" && !(job.tagged && await buildScriptClone(job.path, entry))) return { ...size, nestedGit: true }
+        if (TIED.has(lower) && inClone(job.path, path)) return { ...size, nestedGit: true }
+        queue.push(entry)
       }
     } else if (info.isFile() && info.nlink === 1 && !shared) size.bytes += onWindows() ? info.size : info.blocks * 512
   }
