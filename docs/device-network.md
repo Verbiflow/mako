@@ -928,8 +928,30 @@ When an owner sends an update to a gateway watcher, three seconds of silence on 
 ping. Any incoming frame settles that check immediately. A later send starts its own check, even if the previous
 deadline hasn't passed.
 
-The host lets the socket deliver queued frames before acting on a missed heartbeat or probe. A watched update
-and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
+The host lets the socket deliver queued frames before acting on a missed heartbeat or probe. Any frame after a
+probe's ping answers it, and so do bytes that reached the link's connection after the ping but haven't been delivered
+yet. The cloud's frames come compressed, and the WebSocket inflates each on the threadpool, three trips in a row for
+a final frame, before it delivers the message. A pong that came in while the desk's loop was held, or while its
+threadpool was busy with its own file work, was read off the connection by the deadline but not yet delivered, and
+the link was replaced anyway. On 2026-12-24 a desk whose loop was held 1.6 to 8.8 s at a time replaced its healthy
+runtime link six times in an hour, and each replacement held the reads waiting on it for tens of seconds. So each
+probe notes how many bytes its connection had read when it pinged, and at the deadline, after an I/O turn, any more
+means the connection answered (`CloudLink`'s `#arrivalsSince`, `socket-arrivals.ts`). A probe with nothing more is
+decided at its deadline, as before, however busy the threadpool is. Bytes that arrive and are never delivered (a
+threadpool stuck for good) keep the link only while something was delivered within the last minute, the bound the
+heartbeat holds an idle link to. Every probe holds it, not the heartbeat alone: while ownership work waits, the
+heartbeat leaves the link to that work's own probes every five seconds, so the first of those past the minute replaces
+it (`arrivals: undelivered`). The probe ownership work sends as a link opens waits for the open's channel message
+(below), so it's judged by bytes like every other. The connection is found through the HTTP client's documented diagnostics channels (`undici:client:connected`,
+`undici:websocket:open`), joined by the connection's local end, by one `SocketArrivals` per host that its account's
+links share. A cloud machine's runtime link isn't given one and judges by messages. Where that end is shared or unknown, as a proxied
+`wss://` link's tunnel and the TLS connection inside it share one, the link judges by messages alone. It says so once
+per connection (`cloud <link>: connected`, with `arrivals: unseen` and the negotiated `extensions`) and on each
+replacement (`arrivals`: `none`, `unseen` or `undelivered`). The join is by local end alone: a WebSocket on a connection opened
+before the host's `SocketArrivals` existed, whose local end another connection to a different remote shares (Linux
+can allow it), would be joined to that other one; the host makes its `SocketArrivals` before it opens any link. An HTTP/2 WebSocket would be joined to its session's connection, whose bytes
+include other streams'; the HTTP client doesn't use HTTP/2 for these. Over `wss://`, TLS records that aren't frames
+count as bytes too. Each is bounded by the minute. A watched update and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
 Each of these, and each viewer session's own checks, runs past its connection's round trip as it has shown it
 (`AnswerTime` in `@mako/protocol`): until the first pong, how long it took to open; from then on, a smoothed round trip
 plus four times its variation, as TCP times a retransmission (RFC 6298), so the deadline follows a path that gets slower

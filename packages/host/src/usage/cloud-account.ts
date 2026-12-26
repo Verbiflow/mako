@@ -151,6 +151,7 @@ import { errorMessage } from "../base/error-message.js"
 import { SecretLocked, type LegacyFiles, type SecretRecord, type Secrets } from "../base/secrets.js"
 import { accountEventClock, type AccountEventClock, type AccountEventCursors, type AccountEventScope } from "./account-event-cursor.js"
 import { RequestTraces } from "./request-trace.js"
+import { SocketArrivals } from "./socket-arrivals.js"
 import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { answeredFailure, CloudAccountError, FAILURE_WORDS, retryAfterMs, SignedOut } from "./cloud-failure.js"
@@ -683,6 +684,8 @@ export class CloudAccounts {
   #freshRefresh = false
   /** How far each call got, for the log line of one that fails or is slow. */
   readonly #traces = new RequestTraces(CORRELATION_HEADER)
+  /** What reaches each of this host's cloud links below its messages, for their probes (`SocketArrivals`). */
+  readonly #arrivals = new SocketArrivals()
   #closed = false
   #closing: Promise<void> | undefined
   #ready: Promise<void>
@@ -2614,6 +2617,7 @@ export class CloudAccounts {
     if (this.#closing) return this.#closing
     this.#goingQuiet("quit")
     this.#closed = true
+    this.#arrivals.close()
     this.#inlineSave?.()
     this.#inlineSave = undefined
     if (this.#seenSave) {
@@ -3302,6 +3306,7 @@ export class CloudAccounts {
       removed: () => void this.#removed(),
       onState: () => this.#reportConnection(),
       signedIn: () => this.#stored !== undefined,
+      arrivals: this.#arrivals,
       ...(kind === "account" && this.#options.waitingForAccount && { waiting: this.#options.waitingForAccount }),
     }
     if (this.#options.log) options.log = this.#options.log
