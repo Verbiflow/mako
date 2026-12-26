@@ -1539,6 +1539,24 @@ await test("a plan built in a new session, the person still on its Thread as the
   }
 })
 
+await test("a plan built in a new session, its cancel answered after the person opened the Inbox, keeps its tab beside its Thread and the Inbox open", async () => {
+  const build = await planBuild(2051)
+  try {
+    // The Inbox moves the person's intent and changes none of what the screen watch reads (the conversation, the
+    // Thread viewed, the panes): only the build's origin says they moved.
+    await build.build(async () => {
+      inboxView.open()
+      await settled()
+    })
+    assert.equal(inboxViewStore.get().open, true, "the Inbox the person opened stays open")
+    build.built()
+    assert.equal(build.focused(), false, "and the build's composer takes no keyboard")
+  } finally {
+    build.done()
+    inboxViewStore.set({ open: false, automations: false, pulls: false })
+  }
+})
+
 await test("a plan built in a new session in a window that routes (the web desk) is refused before anything stops or changes", async () => {
   const { windowRoutesStore } = await import("../src/state/window-routes")
   const { startPlanBuild } = await import("../src/components/transcript/plan-state")
