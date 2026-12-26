@@ -102,6 +102,13 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.equal(fromWindowCode(frame(`/elsewhere${root}/src/state/live-recovery.ts`), root), false, "nor a path that only ends like it")
   assert.equal(fromWindowCode(frame("C:\\Users\\someone\\src\\mako\\node_modules\\x\\src\\index.js"), "C:\\Users\\someone\\src\\mako"), false, "with either separator")
   assert.equal(fromWindowCode(frame("file:///C:/Users/someone/src/mako/src/state/live-recovery.ts"), "C:\\Users\\someone\\src\\mako"), true, "a Windows file URL of this checkout's src is")
+  // Windows paths name the same file in either case (a drive letter the stack writes lower), and a file URL spells a
+  // space or another character of the path in percent escapes.
+  assert.equal(fromWindowCode(frame("c:\\users\\someone\\src\\mako\\src\\state\\live-recovery.ts"), "C:\\Users\\someone\\src\\mako"), true, "a Windows path in another case is this checkout's")
+  assert.equal(fromWindowCode(frame("/users/someone/src/mako/src/state/live-recovery.ts"), root), false, "a POSIX path's case still counts")
+  assert.equal(fromWindowCode(frame("file:///Users/some%20one/mako/src/state/live-recovery.ts"), "/Users/some one/mako"), true, "a file URL's escapes are read")
+  assert.equal(fromWindowCode(frame("file:///C:/Users/some%20one/mako/src/state/live-recovery.ts"), "C:\\Users\\some one\\mako"), true, "a Windows file URL's too")
+  assert.equal(fromWindowCode(frame("file:///Users/some%20one/mako/node_modules/x/src/index.js"), "/Users/some one/mako"), false, "and a package's src under it still isn't")
 }
 
 // The watch itself: what its host said, written around the door, is caught; through it, it isn't.
