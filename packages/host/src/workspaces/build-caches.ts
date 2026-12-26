@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto"
 import { lstat, open, readFile, realpath, rename, stat } from "node:fs/promises"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
-import { parse as parseYaml } from "yaml"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { Git } from "@mako/git"
+import { heavy } from "../base/heavy-packages.js"
 import { removeTree } from "../base/physical-files.js"
 import { onWindows } from "../base/platform.js"
 import { BUILD_CACHE_MIN_BYTES, CACHE_TAG_MAX_BYTES, CACHE_TAG_SIGNATURE } from "../contracts/done-builds.js"
@@ -203,7 +203,7 @@ export async function cacheQualifies(git: GitRun, walks: Walks, cache: FoundCach
   return { bytes: size.bytes, identity }
 }
 
-const PnpmModulesSchema = z.object({ storeDir: z.string().min(1), virtualStoreDir: z.string().min(1).optional() })
+const PnpmModulesSchema = z.lazy(() => z.object({ storeDir: z.string().min(1), virtualStoreDir: z.string().min(1).optional() }))
 
 /**
  * pnpm's virtual store inside the installs at `folder`, when its store is on the same disk: pnpm then clones (or
@@ -216,7 +216,8 @@ async function pnpmSharedStore(folder: string): Promise<string | undefined> {
   if (text === undefined || text.length > 1024 * 1024) return undefined
   let parsed: z.infer<typeof PnpmModulesSchema>
   try {
-    const result = PnpmModulesSchema.safeParse(parseYaml(text))
+    const { parse } = await heavy.yaml.load("pnpm's install manifest")
+    const result = PnpmModulesSchema.safeParse(parse(text))
     if (!result.success) return undefined
     parsed = result.data
   } catch {
