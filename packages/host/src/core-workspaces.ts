@@ -9,6 +9,7 @@ import type { Git } from "@mako/git"
 import type { HostConfig } from "./host-config.js"
 import type { HostEnvironment } from "./base/host-environment.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
+import { pathInside } from "./contracts/worktree-paths.js"
 import type { HostJobs } from "./base/host-jobs.js"
 import type { LateParts } from "./core-parts.js"
 import type { ThreadStore } from "./threads/index.js"
@@ -87,7 +88,7 @@ export function openCoreWorkspaces({ keptServers, git, preferences, config, prob
       }
     },
     retirementUsers: async (path, thread) => (late.conversations?.live.listed() ?? [])
-      .filter(({ session }) => (session.connection === "connected" || session.connection === "starting" || session.status === "running" || session.status === "starting") && (session.cwd === path || session.cwd.startsWith(`${path}/`) || (thread !== undefined && store?.journalPlacement(session.id)?.thread === thread)))
+      .filter(({ session }) => (session.connection === "connected" || session.connection === "starting" || session.status === "running" || session.status === "starting") && (pathInside(path, session.cwd) || (thread !== undefined && store?.journalPlacement(session.id)?.thread === thread)))
       .map(() => "an open provider"),
     working: async (path) => conversationsIn(path, (status) => status === "running"),
     workingFolders: async () => (late.conversations?.live.listed() ?? []).filter(({ session }) => session.status === "running").map(({ session }) => session.cwd),
