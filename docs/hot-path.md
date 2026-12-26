@@ -261,7 +261,13 @@ Four rules hold this together, and each has a specific failure it prevents:
   the entire message array whenever a tool returns, so every object arrives
   new; without reconciliation one tool result re-parses the markdown of every
   turn in the session. Entries that are the same objects are told so by
-  identity, and only ones read again are serialized to compare. A batch
+  identity, and only ones read again are compared, field by field: a message
+  and each kind of block have a comparison for every field they have, so a
+  field added to one fails to compile until it says how it's compared, and a
+  kept message never hides a change a fresh projection would show (a call's
+  title or kind, a result's media, an event's body, a text's phase). Values
+  are compared as `isDeepStrictEqual` and their JSON both read them
+  (`sameExact`): a key set to nothing isn't one left out. A batch
   re-projects the tail from its last turn's start (`projectLive`), through a
   change of requests or status too, where the prompts they name stand. A
   conversation that isn't shown isn't projected at each batch: what it last
