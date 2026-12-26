@@ -839,9 +839,11 @@ async function slowPathStuck(): Promise<void> {
 /**
  * A reach of an open link gone quiet, as after a pause, asks it before replacing it: its answer may have reached the
  * connection and wait undelivered. A reach while a wake's probe asks it waits for that probe; one with none asks it as a
- * wake would. Only a connection that doesn't answer is replaced, and the reach hears of the one after it.
+ * wake would. Only a connection that doesn't answer is replaced, and the reach hears of the one after it. The account's
+ * link is reached (`reach`); the runtime's is woken as a reach (`wake()`, as `reachAccount` does), which the same rule
+ * holds to, though nothing waits to hear how it came back.
  */
-async function reachQuietLink(): Promise<void> {
+async function reachQuietLink(name: string, ask: (link: CloudLink) => Promise<boolean> | undefined): Promise<void> {
   const original = globalThis.WebSocket
   // Bytes reach a connection on each ping while it answers, and none of them is delivered: its answer is held.
   const answering = new Set<Socket>()
@@ -867,7 +869,7 @@ async function reachQuietLink(): Promise<void> {
   Reflect.set(globalThis, "WebSocket", Socket)
   const lines: string[] = []
   const link = new CloudLink({
-    name: "account", url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
+    name, url: new URL("http://127.0.0.1/fixture"), token: async () => "fixture", refused() {}, removed() {},
     signedIn: () => true, onState() {},
     attach: () => ({ close() {} }),
     arrivals: { bytesArrived: (socket) => arrived.get(socket), watched: 1 },
@@ -879,6 +881,17 @@ async function reachQuietLink(): Promise<void> {
   const delivered = async (socket: Socket) => {
     socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
     await advance(0)
+  }
+  // What the reach answered, once it has; a wake answers nothing (`waits` false).
+  const asked = () => {
+    const answer: { waits: boolean; opened?: boolean } = { waits: false }
+    const answered = ask(link)
+    answer.waits = answered !== undefined
+    void answered?.then((opened) => { answer.opened = opened })
+    return answer
+  }
+  const opened = (answer: { waits: boolean; opened?: boolean }, what: string) => {
+    if (answer.waits) assert.equal(answer.opened, true, what)
   }
   const quiet = async () => {
     // Quieter than a heartbeat allows a heard link, not yet the minute that replaces a silent one.
@@ -895,29 +908,27 @@ async function reachQuietLink(): Promise<void> {
     await quiet()
     assert.equal(link.heard, false, "a link quiet through a pause isn't heard")
     const woken = link.reconnect()
-    let reachedDuringWake: boolean | undefined
-    void link.reach().then((opened) => { reachedDuringWake = opened })
+    const duringWake = asked()
     await settle()
-    assert.equal(await woken, "kept", `a reach while a wake's probe asks the link leaves that probe to decide (${lines.join("; ")})`)
-    assert.equal(reachedDuringWake, true, "and hears the link it kept")
+    assert.equal(await woken, "kept", `a reach while a wake's probe asks the ${name} link leaves that probe to decide (${lines.join("; ")})`)
+    opened(duringWake, "and hears the link it kept")
     assert.equal(first.readyState, Socket.OPEN, "whose connection stays open")
     await delivered(first)
 
     await quiet()
-    let reachedQuiet: boolean | undefined
-    void link.reach().then((opened) => { reachedQuiet = opened })
+    const whileQuiet = asked()
     await settle()
-    assert.equal(reachedQuiet, true, `a reach of a quiet link whose answer reached it keeps it (${lines.join("; ")})`)
-    assert.equal(first.readyState, Socket.OPEN, "its connection stays open")
+    assert.equal(first.readyState, Socket.OPEN, `a reach of a quiet ${name} link whose answer reached it keeps its connection (${lines.join("; ")})`)
+    opened(whileQuiet, "and answers that the link is there")
     await delivered(first)
 
     answering.delete(first)
     await quiet()
-    let reachedSilent: boolean | undefined
-    void link.reach().then((opened) => { reachedSilent = opened })
+    const silent = asked()
     await settle()
-    assert.equal(first.readyState, Socket.CLOSED, "a quiet link that doesn't answer is replaced")
-    assert.equal(reachedSilent, true, "and the reach hears the connection after it opened")
+    assert.equal(first.readyState, Socket.CLOSED, `a quiet ${name} link that doesn't answer is replaced`)
+    assert.equal(link.heard, true, "by a connection that opened")
+    opened(silent, "and the reach hears the connection after it opened")
   } finally {
     link.stop()
     Reflect.set(globalThis, "WebSocket", original)
@@ -929,7 +940,8 @@ async function reachQuietLink(): Promise<void> {
 await pauseAfterFinding()
 await slowPathStuck()
 await reachBeforeOpeningProbe()
-await reachQuietLink()
+await reachQuietLink("account", (link) => link.reach())
+await reachQuietLink("runtime", (link) => { link.wake(); return undefined })
 
 /**
  * What `SocketArrivals` joins, told of connections made up here on the HTTP client's own channels: a WebSocket is
