@@ -165,13 +165,17 @@ try {
     const prepare = DatabaseSync.prototype.prepare
     let readBack = 0
     try {
-      await publisher.write(path, stamp(1), { ref, entries: [first], resume }, 50)
+      // Entries that outweigh the continuation's, so it keeps them as a part.
+      const earlier = Array.from({ length: 200 }, (_, at) => ({ type: "user", id: `earlier-${at}`, text: `${at} `.padEnd(800, "x") }))
+      await publisher.write(path, stamp(1), { ref, entries: earlier, resume: { ...resume, entry: earlier.length } }, 50)
       const counted = mock.method(DatabaseSync.prototype, "prepare", function (sql, ...rest) {
         if (String(sql).includes("FROM meta") && String(this.location() ?? "").endsWith(".part.db")) readBack++
         return prepare.call(this, sql, ...rest)
       })
       try {
-        assert.deepEqual((await publisher.continued(path, stamp(2), async () => ({ ref, entries: [second] })))?.entries(), [first, second])
+        const grown = await publisher.continued(path, stamp(2), async () => ({ ref, entries: [second] }))
+        assert.deepEqual(grown?.entries(), [...earlier, second])
+        assert.equal(grown?.meta.parts?.length, 1, "the view it continued is kept as its part")
         assert.ok(counted.mock.callCount() > 0, "the reads went through the counted prepare")
       } finally {
         counted.mock.restore()
@@ -212,6 +216,8 @@ try {
       const once = await viewer.view(path, stamp(1))
       assert.deepEqual(once?.entries(), [first], simulated.name)
       assert.equal(await viewer.view(path, stamp(1)), once, `${simulated.name}: a view read twice is the one held open`)
+      assert.equal(await viewer.view(path, stamp(9)), null, `${simulated.name}: a stamp no view was made from has none`)
+      assert.equal(await viewer.view(path, stamp(1)), once, `${simulated.name}: and a check of the file that finds it unchanged keeps the one held`)
       await publisher.write(path, stamp(2), { ref, entries: [second], resume }, 50)
       assert.deepEqual((await viewer.view(path, stamp(2)))?.entries(), [second], `${simulated.name}: the view that replaced it`)
       await publisher.continued(path, stamp(3), async () => ({ ref, entries: [first] }))

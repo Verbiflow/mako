@@ -150,9 +150,11 @@ A cached Session view is a completed SQLite database. On Windows each reader ope
 link. On volumes without hard links it makes a private copy instead, at the cost of extra disk space and I/O.
 Mako can then replace the published file while the reader finishes paging its previous version. Closing the
 reader removes its link or copy. A later sweep retries cleanup if the file is still locked or the process exits.
-Because no reader holds the published file itself open, the file that replaces it can get the same file number,
-as a FAT volume's file IDs do. Mako therefore identifies a view's file by its number together with its creation
-time.
+Because no reader holds the published file itself open, the file that replaces it can get the same file number:
+a FAT volume's file IDs are a place in the folder, and its creation times tunnel to a file renamed into a name
+just freed. So on Windows a view held under a file's number that isn't the one asked for is read from the file
+again, and kept only if the file is still the one it was read from. On macOS and Linux a reader holds the file
+itself, so its number can't be given to another file while the view is open.
 The cross-platform workflow checks uploads, view replacement and cleanup with synthetic Sessions in
 `packages/sessions/test/session-files.mjs`.
 
