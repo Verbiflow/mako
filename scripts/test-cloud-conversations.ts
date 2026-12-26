@@ -2460,7 +2460,9 @@ test("a cloud app's view is asked passively at this Mac's preview of its port; a
   const stopHearing = followHostLog((line) => line.level !== "info" && warned.push(`${line.scope} ${line.message}`))
   after(stopHearing)
   const file = join(scratch, "app-view", "conversations.json")
-  const { router, events } = conversations(machine.account, file)
+  /** The Threads this host told its Fins' Apexes it heard awake (`Agents.cloudThreadAwake`). */
+  const heardAwake: string[] = []
+  const { router, events } = conversations(machine.account, file, undefined, undefined, undefined, { heardAwake: (thread) => heardAwake.push(thread) })
   const machineEvents = () => events.filter((event) => event.type === "cloud-machine").map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "cloud-machine" }>>(event.payload))
   const conversationId = randomUUID()
   await router.route("mako:live-start", ["claude", "/Users/me/project", { conversationId, cloud: { repository: REPOSITORY } }])
@@ -2511,6 +2513,7 @@ test("a cloud app's view is asked passively at this Mac's preview of its port; a
   await reading
   await until("awake told", () => machineEvents().at(-1)?.machine === "awake")
   assert.deepEqual(machineEvents().map((event) => event.machine), ["asleep", "waking", "awake"])
+  assert.equal(new Set(heardAwake).size, 1, "and its Fins' Apexes here hear that Thread awake, to ask a Fin there whose machine was found asleep")
   const awake = await look()
   assert.equal(awake.kind, "ready")
   // The stand-in gateway refuses what the cloud's would hold for the wake: a person's call refused is still a warning.
