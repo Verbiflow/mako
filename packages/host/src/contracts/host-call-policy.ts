@@ -486,6 +486,7 @@ const replays = [
   "mako:live-start",
   /** `LiveTransfers.accept`: the transfer id; content is fingerprinted. */
   "mako:live-transfer",
+  "mako:live-permission",
   /** `LiveActions.submit`: the action id. */
   "mako:live-action",
   "mako:live-steer-queued",

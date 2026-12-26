@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { memo, useState, type ReactNode } from "react"
 import { CheckIcon, XIcon } from "lucide-react"
 import type { AutomationProposal } from "@mako/host/contracts/automations"
@@ -88,7 +89,7 @@ export const ProposalBlock = memo(function ProposalBlock({
             Decline
           </button>
           {inThread && proposal.change !== "create" ? (
-            <button type="button" data-proposal-show onClick={() => showAutomation(proposal.project, proposal.automation)} className="pressable flex h-7 items-center px-1.5 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground">
+            <button type="button" data-proposal-show onClick={() => showAutomation(personNow(), proposal.project, proposal.automation)} className="pressable flex h-7 items-center px-1.5 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground">
               Open in Automations
             </button>
           ) : null}

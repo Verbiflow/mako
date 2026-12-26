@@ -608,7 +608,7 @@ async function checkWindow() {
         window.makoMockHost.emit({ type: "live-batch", batch: { id, revision: 1, epoch: "studio", updates: [] } })
         throw new Error("This conversation is no longer shared by this device.")
       }
-      return (await import('/src/state/acp.ts')).acp.open(${JSON.stringify(ID)})
+      return (await import('/src/state/acp.ts')).acp.open((await import('/src/state/screen-origin.ts')).personNow(), ${JSON.stringify(ID)})
     })()`)
     await until(`document.querySelector('[data-read-refusal]')?.innerText.includes('Refresh')`, "Refresh after an early status frame")
     await settle()

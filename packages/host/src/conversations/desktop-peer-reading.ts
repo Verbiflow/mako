@@ -52,6 +52,11 @@ export class DesktopPeerReading {
   readonly #answers = new WeakMap<PeerReadingRow, { count: number; issued?: number }>()
   readonly #readers = new Map<string, Viewers>()
   readonly #confirmed = new WeakMap<PeerReadingRow, Confirmed>()
+  /**
+   * What a file answer is fenced by. A batch, a relist or a repaired gap republishes the same reading as a new row; only a
+   * refusal, a withdrawal or another owner starts a new lineage, since only those retire what the owner already answered.
+   */
+  readonly #lineage = new WeakMap<PeerReadingRow, object>()
   readonly #pending = new Map<string, Pending>()
   #devices = new Set<string>()
   #members?: Set<string>
@@ -62,6 +67,7 @@ export class DesktopPeerReading {
   #local?: string
   #gap?: string
   #repair = false
+  #repairs = 0
 
   constructor(options: DesktopOptions) {
     this.#options = options
@@ -69,6 +75,7 @@ export class DesktopPeerReading {
       folder: options.folder,
       enrollment: () => this.#enrollment,
       authorized: key => this.authorized(key),
+      refusable: key => this.refusable(key),
       roster: options.roster,
       ...options.busyRefreshMs !== undefined && { busyRefreshMs: options.busyRefreshMs },
       accessChanged: (key, refusal) => {
@@ -188,8 +195,17 @@ export class DesktopPeerReading {
   }
 
   authorized(key: PeerReadingKey): boolean {
+    return !this.#repair && this.refusable(key)
+  }
+
+  /**
+   * Whether an owner's refusal of `key` is one for the reading this desktop holds and may read: as `authorized`, and
+   * during a repair too. A refusal only hides what it names, so the repair's uncertainty is no reason to drop it: once
+   * the owner is off, the copy would be served.
+   */
+  refusable(key: PeerReadingKey): boolean {
     const row = this.#rows.get(key.conversation)
-    return !this.#repair && !!row && sameReading(row, key) && this.#granted(row)
+    return !!row && sameReading(row, key) && this.#granted(row)
   }
 
   current(id: string): PeerReadingRow | undefined {
@@ -269,6 +285,8 @@ export class DesktopPeerReading {
     const known = previous && this.#confirmed.get(previous)
     if (previous && known && sameReading(previous, row) && previous.online && row.online)
       this.#confirmed.set(row, { ...known, current: () => false })
+    // Callers remove another reading before they publish its replacement; checking here keeps the lineage its own anyway.
+    this.#lineage.set(row, (previous && sameReading(previous, row) && this.#lineage.get(previous)) || {})
     this.#rows.set(row.conversation, row)
     if (!this.#repair && !this.#restoring) this.#window.update(this.#effective(row))
   }
@@ -305,6 +323,7 @@ export class DesktopPeerReading {
       if (held) this.#publish({ ...held, repair: crypto.randomUUID() })
     } else {
       this.#repair = true
+      this.#repairs++
       this.#pending.clear()
       for (const row of this.#rows.values()) this.#window.update({ ...row, online: false })
     }
@@ -317,6 +336,16 @@ export class DesktopPeerReading {
       for (const row of this.#rows.values()) this.#publish({ ...row })
     }
     this.#window.reconnect(device)
+  }
+
+  /** The listing is being read again after it missed something: until it is, no reading can say it's authorized. */
+  get repairing(): boolean {
+    return this.#repair
+  }
+
+  /** How many repairs have begun: a read that sees it move had one begin, and perhaps end, while it read. */
+  get repairs(): number {
+    return this.#repairs
   }
 
   #withdraw(key: PeerReadingKey): void {
@@ -380,7 +409,7 @@ export class DesktopPeerReading {
   }
 
   refused(row: PeerReadingRow, client: string, reason: PeerRefusal): void {
-    if (this.current(row.conversation) !== row || !this.authorized(row)) return
+    if (this.current(row.conversation) !== row || !this.refusable(row)) return
     try { this.#window.refused(row, reason) }
     finally {
       // A repeated refusal has no listing event but still fences an older foreground answer, whatever the store did.
@@ -392,9 +421,13 @@ export class DesktopPeerReading {
   #closeViews(id: string): void {
     const readers = this.#readers.get(id)
     this.#release(id)
-    // Invalidate heads issued against the old row even when it had no background job.
+    // Invalidate heads and file reads issued against the old row even when it had no background job.
     const row = this.current(id)
-    if (row) this.#rows.set(id, { ...row })
+    if (row) {
+      const next = { ...row }
+      this.#lineage.set(next, {})
+      this.#rows.set(id, next)
+    }
     // Only remember who needs a fresh read. The refused pages and all their handles are gone.
     if (readers) {
       for (const viewer of readers.keys()) readers.set(viewer, "recovering")
@@ -433,8 +466,12 @@ export class DesktopPeerReading {
   }
 
   async capture(row: PeerReadingRow, conversation: CopyConversation, client: string, recovering = false) {
-    // Only fresh owner evidence can clear a refusal. A saved page may predate it.
-    const current = () => this.current(row.conversation) === row && this.authorized(row) && !this.#window.refusal(row)
+    // Only fresh owner evidence can clear a refusal. A saved page may predate it. The same reading relisted meanwhile
+    // still has this copy; a repair under way is waited out and judged by its caller (`CloudConversations`).
+    const current = () => {
+      const now = this.#rows.get(row.conversation)
+      return !!now && sameReading(now, row) && this.#granted(now) && !this.#window.refusal(row)
+    }
     if (!current()) return null
     const local = await this.#window.capture(row, conversation)
     const copy = await retainedCapture(this.#options.account(), row, conversation, local, current)
@@ -488,17 +525,21 @@ export class DesktopPeerReading {
   }
 
   /** Recheck the actual producer before giving a response to either the window or the cache.
-   * The owner only names it in the reply. Use the same admission clock as pending history. */
+   * The owner only names it in the reply. Use the same admission clock as pending history.
+   * A file is the owner's answer whatever its history did meanwhile: a batch heard as a watcher catches up
+   * republishes the row, and must not turn a loaded picture into "This Session has changed". */
   beginOutput(row: PeerReadingRow) {
     const read = this.#window.beginRead()
+    const lineage = this.#lineage.get(row)
     return (value: EncodedValue) => {
-      if (this.current(row.conversation) !== row) return false
+      const current = this.current(row.conversation)
+      if (!current || !lineage || this.#lineage.get(current) !== lineage) return false
       if (!value) return true
       const { reportedBy } = ReportedOutput.parse(decodeRuntimeValue(value))
       if (!reportedBy) return true
       const child = this.current(reportedBy.conversation)
       return !!child && child.thread === reportedBy.thread && child.session === reportedBy.session &&
-        !!this.#window.producer(row, readingId(child), read)
+        !!this.#window.producer(current, readingId(child), read)
     }
   }
 

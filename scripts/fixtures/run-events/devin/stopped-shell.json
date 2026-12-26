@@ -22,22 +22,22 @@
   },
   {
    "v": 1,
+   "seq": 16,
+   "at": "2026-12-07T12:00:15.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "16.0",
+   "text": "Following "
+  },
+  {
+   "v": 1,
    "seq": 17,
    "at": "2026-12-07T12:00:16.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "17.0",
-   "text": "Following "
-  },
-  {
-   "v": 1,
-   "seq": 19,
-   "at": "2026-12-07T12:00:18.000Z",
-   "run": "thread-run",
-   "turn": "request-1",
-   "type": "message.delta",
-   "message": "17.0",
+   "message": "16.0",
    "text": "notes.md."
   },
   {
@@ -85,7 +85,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.completed",
-   "message": "17.0",
+   "message": "16.0",
    "text": "Following notes.md."
   },
   {

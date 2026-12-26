@@ -18,7 +18,7 @@ import { keepAwake } from "@/state/keep-awake"
 import { revealWorkedProject } from "@/state/rail-projects"
 import { revealFolder } from "@/state/rail-ranks"
 import { playFeedback } from "@/state/feedback"
-import { transcriptOwner } from "./transcript-owner"
+import { repairStalled, transcriptOwner } from "./transcript-owner"
 import { workspaceTransitionStore } from "@/state/workspace-transition"
 import { applyThreadArchives, threadLifecycle } from "@/state/thread-lifecycle"
 import { applyThreadGroupChange, loadThreadGroups } from "@/state/thread-groups"
@@ -36,6 +36,7 @@ import { github, githubStore } from "@/state/github"
 import { applyWorkspaceMoves, loadWorkspaceMoves, moveReviews, workspaceMoved } from "@/state/workspace-moves"
 import { applyPlanBuilds, loadPlanBuilds } from "@/state/plan-builds"
 import { applyAccessChoices, loadAccessChoices } from "@/state/access-choices"
+import { heldAnswersChanged, readHeldAnswers } from "@/state/live-approvals"
 import { chatFoldersStore, chatGroupOf, followChatFolders, refreshChatFolders } from "@/state/chat-folders"
 import { applyCheckoutHeads, refollowCheckouts } from "@/state/checkout-heads"
 import { watchThreadSessions } from "@/state/thread-sessions"
@@ -118,6 +119,8 @@ import {
   threadsStore,
 } from "@/state/threads"
 import { acp, acpStore, activeAcp, activeLiveAcp } from "@/state/acp"
+import { openWhenListed } from "@/state/open-when-listed"
+import { personNow, WINDOW, type Origin } from "@/state/screen-origin"
 import { cloudStepped, worktreeMade, worktreeStepped } from "@/state/acp-start"
 import { awayHeld, checkoutStayed, followStopped, threadMoveStepped, threadReturnStepped } from "@/state/cloud-moves"
 import { threadContinueStepped } from "@/state/cloud-continues"
@@ -492,7 +495,7 @@ function apply(event: HostEvent) {
     // and it isn't an outage. One that fails says so itself.
     hostConnectionStore.set({ kind: "connected" })
     shownFollower?.renewed()
-    void actions.reconnect()
+    void actions.reconnect(personNow())
     return
   }
   if (event.type === "host-disconnected") {
@@ -530,6 +533,14 @@ function apply(event: HostEvent) {
   }
   if (event.type === "live-unlisted") {
     unlistLive(event.ids)
+    return
+  }
+  if (event.type === "held-answers") {
+    heldAnswersChanged(event.held, event.ended)
+    return
+  }
+  if (event.type === "live-repair") {
+    repairStalled(event.stalled)
     return
   }
   if (event.type === "harness-profile") {
@@ -689,19 +700,12 @@ function followEdits(git: GitStatus) {
 }
 
 /**
- * The menu bar's row for an agent at work (`electron/menu-bar.ts`). A window the row just opened may not have read its
- * conversations yet: it opens the row's once they're there, or gives up after a few seconds.
+ * The menu bar's row for an agent at work (`electron/menu-bar.ts`): opened as the person's own open, once this window
+ * lists it. A window the row just opened may not have read its conversations yet, and another device's is listed here
+ * only once the account's word reaches this host, seconds later on a slow link.
  */
-const MENU_BAR_OPEN_WAIT_MS = 8_000
 function openConversationFromMenuBar(id: string): void {
-  if (acp.open(id)) return
-  const stop = acpStore.subscribe(() => {
-    if (acp.open(id)) {
-      stop()
-      clearTimeout(timer)
-    }
-  })
-  const timer = setTimeout(stop, MENU_BAR_OPEN_WAIT_MS)
+  openWhenListed(inboxView.pendingOpen(), id, "menu-bar", (key, by) => acp.open(by, key))
 }
 
 function applyToActive(event: HostEvent) {
@@ -759,7 +763,8 @@ function applyToActive(event: HostEvent) {
       runCommand(event.command)
       break
     case "app-open-project":
-      void actions.newConversationIn(event.path)
+      // Asked from outside the window (the Dock, Finder or a link): an explicit open of the person's.
+      void actions.newConversationIn(inboxView.pendingOpen(), event.path)
       break
     case "app-open-conversation":
       openConversationFromMenuBar(event.id)
@@ -947,12 +952,13 @@ let stopThreadWatch: (() => void) | undefined
 let stopLeadWatch: (() => void) | undefined
 let stopPaneWatch: (() => void) | undefined
 let stopResidencyWatch: (() => void) | undefined
-function adoptBoot(boot: BootPayload) {
+/** The host's first boot, taken in; `by`: the origin the window's start took as it began, which its restore lands as. */
+function adoptBoot(boot: BootPayload, by: Origin) {
   const active = boot.tabs.find((tab) => tab.id === boot.activeTabId) ?? boot.tabs[0]
   if (!active) throw new Error("The host started without a conversation")
   hydrate(boot.tabs, boot.activeTabId)
   if (boot.archives) applyThreadArchives(boot.archives)
-  hydrateLiveSummaries(boot.live)
+  hydrateLiveSummaries(boot.live, { restore: by })
   stopOutboxWatch ??= watchPendingMessages(() => { void restorePendingMessages() })
   stopThreadWatch ??= watchThreadSessions()
   stopLeadWatch ??= watchApexView()
@@ -984,6 +990,7 @@ function adoptBoot(boot: BootPayload) {
   void loadWorkspaceMoves().catch(() => {})
   void loadPlanBuilds().catch(() => {})
   void loadAccessChoices().catch(() => {})
+  void readHeldAnswers()
   void accountPreferences().then(({ loadPreferences }) => loadPreferences()).catch(() => {})
   followChatFolders()
   refollowCheckouts()
@@ -1024,15 +1031,15 @@ async function loadWorktrees() {
   await quietly("worktrees", refreshWorktrees).catch((error) => unread("worktrees", { error }))
 }
 
-async function chooseWorkspace(defaultPath?: string) {
+/** The system's folder chooser, for the open `by` claimed: a folder chosen once the person opened another is dropped. */
+async function chooseWorkspace(by: Origin, defaultPath?: string) {
   const { machine, platform } = store.get()
   if (!machine.chooseFolder) {
     toast(machine.missing ?? "No folder chooser is available here.", { id: "machine-missing" })
     return
   }
-  const currentOpen = inboxView.pendingOpen()
   const folder = await guard(() => getMako().pickFolder(defaultPath))
-  if (folder && currentOpen() && (platform === "unknown" || localProjectPath(folder, platform === "win32"))) return folder
+  if (folder && by.mine() && (platform === "unknown" || localProjectPath(folder, platform === "win32"))) return folder
 }
 
 /** A delayed attachment belongs only to the new tab that asked for it. */
@@ -1043,8 +1050,14 @@ export function draftStillOpen(folder: string) {
     store.get().meta?.cwd === folder && !activeAcp(acpStore.get()) && !threadsStore.get().viewing
 }
 
-async function openThreadTab(folder: string, project?: ProjectTab): Promise<boolean> {
-  const opened = await actions.openTab({ cwd: folder }, project)
+/** A new Thread's tab in `folder`, opened once the host has opened it. */
+/**
+ * A new Thread in `folder`, as `by`, the origin the person's press took before anything was awaited: a folder chosen,
+ * the chats' folder read, an issue read. Once they opened something since, it opens nothing.
+ */
+async function openNewThread(by: Origin, folder: string, project?: ProjectTab): Promise<boolean> {
+  if (!inboxView.leaveFor(by)) return false
+  const opened = await actions.openTab(by, { cwd: folder }, project)
   if (!opened) return false
   const cwd = store.get().meta?.cwd
   if (cwd !== folder) {
@@ -1055,18 +1068,21 @@ async function openThreadTab(folder: string, project?: ProjectTab): Promise<bool
   }
   if (!project || project.local) revealWorkedProject(folder)
   revealFolder(project?.folder ?? folder, tabsStore.get().activeId || null)
-  viewer.close()
+  viewer.close(by)
   stage.close()
-  const current = inboxView.pendingOpen()
   requestAnimationFrame(() => {
-    if (current()) window.dispatchEvent(new CustomEvent("mako:focus-composer"))
+    if (by.mine()) window.dispatchEvent(new CustomEvent("mako:focus-composer"))
   })
   return true
 }
 
 export const actions = {
-  /** `attempt`: how many tries in a row have failed since the host said it was back. */
-  async reconnect(attempt = 0) {
+  /**
+   * `by`: the origin taken as the host said it was back, which a start that failed and is begun again here puts back
+   * what it showed as, giving way to what the person opens meanwhile. `attempt`: how many tries in a row have failed
+   * since.
+   */
+  async reconnect(by: Origin, attempt = 0) {
     const epoch = ++connectionEpoch
     const cwd = store.get().meta?.cwd
     try {
@@ -1076,11 +1092,11 @@ export const actions = {
       const boot = await bridge.boot()
       if (epoch !== connectionEpoch) return
       if (store.get().phase !== "ready") {
-        adoptBoot(boot)
+        adoptBoot(boot, by)
         return
       }
       if (boot.archives) applyThreadArchives(boot.archives)
-      hydrateLiveSummaries(boot.live, true)
+      hydrateLiveSummaries(boot.live, "reconnect")
       const conversation = acpStore.get().activeKey
       const hydrated = conversation && await hydrateLive(conversation, false, false, false, "reconnect") ? conversation : undefined
       if (epoch !== connectionEpoch) return
@@ -1101,6 +1117,7 @@ export const actions = {
       void loadGroups()
       void loadPlanBuilds().catch(() => {})
       void loadAccessChoices().catch(() => {})
+      void readHeldAnswers()
       void accountPreferences().then(({ loadPreferences }) => loadPreferences()).catch(() => {})
       if (!boot.archives) void threadLifecycle.load()
     } catch (error) {
@@ -1108,7 +1125,7 @@ export const actions = {
       hostDisconnected(error instanceof Error ? error.message : "The shared host could not be restored")
       // The host said it is back and nothing will say so again: a boot that failed on the way is tried again, not
       // left on the banner until the person reloads. A new outage or boot moves the epoch on and ends the retries.
-      setTimeout(() => { if (epoch === connectionEpoch) void actions.reconnect(attempt + 1) }, Math.min(30_000, 1_000 * 2 ** attempt))
+      setTimeout(() => { if (epoch === connectionEpoch) void actions.reconnect(by, attempt + 1) }, Math.min(30_000, 1_000 * 2 ** attempt))
     }
   },
   async boot() {
@@ -1144,6 +1161,8 @@ export const actions = {
       if (shownFollower === following) shownFollower = undefined
     }
     const epoch = ++connectionEpoch
+    // The window's start: what it puts back once the host answers gives way to what the person opens meanwhile.
+    const by = personNow()
     void providers.loadAll()
     // Settings paints versions the moment it opens; the host has been reading them since it started.
     void providers.loadRuntimeUpdates()
@@ -1152,7 +1171,7 @@ export const actions = {
         bridge.boot().then((boot) => {
           // A timeout is a warning, not cancellation. Accept a late answer
           // unless a newer connection attempt has superseded this one.
-          if (epoch === connectionEpoch) adoptBoot(boot)
+          if (epoch === connectionEpoch) adoptBoot(boot, by)
         }),
         45_000,
         "Mako is still waiting for the agent host after 45 seconds. This window will recover when it answers. You can also retry."
@@ -1181,16 +1200,16 @@ export const actions = {
    * screen rather than replacing it.
    */
   async switchTab(id: string) {
-    inboxView.close()
+    const by = inboxView.beginOpen()
     const { activeId } = tabsStore.get()
     if (id === activeId) return
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
     cacheActiveTab()
     const next = cacheOf(id)
-    threads.closeViewer()
-    if (!next.meta?.sessionFile || !acp.activateThread({ path: next.meta.sessionFile }))
-      acp.deactivate()
+    threads.closeViewer(by)
+    if (!next.meta?.sessionFile || !acp.activateThread(by, { path: next.meta.sessionFile }))
+      acp.deactivate(by)
     showTabPlace(id)
     tabsStore.set({ activeId: id })
     patchTab(id, { unread: false })
@@ -1210,20 +1229,19 @@ export const actions = {
     await guard(() => getMako().activateTab(id))
   },
 
-  /** Open another conversation beside this one. */
-  async openTab(options: { cwd?: string; sessionPath?: string } = {}, project?: ProjectTab) {
-    const currentOpen = inboxView.beginOpen()
+  /** Open another conversation beside this one, as `by`, the open its action claimed as it began. */
+  async openTab(by: Origin, options: { cwd?: string; sessionPath?: string } = {}, project?: ProjectTab): Promise<boolean> {
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
     cacheActiveTab()
     const tab = await guard(() => getMako().openTab(options))
-    if (!tab || !currentOpen()) return false
-    threads.closeViewer()
+    if (!tab || !by.mine()) return false
+    threads.closeViewer(by)
     if (
       !tab.session.meta.sessionFile ||
-      !acp.activateThread({ path: tab.session.meta.sessionFile })
+      !acp.activateThread(by, { path: tab.session.meta.sessionFile })
     )
-      acp.deactivate()
+      acp.deactivate(by)
     showTabPlace(tab.id, options.cwd, project)
     addTab(tab)
     window.dispatchEvent(new CustomEvent("mako:close-settings"))
@@ -1243,6 +1261,8 @@ export const actions = {
   },
 
   async closeTab(id: string) {
+    // The host closes it, seconds later on a slow link: what it leaves on screen is the person's while they opened nothing since.
+    const by = personNow()
     const result = await guard(() => getMako().closeTab(id))
     if (!result) return
     const wasActive = tabsStore.get().activeId === id
@@ -1252,7 +1272,7 @@ export const actions = {
     stage.drop(id)
     if (result.opened) addTab(result.opened)
     if (!wasActive) return
-    threads.closeViewer()
+    threads.closeViewer(by)
     const opened = result.opened?.id === result.activeId ? result.opened : null
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
@@ -1266,8 +1286,7 @@ export const actions = {
           capabilities: opened.capabilities,
         }
       : cacheOf(result.activeId)
-    if (!next.meta?.sessionFile || !acp.activateThread({ path: next.meta.sessionFile }))
-      acp.deactivate()
+    if (!next.meta?.sessionFile || !acp.activateThread(by, { path: next.meta.sessionFile })) acp.deactivate(by)
     store.set({
       elsewhere: next.elsewhere,
       workspaceOwner: undefined,
@@ -1326,7 +1345,7 @@ export const actions = {
       (!active || viewing.path !== active.threadPath)
     )
     if (viewingOwnsComposer && viewing) return threads.abortReply(viewing)
-    if (active?.kind === "starting") return acp.close()
+    if (active?.kind === "starting") return acp.close(personNow())
     if (live?.session.status === "running") return acp.cancel()
     if (store.get().meta?.isStreaming) {
       await actions.abort()
@@ -1340,7 +1359,7 @@ export const actions = {
   },
 
   /** Reopen the saved composer. Refresh alternatives, but never substitute a newer owner for the saved one. */
-  async resumeProjectDraft(resume: ProjectDraft) {
+  async resumeProjectDraft(by: Origin, resume: ProjectDraft) {
     if (!projectVisible(resume, accountId(cloudAccountStore.get())) || windowRoutesStore.get().routes) return false
     const { folder, local, owner } = resume
     if (local && store.get().platform !== "unknown" && !localProjectPath(local, store.get().platform === "win32")) return false
@@ -1349,16 +1368,16 @@ export const actions = {
     if (!local && !chatFoldersStore.get().root) await guard(() => refreshChatFolders())
     const workspace = local ?? chatFoldersStore.get().root
     if (!workspace || !projectVisible(resume, accountId(cloudAccountStore.get()))) return false
-    return openThreadTab(workspace, { resume, local, folder, devices: choices })
+    return openNewThread(by, workspace, { resume, local, folder, devices: choices })
   },
 
   /**
    * Start a fresh thread in `folder`. The current view stays put until the
    * host has actually opened a tab there: tearing it down first would leave
    * the previous tab's empty launcher on screen after a failed open, which
-   * looks exactly like a new thread — in the wrong project.
+   * looks exactly like a new thread — in the wrong project. `by`: the open the person's press claimed.
    */
-  async newConversationIn(folder: string, from?: "rail" | "remote"): Promise<boolean> {
+  async newConversationIn(by: Origin, folder: string, from?: "rail" | "remote"): Promise<boolean> {
     // A routed window owns its composer and cannot confirm a local destination for scoped callers.
     const { routes } = windowRoutesStore.get()
     if (routes) {
@@ -1371,33 +1390,32 @@ export const actions = {
     const foreign = platform !== "unknown" && !localProjectPath(folder, platform === "win32")
     if (project && (listed || from)) {
       const local = foreign || from === "remote" ? undefined : listed ? listed.local : folder
-      if (local && !from) return openThreadTab(local)
+      if (local && !from) return openNewThread(by, local)
       // A device's path must never become this host's workspace. Keep the blank tab in the
       // projectless space until a local folder is explicitly opened. The composer owns its route.
       if (!local && !chatFoldersStore.get().root) {
-        const current = inboxView.pendingOpen()
         await guard(() => refreshChatFolders())
-        if (!current()) return false
+        if (!by.mine()) return false
       }
       const workspace = local ?? chatFoldersStore.get().root
       if (!workspace) return false
-      const opened = await openThreadTab(workspace, { folder, local, devices: listed ? listed.devices : [] })
+      const opened = await openNewThread(by, workspace, { folder, local, devices: listed ? listed.devices : [] })
       // Only a confirmed local project may receive a recipe, issue or setup from a scoped caller.
       return opened && (!!local || !!from)
     }
     if (project && foreign) {
-      const chosen = await chooseWorkspace()
+      const chosen = await chooseWorkspace(by)
       // A different folder gets a blank Thread, never the requested project's recipe, issue or setup.
-      return chosen ? await openThreadTab(chosen) && chosen === folder : false
+      return chosen ? await openNewThread(by, chosen) && chosen === folder : false
     }
-    return openThreadTab(folder)
+    return openNewThread(by, folder)
   },
 
-  async startHere(folder?: string) {
-    const chosen = folder ?? await chooseWorkspace()
+  async startHere(by: Origin, folder?: string) {
+    const chosen = folder ?? await chooseWorkspace(by)
     if (!chosen || !localProjectPath(chosen, store.get().platform === "win32")) return false
     // A separate project draft keeps both the source message and any older draft for this folder intact.
-    return openThreadTab(chosen, { folder: chosen, local: chosen, devices: [] })
+    return openNewThread(by, chosen, { folder: chosen, local: chosen, devices: [] })
   },
 
   async projectSync(folder: string, remote: boolean, enabled?: boolean) {
@@ -1411,7 +1429,7 @@ export const actions = {
   },
 
   /** Start here never retargets a draft that already has a destination. */
-  async projectHere(choice: ProjectDevice, approved?: ProjectPreview) {
+  async projectHere(by: Origin, choice: ProjectDevice, approved?: ProjectPreview) {
     const { source, folder } = choice
     const place = runPlaceStore.get()
     const before = cloudAccountStore.get().account?.state
@@ -1424,23 +1442,23 @@ export const actions = {
     if (place !== runPlaceStore.get() || !availableProject(choice, acpStore.get(), state) || state?.status !== "signed-in" || device !== state.device.id)
       throw new Error("Reopen the project and check the device.")
     if ("preview" in result) return result.preview
-    if (!result.folder || !await actions.startHere(result.folder)) throw new Error("Choose the local folder to open this project.")
+    if (!result.folder || !await actions.startHere(by, result.folder)) throw new Error("Choose the local folder to open this project.")
   },
 
-  async newSession() {
+  async newSession(by: Origin) {
     const cwd = store.get().meta?.cwd
     // A chat's folder is its own; a new Thread from a chat is a new chat.
     const folder = cwd && (chatGroupOf(cwd) ?? cwd)
-    return folder ? actions.newConversationIn(folder) : actions.openTab()
+    return folder ? actions.newConversationIn(by, folder) : inboxView.leaveFor(by) && actions.openTab(by)
   },
 
   /** A new Thread outside any project; its first send gives it a folder of its own under Chats. */
   async newChat() {
-    const currentOpen = inboxView.pendingOpen()
+    const by = inboxView.pendingOpen()
     if (!chatFoldersStore.get().root) await guard(() => refreshChatFolders())
-    if (!currentOpen()) return false
+    if (!by.mine()) return false
     const root = chatFoldersStore.get().root
-    return root ? actions.newConversationIn(root) : false
+    return root ? actions.newConversationIn(by, root) : false
   },
 
   /**
@@ -1455,22 +1473,22 @@ export const actions = {
       .get()
       .tabs.find((tab) => sessionFileOf(tab.id) === path)
     if (existing) return actions.switchTab(existing.id)
-    if (inNewTab) return actions.openTab({ sessionPath: path })
-    const currentOpen = inboxView.beginOpen()
-    acp.deactivate()
-    threads.closeViewer()
+    if (inNewTab) return actions.openTab(inboxView.beginOpen(), { sessionPath: path })
+    const by = inboxView.beginOpen()
+    acp.deactivate(by)
+    threads.closeViewer(by)
     // Picking a thread means "show me that thread" — so any full-window view
     // standing in front of the transcript steps aside first.
     window.dispatchEvent(new CustomEvent("mako:close-settings"))
     const next = await guard(() => getMako().openSession(path))
-    if (!next || !currentOpen()) return
+    if (!next || !by.mine()) return
     adoptState(next)
   },
 
   /** The system's folder chooser, opened at `defaultPath` when given; the folder picked gets a new Thread. */
-  async pickWorkspace(defaultPath?: string): Promise<boolean> {
-    const folder = await chooseWorkspace(defaultPath)
-    return folder ? openThreadTab(folder) : false
+  async pickWorkspace(by: Origin, defaultPath?: string): Promise<boolean> {
+    const folder = await chooseWorkspace(by, defaultPath)
+    return folder ? openNewThread(by, folder) : false
   },
 
   /**
@@ -1486,7 +1504,8 @@ export const actions = {
     const bind = async () => {
       const current = () => mine === workspaceGeneration && (!elsewhere || transcriptOwner(elsewhere).generation === owner)
       const remote = elsewhere || store.get().elsewhere
-      if (remote) viewer.close()
+      // A file tab belongs to the folder it was read from: the window closes it as the folder changes, whoever changed it.
+      if (remote) viewer.close(WINDOW)
       workspaceTransitionStore.set({ kind: "loading", cwd: folder })
       store.set({ git: undefined, gitFailure: undefined })
       let next: TabSnapshot
@@ -1497,7 +1516,7 @@ export const actions = {
         return
       }
       if (!current()) return
-      if (!remote) viewer.close()
+      if (!remote) viewer.close(WINDOW)
       adoptSnapshot(next, elsewhere, owner)
       workspaceTransitionStore.set({ kind: "ready" })
       void actions.refreshGit()
@@ -1584,7 +1603,7 @@ export const actions = {
     const git = await getMako().selectGitRepository(snapshot.cwd, root)
     if (current()) {
       store.set({ git, gitFailure: undefined })
-      viewer.close()
+      viewer.close(WINDOW)
     }
   },
 

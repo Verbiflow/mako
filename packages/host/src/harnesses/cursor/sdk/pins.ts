@@ -4,21 +4,21 @@
  * hash the lockfile pins, and each file Mako's patches rewrite by its hash once patched.
  */
 export const CURSOR_SDK_PINS = {
-  "version": "1.6.0",
+  "version": "1.7.0",
   "tarballs": {
-    "@cursor/sdk": "sha512-NFjzd+zV7S564ryQi0zronpfOjM9bErY+V/urebS1txXfR4ggyHjhSUi2bI/xeZ/PD8k1Zjb6vjRuwzSqTt66w==",
-    "@cursor/sdk-darwin-arm64": "sha512-d1t35YurGJWyQCbDSU9jA/CkI6xN8LcrpJ1IVpmg1tL8iDFCA1sLf25QYTfRGa8x6noe2xOM3mU757dui/A0TQ==",
-    "@cursor/sdk-darwin-x64": "sha512-+ekjmbiUPEhNajbGvWCvvBal+vPCdwv5sgZEKMFS99+FjPCYYT9D+qlvOSIr7erust5iZGwtlpA94MgQArtE4g==",
-    "@cursor/sdk-linux-arm64": "sha512-pxHQGrmDUwf+XsQ4f19Ght64xXn9ZZ/fDE2Eih55xjTqcU6t7Yowq5cekp8Bvid9VNdBkeCMj/Y2Y6oxi3Y8QQ==",
-    "@cursor/sdk-linux-x64": "sha512-Sl5QhBxbOWtb+khGYsbhrwiXZumd65ExbfmrU1HxrcjxZXCh8KE3l65mqlEGf6kCUvsaLxAjvHa9bcHI7koizw==",
-    "@cursor/sdk-win32-x64": "sha512-W4xhc9GozsYdCYGiQdSV1IH0zGB0329Pml/CLXmBppqvByD3dP/+OgbP/F9lD9XpfuIOh5h+d6I+sdvtWcE6/w=="
+    "@cursor/sdk": "sha512-Okn8tzugWVbHpGp3FQSr/uQ2UInG7GN/aZeACIttKdYHUutRRCKxPH+Jqn45OuZWOYkibN448ycFibzuQRa8Dw==",
+    "@cursor/sdk-darwin-arm64": "sha512-LNPveqfN+F+kti1qEkMAY2hpnWRSjEPDnocV+EZl5ItM6ZpYgMNGnJFvuTENzjg/OhSKmn3GIQMptz6danwZHw==",
+    "@cursor/sdk-darwin-x64": "sha512-3dGn/gh3tnE/NGnuv1jvqmUWONXdC+Rn/cMAmAP7rTXJkWK42Duh+KZC91Vw9m+LQtHb4+HURJGzZrgdnFm6uA==",
+    "@cursor/sdk-linux-arm64": "sha512-iSNMTlUNm/Ibh82WA8bpYMHgFqJ36ZGLhgmYkiwUzort6IOn0oMOljvwyyh7zoQVOtcogqe+PZZQdZz0zvWZNQ==",
+    "@cursor/sdk-linux-x64": "sha512-zEVKicGNLAEDbeAKXMbX8NFOzQHaxEHLQkCuIe8oq49rh6AeAZNCfMqGcbaEqzI51Z4suPDVLGV4B2UHn2k7pw==",
+    "@cursor/sdk-win32-x64": "sha512-U78RlHlKYe0fqXnAav0G33tgKrw+SNb4bbRJYOMXy62wHB76m4d6tQjFrceZAwYd62ESNXFNLNy2lRpKpCgavQ=="
   },
   "patched": {
     "dist/cjs/18.js": "e6251f44156aa96bea1f817fc3c3812ae1715c2d039b08e543e2e1a6445cb72b",
-    "dist/cjs/187.js": "65e0952ac7d26c6b7686784ee60b34eb7715c24ddcac2f3e3e28645607fd8568",
-    "dist/cjs/index.js": "ce044b28f2ee712cfd704ffc3d4cdb26a3484f8f40df28be3f8946710358a667",
+    "dist/cjs/858.js": "faaaf191b958506f215bf457d84ed92797171fed9c8c262e594da481950c7533",
+    "dist/cjs/index.js": "41cfc9896b8924eae7d3474f2fcd3f01b10f0a39fc34dbe01d0130b83323b675",
     "dist/esm/18.js": "d4f5507d0a0315f25db0ef8880359bfdd6a14886e6d3b802803cbfe1c32b7551",
-    "dist/esm/187.js": "3419ce009963ae64b454f02bc565be0a91f54ea3771ab571e8096fb81c82b6fe",
-    "dist/esm/index.js": "0878bb5713ced7e167cb9722155a665495d22f347b6c663494cbb875473453e7"
+    "dist/esm/858.js": "8ce30fd770bbbc19468f55540458007c95f2f27a58909907354c4ea6c0ef81c8",
+    "dist/esm/index.js": "dd2e1a14b43352878dfa3cf9bb8aee00c8673c4316be9e2cd04cba16a222ae5b"
   }
 } as const

@@ -934,7 +934,9 @@ only while plan mode is on, and clicking it turns plan mode off:
   Claude at `default` and every edit asked. `scripts/test-plan-return.ts`
   covers it. The desk leaves Plan for the running session's own word first
   (`leavePlanMode`: its `planReturn`, else its `launchMode`), then what this
-  window saw it leave, then the saved and default levels. A window that
+  window saw it leave, then the person's saved level, then the level the
+  harness declares its default, and no further: never the first level in the
+  provider's list, which can be its widest. A window that
   reloaded, the web and a phone have no memory of their own, and a
   launch-only harness (OpenCode, Grok) refuses any level but the one its
   process launched at, so a saved default there failed OpenCode's Build. Grok's access tiers are launch-only, but its Plan is
@@ -971,10 +973,23 @@ Build answers the native plan approval when one is waiting for that plan
 by the Grok and Devin plan decoders), and sends no prompt as well: a second
 prompt would run the work twice. Without an approval it leaves plan mode and
 sends the implement request. An earlier plan revision never answers the
-current approval. "Build in new session" cancels the planning session, then
-opens a session in the same Thread with the plan attached and plan off.
+current approval. "Build in new session" stops the planning session's turn by
+its own key, then opens a new tab in the plan's own Thread with the request
+and the plan attached, on the same agent, out of plan mode: no plan choice
+waits where the tab starts, and it starts in the mode the planning session
+would leave plan for (`leavePlanMode`), not in plan mode, even when it's a tab
+the Thread kept from a + pressed while planning.
+The plan's Thread is read from the plan, never from the screen: a plan's tab
+stays open over other Threads. The stop takes seconds on a slow link. If the
+person changes nothing on screen meanwhile, the new tab shows with its
+composer focused; if they open anything, another Session of the same Thread
+included, by the rule a held ask uses (`personMoves` in `open-when-listed.ts`),
+what they opened keeps the screen and the keyboard, and the build waits as a
+tab beside the plan's Thread. A window that routes (the web desk) draws no
+such tab, so it refuses before stopping anything and offers Build here.
 `scripts/test-plan-mode.ts` covers the mapping, locks, pending choices and
-both build paths.
+both build paths; `scripts/test-open-when-listed.ts` the new-session build
+with the screen held, moved, or on another Thread at the click.
 
 A reply typed while a plan approval waits asks for changes. Where the harness
 takes words with its refusal, the approval names that answer
@@ -1587,9 +1602,32 @@ shows it, whether what it draws is what the owner draws (an image by its
 bytes, a long output once its row opens), how long after the owner it shows
 (p50 and p90), and whether it survives a cut link, a sleeping watcher and a
 sleeping owner. It also counts what the watcher was sent, how much of that
-was a whole history page, and its desk's rereads. `--direct` measures over a
-direct route, with `--cloud-delay` putting the cloud as far off as a real
-one. Its cloud keeps each device's records apart as the account does, and the
+was a whole history page, and its desk's rereads. The watcher opens the
+owner's conversations as from its rail, each once its desk lists it, and the
+report says how long after the owner was asked to create it that was (its
+latest listing, said so when it was dropped and listed again, ± the clocks'
+bound): what a person waits before the row is there to click. A conversation
+whose read then failed or was refused is shown as not opened; a read that gave
+nothing without failing isn't a failure. Measuring starts once the owner's host
+knows both conversations are watched, rather than after a fixed pause: through
+the cloud, when the cloud has told it (`owner.watched` in its sync readings),
+which comes a cloud delay after the watcher's follow reached the cloud; over
+`--direct`, when a watcher of its own listener has both now (`server.watching`,
+not `server.watched`, which keeps a conversation 30 s after its watcher left for
+the cloud), so the route the report names is the one measured. One route value
+gives both, and the report names the reading it waited on (`watchedBy`). The
+driver reads these over its own channel to the owner, which the cloud's delay
+doesn't slow, each ask bounded by the minute's time left. A direct route that
+never wins (it must beat the cloud, so never with `--cloud-delay 0`) fails the
+run saying so, even when its last ask is given less time than the slowest answer
+took and runs out: it's the wait that ran out, not the owner. An ask that had a
+round trip and more and got no answer names the owner's host as not saying,
+whatever it said before. `--direct` measures
+over a direct route, with `--cloud-delay` putting the cloud as far off as a real
+one. `--write-while-down` makes the watcher's writes (its approval answer,
+its question answer and its message) while its link is down, a cut keeping
+the link refusing for as long as a stall lasts, and reports each write's
+outcome and `writeMs`. Its cloud keeps each device's records apart as the account does, and the
 report says, for the owner and the watcher each, what their pushes of originals
 and reading copies sent and what they carried that the cloud held already
 (`records`). The cloud keeps a pushed chunk by its hash without reading it: the

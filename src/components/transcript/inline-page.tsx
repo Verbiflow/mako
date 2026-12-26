@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { HtmlFrame, type PageReport } from "@/components/viewer/html-frame"
 import type { FileContents } from "@/lib/types"
 import { cn } from "@/lib/utils"
-import { MediaUnavailable } from "./media-preview"
+import { MediaUnavailable, MediaWaiting } from "./media-preview"
 import { LazyBoundary } from "@/components/ui/lazy-boundary"
 import { LazyFailed } from "@/components/ui/lazy-failed"
 import { PatientFallback } from "@/components/ui/patient-fallback"
@@ -49,7 +49,7 @@ function remember(path: string, report: PageReport) {
  * with it (its source, full screen, a tab of its own) wait on hover, like a
  * picture's.
  */
-export function InlinePage({ hostRef, path, name, file, error, openPath, onExpand, onOpen, onRetry }: {
+export function InlinePage({ hostRef, path, name, file, error, waiting, openPath, onExpand, onOpen, onRetry }: {
   hostRef: RefObject<HTMLDivElement | null>
   /** What `data-inline-file-preview` names: the spelling the answer used. */
   path: string
@@ -57,6 +57,8 @@ export function InlinePage({ hostRef, path, name, file, error, openPath, onExpan
   /** The page as read, with the URL it is served at; absent until it is read. */
   file?: FileContents
   error?: string
+  /** `error` says what the read waits for, and it loads by itself once it can (`MediaWaiting`). */
+  waiting?: boolean
   /** A path a tab can open; absent for a page that came as bytes. */
   openPath?: string
   onExpand(): void
@@ -69,7 +71,7 @@ export function InlinePage({ hostRef, path, name, file, error, openPath, onExpan
   if (error)
     return (
       <div ref={hostRef} data-inline-file-preview={path} className="not-prose my-3">
-        <MediaUnavailable name={name} reason={error} onRetry={onRetry} />
+        {waiting ? <MediaWaiting name={name} reason={error} /> : <MediaUnavailable name={name} reason={error} onRetry={onRetry} />}
       </div>
     )
   const empty = report !== undefined && !report.drawn && report.settled

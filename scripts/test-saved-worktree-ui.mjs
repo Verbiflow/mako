@@ -54,6 +54,7 @@ async function check() {
     await evaluate(`(async () => {
       const { applyLiveSnapshot } = await import('/src/state/live-recovery.ts')
       const { acp, acpStore } = await import('/src/state/acp.ts')
+      const { personNow } = await import('/src/state/screen-origin.ts')
       const { cloudAccountStore } = await import('/src/state/cloud-account.ts')
       const { stage } = await import('/src/state/stage.ts')
       const { invalidateSavedWorktree } = await import('/src/state/saved-worktree.ts')
@@ -98,7 +99,7 @@ async function check() {
           { type: 'text', text: 'The staged change raises the limit from 2 to 4. The working tree has a further edit to 8.' },
         ], requests: [], permissions: [], base: null,
       })
-      acp.activate(id)
+      acp.activate(personNow(), id)
       stage.open('files')
       return true
     })()`)

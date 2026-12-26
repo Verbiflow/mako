@@ -110,7 +110,7 @@ async function checkWindow() {
     await navigate(window, `${base}?mock&cloud=signed-in&invited&app=cloud-thread&prompt-suggestion`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: ${JSON.stringify(theme)}}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the composer")
-    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(conversation)}); return true })`)
+    await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => { acp.open(personNow(), ${JSON.stringify(conversation)}); return true })`)
     await until(`document.querySelector('.composer-input')?.placeholder === ${JSON.stringify(SUGGESTION)} && Boolean(document.querySelector('[data-suggestion-key]'))`, "the suggestion in the desk's composer")
   }
   const placeholder = () => evaluate("document.querySelector('.composer-input').placeholder")

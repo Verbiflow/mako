@@ -55,7 +55,8 @@ import { acpStore } from "../src/state/acp-state"
 import { readingLive, receivingLive } from "../src/state/live-door"
 import { failAroundTheDoor } from "./live-door-watch"
 import { threadFolderKey, threadBelongsToWorkspace } from "../src/lib/thread-folders"
-import { applyLiveSnapshot, hydrateLiveSummaries, listLive } from "../src/state/live-recovery"
+import { applyLiveSnapshot, hydrateLiveSummaries, listLive, unlistLive } from "../src/state/live-recovery"
+import { personNow } from "../src/state/screen-origin"
 import type { ToolCall } from "../src/extend/slots"
 import { diagnose, diagnosisText, lastSeen, type ReachInput } from "../src/web-client/diagnosis"
 import { longestWaitingFirst, type WebFinAsk } from "../src/web-client/inbox"
@@ -1233,6 +1234,180 @@ test("a sent message says how its delivery stands, and never Delivered on a gues
     return delivery && DELIVERY_WORDS[delivery]
   }
   assert.deepEqual(["running", "behind", "answered", "on-its-way", "lost", "waking", "unknown"].map(said), ["Delivered", "Queued", undefined, "Sending…", "Not confirmed", "Waking…", undefined])
+})
+
+test("a Session open on the phone keeps its approval when the list's Needs you card reads it too, its Mac silent", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  // The Mac asleep: its stream says nothing more and no call to it is answered.
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const asking = row(71, { thread: uuid(710), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "working", activityAt: at(71) })
+  const waiting = { ...asking, state: "waiting" as const, waitingOn: "Approve: node test/payments.mjs", activityAt: at(72) }
+  const list = (entry: ListedSession) => ({ rows: [entry], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] })
+  const sessionOf = (entry: ListedSession) => foldThreads(list(entry)).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => asking })
+  const close = web.open(sessionOf(asking))
+  try {
+    // What the open Thread holds once its owner answered: the Session at work, its model, and the approval it asks.
+    const opened = sessionOf(asking).summary
+    const permission = { id: "allow-payments", sessionId: opened.session.id, title: "node test/payments.mjs --repeat 20", options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }] }
+    applyLiveSnapshot({ ...opened, session: { ...opened.session, connection: "connected", status: "running", settings: { model: "scripted-model" } }, revision: 2, base: null, permissions: [permission], requests: [], blocks: [] })
+    const held = () => {
+      const conversation = acpStore.get().conversations[asking.conversation]
+      assert.equal(conversation?.kind, "live")
+      return conversation.kind === "live" ? conversation : undefined
+    }
+    assert.equal(held()?.permission?.id, permission.id)
+    // The list under the open Thread now says it waits on the person: its Needs you card reads it, as it reads any it shows.
+    const stop = web.peek(sessionOf(waiting))
+    assert.equal(held()?.permission?.id, permission.id, "the approval the open Thread shows stays on screen")
+    assert.equal(held()?.session.settings?.model, "scripted-model", "its model stays the one its owner said")
+    assert.equal(held()?.hydrated, true, "what its owner's stream said isn't put back to the row's word, to read again from a Mac that's silent")
+    stop()
+  } finally {
+    close()
+    gateway.close()
+  }
+})
+
+test("a Session listed before, that only a move's card follows now, is listed again for its Needs you card", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const asking = row(73, { thread: uuid(730), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "working", activityAt: at(73) })
+  const waiting = { ...asking, state: "waiting" as const, waitingOn: "Approve: node test/payments.mjs", activityAt: at(74) }
+  const sessionOf = (entry: ListedSession) => foldThreads({ rows: [entry], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => asking })
+  // Opened and left: the store still holds it as it was listed then.
+  web.open(sessionOf(asking))()
+  // A move's card follows only its steps: nothing of the Session is listed or read for it, so it holds nothing.
+  const steps = web.followSteps(sessionOf(asking))
+  const stop = web.peek(sessionOf(waiting))
+  try {
+    const held = acpStore.get().conversations[asking.conversation]
+    assert.equal(held?.kind === "live" && held.waitingOn, waiting.waitingOn, "the card lists the row's word, to read what it asks")
+  } finally {
+    stop()
+    steps()
+    gateway.close()
+  }
+})
+
+test("a Session held while it was no longer listed is listed again when a card reads its row", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const asking = row(79, { thread: uuid(790), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "working", activityAt: at(79) })
+  const waiting = { ...asking, state: "waiting" as const, waitingOn: "Approve: node test/payments.mjs", activityAt: at(80) }
+  const sessionOf = (entry: ListedSession) => foldThreads({ rows: [entry], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => asking })
+  const close = web.open(sessionOf(asking))
+  // The desk's list stopped listing it while it's open (`followListing` unlists a row that left), and the store let it go.
+  unlistLive([asking.conversation])
+  const stop = web.peek(sessionOf(waiting))
+  try {
+    const held = acpStore.get().conversations[asking.conversation]
+    assert.equal(held?.kind === "live" && held.waitingOn, waiting.waitingOn, "held still, but the store holds nothing of it: its row is listed")
+  } finally {
+    stop()
+    close()
+    gateway.close()
+  }
+})
+
+test("an open Session keeps its approval when one card that read it leaves and another reads it, its Mac silent", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const asking = row(74, { thread: uuid(740), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "working", activityAt: at(74) })
+  const waiting = { ...asking, state: "waiting" as const, waitingOn: "Approve: node test/payments.mjs", activityAt: at(75) }
+  const sessionOf = (entry: ListedSession) => foldThreads({ rows: [entry], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => asking })
+  const close = web.open(sessionOf(asking))
+  try {
+    const opened = sessionOf(asking).summary
+    const permission = { id: "allow-payments", sessionId: opened.session.id, title: "node test/payments.mjs --repeat 20", options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }] }
+    applyLiveSnapshot({ ...opened, session: { ...opened.session, connection: "connected", status: "running", settings: { model: "scripted-model" } }, revision: 2, base: null, permissions: [permission], requests: [], blocks: [] })
+    // One card reads it and leaves (its ask answered), then the next ask's card reads it, the Thread still open.
+    web.peek(sessionOf(waiting))()
+    const again = web.peek(sessionOf(waiting))
+    const held = acpStore.get().conversations[asking.conversation]
+    assert.equal(held?.kind === "live" && held.permission?.id, permission.id, "the open Thread still holds it: a card leaving doesn't let go of what the screen holds")
+    again()
+  } finally {
+    close()
+    gateway.close()
+  }
+})
+
+test("a Session opened from its card takes the row's word that its Mac went quiet, which its stream can't say", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const waiting = row(78, { thread: uuid(780), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "waiting", waitingOn: "Approve: node test/payments.mjs", activityAt: at(78) })
+  const sessionOf = (quiet: Map<string, string>) => foldThreads({ rows: [waiting], devices, quiet, waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => waiting })
+  const stop = web.peek(sessionOf(new Map()))
+  let close: (() => void) | undefined
+  try {
+    const listed = sessionOf(new Map()).summary
+    applyLiveSnapshot({ ...listed, session: { ...listed.session, connection: "connected", status: "running" }, revision: 2, base: null, permissions: [], requests: [], blocks: [] })
+    // Its Mac went quiet after the card read it; the person opens it from the card's row as the list now says it.
+    const quiet = sessionOf(new Map([[STUDIO, at(79)]]))
+    close = web.open(quiet)
+    const held = acpStore.get().conversations[waiting.conversation]
+    assert.equal(held?.kind === "live" && held.quietSince, quiet.summary.quietSince, "the opened Thread says its Mac is quiet")
+  } finally {
+    close?.()
+    stop()
+    gateway.close()
+  }
+})
+
+test("a Session opened and closed again is listed by a card that reads it later", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const asking = row(76, { thread: uuid(760), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "working", activityAt: at(76) })
+  const waiting = { ...asking, state: "waiting" as const, waitingOn: "Approve: node test/payments.mjs", activityAt: at(77) }
+  const sessionOf = (entry: ListedSession) => foldThreads({ rows: [entry], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => asking })
+  web.open(sessionOf(asking))()
+  // Nothing holds it once it's closed: its stream isn't followed, so the card takes the row's word and reads it.
+  const stop = web.peek(sessionOf(waiting))
+  try {
+    const held = acpStore.get().conversations[asking.conversation]
+    assert.equal(held?.kind === "live" && held.waitingOn, waiting.waitingOn)
+  } finally {
+    stop()
+    gateway.close()
+  }
+})
+
+test("a Session its Needs you card reads keeps its approval as it's opened from the card, its Mac silent", async (t) => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  t.mock.method(gateway.session, "subscribe", (): Subscription => ({ next: () => new Promise<never>(() => undefined), close: () => {} }))
+  t.mock.method(gateway.session, "call", () => new Promise<never>(() => undefined))
+  const waiting = row(72, { thread: uuid(720), harness: "codex", runsOn: { kind: "device", deviceId: STUDIO }, state: "waiting", waitingOn: "Approve: node test/payments.mjs", activityAt: at(72) })
+  const session = foldThreads({ rows: [waiting], devices, quiet: new Map<string, string>(), waiting: new Map(), archived: [] }).threads[0]!.sessions[0]!
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => waiting })
+  const stop = web.peek(session)
+  let close: (() => void) | undefined
+  try {
+    // What the card holds once its owner answered: the approval it shows, answered in place.
+    const permission = { id: "allow-payments", sessionId: session.summary.session.id, title: "node test/payments.mjs --repeat 20", options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }] }
+    applyLiveSnapshot({ ...session.summary, session: { ...session.summary.session, connection: "connected", status: "running", settings: { model: "scripted-model" } }, revision: 2, base: null, permissions: [permission], requests: [], blocks: [] })
+    // The person opens its Thread from the card.
+    close = web.open(session)
+    const held = acpStore.get().conversations[waiting.conversation]
+    assert.equal(held?.kind === "live" && held.permission?.id, permission.id, "the approval the card showed is on the opened Thread at once")
+    assert.equal(held?.kind === "live" && held.session.settings?.model, "scripted-model")
+    assert.equal(acpStore.get().activeKey, waiting.conversation, "it's the open conversation")
+  } finally {
+    close?.()
+    stop()
+    gateway.close()
+  }
 })
 
 test("the web bridge preserves both hold outcomes and typing cannot wake the held Thread again", async t => {
@@ -2487,13 +2662,13 @@ test("a single open Session takes its owner's project when an older listing only
   assert.equal(threadFolderKey(presence()), folder, "without an owner's project, never guess from a worktree name")
   applyLiveSnapshot({ ...old!, session: { ...old!.session, connection: "connected", status: "running" }, revision: 2, base: null, permissions: [], requests: [], blocks: [] })
   const corrected = listedSummaries({ ...list, rows: [{ ...entry, project: { folder: project }, worktree: { branch: "fix/retry" } }] })
-  hydrateLiveSummaries(corrected)
+  hydrateLiveSummaries(corrected, { restore: personNow() })
   const live = presence()
   assert.deepEqual([live.cwd, live.workspace, live.worktreeBranch, live.status], [folder, project, "fix/retry", "running"])
   assert.equal(threadFolderKey(live, () => "D:/unrelated"), project, "a local mapping cannot reinterpret a remote project")
   assert.equal(threadBelongsToWorkspace(live, project), true)
   assert.equal(threadBelongsToWorkspace(live, "/home/someone/suite"), false)
-  hydrateLiveSummaries(corrected, true)
+  hydrateLiveSummaries(corrected, "reconnect")
   assert.equal(threadFolderKey(presence()), project, "a reconnect keeps the owner's project")
 })
 

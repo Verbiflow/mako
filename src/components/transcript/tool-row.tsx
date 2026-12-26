@@ -2,6 +2,7 @@ import { useCopy } from "@/components/ui/use-copy"
 import type { ToolIdentity } from "@mako/sessions/tool-identity"
 import { memo, useContext, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react"
 import { readPersonTokenProblem } from "@mako/host/contracts/github-person"
+import { unrepairedRead } from "@mako/host/contracts/live-conversations"
 import { useToolView, type ToolCall } from "@/extend/slots"
 import {
   failedExitCode,
@@ -40,8 +41,11 @@ import { HarnessContext, TurnRunningContext, useTranscriptSource } from "./sourc
 import { ToolDetails } from "./tool-details"
 import { TranscriptAttachment } from "./attachment"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { loadThreadEntry } from "@/state/thread-viewing"
 import { loadLiveHistoryDetail } from "@/state/live-history"
+import { CATCH_UP_STALLED, CATCHING_UP, readBeganAt, useRepairStalled, whenReadAgain } from "@/state/transcript-owner"
+import { hostWords } from "@/lib/mend"
 import {
   ChevronRightIcon,
   CheckIcon,
@@ -95,14 +99,25 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
   useEffect(() => {
     if (!rest) return
     let active = true
+    let unwatch = () => {}
     const read = "live" in rest && liveId
       ? loadLiveHistoryDetail(liveId, rest.live.token, rest.live.at)
       : "entry" in rest && threadPath ? loadThreadEntry(threadPath, rest.entry)
       : Promise.reject(new Error("The source of this output is unavailable."))
+    // The count the read began at, which may be one already out that this row joined.
+    const askedAt = readBeganAt(liveId, read)
     void read.then(() => { if (active) setReadError(null) }, error => {
-      if (active) setReadError(error instanceof Error ? error.message : String(error))
+      if (!active) return
+      const message = hostWords(error)
+      // Refused while the host couldn't confirm the conversation: read again once it says it can (`readAgain`).
+      const waits = unrepairedRead(message)
+      setReadError(waits ? CATCHING_UP : message)
+      if (waits) unwatch = whenReadAgain(liveId, askedAt, () => setReadAttempt(value => value + 1))
     })
-    return () => { active = false }
+    return () => {
+      active = false
+      unwatch()
+    }
   }, [rest, threadPath, liveId, readAttempt])
 
   // A row opens only onto what its line can't say (`toolOpens`), or onto a body a view gives it.
@@ -146,6 +161,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
             aria-label={`Open ${openPath}`}
             onClick={() =>
               void viewer.open(
+                personNow(),
                 openPath,
                 undefined,
                 source.threadPath,
@@ -192,7 +208,8 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
           {consoleLook && state === "failed" && !rest ? <FailedFoot call={call} /> : null}
           {rest ? (
             <p className="text-label">
-              {readError ? <><span role="alert">{readError}</span>{" "}<button type="button" className="pressable underline" onClick={() => { setReadError(null); setReadAttempt(value => value + 1) }}>Try again</button></>
+              {readError === CATCHING_UP ? <RestWaits retry={() => { setReadError(null); setReadAttempt(value => value + 1) }} />
+                : readError ? <><span role="alert">{readError}</span>{" "}<button type="button" className="pressable underline" onClick={() => { setReadError(null); setReadAttempt(value => value + 1) }}>Try again</button></>
                 : <Shimmer text={`Reading the rest of this output${rest.length ? ` · ${rest.length.toLocaleString()} characters` : ""}`} />}
             </p>
           ) : null}
@@ -201,6 +218,16 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
     </div>
   )
 })
+
+/**
+ * The rest of an output that waits for the account's list (`CATCHING_UP`): said with nothing to press, or, once the
+ * host's read of the list stalled (`repairStalled`), with the action that reads it again. Apart from the row, so only a
+ * row that waits follows the repair.
+ */
+function RestWaits({ retry }: { retry: () => void }) {
+  if (!useRepairStalled()) return <span role="status">{CATCHING_UP}</span>
+  return <><span role="alert">{CATCH_UP_STALLED}</span>{" "}<button type="button" className="pressable underline" onClick={retry}>Try again</button></>
+}
 
 /** Console's fact at the end of a row's leader: how long a finished call took ("2s", "1m 4s"). */
 function CallTook({ call }: { call: ToolCall }) {

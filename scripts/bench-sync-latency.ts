@@ -83,7 +83,7 @@ const { values } = parseArgs({
     direct: { type: "boolean", default: false },
   },
 })
-const DirectReadingSchema = z.object({ lan: z.array(z.string()), server: z.object({ accepted: z.number(), refused: z.number(), calls: z.number(), watched: z.number(), updates: z.number() }).optional() })
+const DirectReadingSchema = z.object({ lan: z.array(z.string()), server: z.object({ accepted: z.number(), refused: z.number(), calls: z.number(), watched: z.number(), watching: z.number(), updates: z.number() }).optional() })
 const PACE = Number(values.pace)
 /** Messages sent one at a time from each of the phone and B (`sent` in the report). */
 const SENDS = Number(values.sends)

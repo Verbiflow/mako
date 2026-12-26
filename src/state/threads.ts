@@ -1,4 +1,5 @@
 import type { HarnessDescriptor } from "@/lib/types"
+import { asWindow, type Origin } from "@/state/screen-origin"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { internalReviewSession, listedAsThread, listedSession, sameNativeSession, THREAD_LIST_CAP, threadList, withListedRef } from "@mako/host/contracts/thread-list"
@@ -110,7 +111,8 @@ function grewInPlace(current: readonly ThreadRef[], previous: ThreadRef | undefi
 export function applyThreadRef(ref: ThreadRef) {
   const revision = nativeSessionRefs.revision
   ref = nativeSessionRefs.observe(ref)
-  if (retireInternalReview(ref)) {
+  // A Thread the host now says is an internal review leaves the screen by the window's doing (`asWindow`).
+  if (asWindow(() => retireInternalReview(ref))) {
     if (nativeSessionRefs.owns(ref)) noteHelpers([ref])
     const current = threadsStore.get().threads
     if (current.some(candidate => sameNativeSession(nativeSessionRefs.classify(candidate), ref)))
@@ -237,7 +239,10 @@ export function applyThreads(list: ThreadRef[], loaded = true, moved?: { path: s
   const { threads: previous, loaded: wasLoaded } = threadsStore.get()
   const initialHydration = loaded && !wasLoaded
   const observed = list.map(ref => nativeSessionRefs.observe(ref))
-  for (const ref of observed) retireInternalReview(ref)
+  // As in `applyThreadRef`: the window taking an internal review off screen isn't a move of the person's.
+  asWindow(() => {
+    for (const ref of observed) retireInternalReview(ref)
+  })
   const previousByPath = new Map(previous.map(ref => [ref.path, ref]))
   const candidates = observed.map(ref => {
     const held = nativeSessionRefs.version(ref.path)?.ref ?? previousByPath.get(ref.path)
@@ -331,8 +336,8 @@ export const threads = {
   ...threadViewingActions,
   ...threadContinuationActions,
   /** The person's open action; background reader recovery uses threadViewingActions directly. */
-  view(ref: ThreadRef, mode?: "conversation" | "native") {
-    inboxView.close()
-    return threadViewingActions.view(ref, mode)
+  view(by: Origin, ref: ThreadRef, mode?: "conversation" | "native") {
+    by.apply(() => inboxView.close())
+    return threadViewingActions.view(by, ref, mode)
   },
 }

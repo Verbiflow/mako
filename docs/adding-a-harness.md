@@ -52,12 +52,12 @@ Where each installed harness stands on the steps a check can read (a dash: only 
 
 - OpenCode, models: no default model: OpenCode's models are the person's own providers, so it starts on the model they configured.
 - Claude Code, versions: tested 2.1.358, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
-- Codex, versions: tested 0.178.0, oldest 0.142.0
-- Cursor, versions: tested 1.6.0, no oldest proven, bundled @cursor/sdk
-- OpenCode, versions: tested 2.5.1, oldest 2.0.0
-- Grok, versions: tested 1.0.112, oldest 0.2.97
-- Devin, versions: tested 3000.17.20, no oldest proven
-- Antigravity, versions: tested 1.5.32, oldest 1.5.15
+- Codex, versions: tested 0.180.0, oldest 0.142.0
+- Cursor, versions: tested 1.7.0, no oldest proven, bundled @cursor/sdk
+- OpenCode, versions: tested 2.6.7, oldest 2.0.0
+- Grok, versions: tested 1.0.116, oldest 0.2.97
+- Devin, versions: tested 3000.18.13, no oldest proven
+- Antigravity, versions: tested 1.6.4, oldest 1.5.15
 - Cursor, pinned build: none: it runs on the bundled @cursor/sdk
 - Cursor, runs in the cloud: gap to close: Mako hasn't proven it on a cloud machine: its model runs on Cursor's own service, so no test can stand in for it, and a machine would need a Cursor sign-in.
 
@@ -84,7 +84,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Steer | A message sent into the running turn: how it reaches the agent, and when the agent hears it. | `live.steering` (`hears`) | session flows `steer`; decode pairs `steered-shell`; `scripts/probe-steer-semantics.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Interrupt and Stop | Stop ends the running turn, keeping what it did, and late events from it stay its own. | `live.cancel`, with background work as `backgroundStop` says | session flows `interrupt`; decode pairs `stopped-shell`; `test:harness-conformance` cancel | proven | proven | proven | proven | proven | proven | proven |
 | Pause and hibernate | An idle conversation's process closing, to be woken by the next message; never while a turn, approval, background task or subagent runs (`pendingWake`). | `live.resume` (`wake`), `live.idleWindow` | session flows `restart`; `scripts/test-control-hibernation.ts` | proven | proven | proven | proven | proven | proven | proven |
-| Background work | Work the agent leaves running past its turn, and how Stop ends it. | `live.backgroundStop` | session flows `background-stop`; decode pairs `still-running`, `monitor-event` | proven | proven | default | proven | proven | proven | proven |
+| Background work | Work the agent leaves running past its turn, and how Stop ends it. | `live.backgroundStop` | session flows `background-stop`; decode pairs `still-running`, `monitor-event` | proven | proven | **gap** | proven | proven | proven | proven |
 | Roster | The subagents and background tasks at work, in the Agents panel, each stopped alone where the harness can. | `live.nativeAgents`, `live.stopNativeAgent` | session flows `subagent`, `background-stop`; decode pairs `subagent`, `subagent-wake` | proven | proven | proven | proven | proven | proven | proven |
 | Compaction | Compacting the conversation's context: started by Mako, or the harness's own as the window fills. | `live.compaction` | session flows `compaction`; decode pairs `compaction` | proven | proven | default | proven | proven | proven | proven |
 | Next-prompt suggestion | Its own suggestion of the person's next prompt once a turn they sent completes, offered in the empty composer; without one, a one-shot on the person's own sign-in suggests it (`oneShot`). | `live.promptSuggestions` | `scripts/test-prompt-suggestions.ts` | proven | proven | none | none | **gap** | none | none |

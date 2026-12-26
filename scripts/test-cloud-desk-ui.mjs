@@ -121,7 +121,7 @@ async function checkWindow() {
     await navigate(window, `${base}?mock&cloud=signed-in&invited&app=cloud-thread${query}`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the composer")
-    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(conversation)}); return true })`)
+    await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => { acp.open(personNow(), ${JSON.stringify(conversation)}); return true })`)
     await until(`document.querySelector('[data-run-place="cloud"]') !== null`, "the cloud Thread's Cloud chip")
   }
 

@@ -85,7 +85,10 @@ since, yielding the host loop every 256. On 2,600 turns the first read took 6.5 
 forks and long prompts). The answer is serialized once (`boundedJson`), not walked value by value.
 
 A window reads the index when its window has earlier history (`wantPromptIndex`, `src/state/prompt-index.ts`) and
-reads it again when its start moves past what it holds or its conversation's epoch changes. The index's whole words
+reads it again when its start moves past what it holds or its conversation's epoch changes. A read that failed waits
+5 s before the next demand asks again. One refused while this computer reads the account's list again
+(`UNREPAIRED_READ`) is asked again once the host says it can (`whenReadAgain`) and the window holds a view of the
+conversation again, one wait a conversation however often it's refused meanwhile. The index's whole words
 come on demand (`{kind: "prompt", at}`), for Copy. A Thread on another device or in the cloud answers both reads
 through the same forwarding as its pages (`scripts/test-live-history-transport.ts` reads them through a peer host,
 `scripts/test-peer-history-progress.ts` from an offline device's copy).
@@ -102,7 +105,8 @@ copies the question under focus and Escape closes the flyout. Clicking a questio
 back to it in one read (`loadLiveHistoryTo`), the tick pulsing while it loads, and lands on it as any jump does; a
 jump closes the flyout, and the question it lands on is outlined for a moment (`data-landed`, a still outline with
 reduced motion). `?mock&app=long-thread` is a 2,400-question Thread read a page at a time through the same contract
-functions, `&questions=24` a short one.
+functions, `&questions=24` a short one; `&repairing`, `&release` and `window.longScene` refuse its reads as a repair
+does and let go of its turns (`docs/development.md`, "Working on the UI").
 
 Words written for the agent never reach the person as markup. Harnesses and
 Mako wrap what they tell a model in tags (`<system-reminder>`, OpenCode's

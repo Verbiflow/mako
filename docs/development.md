@@ -562,6 +562,22 @@ proof of the sync reader needs; packaging's startup check
 (`scripts/test-packaged-startup.mjs`) fails if its run left a row in the person's
 session ledger.
 
+`?mock&app=<scene>` opens the mock desk on a scene of its own (`src/dev/mock-bridge.ts`). A few speak for a host
+reading the account's list again after it missed an update (a repair), for checking what a window does while its reads
+are refused and once they aren't (`npm run test:read-again`):
+
+- `?mock&app=away-device&repairing`: another device's Threads whose file reads (a chart in one, a page and a table in
+  another) are refused until `window.awayScene.repaired()` says the repair completed.
+- `?mock&app=long-thread&repairing`: a long Thread whose every read after its first view is refused until
+  `window.longScene.repaired()`. `window.longScene.repair()` begins one later, and `window.longScene.restarted()` ends
+  one as a restart of this desk's host does, naming nothing; `window.longScene.batch()` sends a batch of the Thread's,
+  and `window.longScene.gap()` moves it on two revisions and sends only the second's batch, which a window holding its
+  view can't merge (it returns the revision). `&release` has the window let go of its turns past 64 KB, so a turn
+  scrolled back to is read again.
+- In both, `stall()` (`window.awayScene.stall()`, `window.longScene.stall()`) says the host's read of the list ended
+  with the repair incomplete, and each read meanwhile reads the list again and stalls again, until `heal()`: then the
+  next read completes the repair, names what was refused, and is answered.
+
 A UI test that esbuild bundles for Node (`esbuild scripts/test-<name>.tsx --bundle ...`) is built with `--splitting`
 into its own `--outdir`, as the desk's own build is. Without it, every `import()` the rendered components reach, such
 as each piece in `src/desk/pieces.ts`, is inlined, and the external imports inside are hoisted to the bundle's top: the
@@ -741,8 +757,20 @@ snapshot, a listing or a reconnect's summaries, an unlisting, its owner's
 connection, a move's, a return's or a continue's step, a snapshot (a read's or
 an action's answer) and a history page. What its host says unasked goes on the
 record of every read of it out (`moved`, `heard`), so no answer of a read
-speaks for what came after it was asked. A reconnect's summary carries no
-permission, so a Session of this host keeps the one it had and is read again.
+speaks for what came after it was asked. The person closing a conversation is
+no word of its host's, so it goes on that record itself (`closeLive`). Three
+kinds of read are answered for nothing held, where a late answer used to bring
+the closed Session back, its asks with it: a read of it still out when they
+close it; one out that names no conversation (a Thread opened by its path, the
+rewinds a host recovers); and one keyed by another conversation, when either
+answer turns out to be of it. The closed read is no longer the Session's read
+in flight (`closeLiveConversation`), and what was asked again of it goes with
+it. So once the Session is listed or opened again, every reader goes on as if
+no read were out: an open or a return to it reads the Session itself, a batch
+merges on the listed row, and a reread or a fresh read goes out. The closed
+read's end settles nothing of those reads, and a read asked once it's open
+again is taken as ever. A reconnect's summary carries no permission, so a
+Session of this host keeps the one it had and is read again.
 A reconnect or a new listing supersedes a snapshot still in flight. Its
 callers share one fresh read after it settles, even if the old connection
 answered that the cached view was unchanged. This includes a remote Thread

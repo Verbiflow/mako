@@ -4,6 +4,7 @@ import type { ThreadFolder } from "@/lib/thread-folders"
 import { useCloudHistory } from "@/state/cloud-account"
 import { useWindowRoutes } from "@/state/window-routes"
 import { getMako } from "@/lib/bridge"
+import { inboxView } from "@/state/inbox-view"
 import { createHook, createStore } from "@/state/store"
 
 type Find = Extract<CloudHistoryRequest, { kind: "find" }>
@@ -145,23 +146,25 @@ export const historyBrowser = {
     state.set({ page: answer, busy: false })
   },
   async openLocal(row: HistoryRow) {
+    // The person's open: the host's answer opens it only if they opened nothing else while it was asked.
+    const by = inboxView.pendingOpen()
     const answer = await ask({ kind: "local", id: row.id })
     if (answer?.kind !== "local") return false
     const { target } = answer
     const mine = generation
     if (target.kind === "native") {
       const { threads } = await import("./threads")
-      if (generation !== mine) return false
+      if (generation !== mine || !by.mine()) return false
       if (target.ref.sessionId === row.session && target.ref.harness === row.harness) {
-        void threads.view(target.ref, "native")
+        void threads.view(by, target.ref, "native")
         return true
       }
     } else {
       const { acp, acpStore } = await import("./acp")
-      if (generation !== mine) return false
+      if (generation !== mine || !by.mine()) return false
       const live = acpStore.get().conversations[target.conversation]
       if (live?.kind === "live" && !live.elsewhere && live.sessionId === row.session &&
-          live.session.nativeId === target.nativeId && live.harness === row.harness && acp.open(live.key)) return true
+          live.session.nativeId === target.nativeId && live.harness === row.harness && acp.open(by, live.key)) return true
     }
     fail("This Thread is no longer available here. Refresh to check the saved copy.")
     return false

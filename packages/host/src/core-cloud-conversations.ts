@@ -10,7 +10,7 @@ import { harnessCloud, harnessLabel } from "./harnesses/index.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import { doneEndsAtWork, ThreadIndex } from "./threads/index.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { CloudConversations, CloudStartPlans, folderRepository, ReportWindow, SessionUploads, CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, type Conversations, keptSessions, searchThreadIndex } from "./conversations/index.js"
+import { CloudConversations, CloudStartPlans, declareThreadListMethods, folderRepository, ReportWindow, SessionUploads, CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, type Conversations, keptSessions, searchThreadIndex } from "./conversations/index.js"
 import type { CoreShell, LateParts } from "./core-parts.js"
 import type { DeviceTrustParts } from "./control/load.js"
 import type { Git } from "@mako/git"
@@ -235,6 +235,7 @@ export function openCloudConversations({ git, late, environment, fixtureDesk, co
     },
   })
   declareTurnOnMethods(methods, turnOn)
+  declareThreadListMethods(methods, cloudConversations)
   if (turnOn) {
     const following = turnOn
     late.turnOn = following

@@ -1,0 +1,18 @@
+{
+  "subagent_id": "01a2ac02-7e7a-7693-b01a-2a6496f03e6e",
+  "attempt_id": "at1.9552ada987bb42eb9cbc7a7b22767d58",
+  "parent_session_id": "01a2ac02-7e43-7a92-92f5-672841521506",
+  "child_session_id": "01a2ac02-7e7a-7693-b01a-2a6496f03e6e",
+  "subagent_type": "general-purpose",
+  "description": "Reply with a marker",
+  "prompt": "Reply with exactly marker-7 and nothing else.",
+  "status": "completed",
+  "started_at": "2026-12-25T07:02:54.333687961Z",
+  "completed_at": "2026-12-25T07:02:54.366154582Z",
+  "duration_ms": 33,
+  "tool_calls": 0,
+  "turns": 1,
+  "effective_context_source": "new",
+  "child_cwd": "/tmp/mako-pair/project",
+  "effective_model_id": "grok-4.6"
+}

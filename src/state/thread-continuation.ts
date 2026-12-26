@@ -14,6 +14,8 @@ import {
   removeOptimisticReply,
 } from "@/state/thread-queue"
 import { threadsStore } from "@/state/thread-store"
+import { personActed } from "@/state/open-when-listed"
+import { type Origin } from "@/state/screen-origin"
 import { toast } from "sonner"
 
 
@@ -50,10 +52,12 @@ export const threadContinuationActions = {
    * takes — so nothing here waits on the process.
    */
   async reply(
+    by: Origin,
     ref: ThreadRef,
     prompt: string,
     attachments: PromptAttachment[] = []
   ): Promise<boolean> {
+    personActed(by)
     if (!hasBridge()) return false
     revealWorkedProject(ref.cwd)
     // Paint the message NOW. The plan, provider startup, session translation,
@@ -77,12 +81,11 @@ export const threadContinuationActions = {
     if (plan.transport === "handoff") {
       // moveAndSend paints its own echo on the conversation it opens.
       if (echoed) removeOptimisticReply(ref, prompt)
-      return threadContinuationActions.moveAndSend(ref, plan.provider, prompt, attachments)
+      return threadContinuationActions.moveAndSend(by, ref, plan.provider, prompt, attachments)
     }
     if (plan.transport === "live" || plan.transport === "attached") {
-      const resumed = await (
-        await import("@/state/acp")
-      ).acp.resumeAndSend(ref, prompt, attachments, plan)
+      const { acp } = await import("@/state/acp")
+      const resumed = await acp.resumeAndSend(by, ref, prompt, attachments, plan)
       if (!resumed && echoed) removeOptimisticReply(ref, prompt)
       return resumed
     }
@@ -118,20 +121,26 @@ export const threadContinuationActions = {
    * reads the transcript of everything so far.
    */
   async moveAndSend(
+    by: Origin,
     ref: ThreadRef,
     harness: string,
     prompt: string,
     attachments: PromptAttachment[] = []
   ): Promise<boolean> {
+    personActed(by)
     if (!hasBridge()) return false
     try {
       const { acp } = await import("@/state/acp")
       const captured = crypto.randomUUID()
       const snapshot = await readLive(captured, () => getMako().liveCapture(captured, ref.path), (taken) => applyLiveSnapshot(taken, null))
-      acp.activate(snapshot.session.id)
-      return snapshot.session.harness === harness
-        ? acp.send(prompt, attachments)
-        : acp.handoff(harness, prompt, attachments)
+      // The message goes as the capture lands: the person's send while they opened nothing since, else the window's
+      // finishing it, so an ask held meanwhile still stands.
+      return by.apply(() => {
+        acp.activate(by, snapshot.session.id)
+        return snapshot.session.harness === harness
+          ? acp.send(by, prompt, attachments)
+          : acp.handoff(by, harness, prompt, attachments)
+      })
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
       return false
@@ -146,6 +155,7 @@ export const threadContinuationActions = {
    * anchor, so a store that moved since still forks at the chosen answer.
    */
   async forkAt(
+    by: Origin,
     ref: ThreadRef,
     anchor: MessageAnchor,
     harness: string,
@@ -169,7 +179,7 @@ export const threadContinuationActions = {
         },
         thread,
       }))
-      acp.activate(fork.session.id)
+      acp.activate(by, fork.session.id)
       threadsStore.set({ composerHarness: harness })
       return true
     } catch (error) {
@@ -216,13 +226,13 @@ export const threadContinuationActions = {
    * goes there, carrying the transcript of everything so far. Nothing is
    * sent in their name.
    */
-  async continueWith(ref: ThreadRef, harness: string, label: string) {
+  async continueWith(by: Origin, ref: ThreadRef, harness: string, label: string) {
     if (!hasBridge()) return false
     try {
       const { acp } = await import("@/state/acp")
       const captured = crypto.randomUUID()
       const snapshot = await readLive(captured, () => getMako().liveCapture(captured, ref.path), (taken) => applyLiveSnapshot(taken, null))
-      acp.activate(snapshot.session.id)
+      acp.activate(by, snapshot.session.id)
       threadsStore.set({ composerHarness: harness })
       if (snapshot.session.harness !== harness)
         toast(`Your next message goes to ${label}`, { description: "It starts from the whole conversation so far." })

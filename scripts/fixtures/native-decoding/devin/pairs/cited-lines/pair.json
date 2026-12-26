@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.20"
+    "version": "3000.18.13"
   },
   "about": "Read notes.md, then tell me in one sentence what its second line says, citing the file and that line. An answer that cites a file and a line of it, which Devin 3000.10.23's model marks up for its client to link.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#shining-onyx",
+      "path": ".local/share/devin/cli/sessions.db#humdrum-jumper",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/19c3b441-bc65-478a-a1e8-11639cd56fdf.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/7aaccc77-b7e6-4ff5-8d5d-0a6c4c0524cc.db",
       "known": [
         {
           "side": "-",

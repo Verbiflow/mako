@@ -878,7 +878,8 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
     },
     async cancel(id) {
       const live = requireLive(id)
-      if (live.state.status !== "running") return
+      // Between turns too: the child ends the shells an earlier run left in the background (`stopShells`).
+      if (live.state.status !== "running" && live.state.status !== "ready") return
       const turn = live.turn
       try {
         await live.client.request("cancel", undefined)

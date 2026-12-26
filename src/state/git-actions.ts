@@ -1,3 +1,4 @@
+import { personNow, type Origin } from "@/state/screen-origin"
 import type { AttachmentInput } from "@/lib/attachments"
 import { acp } from "@/state/acp"
 import { acpStore, activeLiveAcp } from "@/state/acp-state"
@@ -41,9 +42,10 @@ export type GitHandoff = "here" | "new"
  * the tab picks, as a plan builds in a new session.
  */
 export async function handGitAction(action: GitAction, where: GitHandoff): Promise<void> {
+  const by = personNow()
   const prompt = gitActionPrompt(forShownRepository(action))
   if (where === "new") {
-    if (!newSessionInThread()) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
+    if (!newSessionInThread(by)) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
     const key = sessionDraftKey(openSessionDraft(threadGroupsStore.get()))
     if (!key) throw new Error("The draft beside this Thread didn't open.")
     const current = draftText(key)
@@ -51,14 +53,14 @@ export async function handGitAction(action: GitAction, where: GitHandoff): Promi
     window.dispatchEvent(new CustomEvent("mako:focus-composer"))
     return
   }
-  if (await sendIfIdle(prompt)) return
+  if (await sendIfIdle(by, prompt)) return
   stageGitAction(action)
 }
 
 /** Sends the session on screen `prompt` when it's idle and asking nothing; false when it can't take it now. */
-async function sendIfIdle(prompt: string): Promise<boolean> {
+async function sendIfIdle(by: Origin, prompt: string): Promise<boolean> {
   const live = activeLiveAcp(acpStore.get())
-  return Boolean(live && live.session.status !== "running" && !live.permission && (await acp.send(prompt)))
+  return Boolean(live && live.session.status !== "running" && !live.permission && (await acp.send(by, prompt)))
 }
 
 /**
@@ -66,7 +68,7 @@ async function sendIfIdle(prompt: string): Promise<boolean> {
  * composer for them to send, as a Git action is.
  */
 export async function askAgent(prompt: string): Promise<void> {
-  if (await sendIfIdle(prompt)) return
+  if (await sendIfIdle(personNow(), prompt)) return
   window.dispatchEvent(new CustomEvent("mako:attach", { detail: { files: [], text: () => prompt } }))
 }
 

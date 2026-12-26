@@ -170,6 +170,54 @@ its retained prompt attachments, gallery copies and verified outputs. A file nam
 transcript grants no access to the current file. The owner answers `mako:read-live-file`
 without searching the checkout, Git root or Thread data folder. A remote attachment preview
 covers only that file. A saved gallery page can also load the assets kept in its own folder.
+The reading host passes an answer on only while the reading it was asked for still holds: a refusal,
+a withdrawal or another owner retires it. A batch or a relist of the same reading doesn't, so a
+picture read while a watcher catches up after its link came back still loads
+(`DesktopPeerReading.beginOutput`). While the account's list is read again after it missed an update,
+a read of another device's conversation, a file or a page of history, waits for that list read and
+is judged by what it left: refused as changed if the Session is gone, refused saying so if the list
+couldn't be read again. It waits for one read of the list, the first begun since the link last came
+back: a link that keeps dropping begins another each time, and a read doesn't join those. When the
+last read of the list ended with the repair still incomplete and none is under way (the repair
+stalled: the account's devices couldn't be read, say), a read begins one, since nothing else would
+read the list again until the account or the network changes. A page
+read from this computer's copy of an owner that's off is judged the same way, after the copy is read
+as well as before, so a relist of the same Session or a repair begun meanwhile doesn't refuse it.
+A read refused because the list couldn't be read again fixes itself: the host remembers the
+conversation, and once a read of the list completes it names it to its windows with the owners that
+came back (`live-listed` with `ownerBack`), once, and forgets it. An owner whose link comes back
+while the list is still being read is named then too, not before: its windows' reads would only be
+refused again. What another account or device was refused is never named: the first list read for
+this one forgets it. The window asks again what it was refused that way (`UNREPAIRED_READ`), and
+only that: a picture or file the transcript shows, the rest of a long tool output and a turn it let go
+of (`whenReadAgain`), the prompt index once it holds the view again (the same naming reads that view
+again), and an earlier page asked for as the reader reached the top (`readAgain`), with the reader
+still where they were. Until then each says the computer is catching up and that it loads once it
+has (`CATCHING_UP`), with nothing to press and no sign that it broke, rather than the host's words,
+which ask the person to open it again; a view of the conversation refused meanwhile raises no notice,
+since the same naming reads it again. Once the host says the repair stalled (`live-repair`), each
+says instead that the computer couldn't catch up with the account (`CATCH_UP_STALLED`) and offers to
+try again: the view in the pane, a picture, page or file and the rest of a long output, and a turn
+it let go of offers to load again. Trying again reads again, which reads the list again; once that
+completes the repair, the naming asks again for everything else that waited, and a read of the list
+the account or network begins clears the stall the same way. A host this window reaches again, which may be a new one that
+never refused it, or an account change, which the host forgets refusals at, counts as that naming for
+every conversation, so nothing waits on a naming that won't come. A read that
+joins one already in flight is asked again past the naming that read began before
+(`readBeganAt`), not the one it joined after: the refusal it shares came after it. A refusal that
+arrives after the window was told is asked again all the same. A view's read sent while the window
+waits for its naming (Try again) is the one that naming asks for, as the host answers it once repaired,
+so the naming leaves it be and the view is read once; a later naming while it's out (an owner back
+again) reads it again, and so does a refusal of it heard after the naming. Nothing asks on a timer, and a link
+that keeps dropping refuses again until a read of the list completes, then asks once more. The
+host logs that a read waits on the list once for each read of the list it waits on, and that the
+repair stalled once for each time it does. A conversation closed while it waits stops waiting: the
+host forgets a closed reader's refusal and never names it. An owner's refusal answered while the list
+is read again is kept all the same, for the reading this desktop holds (`refusable`): it only hides what
+it names, and dropped, the copy would be served once the owner is off. Turns refused together are logged once for
+each naming of their conversation (`firstRefusalSince`). An earlier page waits for a read of the conversation already in flight (the one an owner
+coming back starts), which draws over the window it began with and would take a page put before it
+meanwhile away.
 
 The URLs the owner signs for such a read are signed again by the reading host for that owner
 (`ownerFileRead`, `ownedFilePreviewUrl`), and its windows load them from it (`OwnedFiles`). Nothing

@@ -118,7 +118,7 @@ async function checkWindow() {
     // --- The desk ---------------------------------------------------------------------------------------------------
     await navigate(window, `${base}?mock&cloud=signed-in&invited&app=cloud-thread&prompt-suggestion&events`)
     await until(`Boolean(document.querySelector('.composer-input'))`, "the composer")
-    await evaluate(`import('/src/state/acp.ts').then(({ acp }) => { acp.open(${JSON.stringify(conversation)}); return true })`)
+    await evaluate(`Promise.all([import('/src/state/acp.ts'), import('/src/state/screen-origin.ts')]).then(([{ acp }, { personNow }]) => { acp.open(personNow(), ${JSON.stringify(conversation)}); return true })`)
     await until(`document.querySelector('.composer-input')?.placeholder === ${JSON.stringify(SUGGESTION)}`, "the suggestion")
     await evaluate("document.querySelector('.composer-input').focus(), true")
 

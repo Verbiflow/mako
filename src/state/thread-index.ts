@@ -3,6 +3,7 @@ import type { ThreadIndexAnswer, ThreadIndexHit, ThreadIndexPage, ThreadIndexQue
 import type { ThreadMatches } from "@/lib/types"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { acp } from "@/state/acp"
+import { inboxView } from "@/state/inbox-view"
 import { search } from "@/state/search"
 import { openThreadById } from "@/state/thread-sessions"
 import { threads } from "@/state/threads"
@@ -92,12 +93,15 @@ export function useOlderThreads(before: number | undefined, limit: number): Thre
 export async function openIndexedThread(hit: Pick<ThreadIndexHit, "thread">): Promise<boolean> {
   if (openThreadById(hit.thread)) return true
   if (!hasBridge()) return false
+  // The person's open: the host's answer opens it only if they opened nothing else while it was looked up.
+  const by = inboxView.pendingOpen()
   const found = await getMako().threadIndexOpen(hit.thread).catch(() => ({ kind: "missing" as const }))
+  if (!by.mine()) return false
   if (found.kind === "ref") {
-    await threads.view(found.ref)
+    await threads.view(by, found.ref)
     return true
   }
-  if (found.kind === "conversation") return acp.open(found.conversation)
+  if (found.kind === "conversation") return acp.open(by, found.conversation)
   if (found.kind === "remote") {
     search.history()
     return true

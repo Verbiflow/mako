@@ -1,4 +1,6 @@
+import { personNow } from "@/state/screen-origin"
 import { toast } from "sonner"
+import { inboxView } from "@/state/inbox-view"
 import { z } from "zod"
 import type {
   AutomationDefinition,
@@ -185,7 +187,11 @@ function announceRun(run: AutomationRun): void {
     toast.error(`${name} ${run.status === "failed" ? "failed" : "didn't start"}`, {
       duration: ACTION_TOAST_MS,
       description: run.why,
-      action: { label: "Show", onClick: () => void import("@/state/automations-view").then(({ showAutomation }) => showAutomation(run.project, run.automation)) },
+      action: { label: "Show", onClick: () => {
+        // The press's origin, taken before the view's module is read in.
+        const by = personNow()
+        void import("@/state/automations-view").then(({ showAutomation }) => showAutomation(by, run.project, run.automation))
+      } },
     })
   }
 }
@@ -194,8 +200,9 @@ function announceRun(run: AutomationRun): void {
 export async function openRunThread(run: Pick<AutomationRun, "thread">): Promise<void> {
   const conversation = run.thread?.conversation
   if (!conversation) return
+  const by = inboxView.pendingOpen()
   const { acp } = await import("@/state/acp")
-  acp.open(conversation)
+  if (by.mine()) acp.open(by, conversation)
 }
 
 function failure(error: Error | string): string {

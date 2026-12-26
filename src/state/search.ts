@@ -3,6 +3,7 @@ import { historyBrowser } from "@/state/cloud-history"
 import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import type { SearchOptions, SearchResults } from "@/lib/types"
 import { causeText } from "@/lib/mend"
 import { indexedThreadMatches, searchThreadIndex } from "@/state/thread-index"
@@ -98,7 +99,7 @@ export const search = {
     if (!hasBridge()) return
     // Search stands over the agent's tab: a file tab in front of it would hide it, and its keys with it.
     if (searchStore.get().history) search.close()
-    viewer.showAgent()
+    viewer.showAgent(personNow())
     searchStore.set({ open: true, asked: searchStore.get().asked + 1 })
     if (seed !== undefined) search.setQuery(seed)
   },
@@ -107,7 +108,7 @@ export const search = {
     if (!hasBridge()) return
     clearTimeout(timer)
     generation++
-    viewer.showAgent()
+    viewer.showAgent(personNow())
     searchStore.set({ open: true, history: true, running: false })
     void historyBrowser.start(folder)
   },
@@ -115,7 +116,7 @@ export const search = {
   saved(row: HistoryRow, origin: "rail" | "search" | "history", folder?: string) {
     clearTimeout(timer)
     generation++
-    viewer.showAgent()
+    viewer.showAgent(personNow())
     searchStore.set({ open: true, history: true, running: false })
     void historyBrowser.pick(row, origin, folder)
   },

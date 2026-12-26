@@ -450,12 +450,12 @@ export function useInboxRosters(): void {
 export function openInboxItem(item: InboxAsk | ReadInboxItem): void {
   // A call waiting on this device is answered on its row: it has no Thread here to open.
   if (item.kind === "device") return
-  inboxView.close()
+  const by = inboxView.beginOpen()
   const { routes } = windowRoutesStore.get()
   const conversation = (key: string) => {
     const presence = routes ? selectAcpPresence(acpStore.get()).find((entry) => entry.key === key) : undefined
-    if (presence) openConversation(presence)
-    else acp.open(key)
+    if (presence) openConversation(by, presence)
+    else acp.open(by, key)
   }
   if (item.kind === "setup") {
     openProjectSettings(setupStore.get().byFolder[item.folder]?.root ?? item.folder, "setup")
@@ -468,7 +468,7 @@ export function openInboxItem(item: InboxAsk | ReadInboxItem): void {
   }
   const target = item.kind === "approval" || item.kind === "agent-ask" ? ({ kind: "conversation", key: item.conversation } as const) : item.open
   if (target.kind === "conversation") conversation(target.key)
-  else void threads.view(target.ref)
+  else void threads.view(by, target.ref)
 }
 
 /** Answers a Thread's approval with one of its options, as its own card would; false when it didn't land. */

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ImageOffIcon, RotateCwIcon } from "lucide-react"
 import { heldTranscriptMedia, readTranscriptMedia, type TranscriptMedia } from "@/state/transcript-media"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { useTranscriptSource } from "./source-context"
 import type { AttachmentContent } from "@mako/sessions"
 import { previewableMediaUrl } from "@/lib/transcript-media"
@@ -100,7 +101,7 @@ export function MediaPreview({
       }
     : undefined
   const open = path
-    ? () => void viewer.open(path, undefined, threadPath, liveId)
+    ? () => void viewer.open(personNow(), path, undefined, threadPath, liveId)
     : undefined
   return (
     <span ref={container} className="transcript-media">
@@ -151,6 +152,26 @@ function MediaPlaceholder({ name }: { name: string }) {
   )
 }
 
+/**
+ * A file read that waits for this computer to be able to read it (`CATCHING_UP`) and loads by itself once it can: said
+ * whole, with nothing to press and no sign that it broke.
+ */
+export function MediaWaiting({ name, reason }: { name: string; reason: string }) {
+  useAssetPreview(undefined, "preview", reason)
+  return (
+    <span
+      role="status"
+      className="inline-flex max-w-full items-center gap-2 asset-surface bg-raised py-1.5 px-2.5 text-ui"
+      data-media-waiting
+      title={reason}
+    >
+      <Skeleton className="size-3.5 shrink-0" />
+      <span className="min-w-0 shrink truncate text-muted-foreground">{name}</span>
+      <span className="min-w-0 text-label text-faint">{reason}</span>
+    </span>
+  )
+}
+
 export function MediaUnavailable({
   name,
   reason,
@@ -175,9 +196,10 @@ export function MediaUnavailable({
       title={path}
     >
       <ImageOffIcon className="size-3.5 shrink-0 text-faint" aria-hidden />
-      <span className="min-w-0 truncate text-muted-foreground">{name}</span>
-      <span className="min-w-0 truncate text-label text-faint">{reason}</span>
-      {where ? <span className="min-w-0 truncate text-label text-faint" dir="rtl"><bdi>{where}</bdi></span> : null}
+      <span className="min-w-0 max-w-2/5 shrink-0 truncate text-muted-foreground">{name}</span>
+      {/* What went wrong, and what to do, wraps rather than being cut off: the path gives way first, the name only past 2/5. */}
+      <span className="min-w-0 text-label text-pretty text-faint">{reason}</span>
+      {where ? <span className="min-w-0 shrink-[8] truncate text-label text-faint" dir="rtl"><bdi>{where}</bdi></span> : null}
       {onRetry ? (
         <button
           type="button"

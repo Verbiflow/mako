@@ -1,6 +1,8 @@
 import { stopLive, stopTask } from "./live-stop"
 import { answerLiveApproval } from "./live-approvals"
 import { inboxView } from "@/state/inbox-view"
+import { personNow, type Origin } from "@/state/screen-origin"
+import { personActed } from "@/state/open-when-listed"
 import type { WorktreeStart } from "@mako/host/contracts/thread-worktrees"
 import type { TurnFileWriters, TurnUndoPreview, TurnUndoResult, TurnUndoScope } from "@mako/host/contracts/turn-review"
 import { durableAttachments, messageRequestId, saveMessage, settleMessage } from "@/state/message-outbox"
@@ -30,8 +32,7 @@ import type { SideQuestionCommand } from "@mako/host/contracts/live-side-questio
 import { submitTransfer } from "@/state/live-transfers"
 import { performLiveAction } from "@/state/live-actions"
 import { HARNESS_TURN } from "@mako/host/contracts/live-actions"
-import { hydrateLive, readContinuation, readLive, readLives, refreshOnOpen } from "@/state/live-recovery"
-import { letGoLive } from "@/state/live-door"
+import { closeLiveConversation, forgetLive, hydrateLive, readContinuation, readLive, readLives, refreshOnOpen } from "@/state/live-recovery"
 import { listedDraftKey } from "@/state/drafts"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type {
@@ -147,6 +148,41 @@ function keepTitle(key: string, title: string): void {
   })
 }
 
+/** `acp.activate`'s change, made as its origin says (`apply`). */
+function activateNow(key: string, conversation: AcpConversation, refresh: boolean): boolean {
+  // Batches it took while it wasn't shown are drawn now, from what it last drew: the turns they left alone are the
+  // objects they were, and their rows draw nothing again.
+  if (conversation.hydrated && !conversation.projection)
+    replaceAcpConversation(key, {
+      ...conversation,
+      projection: projectAcp(conversation),
+      behind: undefined,
+    })
+  acpStore.set({ activeKey: key })
+  if (conversation.kind === "live" && refresh)
+    refreshOnOpen(key)
+  threadsStore.set({ composerHarness: conversation.control?.bindings.find((binding) => binding.id === conversation.replyBindingId)?.provider ?? conversation.harness })
+  // Opening the conversation acknowledges its failure, the way opening a
+  // thread acknowledges an unread answer; the rail row and its folder's
+  // chip go back to showing time.
+  if (
+    conversation.kind === "live" &&
+    conversation.session.status === "failed" &&
+    !conversation.failureSeen
+  )
+    updateLive(key, (current) => ({ ...current, failureSeen: true }))
+  const path = conversation.threadPath
+  if (path) markThreadReviewed(path)
+  if (threadsStore.get().viewing?.ref.path === path) return true
+  threadsStore.set({
+    viewing: null,
+    opening: null,
+
+    run: null,
+  })
+  return true
+}
+
 export const acp = {
   /** Whether a message can go into the active turn now: running, or starting, when the host gives it to the run. */
   canSteer(): boolean {
@@ -165,7 +201,8 @@ export const acp = {
    * queue entry leaves once a durable action owns the input, including an
    * uncertain outcome. A refused steer leaves the message in line.
    */
-  async steerQueued(requestId: string): Promise<boolean> {
+  async steerQueued(by: Origin, requestId: string): Promise<boolean> {
+    personActed(by)
     const live = activeLiveAcp(acpStore.get())
     const queued = live?.requests?.find(
       (item) =>
@@ -189,17 +226,20 @@ export const acp = {
 
   /** Into the running turn, or as the next message once there's none to steer (`steerTo`), under `requestId`. */
   async steer(
+    by: Origin,
     text: string,
     attachments: PromptAttachment[] = [],
     requestId?: string
   ): Promise<boolean> {
+    personActed(by)
     const live = activeLiveAcp(acpStore.get())
     if (!live) return false
     return steerTo(live.key, text, attachments, requestId)
   },
 
   /** The person's "interrupt and send": the running turn stops and these words start the next one. */
-  async interruptWith(text: string, attachments: PromptAttachment[] = []): Promise<boolean> {
+  async interruptWith(by: Origin, text: string, attachments: PromptAttachment[] = []): Promise<boolean> {
+    personActed(by)
     const live = activeLiveAcp(acpStore.get())
     if (!live) return false
     return steerTo(live.key, text, attachments, undefined, true)
@@ -215,75 +255,46 @@ export const acp = {
     })
   },
 
-  async recoverFresh(conversationId: string, requestId: string): Promise<boolean> {
+  async recoverFresh(by: Origin, conversationId: string, requestId: string): Promise<boolean> {
     const current = acpStore.get().conversations[conversationId]
     if (current?.kind !== "live") return false
     const request = current.requests?.find((item) => item.id === requestId && item.status === "failed")
     if (!request) return false
-    return acp.startFresh(current.harness, current.cwd, request.text, request.attachments)
+    return acp.startFresh(by, current.harness, current.cwd, request.text, request.attachments)
   },
 
   /** The person's explicit open; activation by recovery or an operation's completion is not navigation. */
-  open(key: string, refresh = true): boolean {
+  open(by: Origin, key: string, refresh = true): boolean {
     if (!acpStore.get().conversations[key]) return false
-    inboxView.close()
-    return acp.activate(key, refresh)
+    return by.apply(() => {
+      inboxView.close()
+      return acp.activate(by, key, refresh)
+    })
   },
 
-  activate(key: string, refresh = true): boolean {
+  activate(by: Origin, key: string, refresh = true): boolean {
     const conversation = acpStore.get().conversations[key]
     if (!conversation) return false
-    // Batches it took while it wasn't shown are drawn now, from what it last drew: the turns they left alone are the
-    // objects they were, and their rows draw nothing again.
-    if (conversation.hydrated && !conversation.projection)
-      replaceAcpConversation(key, {
-        ...conversation,
-        projection: projectAcp(conversation),
-        behind: undefined,
-      })
-    acpStore.set({ activeKey: key })
-    if (conversation.kind === "live" && refresh)
-      refreshOnOpen(key)
-    threadsStore.set({ composerHarness: conversation.control?.bindings.find((binding) => binding.id === conversation.replyBindingId)?.provider ?? conversation.harness })
-    // Opening the conversation acknowledges its failure, the way opening a
-    // thread acknowledges an unread answer; the rail row and its folder's
-    // chip go back to showing time.
-    if (
-      conversation.kind === "live" &&
-      conversation.session.status === "failed" &&
-      !conversation.failureSeen
-    )
-      updateLive(key, (current) => ({ ...current, failureSeen: true }))
-    const path = conversation.threadPath
-    if (path) markThreadReviewed(path)
-    if (threadsStore.get().viewing?.ref.path === path) return true
-    threadsStore.set({
-      viewing: null,
-      opening: null,
-
-      run: null,
-    })
-    return true
+    return by.apply(() => activateNow(key, conversation, refresh))
   },
-
-  activateThread(ref: ThreadRef | { path: string }): boolean {
+  activateThread(by: Origin, ref: ThreadRef | { path: string }): boolean {
     const conversation = acpForThread(acpStore.get(), ref)
-    return conversation ? acp.activate(conversation.key) : false
+    return conversation ? acp.activate(by, conversation.key) : false
   },
 
   /**
    * A Thread's row opened: the conversation this window holds of it, shown as it's held, with a reply going where the
    * conversation is now, whichever of its records the row shows. False when it holds none, and its owner is asked.
    */
-  openThread(ref: ThreadRef): boolean {
+  openThread(by: Origin, ref: ThreadRef): boolean {
     const conversation = acpForThread(acpStore.get(), ref)
     if (!conversation) return false
     if (conversation.replyBindingId) updateAcpConversation(conversation.key, (current) => ({ ...current, replyBindingId: undefined }))
-    return acp.activate(conversation.key)
+    return acp.activate(by, conversation.key)
   },
 
-  deactivate(): void {
-    acpStore.set({ activeKey: null })
+  deactivate(by: Origin): void {
+    by.apply(() => acpStore.set({ activeKey: null }))
   },
 
   bindThreads(refs: ThreadRef[]): void {
@@ -353,12 +364,12 @@ export const acp = {
     }
   },
 
-  async openInteractive(ref: ThreadRef): Promise<boolean> {
+  async openInteractive(by: Origin, ref: ThreadRef): Promise<boolean> {
     if (!hasBridge()) return false
     let canResume: boolean
     try {
       const resolved = await readContinuation(ref.path)
-      if (resolved.transport === "attached") return acp.activate(resolved.conversationId, false)
+      if (resolved.transport === "attached") return acp.activate(by, resolved.conversationId, false)
       if (resolved.transport === "refused" || resolved.transport === "unavailable") throw new Error(resolved.reason)
       canResume = resolved.transport === "live"
     } catch (error) {
@@ -366,7 +377,7 @@ export const acp = {
       return false
     }
     const harness = canResume ? ref.harness : threadsStore.get().composerHarness
-    const starting = beginStart({
+    const starting = beginStart(by, {
       settingsTarget: canResume
         ? threadSettingsTarget(ref)
         : { kind: "new", harness, cwd: ref.cwd ?? "" },
@@ -407,6 +418,7 @@ export const acp = {
   },
 
   async resumeAndSend(
+    by: Origin,
     ref: ThreadRef,
     prompt: string,
     attachments: PromptAttachment[] = [],
@@ -417,7 +429,7 @@ export const acp = {
       // One handed in was read, and its snapshot taken, by whoever resolved it (`readContinuation`).
       const resolved = resolution ?? await readContinuation(ref.path)
       if (resolved.transport === "attached") {
-        acp.activate(resolved.conversationId, false)
+        acp.activate(by, resolved.conversationId, false)
         return sendTo(resolved.conversationId, prompt, attachments, undefined, resolved.bindingId)
       }
       if (resolved.transport !== "live") {
@@ -429,7 +441,7 @@ export const acp = {
       return false
     }
     setThreadRunning(ref.path, true)
-    const starting = beginStart({
+    const starting = beginStart(by, {
       settingsTarget: threadSettingsTarget(ref),
       harness: ref.harness,
       cwd: ref.cwd ?? "",
@@ -453,13 +465,13 @@ export const acp = {
   },
 
   /** Reopens a conversation from its native session and sets its goal or starts its review, as `resumeAndSend` does with a message. */
-  async resumeWith(ref: ThreadRef, first: StartFirst): Promise<boolean> {
+  async resumeWith(by: Origin, ref: ThreadRef, first: StartFirst): Promise<boolean> {
     if (!hasBridge()) return false
     const act = "goal" in first ? "set its goal" : "start the review"
     try {
       const resolved = await readContinuation(ref.path)
       if (resolved.transport === "attached") {
-        acp.activate(resolved.conversationId, false)
+        acp.activate(by, resolved.conversationId, false)
         return "goal" in first
           ? acp.goal({ kind: "set", ...first.goal }, resolved.conversationId)
           : acp.review(first.review, resolved.conversationId)
@@ -474,7 +486,7 @@ export const acp = {
     }
     setThreadRunning(ref.path, true)
     const now = Date.now()
-    const starting = beginStart({
+    const starting = beginStart(by, {
       settingsTarget: threadSettingsTarget(ref),
       harness: ref.harness,
       cwd: ref.cwd ?? "",
@@ -493,6 +505,7 @@ export const acp = {
   },
 
   async startFresh(
+    by: Origin,
     harness: string,
     cwd: string,
     prompt: string,
@@ -510,6 +523,7 @@ export const acp = {
     /** Run it on another of the account's devices, by its ID, in its checkout of `cwd`'s remote; only a new Thread asks. */
     destination?: { device: string; listedProject?: AcpStartOptions["listedProject"] }
   ): Promise<boolean> {
+    personActed(by)
     if (!hasBridge()) return false
     const { device, listedProject } = destination ?? {}
     if (destination && (!device || threadPath || placement || cloud || (listedProject && listedProject.device !== device))) return false
@@ -517,8 +531,8 @@ export const acp = {
       ? acpForThread(acpStore.get(), { path: threadPath })
       : null
     if (existing) {
-      acp.activate(existing.key)
-      return acp.send(prompt, attachments)
+      acp.activate(by, existing.key)
+      return acp.send(by, prompt, attachments)
     }
     const place = runPlaceStore.get()
     const loadout = device ? await (await import("@/components/composer/start-elsewhere-code")).deviceStartLoadout(device, harness) : undefined
@@ -532,7 +546,7 @@ export const acp = {
     // provider's own title replaces it once the session file reports one.
     // The start says the title is only that, so the harness still writes its own.
     const title = titleFromPrompt(displayPrompt, attachments.map((item) => item.name))
-    const starting = beginStart({
+    const starting = beginStart(by, {
       harness,
       cwd,
       title,
@@ -562,12 +576,12 @@ export const acp = {
    * recorded as a setup Thread; in a worktree of its own when asked,
    * whatever the choice for new Threads.
    */
-  async startSetup(harness: string, cwd: string, prompt: string, title: string, worktree: boolean): Promise<boolean> {
+  async startSetup(by: Origin, harness: string, cwd: string, prompt: string, title: string, worktree: boolean): Promise<boolean> {
     if (!hasBridge()) return false
     // Setup runs on the harness's defaults for new conversations, never on a
     // model picked for some open conversation.
     const settingsTarget: ComposerTarget = { kind: "new", harness, cwd: "" }
-    const starting = beginStart({ harness, cwd, title, blocks: [{ type: "user", text: prompt }], hiddenUserPrompt: null, worktree, purpose: "setup", settingsTarget })
+    const starting = beginStart(by, { harness, cwd, title, blocks: [{ type: "user", text: prompt }], hiddenUserPrompt: null, worktree, purpose: "setup", settingsTarget })
     const options: AcpStartOptions = { title, purpose: "setup" }
     if (worktree) options.worktree = true
     const sent = await launch(starting, options, prompt)
@@ -582,14 +596,14 @@ export const acp = {
    * A new Thread from the composer, in its own worktree when that's the
    * choice for new Threads, started where the person chose if they did.
    */
-  async startThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[] = []): Promise<boolean> {
+  async startThread(by: Origin, harness: string, cwd: string, prompt: string, attachments: PromptAttachment[] = []): Promise<boolean> {
     const { project, device, cloud, owner } = runPlaceStore.get()
     // A listed project's placement there, else that device's own folder of this folder's project (`identityOwners`).
     const choice = project ? project.devices.find(each => each.source.device === device) : owner?.source.device === device ? owner : undefined
     if (project && (project.workspace !== cwd || (!project.local && (!choice || cloud)))) return false
     if (cloud) {
       sendingCloudDraft(cwd)
-      const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, false, undefined, true)
+      const sent = await acp.startFresh(by, harness, cwd, prompt, attachments, prompt, undefined, undefined, false, undefined, true)
       // Bringing the folder's changes is asked per start: the next one starts from what's pushed until asked again.
       if (sent) runPlaceStore.set({ bring: false })
       return sent
@@ -598,16 +612,16 @@ export const acp = {
     // On another device: in its own folder of the project, else its checkout of the project's repositories, found or
     // cloned there; in a worktree of it when that's the choice here, started there from its newest (a branch chosen here
     // may not be there).
-    if (device) return acp.startFresh(harness, choice?.folder ?? cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false,
+    if (device) return acp.startFresh(by, harness, choice?.folder ?? cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false,
       { device, ...(choice && { listedProject: choice.source }) })
     const chosen = own ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
-    const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, chosen)
+    const sent = await acp.startFresh(by, harness, cwd, prompt, attachments, prompt, undefined, undefined, own, chosen)
     if (sent && chosen) chooseWorktreeStart(cwd, null)
     return sent
   },
 
   /** A new conversation that starts with a goal or a review in place of a first message; `placement` puts it in a `+` tab's Thread. */
-  async startWith(harness: string, cwd: string, first: StartFirst, placement?: StartPlacement): Promise<boolean> {
+  async startWith(by: Origin, harness: string, cwd: string, first: StartFirst, placement?: StartPlacement): Promise<boolean> {
     if (!hasBridge()) return false
     const { project, device } = runPlaceStore.get()
     if (!placement && project && (device || !project.local || project.workspace !== cwd)) return false
@@ -615,7 +629,7 @@ export const acp = {
     const chosen = worktree ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const title = "goal" in first ? titleFromPrompt(first.goal.objective, []) : `Review ${reviewTargetLabel(first.review)}`
     const now = Date.now()
-    const starting = beginStart({
+    const starting = beginStart(by, {
       harness,
       cwd,
       title,
@@ -689,9 +703,9 @@ export const acp = {
   },
 
   async openRelated(id: string): Promise<void> {
-    const current = acpStore.get().conversations[id] ? inboxView.beginOpen() : inboxView.pendingOpen()
+    const by = acpStore.get().conversations[id] ? inboxView.beginOpen() : inboxView.pendingOpen()
     await hydrateLive(id, false, false, false, "open")
-    if (current()) acp.open(id, false)
+    if (by.mine()) acp.open(by, id, false)
   },
 
   async mergeFork(): Promise<void> {
@@ -726,6 +740,10 @@ export const acp = {
         ? { kind: "native" as const, index: answer.anchor.index, revision: JSON.stringify([base.ref.revision, base.ref.bytes, base.ref.updatedAt]), anchor: answer.anchor }
         : undefined
     if (!point) return undefined
+    // The person's open, from the click: a conversation held for its listing doesn't take the screen while the fork is
+    // made (`open-when-listed.ts`).
+    const by = open ? inboxView.pendingOpen() : undefined
+    const shown = acpStore.get().activeKey
     try {
       const fork = crypto.randomUUID()
       const snapshot = await readLive(fork, () => getMako().liveFork(current.key, {
@@ -734,7 +752,10 @@ export const acp = {
         point,
         thread,
       }))
-      if (open) acp.activate(snapshot.session.id)
+      // Landing late, it lands as the open it began as: one asked meanwhile still stands (`Origin`). As a rewind's, it
+      // opens only while the screen still shows what it was made from, so it never takes the screen from a conversation
+      // the person opened since.
+      if (by && acpStore.get().activeKey === shown) acp.activate(by, snapshot.session.id)
       return snapshot.session.id
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
@@ -801,10 +822,12 @@ export const acp = {
   },
 
   async rewind(sourceId: string, input: RewindInput): Promise<void> {
+    // The person's open, from the click, as a fork's: a conversation held for its listing doesn't take the screen while
+    // the rewind is made, which on a slow link is seconds.
+    const by = inboxView.pendingOpen()
     // Its answer is the fork the rewind makes (`input.id`), which the read is of.
     const snapshot = await readLive(input.id, () => getMako().liveRewind(sourceId, input))
-    if (activeLiveAcp(acpStore.get())?.key === sourceId)
-      acp.activate(snapshot.session.id)
+    if (activeLiveAcp(acpStore.get())?.key === sourceId) acp.activate(by, snapshot.session.id)
   },
 
   /** What fills a live conversation's context, for a harness that itemizes it; null otherwise. */
@@ -821,16 +844,18 @@ export const acp = {
     const ref = threadsStore
       .get()
       .threads.find((candidate) => candidate.path === path)
-    if (ref) void threads.view(ref, "native")
+    if (ref) void threads.view(personNow(), ref, "native")
     else toast.error("This provider history is not available in the catalog")
   },
 
   async handoff(
+    by: Origin,
     harness: string,
     prompt: string,
     attachments: PromptAttachment[] = [],
     tuning?: TransferInput["tuning"]
   ): Promise<boolean> {
+    personActed(by)
     const current = activeLiveAcp(acpStore.get())
     if (!current || !hasBridge()) return false
     const id = messageRequestId(attachments)
@@ -849,14 +874,16 @@ export const acp = {
           tuning ?? (await settingsForSend(currentSettingsTarget(harness))),
       }
       if (modeId) input.modeId = modeId
-      return submitTransfer(current.key, input)
+      return submitTransfer(by, current.key, input)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
       return false
     }
   },
 
-  async send(text: string, attachments: PromptAttachment[] = []): Promise<boolean> {
+  async send(by: Origin, text: string, attachments: PromptAttachment[] = []): Promise<boolean> {
+    // Sent where the person is: an open the window held for its listing doesn't take the screen from them.
+    personActed(by)
     const current = activeAcp(acpStore.get())
     if (!current) return Promise.resolve(false)
     if (current.kind === "starting") {
@@ -933,9 +960,11 @@ export const acp = {
     if (current) await readLive(current.key, () => getMako().liveClearQueue(current.key))
   },
 
-  close(): boolean {
+  /** The person's Stop or close of the conversation on screen: their own move, so a held ask is let go. */
+  close(by: Origin): boolean {
     const active = activeAcp(acpStore.get())
     if (!active) return false
+    personActed(by)
     if (active.kind === "starting") {
       if (active.threadPath) setThreadRunning(active.threadPath, false)
       removeAcpConversation(active.key)
@@ -946,7 +975,7 @@ export const acp = {
       setThreadRunning(active.threadPath, false)
       setThreadAttention(active.threadPath, null)
     }
-    letGoLive(active.key, () => removeAcpConversation(active.key))
+    closeLiveConversation(active.key, () => forgetLive(active.key))
     return true
   },
 }

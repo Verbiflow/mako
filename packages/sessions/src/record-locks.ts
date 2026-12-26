@@ -1,7 +1,7 @@
 import { exclusiveFileLock, exclusiveFileLockHeld } from "./private-pipe.js"
 import { createHash } from "node:crypto"
 import { closeSync, constants, mkdirSync, openSync, readFileSync } from "node:fs"
-import { createServer, type Server } from "node:net"
+import { createConnection, createServer, type Server } from "node:net"
 import { dirname } from "node:path"
 import { onLinux, onMac, onWindows } from "./platform.js"
 
@@ -20,7 +20,7 @@ import { onLinux, onMac, onWindows } from "./platform.js"
  *   purpose still has SQLite's lock on every write, keeps another
  *   namespace's capture intents unjudged (`record-intents.ts`), and a
  *   repack's switch moves a chunk only from where it copied it.
- * - Windows: a named pipe named for `path`.
+ * - Windows: the file at `path`, opened with no sharing (`exclusiveFileLock`).
  *
  * Where none can be had (no `AF_UNIX` under a sandbox's policy, a lock file
  * that can't be made), `takeLock` throws `LockUnavailableError` and the work
@@ -106,20 +106,31 @@ export async function probeLock(path: string): Promise<"held" | "free" | "unknow
     return "free"
   }
   if (onWindows()) return exclusiveFileLockHeld(path) ? "held" : "free"
-  try {
-    const server = await listen(lockName(path))
-    if (!server) return "held"
-    await new Promise<void>((done) => server.close(() => done()))
-    return "free"
-  } catch {
-    return "unknown"
-  }
+  return connects(lockName(path))
 }
 
-/** The kernel's name for `path`'s lock where there's no file lock. */
+/**
+ * Whether a server listens on the abstract name `name` (Linux), asked by connecting to it: refused when none does
+ * (`free`), taken or put off when one does (`held`). A probe that listened on the name to ask would hold it for that
+ * moment, and a holder taking it then would be refused for good (`IntentOwner.locked` takes its lock once).
+ */
+function connects(name: string): Promise<"held" | "free" | "unknown"> {
+  return new Promise((resolve) => {
+    const socket = createConnection(name)
+    socket.once("connect", () => {
+      socket.destroy()
+      resolve("held")
+    })
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      socket.destroy()
+      resolve(error.code === "ECONNREFUSED" ? "free" : error.code === "EAGAIN" ? "held" : "unknown")
+    })
+  })
+}
+
+/** The abstract socket name of `path`'s lock on Linux, the one platform whose lock isn't a file. */
 export function lockName(path: string): string {
-  const id = createHash("sha256").update(path).digest("hex").slice(0, 32)
-  return onWindows() ? `\\\\.\\pipe\\mako-lock-${id}` : `\0mako-lock-${id}`
+  return `\0mako-lock-${createHash("sha256").update(path).digest("hex").slice(0, 32)}`
 }
 
 /** A server listening on `name`, unreferenced so it never keeps the process alive; null when the name is taken. */

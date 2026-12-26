@@ -1,6 +1,7 @@
 import type { PromptVersionsByRequest } from "@mako/host/contracts/live-conversations"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { acp } from "@/state/acp"
+import { inboxView } from "@/state/inbox-view"
 import { acpStore, railAcpStore, railDerived } from "@/state/acp-state"
 import { readLive } from "@/state/live-recovery"
 import { cloudAccountStore } from "@/state/cloud-account"
@@ -82,6 +83,8 @@ export function watchPromptVersions(conversation: string, owner: TranscriptOwner
 
 /** Opens the conversation holding another version, read in first when this window hasn't it yet. */
 export async function showPromptVersion(conversation: string): Promise<void> {
+  // The person's open, from the click: read in seconds later on a slow link, it opens only if they opened nothing since.
+  const by = inboxView.pendingOpen()
   if (!acpStore.get().conversations[conversation]) await readLive(conversation, () => getMako().liveSnapshot(conversation))
-  acp.open(conversation)
+  if (by.mine()) acp.open(by, conversation)
 }

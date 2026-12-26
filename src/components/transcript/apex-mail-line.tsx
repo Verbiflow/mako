@@ -1,3 +1,4 @@
+import { personNow } from "@/state/screen-origin"
 import { useState } from "react"
 import { toast } from "sonner"
 import type { MailWords } from "@mako/host/contracts/apex-mail-words"
@@ -102,7 +103,7 @@ export function ApexSentLine({ sent, request, timestamp }: { sent: ApexSent; req
           {state ? <span data-apex-sent-state={row?.state} className="min-w-0 truncate">{state}</span> : null}
           {open ? (
             <span className="ml-auto shrink-0">
-              <LineAction label={`Open ${name}`} data-apex-open="" onPress={() => void acp.open(open)} />
+              <LineAction label={`Open ${name}`} data-apex-open="" onPress={() => void acp.open(personNow(), open)} />
             </span>
           ) : null}
         </div>

@@ -46,6 +46,7 @@ import { changedTurnRows, steppedTurn, turnChoices, turnStepping, type TurnChoic
 import { actions, useSession } from "@/state/session"
 import { createHook, createStore } from "@/state/store"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { readWorktreeReview, useRepositoryWorktree } from "@/state/worktrees"
 
 /** Past this many changed lines a file starts folded, as GitHub's review does. */
@@ -1175,7 +1176,7 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
   const name = file.path.slice(slash + 1)
   const loaded = entry?.loaded
   const lines = loaded?.kind === "diff" ? loaded.lines : changedLines(file)
-  const center = away ? undefined : () => void viewer.openDiff(file.path, async () => ({ diffs: [await load(file.path)], base, root }))
+  const center = away ? undefined : () => void viewer.openDiff(personNow(), file.path, async () => ({ diffs: [await load(file.path)], base, root }))
   const note = loaded?.kind === "binary"
     ? (loaded.diff.before?.image || loaded.diff.after?.image ? binarySizes(loaded.diff) : `Binary${binarySizes(loaded.diff) ? ` · ${binarySizes(loaded.diff)}` : ""}`)
     : loaded?.kind === "unavailable"
@@ -1254,7 +1255,7 @@ function FileHeader({ file, entry, match, open, viewed, root, queue, revision, o
         </MenuTrigger>
         <MenuContent align="end" className="min-w-48">
           {file.status !== "deleted" && !away ? (
-            <MenuItem onSelect={() => void viewer.open(`${root}/${file.path}`)}>
+            <MenuItem onSelect={() => void viewer.open(personNow(), `${root}/${file.path}`)}>
               <PageIcon className="size-3.5 text-faint" />
               Open file
             </MenuItem>

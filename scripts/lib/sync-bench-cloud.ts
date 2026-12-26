@@ -212,6 +212,8 @@ type Device = { id: string; kind: "desktop" | "browser"; name: string; platform:
 
 const MACHINE = "m-0123456789abcdef"
 const TOKEN_SECONDS = 300
+/** How long a device's link may be down before its account calls it quiet, as Mako's cloud has it. */
+const QUIET_AFTER_MS = 30_000
 
 /**
  * The protocol's fake gateway (`createFakeGateway`) behind the routes a host and a browser use: the sign-in hand-off
@@ -219,11 +221,13 @@ const TOKEN_SECONDS = 300
  * its conversations, and a cloud Thread's stream. The account's list is kept as a gateway keeps it: each runtime's
  * `sessions` report replaces the rows it may (`mayReplace`), and a row that changes as a list shows it (`sameListed`) is
  * said on the account's stream at once. It decides no presence, so a quiet device is never said; with `links`, each
- * device's `link` on the list says whether its runtime is linked now, as the account's does. Each device's records
- * routes keep what they take, as the account's do (`RecordsStandIn`); with `records: false` they answer 404.
+ * device's `link` on the list says whether its runtime is linked now, as the account's does. A call for a device whose
+ * link just dropped waits for its next link, as the hosted gateway keeps one, until the device would be quiet. Each
+ * device's records routes keep what they take, as the account's do (`RecordsStandIn`); with `records: false` they
+ * answer 404.
  */
 export async function fakeCloud(options: { links?: boolean; records?: boolean } = {}): Promise<FakeBenchCloud> {
-  const gateway = createFakeGateway({ renew: () => Math.floor(Date.now() / 1000) + TOKEN_SECONDS })
+  const gateway = createFakeGateway({ renew: () => Math.floor(Date.now() / 1000) + TOKEN_SECONDS, nextLinkWaitMs: QUIET_AFTER_MS })
   const account = { id: randomUUID(), name: "Sync Bench", email: "sync-bench@example.com", image: null, entitlements: ["cloud"] }
   const devices = new Map<string, Device>()
   const codes = new Map<string, { challenge: string; name: string; platform: string; appVersion: string | null }>()
@@ -491,6 +495,10 @@ export async function fakeCloud(options: { links?: boolean; records?: boolean } 
     return callback.href
   }
 
+  // As the real cloud does: it says nothing of how long it keeps an idle connection (no `Keep-Alive: timeout=`), and keeps
+  // it for minutes, so the client's own idle time (undici's four seconds) is what ends one. Node's default says five
+  // seconds and closes at six, which on a slow link closes connections under calls the real cloud would have taken.
+  server.keepAliveTimeout = 0
   server.listen(0, "127.0.0.1")
   await once(server, "listening")
   // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.

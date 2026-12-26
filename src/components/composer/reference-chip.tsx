@@ -24,6 +24,7 @@ import type { SentItem } from "@/lib/context/sent"
 import type { FileItem } from "@/lib/context/kinds"
 import { desktop } from "@/state/desktop"
 import { viewer } from "@/state/viewer"
+import { personNow } from "@/state/screen-origin"
 import { ContextGlyph } from "./context-glyph"
 import { WindowCapturePreview } from "./window-capture"
 
@@ -339,7 +340,7 @@ function DetailBody({ detail, screenshot }: { detail: ContextDetail; screenshot?
     const lines = detail.startLine === detail.endLine ? `line ${detail.startLine}` : `lines ${detail.startLine}–${detail.endLine}`
     return (
       <>
-        <button type="button" className="pressable self-start text-left text-ui font-medium text-foreground hover:underline" onClick={() => void viewer.open(detail.path, detail.startLine)}>
+        <button type="button" className="pressable self-start text-left text-ui font-medium text-foreground hover:underline" onClick={() => void viewer.open(personNow(), detail.path, detail.startLine)}>
           {detail.path}, {lines}
         </button>
         {detail.source === "diff" ? (
@@ -360,7 +361,7 @@ function DetailBody({ detail, screenshot }: { detail: ContextDetail; screenshot?
         {screenshot ? <InlineFilePreview path={screenshot} name={detail.component ?? detail.tag} initiallyOpen /> : null}
         {detail.comment ? <p className="text-ui text-foreground">{detail.comment}</p> : null}
         {detail.source ? (
-          <button type="button" className="pressable self-start font-mono text-code text-muted-foreground hover:underline" onClick={() => detail.source && void viewer.open(detail.source.file, detail.source.line)}>
+          <button type="button" className="pressable self-start font-mono text-code text-muted-foreground hover:underline" onClick={() => detail.source && void viewer.open(personNow(), detail.source.file, detail.source.line)}>
             {[detail.source.file, detail.source.line, detail.source.column].filter((part) => part !== undefined).join(":")}
           </button>
         ) : null}

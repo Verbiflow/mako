@@ -246,6 +246,27 @@ The host loads its HTTP client on the first cloud request, checkpoint transfer o
 that stays local needs no connection pool. A wake discards pooled connections so the next request
 cannot reuse a connection lost during sleep.
 
+The cloud says nothing of how long it keeps an idle connection (no `Keep-Alive: timeout=`) and keeps one for minutes,
+so undici's own four idle seconds are what end a pooled connection, and the cloud never closes one under a call on a
+slow link. The scorecard's test cloud does the same (`scripts/lib/sync-bench-cloud.ts`). A connection can still be
+lost under a call: a server restarting, a proxy on the way. A read that went out on a kept connection and heard nothing
+before it closed goes once more on a new connection, once, as browsers do (RFC 9110, section 9.2.2). Its deadline runs
+from its first send: a read sent twice waits no longer for its answer than one sent once. A read is a GET
+or HEAD, or a POST whose body only asks (`Question` in `usage/cloud-account.ts`: history pages and heads, the desktop's
+archive, the Thread index's search). A write is never sent twice, a PUT included: it may have been done before the
+connection closed, and only its caller knows whether doing it again is safe.
+
+A failed call says how it failed (`CloudFailure` in `usage/cloud-failure.ts`): `unreachable` when no answer came, or
+none in time (a timeout here, or a 408, 504, 522 or 524 there); `busy` when the cloud said to try later (425, 429,
+503); `failed` for any other 5xx, the cloud's own failure; `refused` for any other 4xx; and `unreadable` for an answer
+this build can't read. HTTP alone would call that last one a success, so it gets its own `cloud request` line at
+`stage: answer`. Each kind has its own words when the cloud's answer gives none, so a server's failure isn't called a
+refusal. A busy answer's `Retry-After` is kept with it, for a caller that waits on it, read only as HTTP writes one (seconds or a date); any other value is none. How long a wait to hold to is the caller's to say. An answer whose headers came but
+whose body then stopped arriving, or that nobody read in time, is `unreachable` too: its words say only that it stopped,
+and what it stalled on is in the call's line and its `cloud.answer` event. A sign-out or a switch of account under a
+call, or before it, is no failure of the cloud's (`SignedOut`), and isn't reported as a call that failed. A caller
+decides by the kind when asking again can help (`docs/device-network.md`).
+
 A gateway can answer heartbeats while one read waits for a wake that never answers. The host gives the read one
 minute across all attempts, including connection setup. At that point the socket forgets just that waiter. Other
 calls and subscriptions continue, and a late reply cannot answer a fresh read. If the reader closes its

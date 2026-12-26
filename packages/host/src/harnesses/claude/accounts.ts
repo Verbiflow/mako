@@ -851,7 +851,9 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
         await signedInPrincipal(env, hold),
         // A first startup creates non-auth state; absent identity and an empty projection are the same principal.
         principalFingerprint(state ?? "{}", ClaudeAccount),
-        await homeSettings(defaultHome(env))])
+        // Not the preferences Claude Code writes there itself: a theme written by a CLI run by hand had refused every
+        // live session's next prompt as another account. An absent file and an empty one are the same sign-in.
+        principalFingerprint(await homeSettings(defaultHome(env)) ?? "{}", ClaudeSettingsSignIn)])
     },
   }
 }
@@ -863,6 +865,27 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
 const ClaudePrincipal = z.lazy(() => z.object({
   claudeAiOauth: z.object({ subscriptionType: z.string().nullable().optional(), scopes: z.array(z.string()).optional() }).optional(),
 }))
+/**
+ * The preferences written to Claude Code's settings by its own commands and first start (`/theme`, `/model`, `/effort`,
+ * `/output-style`, `/statusline`, `/hooks`, `/plugin`, `/permissions`, `/config`, the bypass-permissions prompt) and by
+ * Mako's hook editor. None chooses who it signs in as or where its requests go. Everything else counts, `env` whole:
+ * the env keys, helpers, login policy and gateway settings that do are many, and a key a later Claude Code adds still
+ * counts.
+ */
+const CLAUDE_PREFERENCES = new Set([
+  "theme", "model", "effortLevel", "outputStyle", "alwaysThinkingEnabled", "autoUpdatesChannel", "statusLine", "hooks",
+  "enabledPlugins", "extraKnownMarketplaces", "pluginConfigs", "permissions", "autoMode",
+  "skipDangerousModePermissionPrompt", "spinnerTipsEnabled", "feedbackSurveyState", "agentPushNotifEnabled",
+  "awaySummaryEnabled", "preferredNotifChannel", "tui",
+])
+/** A rewrite that only reorders keys is the same settings. */
+function sortedKeys(value: JsonValue): JsonValue {
+  const fields = valueFields(value)
+  if (!fields) return value
+  return Object.fromEntries([...fields].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([key, each]) => [key, sortedKeys(each)]))
+}
+const ClaudeSettingsSignIn = z.lazy(() => z.record(z.string(), z.json())
+  .transform((settings) => sortedKeys(Object.fromEntries(Object.entries(settings).filter(([key]) => !CLAUDE_PREFERENCES.has(key))))))
 const ClaudeAccount = z.lazy(() => z.object({
   oauthAccount: z.object({ accountUuid: z.string().optional(), organizationUuid: z.string().optional() }).optional(),
 }))

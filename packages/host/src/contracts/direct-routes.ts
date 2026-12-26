@@ -62,7 +62,10 @@ export type DirectRoutesReading = {
     accepted: number
     refused: number
     calls: number
+    /** The conversations it serves, each kept for a while after its last watcher left. */
     watched: number
+    /** Those a watcher has now. */
+    watching: number
     updates: number
     /** What its port tunnels carried: streams open now, opened and refused, and bytes each way (`up` from the app). */
     tunnels: { streams: number; opened: number; refused: number; up: number; down: number }

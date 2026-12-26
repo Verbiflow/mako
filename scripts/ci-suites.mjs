@@ -96,6 +96,9 @@ const SUITES = [
   // A diagram renders, remounts and recovers from invalid source, with and without intersection notifications. It
   // needed a dev URL passed in until it served its page itself (2026-12-20).
   [12, "test:diagram-ui", MAC],
+  // Run by no CI job until 2026-12-25, and the only test of a press's origin carried past what it awaits (the composer's
+  // staged send, New Apex on a slow host). Passed alone on a Mac in the seconds here.
+  [12, "test:origin-ui", MAC],
   // Quarantined on main until 2026-12-09, and each failure there was the product's. page-fit-ui (13 main commits, 6
   // pull requests): a frame that chased its own page (#1465), took a height from a page not laid out yet (#1670), or
   // listened for its page only after paint (#1811). checkpoints-ui (red on main from #1754 to #1802): the composer's

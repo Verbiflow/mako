@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { connect } from "node:net"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { z } from "zod"
 
 // A scorecard run (scripts/scorecard-sync.ts, both devices on this computer) ended partway, once its devices' hosts
@@ -79,6 +79,11 @@ const started = () => void direct.then(() => writeFileSync(join(hosts, String(pr
 const after = (file, then) => (existsSync(join(hosts, file)) ? then() : setTimeout(() => after(file, then), 50))
 if (end === "stay" && !owner) process.on("SIGTERM", () => undefined)
 const slow = end === "killed" && !owner
+// When the slow one is signalled, for the test to hold against its stop's 30 s.
+if (slow) process.on("SIGTERM", () => {
+  writeFileSync(join(hosts, "sigterm-" + process.pid), String(Date.now()))
+  process.exit(0)
+})
 const server = require("node:http").createServer((request, response) => {
   let body = ""
   request.on("data", (chunk) => (body += chunk)).on("end", () => {
@@ -127,7 +132,10 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
   // another port than its own (`--disturb-direct`).
   const route = end === "quit" ? ["--direct", "--disturb-direct"] : ["--direct"]
   const failing = end === "failed" ? ["--fail-stop"] : []
-  const driver = spawn(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--owner", "local", "--root", join(base, "data"), "--host-folder", host, ...route, ...failing], {
+  // The run that ends its own hosts (`endHost`) is given its hosts' checkout as a relative path, which it must still
+  // match against the absolute one in each host's command line.
+  const checkout = end === "killed" ? relative(process.cwd(), host) : host
+  const driver = spawn(process.execPath, ["--import", "tsx", "scripts/scorecard-sync.ts", "--owner", "local", "--root", join(base, "data"), "--host-folder", checkout, ...route, ...failing], {
     stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.scripts.json" },
   })
   let said = ""
@@ -146,6 +154,11 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
     const [watcherHost] = [...given].find(([, each]) => each.lan === null) ?? []
     assert.ok(owner && ownerHost && watcherHost, `one host is the owner's, given a direct port, and one the watcher's: ${JSON.stringify([...given])}`)
     assert.deepEqual([...given.values()].map((each) => each.routes), ["1", "1"], "both hosts take direct routes")
+    // Each host's command line names its entry, its last argument, by the absolute path, as `endHost` and this test's
+    // cleanup look for it: a whole argument, since a relative path that climbs to it has the absolute one inside it.
+    // Matched at the end, not split on spaces, so a path with one in it still is.
+    const commands = started().map((pid) => spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim())
+    assert.ok(commands.every((command) => command.endsWith(` ${join(host, "dist-electron", "entry.js")}`)), `each host names its checkout's absolute path (${what}): ${commands.join("; ")}`)
     if (end === "quit") {
       // The owner's host alone has a direct port and says another, the one the run's link listens on and carries to it.
       assert.ok(owner.said !== null && Number(owner.said) !== owner.lan, `the owner's host says another port than its own: ${JSON.stringify([...given.values()])}`)
@@ -165,10 +178,14 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       assert.ok(naming().some((row) => Number(row.trim().split(/\s+/)[0]) === owner.device), `the owner's device is the run's (${what})`)
       process.kill(owner.device, "SIGKILL")
     } else process.kill(-(driver.pid ?? 0), "SIGINT")
-    /** Writes `file` once the run has said `line`, or has ended: a step that must come after what the line says. */
+    /**
+     * Writes `file` once the run has said `line`, or has ended: a step that must come after what the line says. Resolves
+     * with when it wrote it, a little after the line was said, or with nothing if the run ended without saying it.
+     */
     const afterLine = async (line: string, file: string) => {
       while (driver.exitCode === null && !said.includes(line)) await pause(100)
       signal(file)
+      return said.includes(line) ? Date.now() : undefined
     }
     const steps = Promise.all([
       // The owner's host listens, and the watcher's exits, only once each device's stop is waiting on it.
@@ -181,7 +198,11 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       end === "killed" && afterLine("[watcher] its stop has begun", "listen"),
     ])
     const [code] = await Promise.race([exited, sleep(170_000).then(() => [undefined])])
-    await steps
+    const stepped = await steps
+    // Each step came after its line, not after a run that ended without saying it: the killed run's SIGTERM is held
+    // against when its line was said.
+    assert.ok(!stepped.includes(undefined), `the run said each line its steps wait for (${what}): ${said.slice(-3_000)}`)
+    const slowBegan = stepped[3]
     const took = Date.now() - sent
     const stops = [...said.matchAll(/^.*host \d+ (stopped in|didn't stop).*$/gm)].map((match) => match[0])
     assert.equal(code, end === "killed" ? 1 : 130, `the run ends as ${end === "killed" ? "a lost device" : "Ctrl-C"} ends it (${what}): ${said.slice(-3_000)}`)
@@ -219,11 +240,16 @@ async function run(end: End): Promise<{ took: number; stops: string[] }> {
       assert.deepEqual(failedStops, [`watcher ${watcherHost}`, `owner ${ownerHost}`], `the run stops each host itself, should it still be there (${what})`)
       assert.deepEqual(removed, allFolders, `and removes the folders each left (${what})`)
     } else {
-      // The watcher's host stops once signalled, at its 30 s: its second call had only what was left of them. The owner's
-      // device stopped nothing: the run stops its host, through
-      // the host's own stop by signal, and removes its folders.
+      // The watcher's host is signalled at its 30 s: its calls had only what was left of them, so its SIGTERM comes at
+      // the deadline, not past it (a call given a fixed 10 s would make it about 35 s, a few seconds more about 33). The
+      // deadline is held where the SIGTERM arrives, from when the test saw the stop begin, which is a little after it
+      // did: how long the host then takes to go is a busy computer's, and not the stop's to bound. The owner's device
+      // stopped nothing: the run stops its host, through the host's own stop by signal, and removes its folders.
       assert.deepEqual(couldnt, [], `with nothing it couldn't undo (${what}): ${said.slice(-3_000)}`)
-      assert.ok(stops.some((line) => new RegExp(`^\\[watcher\\] host ${watcherHost} stopped in 30\\.\\d s \\(its quit call failed: it didn't answer in time\\)$`).test(line)), `the watcher's host, slow to answer, stops once signalled at 30 s (${what}): ${stops.join("; ")}`)
+      assert.ok(stops.some((line) => new RegExp(`^\\[watcher\\] host ${watcherHost} stopped in (3\\d|[4-9]\\d)\\.\\d s \\(its quit call failed: it didn't answer in time\\)$`).test(line)), `the watcher's host, slow to answer, stops once signalled, after its 30 s (${what}): ${stops.join("; ")}`)
+      const signalledAt = existsSync(join(hosts, `sigterm-${watcherHost}`)) ? Number(readFileSync(join(hosts, `sigterm-${watcherHost}`), "utf8")) : Number.NaN
+      const signalledIn = (signalledAt - Number(slowBegan)) / 1000
+      assert.ok(signalledIn < 31, `and its SIGTERM comes at its stop's 30 s, not past them (${what}): ${signalledIn.toFixed(1)} s after its stop began`)
       assert.deepEqual(ended, [`owner ${ownerHost}`], `the run stopped the owner's host itself (${what})`)
       assert.deepEqual(removed, ownerFolders, `and removed the owner's folders (${what})`)
     }

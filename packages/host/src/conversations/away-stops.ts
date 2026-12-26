@@ -320,12 +320,20 @@ export class AwayStops {
     const { answer, epoch } = await this.placed.touchPlaced<Exclude<AgentsStopResult, AgentRefused>>(apex, edge, "mako:agents-stop", { child: edge.child, reason: why }, "stop")
     const store = this.store()!
     if ("refused" in answer) {
+      // A return ended its cloud Thread: its edge closed on that answer, with any stop kept for it (`PlacedFins.fencedOff`),
+      // since none could be delivered there. Archived, it runs nowhere, so it's stopped; gone back to a device, it may
+      // run there, where this stop can't reach it.
+      if (answer.fence) {
+        this.stopMisses.delete(edge.op)
+        return answer.fence === "archived" ? { stopped: true } : { refused: answer.refused, why: `${answer.why} This stop can't reach it there.` }
+      }
       // Its device answered that it won't: there's nothing to keep.
       if (answer.refused !== "place-unavailable" && answer.refused !== "unavailable") return { refused: answer.refused, why: answer.why }
       const name = edge.placed ? placeName(edge.placed.target) : "its device"
       const kept = store.edges().of(edge.child)?.placed?.stop
       const cloud = edge.placed?.target.kind === "cloud"
-      const pending = { pending: `${name} can't be reached now, so ${edge.name} isn't stopped yet and may be at work there. The stop is kept: it goes once ${name} answers${cloud ? ", and if nobody there does within the hour you're told" : ""}. ${answer.why}` }
+      // Named mid-sentence, the cloud is "the cloud"; a device keeps its name.
+      const pending = { pending: `${name} can't be reached now, so ${edge.name} isn't stopped yet and may be at work there. The stop is kept: it goes once ${cloud ? "the cloud" : name} answers${cloud ? ", and if nobody there does within the hour you're told" : ""}. ${answer.why}` }
       // Its Apex sent it on while this was on its way: the stop is over.
       if (edge.placed?.stop && !kept) return pending
       const stop = kept ?? { at: this.now(), why: why.slice(0, 2_000) }
