@@ -27,7 +27,7 @@ export interface DoorWatch { strays: Stray[]; stop: () => void }
  */
 export function writerOf(stack: string | undefined): string | undefined {
   return stack?.split("\n").slice(1).map((line) => line.trim())
-    .find((line) => !/live-door-watch|state\/store\.ts|state\/acp-state\.ts|node:/.test(line) && !/^at asWindow \(.*state\/screen-origin\.ts:/.test(line))
+    .find((line) => !/live-door-watch|state[\\/]store\.ts|state[\\/]acp-state\.ts|node:/.test(line) && !/^at asWindow \(.*state[\\/]screen-origin\.ts:/.test(line))
 }
 
 /** What wrote the change being made now (`writerOf`). */
@@ -35,9 +35,9 @@ function writer(): string | undefined {
   return writerOf(new Error("where").stack)
 }
 
-/** Whether `by` (`writerOf`) is the window's own code, anything under `src/`, rather than a suite's. */
+/** Whether `by` (`writerOf`) is the window's own code, anything under `src/` (either separator), not a suite's. */
 export function fromWindowCode(by: string | undefined): boolean {
-  return by?.includes("/src/") ?? false
+  return by !== undefined && /[\\/]src[\\/]/.test(by)
 }
 
 /**
