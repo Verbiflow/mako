@@ -5,10 +5,10 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import type { Git } from "@mako/git"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
-import { DONE_FREES_AFTER_MS, personMayFree, type DoneBuildHeld, type DoneBuildHold, type DoneBuildsPass, type DoneBuildsReport } from "../contracts/done-builds.js"
+import { BUILD_CACHE_MIN_BYTES, DONE_FREES_AFTER_MS, personMayFree, type DoneBuildHeld, type DoneBuildHold, type DoneBuildsPass, type DoneBuildsReport } from "../contracts/done-builds.js"
 import type { ReclaimItem, ReclaimOutcome } from "../contracts/storage.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
-import { cacheQualifies, cacheStands, checkoutCaches, finishCutRemovals, removeCache, scratchCaches, type FoundCache } from "./build-caches.js"
+import { cacheQualifies, cacheStands, checkoutCaches, finishCutRemovals, removeCache, scratchCaches, type FolderIdentity, type FoundCache } from "./build-caches.js"
 import type { TreeWalks } from "./tree-walks.js"
 
 /** How often Done Threads are looked at; a Thread Done ten minutes is freed within this of it. */
@@ -176,10 +176,16 @@ export class DoneBuildOutput {
     const found: FoundCache[] = []
     for (const { path, main } of places.repositories) found.push(...await checkoutCaches(this.#deps.git, path, main))
     if (places.scratch) found.push(...await scratchCaches(this.#deps.git, this.#deps.walks, places.scratch))
-    const caches: { cache: FoundCache; bytes: number; removed?: true }[] = []
+    // Each unit goes whole or not at all: a tagged cache alone, or one checkout's installs together (T3 Code's groups).
+    const units = new Map<string, FoundCache[]>()
     for (const cache of found) {
-      const qualified = await cacheQualifies(this.#deps.git, this.#deps.walks, cache)
-      if ("bytes" in qualified) caches.push({ cache, bytes: qualified.bytes })
+      const key = cache.kind === "packages" ? `packages:${cache.repository!.root}` : `cache:${cache.path}`
+      units.set(key, [...units.get(key) ?? [], cache])
+    }
+    const caches: { cache: FoundCache; bytes: number; unit: FoundCache[]; removed?: true }[] = []
+    for (const unit of units.values()) {
+      const measured = await this.#qualifyUnit(unit)
+      if (measured) for (const [index, cache] of unit.entries()) caches.push({ cache, bytes: measured[index]!.bytes, unit })
     }
     if (!caches.length) return
     // What's held is what's still there: a folder removed before the hold isn't counted again.
@@ -203,32 +209,51 @@ export class DoneBuildOutput {
       }
     }
     await guard()
-    for (const entry of caches) {
-      const { cache } = entry
-      // Measured afresh (the walk is slow), then everything quick looked at again just before it's moved aside: who's
-      // in the checkout, which files are open, whether Git still ignores it all, and that it's still the folder
-      // measured. Whether the Thread is at rest is looked at last, with nothing waited on between it and the rename.
-      const qualified = await cacheQualifies(this.#deps.git, this.#deps.walks, cache)
-      if ("kept" in qualified) continue
-      await guard()
-      const open = await this.#deps.openFiles?.().catch(() => null)
-      if (open === null) hold("in use", "Which files are open couldn't be read.")
-      if (open?.some((file) => file === cache.path || file.startsWith(`${cache.path}${sep}`))) hold("in use", "A process has a file open in it.")
-      if (await cacheStands(this.#deps.git, cache)) continue
-      try {
-        await removeCache(cache.path, qualified.identity, this.#deps.asideFile, this.#deps.walks, resting)
-      } catch (error) {
-        if (error instanceof Held) throw error
-        hostWarn("storage", "a Done Thread's build output was kept", { thread, path: cache.path, error: errorMessage({ error }) })
-        hold("refused", `Its removal was refused (${errorMessage({ error })}); the next pass tries again.`)
+    for (const unit of new Set(caches.map((entry) => entry.unit))) {
+      // The unit measured afresh (the walk is slow), then, for each folder, everything quick looked at again just
+      // before it's moved aside: who's in the checkout, which files are open, whether Git still ignores it all, and
+      // that it's still the folder measured. Whether the Thread is at rest is looked at last, with nothing waited on
+      // between it and the rename.
+      const measured = await this.#qualifyUnit(unit)
+      if (!measured) continue
+      for (const [index, cache] of unit.entries()) {
+        const entry = caches.find((each) => each.cache === cache)!
+        const qualified = measured[index]!
+        await guard()
+        const open = await this.#deps.openFiles?.().catch(() => null)
+        if (open === null) hold("in use", "Which files are open couldn't be read.")
+        if (open?.some((file) => file === cache.path || file.startsWith(`${cache.path}${sep}`))) hold("in use", "A process has a file open in it.")
+        if (await cacheStands(this.#deps.git, cache)) continue
+        try {
+          await removeCache(cache.path, qualified.identity, this.#deps.asideFile, this.#deps.walks, resting, cache.kind)
+        } catch (error) {
+          if (error instanceof Held) throw error
+          hostWarn("storage", "a Done Thread's build output was kept", { thread, path: cache.path, error: errorMessage({ error }) })
+          hold("refused", `Its removal was refused (${errorMessage({ error })}); the next pass tries again.`)
+        }
+        entry.removed = true
+        hostLog("storage", "removed a Done Thread's build output", { thread, path: cache.path, bytes: qualified.bytes })
+        tally.bytes += qualified.bytes
+        const reason = cache.kind === "packages" ? "Its Thread is Done; the next install makes it again." : "Its Thread is Done; the next build makes it again."
+        const item: ReclaimItem = { id: `build-output:${cache.path}`, store: "build-output", path: cache.path, label: this.#deps.title(thread) ?? `Thread ${thread}`, thread, bytes: qualified.bytes, class: "now", reason }
+        outcome.removed.push(item)
+        outcome.freedBytes += qualified.bytes
       }
-      entry.removed = true
-      hostLog("storage", "removed a Done Thread's build output", { thread, path: cache.path, bytes: qualified.bytes })
-      tally.bytes += qualified.bytes
-      const item: ReclaimItem = { id: `build-output:${cache.path}`, store: "build-output", path: cache.path, label: this.#deps.title(thread) ?? `Thread ${thread}`, thread, bytes: qualified.bytes, class: "now", reason: "Its Thread is Done; the next build makes it again." }
-      outcome.removed.push(item)
-      outcome.freedBytes += qualified.bytes
     }
+  }
+
+  /**
+   * Each folder of `unit` measured, or nothing when any of them must stay or together they'd free under
+   * `BUILD_CACHE_MIN_BYTES`: a checkout's installs, each counted with no floor of its own, go together or not at all.
+   */
+  async #qualifyUnit(unit: readonly FoundCache[]): Promise<{ bytes: number; identity: FolderIdentity }[] | undefined> {
+    const measured: { bytes: number; identity: FolderIdentity }[] = []
+    for (const cache of unit) {
+      const qualified = await cacheQualifies(this.#deps.git, this.#deps.walks, cache, 0)
+      if ("kept" in qualified) return undefined
+      measured.push(qualified)
+    }
+    return measured.reduce((sum, { bytes }) => sum + bytes, 0) >= BUILD_CACHE_MIN_BYTES ? measured : undefined
   }
 
   /** What holds the Thread by what's known without reading its folders: a turn, its starting Thread's, its first minutes Done. */
