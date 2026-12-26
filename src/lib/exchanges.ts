@@ -559,6 +559,69 @@ export function toExchanges(
 }
 
 /**
+ * `toExchanges(messages, previous)`, where `previous` grouped the same messages up to `seam` and what follows is drawn
+ * again: grouped again from a prompt before the seam that nothing after it reaches past, and the exchanges before that
+ * prompt kept as they are. What grouping carries from one message to the next starts again at a prompt (the turn a
+ * continuation goes on in, the limit a refused turn folds under), unless the prompt took something from before it (notes
+ * it opens with, a cause it folds) or a steer after it is to a prompt before it. The exchange before it reads the notes of
+ * the one after (`foldLimitMoves`), so a later prompt must have taken grouping past it before the seam: the exchange the
+ * last such prompt ends is folded again, with what the seam adds. Grouped whole where there is no such prompt.
+ */
+export function regroupedExchanges(messages: ChatMessage[], previous: readonly Exchange[], seam: number): Exchange[] {
+  const restart = restartOf(messages, previous, seam)
+  if (!restart) return toExchanges(messages, [...previous])
+  return [...previous.slice(0, restart.exchange), ...toExchanges(messages.slice(restart.message), previous.slice(restart.exchange))]
+}
+
+/** Where grouping can start again before `seam` (`regroupedExchanges`): the exchange and its prompt's message. */
+function restartOf(messages: readonly ChatMessage[], previous: readonly Exchange[], seam: number): { exchange: number; message: number } | undefined {
+  const last = messages[seam - 1]
+  if (!last) return undefined
+  // The exchange the seam's message is in, found from the newest: a placeholder holds none of its messages.
+  let holding = previous.length - 1
+  while (holding >= 0 && !holds(previous[holding]!, last)) holding--
+  let from = seam - 1
+  // The last prompt before the seam's exchange leaves the exchange before it open to the seam: a direct exchange after
+  // it doesn't take grouping past it. Grouping starts again at a prompt before that one.
+  let passed = false
+  for (let at = holding - 1; at >= 0; at--) {
+    const exchange = previous[at]!
+    if (exchange.unloaded !== undefined) return undefined
+    const { prompt } = exchange
+    if (!prompt) continue
+    from = messages.lastIndexOf(prompt, from)
+    if (from < 0) return undefined
+    if (!passed) {
+      passed = true
+      continue
+    }
+    // Only notes move back past a prompt (ones it opens with, a cause it folds): none from it on is from before it.
+    const after = new Set(messages.slice(from))
+    if (previous.slice(at).some((later) => later.system.some((note) => !after.has(note.message)))) continue
+    return steersWithin(messages, from) ? { exchange: at, message: from } : undefined
+  }
+  return undefined
+}
+
+function holds(exchange: Exchange, message: ChatMessage): boolean {
+  return exchange.prompt === message || exchange.opener === message || exchange.direct === message ||
+    exchange.response.includes(message) || exchange.system.some((note) => note.message === message)
+}
+
+/** Whether every steer from `from` on is to a prompt from there on, as grouping finds the prompt it steers. */
+function steersWithin(messages: readonly ChatMessage[], from: number): boolean {
+  const prompts = new Set<string>()
+  for (let at = from; at < messages.length; at++) {
+    const message = messages[at]!
+    if (message.role !== "user") continue
+    if (message.steeringFor && !prompts.has(message.steeringFor)) return false
+    // What a steer finds: a prompt, or a continuation; never a resume account.
+    if (!message.steeringFor && resumedAccount(message) === undefined) prompts.add(message.id)
+  }
+  return true
+}
+
+/**
  * One comparison for each field of an exchange, each reading its own by name: a field added to `Exchange` fails to
  * compile until it says how it's compared. Its messages are the projection's, kept or made again by reconciling, so
  * they're the same objects or not the same; the lists holding them are made for each grouping and compared by what they

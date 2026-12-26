@@ -4,7 +4,7 @@ import type { LiveSnapshot, ChatMessage } from "@/lib/types"
 import { entriesToMessages, type PlanStep } from "@/lib/entry-messages"
 import { reconcileMessages } from "@/lib/reconcile"
 import { foldTools } from "@/lib/tools"
-import { toExchanges, type Exchange } from "@/lib/exchanges"
+import { regroupedExchanges, toExchanges, type Exchange } from "@/lib/exchanges"
 import { changedEntryStart, isTurnStart } from "@mako/sessions/live-content"
 import { touchedFiles, type TouchedFile } from "@/lib/context-files"
 import { nativePromptRequestIds } from "@mako/host/contracts/native-prompt-identity"
@@ -76,14 +76,15 @@ export function projectLive(
         )
       })
     /*
-     * Drawn from the tail on, grouped whole: what an exchange holds can reach back past where the tail starts (an
-     * answer to a prompt the saved history holds, notes a prompt opens with, a cause it folds), and grouping every
-     * message again asks nothing of the ones that haven't changed but their place (`isContinuation`).
+     * Drawn from the tail on, grouped again from before it: what an exchange holds can reach back past where the tail
+     * starts (an answer to a prompt the saved history holds, notes a prompt opens with, a cause it folds), so grouping
+     * starts again at a prompt before the tail's that nothing after reaches past (`regroupedExchanges`). The exchanges
+     * before it stand as they were.
      */
     const result: LiveProjection = {
       messages,
       files: sameTools ? previous.files : touchedFiles(messages),
-      exchanges: releasedExchanges(toExchanges(messages, previous.exchanges), snapshot.releasedTurns, previous.exchanges),
+      exchanges: releasedExchanges(regroupedExchanges(messages, previous.exchanges, held.messageStart), snapshot.releasedTurns, previous.exchanges),
       plan: live.plan,
     }
     remember(result, snapshot, pendingPrompts, false, live.starts, held)

@@ -60,6 +60,7 @@ function live(blocks: Entry[], more: Partial<ProjectionInput> = {}): ProjectionI
   pin("release-restore-identity: the same placeholder again is the same object", again.exchanges[0] === released.exchanges[0])
   pin("release-restore-identity: the turn read back isn't the placeholder", restored.exchanges[0] !== released.exchanges[0])
   pin("release-restore-identity: the unchanged prompt after it keeps its exchange", restored.exchanges[1] === released.exchanges[1])
+
 }
 
 /*
@@ -308,7 +309,7 @@ function saved(entries: Entry[], covered: number, updates: Update[], blockStart 
 }
 
 /*
- * projection-settled-prompts-unread: a projection grouped whole on each update reads none of the settled prompts it
+ * projection-settled-prompts-unread: a projection grouped again on each update reads none of the settled prompts it
  * holds. Observed through getters on the projection's own messages, over 20 updates streaming the last answer.
  */
 {
@@ -330,6 +331,44 @@ function saved(entries: Entry[], covered: number, updates: Update[], blockStart 
   }
   pin(`projection-settled-prompts-unread: ${count} reads of 30 settled prompts over 20 updates, none`, count === 0)
   asFresh("projection-settled-prompts-unread", projection, input)
+}
+
+/*
+ * tail-regroups-the-tail: each update streaming the last answer groups again only the last turns, however long the
+ * conversation. Counted as the messages whose role grouping reads on each update, through getters on the projection's
+ * own messages: the same for 50 turns and for 500, and none of the turns before the last three.
+ */
+{
+  const regrouped = (turns: number) => {
+    const updates: Update[] = Array.from({ length: turns }, (_, index) => [
+      { kind: "user" as const, requestId: `p${index}`, text: `Prompt ${index}` },
+      { kind: "text" as const, id: `a${index}`, text: "Done." },
+      { kind: "event" as const, label: "Compacted the conversation" },
+    ]).flat()
+    let input = live(reduceLiveUpdates([], [...updates, { kind: "user", requestId: "last", text: "Last" }]))
+    let projection = projectLive(input)
+    let read = new Set<ChatMessage>()
+    const settled = projection.messages.length - 3 * 3 - 1
+    let early = 0
+    projection.messages.forEach((message, at) => {
+      const role = message.role
+      Object.defineProperty(message, "role", { get: () => (read.add(message), at < settled && early++, role), enumerable: true })
+    })
+    let most = 0
+    for (let step = 0; step < 20; step++) {
+      read = new Set()
+      input = { ...input, blocks: reduceLiveUpdates(input.blocks, [{ kind: "thinking", id: `t${step}`, text: "Thinking." }]) }
+      projection = projectLive(input, projection)
+      most = Math.max(most, read.size)
+    }
+    const counted = { most, early }
+    asFresh(`tail-regroups-the-tail, ${turns} turns`, projection, input)
+    return counted
+  }
+  const short = regrouped(50)
+  const long = regrouped(500)
+  pin(`tail-regroups-the-tail: at most ${short.most} messages regrouped an update for 50 turns, ${long.most} for 500, the same`, short.most === long.most)
+  pin(`tail-regroups-the-tail: ${long.early} reads of the turns before the last three over 20 updates, none`, long.early === 0)
 }
 
 assert.deepEqual(misses, [], `These didn't hold:\n${misses.join("\n")}`)

@@ -266,12 +266,19 @@ Four rules hold this together, and each has a specific failure it prevents:
   change of requests or status too, where the prompts they name stand. It
   keeps the messages before the tail by where each message it drew starts,
   so a tail no live block opens (a saved prompt whose answer is live) keeps
-  the saved history before it. Its exchanges are grouped over all the
-  messages, as a fresh projection groups them: each prompt and note is
-  classified once a message (`continuations`, `noteKinds`), each setup note
-  is placed once, and an exchange whose fields are all the same is the same
-  object (`sameExchange`), so the turns before the tail cost a comparison
-  each and no reads (`test-projection-tail.ts`). A
+  the saved history before it. Its exchanges are grouped again from a
+  prompt before the tail's that nothing after it reaches past, the one
+  before the last such prompt, so the exchange that prompt ends, whose limit
+  lines read the next one's notes, is folded again; the exchanges before it
+  stand as they were (`regroupedExchanges`). Where there is no such prompt
+  (a steer to an earlier one, a placeholder of a released turn, notes a
+  prompt took from before it) all the messages are grouped, as a fresh
+  projection groups them. Each prompt and note is classified once a message
+  (`continuations`, `noteKinds`), each setup note is placed once, and an
+  exchange whose fields are all the same is the same object
+  (`sameExchange`). Streaming the last answer of a 500-turn conversation
+  regroups 10 messages an update, as many as for 50 turns, and reads none of
+  the turns before the last three (`test-projection-tail.ts`). A
   conversation that isn't shown isn't projected at each batch: what it last
   drew waits (`behind`), and opening it projects from that, so an open costs
   what its batches changed and every turn before them is the object it was
