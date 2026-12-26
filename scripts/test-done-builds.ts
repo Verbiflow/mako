@@ -220,7 +220,7 @@ test("untagged, not ignored, ignored only file by file, nested .git, under 50 MB
   assert.equal(outcomes.length, 0, "nothing removed")
 })
 
-test("a running Thread's build output is held, and a Fin's while the Thread that started it works, until the person's Remove", async () => {
+test("a running Thread's build output is held, even from the person's Remove; a Fin marked Done goes while the Thread that started it works", async () => {
   const running = await repository("running")
   await cache(join(running, "target"))
   const working = pass({ thread: id(), repositories: [running], quiet: false })
@@ -233,14 +233,12 @@ test("a running Thread's build output is held, and a Fin's while the Thread that
 
   const fin = await repository("fin")
   await cache(join(fin, "target"))
-  const starter = id()
-  const held = pass({ thread: id(), repositories: [fin], starter, starterQuiet: false })
-  ;({ report } = await held.done.run("done"))
-  assert.ok(await exists(join(fin, "target")), "a Fin's is held while the Thread that started it works")
-  assert.equal(report.held[0]?.hold, "starter working")
-  assert.ok(held.done.removableBytes() >= 60 * MB, "the low-disk warning can offer it")
-  await held.done.run("person")
-  assert.equal(await exists(join(fin, "target")), false, "the person's Remove lets it go")
+  // Done (the person's mark, its pull request merging) says the Fin's work is over. A Thread that started 100 Fins works
+  // almost all the time, so waiting on it kept every one of their caches for good.
+  const doneFin = pass({ thread: id(), repositories: [fin], starter: id(), starterQuiet: false })
+  ;({ report } = await doneFin.done.run("done"))
+  assert.equal(await exists(join(fin, "target")), false, "a Fin marked Done goes though the Thread that started it works")
+  assert.equal(report.held.length, 0)
 
   const busy = await repository("in-use")
   await cache(join(busy, "target"))
@@ -310,6 +308,7 @@ test("a finished Fin keeps its build output while the Thread that started it wor
   let { report } = await done.run("done")
   assert.ok(await exists(join(repo, "target")), "held while the Thread that started it works")
   assert.equal(report.held[0]?.hold, "starter working")
+  assert.ok(done.removableBytes() >= 60 * MB, "the low-disk warning can offer it")
 
   world.starterQuiet = true
   fin.finishedAt = Date.now()
@@ -321,6 +320,33 @@ test("a finished Fin keeps its build output while the Thread that started it wor
   fin.finishedAt = LONG_AGO
   await done.run("done")
   assert.equal(await exists(join(repo, "target")), false, "finished long enough, with its starting Thread idle: it goes")
+})
+
+test("the person's Remove takes a finished Fin's build output while the Thread that started it works", async () => {
+  const repo = await repository("fin-starter-working-remove")
+  await cache(join(repo, "target"))
+  const thread = id()
+  const { done } = pass({ thread, repositories: [repo], starter: id(), starterQuiet: false, readings: finReadings(thread, { finishedAt: LONG_AGO }) })
+  await done.run("done")
+  assert.ok(await exists(join(repo, "target")))
+  await done.run("person")
+  assert.equal(await exists(join(repo, "target")), false, "the person's Remove lets it go")
+})
+
+test("a finished Fin marked Done, or archived, doesn't wait on the Thread that started it", async () => {
+  for (const how of ["done", "archived"] as const) {
+    const repo = await repository(`fin-${how}-starter-working`)
+    await cache(join(repo, "target"))
+    const thread = id()
+    const fin: Fin = { finishedAt: LONG_AGO, archived: how === "archived" }
+    const readings: RestReadings = how === "done"
+      ? { ...finReadings(thread, fin), doneMarks: () => [{ thread, at: LONG_AGO }], doneAt: (each) => each === thread ? LONG_AGO : undefined }
+      : finReadings(thread, fin)
+    const { done } = pass({ thread, repositories: [repo], starter: id(), starterQuiet: false, readings })
+    const { report } = await done.run("done")
+    assert.equal(await exists(join(repo, "target")), false, `${how}: it goes on Mako's own pass`)
+    assert.equal(report.held.length, 0, `${how}: nothing held`)
+  }
 })
 
 test("a Fin that hasn't finished keeps its build output: still at work, last report not done, sent back to work, or placed elsewhere", async () => {

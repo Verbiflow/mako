@@ -179,8 +179,8 @@ export class DoneBuildOutput {
    * noted isn't measured again while it holds: a working Thread's caches aren't walked every pass.
    */
   async #free(rest: RestingThread, trigger: "done" | "person", outcome: ReclaimOutcome, tally: { bytes: number }): Promise<void> {
-    const { thread, since } = rest
-    const known = this.#held.get(thread), early = this.#holdNow(thread, since, trigger)
+    const { thread } = rest
+    const known = this.#held.get(thread), early = this.#holdNow(rest, trigger)
     if (known && early) {
       this.#held.set(thread, { ...known, hold: early, reason: holdWords(early, rest) })
       throw new Held(early, holdWords(early, rest))
@@ -208,7 +208,7 @@ export class DoneBuildOutput {
       throw held
     }
     const resting = () => {
-      const now = this.#holdNow(thread, since, trigger)
+      const now = this.#holdNow(rest, trigger)
       if (now) hold(now)
       const other = places.checkout && this.#deps.othersAtWork(places.checkout, thread)
       if (other) hold("in use", `Its checkout is shared with ${other}.`)
@@ -277,10 +277,17 @@ export class DoneBuildOutput {
     return measured.reduce((sum, { bytes }) => sum + bytes, 0) >= BUILD_CACHE_MIN_BYTES ? measured : undefined
   }
 
-  /** What holds the Thread by what's known without reading its folders: a turn, its starting Thread's, its first minutes Done. */
-  #holdNow(thread: ThreadId, since: number, trigger: "done" | "person"): DoneBuildHold | undefined {
+  /**
+   * What holds the Thread by what's known without reading its folders: a turn, its first minutes Done, and for a Fin
+   * that only finished, its starting Thread's turn, since that Thread may still build in it before it lands the work.
+   * A Done mark or an archive says the work is over, so neither waits on the starting Thread: one that started a
+   * hundred Fins works nearly all the time, and its Done Fins' caches stayed for good. A starting Thread actually in
+   * the checkout is still caught, by who has it open and which files are open, just before each folder goes.
+   */
+  #holdNow(rest: RestingThread, trigger: "done" | "person"): DoneBuildHold | undefined {
+    const { thread, since } = rest
     if (!this.#deps.stillResting(thread, since) || this.#deps.quietAt(thread) === undefined) return "working"
-    const starter = this.#deps.starter(thread)
+    const starter = rest.finished ? this.#deps.starter(thread) : undefined
     if (trigger === "done" && starter && this.#deps.quietAt(starter) === undefined) return "starter working"
     if (trigger === "done" && this.#now() - since < DONE_FREES_AFTER_MS) return "just done"
     return undefined

@@ -23,7 +23,7 @@ export type DoneBuildHold =
   | "working"
   /** A provider, an app, a server or a terminal has its checkout open: nothing goes. */
   | "in use"
-  /** A Fin whose starting Thread is working: it may still build here. The person's Remove lets it go. */
+  /** A Fin that finished with no Done mark while its starting Thread works: it may still build here before the work lands. The person's Remove lets it go. */
   | "starter working"
   /** Done, or a Fin finished, under `DONE_FREES_AFTER_MS` ago. The person's Remove lets it go. */
   | "just done"
