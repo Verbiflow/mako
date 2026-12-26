@@ -361,7 +361,8 @@ async function walkedAgain(moved: MovedCache, walks: Walks): Promise<void> {
  * Each folder aside a removal left: removed when it's still the very folder that removal moved aside (by its name and
  * identity, birth time included, since an inode alone is reused at once on ext4), not a link, with no repository
  * inside, and still that folder once the walk that says so ends. Its tag may be gone, taken by the removal cut short;
- * then a build script's clone left in it keeps it, as anything untagged does.
+ * then a build script's clone left in it keeps it, as anything untagged does. So does one in installed packages, told
+ * by the name the folder was moved aside under (`asideKind`), which a record from before kinds were noted has too.
  * A record no longer naming that folder, or one from a disk that keeps no birth time, is dropped and the folder kept.
  */
 export async function finishCutRemovals(asideFile: string, walks: Walks): Promise<void> {
@@ -369,13 +370,23 @@ export async function finishCutRemovals(asideFile: string, walks: Walks): Promis
     const still = async () => record.born !== undefined && sameIdentity(await folderIdentity(record.path), record) && ASIDE.test(basename(record.path)) && await ownFolder(record.path)
     let drop = !await still()
     if (!drop) {
-      const size = await measure(walks, record.path).catch(() => undefined)
+      const size = await measure(walks, record.path, asideKind(record.path)).catch(() => undefined)
       if (!size || size.stopped) continue
       if (size.nestedGit || !await still()) drop = true
       else drop = await removeTree(record.path).then(() => true, () => false)
     }
     if (drop) await noteAside(asideFile, (list) => list.filter((entry) => entry.path !== record.path)).catch(() => undefined)
   }
+}
+
+/**
+ * What a folder moved aside was, by the name `moveAside` gave it (`.<name>.mako-removing-<uuid>`): installed packages
+ * when it was a `node_modules`, in any case, so a crash between the note and the removal can't make one a cache.
+ */
+function asideKind(path: string): FoundCache["kind"] {
+  const name = basename(path)
+  const was = name.slice(1, name.lastIndexOf(".mako-removing-"))
+  return was.toLowerCase() === PACKAGES ? "packages" : undefined
 }
 
 async function readAside(file: string): Promise<Aside[]> {
