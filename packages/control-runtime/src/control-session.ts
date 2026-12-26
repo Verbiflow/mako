@@ -2847,9 +2847,9 @@ export function createControlSession(
           for (const candidate of affected) invalidateControlTarget(candidate)
         dispatched = true
       }
+      const launchPage =
+        request.name === "launch_app" && request.args.page_route === true
       try {
-        const launchPage =
-          request.name === "launch_app" && request.args.page_route === true
         const args = { ...request.args }
         if (launchPage) delete args.page_route
         const result = launchPage
@@ -2864,13 +2864,21 @@ export function createControlSession(
             "unknown"
           )
         return result
-      } catch (error) {
+      } catch (cause) {
         if (!dispatched)
           throw new ControlFault(
-            controlFaultData(error)?.code ?? "native-preflight-failed",
-            error instanceof Error ? error.message : "Native preflight failed",
+            controlFaultData(cause)?.code ?? "native-preflight-failed",
+            cause instanceof Error ? cause.message : "Native preflight failed",
             "not-dispatched"
           )
+        // A refusal to list windows or attach the browser says nothing about whether open launched the app.
+        const error = launchPage
+          ? new ControlFault(
+              controlFaultData(cause)?.code ?? "launch-unconfirmed",
+              `The application may already be running. Observe the exact window before continuing. ${cause instanceof Error ? cause.message : "Page route setup failed."}`,
+              "unknown"
+            )
+          : cause
         const detail = controlFaultData(error)
         if (!readOnly && (!detail || detail.outcome === "unknown")) {
           const orphaned = detail?.code === "driver-exited"

@@ -510,6 +510,10 @@ background with a private DevTools port and registers it as browser
 `app:<bundle_id>`, and the `browser` object is available inside every
 computer program, so keyboard, pointer and DOM reads that never touch
 focus reach the one kind of window the pid keyboard cannot.
+After Mako sends the launch, window discovery or browser attachment can
+still fail. The app may already be running. Control reports an unknown
+launch outcome and blocks a repeat launch. Observe the exact window and
+use its handle for further input.
 
 Recordings draw their own pointer, click ripples and key hints, and cut dead time; the live view of a watched tab
 draws the same pointer with the same motion, and input waits for it to arrive while someone watches:

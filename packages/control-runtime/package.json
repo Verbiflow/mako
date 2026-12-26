@@ -40,7 +40,7 @@
   "scripts": {
     "build": "tsgo -b",
     "typecheck": "tsgo -b --force",
-    "test": "npm run -s build && node test/browser-catalog.mjs && node test/lifecycle.mjs && node test/media.mjs && node test/driver-broker.mjs"
+    "test": "npm run -s build && node test/browser-catalog.mjs && node test/lifecycle.mjs && node test/media.mjs && node test/page-route-launch.mjs && node test/driver-broker.mjs"
   },
   "dependencies": {
     "@mako/control": "0.1.0",
