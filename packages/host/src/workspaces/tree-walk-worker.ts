@@ -1,11 +1,11 @@
 import { lstat, readFile, readdir, realpath } from "node:fs/promises"
-import { dirname, join, relative, resolve } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { parentPort } from "node:worker_threads"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { onWindows } from "../base/platform.js"
 import { strictlyInside } from "../base/real-folders.js"
-import { gitFileTarget, inBuildScriptOutput } from "./build-script-output.js"
+import { buildScriptRun } from "./build-script-output.js"
 
 /*
  * The retention passes' walks of whole trees (`TreeWalks`), each a stat of every entry: the hourly passes ran up to
@@ -186,30 +186,40 @@ interface CacheSize {
   stopped?: string
 }
 
-/** A `.git` file names its repository in one short line; a bigger one isn't Git's. */
-const GIT_FILE_MAX_BYTES = 4096
+/** Files Cargo writes beside a build script's `out` folder when it runs the script. */
+const RUN_FILES = ["output", "root-output"]
+/**
+ * Inside a clone's `.git`, what ties it to a checkout outside the cache: a linked worktree's records, whose checkout
+ * shares the clone's objects, and a `commondir` making it one such checkout itself.
+ */
+const TIED = new Set(["worktrees", "commondir"])
 
 /**
- * Whether the `.git` at `entry`, in the cache at `root`, is a build script's own clone (`build-script-output.ts`): in
- * its output folder, and a folder, or a `.git` file (a submodule's) naming a repository inside the cache too. A link,
- * anything else, or one that can't be read is a repository the cache mustn't take.
+ * Whether the `.git` at `entry`, in the cache at `root`, is a build script's own clone (`build-script-output.ts`): a
+ * folder, not a link, in the output folder of a run folder Cargo made, holding the files Cargo writes there. A `.git`
+ * file (a submodule's or a linked worktree's) names a repository that may be anywhere, so it keeps the cache.
  */
 async function buildScriptClone(root: string, entry: string): Promise<boolean> {
-  if (!inBuildScriptOutput(relative(root, dirname(entry)))) return false
+  const run = buildScriptRun(relative(root, dirname(entry)), sep)
+  if (!run) return false
   const info = await lstat(entry).catch(() => undefined)
-  if (!info || info.isSymbolicLink()) return false
-  if (info.isDirectory()) return true
-  if (!info.isFile() || info.size > GIT_FILE_MAX_BYTES) return false
-  const target = gitFileTarget(await readFile(entry, "utf8").catch(() => ""))
-  return target !== undefined && strictlyInside(root, resolve(dirname(entry), target))
+  if (!info?.isDirectory() || info.isSymbolicLink()) return false
+  for (const file of RUN_FILES) {
+    const written = await lstat(join(root, ...run, file)).catch(() => undefined)
+    if (!written?.isFile()) return false
+  }
+  return true
 }
+
+/** Whether `path`, inside the cache at `root`, is in a build script's clone's `.git`, the only one a walk goes into. */
+const inClone = (root: string, path: string) => relative(root, path).split(sep).some((part) => part.toLowerCase() === ".git")
 
 /**
  * The bytes removing the folder at `path` frees: each file's allocated blocks (its size on Windows, which reports none),
  * none for a file with more than one name, since its other name keeps its blocks. Links are not followed. A `.git` of
  * any case anywhere inside ends the walk: that folder holds a repository, and is never a build's to remove. The one
- * exception is a build script's own clone in its output folder, walked and counted like the rest. A folder or file
- * that can't be read ends it too, since it could hide one.
+ * exception is a build script's own clone in its output folder, walked and counted like the rest, unless something in
+ * its `.git` ties it to a checkout outside. A folder or file that can't be read ends it too, since it could hide one.
  */
 async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSize> {
   const size: CacheSize = { bytes: 0, nestedGit: false }
@@ -229,7 +239,9 @@ async function cacheSize(job: Extract<Job, { kind: "cache" }>): Promise<CacheSiz
       for (const name of names) {
         const entry = join(path, name)
         // Any case: on a disk that ignores it, `.GIT` is the repository's folder too.
-        if (name.toLowerCase() === ".git" && !await buildScriptClone(job.path, entry)) return { ...size, nestedGit: true }
+        const lower = name.toLowerCase()
+        if (lower === ".git" && !await buildScriptClone(job.path, entry)) return { ...size, nestedGit: true }
+        if (TIED.has(lower) && inClone(job.path, path)) return { ...size, nestedGit: true }
         queue.push(entry)
       }
     } else if (info.isFile() && info.nlink === 1) size.bytes += onWindows() ? info.size : info.blocks * 512
