@@ -387,7 +387,9 @@ try {
 
   // A fence describes the cloud Thread it was asked of. If the Fin's edge changed while the call was on its way (its
   // place moved to another cloud Thread, or a move of it began), the fence says nothing of where it is now, and its
-  // edge stays open. The store never gives an edge another op, so the op guard can't be driven from here.
+  // edge stays open. The op guard can't be driven from here: the store never rewrites a kept edge with another op, and
+  // the one way a child gets a new op, its edge released and written again as a handed Fin's (`Apexes.hand`), leaves it
+  // with no placed cloud record, which the guard's `!placed` turns away first.
   {
     for (const change of ["thread", "moving"] as const) {
       const cloud = account()

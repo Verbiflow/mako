@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
+import { drivePath } from "@mako/protocol/local-folder"
 import { THREAD_INDEX_TEXT_CHARS } from "../contracts/thread-index.js"
 
 /**
@@ -26,8 +27,9 @@ const PROMPT_CHARS = 200
 /** Blocks read back from a turn's end for its final reply, at most: past them the turn has no reply worth the reads. */
 const REPLY_LOOKBACK = 64
 
+// A folder a harness reported in the extended spelling (`\\?\C:\…`) is indexed in the plain one, as the catalog lists it.
 const FactsSchema = z.lazy(() => z.object({
-  title: z.string().nullable(), harness: z.string().nullable(), cwd: z.string().nullable(), created: z.union([z.number(), z.string().transform((iso) => Date.parse(iso))]).nullable(),
+  title: z.string().nullable(), harness: z.string().nullable(), cwd: z.string().overwrite(drivePath).nullable(), created: z.union([z.number(), z.string().transform((iso) => Date.parse(iso))]).nullable(),
 }))
 const IdSchema = z.lazy(() => z.object({ id: z.number().int() }))
 const BlockSchema = z.lazy(() => z.object({ type: z.string().nullable(), text: z.string().nullable() }))

@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { connect, createServer, type Server, type Socket } from "node:net"
 import { constants, tmpdir } from "node:os"
@@ -21,12 +21,14 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
+import type { LiveAcpConversation } from "../src/state/acp-state.ts"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
-import { caughtUp, undrawnApproval, unsettledTurn } from "./lib/scorecard-owner-turn.ts"
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
+import { attempt, FAMILY, KINDS, laterOf, retained, sampler, scoreCard, StatusSchema, words, type Kind } from "./lib/scorecard-compare.ts"
 import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
+import { deskOfFin, earlyStops, finRefusal, firstHost, indexRow, linkThere, placedFinProof, servedProject, signInCloud, type Wiring } from "./lib/scorecard-fin.ts"
 import { accepted, askStop, boundedCall, connected, connectFailure, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, StoppedSchema, watchSilence, type Peer, type Stopped } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, drawApart, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
@@ -45,12 +47,25 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * carries unique markers (`mk<kind><n>w<i>`). Its latency is from the owner's desk showing a marker to the watcher's.
  * An item is complete when the watcher draws exactly what the owner draws for it.
  *
+ * That raw comparison (scripts/lib/scorecard-compare.ts) is made as it always was. Then each item is read again, and
+ * what that finds goes in the report's `later`, one record per sample, passes included: each desk's state, read in
+ * one pass with what it draws (`state`; `matchesRaw` where what it draws is the bytes compared, else it's of a later
+ * drawing); where the exchanges each desk returns part (`exchangesDiffer`); the comparison once the
+ * watcher holds the revision the owner's desk held (`held`), with how long after the owner it held it (`lastMs`), or
+ * `behind` if it didn't in 30 s; where the words differ, where they part past any id (`wordsDiff`, from what the raw
+ * comparison read); and, where the raw comparison differed, both read again for up to 30 s (`settle`): when
+ * they first drew the same, or how they still differ, with the revision each held at each read, which tells an item
+ * drawn late from one never drawn; and an image's bytes as each desk loads them once the two drew it the same
+ * (`image`). What's read later never changes a raw sample, its error or what the card counts,
+ * and a part that fails says so in that part. It does push the next item's start back, by up to a minute.
+ *
  * Kinds: streamed text, thinking, a command and its output, a large output (its rest read as its row opens), a file edit
  * and its diff, a plan, an image a tool viewed (complete when both desks load the same bytes), a question, an approval
  * (asked on the owner, answered from the watcher), and a message sent from the watcher.
- * Then each kind again while the watcher's link is cut, while it is stalled as a sleeping computer's is, and while the
- * owner's is; `--disturb-rounds <n>` does each disturbance n times, to measure a race one pass rarely meets. The
- * report says which is shown, complete, its p50 and p90, and how many of n survived (an item whose owner turn failed apart).
+ * Then each kind again while the watcher's link is cut, while it is stalled as a sleeping computer's is, while the
+ * owner's is, and while the owner's drops and is back seconds later (`owner-blip`); `--disturb-rounds <n>` does each
+ * disturbance n times, to measure a race one pass rarely meets. The report says which is shown, complete, its p50 and
+ * p90, and how many of n survived (an item whose owner turn failed apart).
  *
  * Every device reaches the fake gateway through a TCP link in the driver that the driver can cut or stall. A device
  * over SSH reaches it through a reverse tunnel to that link, so nothing listens beyond loopback on either computer.
@@ -111,6 +126,8 @@ const { values } = parseArgs({
     run: { type: "string" },
     keep: { type: "boolean", default: false },
     direct: { type: "boolean", default: false },
+    /** Instead of the card: a Fin the owner places on the watcher, and whether each opens it (`scorecard-fin.ts`). */
+    fin: { type: "boolean", default: false },
     /**
      * With `--direct` on one computer: the direct route goes through a link of its own, cut and stalled with the
      * cloud's, as it is between two computers (the owner says its route is on the link's port).
@@ -136,6 +153,11 @@ const { values } = parseArgs({
      * driver whose devices are all here hands it on.
      */
     "fail-stop": { type: "boolean", default: false },
+    /**
+     * A test's, whose stand-in hosts never sign in: once the owner's host has started, the run stops the owner's device
+     * as `--fin`'s proof does partway, through the same stop, then waits to be ended.
+     */
+    "stop-owner-early": { type: "boolean", default: false },
   },
 })
 // The test's options only where a test needs them: never for a run that reaches another computer.
@@ -143,6 +165,12 @@ if (values["host-folder"] && (values.role === "device" ? values.listen !== undef
   throw new Error("--host-folder is a test's, for a device on this computer or a driver with --owner local and no --remote")
 if (values["fail-stop"] && (values.role === "device" ? values.listen !== undefined : values.remote !== undefined || values.owner !== "local"))
   throw new Error("--fail-stop is a test's, for a device on this computer or a driver with --owner local and no --remote")
+if (values["stop-owner-early"] && (values.role === "device" || values.remote !== undefined || values.owner !== "local"))
+  throw new Error("--stop-owner-early is a test's, for a driver with --owner local and no --remote")
+// The Fin's project is made on this computer, where its Apex runs and the owner's checkout has to be: the Fin can be
+// placed on another computer (`--remote`, the watcher there), its Apex can't be there.
+const finRefused = finRefusal({ fin: values.fin, owner: values.owner })
+if (finRefused) throw new Error(finRefused)
 if (values["hold-start"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--hold-start is a test's, for a device on this computer")
 if (values["driver-silence"] && (values.role !== "device" || values.listen !== undefined)) throw new Error("--driver-silence is a test's, for a device on this computer")
 // A silence that isn't a number of milliseconds would end the device at its first tick, or never (Infinity is one, and
@@ -162,11 +190,17 @@ if (!Number.isInteger(DISTURB_ROUNDS) || DISTURB_ROUNDS < 1) throw new Error(`--
 
 /* ---------------------------------------------------------- the kinds */
 
-/** The item kinds a round produces, in order, each in one turn of the owner's Thread. */
-const KINDS = ["text", "thinking", "command", "large-output", "edit", "plan", "image", "question", "approval", "watcher-send"] as const
-type Kind = (typeof KINDS)[number]
-
 // Each schema is made once here: one made in a function is made and compiled again on every call.
+/** What a device's host holds of a conversation: sizes in characters, and its resident memory in bytes where `ps` says it. */
+interface HostHeld {
+  baseBytes: number
+  baseEntries: number
+  inlineImages: number
+  blockBytes: number
+  rss?: number
+}
+/** What a host's window reads of a conversation (`mako:live-snapshot`), as far as what it holds is measured. */
+const HeldSchema = z.object({ base: z.object({ entries: z.array(z.unknown()) }).loose().nullish(), blocks: z.array(z.unknown()).optional() }).loose().nullable()
 const TextSchema = z.string()
 const CountSchema = z.number()
 const RestoredSchema = z.object({ ms: z.number(), held: z.boolean() })
@@ -179,22 +213,9 @@ const KindsSchema = z.array(KindSchema)
 const WhySchema = z.object({ why: z.string().optional() }).loose()
 const AddressSchema = z.object({ port: z.number() })
 const StartedSchema = z.object({ api: z.string(), signIn: z.string().optional(), status: z.string() }).loose()
-const StatusSchema = z.object({ status: z.string() }).loose().nullable()
 /** An attachment the desk draws, carried inline or as a file. */
 const AttachmentSchema = z.object({ name: z.string(), source: z.union([z.object({ kind: z.literal("inline"), data: z.string() }).loose(), z.object({ kind: z.literal("file"), path: z.string() }).loose()]) }).loose()
 const ToolsSchema = z.object({ tools: z.array(z.object({ type: z.string().optional(), name: z.string().optional(), tools: z.array(z.object({ name: z.string().optional() }).loose()).optional(), parameters: z.object({ properties: z.record(z.string(), z.unknown()).optional() }).loose().optional() }).loose()) }).loose()
-const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
-const MaybePermissionSchema = PermissionSchema.nullable()
-const ItemsSchema = z.record(z.string(), z.string())
-/** A question the watcher's form draws: its id and each question's options, the first of which the scorecard picks. */
-const QuestionSchema = z.object({ id: z.string(), native: z.object({ questions: z.array(z.object({ id: z.string(), options: z.array(z.object({ label: z.string(), value: z.string().optional() }).loose()) }).loose()) }).loose() }).loose()
-const MaybeQuestionSchema = QuestionSchema.nullable()
-const MediaSchema = z.object({ kind: z.string().optional(), sha256: z.string().optional(), size: z.number().optional(), error: z.string().optional() })
-/** Each kind's marker family: what the owner's desk and the watcher's both draw of it. */
-const FAMILY = {
-  text: "text", thinking: "thk", command: "out", "large-output": "big", edit: "edit", plan: "plan", image: "img", question: "quest", approval: "ask", "watcher-send": "sent",
-} as const satisfies Record<Kind, string>
-const words = (family: string, n: number, count: number) => Array.from({ length: count }, (_, index) => `mk${family}${n}w${index + 1}`)
 
 /**
  * The owner's model: each request's last `CARD-<kind>-<n>` says what the turn makes. A tool's turn calls it, then
@@ -274,7 +295,7 @@ const CommandSchema = z.object({ id: z.number(), op: z.string(), args: z.record(
 /** What a device's command answers: anything JSON can carry, written as its line. */
 type Answer = JsonValue | object | undefined | void
 /** A device's line to the driver: an answer, its being ready, or a marker its desk drew. */
-type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "events-ended"; at: number } | ({ ev: "stopped" } & Stopped)
+type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "revision"; conversation: string; revision: number; epoch?: string; at: number } | { ev: "events-ended"; at: number } | ({ ev: "stopped" } & Stopped)
 type Op = (args: JsonObject) => Promise<Answer>
 const AccountSchema = z.object({
   state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose(),
@@ -368,7 +389,8 @@ async function quitHost({ child, location, listening, client, stays }: { child: 
 
 /**
  * One device: its host, and a desk's state following conversations on it. Answers the driver's commands on stdin, one
- * JSON line each, and says what its desk drew as it drew it (`seen`), stamped with this computer's clock.
+ * JSON line each, and says what its desk drew as it drew it (`seen`), and each newer revision it holds (`revision`),
+ * stamped with this computer's clock.
  */
 async function device(): Promise<void> {
   // Over stdio, or, where the driver can't hold this process's stdio (a scheduled task), one loopback connection.
@@ -382,6 +404,7 @@ async function device(): Promise<void> {
   const root = makeDeviceRoot({ root: values.root, run: values.listen ? values.run : undefined, kept: Boolean(values.keep), temp: tmpdir() })
   let child: ChildProcess | undefined
   let socket = ""
+  let hostData = ""
   let call: (channel: string, args: JsonValue[]) => ReturnType<typeof invokeRuntime> = async () => {
     throw new Error("no host yet")
   }
@@ -410,6 +433,23 @@ async function device(): Promise<void> {
   let listings: ReturnType<typeof listingTimes> | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
 
+  // A paged output's read token is each reader's own view of it, never what it shows.
+  const withoutTokens = (name: string, each: JsonValue) => (name === "token" ? undefined : each)
+  const digest = (text: string) => createHash("sha256").update(text).digest("hex")
+  /**
+   * What the desk draws of each item family of a conversation, for comparing two devices' desks: each family's
+   * transcript, plan and file items that carry its markers, one JSON line each.
+   */
+  const itemsOf = (held: LiveAcpConversation, shownBy: typeof import("../src/state/live-projection.ts")) => {
+    const shown = shownBy.projectAcp(held)
+    const families = new Map<string, string[]>()
+    const add = (text: string) => {
+      const keys = new Set([...text.matchAll(MARKER)].map((match) => `${match[1]}${match[2]}`))
+      for (const family of keys) families.set(family, [...(families.get(family) ?? []), text])
+    }
+    for (const each of [...shown.messages, ...shown.plan, ...shown.files]) add(JSON.stringify(each, withoutTokens))
+    return Object.fromEntries([...families].map(([key, parts]) => [key, parts.join("\n")]))
+  }
   /** What the desk draws of `conversation`, as text: its transcript, its plan and files, the approval it asks and its Fins. */
   const drawn = (conversation: string) => {
     const held = acp?.acpStore.get().conversations[conversation]
@@ -417,9 +457,18 @@ async function device(): Promise<void> {
     const shown = projection.projectAcp(held)
     return JSON.stringify({ messages: shown.messages, plan: shown.plan, files: shown.files, permission: held.permission, fins: held.nativeAgents })
   }
+  /** The revision the desk last said it holds of each conversation, and its epoch. */
+  const revisionsHeld = new Map<string, { revision: number; epoch?: string }>()
   const scan = () => {
     const at = now()
     for (const conversation of followed) {
+      const held = acp?.acpStore.get().conversations[conversation]
+      const last = revisionsHeld.get(conversation)
+      // A host that started again numbers its revisions afresh, under a new epoch: its first is said, however low.
+      if (held?.kind === "live" && held.revision !== undefined && (!last || held.epoch !== last.epoch || held.revision > last.revision)) {
+        revisionsHeld.set(conversation, { revision: held.revision, epoch: held.epoch })
+        say({ ev: "revision", conversation, revision: held.revision, ...(held.epoch !== undefined && { epoch: held.epoch }), at })
+      }
       const text = drawn(conversation)
       for (const match of text.matchAll(MARKER))
         if (!seen.has(match[0])) {
@@ -438,6 +487,7 @@ async function device(): Promise<void> {
       count = MaybeCountSchema.parse(args.words) ?? count
       const home = join(root, name)
       const dataRoot = join(home, "data")
+      hostData = dataRoot
       mkdirSync(join(home, ".mako"), { recursive: true })
       writeFileSync(join(home, ".mako", "syncd-login-optout"), "")
       mkdirSync(join(dataRoot, "cloud"), { recursive: true, mode: 0o700 })
@@ -455,7 +505,7 @@ async function device(): Promise<void> {
       for (let n = 1; n <= 200; n++) writeFileSync(join(api, "card", `mkimg${n}w1.png`), png(64, n))
       mkdirSync(join(home, ".codex"), { recursive: true })
       let modelUrl = "http://127.0.0.1:9"
-      if (owner) {
+      if (owner || args.fin === true) {
         const model = await scriptedModel({
           pace: Number(args.pace ?? values.pace),
           received: (text) => void prompts.push(text.slice(0, 200_000)),
@@ -494,6 +544,8 @@ async function device(): Promise<void> {
         // Codex on Windows finds its home from the system's profile folder, never USERPROFILE: named, it keeps to this
         // one, whose config points at the stand-in model. And should anything still reach for a real model, it finds
         // only a proxy that isn't there: the stand-in and the fake gateway are on loopback, which goes direct.
+        // A device that pairs (`--fin`) keeps its device key in a file of its own, never the login keychain.
+        ...(args.fin === true && { MAKO_SECRET_KEY_FILE: join(home, "secret.key") }),
         CODEX_HOME: join(home, ".codex"), HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", ALL_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1,localhost,::1",
         ...(values.codex && { PATH: `${values.codex}${delimiter}${process.env.PATH ?? ""}` }),
       }
@@ -642,16 +694,45 @@ async function device(): Promise<void> {
       const conversation = TextSchema.parse(args.conversation)
       const held = acp?.acpStore.get().conversations[conversation]
       if (!held || held.kind !== "live" || !projection) return {}
-      const shown = projection.projectAcp(held)
-      const families = new Map<string, string[]>()
-      // A paged output's read token is each reader's own view of it, never what it shows.
-      const withoutTokens = (name: string, each: JsonValue) => (name === "token" ? undefined : each)
-      const add = (text: string) => {
-        const keys = new Set([...text.matchAll(MARKER)].map((match) => `${match[1]}${match[2]}`))
-        for (const family of keys) families.set(family, [...(families.get(family) ?? []), text])
+      return itemsOf(held, projection)
+    },
+    /**
+     * The desk's state of a conversation and what it draws, read in one pass over its store, so both are of the same
+     * revision: each family's sha256 (of what `items` answers for it), the revision and its epoch, the history window's
+     * start and whether it has a read token (never the token), the history page's start and length, how many blocks it
+     * covers, the turns released, the rows still drawn from a preview, the prompts waiting, each request's status and
+     * receipt, the session's status and harness, and whether it opened from a preview.
+     */
+    state: async (args) => {
+      const conversation = TextSchema.parse(args.conversation)
+      const held = acp?.acpStore.get().conversations[conversation]
+      if (!held || held.kind !== "live" || !projection) return null
+      return {
+        epoch: held.epoch ?? null,
+        revision: held.revision ?? null,
+        families: Object.fromEntries(Object.entries(itemsOf(held, projection)).map(([key, text]) => [key, digest(text)])),
+        history: held.history ? { blockStart: held.history.blockStart, token: held.history.token !== "" } : null,
+        base: held.base ? { start: held.base.start, length: held.base.entries.length } : null,
+        baseCoveredBlocks: held.baseCoveredBlocks ?? null,
+        releasedTurns: (held.releasedTurns ?? []).map((turn) => turn.id),
+        // A live call with the rest of its output still to read, and a page's call with its content left out.
+        previews: [...held.blocks, ...held.base?.entries ?? []].flatMap((entry) => (entry.type === "tool" && (entry.historyRest || entry.contentOmitted) ? [entry.id] : [])),
+        pendingPrompts: held.queued.length,
+        requests: (held.requests ?? []).map((request) => ({ id: request.id, status: request.status, receipt: request.nativeDelivery?.evidence.kind ?? null })),
+        session: { status: held.session.status, harness: held.session.harness },
+        fromPreview: held.copy?.preview === true,
       }
-      for (const each of [...shown.messages, ...shown.plan, ...shown.files]) add(JSON.stringify(each, withoutTokens))
-      return Object.fromEntries([...families].map(([key, parts]) => [key, parts.join("\n")]))
+    },
+    /**
+     * The exchanges the desk returns for a conversation, in order: each one's id and the sha256 of what it holds, read in
+     * one pass with the revision and epoch. Apart from `items`, so nothing here adds to what's compared as an item.
+     */
+    exchanges: async (args) => {
+      const conversation = TextSchema.parse(args.conversation)
+      const held = acp?.acpStore.get().conversations[conversation]
+      if (!held || held.kind !== "live" || !projection) return null
+      const shown = projection.projectAcp(held)
+      return { epoch: held.epoch ?? null, revision: held.revision ?? null, exchanges: shown.exchanges.map((exchange) => ({ id: exchange.id, sha256: digest(JSON.stringify(exchange, withoutTokens)) })) }
     },
     /** Opens each paged tool output of `conversation` whose call names `call`, as its row reads the rest when opened. */
     expand: async (args) => {
@@ -714,9 +795,25 @@ async function device(): Promise<void> {
     },
     status: async (args) => {
       const held = acp?.acpStore.get().conversations[TextSchema.parse(args.conversation)]
-      return held?.kind === "live" ? { status: held.session.status, revision: held.revision } : null
+      return held?.kind === "live" ? { status: held.session.status, revision: held.revision, ...(held.epoch !== undefined && { epoch: held.epoch }) } : null
     },
     counts: async () => ({ events: Object.fromEntries(carried.events), reads: carried.reads, rereads }),
+    /**
+     * What this host holds of the conversation, read as its own window reads it: the history page's size and entries,
+     * the images carried in it inline, the live blocks' size, and the host process's resident memory where `ps` says it.
+     */
+    held: async (args) => {
+      const snapshot = HeldSchema.parse(await call("mako:live-snapshot", [TextSchema.parse(args.conversation)]))
+      const base = JSON.stringify(snapshot?.base ?? null)
+      const held: HostHeld = { baseBytes: base.length,
+        baseEntries: snapshot?.base?.entries.length ?? 0, inlineImages: base.split('"kind":"inline"').length - 1, blockBytes: JSON.stringify(snapshot?.blocks ?? []).length }
+      const kb = process.platform === "win32" || !child?.pid ? undefined : spawnSync("ps", ["-o", "rss=", "-p", String(child.pid)], { encoding: "utf8", timeout: 5_000 }).stdout?.trim()
+      if (kb) held.rss = Number(kb) * 1024
+      return held
+    },
+    // For `--fin`: the host's Thread index row of a Thread, and what the desk says of a Fin of an Apex.
+    indexRow: async (args) => indexRow(hostData, TextSchema.parse(args.thread)),
+    finDesk: async (args) => deskOfFin(TextSchema.parse(args.apex), TextSchema.parse(args.child)),
     prompts: async () => prompts.map((text) => text.slice(0, 4000)),
     heard: async (args) => prompts.some((text) => text.includes(TextSchema.parse(args.text))),
     dumpPrompt: async (args) => void writeFileSync(TextSchema.parse(args.path), prompts.join("\n\n=====\n\n")),
@@ -983,21 +1080,11 @@ function since(before: Delivered["replies"], after: Delivered["replies"]): Deliv
   return Object.fromEntries(Object.entries(after).map(([kind, now]) => [kind, { n: now.n - (before[kind]?.n ?? 0), bytes: now.bytes - (before[kind]?.bytes ?? 0) }]))
 }
 
-/** The fields that say how an item is kept, not what a desk draws of it: a record's entry and the live item differ in them. */
-const KEPT_AS = new Set(["id", "anchor", "origin", "timestamp", "requestId"])
-
-/** What a family's items show, as `items` wrote them, one JSON line each, with how each is kept left out. */
-function shownWords(text: string): string {
-  return text.split("\n").map((line) => JSON.stringify(JSON.parse(line, (key: string, value: JsonValue) => (KEPT_AS.has(key) ? undefined : value)))).join("\n")
-}
-
-/** Where two desks' drawings of an item part: the first character they differ at, and a little of each from there. */
-function difference(key: string, mine: string | undefined, theirs: string | undefined): string {
-  if (mine === undefined || theirs === undefined) return `${key}: ${mine === undefined ? "the owner" : "the watcher"} drew none of it`
-  let at = 0
-  while (at < mine.length && mine[at] === theirs[at]) at++
-  const from = Math.max(0, at - 120)
-  return `${key} at ${at} of ${mine.length}/${theirs.length}: owner …${mine.slice(from, at + 300)} | watcher …${theirs.slice(from, at + 300)}`
+/** A sign-in page as the host opened it, but naming the device `name`: two hosts on one computer share its name otherwise. */
+function deviceNamed(page: string, name: string): string {
+  const url = new URL(page)
+  url.searchParams.set("device_name", name)
+  return url.href
 }
 
 /** Aligns `it`'s clock with this one by the round trip that took least time. */
@@ -1075,6 +1162,15 @@ async function driver(): Promise<void> {
   wholeLoop.enable()
   const cloudPort = Number(new URL(cloud.url).port)
   await cloud.account()
+  // The checkout `--fin`'s Fin works in, which goes with the run once the devices that may still write in it have
+  // stopped: registered before they start, it's undone after them (newest first).
+  const finRoot = values.fin ? mkdtempSync(join(values.root ? (mkdirSync(values.root, { recursive: true }), values.root) : tmpdir(), "fin-")) : undefined
+  if (finRoot)
+    cleanups.push(async () => {
+      if (values.keep) return
+      rmSync(finRoot, { recursive: true, force: true, maxRetries: 5 })
+      progress(`removed the Fin's checkout ${finRoot}`)
+    })
   const script = ["scripts/scorecard-sync.ts", "--role", "device"]
   const ownerRemote = values.owner === "remote"
   if (ownerRemote && !values.remote) throw new Error("--owner remote needs --remote <ssh host> and --remote-dir")
@@ -1107,7 +1203,7 @@ async function driver(): Promise<void> {
     void cleanUp().finally(() => process.exit(1))
   }
   /** A tunnel the run measures through, once it's up. */
-  const carrying = async (what: string, { up, ended }: ReturnType<typeof tunnel>) => {
+  const carrying = async (what: string, { up, ended }: Pick<ReturnType<typeof tunnel>, "up" | "ended">) => {
     await up
     void ended.then((how) => lost(`the ${what} route: ${how}`))
   }
@@ -1145,10 +1241,18 @@ async function driver(): Promise<void> {
   const remotePortsTaken = new Set(remoteRuns?.ports)
   /** The ports this run uses there, drawn away from those and checked once forwarded (`remotePorts`). */
   const ports = remotePorts(remotePortsTaken, { say: progress, owners: async (port) => PortOwnersSchema.parse(JSON.parse(await powershell(`looking at port ${port}`, PORT_OWNERS, { port }))) })
+  /** How a remote device and the Fin's project are wired (`linkThere`, `servedProject`). */
+  const wiring: Wiring = {
+    forwardLink: (open) => ports.forwardLink(open),
+    tunnel,
+    cleanup: (step) => void cleanups.push(step),
+  }
   /** Where remote runners and their logs go: beside the checkout. */
   const runnerFolder = remoteRuns?.folder ?? ""
   /** Where a remote device keeps its folder: one of this run's own, which goes once nothing names it (`outlasting`). */
   const remoteHome = values["remote-root"] ?? remoteRuns?.temp ?? ""
+  /** Devices the run stopped before its end (`--fin` stops the owner's): not lost, and their stop's answer counted. */
+  const stoppedEarly = earlyStops()
   /**
    * Stops a device once it's reached, even one still starting as the run began to end: it answers once its host is
    * stopped and its folders are gone, and then ends. Its channel closing is what says it ended, not a guess at how long
@@ -1162,7 +1266,7 @@ async function driver(): Promise<void> {
     // Its stop answers within its own bound, its host's stop and its folders' (DEVICE_STOP_MS): this waits that and more.
     // One that ended before it was asked (Ctrl-C reaches the devices here as well as this driver) said, as it ended,
     // what its own stop left.
-    const answered = StoppedSchema.safeParse(await askStop(() => it.ask("stop"), sleep))
+    const answered = StoppedSchema.safeParse(await (stoppedEarly.answer(name) ?? askStop(() => it.ask("stop"), sleep)))
     const outcome = answered.success ? answered.data : await Promise.race([it.ownStop, sleep(5_000).then(() => undefined)])
     for (const what of outcome?.left ?? []) leftBehind(`the ${name} device: ${what}`)
     if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
@@ -1189,7 +1293,7 @@ async function driver(): Promise<void> {
   /** A device reached as the run starts. One that ends before the run does has lost it: the run ends then, not at its next ask. */
   const reached = (name: string, it: Peer) => {
     if (ending) throw new Error("the run is ending")
-    void it.gone.then((why) => lost(`the ${name} device ${why}`))
+    void it.gone.then((why) => stoppedEarly.stopped(name) || lost(`the ${name} device ${why}`))
     return it
   }
   /**
@@ -1269,7 +1373,10 @@ async function driver(): Promise<void> {
     // before the runner is written, so the run is alive to a sweep for as long as its runner and task are.
     // One another process listens on too (a stale tunnel's) is given up for another: Windows lets a second listener
     // share a port, and the device might reach that one, never its own link (`forwardPort`).
-    const linked = await ports.forwardLink((linkPort) => tunnel("-L", `${localPort}:127.0.0.1:${devicePort}`, "-R", `${linkPort}:127.0.0.1:${port}`)).catch((error: Error) => {
+    // Under `--fin` both devices name the cloud by one address (`finCloud`): the device here reaches its own link at this
+    // one's port there, so it's a port free on both computers.
+    const other = name === "owner" ? { name: watcherLink.name, port: watcherPort } : { name: ownerLink.name, port: ownerPort }
+    const linked = await linkThere({ ...wiring, link }, { fin: values.fin, name, other, localPort, devicePort, port }).catch((error: Error) => {
       throw new Error(`the ${name} device's link couldn't be set up: ${error.message}`)
     })
     linkPorts.set(name, linked.port)
@@ -1299,6 +1406,8 @@ async function driver(): Promise<void> {
   }
   const owner = await start("owner", ownerRemote, ownerPort)
   const watcher = await start("watcher", !ownerRemote && Boolean(values.remote), watcherPort)
+  // The owner's device stopped partway, as a device that goes quiet (`--fin`): stopped by the run, it isn't lost.
+  const stopOwner = async () => void (await stoppedEarly.stop(owner.name, () => askStop(() => owner.ask("stop"), sleep)))
   await Promise.all([align(owner), align(watcher)])
   progress(`owner ${owner.platform} offset ${owner.offset.toFixed(1)} ±${owner.bound.toFixed(1)} ms; watcher ${watcher.platform} offset ${watcher.offset.toFixed(1)} ±${watcher.bound.toFixed(1)} ms`)
 
@@ -1340,11 +1449,20 @@ async function driver(): Promise<void> {
     await directLink.listen(saidPort)
   }
   const signIn = async (it: Peer, port: number, isOwner: boolean) => {
-    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: `http://127.0.0.1:${linkPorts.get(it.name) ?? port}`, owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }) }))
-    if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(started.signIn) })
+    // Every device-trust object names the cloud's origin, so for `--fin` both devices reach it at the one URL.
+    const started = StartedSchema.parse(await it.ask("start", { name: it.name, cloud: signInCloud({ fin: values.fin, remote: Boolean(values.remote), cloudUrl: cloud.url, linkPorts, name: it.name, port }), owner: isOwner, words: Number(values.words), pace: Number(values.pace), direct: values.direct, ...(values.direct && isOwner && { directPort, ...(saidPort !== undefined && { saidPort }) }), ...(values.fin && { fin: true }) }))
+    if (started.signIn) await it.ask("fetch", { url: cloud.signInCallback(values.fin ? deviceNamed(started.signIn, it.name) : started.signIn) })
     const deviceId = TextSchema.parse(await it.ask("signedIn"))
     await it.ask("desk")
     return { ...started, deviceId }
+  }
+  if (values["stop-owner-early"]) {
+    // Its start waits on a stand-in host that never signs in: once that host has started, the owner goes as it does in
+    // `--fin`'s proof, and the run, still waiting on its sign-in, goes on until it's ended.
+    await firstHost(owner, signIn(owner, ownerPort, true), 120_000, sleep)
+    await stopOwner()
+    progress("stopped the owner's device early")
+    await new Promise<never>(() => undefined)
   }
   const [ownerHost, watcherHost] = await Promise.all([signIn(owner, ownerPort, true), signIn(watcher, watcherPort, false)])
   progress(`signed in: owner ${ownerHost.deviceId} (${owner.platform}), watcher ${watcherHost.deviceId} (${watcher.platform})`)
@@ -1369,9 +1487,10 @@ async function driver(): Promise<void> {
   const created = new Map([[conversation, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] }))]])
   // The watcher's desk starts on the conversation as its owner creates it, as a window opening on the one the app last
   // showed: on a slow link it isn't listed there yet, and the start holds it for the listing.
-  const restoring = watcher.ask("restore", { conversation })
+  // Not under `--fin`, whose proof has the watcher's desk open what it checks, and ends before this would be awaited.
+  const restoring = values.fin ? undefined : watcher.ask("restore", { conversation })
   // Awaited once the owner's first turn is done; a run that stops before then says why it stopped, not this.
-  restoring.catch(() => {})
+  restoring?.catch(() => {})
   await owner.ask("open", { conversation })
   // The owner's turn must reach the stand-in model: a harness that found a real sign-in stops the scorecard here.
   let heard = false
@@ -1381,6 +1500,16 @@ async function driver(): Promise<void> {
   if (!heard) {
     const requests = JSON.stringify(await owner.ask("prompts")).length
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
+  }
+  if (finRoot) {
+    // The watcher on another computer clones the Fin's project from here, at an address that names it on both.
+    const served = await servedProject({ ...wiring, carrying }, { remote: Boolean(values.remote), root: finRoot })
+    const report = await placedFinProof(owner, watcher, conversation, watcher.name, finRoot, () => cloud.listed(), (id) => cloud.linkOf(id)?.up, stopOwner, served)
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+    if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
+    await cleanUp()
+    if (reportLost) progress(`the report couldn't be written out: ${reportLost}`)
+    process.exit(report.ok && !cleanupFailed && !reportLost ? 0 : 1)
   }
   created.set(approvals, await stampedBefore(now, () => owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: approvals, modeId: "access:ask", title: "Scorecard approvals", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })))
   await owner.ask("open", { conversation: approvals })
@@ -1412,161 +1541,7 @@ async function driver(): Promise<void> {
   progress(`the owner's host knew ${watched} of its conversations watched ${routeWords(route)} (${watch.reading}); measuring`)
   const notOpened = (kind: Kind) => opens[openedFor(kind)].failed !== undefined
 
-  type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; error?: string; outcome?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn }; ownerTurn?: string }
-  const samples: Sample[] = []
-  const markersOf = (kind: Kind, n: number): string[] => {
-    switch (kind) {
-      case "text": return words("text", n, Number(values.words))
-      case "watcher-send": return [...words("sent", n, 1), ...words("reply", n, Number(values.words))]
-      case "thinking": return words("thk", n, 40)
-      case "command": return words("out", n, 2)
-      case "large-output": return [`mkbig${n}w1`, `mkbig${n}w1500`]
-      case "edit": return words("edit", n, 20)
-      case "plan": return words("plan", n, 4)
-      case "image": return [`mkimg${n}w1`]
-      case "question": return words("quest", n, 3)
-      case "approval": return [`mkask${n}w1`, `mkask${n}w2`]
-    }
-  }
-  let n = 0
-  /** One item of `kind`: made on the owner, timed on both desks, compared once both settle. */
-  const item = async (kind: Kind, round: number, disturbance: "none" | "cut" | "stall" | "owner-stall") => {
-    n += 1
-    const id = kind === "approval" ? approvals : conversation
-    const markers = markersOf(kind, n)
-    const sample: Sample = { kind, round, disturbance, markers, ownerAt: [], watcherAt: [], complete: null }
-    try {
-      let answeredAt: number | undefined
-      // The approval the watcher answered: an owner turn still asking it waits on an answer the watcher's route lost.
-      let answered: string | undefined
-      const text = `CARD-${kind}-${n} ${kind === "watcher-send" ? `mksent${n}w1 from the watcher` : "please"}`
-      // The watcher's write is made while its link is down: the disturbance starts with it rather than after the prompt.
-      const during = values["write-while-down"] && disturbance !== "none" && (kind === "approval" || kind === "question" || kind === "watcher-send")
-      const disturb = async () => {
-        if (disturbance === "cut" && during) {
-          watcherLink.down()
-          directLink?.down()
-          await sleep(8_000)
-          watcherLink.up()
-          directLink?.up()
-        } else if (disturbance === "cut") {
-          watcherLink.cut()
-          directLink?.cut()
-        }
-        if (disturbance === "stall") {
-          watcherLink.freeze()
-          directLink?.freeze()
-          await sleep(8_000)
-          watcherLink.thaw()
-          directLink?.thaw()
-        }
-        if (disturbance === "owner-stall") {
-          ownerLink.freeze()
-          directLink?.freeze()
-          await sleep(8_000)
-          ownerLink.thaw()
-          directLink?.thaw()
-        }
-      }
-      let disturbed = disturbance === "none" || during ? Promise.resolve() : sleep(200).then(disturb)
-      /** The watcher's write, a second into the disturbance when `during`: whether it went through, and when it was made. */
-      const write = async (channel: string, args: JsonValue[]) => {
-        if (during) {
-          disturbed = disturb()
-          await sleep(1_000)
-        }
-        const at = now()
-        sample.outcome = await watcher.ask("call", { channel, args }).then(() => "applied", (error: Error) => error.message.split("\n")[0]!)
-        if (sample.outcome !== "applied") sample.error = `the watcher's write: ${sample.outcome}`
-        return at
-      }
-      let sentAt = now()
-      if (kind === "watcher-send") sentAt = await write("mako:live-prompt", [id, randomUUID(), text, []])
-      else await owner.ask("call", { channel: "mako:live-prompt", args: [id, randomUUID(), text, []] })
-      let questionLanded: Promise<number | undefined> | undefined
-      if (kind === "question" && values["write-while-down"]) {
-        // Asked on the owner; answered from the watcher's question form, as the person would. It goes as the request of its id.
-        let question: z.infer<typeof QuestionSchema> | undefined
-        for (const deadline = Date.now() + 60_000; !(question = MaybeQuestionSchema.parse(await watcher.ask("question", { conversation: id })) ?? undefined); await sleep(50))
-          if (Date.now() > deadline) throw new Error("the watcher never drew the question")
-        const asked = question
-        const answers = Object.fromEntries(asked.native.questions.map((each) => [each.id, [each.options[0]?.value ?? each.options[0]?.label ?? "yes"]]))
-        const answering = write("mako:live-permission", [id, asked.id, { kind: "answers", answers }])
-        questionLanded = (async () => {
-          for (const deadline = Date.now() + 90_000; Date.now() < deadline; await sleep(50))
-            if (await owner.ask("holds", { conversation: id, request: asked.id })) return now()
-          return undefined
-        })()
-        answeredAt = await answering
-      }
-      if (kind === "approval") {
-        // Asked on the owner; answered from the watcher once its desk draws it and its computer is awake, as the person would.
-        await disturbed
-        for (const deadline = Date.now() + 60_000; !watcher.seen.has(`mkask${n}w1`); await sleep(50)) {
-          if (Date.now() <= deadline) continue
-          const status = StatusSchema.parse(await owner.ask("status", { conversation: id }))
-          sample.ownerTurn = undrawnApproval(owner.seen.has(`mkask${n}w1`), status?.status)
-          throw new Error(`the watcher never drew the approval; the owner ${owner.seen.has(`mkask${n}w1`) ? "drew" : "never drew"} it, asking ${JSON.stringify(await owner.ask("approval", { conversation: id }))}, status ${JSON.stringify(status)}`)
-        }
-        // The command shows in its call as its approval is asked: what's answered is the approval the watcher holds.
-        let permission: z.infer<typeof PermissionSchema> | undefined
-        for (const deadline = Date.now() + 30_000; !(permission = MaybePermissionSchema.parse(await watcher.ask("approval", { conversation: id })) ?? undefined); await sleep(50))
-          if (Date.now() > deadline) throw new Error("the watcher drew the command but never its approval")
-        const allow = permission.options.find((option) => option.kind === "allow_once") ?? permission.options[0]!
-        answered = permission.id
-        answeredAt = await write("mako:live-permission", [id, permission.id, { kind: "choice", optionId: allow.optionId }])
-      }
-      await disturbed
-      await sleep(500)
-      // A turn that failed on the owner draws nothing on either desk: say so, rather than leave it to look like a sync gap.
-      let ended: string
-      try {
-        ended = await idle(owner, id)
-      } catch (error) {
-        const unsettled = await unsettledTurn(async () => MaybePermissionSchema.parse(await owner.ask("approval", { conversation: id }))?.id ?? null, answered)
-        sample.ownerTurn = unsettled.ownerTurn
-        throw new Error(`${error instanceof Error ? error.message : String(error)}: ${unsettled.why}`)
-      }
-      if (ended !== "ready") sample.ownerTurn = ended
-      // What the watcher still has to catch up, after a disturbance or a slow link.
-      for (const deadline = Date.now() + 30_000; Date.now() < deadline && markers.some((marker) => !watcher.seen.has(marker)); await sleep(100));
-      await sleep(1_000)
-      // A write from the watcher: from its call to the owner's desk drawing what it caused.
-      const caused = kind === "approval" ? { from: answeredAt, marker: `mkask${n}w2` } : kind === "watcher-send" ? { from: sentAt, marker: `mksent${n}w1` } : undefined
-      const landed = caused?.from !== undefined ? owner.seen.get(caused.marker) : questionLanded && await questionLanded
-      const from = caused?.from ?? answeredAt
-      if (from !== undefined && landed !== undefined) sample.writeMs = Math.round(landed - from)
-      // A long output's rest is read when its row opens: opened on both, its last line is shown once it's read.
-      if (kind === "large-output") {
-        const opened = now()
-        const [mineOpened, theirsOpened] = await Promise.all([owner.ask("expand", { conversation: id, call: `call_big${n}` }), watcher.ask("expand", { conversation: id, call: `call_big${n}` })])
-        sample.openMs = Math.round(now() - opened)
-        if (!mineOpened && !theirsOpened) sample.openMs = undefined
-      }
-      sample.ownerAt = markers.map((marker) => owner.seen.get(marker))
-      sample.watcherAt = markers.map((marker) => watcher.seen.get(marker))
-      const family = `${FAMILY[kind]}${n}`
-      const [mine, theirs] = await Promise.all([owner.ask("items", { conversation: id }), watcher.ask("items", { conversation: id })]).then((both) => both.map((each) => ItemsSchema.parse(each)))
-      const families = kind === "watcher-send" ? [`sent${n}`, `reply${n}`] : [family]
-      const differs = families.filter((key) => mine?.[key] !== theirs?.[key])
-      sample.complete = families.every((key) => mine?.[key] !== undefined) ? differs.length === 0 : null
-      if (differs.length) sample.diff = differs.map((key) => difference(key, mine?.[key], theirs?.[key])).join("\n")
-      // Whether what differs is only how the items are kept: the same words shown, under other ids on one of the two desks.
-      if (differs.length) sample.sameWords = differs.every((key) => mine?.[key] !== undefined && theirs?.[key] !== undefined && shownWords(mine[key]) === shownWords(theirs[key]))
-      if (kind === "image") {
-        // An image is complete where the watcher's desk loads the same bytes the owner's does, however it's carried.
-        const [ownerImage, watcherImage] = await Promise.all([owner.ask("media", { conversation: id, name: `mkimg${n}w1.png` }), watcher.ask("media", { conversation: id, name: `mkimg${n}w1.png` })]).then((both) => both.map((each) => MediaSchema.parse(each)))
-        sample.image = { owner: ownerImage!, watcher: watcherImage! }
-        sample.complete = Boolean(ownerImage!.sha256) && ownerImage!.sha256 === watcherImage!.sha256
-      }
-    } catch (error) {
-      sample.error = error instanceof Error ? error.message : String(error)
-    }
-    samples.push(sample)
-    const shown = sample.watcherAt.filter((at) => at !== undefined).length
-    progress(`${kind} #${n} (${disturbance}): watcher drew ${shown}/${markers.length}, complete ${sample.complete}${sample.ownerTurn ? `, owner turn ${sample.ownerTurn}` : ""}${sample.error ? `, error ${sample.error}` : ""}`)
-  }
+  const { samples, item } = sampler({ owner, watcher, conversation, approvals, values, idle, ownerLink, watcherLink, directLink, progress, now, sleep, Date, randomUUID })
 
   const steadyLoop = monitorEventLoopDelay({ resolution: 5 })
   const recordsBusyBefore = cloud.recordsBusy().ms
@@ -1587,8 +1562,12 @@ async function driver(): Promise<void> {
     // Each device's records under its role, so the owner's uploads aren't mixed with the watcher's.
     records: Object.fromEntries(Object.entries(since(deliveredBefore.records, deliveredAfter.records)).map(([key, taken]) => [key.replace(ownerHost.deviceId, "owner").replace(watcherHost.deviceId, "watcher"), taken])),
   } satisfies Delivered
+  // What the owner's host holds of the main conversation once the steady rounds are done, apart from every sample: a
+  // read that fails is said in its place.
+  const ownerHeld = await attempt(() => owner.ask("held", { conversation }))
+  progress(`the owner's host holds ${JSON.stringify(ownerHeld)}`)
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
-  for (const disturbance of ["cut", "stall", "owner-stall"] as const)
+  for (const disturbance of ["cut", "stall", "owner-stall", "owner-blip"] as const)
     for (let round = 0; round < DISTURB_ROUNDS; round++) for (const kind of kinds) await item(kind, round, disturbance)
   wholeLoop.disable()
   const ms = (ns: number) => Math.round(ns / 1e4) / 100
@@ -1600,51 +1579,22 @@ async function driver(): Promise<void> {
     all: { ...loopOf(wholeLoop), recordsBusyMs: Math.round(recordsBusy.ms), recordsLongestMs: ms(recordsBusy.longestMs * 1e6) },
   }
 
-  /* -- the scorecard */
-  const pct = (xs: number[], p: number) => (xs.length ? Math.round(xs[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))]! * 10) / 10 : null)
-  const card = kinds.map((kind) => {
-    const steady = samples.filter((sample) => sample.kind === kind && sample.disturbance === "none")
-    // A long output's last line is read when its row opens on each desk (`openMs`), so only its first line is pushed.
-    const lags = steady.flatMap((sample) => sample.markers.flatMap((_, index) => {
-      if (kind === "large-output" && index > 0) return []
-      const mine = sample.ownerAt[index], theirs = sample.watcherAt[index]
-      return mine === undefined || theirs === undefined ? [] : [theirs - mine]
-    })).sort((a, b) => a - b)
-    const drawn = steady.reduce((sum, sample) => sum + sample.watcherAt.filter((at) => at !== undefined).length, 0)
-    const total = steady.reduce((sum, sample) => sum + sample.markers.length, 0)
-    const survived = (disturbance: string) => caughtUp(samples.filter((each) => each.kind === kind && each.disturbance === disturbance))
-    return {
-      kind,
-      shown: notOpened(kind) ? `not opened (${drawn}/${total})` : `${drawn}/${total}`,
-      complete: steady.every((sample) => sample.complete === true) ? "yes" : steady.some((sample) => sample.complete === false) ? "no" : "unknown",
-      p50: pct(lags, 50),
-      p90: pct(lags, 90),
-      cut: survived("cut"),
-      stall: survived("stall"),
-      ownerStall: survived("owner-stall"),
-      writeMs: steady.flatMap((sample) => (sample.writeMs === undefined ? [] : [sample.writeMs])),
-      openMs: steady.flatMap((sample) => (sample.openMs === undefined ? [] : [sample.openMs])),
-      // Each write the watcher made under a disturbance: whether it went through, and how long until the owner drew it.
-      writes: samples.filter((sample) => sample.kind === kind && sample.disturbance !== "none" && sample.outcome !== undefined)
-        .map(({ disturbance, outcome, writeMs }) => ({ disturbance, outcome, writeMs })),
-      errors: steady.flatMap((sample) => (sample.error ? [sample.error] : [])),
-    }
-  })
-  const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |", "|---|---|---|---|---|---|---|---|",
-    ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`),
-    "", `listed by the watcher's desk after its owner was asked to create it: ${listedWords("main", opens.main.listedMs, watcher.bound, opens.main.relisted === true)}, ${listedWords("approvals", opens.approvals.listedMs, watcher.bound, opens.approvals.relisted === true)}`].join("\n")
+  const { card, table } = scoreCard({ kinds, samples, notOpened, opens, watcher })
   const report = {
     ...head,
     card,
     opens,
     steadyBytes,
+    ownerHeld,
     driverLoop,
     // What the owner's direct listener carried: none of the watcher's calls or updates means it went through the cloud.
     ...(values.direct && { direct: { port: directPort, carried: directLink?.bytes, reading: await owner.ask("call", { channel: "mako:direct-routes-reading", args: [] }) } }),
     watcherSteady,
     watcherCounts: await watcher.ask("counts"),
     ownerCounts: await owner.ask("counts"),
-    samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image || sample.ownerTurn),
+    samples: retained(samples),
+    // Read after each raw sample was made, for every sample: what the raw comparison says stands without it.
+    later: laterOf(samples),
     table,
   }
   process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}; records taken ${JSON.stringify(delivered.records)}; driver loop ${JSON.stringify(driverLoop)}\n`)

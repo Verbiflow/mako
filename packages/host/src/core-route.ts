@@ -47,7 +47,7 @@ interface RouteParts {
  * are settled here before `Conversations.route` takes the rest.
  */
 export function hostRoute({ staged, withHost, workspaceClients, cloudConversations, late, cloudBoards, cloudArchives, cloudReturns, lifecycle, archiveInCloud, threads, returnTarget, returnOn, cloudMoves, cloudContinues, keepAwake, cloudHandOffs, web, heldConversations, opened }: RouteParts): Core["route"] {
-  return async (channel, args) => {
+  return async (channel, args, here) => {
     // A window whose folder is a conversation's on its machine reads and changes it there, and is told what only
     // this Mac can do.
     const attachment = localStageRead(staged, channel, args)
@@ -205,7 +205,7 @@ export function hostRoute({ staged, withHost, workspaceClients, cloudConversatio
         return { handled: true, value: encodeRuntimeValue(await cloudHandOffs.handOff(handOff, why)) }
       }
     }
-    const cloud = await cloudConversations?.route(channel, args)
-    return cloud?.handled || cloud?.local ? cloud : opened.route(channel, args)
+    const cloud = await cloudConversations?.route(channel, args, here)
+    return cloud?.handled || cloud?.local || cloud?.elsewhere ? cloud : opened.route(channel, args)
   }
 }

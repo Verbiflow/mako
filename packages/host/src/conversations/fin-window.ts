@@ -20,6 +20,14 @@ export function finActivity(row: ReportedSession): readonly FinActivity[] | unde
   return activity.get(row) ?? row.fins?.map(fin => reading(fin.thread, fin.state, Date.parse(fin.startedAt)))
 }
 
+/**
+ * Whether an Apex's roster here may name `thread` among its Fins on the account's list and to other devices' readers:
+ * a Fin this account vouches for here, or one its Session here placed on another of its devices (`placed`).
+ */
+export function namesFin(published: Pick<SessionPublication, "threads" | "placed">, thread: string): boolean {
+  return published.threads.has(thread) || published.placed?.has(thread) === true
+}
+
 export function hasOwnerRoster(row: ReportedSession): boolean {
   return activity.has(row)
 }
@@ -29,13 +37,13 @@ export function rememberFins(row: ReportedSession, fins: readonly FinActivity[])
 }
 
 export function ownerFins(
-  agents: readonly NativeAgent[], allowed: ReadonlySet<string> | undefined, hidden: ReadonlySet<string>,
+  agents: readonly NativeAgent[], allowed: Pick<SessionPublication, "threads" | "placed"> | undefined, hidden: ReadonlySet<string>,
   lastMoved: (conversation: string) => number | undefined
 ) {
   const eligible: { agent: NativeAgent; work: FinActivity }[] = []
   for (const agent of agents) {
     const child = agent.child
-    if (!child || (allowed && !allowed.has(child.thread))) continue
+    if (!child || (allowed && !namesFin(allowed, child.thread))) continue
     if (hidden.size && liveArchiveKeys({
       session: { id: child.conversation ?? "", harness: agent.provider, nativeId: child.nativeId },
       nativePaths: child.path ? [child.path] : [],
@@ -65,8 +73,8 @@ export function publishedWork<T extends Pick<LiveSnapshot, "control" | "nativeAg
   value: T, published: SessionPublication,
 ): T {
   const { nativeAgents, control, fins } = value
-  const agents = nativeAgents?.agents.filter(agent => !agent.child || published.threads.has(agent.child.thread))
-  const listed = fins?.filter(fin => published.threads.has(fin.thread))
+  const agents = nativeAgents?.agents.filter(agent => !agent.child || namesFin(published, agent.child.thread))
+  const listed = fins?.filter(fin => namesFin(published, fin.thread))
   const questions = control?.questions?.filter(question => !question.retired && !question.dismissed &&
     question.native.questions.some(item => !question.answered?.includes(item.id)))
   const fewer = agents?.length !== nativeAgents?.agents.length || listed?.length !== fins?.length

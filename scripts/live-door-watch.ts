@@ -1,6 +1,10 @@
 import type { AcpConversation, AcpState } from "../src/state/acp-state"
 import type { Store } from "../src/state/store"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { fileURLToPath } from "node:url"
+
+/** This checkout's root, whose own `src/` is the window's code. */
+const CHECKOUT_ROOT = fileURLToPath(new URL("..", import.meta.url))
 
 /**
  * What only this window says of a live conversation: its draft, what it is sending or stopping, what the person has
@@ -45,9 +49,26 @@ function writer(): string | undefined {
   }
 }
 
-/** Whether `by` (`writerOf`) is the window's own code, anything under `src/` (either separator), not a suite's. */
-export function fromWindowCode(by: string | undefined): boolean {
-  return by !== undefined && /[\\/]src[\\/]/.test(by)
+/**
+ * Whether `by` (`writerOf`) is the window's own code: a file under the `src/` of the checkout at `root` (this one's by
+ * default). Not a suite's, nor any other folder named src: one the checkout sits under (~/src/mako), a package's own
+ * (node_modules/x/src) or another checkout's. The frame's file is read as a path or a file URL (its escapes decoded),
+ * with either separator, and in any case where `root` is a Windows path, as Windows names a file.
+ */
+export function fromWindowCode(by: string | undefined, root = CHECKOUT_ROOT): boolean {
+  const at = by && (/\((.*):\d+:\d+\)$/.exec(by) ?? /^at (.*):\d+:\d+$/.exec(by))?.[1]
+  if (!at) return false
+  const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(root)
+  let file = at
+  if (at.startsWith("file:")) {
+    try {
+      file = fileURLToPath(at, { windows })
+    } catch {
+      return false
+    }
+  }
+  const spelled = (path: string) => (windows ? path.toLowerCase() : path).replace(/\\/g, "/")
+  return spelled(file).startsWith(`${spelled(root).replace(/\/+$/, "")}/src/`)
 }
 
 /**
