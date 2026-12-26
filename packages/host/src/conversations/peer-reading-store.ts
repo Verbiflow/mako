@@ -445,8 +445,9 @@ export class PeerReadingStore {
    * copies are let go of (`#letGoOfAll`), after which it goes; one whose failure may pass is kept, and this launch
    * reads no copy. Read: a row that isn't four strings, or a table without this build's four columns (a later
    * build's), is damage. Failed, in this order:
-   * 1. SQLite's code: another host holding it (5, 6, 15, past `HELD_WAIT_MS`) passes, whatever the file's mode;
-   *    11 or 26 is damage.
+   * 1. SQLite's code: 11 or 26 is damage. Only a failure the file's mode or type can explain asks the file: SQLite
+   *    couldn't open it (14), or found it read-only (8, as a hot journal it can't roll back is). Any other (another
+   *    host holding it past `HELD_WAIT_MS`, an I/O error, no memory) passes, whatever the file's mode.
    * 2. The file (`heldAccess`): a directory at its path, or one this user can't open whose mode it can't change
    *    (another user's), is damage. One whose mode it could change is read again, once.
    * 3. That second read: still refused once the mode was changed, it's something the mode doesn't show (an ACL, a
@@ -481,9 +482,9 @@ export class PeerReadingStore {
       } finally { db.close() }
     } catch (error) {
       const code = SqliteCode.safeParse(error).data ?? null
-      // Another host holding it passes, whatever the file's mode: it's theirs to finish, journal and all.
-      const busy = code !== null && [5, 6, 15].includes(code & 255)
-      const access = busy ? undefined : heldAccess(this.#held)
+      // Only what a mode or a directory can cause asks the file: another host holding it, an I/O error that passes or
+      // no memory says nothing of it, so another user's read-only file isn't taken as damage for one.
+      const access = code !== null && [8, 14].includes(code & 255) ? heldAccess(this.#held) : undefined
       if (access === "changed" && !again) return this.#readHeld(true)
       const failure = StoreRefusal.safeParse(error).data
       // Refused again though its mode was changed: what refuses it isn't the mode, and won't pass.

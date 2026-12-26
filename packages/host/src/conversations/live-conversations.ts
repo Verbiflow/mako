@@ -3458,7 +3458,11 @@ export class LiveConversations {
     const delivered = resident.snapshot.blocks
     const delivery = deliverLiveUpdates(delivered, resident.updates)
     const updates = delivery.updates
-    if (delivery.withdrawn.length) resident.snapshot = withdrawnUnder(resident.snapshot, delivery.withdrawn)
+    if (delivery.withdrawn.length) {
+      const lowered = withdrawnUnder(resident.snapshot, delivery.withdrawn)
+      if (resident.snapshot.base && lowered.baseCoveredBlocks !== resident.snapshot.baseCoveredBlocks) resident.withdrawnUnderBase = true
+      resident.snapshot = lowered
+    }
     const snapshot = {
       ...sharedFields(previous, resident.snapshot),
       session: sharedSession(previous.session, withPlanReturn(previous.session, resident.snapshot.session)),

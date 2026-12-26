@@ -28,6 +28,8 @@ interface CompactionFixtureControl {
 export function compactionWorld(root: string, options: {
   automatic?: boolean; history?(page: ThreadPage): Promise<ThreadPage | null>; inspect?: Extract<NativeResume, { kind: "native" }>["inspect"];
   id?: string; launch?: Pick<LiveStartOptions, "account" | "tuning" | "modeId">; saveAgainMs?: number; emit?(event: HostEvent): void; closing?(binding: string): Promise<void>; starting?(options: LiveStartOptions): Promise<void>
+  /** Where the native record is: a turn that ends quiet takes coverage of its blocks only with one. */
+  checkpoint?(path: string): Promise<string | undefined>
 } = {}) {
   mkdirSync(root, { recursive: true })
   const id = options.id ?? randomUUID()
@@ -94,7 +96,7 @@ export function compactionWorld(root: string, options: {
       delete ref.copyOnly
       const nativePage: ThreadPage = { ...page, start: 0, total: page.entries.length, hasEarlier: false, ref: { ...ref, harness: "compaction-fixture", nativeId: binding.nativeId, path } }
       return options.history ? options.history(nativePage) : nativePage
-    }, saveAgainMs: options.saveAgainMs, emit: event => options.emit?.(event), resumeVerdict: async () => ({ kind: "resumable", record: "same" }) })
+    }, saveAgainMs: options.saveAgainMs, checkpoint: options.checkpoint, emit: event => options.emit?.(event), resumeVerdict: async () => ({ kind: "resumable", record: "same" }) })
   const result = (call: typeof calls[number], outcome: LiveActionResult) => {
     if (outcome.kind !== "uncertain") events.get(call.binding)?.({ type: "live-session", session: {
       ...state(call.binding, outcome.kind === "failed" ? "failed" : "ready"), ...outcome.kind === "failed" && { error: outcome.reason },

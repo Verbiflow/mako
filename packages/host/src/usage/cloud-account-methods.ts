@@ -350,6 +350,12 @@ export interface CloudAccount {
   }
   /** Hears what the account's list of Sessions is told (`AccountListNotice`), in the stream's order, as it comes; returns how to stop. */
   onThreadListings?(listener: (heard: AccountListNotice) => void): () => void
+  /** Hears the cloud answer the account's link's heartbeat, about every 25 s while it's up; returns how to stop. */
+  onAccountAnswered?(listener: () => void): () => void
+  /** Hears each call to the cloud end, by route and outcome: one that answered shows its server working; returns how to stop. */
+  onCloudRequest?(listener: (call: Pick<DiagnosticEvents["cloud.request"], "route" | "outcome" | "status" | "ms">) => void): () => void
+  /** Hears each answer whose body stalled or broke off after its call was heard answering (`onCloudRequest`); returns how to stop. */
+  onCloudAnswer?(listener: (body: Pick<DiagnosticEvents["cloud.answer"], "route" | "outcome">) => void): () => void
   /** Hears each time this device's runtime is enrolled on a new link: its account's other devices' calls reach it from then. */
   onRuntimeLinked?(listener: () => void): () => void
   /** The account's automations calls (`@mako/protocol/automations-cloud`), through this Mac's device sign-in. */
@@ -563,6 +569,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onChange: (signIns) => emit({ type: "cloud-sign-ins", signIns }),
   })
   const threadListeners = new Set<(heard: AccountListNotice) => void>()
+  const answeredListeners = new Set<() => void>()
+  const requestListeners = new Set<(call: Pick<DiagnosticEvents["cloud.request"], "route" | "outcome" | "status" | "ms">) => void>()
+  const answerListeners = new Set<(body: Pick<DiagnosticEvents["cloud.answer"], "route" | "outcome">) => void>()
   const automationListeners = new Set<() => void>()
   const runtimeListeners = new Set<() => void>()
   const recipeListeners = new Set<(repository?: string) => void>()
@@ -729,13 +738,22 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       // What the account fired or offered while its link was down is read now, not at the next poll.
       for (const listener of automationListeners) listener()
     },
+    onAccountAnswered: () => {
+      for (const listener of answeredListeners) listener()
+    },
     onRuntimeLinked: () => {
       for (const listener of runtimeListeners) listener()
     },
     onFinLimitsChanged: () => finLimitsChanged?.(),
     onProjectReadChanged: projectReadChanged,
-    onRequest: request,
-    onAnswer: answer,
+    onRequest: (call) => {
+      request?.(call)
+      for (const listener of requestListeners) listener(call)
+    },
+    onAnswer: (body) => {
+      answer?.(body)
+      for (const listener of answerListeners) listener(body)
+    },
     sessions,
     ...(lending && { lending }),
     ...(runLogs && { outbox: runLogs }),
@@ -1000,6 +1018,18 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onThreadListings: (listener) => {
       threadListeners.add(listener)
       return () => threadListeners.delete(listener)
+    },
+    onAccountAnswered: (listener) => {
+      answeredListeners.add(listener)
+      return () => answeredListeners.delete(listener)
+    },
+    onCloudRequest: (listener) => {
+      requestListeners.add(listener)
+      return () => requestListeners.delete(listener)
+    },
+    onCloudAnswer: (listener) => {
+      answerListeners.add(listener)
+      return () => answerListeners.delete(listener)
     },
     onRuntimeLinked: (listener) => {
       runtimeListeners.add(listener)

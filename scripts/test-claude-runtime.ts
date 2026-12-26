@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { readFileSync, realpathSync } from "node:fs"
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { query } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod"
 import type { ProviderHost } from "@mako/host/harnesses/host"
@@ -84,6 +85,27 @@ try {
     null,
     "a missing configured executable is never replaced by the bundled build"
   )
+
+  // Run by hand, the build the SDK ships updates itself like any Claude Code: on Windows it renamed the running
+  // executable to `claude.exe.old.<time>` and installed the new version with npm elsewhere, which left the package
+  // folder with no executable and every session start failing with "Claude Code is unavailable".
+  const name = `${process.platform}-${process.arch}`
+  const executableName = process.platform === "win32" ? "claude.exe" : "claude"
+  await mkdir(join(root, "app", "node_modules", "@anthropic-ai", `claude-agent-sdk-${name}`), { recursive: true })
+  // As Node resolves it: a temporary folder can be behind a link (`/var` is `/private/var` on macOS).
+  const shipped = realpathSync(join(root, "app", "node_modules", "@anthropic-ai", `claude-agent-sdk-${name}`))
+  await writeFile(join(shipped, "package.json"), JSON.stringify({ name: `@anthropic-ai/claude-agent-sdk-${name}`, version: "0.0.1" }))
+  await writeFile(join(shipped, `${executableName}.old.1798197000717`), "the package's build")
+  await writeFile(join(shipped, `${executableName}.old.1798100000000`), "an earlier rename")
+  await writeFile(join(shipped, `${executableName}.old.notes`), "not a rename")
+  const from = pathToFileURL(join(root, "app", "index.js")).href
+  assert.equal(bundledClaudeExecutable(from), join(shipped, executableName), "the renamed build is the SDK's build again")
+  assert.equal(readFileSync(join(shipped, executableName), "utf8"), "the package's build", "the newest rename is the one put back")
+  assert.equal(readFileSync(join(shipped, `${executableName}.old.1798100000000`), "utf8"), "an earlier rename", "older renames stay as they were")
+  assert.equal(bundledClaudeExecutable(from), join(shipped, executableName), "a build in place is found as before")
+  await rm(join(shipped, executableName))
+  await rm(join(shipped, `${executableName}.old.1798100000000`))
+  assert.equal(bundledClaudeExecutable(from), null, "a folder with no build and no rename of it has none")
 
   const sources: ProviderUpdateSource[] = []
   const collect = new Proxy(

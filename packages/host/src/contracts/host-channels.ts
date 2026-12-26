@@ -648,6 +648,7 @@ export const HOST_CHANNELS = [
   "mako:thread-index-older",
   "mako:thread-index-open",
   "mako:thread-index-search",
+  "mako:thread-list-read-again",
   "mako:thread-mark",
   "mako:thread-marks",
   "mako:thread-move",

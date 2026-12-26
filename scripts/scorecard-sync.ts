@@ -23,6 +23,7 @@ import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
+import { caughtUp, undrawnApproval, unsettledTurn } from "./lib/scorecard-owner-turn.ts"
 import { listedAfter, listedWords, listingTimes, opened, openedFor, ownerWatched, railOpen, routeWords, stampedBefore, untilWatched, type Route } from "./lib/scorecard-rail-open.ts"
 import { restoreAtStart } from "./lib/scorecard-restore.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
@@ -1435,6 +1436,8 @@ async function driver(): Promise<void> {
     const sample: Sample = { kind, round, disturbance, markers, ownerAt: [], watcherAt: [], complete: null }
     try {
       let answeredAt: number | undefined
+      // The approval the watcher answered: an owner turn still asking it waits on an answer the watcher's route lost.
+      let answered: string | undefined
       const text = `CARD-${kind}-${n} ${kind === "watcher-send" ? `mksent${n}w1 from the watcher` : "please"}`
       // The watcher's write is made while its link is down: the disturbance starts with it rather than after the prompt.
       const during = values["write-while-down"] && disturbance !== "none" && (kind === "approval" || kind === "question" || kind === "watcher-send")
@@ -1498,19 +1501,31 @@ async function driver(): Promise<void> {
       if (kind === "approval") {
         // Asked on the owner; answered from the watcher once its desk draws it and its computer is awake, as the person would.
         await disturbed
-        for (const deadline = Date.now() + 60_000; !watcher.seen.has(`mkask${n}w1`); await sleep(50))
-          if (Date.now() > deadline) throw new Error(`the watcher never drew the approval; the owner ${owner.seen.has(`mkask${n}w1`) ? "drew" : "never drew"} it, asking ${JSON.stringify(await owner.ask("approval", { conversation: id }))}, status ${JSON.stringify(await owner.ask("status", { conversation: id }))}`)
+        for (const deadline = Date.now() + 60_000; !watcher.seen.has(`mkask${n}w1`); await sleep(50)) {
+          if (Date.now() <= deadline) continue
+          const status = StatusSchema.parse(await owner.ask("status", { conversation: id }))
+          sample.ownerTurn = undrawnApproval(owner.seen.has(`mkask${n}w1`), status?.status)
+          throw new Error(`the watcher never drew the approval; the owner ${owner.seen.has(`mkask${n}w1`) ? "drew" : "never drew"} it, asking ${JSON.stringify(await owner.ask("approval", { conversation: id }))}, status ${JSON.stringify(status)}`)
+        }
         // The command shows in its call as its approval is asked: what's answered is the approval the watcher holds.
         let permission: z.infer<typeof PermissionSchema> | undefined
         for (const deadline = Date.now() + 30_000; !(permission = MaybePermissionSchema.parse(await watcher.ask("approval", { conversation: id })) ?? undefined); await sleep(50))
           if (Date.now() > deadline) throw new Error("the watcher drew the command but never its approval")
         const allow = permission.options.find((option) => option.kind === "allow_once") ?? permission.options[0]!
+        answered = permission.id
         answeredAt = await write("mako:live-permission", [id, permission.id, { kind: "choice", optionId: allow.optionId }])
       }
       await disturbed
       await sleep(500)
       // A turn that failed on the owner draws nothing on either desk: say so, rather than leave it to look like a sync gap.
-      const ended = await idle(owner, id)
+      let ended: string
+      try {
+        ended = await idle(owner, id)
+      } catch (error) {
+        const unsettled = await unsettledTurn(async () => MaybePermissionSchema.parse(await owner.ask("approval", { conversation: id }))?.id ?? null, answered)
+        sample.ownerTurn = unsettled.ownerTurn
+        throw new Error(`${error instanceof Error ? error.message : String(error)}: ${unsettled.why}`)
+      }
       if (ended !== "ready") sample.ownerTurn = ended
       // What the watcher still has to catch up, after a disturbance or a slow link.
       for (const deadline = Date.now() + 30_000; Date.now() < deadline && markers.some((marker) => !watcher.seen.has(marker)); await sleep(100));
@@ -1595,16 +1610,7 @@ async function driver(): Promise<void> {
     })).sort((a, b) => a - b)
     const drawn = steady.reduce((sum, sample) => sum + sample.watcherAt.filter((at) => at !== undefined).length, 0)
     const total = steady.reduce((sum, sample) => sum + sample.markers.length, 0)
-    // How many items the watcher caught up on after each disturbance, of those whose owner turn ran: one that failed on
-    // the owner drew nothing to catch up on, so it's counted apart rather than as the watcher's miss.
-    const survived = (disturbance: string): string | null => {
-      const disturbed = samples.filter((each) => each.kind === kind && each.disturbance === disturbance)
-      if (!disturbed.length) return null
-      const ran = disturbed.filter((sample) => !sample.ownerTurn)
-      const passed = ran.filter((sample) => sample.watcherAt.every((at) => at !== undefined) && sample.complete !== false && !sample.error).length
-      const failed = disturbed.length - ran.length
-      return `${passed}/${ran.length}${failed ? ` (${failed} owner turn${failed === 1 ? "" : "s"} failed)` : ""}`
-    }
+    const survived = (disturbance: string) => caughtUp(samples.filter((each) => each.kind === kind && each.disturbance === disturbance))
     return {
       kind,
       shown: notOpened(kind) ? `not opened (${drawn}/${total})` : `${drawn}/${total}`,

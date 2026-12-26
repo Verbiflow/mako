@@ -186,7 +186,7 @@ export function DiagnosticsSection() {
 
       {footprint ? <FootprintReadout footprint={footprint} /> : null}
 
-      {sync ? <SyncReadout readings={sync} sending={sending} areas={areas} /> : null}
+      {sync ? <SyncReadout readings={sync} sending={sending} areas={areas} onAreasChanged={() => void diagnostics.syncAreas().then(setAreas).catch(() => setAreas(null))} /> : null}
 
       <ContinueReadout readings={continues} />
 

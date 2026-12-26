@@ -1,3 +1,4 @@
+import type { MethodTable } from "../base/methods.js"
 import { absolutePath, insideOf } from "../base/path-style.js"
 import { pathInside, plainPath } from "../contracts/worktree-paths.js"
 import { LINKED_EVIDENCE, NO_TRANSCRIPT_COPY, OFFLINE_FILE, withheldFile } from "../contracts/git-workspace-search.js"
@@ -62,7 +63,7 @@ import { runtimeArgs } from "../contracts/runtime.js"
 import type { HeldWrite, WriteOf } from "../contracts/held-writes.js"
 import { answerKey, KeptAnswers, type KeptAnswer } from "./kept-answers.js"
 import type { HeldWriteEnd } from "../contracts/held-writes.js"
-import type { CloudAccount, CloudThreadMaking } from "../usage/index.js"
+import { answeredFailure, cloudFailure, failureRetryAfterMs, type CloudAccount, type CloudFailure, type CloudThreadMaking } from "../usage/index.js"
 import { carryError, ownerFileRead, type ElsewhereFolder, type FileOwner } from "../workspaces/index.js"
 import { CloudControlPreviews } from "./cloud-control-previews.js"
 import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
@@ -592,6 +593,47 @@ export async function folderRepository(git: { output(cwd: string, args: readonly
  * windows as its own conversations' do. The Thread keeps every event, so a Mac that slept catches up from the last
  * one it relayed; nothing here wakes a machine except a call to it.
  */
+/**
+ * A sign that a list read that failed may go now (`CloudConversations.#cure`): `after` is the time a busy cloud said to
+ * ask again (its Retry-After) coming.
+ */
+type ListCure = "pong" | "answer" | "word" | "after"
+
+/**
+ * Which signs may cure each way a list read fails. The link's heartbeat answering says only that the cloud answers, so
+ * it's a cure only for no answer or a busy cloud; the cloud answering another call, or relaying a change, says its
+ * service works, which may be what a refusal or an answer this build couldn't read lacked too (a cloud that changed).
+ * A busy cloud's own time to ask again is one more, as spent as the others once its read fails.
+ */
+function listCures(kind: CloudFailure): readonly ListCure[] {
+  return kind === "busy" ? ["pong", "answer", "word", "after"] : kind === "unreachable" ? ["pong", "answer", "word"] : ["answer", "word"]
+}
+
+/**
+ * The longest wait for a busy cloud's own time to ask again (Retry-After) the list holds to, and so the line for what its
+ * row offers. Within it the row says Mako reads the list then and offers nothing: it fixes itself soon, and a read now
+ * would ask a busy cloud inside the wait it asked for. Past it the time is taken as none, so the row is a busy list's
+ * like any other and offers Read the list again once no other sign is left: no one sits watching a row for an hour.
+ * Ten minutes is past a busy server's usual Retry-After (seconds to a few minutes) and about as long as someone looking
+ * at Diagnostics waits before reaching for a button.
+ */
+const LONGEST_LIST_WAIT_MS = 10 * 60_000
+
+/** How the list's reads fail in a row (`CloudConversations.#listFailure`). */
+interface ListFailure {
+  kind: CloudFailure
+  since: number
+  reads: number
+  tried: Set<ListCure>
+  at: number
+  downWith: boolean
+  /** The read the cloud's time promised, and that time: kept by each failure of the run until it comes. */
+  wait?: { timer: NodeJS.Timeout; ms: number }
+}
+
+/** The calls a read of the list makes beside the list's own: their answers are that read's, and say nothing after it. */
+const LIST_READ_ROUTES: ReadonlySet<string> = new Set(["sessions.list", "devices.list", "devices.token"])
+
 export class CloudConversations {
   readonly #inputs = new HostCallInputs()
   readonly #routes = new OperationLog("cloud-conversations")
@@ -695,6 +737,22 @@ export class CloudConversations {
   readonly #askedNames = new Set<string>()
   #unlisten: (() => void) | undefined
   #listing: Promise<void> | undefined
+  /**
+   * The list's reads have failed since it was last read whole: how (`CloudFailure`), since when, how many reads, and
+   * which of what can cure that kind has already been given its one read since it began failing so (`#cure`).
+   * `downWith`: the last read failed while the cloud failed other calls the same way, so their recovery is the list's
+   * too. `retry`: the read the cloud's own Retry-After asked for.
+   */
+  #listFailure: ListFailure | undefined
+  /** How the cloud's last answer to a call other than the list's own failed (no answer, busy, its server failing), if it did. */
+  #cloudDown: CloudFailure | undefined
+  /** When the list's read under way began (`performance.now()`): a sign heard during it is news only if it began later. */
+  #readBegan = 0
+  /** Signs heard while a read was under way: that read began before them, so each is tried after it, if it fails. */
+  readonly #heldCures = new Set<ListCure>()
+  #unanswered: (() => void) | undefined
+  #unrequested: (() => void) | undefined
+  #unstalled: (() => void) | undefined
   /** Reads waiting out a repair (`#afterRepair`), each for the first pass of `#readList` begun at or after its generation. */
   readonly #passWaiters = new Map<number, Array<() => void>>()
   /**
@@ -1478,12 +1536,13 @@ export class CloudConversations {
       if (!writing && answers?.count !== previous && error instanceof Error && peerReadRefusal(error.message))
         throw new RuntimeDisconnectedError(false, id)
       if (row && runtime && peer && answers?.count === previous && this.#entries.get(id) === entry && this.#peers.get(runtime) === peer &&
-          peer.path === path && peer.direct !== "removed" && this.#reading?.authorized(row)) {
+          peer.path === path && peer.direct !== "removed" && this.#reading?.refusable(row)) {
         const current = this.#reading.current(id)
         const refusal = error instanceof Error && peerReadRefusal(error.message)
+        // Kept during a repair too (`refusable`): a refusal only hides its copy, and dropped, the copy is served once the owner is off.
         if ((writing || channel === "mako:live-read" || channel === "mako:live-snapshot") && refusal && current && this.#reading.answers(current) === answers)
           this.#reading.refused(current, hostClient(), refusal)
-        else if (current === row && newest && !entry.readerClosed && !peer.off &&
+        else if (current === row && newest && !entry.readerClosed && !peer.off && this.#reading.authorized(row) &&
             (error instanceof HostCallTimeoutError || (error instanceof RuntimeDisconnectedError && !(error instanceof OwnerUnavailableError))))
           return { handled: true, value: await this.#offCall(entry, channel, args, error) }
       }
@@ -2712,6 +2771,7 @@ export class CloudConversations {
   dispose(): Promise<void> {
     this.#closed = true
     this.#writes.close()
+    clearTimeout(this.#listFailure?.wait?.timer)
     this.#suspendProjects()
     this.#recent = undefined
     this.#intake.dispose()
@@ -2727,6 +2787,9 @@ export class CloudConversations {
     clearTimeout(this.#takeAgain)
     clearTimeout(this.#nativeLook)
     this.#unlisten?.()
+    this.#unanswered?.()
+    this.#unrequested?.()
+    this.#unstalled?.()
     for (const resume of this.#pauses) resume()
     const held = this.#saving !== undefined
     clearTimeout(this.#saving)
@@ -4471,6 +4534,8 @@ export class CloudConversations {
         this.#takeAgain = undefined
         this.#conflicts.clear()
         this.#list.clear()
+        // Another account's list is another list: what the old one's failures spent says nothing of it.
+        this.#clearListFailure()
         this.#reconcile()
         this.#ownerCheck.away("account")
         void this.#readList()
@@ -4525,8 +4590,60 @@ export class CloudConversations {
           this.#takeWaiting(returning)
         }
         if (heard.event.type === "device-quiet" && heard.event.deviceId === this.#device) this.#ownerCheck.quiet(this.#heldQuiet())
-      } else if (!this.#list.known) void this.#readList()
+      }
+      // A list read once stays in step from the stream. One whose read failed waits for what can cure it (`#cure`):
+      // the account relaying a change shows its service answering.
+      else if (!this.#list.known && !this.#listFailure) void this.#readList()
+      if (this.#listFailure) this.#cure("word")
     })
+    // A read that failed after a gap or a new link left what it was for undone (the gap repaired, the owner check
+    // answered), and the stream may say nothing more for hours. The link's heartbeat answering and the cloud answering
+    // another call are each a sign it may go now (`#cure`).
+    this.#unanswered = account.onAccountAnswered?.(() => this.#cure("pong"))
+    this.#unrequested = account.onCloudRequest?.((call) => {
+      // The list read's own calls fail and answer with it, so they say nothing of the rest of the cloud: not that it's
+      // down, not that it's back, and no sign the list may go now.
+      if (LIST_READ_ROUTES.has(call.route)) return
+      const down = call.outcome === "unreachable" ? "unreachable" : call.status !== undefined && call.outcome !== "ok" ? answeredFailure(call.status) : undefined
+      // A refusal of another call says nothing of the cloud's service, or of the list.
+      if (down === "refused") return
+      if (down) return void (this.#cloudDown = down)
+      if (call.outcome !== "ok") return
+      const failed = this.#listFailure
+      // Only a call begun after the read it's heard against began is news of the list.
+      const begun = performance.now() - call.ms
+      const news = failed !== undefined && (this.#listing ? begun > this.#readBegan : begun >= failed.at)
+      // The cloud answering again after the list's last read failed while it failed other calls the same way: what the
+      // list lacked may be back, so each cure has its read again. A list that failed while the rest answered, or failed
+      // another way, says nothing of it, so a route that keeps failing and answering never reads it again.
+      if (news && failed.downWith && this.#cloudDown) {
+        failed.tried.clear()
+        failed.downWith = false
+      }
+      this.#cloudDown = undefined
+      if (news) this.#cure("answer")
+    })
+    // A call heard answering as its answer began whose body then stalled or broke off: the cloud went quiet under it, as
+    // unreachable as no answer, so the call that answers after it is the cloud back. The list's own say nothing of the rest.
+    this.#unstalled = account.onCloudAnswer?.((body) => {
+      if (!LIST_READ_ROUTES.has(body.route)) this.#cloudDown = "unreachable"
+    })
+    void this.#readList()
+  }
+
+  /**
+   * Reads the list again on a sign that what made its last read fail may be gone, once per sign for each way it fails in
+   * a row (`listCures`): a pong of the account's link, the cloud answering another call, the account relaying a change.
+   * A change reads it too, whatever the kind (a new link, a wake, a gap, another account, a relist). A read a sign gave
+   * that fails the same way says that sign isn't what it lacked, so a cloud that keeps failing the list while it answers
+   * the rest is read a few times at most, not on every answer: there's no timer and no loop. Only the cloud answering
+   * again after another call of its own went unanswered or failed gives each sign its read back.
+   */
+  #cure(sign: ListCure): void {
+    const failed = this.#listFailure
+    if (!failed || !listCures(failed.kind).includes(sign) || failed.tried.has(sign)) return
+    if (this.#listing) return void this.#heldCures.add(sign)
+    failed.tried.add(sign)
     void this.#readList()
   }
 
@@ -4570,11 +4687,17 @@ export class CloudConversations {
           if (!account?.sessionListings || !accountId) {
             this.#suspendProjects()
             if (account && !accountId) this.#reading?.account(undefined)
+            // Signed out, the list has no account to be read for, nor to fail for: it waits on a sign-in, which reads it.
+            if (!account || account.sessionListings) {
+              this.#clearListFailure()
+              this.#options.readings?.listRead({ signedOut: true })
+            }
             return this.#ownerCheck.none()
           }
           account.checkAccountWaiting?.()
           try {
             const deviceId = await account.deviceId()
+            this.#readBegan = performance.now()
             const [listings, devices, blocked] = await Promise.all([account.sessionListings(), account.devices?.().catch(() => undefined), account.cloudBlocked?.()])
             // A sign-in can change while the old account's response is in flight. Never restore its routes.
             if (this.#ownerCheck.behind(generation)) continue
@@ -4586,8 +4709,12 @@ export class CloudConversations {
               this.#unrepaired.clear()
             }
             // A stale full snapshot cannot account for missing per-key events. Keep the affected
-            // views paused until a later link supplies the missing range.
+            // views paused until a later link supplies the missing range. It isn't the list read whole, so the area
+            // stands as it did.
             if (listings.seq < this.#repairThrough) return
+            const failed = this.#listFailure
+            this.#clearListFailure()
+            this.#options.readings?.listRead(failed ? { ok: true, failedReads: failed.reads, failingMs: Date.now() - failed.since } : { ok: true })
             this.#repairThrough = 0
             this.#device = deviceId
             this.#reading?.account(accountId, deviceId)
@@ -4635,8 +4762,13 @@ export class CloudConversations {
             for (const [runtime, peer] of this.#peers) {
               if (peer.off && !peer.direct) void this.#checkOwner(runtime, peer)
             }
-          } catch {
-            hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the account or the network changes", { stage: "listing", outcome: "failed" })
+          } catch (error) {
+            // Its reads already went again where a kept connection closed under them. What can cure how it failed
+            // decides when it's read again (`#cure`), never a timer. The sync area says it's failing meanwhile, a line
+            // each time how it fails changes. A sign-out or switch under it is no failure: the account's change reads
+            // the list again.
+            const kind = cloudFailure({ error })
+            if (kind !== undefined) this.#listFailed(kind, errorMessage({ error }), failureRetryAfterMs({ error }))
           }
           // A newer link or wake joined this read. Its own request is still due even when the old link failed.
           if (!this.#ownerCheck.behind(generation)) return
@@ -4651,8 +4783,51 @@ export class CloudConversations {
     })().finally(() => {
       this.#listing = undefined
       this.#passEnded(Infinity)
+      const held = [...this.#heldCures]
+      this.#heldCures.clear()
+      // One at a time: the first starts a read, and the rest are held again until it ends.
+      for (const sign of held) this.#cure(sign)
     })
     return this.#listing
+  }
+
+  /**
+   * A read of the list failed, `kind` and in `words`. Failing another way is a new run: each cure has its read again. A
+   * busy cloud that said when to ask again (`retryMs`) is read again then: its own time, not a guess.
+   */
+  #listFailed(kind: CloudFailure, words: string, retryMs?: number): void {
+    const last = this.#listFailure
+    const run = last?.kind === kind ? last : undefined
+    const tried = run?.tried ?? new Set<ListCure>()
+    const failed: ListFailure = { kind, since: last?.since ?? Date.now(), reads: (last?.reads ?? 0) + 1, tried, at: performance.now(),
+      downWith: this.#cloudDown === kind }
+    // Its time is a sign like the others: a read it gave that fails busy again, saying a time again, doesn't wait on that
+    // one, so a cloud that keeps saying "now" is read once more, not back to back. A time past the list's longest wait is
+    // none (`LONGEST_LIST_WAIT_MS`).
+    const time = retryMs !== undefined && retryMs <= LONGEST_LIST_WAIT_MS && listCures(kind).includes("after") && !tried.has("after") && !this.#closed
+      ? retryMs : undefined
+    // The cloud's newest time moves the read it promised, and an older time that came while this read was out is
+    // replaced, not read now. A failure that names none, as a read the person asked for that was busy again, leaves the
+    // promise standing. Only another run, or the list read, takes it back. A timer not carried is cleared, so none is
+    // left to read a later run.
+    if (time !== undefined || !run) this.#heldCures.delete("after")
+    if (time !== undefined) {
+      failed.wait = { timer: setTimeout(() => this.#cure("after"), time), ms: time }
+      failed.wait.timer.unref()
+    } else if (run?.wait && !tried.has("after")) failed.wait = run.wait
+    if (failed.wait !== last?.wait) clearTimeout(last?.wait?.timer)
+    this.#listFailure = failed
+    const signsLeft = listCures(kind).some((sign) => !tried.has(sign) && (sign !== "after" || failed.wait !== undefined))
+    this.#options.readings?.listRead({ failed: kind, error: words, reads: failed.reads, failingMs: Date.now() - failed.since, signsLeft,
+      ...failed.wait && { retryMs: failed.wait.ms } })
+  }
+
+  /** The list stands read, or for no account: no failure, no sign held, and no read the cloud's time asked for. */
+  #clearListFailure(): void {
+    clearTimeout(this.#listFailure?.wait?.timer)
+    this.#listFailure = undefined
+    this.#heldCures.clear()
+    this.#cloudDown = undefined
   }
 
   /** Tells windows whether the listing's repair stalled (`live-repair`), as that changes. */
@@ -5236,4 +5411,12 @@ function summaryOf(snapshot: LiveSummary): LiveSummary {
   if (snapshot.hasSessionQuestions) summary.hasSessionQuestions = snapshot.hasSessionQuestions
   if (snapshot.promptedAt !== undefined) summary.promptedAt = snapshot.promptedAt
   return summary
+}
+
+/**
+ * Settings › Diagnostics reads the account's list again when nothing else will (`SyncAreaFix` "read-again"): every
+ * sign that may cure how it fails had its read. Resolves once that read ends, its outcome said in the area.
+ */
+export function declareThreadListMethods(methods: MethodTable, conversations: CloudConversations | undefined): void {
+  methods.handle("mako:thread-list-read-again", () => conversations?.relist())
 }
